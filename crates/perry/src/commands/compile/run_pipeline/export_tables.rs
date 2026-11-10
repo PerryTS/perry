@@ -17,6 +17,7 @@ pub(super) struct ExportTables<'a> {
     pub(super) exported_func_param_counts: BTreeMap<(String, String), usize>,
     pub(super) exported_func_has_rest: BTreeMap<(String, String), bool>,
     pub(super) exported_func_synthetic_arguments: BTreeSet<(String, String)>,
+    pub(super) exported_func_rest_and_arguments: BTreeSet<(String, String)>,
     pub(super) exported_func_return_types: BTreeMap<(String, String), perry_hir::types::Type>,
     pub(super) exported_return_shapes: BTreeMap<(String, String), &'a perry_hir::Class>,
     pub(super) all_module_exports: BTreeMap<String, BTreeMap<String, String>>,
@@ -80,6 +81,7 @@ pub(super) fn build<'a>(
     // `arguments.length` spec semantics), not just the trailing ones — distinct
     // from a real `...rest`. effect's `pipe`/`dual` are the load-bearing case.
     let mut exported_func_synthetic_arguments: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut exported_func_rest_and_arguments: BTreeSet<(String, String)> = BTreeSet::new();
     // Build a map of all exported functions with their return types from all modules
     let mut exported_func_return_types: BTreeMap<(String, String), perry_hir::types::Type> =
         BTreeMap::new();
@@ -116,6 +118,7 @@ pub(super) fn build<'a>(
         &mut exported_func_param_counts,
         &mut exported_func_return_types,
         &mut exported_func_synthetic_arguments,
+        &mut exported_func_rest_and_arguments,
         &mut exported_return_shapes,
     );
     declared::variables(native_modules, &mut exported_var_names);
@@ -161,6 +164,7 @@ pub(super) fn build<'a>(
         exported_func_param_counts,
         exported_func_has_rest,
         exported_func_synthetic_arguments,
+        exported_func_rest_and_arguments,
         exported_func_return_types,
         exported_return_shapes,
         all_module_exports,

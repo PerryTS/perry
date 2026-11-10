@@ -28,6 +28,7 @@ pub(super) fn register(
         exported_func_param_counts,
         exported_func_return_types,
         exported_func_synthetic_arguments,
+        exported_func_rest_and_arguments,
         exported_var_names,
         namespace_reexport_targets,
         ..
@@ -43,6 +44,7 @@ pub(super) fn register(
         imported_param_counts,
         imported_return_types,
         imported_synthetic_arguments,
+        imported_rest_and_arguments,
         imported_vars,
         namespace_imports,
         namespace_member_nested,
@@ -150,6 +152,9 @@ pub(super) fn register(
             }
             if exported_func_synthetic_arguments.contains(&key) {
                 imported_synthetic_arguments.insert(local.clone());
+            }
+            if exported_func_rest_and_arguments.contains(&key) {
+                imported_rest_and_arguments.insert(local.clone());
             }
             if let Some(return_type) = exported_func_return_types.get(&key) {
                 imported_return_types.insert(local.clone(), return_type.clone());
@@ -290,7 +295,13 @@ pub(super) fn register(
                 if flat {
                     imported_synthetic_arguments.insert(export_name.clone());
                 }
-                imported_synthetic_arguments.insert(scoped_func_key);
+                imported_synthetic_arguments.insert(scoped_func_key.clone());
+            }
+            if exported_func_rest_and_arguments.contains(&key) {
+                if flat {
+                    imported_rest_and_arguments.insert(export_name.clone());
+                }
+                imported_rest_and_arguments.insert(scoped_func_key);
             }
             // Issue #636: namespace-imported vars must
             // route through the zero-arg getter at

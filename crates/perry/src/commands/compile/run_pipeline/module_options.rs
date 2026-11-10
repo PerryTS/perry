@@ -37,6 +37,7 @@ pub(super) struct ModuleOptionsEnv<'a> {
     pub(super) exported_func_param_counts: &'a BTreeMap<(String, String), usize>,
     pub(super) exported_func_return_types: &'a BTreeMap<(String, String), perry_hir::types::Type>,
     pub(super) exported_func_synthetic_arguments: &'a BTreeSet<(String, String)>,
+    pub(super) exported_func_rest_and_arguments: &'a BTreeSet<(String, String)>,
     pub(super) exported_object_literals:
         &'a BTreeMap<(String, String), perry_codegen::ExportedObjectLiteralCapability>,
     pub(super) exported_return_shapes: &'a BTreeMap<(String, String), &'a perry_hir::Class>,

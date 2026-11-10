@@ -23,6 +23,7 @@ pub(super) fn register(
         exported_func_has_rest,
         exported_func_param_counts,
         exported_func_synthetic_arguments,
+        exported_func_rest_and_arguments,
         exported_var_names,
         namespace_reexport_targets,
         ..
@@ -34,6 +35,7 @@ pub(super) fn register(
         imported_has_rest,
         imported_param_counts,
         imported_synthetic_arguments,
+        imported_rest_and_arguments,
         imported_vars,
         namespace_imports,
         namespace_member_nested,
@@ -205,7 +207,13 @@ pub(super) fn register(
                         if flat {
                             imported_synthetic_arguments.insert(export_name.clone());
                         }
-                        imported_synthetic_arguments.insert(scoped_func_key);
+                        imported_synthetic_arguments.insert(scoped_func_key.clone());
+                    }
+                    if exported_func_rest_and_arguments.contains(&key) {
+                        if flat {
+                            imported_rest_and_arguments.insert(export_name.clone());
+                        }
+                        imported_rest_and_arguments.insert(scoped_func_key);
                     }
                     // Issue #321: NamespaceReExport members
                     // that are var-shaped exports (the

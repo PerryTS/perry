@@ -26,6 +26,7 @@ pub(super) fn register(
         exported_func_param_counts,
         exported_func_return_types,
         exported_func_synthetic_arguments,
+        exported_func_rest_and_arguments,
         exported_object_literals,
         exported_return_shapes,
         exported_var_names,
@@ -40,6 +41,7 @@ pub(super) fn register(
         imported_param_counts,
         imported_return_types,
         imported_synthetic_arguments,
+        imported_rest_and_arguments,
         imported_vars,
         ..
     } = routes;
@@ -323,6 +325,12 @@ pub(super) fn register(
         imported_synthetic_arguments.insert(exported_name.clone());
         if local_name != exported_name {
             imported_synthetic_arguments.insert(local_name.clone());
+        }
+    }
+    if exported_func_rest_and_arguments.contains(&key) {
+        imported_rest_and_arguments.insert(exported_name.clone());
+        if local_name != exported_name {
+            imported_rest_and_arguments.insert(local_name.clone());
         }
     }
 
