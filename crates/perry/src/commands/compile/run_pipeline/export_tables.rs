@@ -148,6 +148,8 @@ pub(super) fn build<'a>(
         native_modules,
         &mut exported_func_has_rest,
         &mut exported_func_param_counts,
+        &mut exported_func_synthetic_arguments,
+        &mut exported_func_rest_and_arguments,
     );
 
     function_reexports::propagate_return_types(

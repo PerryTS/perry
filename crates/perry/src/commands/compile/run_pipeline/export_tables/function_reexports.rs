@@ -104,6 +104,8 @@ pub(super) fn propagate_signatures<'a>(
     native_modules: &'a BTreeMap<PathBuf, perry_hir::Module>,
     exported_func_has_rest: &mut BTreeMap<(String, String), bool>,
     exported_func_param_counts: &mut BTreeMap<(String, String), usize>,
+    exported_func_synthetic_arguments: &mut BTreeSet<(String, String)>,
+    exported_func_rest_and_arguments: &mut BTreeSet<(String, String)>,
 ) {
     // Also propagate exported_func_param_counts AND exported_func_has_rest
     // through ExportAll/ReExport/Named chains.
@@ -125,7 +127,8 @@ pub(super) fn propagate_signatures<'a>(
     // `this.client.prepare(...)` failed with `prepare is not a function`.
     // Refs #645 deeper followup, #488.
     loop {
-        let mut new_func_entries: Vec<((String, String), usize, bool)> = Vec::new();
+        let mut new_func_entries: Vec<((String, String), usize, bool, (String, String))> =
+            Vec::new();
         for (path, hir_module) in native_modules {
             let path_str = path.to_string_lossy().to_string();
             for export in &hir_module.exports {
@@ -145,7 +148,12 @@ pub(super) fn propagate_signatures<'a>(
                                             .get(&(src_path.clone(), func_name.clone()))
                                             .copied()
                                             .unwrap_or(false);
-                                        new_func_entries.push((key, param_count, has_rest));
+                                        new_func_entries.push((
+                                            key,
+                                            param_count,
+                                            has_rest,
+                                            (src_path.clone(), func_name.clone()),
+                                        ));
                                     }
                                 }
                             }
@@ -170,7 +178,12 @@ pub(super) fn propagate_signatures<'a>(
                                             .get(&(src_path.clone(), func_name.clone()))
                                             .copied()
                                             .unwrap_or(false);
-                                        new_func_entries.push((key, param_count, has_rest));
+                                        new_func_entries.push((
+                                            key,
+                                            param_count,
+                                            has_rest,
+                                            (src_path.clone(), func_name.clone()),
+                                        ));
                                     }
                                 }
                             }
@@ -204,7 +217,12 @@ pub(super) fn propagate_signatures<'a>(
                                                     .get(&key_src)
                                                     .copied()
                                                     .unwrap_or(false);
-                                                new_func_entries.push((key, param_count, has_rest));
+                                                new_func_entries.push((
+                                                    key,
+                                                    param_count,
+                                                    has_rest,
+                                                    key_src.clone(),
+                                                ));
                                             }
                                         }
                                     }
@@ -219,10 +237,16 @@ pub(super) fn propagate_signatures<'a>(
         if new_func_entries.is_empty() {
             break;
         }
-        for (key, param_count, has_rest) in new_func_entries {
+        for (key, param_count, has_rest, src) in new_func_entries {
             exported_func_param_counts.insert(key.clone(), param_count);
             if has_rest {
-                exported_func_has_rest.insert(key, true);
+                exported_func_has_rest.insert(key.clone(), true);
+            }
+            if exported_func_synthetic_arguments.contains(&src) {
+                exported_func_synthetic_arguments.insert(key.clone());
+            }
+            if exported_func_rest_and_arguments.contains(&src) {
+                exported_func_rest_and_arguments.insert(key);
             }
         }
     }
