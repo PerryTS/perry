@@ -1128,8 +1128,8 @@ extern "C" fn to_string_writing_inner(
 }
 
 /// A chunk's `toString()` that writes to the same TextEncoderStream writer:
-/// the nested write is encoded by the codec too, never queued as an identity
-/// transform of the raw chunk.
+/// the nested write is encoded by the codec too, never passed through as the
+/// raw chunk, and it reaches the readable after the outer chunk.
 #[test]
 fn text_encoder_nested_write_during_coercion_is_encoded() {
     let _serial = serial_guard();
@@ -1167,13 +1167,16 @@ fn text_encoder_nested_write_during_coercion_is_encoded() {
         JSValue::object_ptr(chunk_obj.get_raw_mut_ptr::<ObjectHeader>() as *mut u8).bits(),
     );
     unsafe { transform_write(writable_id, chunk) };
+    // The nested write queues behind the outer one and runs on read demand.
+    unsafe { super::transform::transform_release_writes(readable_id) };
+    perry_runtime::promise::js_promise_run_microtasks();
 
     assert_eq!(
         with_ws(WsRef(writable_id), |s| s.transform_pending_writes),
         Some(0),
-        "no write took the identity path"
+        "the nested write ran"
     );
-    let mut texts = with_rs(RsRef(readable_id), |s| {
+    let texts = with_rs(RsRef(readable_id), |s| {
         let mut texts = Vec::new();
         while let Some(popped) = s.pop_chunk() {
             assert!(
@@ -1185,8 +1188,11 @@ fn text_encoder_nested_write_during_coercion_is_encoded() {
         texts
     })
     .unwrap();
-    texts.sort();
-    assert_eq!(texts, [b"inner".to_vec(), b"outer".to_vec()]);
+    assert_eq!(
+        texts,
+        [b"outer".to_vec(), b"inner".to_vec()],
+        "the outer chunk reaches the readable first, as in Node"
+    );
 }
 
 /// `releaseLock` detaches both sides: the released reader no longer names

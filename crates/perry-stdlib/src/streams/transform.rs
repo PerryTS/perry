@@ -233,22 +233,6 @@ pub(super) unsafe fn transform_write(writable_id: usize, chunk: f64) -> *mut Pro
             }
         }
     }
-    // A TextEncoder's string coercion is JS that can write to this writer: it
-    // runs while the codec is still in the record, so that write is encoded.
-    let encodes_text = transform_of_writable(WsRef(writable_id))
-        .and_then(|t| {
-            with_ts(t, |t| {
-                matches!(t.native, Some(NativeTransformKind::TextEncoder))
-            })
-        })
-        .unwrap_or(false);
-    let chunk = if encodes_text {
-        perry_runtime::value::js_nanbox_string(
-            perry_runtime::value::js_jsvalue_to_string(chunk) as i64
-        )
-    } else {
-        chunk
-    };
     let (transform_cb, readable_id, native) = transform_parts(writable_id, |t| t.transform_cb);
     let mut handled_native = false;
     let mut native_error = None;
@@ -375,8 +359,25 @@ extern "C" fn transform_write_job2(
                 }
             }
         } else if readable_id != 0 {
-            // Identity transform — pass-through.
-            js_readable_stream_controller_enqueue(controller_value(readable_id), chunk);
+            // A codec's coercion is JS that can write to its own writer while
+            // the codec is out of the record: that write queues here, behind
+            // the outer chunk, and is encoded once the codec is back.
+            match transform_parts(writable_id, |_| 0).2 {
+                Some((t_id, mut native)) => {
+                    let error = native_transform_write(&mut native, held.id(), chunk).err();
+                    with_ts(t_id, |t| t.native = Some(native));
+                    if let Some(error_bits) = error {
+                        js_readable_stream_controller_error(
+                            controller_value(held.id()),
+                            f64::from_bits(error_bits),
+                        );
+                    }
+                }
+                // Identity transform — pass-through.
+                None => {
+                    js_readable_stream_controller_enqueue(controller_value(readable_id), chunk);
+                }
+            }
         }
         // Spec backpressure (TransformStreamDefaultSinkWriteAlgorithm): the
         // readable side's default highWaterMark is 0, so any chunk sitting
