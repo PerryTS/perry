@@ -605,25 +605,15 @@ perry-http-client = { path = "crates/perry-http-client" }
 perry-http-server = { path = "crates/perry-http-server" }
 perry-native-registration = { path = "crates/perry-native-registration", version = "0.5.1534" }
 perry-ext-bcrypt = { path = "crates/perry-ext-bcrypt" }
-perry-ext-argon2 = { path = "crates/perry-ext-argon2" }
 perry-perex = { path = "crates/perry-perex" }
 # The sidecar format only (no analyzer): see crates/perry-gc-effects/Cargo.toml.
 perry-gc-effects = { path = "crates/perry-gc-effects", default-features = false }
-perry-ext-better-sqlite3 = { path = "crates/perry-ext-better-sqlite3" }
 perry-ext-zlib = { path = "crates/perry-ext-zlib" }
-perry-ext-sharp = { path = "crates/perry-ext-sharp" }
 
 perry-ext-ws = { path = "crates/perry-ext-ws" }
 perry-ext-net = { path = "crates/perry-ext-net" }
-perry-ext-http = { path = "crates/perry-ext-http" }
-perry-ext-pdf = { path = "crates/perry-ext-pdf" }
-perry-ext-ads = { path = "crates/perry-ext-ads" }
-perry-ext-parcel-watcher = { path = "crates/perry-ext-parcel-watcher" }
-perry-ext-bun = { path = "crates/perry-ext-bun" }
-perry-stdlib = { path = "crates/perry-stdlib" }
 perry-diagnostics = { path = "crates/perry-diagnostics" }
 perry-ui-model = { path = "crates/perry-ui-model" }
-perry-wasm-host = { path = "crates/perry-wasm-host" }
 perry-codegen-js = { path = "crates/perry-codegen-js" }
 perry-codegen-swiftui = { path = "crates/perry-codegen-swiftui" }
 perry-codegen-arkts = { path = "crates/perry-codegen-arkts" }

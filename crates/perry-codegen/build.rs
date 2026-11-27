@@ -49,9 +49,14 @@ fn main() {
             std::path::PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
         };
         let mut build = cc::Build::new();
+        build.cpp(true);
+        // A system include: LLVM's headers trip -Wextra warnings that are not this crate's.
+        if build.get_compiler().is_like_msvc() {
+            build.include(include);
+        } else {
+            build.flag("-isystem").flag(include);
+        }
         build
-            .cpp(true)
-            .include(include)
             .flag_if_supported("-std=c++17")
             .flag_if_supported("/std:c++17");
         if wasi {
