@@ -54,6 +54,9 @@ thread_local! {
     static BUTTON_CONTENT: RefCell<HashMap<i64, ButtonContent>> = RefCell::new(HashMap::new());
     // Map from widget handle -> text COLORREF
     static BUTTON_TEXT_COLORS: RefCell<HashMap<i64, u32>> = RefCell::new(HashMap::new());
+    // Map from widget handle -> horizontal DrawText alignment (DT_LEFT 0,
+    // DT_CENTER 1, DT_RIGHT 2); absent = centred.
+    static BUTTON_ALIGN: RefCell<HashMap<i64, u32>> = RefCell::new(HashMap::new());
     // Map from button HWND -> widget handle (for WM_DRAWITEM lookup)
     #[cfg(target_os = "windows")]
     static BTN_HWND_TO_HANDLE: RefCell<HashMap<isize, i64>> = RefCell::new(HashMap::new());
@@ -97,6 +100,13 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
             .unwrap();
 
             let handle = register_widget(hwnd, WidgetKind::Button, control_id);
+            // Same face as Text (Segoe UI). Without it the owner-drawn label
+            // uses the dialog font, which looks foreign next to Text and lacks
+            // glyphs such as "‹".
+            let font = super::text::create_font_with_family_pub(14, 400, "Segoe UI");
+            if !font.is_invalid() {
+                SendMessageW(hwnd, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(0)));
+            }
             BTN_HWND_TO_HANDLE.with(|m| m.borrow_mut().insert(hwnd.0 as isize, handle));
             BUTTON_CALLBACKS.with(|cb| {
                 cb.borrow_mut().insert(handle, callback_ptr);
@@ -386,11 +396,43 @@ pub fn set_text_color(handle: i64, r: f64, g: f64, b: f64, _a: f64) {
     }
 }
 
+/// `textSetTextAlignment` on a Button (0 left, 1 right, 2 centre, as for
+/// Text). Buttons are owner-drawn, so this is a drawing flag, not a style bit
+/// (the STATIC alignment bits Text uses would change the BUTTON's type).
+/// Returns false when `handle` is not a button.
+pub fn set_alignment(handle: i64, alignment: i64) -> bool {
+    let is_button = BUTTON_CONTENT.with(|c| c.borrow().contains_key(&handle))
+        || BUTTON_CALLBACKS.with(|c| c.borrow().contains_key(&handle));
+    if !is_button {
+        return false;
+    }
+    let flag = match alignment {
+        1 => 2, // DT_RIGHT
+        2 => 1, // DT_CENTER
+        _ => 0, // DT_LEFT
+    };
+    BUTTON_ALIGN.with(|a| a.borrow_mut().insert(handle, flag));
+    #[cfg(target_os = "windows")]
+    if let Some(hwnd) = super::get_hwnd(handle) {
+        unsafe {
+            let _ = InvalidateRect(Some(hwnd), None, true);
+        }
+    }
+    true
+}
+
+#[cfg(target_os = "windows")]
+thread_local! {
+    /// Horizontal alignment for the button being drawn (see `handle_draw_item`).
+    static DRAW_ALIGN: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
+}
+
 #[cfg(target_os = "windows")]
 unsafe fn draw_centered_text(hdc: HDC, rect: RECT, text: &str) {
     if text.is_empty() {
         return;
     }
+    let align = windows::Win32::Graphics::Gdi::DRAW_TEXT_FORMAT(DRAW_ALIGN.with(|a| a.get()));
     let mut wide = to_wide(text);
     let text_len = wide.len().saturating_sub(1);
     if text.contains('\n') {
@@ -404,19 +446,19 @@ unsafe fn draw_centered_text(hdc: HDC, rect: RECT, text: &str) {
             hdc,
             &mut wide[..text_len],
             &mut measured,
-            DT_CENTER | DT_CALCRECT,
+            align | DT_CALCRECT,
         );
         let block_height = measured.bottom - measured.top;
         let mut text_rect = rect;
         text_rect.top += ((rect.bottom - rect.top - block_height) / 2).max(0);
-        DrawTextW(hdc, &mut wide[..text_len], &mut text_rect, DT_CENTER);
+        DrawTextW(hdc, &mut wide[..text_len], &mut text_rect, align);
     } else {
         let mut text_rect = rect;
         DrawTextW(
             hdc,
             &mut wide[..text_len],
             &mut text_rect,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            align | DT_VCENTER | DT_SINGLELINE,
         );
     }
 }
@@ -482,6 +524,7 @@ pub fn handle_draw_item(lparam: LPARAM) -> bool {
             HGDIOBJ::default()
         };
 
+        DRAW_ALIGN.with(|a| a.set(BUTTON_ALIGN.with(|m| m.borrow().get(&handle).copied().unwrap_or(1))));
         let content = BUTTON_CONTENT.with(|content| content.borrow().get(&handle).cloned());
         if let Some(content) = content {
             if content.position == 6 {
