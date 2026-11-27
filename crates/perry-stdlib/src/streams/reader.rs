@@ -8,7 +8,7 @@ use super::{
     js_readable_stream_cancel_inner, js_readable_stream_get_reader, js_stream_unwrap_handle,
     js_string_from_bytes, js_value_is_promise, maybe_pull, provider_js_ffi_root_get_nanbox,
     provider_js_ffi_root_push_nanbox, provider_js_ffi_root_scope_enter,
-    provider_js_ffi_root_scope_exit, reader_rec, reject_type_error, rs_rec, stream_id,
+    provider_js_ffi_root_scope_exit, reader_rec, reject_type_error, rs_rec, state, stream_id,
     stream_value, transform, ArrayHeader, ClosureHeader, JSValue, JsFunctionInfo, ObjectHeader,
     Promise, ReadableState, ReaderRef, RsRef, POINTER_MASK, TAG_UNDEFINED,
 };
@@ -340,18 +340,17 @@ pub unsafe extern "C" fn js_readable_stream_values(stream_handle: f64) -> f64 {
 
 #[no_mangle]
 pub unsafe extern "C" fn js_reader_release_lock(reader_handle: f64) -> f64 {
-    let reader_id = stream_id(reader_handle);
-    let stream_id = {
-        match reader_rec(ReaderRef(reader_id)).as_deref_mut() {
-            Some(r) => {
-                r.locked = false;
-                r.stream_handle
-            }
-            None => return f64::from_bits(TAG_UNDEFINED),
-        }
+    let reader = ReaderRef(stream_id(reader_handle));
+    // A released reader is detached and stays inert.
+    let stream_id = match reader_rec(reader).as_deref() {
+        Some(r) if r.locked => r.stream_handle,
+        _ => return f64::from_bits(TAG_UNDEFINED),
     };
+    state::detach_reader(reader);
     if let Some(s) = rs_rec(RsRef(stream_id)).as_deref_mut() {
-        s.set_reader_handle(None);
+        if s.reader_handle() == Some(reader.0) {
+            s.set_reader_handle(None);
+        }
     }
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -373,7 +372,12 @@ pub unsafe extern "C" fn js_reader_closed(reader_handle: f64) -> *mut Promise {
 pub unsafe extern "C" fn js_reader_cancel(reader_handle: f64, reason: f64) -> *mut Promise {
     let reader_id = stream_id(reader_handle);
     let stream_id = match reader_rec(ReaderRef(reader_id)).as_deref() {
-        Some(r) => r.stream_handle,
+        Some(r) if r.locked => r.stream_handle,
+        Some(_) => {
+            let p = js_promise_new();
+            reject_type_error(p, "Reader is no longer locked to a stream");
+            return p;
+        }
         None => {
             let p = js_promise_new();
             js_promise_resolve(p, f64::from_bits(TAG_UNDEFINED));

@@ -10,11 +10,12 @@
 //! indices below are the layout of each family: no lookup, no name list.
 //! Lifetime is reachability: nothing here registers, roots or scans.
 //!
-//! Moving GC discipline: a Rust local holding an object value is found by the
-//! conservative stack scan, which pins it, but the slot array is reachable
-//! only through its object and may move at any allocation. Every helper here
-//! therefore re-reads the array from the object after it allocates, and no
-//! caller keeps an array pointer across an allocation or a JS call.
+//! Moving GC discipline: production runs no conservative stack scan, so a
+//! Rust local holding a heap value roots nothing, and any allocation can
+//! collect. A helper that allocates roots the values it still needs in a
+//! `RuntimeHandleScope` and reads them back after; the slot array is reached
+//! only through its object, so every helper re-reads it after it allocates,
+//! and no caller keeps an array pointer across an allocation or a JS call.
 
 use super::*;
 use perry_runtime::native_class_ids as ids;
@@ -224,20 +225,22 @@ fn queue_array(obj: f64, i: u32) -> *mut ArrayHeader {
 
 /// Append `value` to the queue (a JS array, born on first push) in slot `i`.
 pub(super) fn queue_push(obj: f64, i: u32, value: f64) {
-    let mut array = queue_array(obj, i);
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let obj = scope.root_nanbox_f64(obj);
+    let value = scope.root_nanbox_f64(value);
+    let mut array = queue_array(obj.get_nanbox_f64(), i);
     if array.is_null() {
-        // Allocation: the slot array may move; `set_slot` re-reads it.
         array = js_array_alloc(4);
         set_slot(
-            obj,
+            obj.get_nanbox_f64(),
             i,
             perry_runtime::value::js_nanbox_pointer(array as i64),
         );
     }
-    let grown = js_array_push_f64(array, value);
+    let grown = js_array_push_f64(array, value.get_nanbox_f64());
     if grown != array {
         set_slot(
-            obj,
+            obj.get_nanbox_f64(),
             i,
             perry_runtime::value::js_nanbox_pointer(grown as i64),
         );
@@ -251,10 +254,12 @@ pub(super) fn queue_unshift(obj: f64, i: u32, value: f64) {
         queue_push(obj, i, value);
         return;
     }
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let obj = scope.root_nanbox_f64(obj);
     let grown = unsafe { provider_js_array_unshift_f64(array, value) };
     if grown != array {
         set_slot(
-            obj,
+            obj.get_nanbox_f64(),
             i,
             perry_runtime::value::js_nanbox_pointer(grown as i64),
         );
@@ -291,8 +296,8 @@ pub(super) fn queue_get(obj: f64, i: u32, k: u32) -> f64 {
 
 /// Detach the whole queue in slot `i`: the slot becomes empty and the
 /// caller gets the JS array (`undefined` when there was none) to walk with
-/// [`array_len`] / [`array_get`]. Hold the result in a local, never in Rust
-/// heap memory.
+/// [`array_len`] / [`array_get`]. Root the result across any allocation;
+/// never keep it in Rust heap memory.
 pub(super) fn queue_take(obj: f64, i: u32) -> f64 {
     let taken = slot(obj, i);
     set_slot(obj, i, undefined_f64());

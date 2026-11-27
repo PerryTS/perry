@@ -60,9 +60,10 @@ macro_rules! object_ref {
         $(#[$doc])*
         ///
         /// The ref is the object's address (0 names none). A Rust local of a
-        /// ref is a conservative stack word, which pins the object; a ref kept
-        /// anywhere on the Rust heap or in a closure capture must be stored as
-        /// its traced value ([`Self::value`]) instead.
+        /// ref roots nothing (production runs no conservative stack scan): a
+        /// frame that needs the object after a call that can allocate or run
+        /// JS holds it in a [`Held`], and a ref kept on the Rust heap or in a
+        /// closure capture is stored as its traced value ([`Self::value`]).
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
         pub(crate) struct $name(pub(crate) usize);
 
@@ -584,29 +585,41 @@ impl ReadableStreamData {
     pub(super) fn byob_pending_is_empty(&self) -> bool {
         objects::queue_len(self.obj(), rs_slot::BYOB_PENDING) == 0
     }
+    // The first queue write can allocate, so the entry the second one stores
+    // is rooted across it.
     pub(super) fn byob_push_back(&mut self, pending: ByobPending) {
-        let obj = self.obj();
-        objects::queue_push(obj, rs_slot::BYOB_PENDING, promise_value(pending.promise));
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let view = scope.root_nanbox_f64(f64::from_bits(pending.view_bits));
         objects::queue_push(
-            obj,
+            self.obj(),
             rs_slot::BYOB_PENDING,
-            f64::from_bits(pending.view_bits),
+            promise_value(pending.promise),
         );
+        objects::queue_push(self.obj(), rs_slot::BYOB_PENDING, view.get_nanbox_f64());
     }
     pub(super) fn byob_push_front(&mut self, pending: ByobPending) {
-        let obj = self.obj();
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let promise = scope.root_nanbox_f64(promise_value(pending.promise));
         objects::queue_unshift(
-            obj,
+            self.obj(),
             rs_slot::BYOB_PENDING,
             f64::from_bits(pending.view_bits),
         );
-        objects::queue_unshift(obj, rs_slot::BYOB_PENDING, promise_value(pending.promise));
+        objects::queue_unshift(self.obj(), rs_slot::BYOB_PENDING, promise.get_nanbox_f64());
     }
-    /// Take the head pull-into; the current BYOB request object (if any)
-    /// answered for it, so it is dropped.
+    /// Invalidate the current BYOB request object (if any): its pull-into was
+    /// answered or drained, so it no longer names the controller.
+    fn drop_byob_request(&self) {
+        let request = self.slot(rs_slot::BYOB_REQUEST);
+        if !is_undefined(request) {
+            objects::set_slot(request, objects::req::CONTROLLER, undefined());
+            self.set_slot(rs_slot::BYOB_REQUEST, undefined());
+        }
+    }
+    /// Take the head pull-into; the current BYOB request answered for it.
     pub(super) fn byob_pop_front(&mut self) -> Option<ByobPending> {
+        self.drop_byob_request();
         let obj = self.obj();
-        objects::set_slot(obj, rs_slot::BYOB_REQUEST, undefined());
         let promise = promise_of(objects::queue_shift(obj, rs_slot::BYOB_PENDING)?);
         let view_bits = objects::queue_shift(obj, rs_slot::BYOB_PENDING)
             .unwrap_or_else(undefined)
@@ -621,7 +634,7 @@ impl ReadableStreamData {
     /// Detach every pending BYOB read: a flat JS array value of
     /// (promise, view) pairs.
     pub(super) fn take_byob_pending(&mut self) -> f64 {
-        self.set_slot(rs_slot::BYOB_REQUEST, undefined());
+        self.drop_byob_request();
         objects::queue_take(self.obj(), rs_slot::BYOB_PENDING)
     }
 
@@ -1062,10 +1075,12 @@ fn controller_kind(data: &ReadableStreamData) -> (u32, &'static str) {
 /// Finish a stream object's birth: its payload link, its controller and its
 /// algorithms (`[start, pull, cancel, size]` raw closure pointers, 0 = none).
 fn born_rs(value: f64, controller: (u32, &'static str), algorithms: [i64; 4]) -> RsRef {
-    let r = RsRef::from_value(value);
+    // Nothing else roots the new stream across the controller's allocation.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = Held::new(&scope, RsRef::from_value(value).0);
     // A subclass `this` carries the payload under its own class id.
     let link = native_payload::owner_link_attached(value, &objects::RS_FAMILY).ok();
-    let Some(owner_transform) = with_rs(r, |s| {
+    let Some(owner_transform) = with_rs(RsRef(held.id()), |s| {
         s.link = link;
         s.owner_transform
     }) else {
@@ -1076,10 +1091,12 @@ fn born_rs(value: f64, controller: (u32, &'static str), algorithms: [i64; 4]) ->
         None => {
             let (class_id, interface) = controller;
             let ctrl = objects::alloc_slots_object(class_id, interface, ctrl_slot::LEN);
-            objects::set_slot(ctrl, ctrl_slot::STREAM, value);
+            objects::set_slot(ctrl, ctrl_slot::STREAM, stream_value(held.id()));
             ctrl
         }
     };
+    let r = RsRef(held.id());
+    let value = r.value();
     objects::set_slot(value, rs_slot::CONTROLLER, ctrl);
     for (i, cb) in [
         rs_slot::START,
@@ -1146,7 +1163,16 @@ pub(crate) fn byob_request_stream(value: f64) -> usize {
     if objects::class_id_of(value) != class_ids::WEB_RS_BYOB_REQUEST {
         return 0;
     }
-    controller_stream(objects::slot(value, objects::req::CONTROLLER))
+    let id = controller_stream(objects::slot(value, objects::req::CONTROLLER));
+    // Only the stream's current request answers for it.
+    match object_at(id) {
+        Some(stream)
+            if objects::slot(stream, rs_slot::BYOB_REQUEST).to_bits() == value.to_bits() =>
+        {
+            id
+        }
+        _ => 0,
+    }
 }
 
 /// A borrowed reader state: a stack copy of the slots; `locked` is written
@@ -1215,6 +1241,15 @@ pub(super) fn reader_rec(r: ReaderRef) -> Option<ReaderRec> {
     })
 }
 
+/// The reader's side of `releaseLock`: `r` no longer names (or keeps) its
+/// stream and no longer holds a lock.
+pub(super) fn detach_reader(r: ReaderRef) {
+    if let Some((obj, _)) = reader_object(r) {
+        objects::set_slot(obj, reader_slot::STREAM, undefined());
+        objects::set_slot(obj, reader_slot::LOCKED, f64::from_bits(TAG_FALSE));
+    }
+}
+
 /// Run `f` on the state of the reader `r` names.
 pub(super) fn with_reader<R>(r: ReaderRef, f: impl FnOnce(&mut ReaderData) -> R) -> Option<R> {
     reader_rec(r).map(|mut rd| f(&mut rd))
@@ -1236,13 +1271,13 @@ pub(super) fn alloc_reader(data: ReaderData) -> ReaderRef {
             "ReadableStreamDefaultReader",
         )
     };
+    // Nothing else roots the stream and the promise across the allocation.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let stream = Held::new(&scope, data.stream_handle);
+    let closed = scope.root_nanbox_f64(promise_value(data.closed_promise));
     let obj = objects::alloc_slots_object(class_id, interface, reader_slot::LEN);
-    objects::set_slot(obj, reader_slot::STREAM, stream_value(data.stream_handle));
-    objects::set_slot(
-        obj,
-        reader_slot::CLOSED_PROMISE,
-        promise_value(data.closed_promise),
-    );
+    objects::set_slot(obj, reader_slot::STREAM, stream_value(stream.id()));
+    objects::set_slot(obj, reader_slot::CLOSED_PROMISE, closed.get_nanbox_f64());
     objects::set_slot(
         obj,
         reader_slot::LOCKED,

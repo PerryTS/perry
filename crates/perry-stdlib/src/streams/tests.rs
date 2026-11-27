@@ -1110,3 +1110,87 @@ fn attached_subclass_stream_payload_names_its_object() {
         "the payload reaches its subclass object"
     );
 }
+
+/// `releaseLock` detaches both sides: the released reader no longer names
+/// (and so no longer keeps) its stream, and releasing it again leaves the
+/// lock a newer reader holds.
+#[test]
+fn released_reader_detaches_and_a_stale_release_keeps_the_new_lock() {
+    let _serial = serial_guard();
+    let id = alloc_readable(0, 0, 0, 1.0);
+    unsafe {
+        let a = js_readable_stream_get_reader(stream_value(id));
+        js_reader_release_lock(a);
+        assert_eq!(
+            with_reader(ReaderRef::from_value(a), |r| r.stream_handle),
+            Some(0)
+        );
+        let b = js_readable_stream_get_reader(stream_value(id));
+        js_reader_release_lock(a);
+        assert_eq!(
+            with_rs(RsRef(id), |s| s.reader_handle()).flatten(),
+            Some(stream_id(b))
+        );
+        js_reader_release_lock(b);
+        assert_eq!(with_rs(RsRef(id), |s| s.reader_handle()).flatten(), None);
+    }
+}
+
+/// A byte stream with one `read(view)` of `len` bytes parked, and its
+/// controller.
+unsafe fn byte_stream_with_parked_read(len: usize) -> (usize, f64, f64) {
+    let id = alloc_readable_with_type(0, 0, 0, 0.0, true);
+    let reader = js_readable_stream_get_byob_reader(stream_value(id));
+    let view = f64::from_bits(alloc_uint8array_from_bytes(&vec![0; len]));
+    js_reader_read_with_view(reader, view);
+    let ctrl = objects::slot(state::object_at(id).unwrap(), objects::rs::CONTROLLER);
+    (id, reader, ctrl)
+}
+
+/// A rejected `respond` / `respondWithNewView` leaves the read pending on the
+/// same request object, so the source retries on it.
+#[test]
+fn byob_request_survives_a_rejected_response() {
+    let _serial = serial_guard();
+    unsafe {
+        let (_, _, ctrl) = byte_stream_with_parked_read(1);
+        let request = js_readable_stream_controller_byob_request(ctrl);
+        let stream = state::byob_request_stream(request);
+        assert!(perry_runtime::exception::catch_js_throw(|| {
+            byob::byob_request_respond(stream, 2.0)
+        })
+        .is_err());
+        assert_eq!(
+            js_readable_stream_controller_byob_request(ctrl).to_bits(),
+            request.to_bits()
+        );
+        let empty = f64::from_bits(alloc_uint8array_from_bytes(&[]));
+        assert!(perry_runtime::exception::catch_js_throw(|| {
+            byob::byob_request_respond_with_new_view(stream, empty)
+        })
+        .is_err());
+        assert_eq!(
+            js_readable_stream_controller_byob_request(ctrl).to_bits(),
+            request.to_bits()
+        );
+    }
+}
+
+/// A request whose read completed is invalidated: it names no stream, so its
+/// `view` is null and it cannot answer the next read's request.
+#[test]
+fn answered_byob_request_cannot_answer_the_next_read() {
+    let _serial = serial_guard();
+    unsafe {
+        let (id, reader, ctrl) = byte_stream_with_parked_read(1);
+        let first = js_readable_stream_controller_byob_request(ctrl);
+        byob::byob_request_respond(state::byob_request_stream(first), 1.0);
+        let view = f64::from_bits(alloc_uint8array_from_bytes(&[0]));
+        js_reader_read_with_view(reader, view);
+        let second = js_readable_stream_controller_byob_request(ctrl);
+        assert_ne!(first.to_bits(), second.to_bits());
+        assert_eq!(state::byob_request_stream(first), 0);
+        assert_eq!(state::byob_request_stream(second), id);
+        assert_eq!(byob::byob_request_view(first).to_bits(), TAG_NULL);
+    }
+}

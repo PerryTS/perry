@@ -400,23 +400,19 @@ pub(super) fn byob_request_respond(stream_id: usize, bytes_written: f64) -> f64 
                 "ERR_OUT_OF_RANGE",
             );
         }
-        let pending = match with_rs(RsRef(stream_id), |s| s.byob_pop_front()).flatten() {
-            Some(p) => p,
-            None => {
-                throw_type_error("There is no pending BYOB request to respond to");
-            }
+        // Validation leaves the read (and its request object) in place, so
+        // the source can retry on the same request.
+        let Some(view_bits) = parked_view(stream_id) else {
+            throw_type_error("There is no pending BYOB request to respond to");
         };
-        let info = match view_info(pending.view_bits) {
-            Some(info) => info,
-            None => {
+        let Some(info) = view_info(view_bits) else {
+            if let Some(pending) = with_rs(RsRef(stream_id), |s| s.byob_pop_front()).flatten() {
                 reject_type_error(pending.promise, "BYOB request view is no longer valid");
-                return f64::from_bits(TAG_UNDEFINED);
             }
+            return f64::from_bits(TAG_UNDEFINED);
         };
         let n = n as usize;
         if n > info.byte_len {
-            // Put the request back so the source can retry with a valid count.
-            with_rs(RsRef(stream_id), |s| s.byob_push_front(pending));
             throw_range_error_with_code(
                 "bytesWritten exceeds the BYOB view's byteLength",
                 "ERR_OUT_OF_RANGE",
@@ -428,11 +424,13 @@ pub(super) fn byob_request_respond(stream_id: usize, bytes_written: f64) -> f64 
                 .map(|s| s.state != ReadableState::Readable)
                 .unwrap_or(true)
         };
+        if n == 0 && !stream_closed {
+            throw_type_error("bytesWritten must be positive while the stream is readable");
+        }
+        let Some(pending) = with_rs(RsRef(stream_id), |s| s.byob_pop_front()).flatten() else {
+            return f64::from_bits(TAG_UNDEFINED);
+        };
         if n == 0 {
-            if !stream_closed {
-                with_rs(RsRef(stream_id), |s| s.byob_push_front(pending));
-                throw_type_error("bytesWritten must be positive while the stream is readable");
-            }
             let empty = alloc_view_of_kind(info.class, info.elem_size, &[]);
             let result = build_iter_result(empty, true);
             js_promise_resolve(pending.promise, f64::from_bits(result));
@@ -456,12 +454,9 @@ pub(super) fn byob_request_respond_with_new_view(stream_id: usize, view: f64) ->
                 throw_type_error("respondWithNewView requires a TypedArray or DataView argument");
             }
         };
-        let pending = match with_rs(RsRef(stream_id), |s| s.byob_pop_front()).flatten() {
-            Some(p) => p,
-            None => {
-                throw_type_error("There is no pending BYOB request to respond to");
-            }
-        };
+        if parked_view(stream_id).is_none() {
+            throw_type_error("There is no pending BYOB request to respond to");
+        }
         let stream_closed = {
             rs_rec(RsRef(stream_id))
                 .as_deref()
@@ -470,11 +465,13 @@ pub(super) fn byob_request_respond_with_new_view(stream_id: usize, view: f64) ->
         };
         let done = info.byte_len == 0;
         if done && !stream_closed {
-            with_rs(RsRef(stream_id), |s| s.byob_push_front(pending));
             throw_type_error(
                 "respondWithNewView requires a non-empty view while the stream is readable",
             );
         }
+        let Some(pending) = with_rs(RsRef(stream_id), |s| s.byob_pop_front()).flatten() else {
+            return f64::from_bits(TAG_UNDEFINED);
+        };
         let result = build_iter_result(view_bits, done);
         js_promise_resolve(pending.promise, f64::from_bits(result));
     }
@@ -525,12 +522,14 @@ pub(super) unsafe fn service_pending_with_chunk(stream_id: usize, chunk_bits: u6
 /// Stream closed: outstanding BYOB reads settle `{ value: <empty view>,
 /// done: true }`.
 pub(super) unsafe fn close_pending_byob(stream_id: usize) {
-    // The detached [promise, view, ..] array: a local value (stack-pinned),
-    // so every entry stays alive while the empty views allocate.
     let Some(drained) = with_rs(RsRef(stream_id), |s| s.take_byob_pending()) else {
         return;
     };
-    for pending in drained_pending(drained) {
+    // The detached [promise, view, ..] array keeps every entry alive while
+    // the empty views allocate.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let drained = scope.root_nanbox_f64(drained);
+    for pending in drained_pending(&drained) {
         let (class, elem_size) = match view_info(pending.view_bits) {
             Some(info) => (info.class, info.elem_size),
             None => (
@@ -549,18 +548,25 @@ pub(super) unsafe fn error_pending_byob(stream_id: usize, reason_bits: u64) {
     let Some(drained) = with_rs(RsRef(stream_id), |s| s.take_byob_pending()) else {
         return;
     };
-    for pending in drained_pending(drained) {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let drained = scope.root_nanbox_f64(drained);
+    for pending in drained_pending(&drained) {
         js_promise_reject(pending.promise, f64::from_bits(reason_bits));
     }
 }
 
 /// The entries of a detached BYOB pending array (see
-/// `ReadableStreamData::take_byob_pending`); the caller keeps `drained` in a
-/// local while it walks them.
-fn drained_pending(drained: f64) -> impl Iterator<Item = ByobPending> {
-    let n = objects::array_len(drained) / 2;
-    (0..n).map(move |k| ByobPending {
-        promise: state::promise_of(objects::array_get(drained, 2 * k)),
-        view_bits: objects::array_get(drained, 2 * k + 1).to_bits(),
+/// `ReadableStreamData::take_byob_pending`), read through the caller's root
+/// at each step.
+fn drained_pending<'a>(
+    drained: &'a perry_runtime::gc::RuntimeHandle<'_>,
+) -> impl Iterator<Item = ByobPending> + 'a {
+    let n = objects::array_len(drained.get_nanbox_f64()) / 2;
+    (0..n).map(move |k| {
+        let array = drained.get_nanbox_f64();
+        ByobPending {
+            promise: state::promise_of(objects::array_get(array, 2 * k)),
+            view_bits: objects::array_get(array, 2 * k + 1).to_bits(),
+        }
     })
 }
