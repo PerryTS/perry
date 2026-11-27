@@ -166,11 +166,14 @@ impl NamedStateKey {
                 // A request or response the program added keys to keeps its
                 // layout's keys at their slots (its runtime base): the base
                 // answers for them; a program key is in the key list.
-                let lineage =
-                    crate::object::native_instance_layout::runtime_base_slot(obj, self.bytes, self.hash);
+                let lineage = crate::object::native_instance_layout::runtime_base_slot(
+                    obj, self.bytes, self.hash,
+                );
                 let layout_slot = match lineage {
                     Some(_) => lineage,
-                    None => crate::stream_hooks::instance_layout_slot(obj, self.bytes, Some(self.hash)),
+                    None => {
+                        crate::stream_hooks::instance_layout_slot(obj, self.bytes, Some(self.hash))
+                    }
                 };
                 match layout_slot {
                     // A node instance layout's keys are plain writable data.
