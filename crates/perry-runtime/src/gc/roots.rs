@@ -54,14 +54,16 @@ pub(crate) use stack_roots::with_stack_roots;
 // whole surface is re-exported here — same shape, and same `allow`, as the
 // `shadow_stack` re-exports below.
 #[cfg(test)]
+pub(crate) use scan_mode::set_conservative_stack_scan_override;
+#[cfg(test)]
 pub(crate) use scan_mode::ConservativeScanEffectiveTestGuard;
 #[allow(unused_imports)]
 pub(crate) use scan_mode::{
     collection_point_is_precise, conservative_scan_is_effective, conservative_stack_scan_decision,
     conservative_stack_scan_decision_for, conservative_stack_scan_mode,
     conservative_stack_scan_mode_from_value, resolve_conservative_stack_scan_mode,
-    set_conservative_stack_scan_override, ConservativeStackScanDecision, ConservativeStackScanMode,
-    ManualGcScanGuard, CONSERVATIVE_STACK_SCAN_OVERRIDE,
+    ConservativeStackScanDecision, ConservativeStackScanMode, ManualGcScanGuard,
+    CONSERVATIVE_STACK_SCAN_OVERRIDE,
 };
 #[cfg(any(test, not(perry_native_stack_maps)))]
 pub(crate) use shadow_stack::shadow_stack_has_active_frame;
@@ -946,6 +948,7 @@ pub struct RuntimeRootVisitor<'a> {
 }
 
 impl<'a> RuntimeRootVisitor<'a> {
+    #[cfg(test)]
     pub(super) fn for_mark(valid_ptrs: &'a ValidPointerSet) -> Self {
         Self {
             mode: RuntimeRootVisitMode::Mark { valid_ptrs },
@@ -1727,7 +1730,7 @@ pub(super) fn record_mutable_slot_rewrite_source(
 ///
 /// Source encoding is shared with rewriting: generated slots hold JSValues,
 /// while legacy untyped shadow frames retain the mixed decoder.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) fn mark_mutable_root_slots(
     valid_ptrs: &ValidPointerSet,
     mut shadow_stats: Option<&mut ShadowRootTraceStats>,
@@ -1875,12 +1878,12 @@ pub(super) fn visit_ffi_mutable_registered_roots_with_sources(
 }
 
 /// Run registered runtime-owned scanners that expose mutable slots.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) fn mark_mutable_registered_roots(valid_ptrs: &ValidPointerSet) {
     mark_mutable_registered_roots_with_sources(valid_ptrs, None);
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) fn mark_mutable_registered_roots_with_sources(
     valid_ptrs: &ValidPointerSet,
     mut root_sources: Option<&mut RootSourcesTraceStats>,
@@ -1991,6 +1994,10 @@ pub(super) extern "C" fn perry_ffi_mark_root(value: f64, ctx: *mut c_void) {
 
 /// Every root the full trace reads, as the words the slots hold, for the
 /// image capture. Read-only: the visitors run in copy mode and only report.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn image_visit_roots(visit: &mut dyn FnMut(u64)) {
     ensure_stack_maps_built();
     visit_shadow_stack_root_slots(|slot| visit(unsafe { slot.read() }));
@@ -2022,7 +2029,7 @@ pub(crate) fn image_visit_roots(visit: &mut dyn FnMut(u64)) {
 
 /// The censuss mark: every root the collectors full trace reads, by
 /// source, as the words the slots hold. Instrumented builds only.
-#[cfg(perry_gc_instruments)]
+#[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) fn census_visit_roots(visit: &mut dyn FnMut(&'static str, u64)) {
     ensure_stack_maps_built();
     visit_shadow_stack_root_slots(|slot| {

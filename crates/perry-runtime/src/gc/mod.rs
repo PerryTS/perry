@@ -268,7 +268,7 @@ pub use rewrite::*;
 mod verify;
 mod verify_diag;
 // Step 3 (worker realms) is the production caller; until then the tests are.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) mod image_evacuate;
 #[cfg(any(test, perry_check_contracts))]
 mod verify_honest;
@@ -1028,7 +1028,7 @@ thread_local! {
 /// Suppress (or re-enable) lazy `ensure_gc_initialized` on this thread, returning
 /// the previous value. Used by the GC tests' `ScopedRootScannerRegistryGuard` to
 /// run collections against a hand-controlled root set.
-#[allow(dead_code)] // test scaffolding: used only by ScopedRootScannerRegistryGuard under cfg(test)
+#[cfg(test)] // test scaffolding: used only by ScopedRootScannerRegistryGuard under cfg(test)
 pub(crate) fn set_auto_gc_init_suppressed(suppressed: bool) -> bool {
     AUTO_GC_INIT_SUPPRESSED.with(|c| c.replace(suppressed))
 }
@@ -1939,4 +1939,5 @@ pub(crate) fn life_collect_full() {
 pub(crate) use layout_slot_visit::visit_traced_slots;
 
 #[cfg(perry_gc_instruments)]
+#[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) use roots::census_visit_roots;

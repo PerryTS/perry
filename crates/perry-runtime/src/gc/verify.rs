@@ -417,7 +417,7 @@ impl MarkInvariantVerifyStats {
 }
 
 #[cold]
-#[allow(dead_code)] // GC heap-invariant verifier (PERRY_GC_VERIFY_EVACUATION); driven by verify_marked_heap_no_unmarked_children and its cfg(test) callers in gc/tests/barrier.rs
+#[cfg(test)] // GC heap-invariant verifier (PERRY_GC_VERIFY_EVACUATION); driven by verify_marked_heap_no_unmarked_children and its cfg(test) callers in gc/tests/barrier.rs
 pub(super) fn panic_mark_invariant_verifier_failed(stats: MarkInvariantVerifyStats) -> ! {
     let missing = stats.first_missing.unwrap_or_default();
     panic!(
@@ -704,7 +704,6 @@ pub(super) fn verify_array_pointer_slots_enumerated_report(phase: &str) {
     }
 }
 
-#[allow(dead_code)] // GC heap-invariant verifier exercised by cfg(test) suite in gc/tests/barrier.rs
 /// An image cell's own slots after a full mark: every collectable child is
 /// marked (the image root pass made it a root). Only parent-owned slots, as
 /// the old→young gate checks: the shape record's keys word the layout also
@@ -733,7 +732,7 @@ unsafe fn verify_image_cell_child_marks(
     });
 }
 
-#[allow(dead_code)] // Test-facing whole-heap verifier; release uses the nonfatal report.
+#[cfg(test)] // Test-facing whole-heap verifier; release uses the nonfatal report.
 pub(super) fn verify_marked_heap_no_unmarked_children() -> MarkInvariantVerifyStats {
     let mut stats = MarkInvariantVerifyStats::default();
     crate::arena::arena_walk_objects(|hp| unsafe {

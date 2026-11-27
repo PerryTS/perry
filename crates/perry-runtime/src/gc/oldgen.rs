@@ -551,7 +551,7 @@ pub(super) fn copied_minor_malloc_sweep_due(trigger_kind: GcTriggerKind) -> bool
 /// since C3b landed; flipping the default makes those gains apply
 
 // #854: part of GC full mark-sweep fallback path (PERRY_GEN_GC=0)
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) fn sweep() -> u64 {
     sweep_with_age_bump(false).freed_bytes
 }
@@ -748,7 +748,7 @@ impl MallocSweepCycleState {
 /// general-arena (nursery) objects age — longlived and old-gen are skipped, as
 /// in the original standalone age-bump pass (which used `pointer_in_old_gen`
 /// for the same gate).
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) fn sweep_with_age_bump(do_age_bump: bool) -> SweepTraceStats {
     sweep_with_age_bump_and_old_reclaim_targets(do_age_bump, false, None, true)
 }
@@ -781,7 +781,7 @@ pub(super) unsafe fn invalidate_dead_old_arena_header(header: *mut GcHeader, tot
     (*header)._reserved = 0;
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) fn sweep_with_age_bump_and_old_reclaim(
     do_age_bump: bool,
     reclaim_dead_old_blocks: bool,
@@ -789,7 +789,7 @@ pub(super) fn sweep_with_age_bump_and_old_reclaim(
     sweep_with_age_bump_and_old_reclaim_targets(do_age_bump, reclaim_dead_old_blocks, None, true)
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) fn sweep_with_age_bump_and_targeted_old_reclaim_and_malloc(
     do_age_bump: bool,
     selected_old_blocks: &crate::fast_hash::PtrHashSet<usize>,
@@ -803,7 +803,6 @@ pub(super) fn sweep_with_age_bump_and_targeted_old_reclaim_and_malloc(
     )
 }
 
-#[allow(dead_code)]
 fn sweep_with_age_bump_and_old_reclaim_targets(
     do_age_bump: bool,
     reclaim_dead_old_blocks: bool,
@@ -1349,7 +1348,6 @@ impl IncrementalSweepState {
         }
     }
 
-    #[allow(dead_code)]
     pub(super) fn finish_unbounded(&mut self) -> SweepTraceStats {
         let _heap_change = HeapChange::begin(HeapChangeKind::Sweep);
         while !self.step(usize::MAX) {}

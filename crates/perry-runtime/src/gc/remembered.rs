@@ -540,7 +540,6 @@ impl OldToYoungRememberedRebuildState {
         self.done
     }
 
-    #[allow(dead_code)]
     pub(super) fn finish_unbounded(mut self) -> StickyRememberedSet {
         while !self.step(usize::MAX) {}
         self.sticky

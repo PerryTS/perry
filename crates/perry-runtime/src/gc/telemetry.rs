@@ -837,7 +837,6 @@ impl AllocatorMaintenanceStatus {
 pub(super) enum AllocatorMaintenanceReason {
     OrdinaryBudgeted,
     NotSupported,
-    #[cfg_attr(not(target_env = "gnu"), allow(dead_code))]
     ExplicitOrEmergency,
     /// #9612: the allocator purge is major-only; this cycle was a minor.
     MinorCollection,

@@ -233,6 +233,7 @@ pub fn parse_claims_blob(b: &[u8]) -> Option<Vec<Vec<u8>>> {
 
 /// Whether `claims` (claimed since index `from` in some process) are exactly
 /// what this process has claimed since `from`, with the same indices.
+#[allow(dead_code)]
 pub fn claims_replay_matches(from: u32, claims: &[Vec<u8>], now: &[(Vec<u8>, u32)]) -> bool {
     claims.len() == now.len()
         && claims
