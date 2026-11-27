@@ -160,7 +160,6 @@ core::arch::global_asm!(
 );
 
 /// Publish (or clear, with null) one of this agent's pointers.
-#[allow(dead_code)] // no slot is published today (see the module doc)
 #[inline]
 pub(crate) fn publish(slot: usize, ptr: *const u8) {
     PERRY_AGENT_PTRS.0[slot].set(ptr);

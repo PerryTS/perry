@@ -1476,4 +1476,8 @@ mod interp_proto_guard;
 mod family_never;
 pub mod snap_census;
 
+#[cfg_attr(
+    not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")),
+    allow(unused_imports)
+)]
 mod snap_image;

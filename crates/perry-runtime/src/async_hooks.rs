@@ -490,7 +490,6 @@ pub fn js_async_hooks_async_wrap_providers() -> f64 {
 }
 
 // #854: pointer-boxing helper retained for async_hooks resource tracking (#789)
-#[allow(dead_code)]
 #[inline]
 fn box_ptr(ptr: *const u8) -> f64 {
     f64::from_bits(POINTER_TAG | (ptr as u64 & POINTER_MASK))

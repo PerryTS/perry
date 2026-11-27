@@ -1857,6 +1857,7 @@ pub(crate) fn snap_evaluate_init(addr: usize, guard: usize) {
 }
 
 /// This heap's path-module registry entries, for the image run.
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) fn snap_image_registry() -> Vec<(String, Option<usize>, u8, Option<u64>, Option<u64>)> {
     MODULE_PATH_REGISTRY.with(|r| r.snap_image_entries())
 }

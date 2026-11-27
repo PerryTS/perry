@@ -10,7 +10,6 @@ use super::*;
 use crate::{gc::GcHeader, string::StringHeader};
 
 #[repr(C, align(8))]
-#[allow(dead_code)]
 pub(super) struct Image {
     pub(super) gc: GcHeader,
     pub(super) string: StringHeader,

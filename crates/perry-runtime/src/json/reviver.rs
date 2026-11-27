@@ -773,7 +773,7 @@ unsafe fn internalize_json_property(
 
 /// Apply reviver to a parsed JSON value through the same root-holder wrapper
 /// used by `JSON.parse(text, reviver)`.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) unsafe fn apply_reviver(
     value: JSValue,
     key_f64: f64,

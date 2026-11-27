@@ -224,9 +224,7 @@ fn block_pool_cap_bytes() -> usize {
     crate::gc::gc_block_pool_cap_bytes()
 }
 
-// Apple releases whole regions instead; the interior-page helper stays
-// compiled there for its unit tests.
-#[cfg_attr(target_vendor = "apple", allow(dead_code))]
+// Apple releases whole regions instead of interior pages.
 #[path = "block/decommit.rs"]
 mod decommit;
 pub(crate) use decommit::release as discard_dead_payload_pages;

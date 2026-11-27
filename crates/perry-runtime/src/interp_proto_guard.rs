@@ -49,13 +49,13 @@ crate::perry_thread_local! {
 }
 
 /// `dyn_eval::interp_entry` entered interpreted code.
-#[cfg_attr(not(feature = "dyn-eval"), allow(dead_code))]
+#[cfg(feature = "dyn-eval")]
 pub(crate) fn interp_active_enter() {
     INTERP_ACTIVE.with(|c| c.set(c.get() + 1));
 }
 
 /// `dyn_eval::interp_entry` left it (returned or threw).
-#[cfg_attr(not(feature = "dyn-eval"), allow(dead_code))]
+#[cfg(feature = "dyn-eval")]
 pub(crate) fn interp_active_leave() {
     INTERP_ACTIVE.with(|c| c.set(c.get().saturating_sub(1)));
 }
