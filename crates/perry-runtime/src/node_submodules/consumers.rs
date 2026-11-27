@@ -437,10 +437,15 @@ fn registered_readable_stream_reader(stream: f64) -> Option<f64> {
 }
 
 fn registered_reader_read_promise(reader: f64) -> Option<*mut crate::Promise> {
-    // A Web Streams band handle, or (P2a) a readable-family GC object: the
-    // registered stdlib helper checks the family and answers a miss.
+    // Only a native reader takes the registered read: the stdlib helper
+    // rejects any other object, so a custom `{ read() }` reader must fall
+    // through to its own JavaScript `read()`.
     if crate::object::stream_handle_id(reader).is_none()
-        && !crate::value::JSValue::from_bits(reader.to_bits()).is_pointer()
+        && !matches!(
+            unsafe { crate::native_payload::js_perry_object_class_id(reader) },
+            crate::native_class_ids::WEB_RS_DEFAULT_READER
+                | crate::native_class_ids::WEB_RS_BYOB_READER
+        )
     {
         return None;
     }
@@ -683,3 +688,7 @@ pub(crate) extern "C" fn thunk_consumers_blob(
 ) -> f64 {
     consume_stream(ConsumerKind::Blob, stream)
 }
+
+#[cfg(test)]
+#[path = "consumers_tests.rs"]
+mod tests;
