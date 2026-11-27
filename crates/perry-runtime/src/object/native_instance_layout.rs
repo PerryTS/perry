@@ -374,7 +374,9 @@ pub(crate) unsafe fn runtime_base_slot(
     if base == 0 || base == word {
         return None;
     }
-    let &(_, desc) = INSTANCE_LAYOUTS.iter().find(|&&(layout, _)| layout == base)?;
+    let &(_, desc) = INSTANCE_LAYOUTS
+        .iter()
+        .find(|&&(layout, _)| layout == base)?;
     let layout = &*desc();
     Some(
         crate::object::layout_desc::desc_position_hashed(layout, bytes, hash).and_then(|pos| {
