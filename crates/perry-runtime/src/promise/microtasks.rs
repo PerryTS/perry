@@ -973,11 +973,7 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                         trigger_async_id,
                         f64::from_bits(crate::value::TAG_UNDEFINED),
                     );
-                    super::assimilate::run_native_adoption_job(
-                        outer_handle.get_raw_mut_ptr::<Promise>(),
-                        crate::value::js_nanbox_get_pointer(inner_handle.get_nanbox_f64())
-                            as *mut Promise,
-                    );
+                    super::assimilate::run_native_adoption_job(&outer_handle, &inner_handle);
                     crate::async_hook_slots::after(async_id);
                     crate::async_hook_slots::destroy_scheduled(async_id);
                     restore_microtask_context();
