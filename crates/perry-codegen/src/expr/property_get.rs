@@ -334,10 +334,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let native_label = ctx.block_label(native_idx);
             let slow_label = ctx.block_label(slow_idx);
             let done_label = ctx.block_label(done_idx);
-            let invalidated =
-                ctx.block()
-                    .load_atomic_acquire(I8, "@PERRY_TYPED_NAMED_PROPS_INVALIDATED", 1);
-            let pristine = ctx.block().icmp_eq(I8, &invalidated, "0");
+            let pristine = crate::expr::property_get::typed_named::emit_named_props_pristine(ctx);
             ctx.block().cond_br(&pristine, &native_label, &slow_label);
             ctx.current_block = native_idx;
             let arr_id = match object.as_ref() {
@@ -1405,43 +1402,6 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         DOUBLE,
                         "js_object_get_field_by_name_f64",
                         &[(I64, &obj_handle), (I64, &key_handle)],
-                    ));
-                }
-                // #6003: `class_name == "Headers"` only means the NATIVE
-                // fetch Headers when the user hasn't defined their own
-                // `class Headers` — a user class of that name owns the
-                // receiver type, so fall through to the user-class
-                // getter/method dispatch below.
-                if receiver_class_is_proven
-                    && class_name == "Headers"
-                    && !ctx.classes.contains_key(&class_name)
-                    && matches!(
-                        property.as_str(),
-                        "append"
-                            | "delete"
-                            | "entries"
-                            | "forEach"
-                            | "get"
-                            | "getSetCookie"
-                            | "has"
-                            | "keys"
-                            | "set"
-                            | "Symbol.iterator"
-                            | "@@iterator"
-                            | "values"
-                    )
-                {
-                    let recv_box = lower_expr(ctx, object)?;
-                    let key_idx = ctx.strings.intern(property);
-                    let entry = ctx.strings.entry(key_idx);
-                    let bytes_global = format!("@{}", entry.bytes_global);
-                    let len_str = entry.byte_len.to_string();
-                    let blk = ctx.block();
-                    let bytes_i64 = blk.ptrtoint(&bytes_global, I64);
-                    return Ok(blk.call(
-                        DOUBLE,
-                        "js_headers_method_value",
-                        &[(DOUBLE, &recv_box), (I64, &bytes_i64), (I64, &len_str)],
                     ));
                 }
                 if receiver_class_is_proven
