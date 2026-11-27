@@ -8,6 +8,7 @@ use super::{
     rs_rec, tee, tee_source_of, transform_clear_algorithms, transform_writable_for_readable,
     ClosureHeader, JsFunctionInfo, Promise, ReadableState, RsRef, TAG_UNDEFINED,
 };
+use super::{capture_stream, captured_stream, objects, state, stream_value, with_rs};
 
 /// Run the source's `start(controller)`; returns the stream's ref after it
 /// (the call runs JS, so the stream is rooted across it and may have moved).

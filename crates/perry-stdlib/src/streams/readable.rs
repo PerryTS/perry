@@ -10,6 +10,7 @@ use super::{
     transform_writable_for_readable, try_call_stream_action, with_rs, AcquireError, JSValue,
     Promise, ReadableState, RsRef, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED,
 };
+use super::{state, ClosureHeader};
 
 /// `new ReadableStream({ start, pull, cancel })` — `start_cb` / `pull_cb`
 /// / `cancel_cb` are NaN-boxed `*ClosureHeader` bits (or undefined). The

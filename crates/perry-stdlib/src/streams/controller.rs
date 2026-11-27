@@ -1,5 +1,6 @@
 //! `ReadableStreamDefaultController`: `enqueue()`, `close()`, `error()`, `desiredSize`, and queuing-strategy size validation.
 
+use super::state;
 use super::{
     build_iter_result, byob, close_pending, controller_stream_id, error_pending,
     is_byte_stream_enqueue_chunk, js_closure_call1, js_promise_reject, js_promise_resolve, native,
