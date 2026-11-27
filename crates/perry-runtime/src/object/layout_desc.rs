@@ -1472,6 +1472,10 @@ fn family_for_word(word: u32) -> Option<*const PerryLayoutDesc> {
 }
 
 /// Image run: whether `word` is a runtime layout's (installed at its first birth).
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn snap_image_runtime_layout_word(word: u32) -> bool {
     registration::is_runtime_layout_word(word)
 }
@@ -1479,6 +1483,10 @@ pub(crate) fn snap_image_runtime_layout_word(word: u32) -> bool {
 /// Image run: whether a record on a static row below the dynamic rows belongs there: the word
 /// is a runtime layout's (installed at its first birth) or a lazy image row whose descriptor
 /// carries the word.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn snap_image_static_row_names_word(word: u32) -> bool {
     registration::is_runtime_layout_word(word) || lazy_image::row_names_word(word)
 }
@@ -2010,10 +2018,18 @@ mod layout_section_tests;
 mod wasm_program_image_checks;
 
 /// Image capture: the byte offset of a prototype family's `serial` word.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) const SNAP_IMAGE_FAMILY_SERIAL_OFFSET: usize =
     std::mem::offset_of!(PerryProtoFamily, serial);
 
 /// Image capture: the descriptor address of the lazy image row of `word`, or 0.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn snap_image_lazy_descriptor(word: u32) -> usize {
     lazy_image::descriptor(word).map_or(0, |d| d as usize)
 }
@@ -2025,7 +2041,7 @@ pub(crate) fn snap_image_lazy_descriptor(word: u32) -> usize {
 ///
 /// # Safety
 /// `desc` is a live layout descriptor of this program.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) unsafe fn snap_image_replay_birth(
     desc: *const PerryLayoutDesc,
     lazy: bool,

@@ -991,6 +991,10 @@ fn new_extras(infos: &[ConstFnSlotInfo], brands: &[u64]) -> u64 {
 
 /// Image run: the object kind a mint record's kind code names, decoded by the record's own
 /// decoder.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(in crate::object) fn snap_image_kind_of_code(code: u8) -> ShapeObjectKind {
     let mut r = ShapeRecord::new(0, 0, 0, 0, ShapeObjectKind::Ordinary, 0);
     r.flags_and_kind = r.flags_and_kind & !RECORD_KIND_MASK | u32::from(code) << RECORD_KIND_SHIFT;
@@ -2038,7 +2042,7 @@ impl OwnedChunks {
 }
 
 /// Image replay (R1): the address of the shape chunk counter.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(super) fn snap_image_chunks_next_cell() -> usize {
     CHUNKS.next.as_ptr() as usize
 }

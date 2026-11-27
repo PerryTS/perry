@@ -17,7 +17,6 @@
 //! This file is the object-model-free core (structures, build, lookup, tree
 //! links, pre-order rebuild, freeing); the glue that lists a prototype's own
 //! keys and the read-path swap live beside the object code.
-#![allow(dead_code)]
 
 use std::alloc::{alloc_zeroed, dealloc, Layout};
 use std::ptr;
@@ -27,10 +26,14 @@ pub(crate) mod act {
     /// Data in an inline list slot: `loc` = list position.
     pub(crate) const DATA_INLINE: u8 = 1;
     /// Data in a lane slot of the given representation (I32/F64/Any): `loc` = list position.
+    #[allow(dead_code)]
     pub(crate) const DATA_LANE_I32: u8 = 2;
+    #[allow(dead_code)]
     pub(crate) const DATA_LANE_F64: u8 = 3;
+    #[allow(dead_code)]
     pub(crate) const DATA_LANE_ANY: u8 = 4;
     /// Data in an overflow entry: `loc` = entry number.
+    #[allow(dead_code)]
     pub(crate) const DATA_OVF: u8 = 5;
     /// Accessor pair: the getter runs with the ORIGINAL receiver.
     pub(crate) const ACCESSOR: u8 = 6;
@@ -40,6 +43,7 @@ pub(crate) mod act {
 }
 
 /// Overflow-location bit in `ChainEntry::loc`.
+#[allow(dead_code)]
 pub(crate) const LOC_OVF: u32 = 1 << 31;
 /// The empty bucket's key word: no property key has all-zero bits.
 pub(crate) const EMPTY_KEY: u64 = 0;
@@ -63,6 +67,7 @@ pub(crate) struct ChainEntry {
     pub(crate) enumerable: bool,
 }
 
+#[allow(dead_code)]
 const EMPTY_ENTRY: ChainEntry = ChainEntry {
     key_bits: EMPTY_KEY,
     holder: ptr::null_mut(),
@@ -138,6 +143,7 @@ pub(crate) enum Found {
     /// Nearest holder of the key.
     Hit(ChainEntry),
     /// A TEXT entry with the same hash: the exact compare decides (cold).
+    #[allow(dead_code)]
     Text(ChainEntry),
     /// Not on the chain below `boundary`; null boundary = proven absent.
     Miss(*mut ChainNode),
@@ -379,6 +385,7 @@ unsafe fn next_pre_order(n: *mut ChainNode, root: *mut ChainNode) -> *mut ChainN
 /// Rebuild `root` and its whole subtree, ancestor before descendant; each
 /// node's old desc is freed at its swap. `own_keys` lists a node's own keys
 /// (object-model glue). Returns (nodes rebuilt, desc bytes published).
+#[cfg(test)]
 pub(crate) unsafe fn rebuild_subtree(
     root: *mut ChainNode,
     own_keys: impl FnMut(*mut ChainNode, &mut Vec<OwnKey>),

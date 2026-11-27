@@ -908,7 +908,9 @@ pub(crate) fn normalize_native_module_alias(module_name: &str) -> &str {
         "path/win32" | "path.win32.default" => "path.default",
         #[cfg(windows)]
         "path.win32" => "path",
+        #[cfg(windows)]
         "path/posix" => "path.posix.default",
+        #[cfg(not(windows))]
         "path/win32" => "path.win32.default",
         "util/types" => "util.types",
         // #6563: `@lydell/node-pty` is an API-identical fork of node-pty

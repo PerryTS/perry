@@ -5,6 +5,7 @@ use super::*;
 
 /// `(live nodes, nodes ever minted, nodes reaped)`. The census reads this;
 /// nothing branches on it.
+#[cfg(any(test, feature = "shape-mint-diag"))]
 pub(crate) fn canonical_stats() -> (usize, u64, u64) {
     (
         CANON_LIVE.load(std::sync::atomic::Ordering::Relaxed) as usize,
@@ -15,6 +16,7 @@ pub(crate) fn canonical_stats() -> (usize, u64, u64) {
 
 /// Total key count of live published lists — what the lists NAME. With
 /// shared backings this exceeds the storage; see [`canonical_storage_stats`].
+#[cfg(any(test, feature = "shape-mint-diag"))]
 pub(crate) fn canonical_element_words() -> u64 {
     CANON_WORDS.load(std::sync::atomic::Ordering::Relaxed)
 }

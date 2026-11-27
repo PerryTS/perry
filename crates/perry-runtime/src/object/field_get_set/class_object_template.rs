@@ -1493,6 +1493,7 @@ pub(crate) unsafe fn record_instance_link(
 mod tests;
 
 /// The next class-template thread token (image run).
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) fn snap_image_next_token() -> u64 {
     NEXT_THREAD_TOKEN.load(Ordering::Relaxed)
 }
