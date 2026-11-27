@@ -292,16 +292,18 @@ pub(super) fn enqueue_native_adoption_job(outer: *mut Promise, inner: *mut Promi
     // and the job's closure are unobservable, so the job names both promises
     // directly. The init callbacks can collect: hold both in handles.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let outer = scope.root_raw_mut_ptr(outer);
-    let inner = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(inner as i64));
-    let context = capture_context();
-    let ids = crate::async_hook_slots::init_resource(
-        "PromiseResolveThenableJob",
-        f64::from_bits(crate::value::TAG_UNDEFINED),
-        false,
-    );
-    let outer = outer.get_raw_mut_ptr::<Promise>();
-    let inner = inner.get_nanbox_f64();
+    let outer_h = scope.root_raw_mut_ptr(outer);
+    let inner_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(inner as i64));
+    let ((context, ids), outer) = outer_h.across_mut::<Promise, _>(|| {
+        let context = capture_context();
+        let ids = crate::async_hook_slots::init_resource(
+            "PromiseResolveThenableJob",
+            f64::from_bits(crate::value::TAG_UNDEFINED),
+            false,
+        );
+        (context, ids)
+    });
+    let inner = inner_h.get_nanbox_f64();
     TASK_QUEUE.with(|q| {
         q.borrow_mut().enqueue_promise_job(Task::Adopt {
             inner,
@@ -320,8 +322,14 @@ pub(super) fn enqueue_native_adoption_job(outer: *mut Promise, inner: *mut Promi
 /// falls back to the existing chain wiring: its settlement path already
 /// delivers through the microtask runner.
 /// Runs from the `Task::Adopt` arm of the microtask runner.
-pub(super) fn run_native_adoption_job(outer: *mut Promise, inner: *mut Promise) {
-    if outer.is_null() || inner.is_null() {
+/// `outer` and `inner` are the runner's roots for the job (the arm holds them
+/// across its context switch and hooks).
+pub(super) fn run_native_adoption_job(
+    outer_h: &crate::gc::RuntimeHandle<'_>,
+    inner_h: &crate::gc::RuntimeHandle<'_>,
+) {
+    let inner = crate::value::js_nanbox_get_pointer(inner_h.get_nanbox_f64()) as *mut Promise;
+    if inner.is_null() || outer_h.with_mut_ptr::<Promise, _>(|outer| outer.is_null()) {
         return;
     }
     let settled = unsafe {
@@ -345,17 +353,14 @@ pub(super) fn run_native_adoption_job(outer: *mut Promise, inner: *mut Promise) 
                 crate::promise::mark_rejection_handled(inner);
             }
             // Null-closure AsyncStep = a pure propagation task: the runner
-            // resolves/rejects `outer` with `value` on the next tick.
+            // resolves/rejects `outer` with `value` on the next tick. The
+            // context snapshot can allocate: `value` is rooted before it and
+            // `outer` re-read after it.
             let scope = crate::gc::RuntimeHandleScope::new();
-            let outer_handle = scope.root_raw_mut_ptr(outer);
             let value_handle = scope.root_nanbox_f64(value);
-            let context = capture_context();
-            let ((async_id, trigger_async_id), outer) =
-                outer_handle.across_mut::<Promise, _>(|| {
-                    outer_handle.with_mut_ptr::<Promise, _>(|outer| unsafe {
-                        ((*outer).async_id, (*outer).trigger_async_id)
-                    })
-                });
+            let (context, outer) = outer_h.across_mut::<Promise, _>(capture_context);
+            let (async_id, trigger_async_id) =
+                unsafe { ((*outer).async_id, (*outer).trigger_async_id) };
             TASK_QUEUE.with(|q| {
                 q.borrow_mut().enqueue_promise_job(Task::AsyncStep(
                     std::ptr::null(),
@@ -370,9 +375,11 @@ pub(super) fn run_native_adoption_job(outer: *mut Promise, inner: *mut Promise) 
             });
             crate::event_pump::js_notify_promise_progress();
         }
-        None => {
-            super::then::js_promise_resolve_with_promise(outer, inner);
-        }
+        // `js_promise_resolve_with_promise` is the runtime's adoption entry;
+        // `inner` stays rooted by the runner's handle.
+        None => outer_h.with_mut_ptr::<Promise, _>(|outer| {
+            super::then::js_promise_resolve_with_promise(outer, inner)
+        }),
     }
 }
 
