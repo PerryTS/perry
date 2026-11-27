@@ -262,6 +262,9 @@ pub(crate) enum Outcome {
 #[derive(Clone, Copy)]
 pub(crate) struct Sink {
     pub(crate) ctx: usize,
+    /// Called once on the thread whose engine takes the request (the agent's
+    /// owner for a posted submission), before the exchange starts.
+    pub(crate) on_start: Option<fn(usize)>,
     /// Called once, at the FINAL response's head (never for a followed
     /// redirect). Only set by a streaming caller.
     pub(crate) on_head: Option<fn(usize, &ResponseOut)>,
@@ -798,6 +801,9 @@ fn submit_on_owner(spec: RequestSpec, sink: Sink) -> Result<(), Declined> {
 
 /// Enter a prepared request into THIS thread's engine and start it.
 fn start_here(spec: RequestSpec, sink: Sink, prepared: Prepared) -> Result<(), Declined> {
+    if let Some(on_start) = sink.on_start {
+        on_start(sink.ctx);
+    }
     let Prepared { request, proxy } = prepared;
     let id = ENGINE.with(|e| {
         let mut engine = e.borrow_mut();

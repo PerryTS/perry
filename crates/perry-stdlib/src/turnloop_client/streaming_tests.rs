@@ -66,6 +66,7 @@ fn consumer_credit_bounds_native_buffers_and_cancel_disconnects() {
         },
         Sink {
             ctx,
+            on_start: None,
             on_head: Some(head),
             capacity: Some(capacity),
             on_chunk: Some(chunk),
@@ -150,6 +151,7 @@ fn consumer_resume_before_connect_keeps_the_request_pending() {
         },
         Sink {
             ctx,
+            on_start: None,
             on_head: None,
             capacity: None,
             on_chunk: None,
@@ -219,6 +221,7 @@ fn consumer_resume_before_partial_headers_still_completes_the_body() {
         },
         Sink {
             ctx,
+            on_start: None,
             on_head: None,
             capacity: None,
             on_chunk: None,
@@ -263,6 +266,7 @@ fn submit_after_response(ctx: usize, outcome: Outcome) {
         },
         Sink {
             ctx: ctx + 1,
+            on_start: None,
             on_head: None,
             capacity: None,
             on_chunk: None,
@@ -321,6 +325,7 @@ fn response_callback_does_not_resume_a_new_connecting_request() {
         },
         Sink {
             ctx: 7654324,
+            on_start: None,
             on_head: None,
             capacity: None,
             on_chunk: None,
@@ -402,6 +407,7 @@ fn dropped_paused_consumer_is_aborted_at_the_keep_alive_check() {
         },
         Sink {
             ctx,
+            on_start: None,
             on_head: Some(head),
             capacity: Some(capacity),
             on_chunk: Some(chunk),

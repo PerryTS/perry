@@ -2,7 +2,7 @@
 //! Their pull/cancel hooks contain numeric exchange keys, never heap pointers.
 use super::*;
 use perry_runtime::native_payload::OwnerLink;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// A native producer feeding the stream. Its pending response promise is the
@@ -32,8 +32,9 @@ pub(crate) struct SourceToken {
     pinned: Cell<bool>,
     /// The producer's count of consumers that died while it was paused on
     /// them (one cell per producer engine), so the producer looks for a dead
-    /// consumer only after one died.
-    dropped: Option<Rc<Cell<u32>>>,
+    /// consumer only after one died. Bound by the engine that holds the
+    /// exchange ([`bind_native_dropped`]).
+    dropped: RefCell<Option<Rc<Cell<u32>>>>,
 }
 
 impl SourceToken {
@@ -41,7 +42,7 @@ impl SourceToken {
     /// no thread-locals.
     pub(super) fn stream_died(&self) {
         self.alive.set(false);
-        if let Some(dropped) = self.dropped.as_ref() {
+        if let Some(dropped) = self.dropped.borrow().as_ref() {
             dropped.set(dropped.get().wrapping_add(1));
         }
     }
@@ -96,6 +97,13 @@ pub(crate) fn native_stream(ctx: usize) -> Option<RsRef> {
     (stream.0 != 0).then_some(stream)
 }
 
+/// Count the death of the stream behind `ctx` on `dropped`, the cell of the
+/// engine that holds its exchange.
+pub(crate) fn bind_native_dropped(ctx: usize, dropped: Rc<Cell<u32>>) {
+    // SAFETY: as in `native_stream`.
+    *unsafe { token(ctx) }.dropped.borrow_mut() = Some(dropped);
+}
+
 /// `Sink::alive` of a native body producer.
 pub(crate) fn native_alive(ctx: usize) -> bool {
     // SAFETY: as in `native_stream`.
@@ -145,7 +153,7 @@ pub(crate) fn alloc_native_readable(
         link: Cell::new(stream.link()),
         alive: Cell::new(true),
         pinned: Cell::new(false),
-        dropped,
+        dropped: RefCell::new(dropped),
     });
     token.pin();
     let ctx = Rc::into_raw(token.clone()) as usize;

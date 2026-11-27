@@ -404,8 +404,8 @@ pub use reader::{
 };
 mod pipe_through;
 pub(crate) use native::{
-    alloc_native_readable, collect_body, native_alive, native_capacity, native_enqueue,
-    native_stream, release_native, take_native_promise,
+    alloc_native_readable, bind_native_dropped, collect_body, native_alive, native_capacity,
+    native_enqueue, native_stream, release_native, take_native_promise,
 };
 pub use pipe_through::{
     js_readable_stream_pipe_through, js_readable_stream_pipe_through_pair,

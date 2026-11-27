@@ -110,6 +110,7 @@ pub(crate) fn dispatch_text(url: String, promise_ptr: usize) {
     let (url, method) = (spec.url.clone(), spec.method.clone());
     let sink = Sink {
         ctx: promise_ptr,
+        on_start: None,
         on_head: None,
         capacity: None,
         on_chunk: None,
@@ -152,6 +153,7 @@ pub(crate) fn dispatch_stream(
     let (url, method) = (spec.url.clone(), spec.method.clone());
     let sink = Sink {
         ctx: stream_id,
+        on_start: None,
         on_head: Some(stream_head),
         capacity: None,
         on_chunk: Some(stream_chunk),
@@ -236,10 +238,11 @@ pub(crate) fn dispatch(dispatch: FetchDispatch, promise_ptr: usize) {
         promise_ptr as *mut perry_runtime::Promise,
         turnloop_client::resume_source,
         turnloop_client::cancel_source,
-        Some(turnloop_client::dropped_consumers()),
+        None,
     );
     let sink = Sink {
         ctx,
+        on_start: Some(bind_dropped_consumers),
         on_head: Some(response_head),
         capacity: Some(crate::streams::native_capacity),
         on_chunk: Some(response_chunk),
@@ -256,6 +259,12 @@ pub(crate) fn dispatch(dispatch: FetchDispatch, promise_ptr: usize) {
         }
         crate::streams::release_native(ctx);
     }
+}
+
+/// Runs on the engine that holds the exchange, which for a posted submission
+/// is the agent's owner rather than the dispatching thread.
+fn bind_dropped_consumers(ctx: usize) {
+    crate::streams::bind_native_dropped(ctx, turnloop_client::dropped_consumers());
 }
 
 fn response_head(ctx: usize, response: &ResponseOut) {
