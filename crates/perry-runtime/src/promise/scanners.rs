@@ -54,6 +54,18 @@ pub fn scan_promise_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
                     visitor.visit_nanbox_f64_slot(value);
                     scan_snapshot_roots_mut(context, visitor);
                 }
+                Task::Adopt {
+                    inner,
+                    outer,
+                    context,
+                    async_id,
+                    ..
+                } => {
+                    crate::async_hook_slots::resource_state::scan_token(async_id, visitor);
+                    visitor.visit_raw_mut_ptr_slot(outer);
+                    visitor.visit_nanbox_f64_slot(inner);
+                    scan_snapshot_roots_mut(context, visitor);
+                }
             }
         }
     });
@@ -237,7 +249,7 @@ fn scan_task_step(
             crate::async_hook_slots::resource_state::scan_token(async_id, visitor);
             visitor.visit_nanbox_f64_slot(resource);
         }
-        Task::AsyncStep(_, _, _, _, _, _, async_id, _) => {
+        Task::AsyncStep(_, _, _, _, _, _, async_id, _) | Task::Adopt { async_id, .. } => {
             crate::async_hook_slots::resource_state::scan_token(async_id, visitor);
         }
         _ => {}
@@ -256,6 +268,25 @@ fn scan_task_step(
         Task::Microtask {
             callback, context, ..
         } => scan_task_slot_microtask(callback, context, visitor, state, remaining),
+        Task::Adopt {
+            inner,
+            outer,
+            context,
+            ..
+        } => {
+            // The inline layout with no callback: `inner` in the value slot,
+            // `outer` in the next slot.
+            let mut no_callback: *const crate::closure::ClosureHeader = std::ptr::null();
+            scan_task_slot_inline(
+                &mut no_callback,
+                inner,
+                outer,
+                context,
+                visitor,
+                state,
+                remaining,
+            )
+        }
     }
 }
 
