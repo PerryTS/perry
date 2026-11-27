@@ -217,9 +217,10 @@ pub(crate) unsafe fn dispatch_stream_method(
         .copied()
         .unwrap_or(f64::from_bits(TAG_UNDEFINED));
 
-    // A byte stream's BYOB request handle answers its two operations.
-    let requested = state::byob_request_stream(handle);
-    if requested != 0 {
+    // A BYOB request answers its two operations, an invalidated one by
+    // throwing.
+    if objects::class_id_of(handle) == perry_runtime::native_class_ids::WEB_RS_BYOB_REQUEST {
+        let requested = state::byob_request_stream(handle);
         return match method {
             "respond" => Some(super::byob::byob_request_respond(requested, arg0)),
             "respondWithNewView" => Some(super::byob::byob_request_respond_with_new_view(

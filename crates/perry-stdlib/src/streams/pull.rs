@@ -263,12 +263,15 @@ pub(super) unsafe fn pull_deferred_byte_chunk(stream_id: usize, cb: i64) {
 
 pub(super) unsafe fn close_pending(stream_id: usize) {
     native::advance_body(stream_id);
-    // The detached batch is a JS array held by this frame (a pinned stack
-    // word keeps it and its promises alive while an earlier result allocates).
-    let promises = with_rs(RsRef(stream_id), |s| s.take_read_requests())
-        .unwrap_or(f64::from_bits(TAG_UNDEFINED));
-    for k in 0..objects::array_len(promises) {
-        let p = state::promise_of(objects::array_get(promises, k));
+    // The detached batch keeps its promises alive while each result
+    // allocates; it is rooted and read back at every step.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let promises = scope.root_nanbox_f64(
+        with_rs(RsRef(stream_id), |s| s.take_read_requests())
+            .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
+    );
+    for k in 0..objects::array_len(promises.get_nanbox_f64()) {
+        let p = state::promise_of(objects::array_get(promises.get_nanbox_f64(), k));
         let result = build_iter_result(TAG_UNDEFINED, true);
         js_promise_resolve(p, f64::from_bits(result));
     }
@@ -282,11 +285,13 @@ pub(super) unsafe fn error_pending(stream_id: usize, reason_bits: u64) {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let reason = scope.root_nanbox_u64(reason_bits);
     native::advance_body(stream_id);
-    // The detached batch: a JS array held by this frame (see close_pending).
-    let promises = with_rs(RsRef(stream_id), |s| s.take_read_requests())
-        .unwrap_or(f64::from_bits(TAG_UNDEFINED));
-    for k in 0..objects::array_len(promises) {
-        let p = state::promise_of(objects::array_get(promises, k));
+    // The detached batch, rooted as in close_pending.
+    let promises = scope.root_nanbox_f64(
+        with_rs(RsRef(stream_id), |s| s.take_read_requests())
+            .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
+    );
+    for k in 0..objects::array_len(promises.get_nanbox_f64()) {
+        let p = state::promise_of(objects::array_get(promises.get_nanbox_f64(), k));
         js_promise_reject(p, f64::from_bits(reason.get_nanbox_u64()));
     }
     byob::error_pending_byob(stream_id, reason.get_nanbox_u64());

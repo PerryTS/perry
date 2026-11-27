@@ -1278,3 +1278,75 @@ fn answered_byob_request_cannot_answer_the_next_read() {
         assert_eq!(byob::byob_request_view(first).to_bits(), TAG_NULL);
     }
 }
+
+/// An invalidated BYOB request throws Node's TypeError from both operations,
+/// through the generic method dispatch as through its prototype.
+#[test]
+fn invalidated_byob_request_throws_from_method_dispatch() {
+    let _serial = serial_guard();
+    unsafe {
+        let (_, _, ctrl) = byte_stream_with_parked_read(1);
+        let request = js_readable_stream_controller_byob_request(ctrl);
+        byob::byob_request_respond(state::byob_request_stream(request), 1.0);
+        let view = f64::from_bits(alloc_uint8array_from_bytes(&[0]));
+        let message = |call: &dyn Fn() -> f64| {
+            let thrown = perry_runtime::exception::catch_js_throw(call).expect_err("throws");
+            let error = (thrown.to_bits() & POINTER_MASK) as *mut perry_runtime::error::ErrorHeader;
+            crate::common::string_from_header(perry_runtime::error::js_error_get_message(error))
+        };
+        let invalidated = Some("Invalid state: This BYOB request has been invalidated".to_string());
+        assert_eq!(
+            message(&|| dispatch_stream_method(request, "respond", &[1.0]).unwrap()),
+            invalidated
+        );
+        assert_eq!(
+            message(&|| dispatch_stream_method(request, "respondWithNewView", &[view]).unwrap()),
+            invalidated
+        );
+        let stream = state::byob_request_stream(request);
+        assert_eq!(
+            message(&|| byob::byob_request_respond(stream, 1.0)),
+            invalidated
+        );
+        assert_eq!(
+            message(&|| byob::byob_request_respond_with_new_view(stream, view)),
+            invalidated
+        );
+    }
+}
+
+/// A body `finish` that collects: the consumer reads its stream back after it
+/// (S15), so the drained stream is retired, not a stale address.
+#[test]
+fn body_finish_that_collects_retires_the_current_stream() {
+    fn no_source(_: usize) {}
+    fn collecting_count(bytes: Vec<u8>, _: String) -> Result<f64, f64> {
+        perry_runtime::gc::js_gc_collect();
+        Ok(bytes.len() as f64)
+    }
+    let _serial = serial_guard();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    for _ in 0..16 {
+        let (_, ctx) = alloc_native_readable(js_promise_new(), no_source, no_source, None);
+        take_native_promise(native_stream(ctx).unwrap());
+        let body = scope.root_raw_mut_ptr(js_promise_new());
+        unsafe {
+            native_enqueue(native_stream(ctx).unwrap(), b"0123456789abcdef");
+            js_readable_stream_controller_close(native_stream(ctx).unwrap().controller_value());
+            collect_body(
+                native_stream(ctx).unwrap(),
+                body.get_raw_mut_ptr(),
+                String::new(),
+                collecting_count,
+            );
+        }
+        assert_eq!(js_promise_state(body.get_raw_mut_ptr()), 1);
+        assert_eq!(js_promise_value(body.get_raw_mut_ptr()), 16.0);
+        let stream = native_stream(ctx).expect("a pinned body lives");
+        let retired = with_rs(stream, |s| {
+            s.state == ReadableState::Closed && s.body_consumer.is_none()
+        });
+        assert_eq!(retired, Some(true), "the drained body is closed");
+        release_native(ctx);
+    }
+}

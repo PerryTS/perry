@@ -390,9 +390,20 @@ pub(super) fn byob_request_view(request: f64) -> f64 {
     parked_view(id).map_or(f64::from_bits(TAG_NULL), f64::from_bits)
 }
 
+/// A request that names no stream (`stream_id == 0`) was invalidated.
+unsafe fn throw_if_invalidated(stream_id: usize) {
+    if stream_id == 0 {
+        throw_type_error_with_code(
+            "Invalid state: This BYOB request has been invalidated",
+            "ERR_INVALID_STATE",
+        );
+    }
+}
+
 /// `ReadableStreamBYOBRequest.prototype.respond` on byte stream `stream_id`'s request.
 pub(super) fn byob_request_respond(stream_id: usize, bytes_written: f64) -> f64 {
     unsafe {
+        throw_if_invalidated(stream_id);
         let n = JSValue::from_bits(bytes_written.to_bits()).to_number();
         if n.is_nan() || n < 0.0 || n.fract() != 0.0 {
             throw_range_error_with_code(
@@ -430,16 +441,21 @@ pub(super) fn byob_request_respond(stream_id: usize, bytes_written: f64) -> f64 
         let Some(pending) = with_rs(RsRef(stream_id), |s| s.byob_pop_front()).flatten() else {
             return f64::from_bits(TAG_UNDEFINED);
         };
-        if n == 0 {
-            let empty = alloc_view_of_kind(info.class, info.elem_size, &[]);
-            let result = build_iter_result(empty, true);
-            js_promise_resolve(pending.promise, f64::from_bits(result));
-            return f64::from_bits(TAG_UNDEFINED);
-        }
-        let bytes = std::slice::from_raw_parts(info.data, n);
-        let value = alloc_view_of_kind(info.class, info.elem_size, bytes);
-        let result = build_iter_result(value, false);
-        js_promise_resolve(pending.promise, f64::from_bits(result));
+        // Popped, the promise is reachable only from this frame while the
+        // result allocates.
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let promise = scope.root_raw_mut_ptr(pending.promise);
+        let value = if n == 0 {
+            alloc_view_of_kind(info.class, info.elem_size, &[])
+        } else {
+            alloc_view_of_kind(
+                info.class,
+                info.elem_size,
+                std::slice::from_raw_parts(info.data, n),
+            )
+        };
+        let result = build_iter_result(value, n == 0);
+        js_promise_resolve(promise.get_raw_mut_ptr(), f64::from_bits(result));
     }
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -447,6 +463,7 @@ pub(super) fn byob_request_respond(stream_id: usize, bytes_written: f64) -> f64 
 /// `ReadableStreamBYOBRequest.prototype.respondWithNewView` on byte stream `stream_id`'s request.
 pub(super) fn byob_request_respond_with_new_view(stream_id: usize, view: f64) -> f64 {
     unsafe {
+        throw_if_invalidated(stream_id);
         let view_bits = view.to_bits();
         let info = match view_info(view_bits) {
             Some(info) => info,
@@ -472,8 +489,10 @@ pub(super) fn byob_request_respond_with_new_view(stream_id: usize, view: f64) ->
         let Some(pending) = with_rs(RsRef(stream_id), |s| s.byob_pop_front()).flatten() else {
             return f64::from_bits(TAG_UNDEFINED);
         };
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let promise = scope.root_raw_mut_ptr(pending.promise);
         let result = build_iter_result(view_bits, done);
-        js_promise_resolve(pending.promise, f64::from_bits(result));
+        js_promise_resolve(promise.get_raw_mut_ptr(), f64::from_bits(result));
     }
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -501,6 +520,10 @@ pub(super) unsafe fn service_pending_with_chunk(stream_id: usize, chunk_bits: u6
             return false;
         }
     };
+    // Popped, the promise is reachable only from this frame while the
+    // remainder and the result allocate.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let promise = scope.root_raw_mut_ptr(pending.promise);
     let cap = (info.byte_len / info.elem_size) * info.elem_size;
     let take = bytes.len().min(cap);
     std::ptr::copy_nonoverlapping(bytes.as_ptr(), info.data, take);
@@ -515,7 +538,7 @@ pub(super) unsafe fn service_pending_with_chunk(stream_id: usize, chunk_bits: u6
     let filled = std::slice::from_raw_parts(info.data, take);
     let value = alloc_view_of_kind(info.class, info.elem_size, filled);
     let result = build_iter_result(value, false);
-    js_promise_resolve(pending.promise, f64::from_bits(result));
+    js_promise_resolve(promise.get_raw_mut_ptr(), f64::from_bits(result));
     true
 }
 
