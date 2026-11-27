@@ -819,7 +819,6 @@ pub struct CompilationContext {
     /// expanding globs/directories. The embed-relative name (e.g.
     /// `dist/index.html`) is the runtime registry key and `$perryfs/` virtual
     /// path suffix.
-    #[allow(dead_code)]
     // #5731 embed-assets context contract; pub field populated on the embed path, not read here
     pub embedded_assets: Vec<(String, PathBuf)>,
     /// Canonical extracted root mounted at Bun's `/$bunfs/root/` virtual path.

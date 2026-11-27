@@ -324,7 +324,6 @@ impl ReadableStreamData {
     }
 }
 
-#[allow(dead_code)]
 pub(super) struct WritableStreamData {
     pub(super) props: perry_ffi::NativePropertyBag,
     pub(super) state: WritableState,
@@ -619,6 +618,7 @@ macro_rules! accessors {
 
         /// Run `f` on the record `r` names; None when there is none.
         #[inline]
+        // Every table gets the whole accessor set; each table uses a subset.
         #[allow(dead_code)]
         pub(super) fn $with<R>(r: $ref, f: impl FnOnce(&mut $data) -> R) -> Option<R> {
             $table.lock().unwrap().get_mut(&r.0).map(f)

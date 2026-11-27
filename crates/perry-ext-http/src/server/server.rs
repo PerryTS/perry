@@ -1575,7 +1575,6 @@ pub(crate) fn synthesize_default_response_if_needed(response_handle: i64) {
     }
 }
 
-#[allow(dead_code)]
 fn _force_link_helpers(v: f64) -> Option<String> {
     jsvalue_to_owned_string(v)
 }
@@ -1585,7 +1584,6 @@ fn _force_promise_link(p: *mut Promise) -> i32 {
     unsafe { js_promise_state(p) }
 }
 
-#[allow(dead_code)]
 fn _force_tag_link() -> u64 {
     TAG_NULL | (POINTER_TAG & PTR_MASK)
 }

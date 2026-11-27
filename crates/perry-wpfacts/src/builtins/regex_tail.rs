@@ -550,7 +550,6 @@ pub(crate) fn analyse(src: &str, flags: &str) -> Option<Tail> {
 }
 
 /// No rule for the input (kept for a pattern class the matcher refuses).
-#[allow(dead_code)]
 struct Escape;
 
 /// Rule RH: where a backward match stands. `K(p)` before the known

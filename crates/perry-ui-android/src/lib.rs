@@ -1,4 +1,4 @@
-#![feature(linkage)]
+#![cfg_attr(target_os = "android", feature(linkage))]
 #![cfg(target_os = "android")]
 // The crate's pre-existing runtime symbol declarations use caller-specific
 // Rust representations for the same C ABI values. Normalizing that ABI is a

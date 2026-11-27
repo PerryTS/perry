@@ -1879,7 +1879,6 @@ fn jsvalue_truthy(value: f64) -> bool {
     }
 }
 
-#[allow(dead_code)]
 pub(crate) fn _force_link_helpers(v: f64) -> bool {
     f64::from_bits(TAG_NULL) == v
 }

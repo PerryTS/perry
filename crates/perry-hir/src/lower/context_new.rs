@@ -11,13 +11,13 @@ use crate::ir::*;
 
 impl LoweringContext {
     // #854: single-arg constructor (delegates to `with_class_id_start`).
-    // Currently only exercised from the `#[cfg(test)]` lowering tests, so it
-    // reads as dead in a non-test build. Kept as the canonical entry point.
-    #[allow(dead_code)]
+    // Only the lowering tests call it.
+    #[cfg(test)]
     pub fn new(source_file_path: impl Into<String>) -> Self {
         Self::with_class_id_start(source_file_path, 1)
     }
 
+    #[cfg(test)]
     pub fn with_class_id_start(
         source_file_path: impl Into<String>,
         start_class_id: ClassId,

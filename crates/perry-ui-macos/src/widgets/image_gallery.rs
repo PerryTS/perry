@@ -357,7 +357,6 @@ fn load_remote(url: &str, image_view: Retained<AnyObject>) {
     }
 }
 
-#[allow(dead_code)]
 fn _touch(state: &GalleryState) -> *const AnyObject {
     Retained::as_ptr(&state.scroll_view) as *const AnyObject
 }

@@ -65,7 +65,6 @@ macro_rules! error_contains {
 // a78a62fc996ba16f7a111c99520b23f77029f4eb.
 
 #[cfg(windows)]
-#[allow(dead_code)]
 pub fn symlink_supported() -> bool {
     let dir = tempfile::tempdir().unwrap();
 
@@ -91,7 +90,6 @@ pub fn symlink_supported() -> bool {
 }
 
 #[cfg(not(windows))]
-#[allow(dead_code)]
 pub fn symlink_supported() -> bool {
     true
 }

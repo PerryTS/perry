@@ -938,7 +938,6 @@ pub extern "C" fn js_sharp_height(handle: Handle) -> f64 {
 
 // `alloc_string` is currently unused — kept available for follow-ups
 // that may need to surface error messages via JsString returns.
-#[allow(dead_code)]
 fn _ensure_alloc_string_linkage() -> *mut StringHeader {
     alloc_string("").as_raw()
 }

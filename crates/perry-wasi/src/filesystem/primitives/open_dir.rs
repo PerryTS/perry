@@ -28,7 +28,6 @@ pub(crate) fn open_dir_unchecked(start: &fs::File, path: &Path) -> io::Result<fs
 /// Like `open_dir_unchecked`, but additionally request the ability to read the
 /// directory entries.
 #[inline]
-#[allow(dead_code)]
 pub(crate) fn open_dir_for_reading_unchecked(
     start: &fs::File,
     path: &Path,

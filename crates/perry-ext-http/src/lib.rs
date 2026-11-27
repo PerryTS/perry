@@ -1958,7 +1958,6 @@ mod tests;
 mod test_async_shims;
 
 // Suppress unused-import warnings for FFI-only types.
-#[allow(dead_code)]
 fn _force_link() -> Option<*mut ArrayHeader> {
     None
 }

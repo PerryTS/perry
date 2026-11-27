@@ -358,7 +358,7 @@ mod tests {
             let scope = perry_runtime::gc::RuntimeHandleScope::new();
             let response = js_response_new(std::ptr::null(), 201.0, std::ptr::null(), 0.0);
             let root = scope.root_nanbox_f64(response);
-            let headers = js_response_get_headers(response);
+            let _headers = js_response_get_headers(response);
             let response_id = handle_id(response);
             let dead = handle_id(js_response_new(
                 std::ptr::null(),
@@ -520,7 +520,7 @@ mod root_shape_tests {
                 0.0,
             ));
             let headers = js_response_get_headers(response.get_nanbox_f64());
-            unsafe { super::headers::headers_payload(headers) }
+            super::headers::headers_payload(headers)
                 .unwrap()
                 .store
                 .set("x-kept", "1");

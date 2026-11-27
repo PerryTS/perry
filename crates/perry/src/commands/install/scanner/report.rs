@@ -79,7 +79,7 @@ impl ScanReport {
             .filter(|f| matches!(f.severity, Severity::P0))
             .count()
     }
-
+    #[allow(dead_code)]
     #[allow(dead_code)] // #854: severity-count accessor, see p0_count.
     pub fn p1_count(&self) -> usize {
         self.findings

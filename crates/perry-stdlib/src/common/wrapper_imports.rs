@@ -19,6 +19,7 @@
 #[cfg(not(any(target_env = "msvc", target_os = "android")))]
 macro_rules! wrapper_symbols {
     ($(fn $name:ident($($arg:ident: $ty:ty),* $(,)?) $(-> $ret:ty)?;)*) => {
+        // Every wrapper is declared; each build calls the subset its modules use.
         #[allow(dead_code, improper_ctypes, clippy::too_many_arguments)]
         unsafe extern "C" {
             $(pub(crate) fn $name($($arg: $ty),*) $(-> $ret)?;)*

@@ -13,13 +13,11 @@
 use super::*;
 use crate::gen::Gen;
 use crate::model::{Cons, Model, NodeId, TOP};
-use crate::topstop::FlowArrival;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 #[derive(Default, Clone)]
 struct Flow {
-    arrivals: Vec<FlowArrival>,
     /// ⊤ creations other than a result rule writing its own dst.
     violations: Vec<String>,
     /// (byte offset, key, is_call) -> the site's operand is in FwdReach.
@@ -92,7 +90,7 @@ pub(crate) fn record(g: &Gen) {
             format!("class={} rule={rule} {}:{} {}", a.class, a.at.file(), a.at.line(), a.what)
         })
         .collect();
-    LAST.with_borrow_mut(|l| *l = Some(Flow { arrivals, violations, in_reach, top_nodes_outside }));
+    LAST.with_borrow_mut(|l| *l = Some(Flow { violations, in_reach, top_nodes_outside }));
 }
 
 fn run(src: &str) -> (ProgramFacts, Flow) {
