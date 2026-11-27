@@ -1161,6 +1161,19 @@ pub(crate) fn promise_proto_method(name: &str) -> Option<f64> {
     unsafe { js_promise_bound_method(std::ptr::null_mut(), name) }
 }
 
+/// The shape answers `Get(p, "then")` and `Get(p, "constructor")` for a native
+/// promise: its meta record holds every own key, accessor and its own
+/// `[[Prototype]]`, so a promise without one has none of them and inherits from
+/// %Promise.prototype%, whose `then` and `constructor` are locked built-in
+/// members (a compiled program cannot replace or delete them). Such a promise's
+/// `then` is the intrinsic and its `constructor` is %Promise%: one load, no
+/// by-name read. `promise_addr` names a live native Promise cell.
+#[inline(always)]
+pub(crate) fn promise_has_intrinsic_layout(promise_addr: usize) -> bool {
+    // SAFETY: the caller proved `promise_addr` is a live Promise cell.
+    unsafe { crate::object::cell_meta::promise_cell_meta(promise_addr as *const Promise).is_null() }
+}
+
 /// True iff the given promise has an own "constructor" expando property.
 /// Used by primitive_methods.rs to decide whether SpeciesConstructor must run.
 pub(crate) fn promise_has_own_constructor(promise_addr: usize) -> bool {
@@ -1176,6 +1189,9 @@ pub(crate) fn promise_has_own_constructor(promise_addr: usize) -> bool {
 /// %Promise%, and `await`/`resolve` otherwise call this `then` as a thenable.
 /// A promise with no recorded prototype is a plain intrinsic one: one load.
 pub(crate) fn promise_inherited_user_then(promise_addr: usize) -> Option<f64> {
+    if promise_has_intrinsic_layout(promise_addr) {
+        return None;
+    }
     crate::object::prototype_chain::object_static_prototype(promise_addr)?;
     let key = crate::string::js_string_from_bytes(b"then".as_ptr(), 4);
     if key.is_null() {

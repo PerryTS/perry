@@ -686,6 +686,17 @@ pub(crate) enum Task {
         u64,
         u64,
     ),
+    /// NewPromiseResolveThenableJob(outer, inner, %Promise.prototype.then%)
+    /// for a native `inner` whose `then` is the intrinsic (27.2.2.2): the
+    /// resolving functions are unobservable, so the job names both promises.
+    /// `inner` is the boxed promise; the ids are the job's async resource.
+    Adopt {
+        inner: f64,
+        outer: *mut Promise,
+        context: AsyncContextSnapshot,
+        async_id: u64,
+        trigger_async_id: u64,
+    },
 }
 
 // Global task queue for pending promise callbacks. Must be FIFO per
@@ -845,6 +856,7 @@ fn snap_pending_job(task: &Task) -> SnapPendingJob {
         Task::Microtask {
             callback, context, ..
         } => ("microtask", *callback, context.snap_init),
+        Task::Adopt { context, .. } => ("adopt", ptr::null(), context.snap_init),
     };
     SnapPendingJob {
         kind,

@@ -9,7 +9,8 @@ impl Task {
             | Task::PromiseAll(_, _, _, context)
             | Task::Inline(_, _, _, _, context)
             | Task::AsyncStep(_, _, _, _, context, _, _, _)
-            | Task::Microtask { context, .. } => context,
+            | Task::Microtask { context, .. }
+            | Task::Adopt { context, .. } => context,
         }
     }
 
@@ -19,7 +20,8 @@ impl Task {
             | Task::PromiseAll(_, _, _, context)
             | Task::Inline(_, _, _, _, context)
             | Task::AsyncStep(_, _, _, _, context, _, _, _)
-            | Task::Microtask { context, .. } => context,
+            | Task::Microtask { context, .. }
+            | Task::Adopt { context, .. } => context,
         }
     }
 }
