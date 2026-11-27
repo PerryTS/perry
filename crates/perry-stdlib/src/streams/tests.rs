@@ -1,4 +1,4 @@
-use super::transform::{run_web_compression_codec, split_utf8_prefix};
+use super::transform::{run_web_compression_codec, split_utf8_prefix, transform_write};
 use super::*;
 
 /// Stream tests share process-global registries and allocator state. Serialize
@@ -125,12 +125,16 @@ fn whole_body_collected_after_close_resolves() {
     }
 }
 
-/// Native bodies paused at zero credit whose only references are dropped on
-/// return: their sink contexts.
+/// Native bodies paused with `fill` bytes queued whose only references are
+/// dropped on return: their sink contexts.
 #[inline(never)]
-fn paused_native_bodies(count: usize, dropped: &std::rc::Rc<std::cell::Cell<u32>>) -> Vec<usize> {
+fn paused_native_bodies(
+    count: usize,
+    fill: usize,
+    dropped: &std::rc::Rc<std::cell::Cell<u32>>,
+) -> Vec<usize> {
     fn no_source(_: usize) {}
-    let chunk = vec![7u8; native::NATIVE_BODY_WINDOW];
+    let chunk = vec![7u8; fill];
     (0..count)
         .map(|_| {
             let (id, ctx) = alloc_native_readable(
@@ -141,7 +145,7 @@ fn paused_native_bodies(count: usize, dropped: &std::rc::Rc<std::cell::Cell<u32>
             );
             take_native_promise(id);
             unsafe { native_enqueue(id, &chunk) };
-            assert_eq!(native_capacity(ctx), 0, "a full window pauses the producer");
+            assert_eq!(native_capacity(ctx), native::NATIVE_BODY_WINDOW - fill);
             ctx
         })
         .collect()
@@ -171,7 +175,7 @@ fn scrub_stack() -> u64 {
 fn unreferenced_paused_native_body_is_reclaimed_and_reports_dead() {
     let _serial = serial_guard();
     let dropped = std::rc::Rc::new(std::cell::Cell::new(0u32));
-    let paused = paused_native_bodies(32, &dropped);
+    let paused = paused_native_bodies(32, native::NATIVE_BODY_WINDOW, &dropped);
     let delivering = delivering_native_bodies(8);
     scrub_stack();
     perry_runtime::gc::js_gc_collect();
@@ -198,6 +202,27 @@ fn unreferenced_paused_native_body_is_reclaimed_and_reports_dead() {
         "a pinned body must survive collection"
     );
     for ctx in paused.into_iter().chain(delivering) {
+        release_native(ctx);
+    }
+}
+
+/// The transport pauses below `NATIVE_PAUSE_CREDIT`, not only at zero: a body
+/// dropped with less credit than that left is reclaimed too.
+#[test]
+fn dropped_native_body_paused_below_the_pause_credit_is_reclaimed() {
+    let _serial = serial_guard();
+    let dropped = std::rc::Rc::new(std::cell::Cell::new(0u32));
+    let paused = paused_native_bodies(32, native::NATIVE_BODY_WINDOW - 4096, &dropped);
+    scrub_stack();
+    perry_runtime::gc::js_gc_collect();
+    perry_runtime::gc::js_gc_collect();
+    let dead = paused.iter().filter(|&&ctx| !native_alive(ctx)).count();
+    assert_eq!(dropped.get() as usize, dead);
+    assert!(
+        dead >= 24,
+        "only {dead} of 32 dropped bodies paused at 4096 bytes of credit were reclaimed"
+    );
+    for ctx in paused {
         release_native(ctx);
     }
 }

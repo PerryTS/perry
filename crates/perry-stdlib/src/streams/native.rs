@@ -18,8 +18,8 @@ pub(super) struct NativeSource {
 /// stream payload and the producer (one `Rc` count each), so the producer can
 /// always ask whether its stream still lives.
 ///
-/// While the producer may deliver (from submit until it pauses at zero
-/// credit) the stream object is pinned through its payload link, so a body
+/// While the producer may deliver (from submit until it pauses below
+/// [`NATIVE_PAUSE_CREDIT`]) the stream object is pinned through its payload link, so a body
 /// nobody has read yet stays alive. Paused, it is unpinned: a body the
 /// program dropped is collected, `Drop for ReadableStreamData` clears
 /// `alive` and counts the death on the producer's `dropped` cell, and the
@@ -120,6 +120,9 @@ pub(super) struct BodyConsumer {
 
 pub(super) const BODY_READER: usize = usize::MAX - 1;
 pub(crate) const NATIVE_BODY_WINDOW: usize = 64 * 1024;
+/// The transport pauses a streaming response whose credit falls below this
+/// (`turnloop_client::exchange`).
+pub(crate) const NATIVE_PAUSE_CREDIT: usize = 8192;
 
 /// A byte stream fed by a native producer, pinned until the producer
 /// pauses; returns the stream and the producer's sink context (release it
@@ -169,8 +172,9 @@ pub(crate) fn take_native_promise(stream: RsRef) -> Option<*mut Promise> {
     promise
 }
 
-/// How many more bytes the stream behind sink context `ctx` takes. At zero
-/// the producer pauses, so the stream is unpinned (see [`SourceToken`]).
+/// How many more bytes the stream behind sink context `ctx` takes. Below
+/// [`NATIVE_PAUSE_CREDIT`] the producer pauses, so the stream is unpinned
+/// (see [`SourceToken`]).
 pub(crate) fn native_capacity(ctx: usize) -> usize {
     let Some(stream) = native_stream(ctx) else {
         return 0;
@@ -181,7 +185,7 @@ pub(crate) fn native_capacity(ctx: usize) -> usize {
         }
         NATIVE_BODY_WINDOW.saturating_sub(s.queue_total_size as usize)
     });
-    if credit == 0 {
+    if credit < NATIVE_PAUSE_CREDIT {
         // SAFETY: as in `native_stream`.
         unsafe { token(ctx) }.unpin();
     }
