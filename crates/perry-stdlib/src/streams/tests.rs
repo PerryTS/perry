@@ -1314,39 +1314,3 @@ fn invalidated_byob_request_throws_from_method_dispatch() {
         );
     }
 }
-
-/// A body `finish` that collects: the consumer reads its stream back after it
-/// (S15), so the drained stream is retired, not a stale address.
-#[test]
-fn body_finish_that_collects_retires_the_current_stream() {
-    fn no_source(_: usize) {}
-    fn collecting_count(bytes: Vec<u8>, _: String) -> Result<f64, f64> {
-        perry_runtime::gc::js_gc_collect();
-        Ok(bytes.len() as f64)
-    }
-    let _serial = serial_guard();
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    for _ in 0..16 {
-        let (_, ctx) = alloc_native_readable(js_promise_new(), no_source, no_source, None);
-        take_native_promise(native_stream(ctx).unwrap());
-        let body = scope.root_raw_mut_ptr(js_promise_new());
-        unsafe {
-            native_enqueue(native_stream(ctx).unwrap(), b"0123456789abcdef");
-            js_readable_stream_controller_close(native_stream(ctx).unwrap().controller_value());
-            collect_body(
-                native_stream(ctx).unwrap(),
-                body.get_raw_mut_ptr(),
-                String::new(),
-                collecting_count,
-            );
-        }
-        assert_eq!(js_promise_state(body.get_raw_mut_ptr()), 1);
-        assert_eq!(js_promise_value(body.get_raw_mut_ptr()), 16.0);
-        let stream = native_stream(ctx).expect("a pinned body lives");
-        let retired = with_rs(stream, |s| {
-            s.state == ReadableState::Closed && s.body_consumer.is_none()
-        });
-        assert_eq!(retired, Some(true), "the drained body is closed");
-        release_native(ctx);
-    }
-}

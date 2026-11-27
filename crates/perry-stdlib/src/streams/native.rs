@@ -235,9 +235,10 @@ pub(crate) unsafe fn native_enqueue(stream: RsRef, bytes: &[u8]) {
         return;
     }
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = state::Held::new(&scope, id);
     let chunk = scope.root_nanbox_u64(alloc_uint8array_from_bytes(bytes));
     js_readable_stream_controller_enqueue(
-        controller_value(id),
+        controller_value(held.id()),
         f64::from_bits(chunk.get_nanbox_u64()),
     );
 }
@@ -261,8 +262,10 @@ pub(super) unsafe fn collect_chunk(id: usize, bits: u64) -> bool {
     {
         return false;
     }
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = state::Held::new(&scope, id);
     if let Some(bytes) = subclass::body_chunk_bytes(bits) {
-        collect_bytes(id, &bytes);
+        collect_bytes(held.id(), &bytes);
     }
     true
 }
@@ -292,8 +295,12 @@ pub(crate) unsafe fn collect_body(
 }
 
 pub(super) unsafe fn advance_body(id: usize) {
+    // Chunk extraction, `finish` and the pull allocate or run JS: the stream
+    // is rooted and its id read back after each.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = state::Held::new(&scope, id);
     loop {
-        let chunk = rs_rec(RsRef(id)).as_deref_mut().and_then(|s| {
+        let chunk = rs_rec(RsRef(held.id())).as_deref_mut().and_then(|s| {
             if s.body_consumer.is_some() {
                 s.pop_chunk()
             } else {
@@ -303,10 +310,10 @@ pub(super) unsafe fn advance_body(id: usize) {
         let Some(chunk) = chunk else {
             break;
         };
-        collect_chunk(id, chunk);
+        collect_chunk(held.id(), chunk);
     }
     let terminal = {
-        rs_rec(RsRef(id)).as_deref_mut().and_then(|s| {
+        rs_rec(RsRef(held.id())).as_deref_mut().and_then(|s| {
             if s.state != ReadableState::Readable && s.chunks_empty() {
                 let promise = s.body_consumer_promise();
                 s.set_body_consumer_promise(std::ptr::null_mut());
@@ -319,7 +326,6 @@ pub(super) unsafe fn advance_body(id: usize) {
         })
     };
     if let Some((c, promise, state, error)) = terminal {
-        let scope = perry_runtime::gc::RuntimeHandleScope::new();
         let promise = scope.root_raw_mut_ptr(promise);
         if state == ReadableState::Errored {
             js_promise_reject(promise.get_raw_mut_ptr(), f64::from_bits(error));
@@ -334,11 +340,11 @@ pub(super) unsafe fn advance_body(id: usize) {
         // could not retire it; nothing else reaches this stream again (#12862).
         // A closed stream whose queue just drained: ClearAlgorithms (error
         // already cleared them in error_pending).
-        readable_clear_algorithms(id);
-    } else if rs_rec(RsRef(id))
+        readable_clear_algorithms(held.id());
+    } else if rs_rec(RsRef(held.id()))
         .as_deref()
         .is_some_and(|s| s.body_consumer.is_some())
     {
-        maybe_pull_force(id);
+        maybe_pull_force(held.id());
     }
 }
