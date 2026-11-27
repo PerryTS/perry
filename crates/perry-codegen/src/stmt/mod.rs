@@ -1229,7 +1229,6 @@ fn stmt_variant_name(s: &Stmt) -> &'static str {
 // Silence the unused-import lint if lower_expr is not directly used here
 // (it is used via the `use` above, but rustc's dead-code checker can be
 // strict about helpers that only get called transitively).
-#[allow(dead_code)]
 fn _keep_anyhow_in_scope() -> anyhow::Error {
     anyhow!("")
 }

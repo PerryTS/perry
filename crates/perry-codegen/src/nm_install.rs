@@ -101,7 +101,7 @@ pub(crate) fn runtime_bucket_install_symbol(name: &str) -> Option<&'static str> 
 
 /// All dispatch-install symbols + the dynamic fallback — declared so codegen can
 /// emit calls to them.
-#[allow(dead_code)] // consumed only by codegen configurations that emit dispatch declarations
+#[cfg(test)] // the tests read it, and `scripts/link_absence.py` reads its source
 pub(crate) const NM_INSTALL_SYMBOLS: &[&str] = &[
     "js_nm_install_assert",
     "js_nm_install_async_hooks",

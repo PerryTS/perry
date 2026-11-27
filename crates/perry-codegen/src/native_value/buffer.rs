@@ -118,10 +118,7 @@ pub(crate) enum AliasState {
     // #854: alias-state variant matched by allows_noalias but not yet
     // constructed by any alias-guard emitter; kept as part of the serialized
     // AliasState contract.
-    #[allow(dead_code)]
-    NoAliasGuarded {
-        guard_id: String,
-    },
+    NoAliasGuarded { guard_id: String },
 }
 
 impl AliasState {

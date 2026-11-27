@@ -66,11 +66,10 @@
 //! audited predicate rather than against its own restatement.
 
 // `ReceiverDescriptorTable`, the poll boundary algebra and region formation
-// are production consumers. Inventory/lint helpers remain test-only, so keep
-// their allowance central rather than scattering per-item attributes.
-#![allow(dead_code)]
+// are production consumers; the inventory/lint helpers are `cfg(test)`.
 
 use crate::expr::{MaskedWindowArrayFact, PackedF64LoopFact};
+#[cfg(test)]
 use crate::loop_purity;
 use crate::native_value::BufferViewSlot;
 use perry_hir::{CompareOp, Expr, Stmt, UnaryOp};
@@ -131,6 +130,7 @@ impl RegionEnder {
     /// unwind safety is so easy to get accidentally right — and why a fact
     /// that is *written back* at region exit (a loop-carried accumulator) is
     /// not, because the unwind edge skips that exit block.
+    #[cfg(test)]
     pub(crate) fn is_fallthrough(self) -> bool {
         !matches!(self, RegionEnder::UnwindEdge)
     }
@@ -139,6 +139,7 @@ impl RegionEnder {
     /// call is both a fall-through relocation and an implicit unwind edge
     /// (its getter can throw), so a fact written back at region exit must
     /// refuse it.
+    #[cfg(test)]
     pub(crate) fn may_unwind(self) -> bool {
         !matches!(self, RegionEnder::BackEdgePoll)
     }
@@ -168,6 +169,7 @@ pub(crate) enum FactBoundary {
     /// (`ReceiverDescriptorTable::cold_arm_refreshes`).
     ColdArmRefresh,
     /// Nothing removes or downgrades it.
+    #[allow(dead_code)]
     Never,
 }
 
@@ -1257,6 +1259,7 @@ impl ReceiverDescriptorTable {
     }
 
     /// Whether any cold-arm entry is active (the call-emission backstop).
+    #[allow(dead_code)]
     pub(crate) fn has_cold_arm_entries(&self) -> bool {
         self.entries.iter().any(|entry| {
             matches!(&entry.data, ActiveReceiverData::Address { array_validation: Some(v), .. } if v.cold_arm.is_some())
@@ -1264,6 +1267,7 @@ impl ReceiverDescriptorTable {
     }
 
     /// The `valid` slots of every active cold-arm entry.
+    #[allow(dead_code)]
     pub(crate) fn cold_arm_valid_slots(&self) -> Vec<String> {
         self.entries
             .iter()
@@ -1385,6 +1389,7 @@ impl ReceiverDescriptorTable {
 }
 
 /// Check one descriptor against every ender in its region.
+#[cfg(test)]
 pub(crate) fn violations_for(
     desc: &ReceiverDescriptor,
     enders: &[RegionEnder],
@@ -1403,6 +1408,7 @@ pub(crate) fn violations_for(
 ///
 /// Returns the *first* reason found; an expression can qualify several ways
 /// and the caller only needs to know the region ends.
+#[allow(dead_code)]
 pub(crate) fn expr_region_ender(e: &Expr, is_inert: &dyn Fn(&Expr) -> bool) -> Option<RegionEnder> {
     expr_region_ender_with_trusted_operation(e, is_inert, &|_| None)
 }
@@ -1555,6 +1561,7 @@ fn expr_region_ender_with_trusted_operation(
 /// Duplicates are preserved: the count is meaningful to a caller forming
 /// maximal regions, and de-duplicating would hide a second ender of the same
 /// kind at a different point.
+#[cfg(test)]
 pub(crate) fn region_enders_in_stmts(
     stmts: &[Stmt],
     controls: &[&Expr],
@@ -1769,6 +1776,7 @@ fn enders_in_stmt(
 /// collection point. Requiring equality would force this model to inherit
 /// that imprecision and would make a `return` inside a region end it, which is
 /// wrong.
+#[cfg(test)]
 pub(crate) fn model_is_no_weaker_than_loop_purity(
     body: &[Stmt],
     controls: &[&Expr],
