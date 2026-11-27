@@ -239,16 +239,20 @@ pub(super) unsafe fn chunks_from_async_iterable(
         if js_nanbox_get_pointer(step_result) == 0 {
             break;
         }
-        // A `done` getter is JS: the result object is rooted across it.
-        let result = scope.root_nanbox_f64(step_result);
-        let result_obj = || js_nanbox_get_pointer(result.get_nanbox_f64()) as *const ObjectHeader;
-        let done_val = js_object_get_field_by_name(result_obj(), done_key.get_raw_const_ptr());
-        let done = f64::from_bits(done_val.bits());
-        if perry_runtime::value::js_is_truthy(done) != 0 {
-            break;
-        }
-        let item = js_object_get_field_by_name(result_obj(), value_key.get_raw_const_ptr());
-        chunks.push(scope.root_nanbox_u64(item.bits()));
+        // `done`/`value` getters are JS: the result object is rooted across
+        // them, in a step scope so it is released once its value is read.
+        let item = {
+            let step_scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let result = step_scope.root_nanbox_f64(step_result);
+            let result_obj =
+                || js_nanbox_get_pointer(result.get_nanbox_f64()) as *const ObjectHeader;
+            let done_val = js_object_get_field_by_name(result_obj(), done_key.get_raw_const_ptr());
+            if perry_runtime::value::js_is_truthy(f64::from_bits(done_val.bits())) != 0 {
+                break;
+            }
+            js_object_get_field_by_name(result_obj(), value_key.get_raw_const_ptr()).bits()
+        };
+        chunks.push(scope.root_nanbox_u64(item));
     }
 
     Some(finish(&chunks, None))

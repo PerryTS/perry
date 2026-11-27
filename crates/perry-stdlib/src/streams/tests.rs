@@ -1111,6 +1111,84 @@ fn attached_subclass_stream_payload_names_its_object() {
     );
 }
 
+extern "C" fn to_string_writing_inner(
+    closure: *const ClosureHeader,
+    _this: perry_runtime::closure::JsThis,
+) -> f64 {
+    let writable_id = perry_runtime::closure::js_closure_get_capture_f64(closure, 0) as usize;
+    let inner = js_string_from_bytes(b"inner".as_ptr(), 5);
+    unsafe {
+        transform_write(
+            writable_id,
+            f64::from_bits(JSValue::string_ptr(inner).bits()),
+        )
+    };
+    let outer = js_string_from_bytes(b"outer".as_ptr(), 5);
+    f64::from_bits(JSValue::string_ptr(outer).bits())
+}
+
+/// A chunk's `toString()` that writes to the same TextEncoderStream writer:
+/// the nested write is encoded by the codec too, never queued as an identity
+/// transform of the raw chunk.
+#[test]
+fn text_encoder_nested_write_during_coercion_is_encoded() {
+    let _serial = serial_guard();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let handle = scope.root_nanbox_f64(unsafe {
+        super::transform::alloc_transform_stream(
+            0,
+            0,
+            0,
+            Some(NativeTransformKind::TextEncoder),
+            1.0,
+        )
+    });
+    let readable_id = stream_id(unsafe { js_transform_stream_readable(handle.get_nanbox_f64()) });
+    let writable_id = stream_id(unsafe { js_transform_stream_writable(handle.get_nanbox_f64()) });
+    let to_string = scope.root_raw_mut_ptr(js_closure_alloc(
+        perry_runtime::fn_info!(to_string_writing_inner, 0; with_declared(0)),
+        1,
+    ));
+    perry_runtime::closure::js_closure_set_capture_f64(
+        to_string.get_raw_mut_ptr::<ClosureHeader>(),
+        0,
+        writable_id as f64,
+    );
+    let chunk_obj = scope.root_raw_mut_ptr(js_object_alloc(0, 1));
+    let key = js_string_from_bytes(b"toString".as_ptr(), 8);
+    perry_runtime::object::js_object_set_field_by_name(
+        chunk_obj.get_raw_mut_ptr::<ObjectHeader>(),
+        key,
+        f64::from_bits(
+            JSValue::pointer(to_string.get_raw_mut_ptr::<ClosureHeader>() as *const u8).bits(),
+        ),
+    );
+    let chunk = f64::from_bits(
+        JSValue::object_ptr(chunk_obj.get_raw_mut_ptr::<ObjectHeader>() as *mut u8).bits(),
+    );
+    unsafe { transform_write(writable_id, chunk) };
+
+    assert_eq!(
+        with_ws(WsRef(writable_id), |s| s.transform_pending_writes),
+        Some(0),
+        "no write took the identity path"
+    );
+    let mut texts = with_rs(RsRef(readable_id), |s| {
+        let mut texts = Vec::new();
+        while let Some(popped) = s.pop_chunk() {
+            assert!(
+                !JSValue::from_bits(popped).is_any_string(),
+                "every chunk is encoded, never the raw string"
+            );
+            texts.push(unsafe { read_bytes_from_chunk(popped) }.unwrap());
+        }
+        texts
+    })
+    .unwrap();
+    texts.sort();
+    assert_eq!(texts, [b"inner".to_vec(), b"outer".to_vec()]);
+}
+
 /// `releaseLock` detaches both sides: the released reader no longer names
 /// (and so no longer keeps) its stream, and releasing it again leaves the
 /// lock a newer reader holds.

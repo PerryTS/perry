@@ -233,6 +233,22 @@ pub(super) unsafe fn transform_write(writable_id: usize, chunk: f64) -> *mut Pro
             }
         }
     }
+    // A TextEncoder's string coercion is JS that can write to this writer: it
+    // runs while the codec is still in the record, so that write is encoded.
+    let encodes_text = transform_of_writable(WsRef(writable_id))
+        .and_then(|t| {
+            with_ts(t, |t| {
+                matches!(t.native, Some(NativeTransformKind::TextEncoder))
+            })
+        })
+        .unwrap_or(false);
+    let chunk = if encodes_text {
+        perry_runtime::value::js_nanbox_string(
+            perry_runtime::value::js_jsvalue_to_string(chunk) as i64
+        )
+    } else {
+        chunk
+    };
     let (transform_cb, readable_id, native) = transform_parts(writable_id, |t| t.transform_cb);
     let mut handled_native = false;
     let mut native_error = None;
