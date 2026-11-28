@@ -141,11 +141,13 @@ unsafe fn alloc_view_of_kind(class: ViewClass, elem_size: usize, bytes: &[u8]) -
 /// fresh Uint8Array remainder.
 unsafe fn fill_view_from_queue(stream_id: usize, view: &ViewInfo) -> usize {
     let mut filled = 0usize;
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = state::Held::new(&scope, stream_id);
     // Round capacity down to a whole number of elements.
     let cap = (view.byte_len / view.elem_size) * view.elem_size;
     while filled < cap {
         let chunk = {
-            match rs_rec(RsRef(stream_id)).as_deref_mut() {
+            match rs_rec(RsRef(held.id())).as_deref_mut() {
                 Some(s) => match s.pop_chunk() {
                     Some(c) => c,
                     None => break,
@@ -162,7 +164,7 @@ unsafe fn fill_view_from_queue(stream_id: usize, view: &ViewInfo) -> usize {
         filled += take;
         if take < bytes.len() {
             let remainder = alloc_uint8array_from_bytes(&bytes[take..]);
-            if let Some(s) = rs_rec(RsRef(stream_id)).as_deref_mut() {
+            if let Some(s) = rs_rec(RsRef(held.id())).as_deref_mut() {
                 s.unshift_chunk(remainder, (bytes.len() - take) as f64);
             }
             break;
@@ -172,8 +174,11 @@ unsafe fn fill_view_from_queue(stream_id: usize, view: &ViewInfo) -> usize {
 }
 
 unsafe fn reject_with_type_error(promise: *mut Promise, message: &str) -> *mut Promise {
-    reject_type_error(promise, message);
-    promise
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let promise = scope.root_raw_mut_ptr(promise);
+    let err = make_type_error_with_message(message);
+    js_promise_reject(promise.get_raw_mut_ptr(), f64::from_bits(err));
+    promise.get_raw_mut_ptr()
 }
 
 /// `getReader({ mode: "byob" })` routed through a direct
@@ -400,6 +405,15 @@ unsafe fn throw_if_invalidated(stream_id: usize) {
     }
 }
 
+/// Reject a popped read's promise, which only this frame references: it is
+/// rooted while the error allocates and read back after.
+unsafe fn reject_popped_type_error(promise: *mut Promise, message: &str) {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let promise = scope.root_raw_mut_ptr(promise);
+    let err = make_type_error_with_message(message);
+    js_promise_reject(promise.get_raw_mut_ptr(), f64::from_bits(err));
+}
+
 /// `ReadableStreamBYOBRequest.prototype.respond` on byte stream `stream_id`'s request.
 pub(super) fn byob_request_respond(stream_id: usize, bytes_written: f64) -> f64 {
     unsafe {
@@ -418,7 +432,7 @@ pub(super) fn byob_request_respond(stream_id: usize, bytes_written: f64) -> f64 
         };
         let Some(info) = view_info(view_bits) else {
             if let Some(pending) = with_rs(RsRef(stream_id), |s| s.byob_pop_front()).flatten() {
-                reject_type_error(pending.promise, "BYOB request view is no longer valid");
+                reject_popped_type_error(pending.promise, "BYOB request view is no longer valid");
             }
             return f64::from_bits(TAG_UNDEFINED);
         };
@@ -508,7 +522,7 @@ pub(super) unsafe fn service_pending_with_chunk(stream_id: usize, chunk_bits: u6
     let info = match view_info(pending.view_bits) {
         Some(info) => info,
         None => {
-            reject_type_error(pending.promise, "BYOB request view is no longer valid");
+            reject_popped_type_error(pending.promise, "BYOB request view is no longer valid");
             return true;
         }
     };
@@ -524,12 +538,13 @@ pub(super) unsafe fn service_pending_with_chunk(stream_id: usize, chunk_bits: u6
     // remainder and the result allocate.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let promise = scope.root_raw_mut_ptr(pending.promise);
+    let held = state::Held::new(&scope, stream_id);
     let cap = (info.byte_len / info.elem_size) * info.elem_size;
     let take = bytes.len().min(cap);
     std::ptr::copy_nonoverlapping(bytes.as_ptr(), info.data, take);
     if take < bytes.len() {
         let remainder = alloc_uint8array_from_bytes(&bytes[take..]);
-        if let Some(s) = rs_rec(RsRef(stream_id)).as_deref_mut() {
+        if let Some(s) = rs_rec(RsRef(held.id())).as_deref_mut() {
             if s.state == ReadableState::Readable {
                 s.push_chunk(remainder, (bytes.len() - take) as f64);
             }
@@ -552,8 +567,8 @@ pub(super) unsafe fn close_pending_byob(stream_id: usize) {
     // the empty views allocate.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let drained = scope.root_nanbox_f64(drained);
-    for pending in drained_pending(&drained) {
-        let (class, elem_size) = match view_info(pending.view_bits) {
+    for k in 0..drained_len(&drained) {
+        let (class, elem_size) = match view_info(drained_pending_at(&drained, k).view_bits) {
             Some(info) => (info.class, info.elem_size),
             None => (
                 ViewClass::Bytes(perry_runtime::buffer::bytes::Brand::Uint8Array),
@@ -562,7 +577,11 @@ pub(super) unsafe fn close_pending_byob(stream_id: usize) {
         };
         let empty = alloc_view_of_kind(class, elem_size, &[]);
         let result = build_iter_result(empty, true);
-        js_promise_resolve(pending.promise, f64::from_bits(result));
+        // Read after the allocations: the promise may have moved.
+        js_promise_resolve(
+            drained_pending_at(&drained, k).promise,
+            f64::from_bits(result),
+        );
     }
 }
 
@@ -573,23 +592,27 @@ pub(super) unsafe fn error_pending_byob(stream_id: usize, reason_bits: u64) {
     };
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let drained = scope.root_nanbox_f64(drained);
-    for pending in drained_pending(&drained) {
-        js_promise_reject(pending.promise, f64::from_bits(reason_bits));
+    let reason = scope.root_nanbox_u64(reason_bits);
+    for k in 0..drained_len(&drained) {
+        js_promise_reject(
+            drained_pending_at(&drained, k).promise,
+            f64::from_bits(reason.get_nanbox_u64()),
+        );
     }
 }
 
-/// The entries of a detached BYOB pending array (see
-/// `ReadableStreamData::take_byob_pending`), read through the caller's root
-/// at each step.
-fn drained_pending<'a>(
-    drained: &'a perry_runtime::gc::RuntimeHandle<'_>,
-) -> impl Iterator<Item = ByobPending> + 'a {
-    let n = objects::array_len(drained.get_nanbox_f64()) / 2;
-    (0..n).map(move |k| {
-        let array = drained.get_nanbox_f64();
-        ByobPending {
-            promise: state::promise_of(objects::array_get(array, 2 * k)),
-            view_bits: objects::array_get(array, 2 * k + 1).to_bits(),
-        }
-    })
+/// Entry count of a detached BYOB pending array (see
+/// `ReadableStreamData::take_byob_pending`).
+fn drained_len(drained: &perry_runtime::gc::RuntimeHandle<'_>) -> u32 {
+    objects::array_len(drained.get_nanbox_f64()) / 2
+}
+
+/// Entry `k`, read through the caller's root: a promise read before an
+/// allocation is stale after it.
+fn drained_pending_at(drained: &perry_runtime::gc::RuntimeHandle<'_>, k: u32) -> ByobPending {
+    let array = drained.get_nanbox_f64();
+    ByobPending {
+        promise: state::promise_of(objects::array_get(array, 2 * k)),
+        view_bits: objects::array_get(array, 2 * k + 1).to_bits(),
+    }
 }

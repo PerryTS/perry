@@ -1074,7 +1074,11 @@ fn controller_kind(data: &ReadableStreamData) -> (u32, &'static str) {
 
 /// Finish a stream object's birth: its payload link, its controller and its
 /// algorithms (`[start, pull, cancel, size]` raw closure pointers, 0 = none).
-fn born_rs(value: f64, controller: (u32, &'static str), algorithms: [i64; 4]) -> RsRef {
+fn born_rs(
+    value: f64,
+    controller: (u32, &'static str),
+    algorithms: &[Option<perry_runtime::gc::RuntimeHandle<'_>>; 4],
+) -> RsRef {
     // Nothing else roots the new stream across the controller's allocation.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let held = Held::new(&scope, RsRef::from_value(value).0);
@@ -1107,26 +1111,42 @@ fn born_rs(value: f64, controller: (u32, &'static str), algorithms: [i64; 4]) ->
     .into_iter()
     .zip(algorithms)
     {
+        let cb = cb
+            .as_ref()
+            .map_or(0, |root| root.get_raw_mut_ptr::<u8>() as i64);
         objects::set_slot(value, i, closure_value(cb));
     }
     r
 }
 
+/// The algorithms' closures, rooted: the stream's and controller's
+/// allocations can move them, so they are stored from these roots.
+fn root_algorithms<'s>(
+    scope: &'s perry_runtime::gc::RuntimeHandleScope,
+    algorithms: [i64; 4],
+) -> [Option<perry_runtime::gc::RuntimeHandle<'s>>; 4] {
+    algorithms.map(|cb| (cb != 0).then(|| scope.root_raw_mut_ptr(cb as *mut u8)))
+}
+
 /// A new ReadableStream object owning `data`.
 pub(super) fn alloc_rs(data: ReadableStreamData, algorithms: [i64; 4]) -> RsRef {
     let controller = controller_kind(&data);
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let algorithms = root_algorithms(&scope, algorithms);
     let value = objects::alloc_rs_object(data, 0);
-    born_rs(value, controller, algorithms)
+    born_rs(value, controller, &algorithms)
 }
 
 /// Make `this` (a subclass instance) a ReadableStream owning `data`; RsRef(0)
 /// when `this` cannot take it.
 pub(super) fn attach_rs_to(this: f64, data: ReadableStreamData, algorithms: [i64; 4]) -> RsRef {
     let controller = controller_kind(&data);
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let algorithms = root_algorithms(&scope, algorithms);
     if !objects::attach_rs(this, data, 0) {
         return RsRef(0);
     }
-    born_rs(this, controller, algorithms)
+    born_rs(this, controller, &algorithms)
 }
 
 /// The transform whose TransformStreamDefaultController band id is `id`

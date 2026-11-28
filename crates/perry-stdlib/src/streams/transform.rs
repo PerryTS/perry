@@ -234,25 +234,29 @@ pub(super) unsafe fn transform_write(writable_id: usize, chunk: f64) -> *mut Pro
         }
     }
     let (transform_cb, readable_id, native) = transform_parts(writable_id, |t| t.transform_cb);
-    let mut handled_native = false;
-    let mut native_error = None;
+    // The coercion and every allocation below can move the promise and the
+    // readable: both are read back from roots.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let promise_root = scope.root_raw_mut_ptr(promise);
+    let held = state::Held::new(&scope, readable_id);
     if let Some((t_id, mut native)) = native {
-        handled_native = true;
-        native_error = native_transform_write(&mut native, readable_id, chunk).err();
+        let error = native_transform_write(&mut native, readable_id, chunk)
+            .err()
+            .map(|bits| scope.root_nanbox_u64(bits));
         with_ts(t_id, |t| t.native = Some(native));
-    }
-    if let Some(error_bits) = native_error {
+        let promise = promise_root.get_raw_mut_ptr();
+        let Some(error) = error else {
+            js_promise_resolve(promise, f64::from_bits(TAG_UNDEFINED));
+            return promise;
+        };
         if readable_id != 0 {
             js_readable_stream_controller_error(
-                controller_value(readable_id),
-                f64::from_bits(error_bits),
+                controller_value(held.id()),
+                f64::from_bits(error.get_nanbox_u64()),
             );
         }
-        js_promise_reject(promise, f64::from_bits(error_bits));
-        return promise;
-    }
-    if handled_native {
-        js_promise_resolve(promise, f64::from_bits(TAG_UNDEFINED));
+        let promise = promise_root.get_raw_mut_ptr();
+        js_promise_reject(promise, f64::from_bits(error.get_nanbox_u64()));
         return promise;
     }
     // Spec/Node tick parity: the transformer's `transform()` runs as a promise
@@ -262,13 +266,22 @@ pub(super) unsafe fn transform_write(writable_id: usize, chunk: f64) -> *mut Pro
     // cadence (teepipe2.js) — which let a tee sibling's reader outrun the
     // pipeline (Next.js cold-start head reorder). Queue the invocation; the
     // write promise resolves in the job, after the transform enqueues.
+    let cb_root = scope.root_raw_mut_ptr(transform_cb as *mut u8);
+    let chunk_root = scope.root_nanbox_f64(chunk);
+    let writable = state::Held::new(&scope, writable_id);
     let job = perry_runtime::closure::js_closure_alloc(
         perry_runtime::fn_info!(transform_write_job, 0; with_declared(0)),
         5,
     );
-    perry_runtime::closure::closure_set_capture_ref(job, 0, transform_cb);
+    let (readable_id, writable_id) = (held.id(), writable.id());
+    let promise = promise_root.get_raw_mut_ptr();
+    perry_runtime::closure::closure_set_capture_ref(job, 0, cb_root.get_raw_mut_ptr::<u8>() as i64);
     super::capture_stream(job, 1, readable_id);
-    perry_runtime::closure::js_closure_set_capture_ptr(job, 2, chunk.to_bits() as i64);
+    perry_runtime::closure::js_closure_set_capture_ptr(
+        job,
+        2,
+        chunk_root.get_nanbox_f64().to_bits() as i64,
+    );
     perry_runtime::closure::closure_set_capture_ref(job, 3, promise as i64);
     super::capture_stream(job, 4, writable_id);
     // #6607: a `writer.close()` in the same synchronous run must not close the
@@ -995,10 +1008,14 @@ unsafe fn native_transform_write(
 ) -> Result<(), u64> {
     match native {
         NativeTransformKind::TextEncoder => {
+            // Coercion runs JS and the chunk allocates: the readable is read
+            // back from its root.
+            let scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let held = state::Held::new(&scope, readable_id);
             let text = js_string_value_to_string(chunk, true).unwrap_or_default();
             let bytes = alloc_uint8array_from_bytes(text.as_bytes());
             js_readable_stream_controller_enqueue(
-                controller_value(readable_id),
+                controller_value(held.id()),
                 f64::from_bits(bytes),
             );
             Ok(())

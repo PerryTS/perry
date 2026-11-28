@@ -262,44 +262,48 @@ pub(super) unsafe fn pull_deferred_byte_chunk(stream_id: usize, cb: i64) {
 }
 
 pub(super) unsafe fn close_pending(stream_id: usize) {
+    // Every allocation below can move the stream; its ref is read back from
+    // this root.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = state::Held::new(&scope, stream_id);
     native::advance_body(stream_id);
     // The detached batch keeps its promises alive while each result
-    // allocates; it is rooted and read back at every step.
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    // allocates; it is rooted and each promise is read after the result.
     let promises = scope.root_nanbox_f64(
-        with_rs(RsRef(stream_id), |s| s.take_read_requests())
+        with_rs(RsRef(held.id()), |s| s.take_read_requests())
             .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
     );
     for k in 0..objects::array_len(promises.get_nanbox_f64()) {
-        let p = state::promise_of(objects::array_get(promises.get_nanbox_f64(), k));
         let result = build_iter_result(TAG_UNDEFINED, true);
+        let p = state::promise_of(objects::array_get(promises.get_nanbox_f64(), k));
         js_promise_resolve(p, f64::from_bits(result));
     }
-    byob::close_pending_byob(stream_id);
+    byob::close_pending_byob(held.id());
     // ReadableStreamClose with the queue drained (or after the cancel
     // algorithm ran): the controller's ClearAlgorithms step.
-    readable_clear_algorithms(stream_id);
+    readable_clear_algorithms(held.id());
 }
 
 pub(super) unsafe fn error_pending(stream_id: usize, reason_bits: u64) {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let reason = scope.root_nanbox_u64(reason_bits);
+    let held = state::Held::new(&scope, stream_id);
     native::advance_body(stream_id);
     // The detached batch, rooted as in close_pending.
     let promises = scope.root_nanbox_f64(
-        with_rs(RsRef(stream_id), |s| s.take_read_requests())
+        with_rs(RsRef(held.id()), |s| s.take_read_requests())
             .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
     );
     for k in 0..objects::array_len(promises.get_nanbox_f64()) {
         let p = state::promise_of(objects::array_get(promises.get_nanbox_f64(), k));
         js_promise_reject(p, f64::from_bits(reason.get_nanbox_u64()));
     }
-    byob::error_pending_byob(stream_id, reason.get_nanbox_u64());
+    byob::error_pending_byob(held.id(), reason.get_nanbox_u64());
     // ReadableStreamDefaultControllerError / ReadableByteStreamControllerError
     // clear the source algorithms; on a TransformStream's readable side this
     // is TransformStreamError, which clears the transformer's too.
-    readable_clear_algorithms(stream_id);
-    if let Some(writable_id) = transform_writable_for_readable(stream_id) {
+    readable_clear_algorithms(held.id());
+    if let Some(writable_id) = transform_writable_for_readable(held.id()) {
         transform_clear_algorithms(writable_id);
     }
 }
