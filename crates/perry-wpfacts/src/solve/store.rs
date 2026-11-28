@@ -617,7 +617,28 @@ impl Model {
             Key::Named(a) => self.index_slot_atom(a),
             _ => None,
         };
-        let key = if slot.is_some() { self.elem_key() } else { key };
+        // Rule REQLIT: on an ordinary object (no array-like, no String
+        // wrapper, no rest array) the one index is the own property its
+        // canonical numeric String names (ECMA-262 7.1.19, 10.1.9.2
+        // OrdinarySetWithOwnDescriptor: CreateDataProperty of that key).
+        let named_index = match slot {
+            Some(i)
+                if t != TOP
+                    && !self.is_marker(t)
+                    && !self.is_rest_arr(t)
+                    && !self.is_array_like(t)
+                    && !self.may_wrap_string(t) =>
+            {
+                Some(self.atom(&i.to_string()))
+            }
+            _ => None,
+        };
+        let slot = slot.filter(|_| named_index.is_none());
+        let key = match (named_index, slot) {
+            (Some(a), _) => Key::Named(a),
+            (None, Some(_)) => self.elem_key(),
+            (None, None) => key,
+        };
         let slot = slot.filter(|_| self.is_rest_arr(t));
         // A class private field: what its class's code stores (`private_field`);
         // on an object of this unit, its own field too.

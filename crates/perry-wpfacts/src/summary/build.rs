@@ -1026,6 +1026,16 @@ pub(super) fn build_summaries(m: &mut Model) {
         if s.switch.is_none() && s.called.is_none() {
             s.switch = keyed_param(s, &param_nodes).map(|j| (j, Vec::new()));
         }
+        // Rule REQLIT: a parameter used as a computed key runs per Number
+        // literal (`Summary::numkey`).
+        if s.switch.is_none() && s.called.is_none() {
+            s.numkey = num_key_param(s);
+        }
+        let keyed = match &s.switch {
+            Some((j, labels)) if labels.is_empty() && s.called.is_none() => Some(*j),
+            _ => s.numkey,
+        };
+        s.key_copies = keyed.map_or(Vec::new(), |j| param_copies(s, s.params[j as usize]));
         if s.switch.is_none() {
             s.edge_reach = Default::default();
             s.cons_reach = Vec::new();
@@ -1160,6 +1170,53 @@ fn switch_param(
 /// binding; an argument passes the string itself). GLTFLoader
 /// `GLTFRegistry.get(key)`, `add(key, object)`; three.js `Cache.get(key)`,
 /// `add(key, file)` (`isBlobURL(key)`).
+/// Rule REQLIT (`Summary::numkey`): the first parameter that is the key
+/// node itself of a computed read or store of the body, never written
+/// (`rel`), no other parameter's binding and not the result, `this` or the
+/// rest. Any other use of it is exact in a run of one Number: the run's
+/// parameter holds that Number alone.
+fn num_key_param(s: &Summary) -> Option<u32> {
+    (0..s.params.len())
+        .find(|&j| {
+            let p = s.params[j];
+            is_slot(p)
+                && s.rel.get(j).is_some_and(|&r| r)
+                && ![s.ret, s.this, s.rest].contains(&p)
+                && !s.params.iter().enumerate().any(|(i, &q)| i != j && q == p)
+                && s.cons.iter().any(|(h, c)| match c {
+                    Cons::IdxLoad { idx, .. } | Cons::IdxOwnLoad { idx, .. } => *idx == p,
+                    Cons::StoreIndexed { .. } => *h == p,
+                    _ => false,
+                })
+        })
+        .map(|j| j as u32)
+}
+
+/// Rule REQLIT (`Summary::key_copies`): parameter slot `p` and the local
+/// slots only the set writes, transitively (no parameter, result, `this`
+/// or rest).
+fn param_copies(s: &Summary, p: NodeId) -> Vec<NodeId> {
+    let mut k = vec![p];
+    let mut i = 0;
+    while i < k.len() {
+        let x = k[i];
+        i += 1;
+        for &(a, b) in &s.edges {
+            if a != x
+                || k.contains(&b)
+                || !is_slot(b)
+                || s.params.contains(&b)
+                || [s.ret, s.this, s.rest].contains(&b)
+                || s.edges.iter().any(|&(c, d)| d == b && !k.contains(&c))
+            {
+                continue;
+            }
+            k.push(b);
+        }
+    }
+    k
+}
+
 fn keyed_param(s: &Summary, param_nodes: &FxHashSet<NodeId>) -> Option<u32> {
     // The parameter and the locals only it writes (the body's binding of
     // the parameter is a copy of it): each is a key and nothing else.

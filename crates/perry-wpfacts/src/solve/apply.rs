@@ -2798,9 +2798,12 @@ impl Model {
                 if index && self.index_store_done.insert((n, o, src, site, 1)) {
                     // A key that is one numeric literal and nothing else
                     // writes that index alone: a rest array's index slot
-                    // (`store_into`), any other holder's elements.
+                    // (`store_into`), an ordinary object's own property of
+                    // that name, any other holder's elements. So does the
+                    // key of a run of one Number (rule REQLIT, `key_nodes`).
                     let one = self
                         .num_literal_index(n)
+                        .or_else(|| self.num_run_key(n))
                         .filter(|_| prim == prim::NUM && index_strs.is_empty());
                     let ek = match one {
                         Some(i) => Key::Named(self.atom(&format!("[[Index{i}]]"))),

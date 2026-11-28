@@ -458,6 +458,7 @@ pub(crate) fn run(
             .filter(|s| matches!(s.verdict, perry_wpfacts::Verdict::KnownObjectStore))
             .count();
         eprintln!("perry: wpfacts: {st_known} known-object stores");
+        eprintln!("perry: wpfacts: {} runs of one Number literal", s.num_runs);
         eprintln!(
             "perry: wpfacts: {} sites rest on the native-extern assumption",
             pf.native_extern_sites.len()

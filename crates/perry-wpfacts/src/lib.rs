@@ -275,6 +275,8 @@ pub struct Stats {
     pub solver_calls: u64,
     /// Closure contexts made (design §14.2).
     pub contexts: u64,
+    /// Rule REQLIT: summary runs of one Number literal.
+    pub num_runs: u64,
     /// Solve work done (see `FactsConfig::max_work`).
     pub work: u64,
     /// The solve hit its budget: no facts were claimed.
@@ -1382,6 +1384,7 @@ fn compute_act<'a>(
         composed: g.m.sum.ncomposed as u64,
         solver_calls: g.m.solver_made,
         contexts: g.m.sum.ctx_nodes.len() as u64,
+        num_runs: g.m.sum.insts.iter().filter(|i| g.m.num_run_of(i.val).is_some()).count() as u64,
         work: g.m.work.get(),
         aborted: g.m.aborted,
         widened: g.m.widened,

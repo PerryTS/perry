@@ -132,8 +132,11 @@ impl Model {
                 return self.enum_read_tok(idx, t, dst, shape);
             }
         }
-        // A for-in run's key (FVA 4.3b): `o[k]` reads that one key.
-        if let Some(&a) = self.key_nodes.get(&idx) {
+        // A for-in run's key (FVA 4.3b): `o[k]` reads that one key. The key
+        // of a run of one Number (rule REQLIT) on an array-like reads as
+        // any Number key does (its elements, 10.4.2).
+        let num_arr = self.num_run_key(idx).is_some() && (t == TOP || self.is_array_like(t));
+        if let Some(&a) = self.key_nodes.get(&idx).filter(|_| !num_arr) {
             self.load_from(origin, t, Key::Named(a), dst);
             return;
         }
