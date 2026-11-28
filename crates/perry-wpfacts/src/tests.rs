@@ -1685,6 +1685,7 @@ mod number_bigint_ns;
 mod realm_object_proto_member;
 
 mod accessor_from_census;
+mod accessor_mix_per_kind;
 mod accown1;
 mod accregion;
 mod accsite1;
@@ -1752,6 +1753,7 @@ mod navigator_decl;
 mod navigator_store;
 mod realmval;
 mod global_all;
+mod namespace_any_read;
 mod amp_loop;
 pub(crate) mod amp_flow;
 mod amp_k3;

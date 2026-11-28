@@ -1148,7 +1148,7 @@ pub(crate) unsafe fn probe_set_keyed(
     let Some((key, hash)) = computed_key(key_bits) else {
         return false;
     };
-    perry_probe_set(dir, obj_bits, key, hash, value) != 0
+    perry_probe_set(dir, obj_bits, key, hash, value) == 1
 }
 
 /// Whether a table admission refuses a name whose lead `first` sorts below
