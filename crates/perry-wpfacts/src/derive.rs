@@ -1779,7 +1779,13 @@ fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<SiteFacts> {
         // `class_id(this) == C`, on C's instances only: E0 when it is T0
         // over C's layout (the generic body keeps the full site). A
         // parameter typed with a class type is guarded the same way.
-        if let Verdict::No(_) = verdict {
+        // OWNABS1: a HARD receiver of an OwnDataOrAbsent verdict is one only
+        // value-free marks made HARD (`judge` on a layout unstable through
+        // HARD marks); the site was refused before that claim, so the guard
+        // still judges it: E0 when C's instances are T0 over C's layout.
+        let own_hard = verdict == Verdict::OwnDataOrAbsent
+            && toks.iter().any(|t| m.hard.contains_key(t));
+        if matches!(verdict, Verdict::No(_)) || own_hard {
             let guarded = recvs
                 .iter()
                 .map(|r| {
@@ -2536,6 +2542,23 @@ fn judge(
                             fixed_shape = false;
                             continue;
                         }
+                    }
+                    // OWNABS1: a layout that is not stable only through HARD
+                    // marks (no escape, a stable chain) still answers the
+                    // token claim of a read: each receiver whose own marks
+                    // store no value (`own_data_or_absent_why`: deletes and
+                    // named data definitions, `hard_unseeded`) holds the key
+                    // as own data or not at all (ECMA-262 10.1.10, 10.1.8.1).
+                    // The claim names no slot: the read keeps the shape
+                    // lookup (a delete moves later slots at run time).
+                    if !s.is_call
+                        && tf.escape.is_none()
+                        && tf.chain.is_none()
+                        && own_data_or_absent_tok(m, t, key, s.key)
+                    {
+                        own_or_absent += 1;
+                        fixed_shape = false;
+                        continue;
                     }
                     let why = if let Some(e) = &tf.escape {
                         format!("escape: {e}")
@@ -4265,8 +4288,26 @@ fn own_data_or_absent_why(m: &Model, t: Tok, key: &str, a: Atom) -> Result<(), S
     if relinked && !m.json_relink.contains(&t) {
         return Err("__proto__ relink".into());
     }
+    // OWNABS1: a HARD mark that stores no value keeps the claim. A delete
+    // (13.5.1.2, OrdinaryDelete 10.1.10) removes one own key or none: no
+    // value, no accessor, no [[Prototype]] write; a named data definition
+    // (rule D1, 10.1.6.3) gives its one key the descriptor's value as data
+    // (a key it creates stays refused below: `defined_keys`). After any
+    // number of them each key is own data or absent. Every other mark
+    // (an accessor or computed definition, an escape to unknown code)
+    // seeds the object and leaves `hard_unseeded` (`mark_hard_as`). An
+    // exposed typed array (rule B1E) is unseeded too, but it has no
+    // layout facts and is no `JSON.parse` object: it never reaches here.
+    // Unknown code must not have the object either (its writes are no
+    // program store): an escape refuses.
     if let Some((k, r)) = m.hard.get(&t) {
-        return Err(format!("hard: {} {}", k.code(), m.reasons[*r as usize]));
+        let why = format!("hard: {} {}", k.code(), m.reasons[*r as usize]);
+        if !m.hard_unseeded.contains(&t) {
+            return Err(why);
+        }
+        if let Some(e) = m.writer_escape_why(t) {
+            return Err(format!("{why} (escape: {e})"));
+        }
     }
     if let Some(k) = m.accessor_keys.get(&t).filter(|k| !k.is_empty()) {
         return Err(format!("accessor keys on the token ({})", k.len()));
