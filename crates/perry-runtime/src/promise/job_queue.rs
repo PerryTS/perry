@@ -54,6 +54,11 @@ pub(crate) fn discard_cancelled_guest_jobs() {
 pub(super) fn pop_task() -> Option<Task> {
     TASK_QUEUE.with(|queue| {
         let mut queue = queue.borrow_mut();
+        // FIFO: the oldest eligible job. The front one is that job unless a
+        // guest task's domain makes it ineligible.
+        if queue.front()?.job_context().job_is_eligible() {
+            return queue.pop_front();
+        }
         let index = queue
             .iter()
             .position(|task| task.job_context().job_is_eligible())?;

@@ -70,27 +70,7 @@ pub fn scan_promise_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
         }
     });
 
-    super::microtasks::CURRENT_MICROTASK_PROMISE.with(|c| {
-        let mut promise = c.get();
-        if visitor.visit_raw_mut_ptr_slot(&mut promise) {
-            c.set(promise);
-        }
-    });
-    super::microtasks::CURRENT_MICROTASK_CALLBACK.with(|c| {
-        let mut callback = c.get();
-        if visitor.visit_raw_const_ptr_slot(&mut callback) {
-            c.set(callback);
-        }
-    });
-    super::microtasks::CURRENT_MICROTASK_VALUE.with(|c| {
-        visitor.visit_cell_f64_slot(c);
-    });
-    super::microtasks::CURRENT_MICROTASK_NEXT.with(|c| {
-        let mut next = c.get();
-        if visitor.visit_raw_mut_ptr_slot(&mut next) {
-            c.set(next);
-        }
-    });
+    super::microtasks::scan_running_jobs_mut(visitor);
 
     INLINE_TRAP.with(|c| {
         let mut trap = c.get();
@@ -120,18 +100,15 @@ pub fn scan_promise_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
 }
 
 const PROMISE_SCAN_TASK_QUEUE: u8 = 0;
-const PROMISE_SCAN_CURRENT_MICROTASK_PROMISE: u8 = 1;
-const PROMISE_SCAN_CURRENT_MICROTASK_CALLBACK: u8 = 2;
-const PROMISE_SCAN_CURRENT_MICROTASK_VALUE: u8 = 3;
-const PROMISE_SCAN_CURRENT_MICROTASK_NEXT: u8 = 4;
-const PROMISE_SCAN_INLINE_TRAP: u8 = 5;
+const PROMISE_SCAN_RUNNING_JOBS: u8 = 1;
+const PROMISE_SCAN_INLINE_TRAP: u8 = 2;
 // #8193 removed PROMISE_SCAN_ASYNC_STEP_GUARD: the only slot it visited was
 // `AsyncStepGuard::last_closure`, a write-only raw closure address that this
 // pass rekeyed and nothing pruned. The field is gone, so the phase has nothing
 // left to scan and the ordinals close up behind it.
-const PROMISE_SCAN_PREV_CONTEXTS: u8 = 10;
-const PROMISE_SCAN_SCHEDULED_RESOLVES: u8 = 11;
-const PROMISE_SCAN_DONE: u8 = 12;
+const PROMISE_SCAN_PREV_CONTEXTS: u8 = 3;
+const PROMISE_SCAN_SCHEDULED_RESOLVES: u8 = 4;
+const PROMISE_SCAN_DONE: u8 = 5;
 
 #[derive(Default)]
 pub(crate) struct PromiseRootScanState {
@@ -173,18 +150,7 @@ pub(crate) fn scan_promise_roots_mut_step(
     while state.phase != PROMISE_SCAN_DONE {
         let done = match state.phase {
             PROMISE_SCAN_TASK_QUEUE => scan_task_queue_step(visitor, state, remaining),
-            PROMISE_SCAN_CURRENT_MICROTASK_PROMISE => {
-                scan_current_microtask_promise_step(visitor, remaining)
-            }
-            PROMISE_SCAN_CURRENT_MICROTASK_CALLBACK => {
-                scan_current_microtask_callback_step(visitor, remaining)
-            }
-            PROMISE_SCAN_CURRENT_MICROTASK_VALUE => {
-                scan_current_microtask_value_step(visitor, remaining)
-            }
-            PROMISE_SCAN_CURRENT_MICROTASK_NEXT => {
-                scan_current_microtask_next_step(visitor, remaining)
-            }
+            PROMISE_SCAN_RUNNING_JOBS => scan_running_jobs_step(visitor, remaining),
             PROMISE_SCAN_INLINE_TRAP => scan_inline_trap_step(visitor, state, remaining),
             PROMISE_SCAN_PREV_CONTEXTS => scan_prev_contexts_step(visitor, state, remaining),
             PROMISE_SCAN_SCHEDULED_RESOLVES => {
@@ -404,64 +370,15 @@ fn scan_task_slot_microtask(
     )
 }
 
-fn scan_current_microtask_promise_step(
+/// The running job frames are few (one per nested runner): one unit of work.
+fn scan_running_jobs_step(
     visitor: &mut crate::gc::RuntimeRootVisitor<'_>,
     remaining: &mut usize,
 ) -> bool {
     if !consume_root_work(remaining) {
         return false;
     }
-    super::microtasks::CURRENT_MICROTASK_PROMISE.with(|c| {
-        let mut promise = c.get();
-        if visitor.visit_raw_mut_ptr_slot(&mut promise) {
-            c.set(promise);
-        }
-    });
-    true
-}
-
-fn scan_current_microtask_callback_step(
-    visitor: &mut crate::gc::RuntimeRootVisitor<'_>,
-    remaining: &mut usize,
-) -> bool {
-    if !consume_root_work(remaining) {
-        return false;
-    }
-    super::microtasks::CURRENT_MICROTASK_CALLBACK.with(|c| {
-        let mut callback = c.get();
-        if visitor.visit_raw_const_ptr_slot(&mut callback) {
-            c.set(callback);
-        }
-    });
-    true
-}
-
-fn scan_current_microtask_value_step(
-    visitor: &mut crate::gc::RuntimeRootVisitor<'_>,
-    remaining: &mut usize,
-) -> bool {
-    if !consume_root_work(remaining) {
-        return false;
-    }
-    super::microtasks::CURRENT_MICROTASK_VALUE.with(|c| {
-        visitor.visit_cell_f64_slot(c);
-    });
-    true
-}
-
-fn scan_current_microtask_next_step(
-    visitor: &mut crate::gc::RuntimeRootVisitor<'_>,
-    remaining: &mut usize,
-) -> bool {
-    if !consume_root_work(remaining) {
-        return false;
-    }
-    super::microtasks::CURRENT_MICROTASK_NEXT.with(|c| {
-        let mut next = c.get();
-        if visitor.visit_raw_mut_ptr_slot(&mut next) {
-            c.set(next);
-        }
-    });
+    super::microtasks::scan_running_jobs_mut(visitor);
     true
 }
 
@@ -610,10 +527,7 @@ pub(crate) fn test_seed_promise_scanner_roots(
         stack.clear();
         stack.push(context.clone());
     });
-    super::microtasks::CURRENT_MICROTASK_PROMISE.with(|c| c.set(promise_ptr));
-    super::microtasks::CURRENT_MICROTASK_CALLBACK.with(|c| c.set(callback_ptr));
-    super::microtasks::CURRENT_MICROTASK_VALUE.with(|c| c.set(value));
-    super::microtasks::CURRENT_MICROTASK_NEXT.with(|c| c.set(next_ptr));
+    super::microtasks::test_set_running_jobs(&[(promise_ptr, callback_ptr, value, next_ptr)]);
     INLINE_TRAP.with(|c| {
         c.set(InlineTrap {
             trap_next: next_ptr,
@@ -679,18 +593,12 @@ pub(crate) fn test_promise_scanner_snapshot() -> TestPromiseScannerSnapshot {
             snapshot.async_step_value_bits = value.to_bits();
         }
     });
-    super::microtasks::CURRENT_MICROTASK_PROMISE.with(|c| {
-        snapshot.current_microtask_promise_ptr = c.get() as usize;
-    });
-    super::microtasks::CURRENT_MICROTASK_CALLBACK.with(|c| {
-        snapshot.current_microtask_callback_ptr = c.get() as usize;
-    });
-    super::microtasks::CURRENT_MICROTASK_VALUE.with(|c| {
-        snapshot.current_microtask_value_bits = c.get().to_bits();
-    });
-    super::microtasks::CURRENT_MICROTASK_NEXT.with(|c| {
-        snapshot.current_microtask_next_ptr = c.get() as usize;
-    });
+    if let Some((promise, callback, value_bits, next)) = super::microtasks::test_running_job(0) {
+        snapshot.current_microtask_promise_ptr = promise;
+        snapshot.current_microtask_callback_ptr = callback;
+        snapshot.current_microtask_value_bits = value_bits;
+        snapshot.current_microtask_next_ptr = next;
+    }
     INLINE_TRAP.with(|c| {
         let trap = c.get();
         snapshot.inline_trap_next_ptr = trap.trap_next as usize;
@@ -718,10 +626,7 @@ pub(crate) fn test_promise_scanner_snapshot() -> TestPromiseScannerSnapshot {
 pub(crate) fn test_clear_promise_scanner_roots() {
     TASK_QUEUE.with(|q| q.borrow_mut().clear());
     MICROTASK_PREV_CONTEXTS.with(|stack| stack.borrow_mut().clear());
-    super::microtasks::CURRENT_MICROTASK_PROMISE.with(|c| c.set(std::ptr::null_mut()));
-    super::microtasks::CURRENT_MICROTASK_CALLBACK.with(|c| c.set(std::ptr::null()));
-    super::microtasks::CURRENT_MICROTASK_VALUE.with(|c| c.set(0.0));
-    super::microtasks::CURRENT_MICROTASK_NEXT.with(|c| c.set(std::ptr::null_mut()));
+    super::microtasks::test_set_running_jobs(&[]);
     INLINE_TRAP.with(|c| c.set(InlineTrap::empty()));
     super::combinators::SCHEDULED_RESOLVES.with(|q| q.borrow_mut().clear());
 }
@@ -789,7 +694,7 @@ pub(crate) fn test_async_step_thunk_cache() -> (usize, usize, usize) {
 
 #[cfg(test)]
 pub(crate) fn test_current_microtask_value() -> f64 {
-    super::microtasks::CURRENT_MICROTASK_VALUE.with(|c| c.get())
+    super::microtasks::RUNNING_JOBS.with(|jobs| jobs.borrow().last().map_or(0.0, |j| j.value))
 }
 
 /// Promise.withResolvers<T>() — returns an object with { promise, resolve, reject }.
