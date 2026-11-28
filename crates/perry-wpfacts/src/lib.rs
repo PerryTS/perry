@@ -1384,7 +1384,7 @@ fn compute_act<'a>(
         composed: g.m.sum.ncomposed as u64,
         solver_calls: g.m.solver_made,
         contexts: g.m.sum.ctx_nodes.len() as u64,
-        num_runs: g.m.sum.insts.iter().filter(|i| g.m.num_run_of(i.val).is_some()).count() as u64,
+        num_runs: g.m.sum.insts.iter().filter(|i| g.m.num_run_of(i.f, i.val).is_some()).count() as u64,
         work: g.m.work.get(),
         aborted: g.m.aborted,
         widened: g.m.widened,

@@ -1425,10 +1425,14 @@ impl Model {
         self.atom(&format!("\u{1}numrun\u{1}{i}"))
     }
 
-    /// Rule REQLIT: the Number a run key `val` is the run of
-    /// (`num_run_val`).
-    pub(crate) fn num_run_of(&self, val: u32) -> Option<u32> {
+    /// Rule REQLIT: the Number a run of `f` keyed `val` is the run of
+    /// (`num_run_val`). The key of a run of a called parameter is a
+    /// function value, no atom (`Inst::val`): no Number run.
+    pub(crate) fn num_run_of(&self, f: FnIdx, val: u32) -> Option<u32> {
         if val == NO_VAL || is_prim_val(val) {
+            return None;
+        }
+        if self.sum.of.get(&f).map_or(true, |s| s.called.is_some()) {
             return None;
         }
         self.atoms[val as usize]
@@ -2037,10 +2041,7 @@ impl Model {
         // only it writes hold that Number (ECMA-262 10.2.1), and a computed
         // access under one of them names the one key its ToPropertyKey
         // spells (7.1.19: the canonical numeric String; `key_nodes`).
-        let num = match s.called.is_none() {
-            true => self.num_run_of(val),
-            false => None,
-        };
+        let num = self.num_run_of(f, val);
         if let Some(num) = num {
             let a = self.atom(&num.to_string());
             for &c in &s.key_copies {
@@ -2333,10 +2334,7 @@ impl Model {
             }
         };
         let by_str = self.sum.of[&f].called.is_none();
-        let by_num = match by_str {
-            true => self.num_run_of(val),
-            false => None,
-        };
+        let by_num = self.num_run_of(f, val);
         for i in 0..terms.len() {
             if i == vj && terms[i] != NO_NODE {
                 if by_num.is_some() {
