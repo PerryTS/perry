@@ -2380,9 +2380,10 @@ pub struct Model {
     /// (`CtorPhase::birth_defines`), on the defining class's template.
     pub birth_attrs: FxHashMap<(TmplId, Atom), u8>,
     pub hard: FxHashMap<Tok, (Hard, u32)>,
-    /// Tokens HARD only through named data definitions (rule D1): their
-    /// any-key field has no "written by unknown code" seed yet; the first
-    /// HARD mark of another kind gives it (`mark_hard_as`).
+    /// Tokens HARD only through named data definitions (rule D1) and
+    /// deletes (DELSEED1: a delete stores no value): their any-key field has
+    /// no "written by unknown code" seed yet; the first HARD mark of another
+    /// kind gives it (`mark_hard_as`).
     pub hard_unseeded: crate::pts::FxHashSet<Tok>,
     pub escaped: FxHashMap<Tok, u32>,
     /// `escaped` as a bitset by token (the hot membership test).

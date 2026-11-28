@@ -1700,6 +1700,19 @@ impl Model {
         if lock_delete {
             return;
         }
+        // DELSEED1: a delete stores no value (ECMA-262 13.5.1.2,
+        // OrdinaryDelete 10.1.10): it may make own keys of `t` absent, never
+        // present, and gives no key a value. A read of a deleted key finds
+        // it absent (OrdinaryGet 10.1.8.1): `undefined` (an array's hole, a
+        // key an own-key test saw before the delete), or the chain's member
+        // (`keys_unsure` above). So its any-key field gets `undefined` alone,
+        // not every primitive: the object stays unseeded until a mark that
+        // may store a value (`hard_unseeded`).
+        if kind == Hard::E7Delete {
+            let any = self.any_key_node(t);
+            self.add_prim(any, prim::UNDEF);
+        }
+        let seed = seed && kind != Hard::E7Delete;
         // Rule B1E: an exposed buffer (B1: a `.buffer` read, a view over a
         // buffer another holder has) lets others write the view's BYTES
         // only, read back through an integer index as Numbers (BigInts,
@@ -1758,8 +1771,8 @@ impl Model {
         }
     }
 
-    /// Deleting / redefining can move values or install accessors: the
-    /// fields of HARD `t` are written by unknown code as well.
+    /// Redefining can install accessors or values: the fields of HARD `t`
+    /// are written by unknown code as well (a delete writes none, DELSEED1).
     fn seed_hard_fields(&mut self, t: Tok) {
         let any = self.any_key_node(t);
         self.add_prim(any, prim::ALL);
