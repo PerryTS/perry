@@ -1683,6 +1683,7 @@ mod number_bigint_ns;
 mod realm_object_proto_member;
 
 mod accessor_from_census;
+mod accessor_mix_per_kind;
 mod accown1;
 mod accregion;
 mod accsite1;

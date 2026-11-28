@@ -3184,6 +3184,17 @@ fn accessor_verdict(
 ) -> Verdict {
     acc.sort_unstable();
     acc.dedup();
+    // STATIC1: a read whose receivers resolve the key to a getter for some
+    // and to own data or an absent key for others is decided per receiver
+    // (OrdinaryGet, ECMA-262 10.1.8.1): each getter arm calls the one
+    // accessor function its chain holds (`accessor_one`), each other arm
+    // is decided by its own rule (`others`). The site is `PerKind`: no
+    // claim, the emitted read stays the generic [[Get]] (`AccessorGet`'s
+    // direct call needs one getter for every receiver), so no check is
+    // added.
+    if others > 0 && !set {
+        return Verdict::PerKind;
+    }
     if others > 0 {
         return Verdict::No("receivers mix an accessor with data or absent keys".into());
     }
