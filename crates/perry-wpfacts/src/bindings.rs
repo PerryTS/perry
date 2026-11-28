@@ -659,6 +659,9 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
 pub struct ModuleBindings {
     pub locals: Vec<(u32, BindingFacts)>,
     pub this_of: Vec<(u32, BindingFacts)>,
+    /// TRUNC-ONLY locals (`trunc_locals`), sorted: the driver makes each of
+    /// their writes `| 0` (`perry_hir::trunc_writes`) before codegen.
+    pub trunc_locals: Vec<u32>,
     /// Numeric leaf functions: evaluating the expression on numeric arguments
     /// has no calls, allocation, mutation or user coercion.
     pub numeric_functions: Vec<(u32, Vec<u32>, perry_hir::Expr)>,

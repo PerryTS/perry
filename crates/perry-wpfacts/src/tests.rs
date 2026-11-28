@@ -185,6 +185,7 @@ mod instanceof_buffer_false;
 mod instanceof_class_has_instance;
 mod int32_reads;
 mod int_demand;
+mod trunc_locals;
 mod int_ranges;
 mod internal_slot_no_property;
 mod interp_from_facts;
