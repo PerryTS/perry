@@ -222,6 +222,26 @@ pub(crate) fn enter_owned_context(mut snapshot: AsyncContextSnapshot) -> AsyncCo
     })
 }
 
+/// A job whose snapshot has no entries, entered while the active context has
+/// none either, runs in the active context unchanged: `enter_owned_context`
+/// would install an empty context carrying the active job domain.
+#[inline]
+pub(crate) fn job_runs_in_active_context(snapshot: &AsyncContextSnapshot) -> bool {
+    snapshot.entries.is_empty() && ACTIVE_CONTEXT.with(|ctx| ctx.borrow().entries.is_empty())
+}
+
+/// The tail of a job that ran in the active context: drop the entries the job
+/// left there (an `enterWith`), as restoring the empty context it found does.
+#[inline]
+pub(crate) fn clear_entries_left_by_job() {
+    ACTIVE_CONTEXT.with(|ctx| {
+        let mut active = ctx.borrow_mut();
+        if !active.entries.is_empty() {
+            active.entries = Vec::new();
+        }
+    });
+}
+
 pub fn restore_context(mut snapshot: AsyncContextSnapshot) {
     ACTIVE_CONTEXT.with(|ctx| {
         let mut active = ctx.borrow_mut();
