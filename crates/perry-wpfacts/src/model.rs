@@ -3311,6 +3311,10 @@ pub struct Model {
     /// under any key (`global_shaped_read`), one node of the global object
     /// as an object's any-key read is its `all_fields` node.
     pub global_all: Option<NodeId>,
+    /// MALL: a builtin namespace object's read under a computed key, one
+    /// node per (namespace token, key) (`builtins::loads::namespace_any_read`),
+    /// as a chain's is `chain_any_nodes`.
+    pub namespace_any_reads: FxHashMap<(Tok, Key), NodeId>,
     /// GLOBK G2: the global object's fields under String keys the solver
     /// cannot name: what the program stores there under a key proven a
     /// String (ECMA-262 7.1.19, 10.1.9), one field per key shape (0: any
