@@ -256,10 +256,22 @@ fn helper_parameter_reassigned_unproven() {
     );
 }
 
+/// The delete after the test makes the tested key absent: the guard proves
+/// nothing, and the read holds `undefined` beside `Sym` (DELSEED1: a delete
+/// gives the key no other value, so the site may be judged per receiver,
+/// the `undefined` one a TypeError).
 #[test]
 fn helper_after_test_side_effect_unproven() {
-    verdict(&source("function guard(map: any, key: any) { const yes = h.call(map, key); delete map[key]; return yes; }",
-        "total += guard(dict, k) ? dict[k].size() : 0;"), false);
+    let pf = facts(&source("function guard(map: any, key: any) { const yes = h.call(map, key); delete map[key]; return yes; }",
+        "total += guard(dict, k) ? dict[k].size() : 0;"));
+    let s: Vec<_> = pf.sites.iter().filter(|s| s.key == "size" && s.is_call).collect();
+    assert_eq!(s.len(), 1, "size must name one live site");
+    assert!(
+        s[0].receivers.iter().any(|r| r.contains("undefined")),
+        "the deleted key reads undefined, not the guarded Sym alone: {:?} {:?}",
+        s[0].verdict,
+        s[0].receivers
+    );
 }
 
 #[test]
