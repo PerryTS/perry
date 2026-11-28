@@ -640,10 +640,6 @@ impl Model {
         }
         let c = self.calls[call as usize].clone();
         let (target, bthis, bargs) = self.bound[b as usize].clone();
-        let all_args = self.node_l("bound-args");
-        for &a in bargs.iter().chain(c.args.iter()).chain(c.spread.iter()) {
-            self.edge(a, all_args);
-        }
         let mut args: Vec<NodeId> = bargs.clone();
         args.extend(c.args.iter().copied());
         let Some(call2) = self.solver_call_keyed(
@@ -664,15 +660,13 @@ impl Model {
         };
         self.bound_synth.insert(call2);
         self.rel(|| format!("boundcall {call2} {call} {b}"));
-        // Positions shift when the bound args are not a prefix of the
-        // target's params; the conservative cover: every arg to every
-        // param, done by spreading `all_args` as an array.
-        let arr = self.node_l("bound-arr");
-        let holder = self.tok(TokKind::Bound(b));
-        let fa = self.field_any(holder);
-        self.edge(all_args, fa);
-        self.add_tok(arr, holder);
-        self.calls[call2 as usize].spread.push(arr);
+        // PRIMB1: the argument list is `boundArgs ++ argumentsList`
+        // (ECMA-262 10.4.1.1 step 4): the bound arguments are a prefix, so
+        // each argument keeps its position shifted by the bound count and
+        // the call's spreads stay spreads after them. Nothing else reaches
+        // the target's parameters (no spread of the bound value itself,
+        // whose computed read is its own `name`/`length` and
+        // `Function.prototype`, not its arguments).
         self.cons(target, Cons::Call { call: call2 });
     }
 
