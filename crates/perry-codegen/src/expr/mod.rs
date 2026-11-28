@@ -76,9 +76,6 @@ use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8, PTR};
 // `lower_expr` and the foundational types (`FnCtx`, `FlatConstInfo`)
 // remain here. `pub(crate) use` keeps the public surface stable so
 // existing `crate::expr::X` paths resolve unchanged.
-// No emitted reader since the implicit-`this` cell (slot 1) was deleted; kept
-// for slot 0, reserved for the megamorphic follow-up's shape-record directory
-// (`perry_abi::AGENT_PTR_SLOTS`).
 pub(crate) mod agent_ptr;
 pub(crate) mod borrowed_call;
 pub(crate) mod function_bind;

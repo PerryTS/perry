@@ -734,9 +734,7 @@ pub(crate) static TASK_QUEUE: RefCell<std::collections::VecDeque<Task>>
 }
 
 /// SNAPK2b census: the promise jobs queued and not yet run (None while the
-/// queue is being changed).
-/// Non-test readers exist only in the linux-x86_64 census runner; the others
-/// are the `cfg(all(test, perry_gc_instruments))` unit tests elsewhere.
+/// queue is being changed). Its only reader is the linux-x86_64 census runner.
 #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) fn snap_pending_jobs() -> Option<usize> {
     TASK_QUEUE.with(|q| q.try_borrow().ok().map(|q| q.len()))

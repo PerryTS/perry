@@ -1938,6 +1938,5 @@ pub(crate) fn life_collect_full() {
 #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) use layout_slot_visit::visit_traced_slots;
 
-#[cfg(perry_gc_instruments)]
 #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) use roots::census_visit_roots;
