@@ -90,19 +90,85 @@ crate::perry_thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Push the frame of a job just popped from `TASK_QUEUE`. Nothing between the
-/// pop and this push can collect.
-#[inline(always)]
-fn begin_job(
+/// The thread-locals a job dispatch touches, resolved once per entry to
+/// `pump_protected` rather than on every access of every job. A thread-local's
+/// address is fixed for the life of its thread; these never leave the drain's
+/// frame, and a landing re-enters `pump_protected`, which resolves them again
+/// (no Rust local survives a landing, #8937).
+#[derive(Clone, Copy)]
+struct PumpTls {
+    frames: *const RefCell<Vec<RunningJob>>,
+    trap: *const std::cell::Cell<InlineTrap>,
+    box_refs: *const RefCell<Vec<*mut crate::r#box::AsyncBoxActivation>>,
+    queue: *const RefCell<std::collections::VecDeque<Task>>,
+    active: crate::async_context::ActiveContextCell,
+}
+
+/// The words of the dispatching frame a job reads back after its callback.
+#[derive(Clone, Copy)]
+struct FrameWords {
     promise: *mut Promise,
-    callback: ClosurePtr,
     value: f64,
     next: *mut Promise,
-    token: u64,
-) {
-    let saved_trap = INLINE_TRAP.with(|c| c.get());
-    RUNNING_JOBS.with(|jobs| {
-        jobs.borrow_mut().push(RunningJob {
+    saved_trap: InlineTrap,
+}
+
+impl PumpTls {
+    #[inline(always)]
+    fn resolve() -> Self {
+        PumpTls {
+            frames: RUNNING_JOBS.with(|c| c as *const _),
+            trap: INLINE_TRAP.with(|c| c as *const _),
+            box_refs: ASYNC_BOX_EXECUTION_REFS.with(|c| c as *const _),
+            queue: TASK_QUEUE.with(|c| c as *const _),
+            active: crate::async_context::ActiveContextCell::resolve(),
+        }
+    }
+
+    #[inline(always)]
+    fn frames(&self) -> &RefCell<Vec<RunningJob>> {
+        // SAFETY: this thread's RUNNING_JOBS (see the type).
+        unsafe { &*self.frames }
+    }
+
+    #[inline(always)]
+    fn trap(&self) -> &std::cell::Cell<InlineTrap> {
+        // SAFETY: this thread's INLINE_TRAP (see the type).
+        unsafe { &*self.trap }
+    }
+
+    #[inline(always)]
+    fn queue(&self) -> &RefCell<std::collections::VecDeque<Task>> {
+        // SAFETY: this thread's TASK_QUEUE (see the type).
+        unsafe { &*self.queue }
+    }
+
+    #[inline(always)]
+    fn push_box_ref(&self, activation: *mut crate::r#box::AsyncBoxActivation) {
+        // SAFETY: this thread's ASYNC_BOX_EXECUTION_REFS (see the type).
+        unsafe { (*self.box_refs).borrow_mut().push(activation) };
+    }
+
+    #[inline(always)]
+    fn pop_box_ref(&self, expected: *mut crate::r#box::AsyncBoxActivation) {
+        // SAFETY: as `push_box_ref`.
+        let actual = unsafe { (*self.box_refs).borrow_mut().pop() }.unwrap_or(std::ptr::null_mut());
+        debug_assert_eq!(actual, expected);
+    }
+
+    /// Push the frame of a job just popped from `TASK_QUEUE`. Nothing between
+    /// the pop and this push can collect.
+    #[inline(always)]
+    fn begin_job(
+        &self,
+        promise: *mut Promise,
+        callback: ClosurePtr,
+        value: f64,
+        next: *mut Promise,
+        token: u64,
+    ) {
+        let saved_trap = self.trap().get();
+        self.frames().borrow_mut().push(RunningJob {
             promise,
             callback,
             value,
@@ -110,55 +176,121 @@ fn begin_job(
             token,
             saved_trap,
             entered_context: false,
-        })
-    });
-}
-
-/// The dispatching arm's frame (the innermost one). Never held across a call.
-#[inline(always)]
-fn job<R>(f: impl FnOnce(&mut RunningJob) -> R) -> R {
-    RUNNING_JOBS.with(|jobs| f(jobs.borrow_mut().last_mut().expect("running job frame")))
-}
-
-#[inline(always)]
-fn end_job() {
-    RUNNING_JOBS.with(|jobs| {
-        jobs.borrow_mut().pop();
-    });
-}
-
-/// Put back the `INLINE_TRAP` the running job found.
-#[inline(always)]
-fn restore_job_trap() {
-    let trap = job(|j| j.saved_trap);
-    INLINE_TRAP.with(|c| c.set(trap));
-}
-
-/// HostEnqueuePromiseJob runs a job in its captured context. When neither the
-/// job's snapshot nor the active context has entries, entering would replace
-/// an empty context with an empty one (the job domain is kept either way), so
-/// the job runs in the active context as it is.
-#[inline(always)]
-fn enter_job_context(snapshot: AsyncContextSnapshot) {
-    if crate::async_context::job_runs_in_active_context(&snapshot) {
-        #[cfg(perry_gc_instruments)]
-        crate::snap_census::job_enter(snapshot.snap_init);
-        return;
+        });
     }
-    enter_microtask_context(snapshot);
-    job(|j| j.entered_context = true);
+
+    /// The dispatching arm's frame (the innermost one). Never held across a call.
+    #[inline(always)]
+    fn job<R>(&self, f: impl FnOnce(&mut RunningJob) -> R) -> R {
+        f(self
+            .frames()
+            .borrow_mut()
+            .last_mut()
+            .expect("running job frame"))
+    }
+
+    /// Read the frame back after a call that could collect: the callback's
+    /// result goes into it (rooted there across what follows), and the words
+    /// the tail needs come out in the same access. `done` nulls the callback
+    /// (the job is no longer invoking it).
+    #[inline(always)]
+    fn settle_frame(&self, result: f64, done: bool) -> FrameWords {
+        self.job(|j| {
+            j.value = result;
+            if done {
+                j.callback = std::ptr::null();
+            }
+            FrameWords {
+                promise: j.promise,
+                value: j.value,
+                next: j.next,
+                saved_trap: j.saved_trap,
+            }
+        })
+    }
+
+    /// The frame's words as they are now (after a further call that could collect).
+    #[inline(always)]
+    fn reread_frame(&self, done: bool) -> FrameWords {
+        self.job(|j| {
+            if done {
+                j.callback = std::ptr::null();
+            }
+            FrameWords {
+                promise: j.promise,
+                value: j.value,
+                next: j.next,
+                saved_trap: j.saved_trap,
+            }
+        })
+    }
+
+    #[inline(always)]
+    fn end_job(&self) {
+        self.frames().borrow_mut().pop();
+    }
+
+    /// HostEnqueuePromiseJob runs a job in its captured context. When neither
+    /// the job's snapshot nor the active context has entries, entering would
+    /// replace an empty context with an empty one (the job domain is kept
+    /// either way), so the job runs in the active context as it is.
+    /// Returns whether the job switched contexts (also kept in its frame for
+    /// the throw landing); a plain word the dispatch keeps across its calls.
+    #[inline(always)]
+    fn enter_job_context(&self, snapshot: AsyncContextSnapshot) -> bool {
+        if self.active.job_runs_here(&snapshot) {
+            #[cfg(perry_gc_instruments)]
+            crate::snap_census::job_enter(snapshot.snap_init);
+            return false;
+        }
+        self.enter_switched_context(snapshot);
+        true
+    }
+
+    #[inline(never)]
+    fn enter_switched_context(&self, snapshot: AsyncContextSnapshot) {
+        enter_microtask_context(snapshot);
+        self.job(|j| j.entered_context = true);
+    }
+
+    /// The tail of `enter_job_context`: restore the context the job replaced,
+    /// or, when it ran in the active one, drop the entries it left there (an
+    /// `enterWith` inside the job), which is what restoring the empty context
+    /// did.
+    #[inline(always)]
+    fn exit_job_context(&self, entered_context: bool) {
+        if entered_context {
+            restore_microtask_context();
+        } else {
+            self.active.clear_entries_left_by_job();
+            crate::snap_census::job_exit();
+        }
+    }
 }
 
-/// The tail of `enter_job_context`: restore the context the job replaced, or,
-/// when it ran in the active one, drop the entries it left there (an
-/// `enterWith` inside the job), which is what restoring the empty context did.
+/// async_hooks `before` for a reaction job. The ids are 0 exactly when no
+/// async hook tracks promises (`reaction_ids`), and the hook does nothing for
+/// id 0, so the slot is not called then.
 #[inline(always)]
-fn exit_job_context() {
-    if job(|j| j.entered_context) {
-        restore_microtask_context();
-    } else {
-        crate::async_context::clear_entries_left_by_job();
-        crate::snap_census::job_exit();
+fn before_reaction(async_id: u64, trigger_async_id: u64) {
+    if async_id != 0 {
+        crate::async_hook_slots::before_promise(async_id, trigger_async_id);
+    }
+}
+
+/// async_hooks `after` for a reaction job (see `before_reaction`).
+#[inline(always)]
+fn after_reaction(async_id: u64) {
+    if async_id != 0 {
+        crate::async_hook_slots::after_promise(async_id);
+    }
+}
+
+/// `bump` with the drain's profile flag, read once per drain.
+#[inline(always)]
+fn count(prof: bool, counter: &AtomicU64) {
+    if prof {
+        counter.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -716,6 +848,7 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
     // Reading the env var directly here was ~30 ns per microtask drain;
     // the atomic load is ~1 ns.
     let prof = mt_profile_enabled();
+    let tls = PumpTls::resolve();
     // Node gives the nextTick queue its turn only at "tick boundaries":
     // after a macrotask callback (timer/immediate — ticks first there, see
     // the timer pump) or once the V8 microtask queue is exhausted. Two cases
@@ -759,7 +892,7 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
             } else {
                 None
             };
-            let task = super::job_queue::pop_task();
+            let task = super::job_queue::pop_task(tls.queue());
             if let Some(t) = t0 {
                 MT_TIME_NS_QUEUE.fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
             }
@@ -767,10 +900,10 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
             match task {
                 None => break,
                 Some(Task::Promise(promise, value, is_fulfilled, task_context)) => {
-                    bump(&MT_RUN_COUNT);
+                    count(prof, &MT_RUN_COUNT);
                     // The job's words move into its frame (a scanned root)
                     // before anything can collect; every read below that
-                    // follows a call that can collect goes through `job`.
+                    // follows a call that can collect goes through the frame.
                     // `next` is the capability fixed when `.then()` ran.
                     let (callback, next) = unsafe {
                         let callback = if is_fulfilled {
@@ -780,38 +913,39 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                         };
                         (callback, (*promise).next)
                     };
-                    begin_job(promise, callback, value, next, 0);
-                    enter_job_context(task_context);
                     // A Promise reaction executes as the child Promise
                     // returned by `.then()`, not as its parent. The parent
                     // owns the callback slot in Perry, but Node exposes the
                     // child's id/resource to before/after and
                     // executionAsyncResource(). Capture those child ids as
                     // plain values before user code can move the heap.
-                    let (async_id, trigger_async_id) = job(|j| {
-                        if j.next.is_null() {
-                            (0, 0)
-                        } else {
-                            unsafe { reaction_ids((*j.next).async_id, (*j.next).trigger_async_id) }
-                        }
-                    });
+                    let (async_id, trigger_async_id) = if next.is_null() {
+                        (0, 0)
+                    } else {
+                        unsafe { reaction_ids((*next).async_id, (*next).trigger_async_id) }
+                    };
+                    tls.begin_job(promise, callback, value, next, 0);
+                    // Entering the job's context cannot collect: the words
+                    // above stay valid until the first hook or call.
+                    let entered = tls.enter_job_context(task_context);
 
                     // No callback registered → propagate the value/reason
                     // to the next promise without invoking anything.
                     if callback.is_null() {
-                        crate::async_hook_slots::before_promise(async_id, trigger_async_id);
-                        let (next, value) = job(|j| (j.next, j.value));
-                        if !next.is_null() {
+                        before_reaction(async_id, trigger_async_id);
+                        let w = tls.reread_frame(false);
+                        if !w.next.is_null() {
                             if is_fulfilled {
-                                js_promise_resolve(next, value);
+                                js_promise_resolve(w.next, w.value);
                             } else {
-                                js_promise_reject(next, value);
+                                js_promise_reject(w.next, w.value);
                             }
                         }
-                        crate::async_hook_slots::after_promise(async_id);
-                        clear_promise_context(job(|j| j.promise));
-                        exit_job_context();
-                        end_job();
+                        after_reaction(async_id);
+                        let w = tls.reread_frame(false);
+                        clear_promise_context(w.promise);
+                        tls.exit_job_context(entered);
+                        tls.end_job();
                         *ran += 1;
                         continue;
                     }
@@ -821,9 +955,17 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     } else {
                         None
                     };
-                    crate::async_hook_slots::before_promise(async_id, trigger_async_id);
-                    crate::v8::promise_hook_before(job(|j| j.promise));
-                    let (callback, value) = job(|j| (j.callback, j.value));
+                    // Hooks only when one observes this job: the async-hook ids
+                    // are 0 when none tracks promises, and v8 promise hooks
+                    // have their one active word. Hooks can run JS, so the
+                    // words are re-read from the frame after them.
+                    let (callback, value) = if async_id != 0 || crate::v8::promise_hooks_active() {
+                        before_reaction(async_id, trigger_async_id);
+                        crate::v8::promise_hook_before(tls.job(|j| j.promise));
+                        tls.job(|j| (j.callback, j.value))
+                    } else {
+                        (callback, value)
+                    };
                     let result = crate::closure::js_closure_call1(
                         callback,
                         crate::closure::plain_call_receiver(),
@@ -831,9 +973,12 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     );
                     // The result is rooted in the frame across `after()`
                     // (which can run JS when hooks are active).
-                    job(|j| j.value = result);
-                    crate::v8::promise_hook_after(job(|j| j.promise));
-                    crate::async_hook_slots::after_promise(async_id);
+                    let mut w = tls.settle_frame(result, false);
+                    if async_id != 0 || crate::v8::promise_hooks_active() {
+                        crate::v8::promise_hook_after(w.promise);
+                        after_reaction(async_id);
+                        w = tls.reread_frame(false);
+                    }
                     if let Some(t) = t1 {
                         MT_TIME_NS_CALLBACK
                             .fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
@@ -844,21 +989,22 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     } else {
                         None
                     };
-                    let (result, next) = job(|j| (j.value, j.next));
-                    if !next.is_null() {
-                        propagate_callback_result(result, next);
+                    if !w.next.is_null() {
+                        propagate_callback_result(w.value, w.next);
+                        // Propagation can collect: the promise word is re-read.
+                        w = tls.reread_frame(false);
                     }
-                    clear_promise_context(job(|j| j.promise));
+                    clear_promise_context(w.promise);
                     if let Some(t) = t2 {
                         MT_TIME_NS_RESOLVE
                             .fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
                     }
-                    exit_job_context();
-                    end_job();
+                    tls.exit_job_context(entered);
+                    tls.end_job();
                     *ran += 1;
                 }
                 Some(Task::PromiseAll(mut state, value, is_fulfilled, task_context)) => {
-                    bump(&MT_RUN_COUNT);
+                    count(prof, &MT_RUN_COUNT);
                     // #7497: root BEFORE `enter_microtask_context` — see the
                     // Task::AsyncStep arm. The combinator state carries three
                     // heap pointers plus the settlement value.
@@ -883,52 +1029,53 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     *ran += 1;
                 }
                 Some(Task::Inline(callback, value, next, is_fulfilled, task_context)) => {
-                    bump(&MT_RUN_COUNT);
+                    count(prof, &MT_RUN_COUNT);
                     // The frame roots the job from the pop on (see the
                     // Task::Promise arm).
-                    begin_job(std::ptr::null_mut(), callback, value, next, 0);
-                    enter_job_context(task_context);
-                    let (async_id, trigger_async_id) = job(|j| {
-                        if j.next.is_null() {
-                            (0, 0)
-                        } else {
-                            unsafe { reaction_ids((*j.next).async_id, (*j.next).trigger_async_id) }
-                        }
-                    });
-                    crate::async_hook_slots::before_promise(async_id, trigger_async_id);
+                    let (async_id, trigger_async_id) = if next.is_null() {
+                        (0, 0)
+                    } else {
+                        unsafe { reaction_ids((*next).async_id, (*next).trigger_async_id) }
+                    };
+                    tls.begin_job(std::ptr::null_mut(), callback, value, next, 0);
+                    let entered = tls.enter_job_context(task_context);
+                    before_reaction(async_id, trigger_async_id);
                     // Inline tasks are produced by `js_promise_resolved_then`
                     // (the `Promise.resolve(<primitive>).then(cb_f, cb_e)`
                     // fast path). We've already skipped allocating the
                     // source promise — now dispatch directly: invoke the
                     // stored callback, propagate the result to `next`.
                     if callback.is_null() {
-                        let (next, value) = job(|j| (j.next, j.value));
-                        if !next.is_null() {
+                        let w = tls.reread_frame(false);
+                        if !w.next.is_null() {
                             if is_fulfilled {
-                                js_promise_resolve(next, value);
+                                js_promise_resolve(w.next, w.value);
                             } else {
-                                js_promise_reject(next, value);
+                                js_promise_reject(w.next, w.value);
                             }
                         }
-                        crate::async_hook_slots::after_promise(async_id);
-                        exit_job_context();
-                        end_job();
+                        after_reaction(async_id);
+                        tls.exit_job_context(entered);
+                        tls.end_job();
                         *ran += 1;
                         continue;
                     }
+                    // The async `before` above ran only for a non-zero id.
+                    let (callback, value, next) = if async_id != 0 {
+                        tls.job(|j| (j.callback, j.value, j.next))
+                    } else {
+                        (callback, value, next)
+                    };
 
                     // A throw from the callback lands with INLINE_TRAP naming
                     // `next`, which the landing rejects. The frame keeps the
                     // trap this job found (Issue #748: an enclosing
                     // `js_async_first_call` when the runner is re-entered from
                     // a non-transformed async closure's busy-wait).
-                    let next = job(|j| j.next);
-                    INLINE_TRAP.with(|c| {
-                        c.set(InlineTrap {
-                            trap_next: next,
-                            current_step: 0,
-                            box_activation: std::ptr::null_mut(),
-                        })
+                    tls.trap().set(InlineTrap {
+                        trap_next: next,
+                        current_step: 0,
+                        box_activation: std::ptr::null_mut(),
                     });
 
                     let t1 = if prof {
@@ -936,40 +1083,44 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     } else {
                         None
                     };
-                    crate::v8::promise_hook_before(job(|j| j.next));
-                    let (callback, value) = job(|j| (j.callback, j.value));
+                    let (callback, value) = if crate::v8::promise_hooks_active() {
+                        crate::v8::promise_hook_before(next);
+                        tls.job(|j| (j.callback, j.value))
+                    } else {
+                        (callback, value)
+                    };
                     let result = crate::closure::js_closure_call1(
                         callback,
                         crate::closure::plain_call_receiver(),
                         value,
                     );
-                    job(|j| j.value = result);
-                    crate::v8::promise_hook_after(job(|j| j.next));
-                    crate::async_hook_slots::after_promise(async_id);
+                    let observed_after = async_id != 0 || crate::v8::promise_hooks_active();
+                    let mut w = tls.settle_frame(result, !observed_after);
+                    if observed_after {
+                        crate::v8::promise_hook_after(w.next);
+                        after_reaction(async_id);
+                        w = tls.reread_frame(true);
+                    }
                     if let Some(t) = t1 {
                         MT_TIME_NS_CALLBACK
                             .fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
                     }
-                    restore_job_trap();
+                    tls.trap().set(w.saved_trap);
 
                     let t2 = if prof {
                         Some(std::time::Instant::now())
                     } else {
                         None
                     };
-                    let (result, next) = job(|j| {
-                        j.callback = std::ptr::null();
-                        (j.value, j.next)
-                    });
-                    if !next.is_null() {
-                        propagate_callback_result(result, next);
+                    if !w.next.is_null() {
+                        propagate_callback_result(w.value, w.next);
                     }
                     if let Some(t) = t2 {
                         MT_TIME_NS_RESOLVE
                             .fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
                     }
-                    exit_job_context();
-                    end_job();
+                    tls.exit_job_context(entered);
+                    tls.end_job();
                     *ran += 1;
                 }
                 Some(Task::Microtask {
@@ -979,31 +1130,28 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     trigger_async_id,
                     resource,
                 }) => {
-                    bump(&MT_RUN_COUNT);
+                    count(prof, &MT_RUN_COUNT);
                     // The frame roots the job from the pop on (see the
                     // Task::Promise arm); its token owns the job's async state
                     // until the destroy, as the queued entry's did.
-                    begin_job(
+                    tls.begin_job(
                         std::ptr::null_mut(),
                         callback,
                         resource,
                         std::ptr::null_mut(),
                         async_id,
                     );
-                    enter_job_context(context);
-                    crate::async_hook_slots::before_scheduled(
-                        async_id,
-                        trigger_async_id,
-                        job(|j| j.value),
-                    );
+                    let entered = tls.enter_job_context(context);
+                    crate::async_hook_slots::before_scheduled(async_id, trigger_async_id, resource);
+                    // `before` can run JS: the callback is read from the frame.
                     crate::closure::js_closure_call0(
-                        job(|j| j.callback),
+                        tls.job(|j| j.callback),
                         crate::closure::plain_call_receiver(),
                     );
                     crate::async_hook_slots::after(async_id);
                     crate::async_hook_slots::destroy_scheduled(async_id);
-                    exit_job_context();
-                    end_job();
+                    tls.exit_job_context(entered);
+                    tls.end_job();
                     *ran += 1;
                 }
                 Some(Task::Adopt {
@@ -1013,7 +1161,7 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     async_id,
                     trigger_async_id,
                 }) => {
-                    bump(&MT_RUN_COUNT);
+                    count(prof, &MT_RUN_COUNT);
                     // NewPromiseResolveThenableJob with the intrinsic `then`:
                     // no closure, no resolving functions. Root both promises
                     // before the context switch and the hooks, which can
@@ -1078,7 +1226,7 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                 )) => {
                     // The frame roots the job from the pop on (see the
                     // Task::Promise arm), the token as the queued entry's.
-                    begin_job(
+                    tls.begin_job(
                         std::ptr::null_mut(),
                         step_closure,
                         value,
@@ -1087,14 +1235,14 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     );
                     let (step_async_id, step_trigger_id) =
                         reaction_ids(step_async_id, step_trigger_id);
-                    bump(&MT_RUN_COUNT);
+                    count(prof, &MT_RUN_COUNT);
                     // The popped Task's activation reference transfers to the
                     // running-reference stack until one of this arm's tails (or
                     // the setjmp recovery path) releases it.
                     if !box_activation.is_null() {
-                        push_async_box_execution_ref(box_activation);
+                        tls.push_box_ref(box_activation);
                     }
-                    enter_job_context(task_context);
+                    let entered = tls.enter_job_context(task_context);
                     // Direct dispatch of the async-step closure. Skips the
                     // then_v_arrow / then_e_arrow wrapper that would
                     // otherwise be invoked as the on_fulfilled / on_rejected
@@ -1103,20 +1251,20 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     // here with two fewer indirections (closure alloc +
                     // closure call).
                     if step_closure.is_null() {
-                        crate::async_hook_slots::before_promise(step_async_id, step_trigger_id);
-                        let (next, value) = job(|j| (j.next, j.value));
-                        if !next.is_null() {
+                        before_reaction(step_async_id, step_trigger_id);
+                        let w = tls.reread_frame(false);
+                        if !w.next.is_null() {
                             if is_error {
-                                js_promise_reject(next, value);
+                                js_promise_reject(w.next, w.value);
                             } else {
-                                js_promise_resolve(next, value);
+                                js_promise_resolve(w.next, w.value);
                             }
                         }
-                        crate::async_hook_slots::after_promise(step_async_id);
-                        exit_job_context();
-                        end_job();
+                        after_reaction(step_async_id);
+                        tls.exit_job_context(entered);
+                        tls.end_job();
                         if !box_activation.is_null() {
-                            pop_async_box_execution_ref(box_activation);
+                            tls.pop_box_ref(box_activation);
                         }
                         crate::r#box::release_async_box_activation(box_activation);
                         *ran += 1;
@@ -1135,13 +1283,11 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                         // 100_000 cumulative times across the whole run.
                         crate::closure::reset_throw_not_callable_counter();
                     }
-                    // Stash both trap_next + current_step in a single TLS
-                    // write so the hot path doesn't pay two `.with()` calls
-                    // per microtask. `current_step` gates the
-                    // `js_async_step_chain` / `js_async_step_done` reuse
-                    // path: nested async-fn calls pass a DIFFERENT step
-                    // closure → fail the gate → alloc their own next, so
-                    // their settlement can't collapse onto the parent's.
+                    // `current_step` gates the `js_async_step_chain` /
+                    // `js_async_step_done` reuse path: nested async-fn calls
+                    // pass a DIFFERENT step closure → fail the gate → alloc
+                    // their own next, so their settlement can't collapse onto
+                    // the parent's.
                     //
                     // Issue #748: the frame keeps the INLINE_TRAP this job
                     // found and the tail restores it. The microtask runner
@@ -1160,13 +1306,12 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     // `AsyncStepChain` would queue a Task::AsyncStep with
                     // step=NULL, which only propagates the value to `next`
                     // without ever running the outer body's state-1 code.
-                    let (next, step_closure) = job(|j| (j.next, j.callback));
-                    INLINE_TRAP.with(|c| {
-                        c.set(InlineTrap {
-                            trap_next: next,
-                            current_step: step_closure as usize,
-                            box_activation,
-                        })
+                    // Nothing since the pop could collect: the popped words
+                    // are the frame's.
+                    tls.trap().set(InlineTrap {
+                        trap_next: next,
+                        current_step: step_closure as usize,
+                        box_activation,
                     });
 
                     let t1 = if prof {
@@ -1183,23 +1328,33 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     // before/after so `executionAsyncId()` reflects the async
                     // function's resource id during its resumed body and the
                     // before/after hooks fire — mirroring the `Task::Promise`
-                    // arm above. The ids are plain values captured before the
-                    // callback; `before`/`after` early-return on id 0, so this
-                    // is a no-op when async_hooks are inactive.
-                    crate::async_hook_slots::before_promise(step_async_id, step_trigger_id);
-                    crate::v8::promise_hook_before(job(|j| j.next));
-                    let (step_closure, value) = job(|j| (j.callback, j.value));
+                    // arm above. Hooks run only when one observes the job (see
+                    // the Task::Promise arm); they can run JS, so the words are
+                    // then re-read from the frame.
+                    let (step_closure, value) =
+                        if step_async_id != 0 || crate::v8::promise_hooks_active() {
+                            before_reaction(step_async_id, step_trigger_id);
+                            crate::v8::promise_hook_before(tls.job(|j| j.next));
+                            tls.job(|j| (j.callback, j.value))
+                        } else {
+                            (step_closure, value)
+                        };
                     let result = call_async_step_direct(step_closure, value, is_error_bits);
-                    job(|j| j.value = result);
+                    let observed_after = step_async_id != 0 || crate::v8::promise_hooks_active();
+                    let mut w = tls.settle_frame(result, !observed_after);
                     if let Some(t) = t1 {
                         MT_TIME_NS_CALLBACK
                             .fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
                     }
-                    restore_job_trap();
-                    // #789: pair the `before()` above — fires the after hook and
-                    // pops the execution-id stack using the captured id.
-                    crate::v8::promise_hook_after(job(|j| j.next));
-                    crate::async_hook_slots::after_promise(step_async_id);
+                    tls.trap().set(w.saved_trap);
+                    if observed_after {
+                        // #789: pair the `before()` above — fires the after
+                        // hook and pops the execution-id stack using the
+                        // captured id.
+                        crate::v8::promise_hook_after(w.next);
+                        after_reaction(step_async_id);
+                        w = tls.reread_frame(true);
+                    }
 
                     let t2 = if prof {
                         Some(std::time::Instant::now())
@@ -1211,36 +1366,32 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     // path), the result is the same Promise pointer. The
                     // next iteration's `Task::AsyncStep` is already on the
                     // queue carrying the same `next`; nothing to propagate
-                    // here.
-                    let (result, next) = job(|j| {
-                        j.callback = std::ptr::null();
-                        (j.value, j.next)
-                    });
-                    if !next.is_null() {
-                        let result_is_self_chain = if js_value_is_promise(result) != 0 {
-                            crate::value::js_nanbox_get_pointer(result) as *mut Promise == next
-                        } else {
-                            false
-                        };
+                    // here. `next` is a Promise, so a result naming it is
+                    // that promise: the pointer comparison is the test.
+                    if !w.next.is_null() {
+                        let bits = w.value.to_bits();
+                        let result_is_self_chain = (bits & crate::value::TAG_MASK)
+                            == crate::value::POINTER_TAG
+                            && (bits & crate::value::POINTER_MASK) as usize == w.next as usize;
                         if !result_is_self_chain {
                             // A step's catch wrapper is an abrupt completion,
                             // not a returned promise to adopt. Match the thunk
                             // runner's direct rejection forwarding.
-                            super::async_step::forward_swallowed_rejection(result, next);
+                            super::async_step::forward_swallowed_rejection(w.value, w.next);
                             // Forwarding can resume a queued generator and
                             // collect: re-read both from the frame.
-                            let (result, next) = job(|j| (j.value, j.next));
-                            propagate_callback_result(result, next);
+                            let w = tls.reread_frame(false);
+                            propagate_callback_result(w.value, w.next);
                         }
                     }
                     if let Some(t) = t2 {
                         MT_TIME_NS_RESOLVE
                             .fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
                     }
-                    exit_job_context();
-                    end_job();
+                    tls.exit_job_context(entered);
+                    tls.end_job();
                     if !box_activation.is_null() {
-                        pop_async_box_execution_ref(box_activation);
+                        tls.pop_box_ref(box_activation);
                     }
                     crate::r#box::release_async_box_activation(box_activation);
                     *ran += 1;
