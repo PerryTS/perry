@@ -1,0 +1,46 @@
+// The end of the process performs the fs requests already queued, never their
+// callbacks, and only the requests node queued before JS would run again: a
+// promise-form writeFile/appendFile over one request (512 KiB) and a write
+// from an iterable get their open, so the file exists and stays empty (a `w`
+// open truncates it). A callback-form write of the same size lands whole, and
+// an uncaught exception ends the process the same way as process.exit().
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { spawnSync } from "node:child_process";
+
+const ROLE_ENV = "PERRY_EXIT_FS_ROLE";
+const DIR_ENV = "PERRY_EXIT_FS_DIR";
+const role = process.env[ROLE_ENV] ?? "";
+const dir = process.env[DIR_ENV] ?? "";
+const at = (name: string) => path.join(dir, name);
+const big = "z".repeat(600000);
+
+if (role === "exit") {
+  fs.writeFileSync(at("iterable-write"), "OLD");
+  fs.writeFileSync(at("iterable-append"), "OLD");
+  void fs.promises.writeFile(at("promise-write-big"), big);
+  void fs.promises.appendFile(at("promise-append-big"), big);
+  void fs.promises.writeFile(at("promise-write-one-request"), "y".repeat(512 * 1024));
+  void fs.promises.writeFile(at("promise-buffer-big"), Buffer.alloc(600000, 1));
+  fs.writeFile(at("callback-write-big"), big, () => {});
+  void fs.promises.writeFile(at("iterable-write"), ["x"]);
+  void fs.promises.appendFile(at("iterable-append"), ["x"] as any).catch(() => {});
+  process.exit(0);
+} else if (role === "throw") {
+  fs.writeFile(at("uncaught-callback-write"), "U", () => {});
+  throw new Error("uncaught");
+} else {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "perry-exit-fs-"));
+  for (const r of ["exit", "throw"]) {
+    spawnSync(process.execPath, [...process.execArgv, ...process.argv.slice(1)], {
+      env: { ...process.env, [ROLE_ENV]: r, [DIR_ENV]: tmp },
+      stdio: "ignore",
+    });
+  }
+  for (const name of fs.readdirSync(tmp).sort()) {
+    const text = fs.readFileSync(path.join(tmp, name), "latin1");
+    console.log(name, text.length, text.length < 8 ? JSON.stringify(text) : "");
+  }
+  fs.rmSync(tmp, { recursive: true, force: true });
+}

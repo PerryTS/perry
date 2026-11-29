@@ -319,10 +319,16 @@ fn perform_effect(mode: f64, path: f64, data: f64, options: f64) -> Result<(), f
     }
 }
 
-/// `process.exit()` performs the operations still parked, in the order they
-/// were queued, as libuv's threadpool finishes the requests already queued
-/// before the process ends. No promise or callback settles, and a writeFile
-/// whose data is read from an iterable stays unwritten: reading it runs JS.
+/// The longest source node's `fs.promises.writeFile` / `appendFile` writes in
+/// one request; a longer one is written chunk by chunk from JS after the open.
+const PROMISE_ONE_REQUEST_BYTES: usize = 512 * 1024;
+
+/// The end of the process (`process.exit()`, a fatal exception) performs the
+/// operations still parked, in the order they were queued, as libuv's
+/// threadpool finishes the requests already queued. No promise or callback
+/// settles. A write whose later requests node issues from JS gets only its
+/// first one, the open: a source read from JS (an iterable), or a
+/// promise-form source over one request.
 pub(crate) fn perform_parked_at_exit() {
     let scope = crate::gc::RuntimeHandleScope::new();
     let parked: Vec<_> = crate::timer::take_native_turns(perform_deferred_fs_op as *const u8)
@@ -332,16 +338,35 @@ pub(crate) fn perform_parked_at_exit() {
     for closure in parked {
         let closure = closure.get_raw_const_ptr::<ClosureHeader>();
         let mode = js_closure_get_capture_f64(closure, CAP_MODE);
-        let data = js_closure_get_capture_f64(closure, CAP_DATA);
-        if (mode == MODE_WRITE_PROMISE || mode == MODE_WRITE_CALLBACK)
-            && !super::stream::is_direct_write_data(data)
-        {
-            continue;
-        }
         let path = js_closure_get_capture_f64(closure, CAP_PATH);
+        let data = js_closure_get_capture_f64(closure, CAP_DATA);
         let options = js_closure_get_capture_f64(closure, CAP_OPTIONS);
-        let _ = crate::exception::catch_js_throw(|| perform_effect(mode, path, data, options));
+        let open_only = is_write_mode(mode)
+            && super::stream::direct_write_data_len(data, options)
+                .is_none_or(|len| is_promise_mode(mode) && len > PROMISE_ONE_REQUEST_BYTES);
+        let _ = crate::exception::catch_js_throw(|| {
+            if open_only {
+                open_for_write(mode, path, options);
+                Ok(())
+            } else {
+                perform_effect(mode, path, data, options)
+            }
+        });
     }
+}
+
+/// The open a write starts with: `w` truncates, `a` creates. A file
+/// descriptor has none.
+fn open_for_write(mode: f64, path: f64, options: f64) {
+    if super::numeric_fd_value(path).is_some() {
+        return;
+    }
+    let Some(path) = (unsafe { super::decode_path_value(path) }) else {
+        return;
+    };
+    let append = mode == MODE_APPEND_PROMISE || mode == MODE_APPEND_CALLBACK;
+    let flag = super::file_options_flag(options, if append { "a" } else { "w" });
+    let _ = super::open_file_for_write_flag(&path, &flag, super::write_mode_from_options(options));
 }
 
 pub(crate) fn complete_deferred_write(

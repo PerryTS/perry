@@ -331,6 +331,17 @@ fn fs_read_stream_id(value: f64) -> Option<usize> {
     })
 }
 
+/// How many bytes a direct (string, Buffer or typed array) writeFile source
+/// writes under `options`' encoding; `None` for a source read from JS.
+pub(crate) fn direct_write_data_len(data: f64, options: f64) -> Option<usize> {
+    if !is_direct_write_data(data) {
+        return None;
+    }
+    write_file_chunk_bytes(data, encoding_tag_from_options(options))
+        .ok()
+        .map(|bytes| bytes.len())
+}
+
 fn consume_write_file_input<F>(data: f64, options: f64, mut write_chunk: F) -> Result<(), f64>
 where
     F: FnMut(&[u8]) -> Result<(), f64>,

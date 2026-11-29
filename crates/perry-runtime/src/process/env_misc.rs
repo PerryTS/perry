@@ -203,6 +203,7 @@ pub(crate) fn exit_after_current_thread_collection_teardown(code: i32) -> ! {
     // `process.exit()` (or throws) re-enters harmlessly, and a caller that
     // already ran the sequence pays nothing.
     let code = run_process_exit_sequence(Some(code));
+    crate::fs::perform_parked_at_exit();
     crate::gc::js_gc_release_current_thread_collection_side_allocations();
     terminate_without_atexit(code)
 }
