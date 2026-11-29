@@ -400,6 +400,7 @@ fn timer_callback_constraints(direct: bool) -> Vec<(Vec<u32>, Vec<u32>, Vec<Stri
     let ret = m.node_l("return");
     m.calls.push(CallSite {
         first_arg_fixed: false,
+        spread_pos: None,
         this: ThisArg::Undef,
         args: vec![cb, delay, extra],
         spread: vec![],

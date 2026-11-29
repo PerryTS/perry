@@ -132,6 +132,9 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::NotNull { dst }
  | Cons::RecordEntry { dst }
  | Cons::ArrayRecordEntry { dst }
+ | Cons::SpreadOther { dst }
+ | Cons::SpreadPosSrc { dst }
+ | Cons::SpreadForeign { dst, .. }
         | Cons::TypeIs { dst, .. }
         | Cons::Objects { dst }
         | Cons::NotUndefined { dst } => Use::To(dst),

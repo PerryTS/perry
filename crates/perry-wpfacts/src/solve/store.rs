@@ -618,7 +618,7 @@ impl Model {
             _ => None,
         };
         let key = if slot.is_some() { self.elem_key() } else { key };
-        let slot = slot.filter(|_| self.is_rest_arr(t));
+        let slot = slot.filter(|_| self.is_index_exact(t));
         // A class private field: what its class's code stores (`private_field`);
         // on an object of this unit, its own field too.
         if let Key::Named(a) = key {
@@ -1245,6 +1245,25 @@ impl Model {
             match slot.is_some() || fixed.is_some() {
                 true => self.arr_written_at(t),
                 false => self.arr_written(t),
+            }
+        }
+        // Rule ARGS-POS: an exact `arguments` object (no Array, so none of
+        // the above): a store under one fixed index writes that index's slot
+        // too; any other store (a computed key, a name, `length`) ends its
+        // exactness (`index_slots_merge`).
+        if self.is_args_exact(t) {
+            let fixed = match key {
+                Key::Named(a) => self.atoms[a as usize]
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|i| i.to_string() == self.atoms[a as usize]),
+                _ => None,
+            };
+            if let Some(i) = fixed {
+                let s = self.index_slot(t, i);
+                self.edge(src, s);
+            } else if slot.is_none() {
+                self.index_slots_merge(t);
             }
         }
         // An index past the end, a computed key or a `length` store may

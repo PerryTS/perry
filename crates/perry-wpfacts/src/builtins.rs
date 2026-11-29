@@ -1109,6 +1109,7 @@ pub fn adopt_r(m: &mut Model, by: CallId, v: NodeId, dst: NodeId, rej: NodeId) {
         v,
         CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Node(v),
             args: vec![rn, jn],
             spread: vec![],
@@ -4637,6 +4638,7 @@ fn ns_method_inner(
                     Some(f),
                     CallSite {
                         first_arg_fixed: false,
+                        spread_pos: None,
                         this: ThisArg::Undef,
                         args: vec![fa, num],
                         spread: vec![],
@@ -4675,6 +4677,7 @@ fn ns_method_inner(
                     Some(this),
                     CallSite {
                         first_arg_fixed: false,
+                        spread_pos: None,
                         this: ThisArg::Undef,
                         args: vec![len],
                         spread: vec![],
@@ -4746,6 +4749,7 @@ fn ns_method_inner(
                         rv,
                         CallSite {
                             first_arg_fixed: false,
+                            spread_pos: None,
                             this: ThisArg::Tok(holder),
                             args: vec![s, fa],
                             spread: vec![],

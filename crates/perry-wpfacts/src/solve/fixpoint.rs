@@ -216,6 +216,7 @@ impl Model {
                     && !self.settle_proto_first()
                     && !self.settle_realm_set()
                     && !self.settle_record_entry()
+                    && !self.settle_spread_other()
                     && !self.settle_not_error()
                     && !self.settle_ta_len()
                     && !self.settle_has_prop()
