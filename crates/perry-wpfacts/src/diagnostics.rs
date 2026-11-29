@@ -2,7 +2,8 @@
 //!
 //! `trace` and `census` record during the solve, `capture` records the HIR
 //! sites generation walks, and `collect` reads all of them back as the JSONL
-//! section; `keyread` and `keysnap` are the `PERRY_WPF_KEYREAD=1` read-outs.
+//! section; `keyread` and `keysnap` are the read-outs that a set
+//! `PERRY_WPF_KEYREAD` turns on, whatever its value.
 
 mod capture;
 mod census;
