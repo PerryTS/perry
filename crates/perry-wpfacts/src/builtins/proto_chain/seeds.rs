@@ -38,12 +38,6 @@ pub(in crate::builtins) fn seed_family(m: &Model, t: Tok) -> Option<Family> {
     }
 }
 
-/// Is program function `f` born with `%Function.prototype%` as its
-/// `[[Prototype]]` (the prototype-kind predicate,
-/// `perry_hir::fn_proto::FnProtoKind::Function`)? Not an async, generator
-/// or async-generator function (`%AsyncFunction.prototype%` & co.), and not
-/// a generator's step closure, which stands for the generator object
-/// (`FuncInfo::gen_step`).
 /// Rule OPROTO: the realm-table name of the intrinsic prototype a builtin
 /// made object `t` is born with where its chain seed (`Model::proto_node`)
 /// holds `ObjectProto` in that prototype's place: an array, Map, Set or
@@ -77,6 +71,12 @@ fn born_realm_proto(m: &Model, t: Tok) -> Option<&'static str> {
     }
 }
 
+/// Is program function `f` born with `%Function.prototype%` as its
+/// `[[Prototype]]` (the prototype-kind predicate,
+/// `perry_hir::fn_proto::FnProtoKind::Function`)? Not an async, generator
+/// or async-generator function (`%AsyncFunction.prototype%` & co.), and not
+/// a generator's step closure, which stands for the generator object
+/// (`FuncInfo::gen_step`).
 pub(crate) fn born_with_function_proto(m: &Model, f: FnIdx) -> bool {
     let fi = &m.funcs[f as usize];
     fi.proto == Some(perry_hir::fn_proto::FnProtoKind::Function) && !fi.gen_step()
@@ -87,7 +87,7 @@ pub(crate) fn born_with_function_proto(m: &Model, f: FnIdx) -> bool {
 /// `Function.prototype`, an array's `Array.prototype`, a builtin object's
 /// its builtin's or its realm declaration's), which `proto_node` seeds its
 /// chain with; that token's own chain is the realm's (`Object.prototype`).
-/// `None`: the receiver's chain starts at %Object.prototype% itself
+/// Empty: the receiver's chain starts at %Object.prototype% itself
 /// (`ObjectProto`), or at a prototype the model does not describe, which
 /// keeps the family read of its kind (`seed_family`).
 pub(crate) fn intrinsic_proto_seeds(m: &mut Model, t: Tok) -> Vec<Tok> {

@@ -54,7 +54,7 @@ pub(in crate::builtins) fn arg(m: &Model, call: CallId, i: usize) -> Option<Node
     m.calls[call as usize].arg(i).copied()
 }
 
-/// The elements of every array argument plus every spread array.
+/// Every fixed argument value plus the elements of every spread array.
 pub(in crate::builtins) fn all_arg_values(m: &mut Model, call: CallId) -> NodeId {
     let c = m.calls[call as usize].clone();
     let out = m.node_l("argvals");

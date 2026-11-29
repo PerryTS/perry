@@ -86,8 +86,9 @@ pub(crate) fn declared_box(m: &Model, t: Tok) -> bool {
 
 /// Does the intrinsic chain of every value of `fam` define `name` before
 /// the program writes anything (`members`): a function for a call (`call`),
-/// a function or a data member for a read? `constructor` and `__proto__`
-/// are no member here (their value is no builtin function or primitive).
+/// a function or a data member for a read? A read of `constructor` is one
+/// where the family's description holds it (R9READ6), never on a
+/// `Declared` family; `__proto__` is none.
 pub(crate) fn native_described(m: &Model, fam: NativeFamily, name: &str, call: bool) -> bool {
     let mem = match fam {
         // A method call only: a read of the member is the runtime's bound
@@ -137,7 +138,7 @@ pub(crate) fn native_described(m: &Model, fam: NativeFamily, name: &str, call: b
 /// `length`, `byteLength`, `byteOffset`, `buffer`, 23.2.3; its methods)
 /// that no kind's prototype holds (each holds only `constructor` and
 /// `BYTES_PER_ELEMENT`; `Uint8Array.prototype` also its base64/hex
-/// methods). Not `constructor` (each kind's own constructor).
+/// methods). And `constructor`, each kind's own constructor (R9READ8).
 fn typed_array_read_member(name: &str) -> bool {
     if name == "BYTES_PER_ELEMENT" {
         return true;

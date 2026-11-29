@@ -313,10 +313,9 @@ fn every_generic_mint_site_is_classified() {
     let mut files = vec![src.join("builtins.rs")];
     let mut dirs = vec![src.join("builtins")];
     while let Some(dir) = dirs.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for path in entries.flatten().map(|e| e.path()) {
+        let entries = std::fs::read_dir(&dir)
+            .unwrap_or_else(|e| panic!("{}: cannot scan: {e}", dir.display()));
+        for path in entries.map(|e| e.expect("directory entry").path()) {
             if path.is_dir() {
                 dirs.push(path);
             } else {

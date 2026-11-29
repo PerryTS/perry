@@ -84,6 +84,13 @@ pub(in crate::builtins) fn stream_write(m: &mut Model, h: BuiltinNs, call: CallI
     ret_prim(m, call, prim::BOOL);
 }
 
+/// Rule R2: builtin namespace `ns` is an ordinary object (its chain ends
+/// at `Object.prototype`), which the formatter shows only within the inspect
+/// depth limit; any other is a function or of unknown kind.
+pub(crate) fn ns_is_ordinary(ns: BuiltinNs) -> bool {
+    members::ns_chain(ns) == Family::Object
+}
+
 /// A console method's arguments. `log`, `info`, `debug`, `error`, `warn`
 /// and `trace` print `js_util_format` of them (perry-runtime
 /// builtins/console.rs, formatting/util_format.rs; Node
@@ -97,13 +104,6 @@ pub(in crate::builtins) fn stream_write(m: &mut Model, h: BuiltinNs, call: CallI
 /// `args[0]` when no spread precedes it (`CallSite::first_arg_fixed`); else
 /// a spread's elements may be the first as well as later ones. Every other
 /// method keeps `Protocol::Inspect` on each argument but a lone first one.
-/// Rule R2: builtin namespace `ns` is an ordinary object (its chain ends
-/// at `Object.prototype`), which the formatter shows only within the inspect
-/// depth limit; any other is a function or of unknown kind.
-pub(crate) fn ns_is_ordinary(ns: BuiltinNs) -> bool {
-    members::ns_chain(ns) == Family::Object
-}
-
 pub(in crate::builtins) fn console_args(m: &mut Model, call: CallId, name: &str) {
     let c = m.calls[call as usize].clone();
     let r = m.reason("console argument (formatted by the runtime)");
