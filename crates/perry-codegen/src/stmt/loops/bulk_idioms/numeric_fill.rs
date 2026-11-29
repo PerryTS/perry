@@ -1,4 +1,4 @@
-//! `for (i = a; i < b; i++) arr[i] = v` lowered to one numeric fill.
+//! `for (i = 0; i < b; i++) arr[i] = v` lowered to one numeric fill.
 
 use super::*;
 use crate::expr::nanbox_pointer_inline;

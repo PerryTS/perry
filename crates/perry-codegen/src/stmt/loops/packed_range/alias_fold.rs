@@ -25,7 +25,7 @@ use super::*;
 /// Inside the matched subset the aliases are provably redundant.
 /// [`packed_f64_range_loop_pure_expr_collect`] is a WHITELIST walk: it admits
 /// no call, no closure, no `await`, no `Update` and no assignment anywhere in
-/// the statement, and [`packed_f64_range_loop_store_collect`] routes every
+/// the statement, and `packed_f64_range_loop_store_collect` routes every
 /// part of the store through it. So nothing between the alias binding and the
 /// store can write the locals the aliases read, and the folded statement has
 /// exactly the semantics of the three it replaces.

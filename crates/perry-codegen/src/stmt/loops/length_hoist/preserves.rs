@@ -1,4 +1,4 @@
-//! Whether a statement or expression leaves every Array length unchanged.
+//! Whether a statement or expression leaves the walked Array's length unchanged.
 
 use super::*;
 

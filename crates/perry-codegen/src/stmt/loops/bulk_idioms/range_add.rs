@@ -22,9 +22,10 @@ pub(in crate::stmt::loops) struct NumericRangeAddLoop {
 /// Number-typed arrays already use the raw-f64 versioned loop below. This
 /// matcher is for `any[]` / `unknown[]`, where a pointer or string elsewhere
 /// in the array clears the whole-array raw-layout bit even though the loop's
-/// window remains purely numeric. The runtime helper performs a transactional
-/// window validation before writing, so a wrong static hint simply falls back
-/// to the ordinary loop with no partial effects.
+/// window remains purely numeric. The runtime helper rejects a wrong receiver
+/// before writing; at the first non-number in the window it returns that index
+/// with the prefix already updated, and the ordinary loop resumes there, so a
+/// wrong static hint is never observable.
 pub(in crate::stmt::loops) fn match_numeric_range_add_loop(
     ctx: &FnCtx<'_>,
     init: Option<&Stmt>,

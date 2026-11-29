@@ -19,8 +19,8 @@ use crate::lower_conditional::lower_test;
 ///     <continues here>
 /// ```
 ///
-/// No break/continue support yet — body must fall through to the next
-/// loop iteration. Same limitation as `for`.
+/// The loop pushes its targets on `FnCtx::loop_targets`: `break` branches to
+/// `while.exit`, `continue` to `while.cond`.
 pub(crate) fn lower_while(
     ctx: &mut FnCtx<'_>,
     condition: &perry_hir::Expr,

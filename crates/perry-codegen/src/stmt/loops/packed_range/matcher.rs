@@ -70,7 +70,7 @@ pub(super) struct PackedF64RangeLoop {
 /// Matches `for (let i = k0; i < B; i++) <single statement>` where `B` is an
 /// integer literal or a loop-invariant local/module-global, and every array
 /// access in the body is `a[i]` / `a[i ± c]` (|c| ≤ 64) on eligible
-/// number-array locals. Unlike [`match_packed_f64_versioned_loop`] the bound
+/// number-array locals. Unlike `match_packed_f64_versioned_loop` the bound
 /// is NOT `arr.length`, so bounds cannot be proven per-array statically —
 /// instead a runtime guard validates the whole static index window
 /// `[k0 + min_offset, B + max_offset)` against each array's length at loop

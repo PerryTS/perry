@@ -81,7 +81,7 @@ mod moving_safepoint_poll_default {
 ///
 /// COVERAGE (Phase 2, follow-up): currently wired into the generic `while`,
 /// `do..while`, and `for` back-edges. The specialized/versioned `for`-loop
-/// lowering paths in this file (i32-bound-optimized, packed-f64/i32/u32,
+/// lowering paths in `stmt::loops` (i32-bound-optimized, packed-f64/i32/u32,
 /// bulk-fill) and `for-of`/`for-in` do NOT yet emit it, so a hot allocating
 /// loop that takes one of those paths won't drain a deferred moving minor until
 /// the next event-loop safepoint. Adding the poll to every back-edge across

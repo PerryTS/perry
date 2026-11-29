@@ -1,4 +1,4 @@
-//! Versioned object-array write loops: a counted loop that stores numbers into fields of the objects of one Array.
+//! Versioned object-array write loops: a counted loop that stores numbers into fields of the objects of one or two Arrays.
 
 mod lower;
 mod matcher;

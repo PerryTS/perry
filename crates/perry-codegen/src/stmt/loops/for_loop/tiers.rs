@@ -23,10 +23,8 @@ use crate::native_value::{BoundedBufferIndex, BoundsProof, BoundsState};
 ///     <continues here>
 /// ```
 ///
-/// Phase 2.1 does not support `break` / `continue`. The body must fall
-/// through to update; otherwise codegen produces dead code that LLVM will
-/// reject. We don't yet pass the loop's break/continue targets through
-/// FnCtx — that lands when we need it.
+/// The generic loop pushes its targets on `FnCtx::loop_targets`: `break`
+/// branches to `for.exit`, `continue` to `for.update`.
 pub(crate) fn lower_for(
     ctx: &mut FnCtx<'_>,
     init: Option<&Stmt>,
