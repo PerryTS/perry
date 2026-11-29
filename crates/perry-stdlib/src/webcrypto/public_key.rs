@@ -93,6 +93,49 @@ pub(super) fn public_key_material(algo: KeyAlgo, private: &[u8]) -> Option<Vec<u
     }
 }
 
+/// WebIDL `sequence<KeyUsage>` for `getPublicKey`'s second argument: any
+/// iterable object whose elements, as strings, are `KeyUsage` values.
+unsafe fn key_usage_sequence(bits: u64) -> Result<u32, *mut Promise> {
+    let value = f64::from_bits(bits);
+    let iterator = if JSValue::from_bits(bits).is_pointer() {
+        perry_runtime::symbol::js_get_iterator(value)
+    } else {
+        value
+    };
+    if iterator.to_bits() == bits {
+        return Err(reject_type_error_with_code(
+            "Failed to execute 'getPublicKey' on 'SubtleCrypto': 2nd argument cannot be converted to sequence.",
+            "ERR_INVALID_ARG_TYPE",
+        ));
+    }
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let items = scope.root_raw_mut_ptr(perry_runtime::array::js_iterator_to_array(iterator));
+    let mut usages = 0;
+    let len = perry_runtime::array::js_array_length(items.get_raw_mut_ptr());
+    for index in 0..len {
+        let item = perry_runtime::array::js_array_get(items.get_raw_mut_ptr(), index);
+        let name = match string_from_jsvalue(item.bits()) {
+            Some(name) => name,
+            None => {
+                let text = perry_runtime::builtins::js_string_coerce(f64::from_bits(item.bits()));
+                crate::common::string_from_header(text).unwrap_or_default()
+            }
+        };
+        match usage_bit(&name) {
+            Some(bit) => usages |= bit,
+            None => {
+                return Err(reject_type_error_with_code(
+                    &format!(
+                        "Failed to execute 'getPublicKey' on 'SubtleCrypto': 2nd argument[{index}] '{name}' is not a valid enum value of type KeyUsage."
+                    ),
+                    "ERR_INVALID_ARG_VALUE",
+                ));
+            }
+        }
+    }
+    Ok(usages)
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_webcrypto_get_public_key(
     args_ptr: *const f64,
@@ -110,12 +153,10 @@ pub unsafe extern "C" fn js_webcrypto_get_public_key(
             "ERR_INVALID_ARG_TYPE",
         );
     };
-    if perry_runtime::array::js_array_is_array(f64::from_bits(usages_bits)).to_bits() != TAG_TRUE {
-        return reject_type_error_with_code(
-            "Failed to execute 'getPublicKey' on 'SubtleCrypto': 2nd argument cannot be converted to sequence.",
-            "ERR_INVALID_ARG_TYPE",
-        );
-    }
+    let requested = match key_usage_sequence(usages_bits) {
+        Ok(usages) => usages,
+        Err(rejection) => return rejection,
+    };
     match mat.kind {
         KeyKind::Private => {}
         KeyKind::Secret => {
@@ -128,15 +169,12 @@ pub unsafe extern "C" fn js_webcrypto_get_public_key(
     let Some(name) = key_pair_algorithm_name(mat.algo) else {
         return reject_with_dom_exception("NotSupportedError", "key must be a private key");
     };
-    let usages = match key_usages_from_jsvalue(usages_bits) {
-        Some(usages) if usages & !supported_usages(mat.algo, KeyKind::Public) == 0 => usages,
-        _ => {
-            return reject_with_dom_exception(
-                "SyntaxError",
-                &format!("Unsupported key usage for {name} key"),
-            )
-        }
-    };
+    if requested & !supported_usages(mat.algo, KeyKind::Public) != 0 {
+        return reject_with_dom_exception(
+            "SyntaxError",
+            &format!("Unsupported key usage for {name} key"),
+        );
+    }
     let Some(public) = public_key_material(mat.algo, &buffer_payload_copy(key_addr)) else {
         return reject_with_dom_exception("OperationError", "The operation failed");
     };
@@ -146,7 +184,7 @@ pub unsafe extern "C" fn js_webcrypto_get_public_key(
     }
     register_crypto_key(
         buf as usize,
-        CryptoKeyMaterial::new(mat.algo, mat.hash, KeyKind::Public, true, usages),
+        CryptoKeyMaterial::new(mat.algo, mat.hash, KeyKind::Public, true, requested),
     );
     resolve_with_bits(JSValue::pointer(buf.cast()).bits())
 }

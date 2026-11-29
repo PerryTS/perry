@@ -55,3 +55,6 @@ await report("secret key", async () => {
 });
 await report("not a key", () => subtle.getPublicKey({} as CryptoKey, []));
 await report("no args", () => (subtle.getPublicKey as any)());
+await report("set usages", () => subtle.getPublicKey(ec.privateKey, new Set(["verify"]) as any));
+await report("unknown usage", () => subtle.getPublicKey(ec.privateKey, ["verify", "bogus"] as any));
+await report("string usages", () => subtle.getPublicKey(ec.privateKey, "verify" as any));
