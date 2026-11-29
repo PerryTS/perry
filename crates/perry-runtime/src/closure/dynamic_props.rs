@@ -319,8 +319,16 @@ pub(crate) fn closure_get_dynamic_prop_keyed(
     // #36 / #321: own prop miss on a closure with a recorded [[Prototype]]
     // (`Object.setPrototypeOf(closure, protoObj)`): that chain's [[Get]], out
     // of line ([`closure_proto_chain_get`]), so this read's common path does
-    // not carry the walk.
+    // not carry the walk. An unborn lazy builtin constructor links to its
+    // parent in its birth.
+    // SAFETY: `ptr` is a proven, live closure cell.
+    unsafe { crate::object::birth_unborn_family_of(ptr) };
     if let Some(proto_bits) = closure_static_prototype(ptr) {
+        if prop == "__proto__" {
+            if let Some(v) = inherited_dunder_proto(proto_bits) {
+                return v;
+            }
+        }
         if let Some(v) = closure_proto_chain_get(ptr, proto_bits, prop, key) {
             return v;
         }
@@ -389,6 +397,39 @@ pub(crate) fn closure_get_dynamic_prop_keyed(
 #[cold]
 #[optimize(size)]
 #[inline(never)]
+/// `__proto__` on a function whose [[Prototype]] link is `link`: when no
+/// level of the chain owns the key, it is `Object.prototype`'s accessor over
+/// the receiver, so it answers `link` itself (`undefined` past a null link,
+/// where no accessor is inherited). `None` when a level owns `__proto__`: the
+/// chain read resolves that property.
+#[cold]
+fn inherited_dunder_proto(link: u64) -> Option<f64> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let link = scope.root_nanbox_f64(f64::from_bits(link));
+    let cur = scope.root_nanbox_f64(link.get_nanbox_f64());
+    let key = scope.root_nanbox_f64(crate::value::js_nanbox_string(
+        crate::string::js_string_from_bytes(b"__proto__".as_ptr(), 9) as i64,
+    ));
+    for _ in 0..64usize {
+        let bits = cur.get_nanbox_f64().to_bits();
+        if bits == crate::value::TAG_NULL {
+            return Some(f64::from_bits(crate::value::TAG_UNDEFINED));
+        }
+        let addr = crate::value::js_nanbox_get_pointer(f64::from_bits(bits)) as usize;
+        if addr == 0 || addr == crate::array::object_prototype_addr() {
+            break;
+        }
+        let owns = crate::object::js_object_has_own(cur.get_nanbox_f64(), key.get_nanbox_f64());
+        if owns.to_bits() == crate::value::TAG_TRUE {
+            return None;
+        }
+        cur.set_nanbox_f64(crate::object::js_object_get_prototype_of(
+            cur.get_nanbox_f64(),
+        ));
+    }
+    Some(link.get_nanbox_f64())
+}
+
 fn closure_proto_chain_get(
     ptr: usize,
     proto_bits: u64,
