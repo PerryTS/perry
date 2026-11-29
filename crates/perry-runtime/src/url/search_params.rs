@@ -281,7 +281,7 @@ fn serialize_entries(entries: &[(String, String)]) -> String {
 /// on the first read and kept in its slot (node's `#searchParams`), so every
 /// read returns the same object.
 pub(crate) fn url_search_params(url: *mut ObjectHeader) -> f64 {
-    let held = crate::object::js_object_get_field_f64(url, super::parse::URL_SEARCH_PARAMS);
+    let held = super::href::url_slot(url, super::parse::URL_SEARCH_PARAMS);
     if object_from_f64(held).is_some() {
         return held;
     }
@@ -301,7 +301,7 @@ pub(crate) fn url_search_params(url: *mut ObjectHeader) -> f64 {
 /// After `url.search = ...` / `url.href = ...`: the URL's searchParams object,
 /// when it has one, takes the list of the new query (same object).
 pub(crate) fn reset_url_search_params(url: *mut ObjectHeader) {
-    let held = crate::object::js_object_get_field_f64(url, super::parse::URL_SEARCH_PARAMS);
+    let held = super::href::url_slot(url, super::parse::URL_SEARCH_PARAMS);
     let Some(params) = object_from_f64(held) else {
         return;
     };

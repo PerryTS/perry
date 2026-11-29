@@ -13,10 +13,16 @@ pub(super) unsafe fn family_slot_word(obj: *const ObjectHeader, slot: u32) -> u6
 }
 
 /// Is a key after position `pos` of `obj`'s list present (its slot
-/// written)? Then a fill of `pos` in place would enumerate out of order.
-/// A private field (`key_attrs::entry_is_private`, e.g. the native payload
-/// slot) is no property key: it has no enumeration order, so a written one
-/// never puts a later property out of order.
+/// written) that a fill of `pos` in place would put out of order?
+/// OrdinaryOwnPropertyKeys (10.1.11.1) orders each category on its own:
+/// integer indices, then strings in creation order, then symbols in creation
+/// order. A present later key of the other category (a symbol after a
+/// string hole, a string after a symbol hole) is ordered apart from the
+/// filled key, so it does not refuse the fill; a later key of the same
+/// category does (a string key that is an integer index counts as a string:
+/// it refuses a string fill). A private field (`key_attrs::entry_is_private`,
+/// e.g. the native payload slot) is no property key: it has no enumeration
+/// order, so a written one never puts a later property out of order.
 #[inline]
 pub(crate) unsafe fn later_late_key_present(
     obj: *const ObjectHeader,
@@ -34,8 +40,20 @@ pub(crate) unsafe fn later_late_key_present(
     }
     let base = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
     let (words, len) = super::super::key_attrs::storage_slot_words(keys);
+    let (names, named) = super::super::keys_lookup::keys_array_dense_slots(keys);
+    let category = |p: u32| {
+        if p as usize >= named {
+            return KeyCategory::Unknown;
+        }
+        key_category((*names.add(p as usize)).to_bits())
+    };
+    let filled = category(pos);
     (first..count).any(|p| {
         if super::super::key_attrs::entry_is_private(super::super::key_attrs::keys_entry(keys, p)) {
+            return false;
+        }
+        let later = category(p);
+        if filled != KeyCategory::Unknown && later != KeyCategory::Unknown && later != filled {
             return false;
         }
         let slot = if (p as usize) < len {
@@ -50,6 +68,31 @@ pub(crate) unsafe fn later_late_key_present(
         };
         word != crate::value::TAG_HOLE
     })
+}
+
+/// The OrdinaryOwnPropertyKeys category of a layout key word: a string
+/// (an atom or a short string) or a symbol (a pointer word: a layout list
+/// holds no other pointer). `Unknown` for any other word, which every order
+/// test treats as same-category.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyCategory {
+    String,
+    Symbol,
+    Unknown,
+}
+
+#[inline(always)]
+fn key_category(bits: u64) -> KeyCategory {
+    let tag = bits & crate::value::TAG_MASK;
+    if tag == crate::value::STRING_TAG || tag == crate::value::SHORT_STRING_TAG {
+        KeyCategory::String
+    } else if bits & !crate::value::POINTER_MASK == crate::value::POINTER_TAG
+        && bits & crate::value::POINTER_MASK != 0
+    {
+        KeyCategory::Symbol
+    } else {
+        KeyCategory::Unknown
+    }
 }
 
 /// A plain `[[Set]]` of string key `key_bits` (its bytes `bytes`) with

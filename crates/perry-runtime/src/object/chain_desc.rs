@@ -39,6 +39,22 @@ pub(crate) mod act {
     pub(crate) const TEXT: u8 = 7;
 }
 
+/// What a `[[Set]]` of the key on a receiver that does not own it does at
+/// the holder (OrdinarySet steps 2-3), read from the holder's own key entry
+/// at build. Zero is the conservative answer: the hop walk decides.
+pub(crate) mod store {
+    /// The hop walk from the holder answers (a private entry, a holder whose
+    /// attributes do not live in its keys, an empty bucket).
+    pub(crate) const WALK: u8 = 0;
+    /// Plain writable data: the store adds an own data property to the
+    /// receiver (a shadowing add), unless the holder's slot is a hole.
+    pub(crate) const ADD: u8 = 1;
+    /// Non-writable data: `[[Set]]` returns false.
+    pub(crate) const REJECT: u8 = 2;
+    /// An accessor: the pair in the holder's slot names the setter.
+    pub(crate) const PAIR: u8 = 3;
+}
+
 /// Overflow-location bit in `ChainEntry::loc`.
 pub(crate) const LOC_OVF: u32 = 1 << 31;
 /// The empty bucket's key word: no property key has all-zero bits.
@@ -61,7 +77,12 @@ pub(crate) struct ChainEntry {
     /// The holder's key is an enumerable string key (for-in visible), read
     /// from the holder's own attributes at build.
     pub(crate) enumerable: bool,
+    /// The store answer at the holder ([`store`]), in the entry's padding.
+    pub(crate) store: u8,
 }
+
+// The store byte lives in the padding: an entry stays 32 bytes.
+const _: () = assert!(std::mem::size_of::<ChainEntry>() == 32);
 
 const EMPTY_ENTRY: ChainEntry = ChainEntry {
     key_bits: EMPTY_KEY,
@@ -71,6 +92,7 @@ const EMPTY_ENTRY: ChainEntry = ChainEntry {
     load: 0,
     act: 0,
     enumerable: false,
+    store: store::WALK,
 };
 
 /// Immutable once published. `entries[mask + 1]` trail the header.
@@ -130,6 +152,8 @@ pub(crate) struct OwnKey {
     pub(crate) act: u8,
     /// An enumerable string key (for-in visible).
     pub(crate) enumerable: bool,
+    /// The store answer at this holder ([`store`]).
+    pub(crate) store: u8,
 }
 
 /// The answer of one lookup. A hit names the entry in the desc itself: the
@@ -314,6 +338,7 @@ pub(crate) unsafe fn build(node: *mut ChainNode, own: &[OwnKey]) -> *const Chain
                 load: k.load,
                 act: k.act,
                 enumerable: k.enumerable,
+                store: k.store,
             })
             .chain(
                 inherited

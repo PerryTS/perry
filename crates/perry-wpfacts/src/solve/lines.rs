@@ -7,7 +7,7 @@ impl Model {
         match c {
             Cons::Identity { route } => format!("identity {n} {}", route.name()),
             Cons::Detached => format!("detached {n}"),
-            Cons::HasProp { key, idx } => format!("hasprop {n} {key:?} {idx}"),
+            Cons::HasProp { key, idx, dst } => format!("hasprop {n} {key:?} {idx} {dst}"),
             Cons::OwnProp { key, idx } => format!("ownprop {n} {key:?} {idx}"),
             Cons::DeleteIdx { idx, .. } => format!("deleteidx {n} {idx}"),
             Cons::Meta { op, .. } => format!("meta {n} {op:?}"),
@@ -94,6 +94,9 @@ impl Model {
             Cons::NotNull { dst } => format!("notnull {n} {dst}"),
             Cons::RecordEntry { dst } => format!("recordentry {n} {dst}"),
             Cons::ArrayRecordEntry { dst } => format!("arrayrecordentry {n} {dst}"),
+            Cons::SpreadOther { dst } => format!("spreadother {n} {dst}"),
+            Cons::SpreadPosSrc { dst } => format!("spreadpossrc {n} {dst}"),
+            Cons::SpreadForeign { tm, dst } => format!("spreadforeign {n} {dst} tm={tm}"),
             Cons::TypeIs { mask, dst } => format!("typeis {n} {mask:#x} {dst}"),
             Cons::NotBuffer { shared, dst } => format!("notbuffer {n} {dst} shared={shared}"),
             Cons::NotRegExp { dst } => format!("notregexp {n} {dst}"),

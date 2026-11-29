@@ -153,16 +153,10 @@ unsafe fn probe_has_walk_in<const OWN_ONLY: bool>(
                 // overflow.
             }
             Err(false) => return -1,
-            // A class declaration's prototype holds its symbol-named
-            // declared methods as virtual own keys its list does not name:
-            // its list proves no symbol absent.
-            Err(true)
-                if key & TAG_MASK != STRING_TAG
-                    && (*cur).class_id != 0
-                    && class_prototype_object(cur) =>
-            {
-                return -1
-            }
+            // A class prototype's symbol-keyed members are shaped keys of its
+            // list (`install_prototype_symbol_member` defines each one on the
+            // prototype as its ClassBody evaluation names it), so its list
+            // proves a symbol absent like any other key.
             Err(true) => {}
         }
         if w & crate::object::overflow::SHADOW_BIT != 0 {
@@ -203,8 +197,7 @@ unsafe fn probe_has_walk_in<const OWN_ONLY: bool>(
             Next::Unknown => return -1,
         };
         // ChainDesc: an exact string key's presence at and above a marked
-        // prototype is one lookup in its descriptor. A symbol keeps the walk
-        // (a class prototype's declared symbol methods are not in its list).
+        // prototype is one lookup in its descriptor. A symbol keeps the walk.
         if exact && key & TAG_MASK == STRING_TAG {
             let desc = super::chain_glue::desc_of(cur);
             if !desc.is_null() {
@@ -225,14 +218,4 @@ pub(super) unsafe fn probe_has_walk_from(
     hash: u64,
 ) -> i32 {
     probe_has_walk_in::<false>(dir, from as usize, key, hash, true)
-}
-
-/// Is `obj` (class id nonzero) a class declaration's or a class
-/// evaluation's prototype object?
-#[cold]
-#[optimize(size)]
-#[inline(never)]
-unsafe fn class_prototype_object(obj: *const ObjectHeader) -> bool {
-    crate::object::class_value::class_decl_prototype_link((*obj).class_id) as usize == obj as usize
-        || crate::object::field_get_set::class_evaluation_prototype_class_id(obj as usize).is_some()
 }

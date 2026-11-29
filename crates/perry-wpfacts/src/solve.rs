@@ -44,6 +44,7 @@ mod store;
 
 mod escape;
 mod fields;
+mod has_prop;
 mod json_pos;
 pub(crate) mod json_rt;
 mod shaped_keys;
@@ -391,6 +392,9 @@ impl Model {
                 | Cons::NotNull { .. }
                 | Cons::RecordEntry { .. }
                 | Cons::ArrayRecordEntry { .. }
+                | Cons::SpreadOther { .. }
+                | Cons::SpreadPosSrc { .. }
+                | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
                 | Cons::Objects { .. }
                 | Cons::NotUndefined { .. }

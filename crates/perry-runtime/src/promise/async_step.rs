@@ -381,9 +381,10 @@ pub extern "C" fn js_promise_resolved_then(
             // has ever been installed on ANY value, so this costs nothing
             // in the steady-state await path this fast path exists for.
             let inner_addr = inner as usize;
-            if super::promise_has_own_property(inner_addr, "then")
-                || super::promise_has_own_constructor(inner_addr)
-                || super::then::promise_inherited_user_then(inner_addr).is_some()
+            if !super::then::promise_has_intrinsic_layout(inner_addr)
+                && (super::promise_has_own_property(inner_addr, "then")
+                    || super::promise_has_own_constructor(inner_addr)
+                    || super::then::promise_inherited_user_then(inner_addr).is_some())
             {
                 bump(&MT_FAST_PATH_MISS);
                 // `Promise.resolve(inner)` is `inner` only when its

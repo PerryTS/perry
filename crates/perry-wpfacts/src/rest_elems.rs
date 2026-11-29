@@ -279,6 +279,9 @@ fn use_of(m: &Model, c: &Cons, fill_recv: bool, reads: &FxHashSet<NodeId>) -> Op
         | Cons::NotNull { .. }
         | Cons::RecordEntry { .. }
         | Cons::ArrayRecordEntry { .. }
+        | Cons::SpreadOther { .. }
+        | Cons::SpreadPosSrc { .. }
+        | Cons::SpreadForeign { .. }
         | Cons::TypeIs { .. }
         | Cons::NotUndefined { .. }
         | Cons::Falsy { .. }

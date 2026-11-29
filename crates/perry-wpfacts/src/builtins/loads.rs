@@ -957,7 +957,38 @@ fn declared_global_getter_load(
 /// of `Object.prototype` under the key, and `undefined`. A key a write by
 /// unmodeled code may have made (any key: `STAR_KEY`) reads ⊤, now or on
 /// that write's replay (`NativeMiss::Global`).
+///
+/// GALL: under a key of no shape (`Key::any()`: an unknown String, an
+/// index, an element read) the read is the same set for every site: the
+/// union of every own value of the global object and of `Object.prototype`
+/// under any key. That union is one node of the global object (its
+/// any-key read, as an ordinary object's is its `all_fields` node), filled
+/// once by the rule below and kept complete by the same replays (a global
+/// named later: `global_shaped_replay`; a write by unmodeled code:
+/// `NativeMiss::Global`); each such read is an edge from it. Per site, the
+/// union took one named read of every declared and program global per
+/// receiver token: work (sites x globals) and a successor of every
+/// global's field and G2 store field per site (next.js: 97k work per
+/// element read of a ⊤ receiver, 76% of the widened solve).
 fn global_shaped_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
+    if matches!(key, Key::Any(0)) {
+        let all = match m.global_all {
+            Some(n) => n,
+            None => {
+                let n = m.node_l("global-all");
+                m.global_all = Some(n);
+                global_key_read(m, t, key, n);
+                n
+            }
+        };
+        m.edge(all, dst);
+        return;
+    }
+    global_key_read(m, t, key, dst);
+}
+
+/// `global_shaped_read`'s rule for one destination.
+fn global_key_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
     let mut names: Vec<String> = Vec::new();
     if let Some(s) = m.declarations.named("%Global%", m) {
         for p in &m.declarations.shape(s).properties {
@@ -1061,6 +1092,49 @@ fn global_own_declared(n: &str) -> bool {
 
 pub fn tok_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
     crate::family_reach::tok(m, t, key);
+    if let Some(n) = namespace_any_read(m, t, key) {
+        m.edge(n, dst);
+        return;
+    }
+    tok_read(m, t, key, dst);
+}
+
+/// MALL: a builtin namespace object's read under a computed key (a node
+/// module object, `process`, `Math`, `Reflect`, `Intl`, ...: an unknown
+/// String, an element read of a value that may be the namespace) is one set
+/// for every site: the union of its declared members the key may spell, its
+/// chain's, what a write there made, and what the program stored under
+/// unknown keys of the global object (G2: a module export equal to a global
+/// a native reads by name). The receiver is the namespace itself, so the set
+/// depends on the namespace and the key only. It is one node of the
+/// namespace per key (as `chain_any_node` is a chain's), filled once by the
+/// rule (`tok_read`) and kept complete by the same replays (a write of a
+/// member: `native_missing`; a global stored later under an unknown key:
+/// `global_any_reads`); each such read is an edge from it. Per site, the
+/// union took a named read of every declared member of the namespace and
+/// its chain per receiver token (next.js: ~550 work per element read of a
+/// value that may be a node module object, 78% of the widened load work).
+/// The global object keeps its own rule (GALL, `global_shaped_read`).
+fn namespace_any_read(m: &mut Model, t: Tok, key: Key) -> Option<NodeId> {
+    let Key::Any(_) = key else {
+        return None;
+    };
+    match m.toks[t as usize] {
+        TokKind::Builtin(BuiltinNs::GlobalThis | BuiltinNs::Other) => return None,
+        TokKind::Builtin(_) => {}
+        _ => return None,
+    }
+    if let Some(&n) = m.namespace_any_reads.get(&(t, key)) {
+        return Some(n);
+    }
+    let n = m.node_l("namespace-any-read");
+    m.namespace_any_reads.insert((t, key), n);
+    tok_read(m, t, key, n);
+    Some(n)
+}
+
+/// `tok_load`'s rule for one destination.
+fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
     // G2: a node module's export equal to a global a native reads by name
     // (`require("url").URL`: perry-runtime static_exports.rs:209 and the
     // others `NATIVE_READ_GLOBALS` lists) is the live global.
@@ -1264,6 +1338,11 @@ pub fn tok_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 let u = m.cjs_union;
                 m.edge(u, dst);
                 m.add_prim(dst, prim::UNDEF | prim::NULL);
+            }
+            // The loader's resolver, a function the realm does not declare.
+            Some("resolve") => {
+                let bf = builtin_fn(m, "require.resolve");
+                m.add_tok(dst, bf);
             }
             _ if hostval_load(m, t, "require", key, name.as_deref(), dst) => {}
             _ if pn151_ruleb_load(m, t, key, name.as_deref(), dst) => {}

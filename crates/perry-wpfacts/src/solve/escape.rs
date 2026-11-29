@@ -3,6 +3,20 @@
 use super::*;
 
 impl Model {
+    /// Unknown code calls `fi`: every argument is unknown (`args_all`), and
+    /// its `arguments` object holds ⊤ at any index: an element store, which
+    /// ends an exact object's exactness (rule ARGS-POS, `index_slots_merge`).
+    /// (An `arguments` object lowered as the rest local takes them as the
+    /// rest array does, below.)
+    fn args_unknown(&mut self, fi: &FuncInfo, why: impl Fn(&Self) -> String + Copy) {
+        self.add_top(fi.args_all, why);
+        if let Some((o, _)) = fi.arguments.filter(|a| fi.has_arguments && fi.rest != Some(a.0)) {
+            let d = self.rest_elem_node(o, None);
+            self.add_top(d, why);
+            self.add_prim(d, prim::ALL);
+        }
+    }
+
     /// The prototype token of a literal-shape class (`__AnonShape_*`, HIR
     /// `Class::is_literal_shape`): the model's link for the rest of an
     /// object literal's chain. The runtime births such an object as a plain
@@ -678,14 +692,14 @@ impl Model {
                     }
                 }
             }
-            self.add_top(fi.args_all, why);
+            self.args_unknown(&fi, why);
             self.contract_rets.push((f, fi.ret));
             if self.unknown_caller(f, reason) {
                 self.sink_node(fi.ret, reason);
             }
             return;
         }
-        self.add_top(fi.args_all, why);
+        self.args_unknown(&fi, why);
         // A constructor's `this` is the instance it makes, whoever calls:
         // its result escapes as before. The activation pass (DECISIONS 225)
         // is the coarser analysis whose escapes cover the final solve's:
@@ -1047,6 +1061,7 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Undef,
             args,
             spread: vec![],
@@ -1109,6 +1124,7 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Undef,
             args: vec![args_n; np],
             spread: vec![],
@@ -1467,6 +1483,7 @@ impl Model {
                 let call = self.calls.len() as CallId;
                 self.calls.push(CallSite {
                     first_arg_fixed: false,
+                    spread_pos: None,
                     this: ThisArg::Undef,
                     args: vec![args_n; 8],
                     spread: vec![],
@@ -1542,6 +1559,11 @@ impl Model {
     /// object is written by unknown code. The object is HARD all the same
     /// (layout, escape and the runtime lock unchanged).
     pub fn mark_hard_as(&mut self, t: Tok, kind: Hard, reason: u32, seed: bool) {
+        // E7DEL2: a definition or `with` may add or redefine any key of
+        // `t`: its walk is no longer the program's keys (`enum_lost_exact`).
+        if t != TOP && !matches!(kind, Hard::E7Delete | Hard::B1Exposed) {
+            self.enum_lost_widen(t);
+        }
         // DEC 250: a delete that reaches the runtime's prototypes (the
         // collapsed `ObjectProto`) removes only a key the lock admits: the
         // runtime refuses (TypeError) to delete a member the image gives a
@@ -1695,6 +1717,19 @@ impl Model {
         if lock_delete {
             return;
         }
+        // DELSEED1: a delete stores no value (ECMA-262 13.5.1.2,
+        // OrdinaryDelete 10.1.10): it may make own keys of `t` absent, never
+        // present, and gives no key a value. A read of a deleted key finds
+        // it absent (OrdinaryGet 10.1.8.1): `undefined` (an array's hole, a
+        // key an own-key test saw before the delete), or the chain's member
+        // (`keys_unsure` above). So its any-key field gets `undefined` alone,
+        // not every primitive: the object stays unseeded until a mark that
+        // may store a value (`hard_unseeded`).
+        if kind == Hard::E7Delete {
+            let any = self.any_key_node(t);
+            self.add_prim(any, prim::UNDEF);
+        }
+        let seed = seed && kind != Hard::E7Delete;
         // Rule B1E: an exposed buffer (B1: a `.buffer` read, a view over a
         // buffer another holder has) lets others write the view's BYTES
         // only, read back through an integer index as Numbers (BigInts,
@@ -1753,8 +1788,8 @@ impl Model {
         }
     }
 
-    /// Deleting / redefining can move values or install accessors: the
-    /// fields of HARD `t` are written by unknown code as well.
+    /// Redefining can install accessors or values: the fields of HARD `t`
+    /// are written by unknown code as well (a delete writes none, DELSEED1).
     fn seed_hard_fields(&mut self, t: Tok) {
         let any = self.any_key_node(t);
         self.add_prim(any, prim::ALL);

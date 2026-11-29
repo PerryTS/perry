@@ -145,6 +145,7 @@ pub(super) fn function_method(m: &mut Model, t: Tok, name: Option<&str>, call: C
                 None,
                 CallSite {
                     first_arg_fixed: false,
+                    spread_pos: None,
                     this,
                     args: c.args_from(1).iter().copied().collect(),
                     spread: c.spread.clone(),
@@ -188,6 +189,7 @@ pub(super) fn function_method(m: &mut Model, t: Tok, name: Option<&str>, call: C
                 None,
                 CallSite {
                     first_arg_fixed: true,
+                    spread_pos: None,
                     this,
                     args,
                     spread: vec![],
@@ -232,6 +234,7 @@ pub(super) fn function_method(m: &mut Model, t: Tok, name: Option<&str>, call: C
                 None,
                 CallSite {
                     first_arg_fixed: false,
+                    spread_pos: None,
                     this,
                     args: vec![],
                     spread,
@@ -338,6 +341,7 @@ pub(super) fn function_method(m: &mut Model, t: Tok, name: Option<&str>, call: C
                 call,
                 CallSite {
                     first_arg_fixed: false,
+                    spread_pos: None,
                     this: c.this.clone(),
                     args,
                     spread: vec![],
@@ -459,6 +463,7 @@ pub(super) fn cb_call_in(
         cb,
         CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this,
             args,
             spread: vec![],
@@ -508,6 +513,7 @@ fn recv_call(
         target,
         CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this,
             args,
             spread: vec![],
@@ -555,6 +561,7 @@ fn member_call(
     let call = m.calls.len() as CallId;
     m.calls.push(CallSite {
         first_arg_fixed: false,
+        spread_pos: None,
         this,
         args,
         spread: vec![],
@@ -637,6 +644,7 @@ fn regexp_species_constructor(m: &mut Model, t: Tok, call: CallId) {
         call,
         CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Undef,
             args: vec![recv, fstr],
             spread: vec![],
@@ -692,6 +700,7 @@ fn promise_species(m: &mut Model, t: Tok, call: CallId, executor: Tok) {
         call,
         CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Undef,
             args: vec![exec],
             spread: vec![],
@@ -793,6 +802,7 @@ pub(crate) fn method_call(
         call,
         CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Node(recv),
             args,
             spread: vec![],
@@ -829,6 +839,7 @@ pub(super) fn iterate(m: &mut Model, call: CallId, v: NodeId) -> NodeId {
             Some(this),
             CallSite {
                 first_arg_fixed: false,
+                spread_pos: None,
                 this: ThisArg::Node(this),
                 args: vec![],
                 spread: vec![],
@@ -1073,6 +1084,7 @@ fn species_construct(m: &mut Model, out: Tok, sc: NodeId, call: CallId, args: Op
         call,
         CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Undef,
             args,
             spread: vec![],
@@ -2044,6 +2056,7 @@ pub(super) fn bobj_method(m: &mut Model, t: Tok, what: &str, name: Option<&str>,
                 recv,
                 CallSite {
                     first_arg_fixed: false,
+                    spread_pos: None,
                     this: ThisArg::Node(recv),
                     args: vec![],
                     spread: vec![],

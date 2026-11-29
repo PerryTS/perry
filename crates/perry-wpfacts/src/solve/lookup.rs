@@ -466,9 +466,11 @@ impl Model {
         if self.idx_done.insert((cp, t, at, tag)) {
             self.cons(cp, Cons::PlainKey { origin, act });
             // An accessor under a numeric name (one under a computed key
-            // made the object's fields ⊤ already).
+            // made the object's fields ⊤ already). Rule NUM-ACC: only one
+            // a Number key may name (`number_key_shape`).
             if self.numeric_accessor {
-                self.accessor_walk(origin, t, Key::any(), act);
+                let nk = Key::Any(self.number_key_shape());
+                self.accessor_walk(origin, t, nk, act);
             } else {
                 let num = self.atom(NUM_KEY);
                 self.visits
@@ -504,7 +506,8 @@ impl Model {
     /// waits for it).
     pub(crate) fn index_accessors(&mut self, origin: Tok, t: Tok, act: ChainAct) {
         if self.numeric_accessor {
-            self.accessor_walk(origin, t, Key::any(), act);
+            let nk = Key::Any(self.number_key_shape());
+            self.accessor_walk(origin, t, nk, act);
         } else {
             let num = self.atom(NUM_KEY);
             self.visits

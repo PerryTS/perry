@@ -29,6 +29,7 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
         let c2 = m.calls.len() as CallId;
         m.calls.push(CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Undef,
             args: vec![vals; c.args.len().max(3)],
             spread: vec![],
@@ -96,6 +97,7 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
                     ex,
                     CallSite {
                         first_arg_fixed: false,
+                        spread_pos: None,
                         this: ThisArg::Undef,
                         args: vec![rn, jn],
                         spread: vec![],

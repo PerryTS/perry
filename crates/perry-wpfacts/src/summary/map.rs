@@ -44,9 +44,10 @@ pub fn map_cons(
         IndexKept => IndexKept,
         Identity { route } => Identity { route },
         Detached => Detached,
-        HasProp { key, idx } => HasProp {
+        HasProp { key, idx, dst } => HasProp {
             key,
             idx: if idx == NO_NODE { NO_NODE } else { n(idx) },
+            dst: if dst == NO_NODE { NO_NODE } else { n(dst) },
         },
         OwnProp { key, idx } => OwnProp {
             key,
@@ -154,6 +155,9 @@ pub fn map_cons(
         NotNull { dst } => NotNull { dst: n(dst) },
         RecordEntry { dst } => RecordEntry { dst: n(dst) },
         ArrayRecordEntry { dst } => ArrayRecordEntry { dst: n(dst) },
+        SpreadOther { dst } => SpreadOther { dst: n(dst) },
+        SpreadPosSrc { dst } => SpreadPosSrc { dst: n(dst) },
+        SpreadForeign { tm, dst } => SpreadForeign { tm, dst: n(dst) },
         TypeIs { mask, dst } => TypeIs { mask, dst: n(dst) },
         ProtoObjects { dst } => ProtoObjects { dst: n(dst) },
         NotRegExp { dst } => NotRegExp { dst: n(dst) },
@@ -695,6 +699,7 @@ pub fn map_cons(
 pub fn map_call(c: &CallSite, mut n: impl FnMut(NodeId) -> NodeId) -> CallSite {
     CallSite {
         first_arg_fixed: c.first_arg_fixed,
+        spread_pos: c.spread_pos.map(|sp| crate::model::SpreadPosArgs { src: n(sp.src), joined: n(sp.joined), ..sp }),
         this: match c.this {
             ThisArg::Node(x) => ThisArg::Node(n(x)),
             ThisArg::Tok(t) => ThisArg::Tok(t),
@@ -741,6 +746,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
     matches!(
         c,
         Identity { .. }
+            | HasProp { .. }
             | Load { .. }
             | ProtoKey { .. }
             | OwnValues { .. }
@@ -781,12 +787,22 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | NotNull { .. }
             | RecordEntry { .. }
             | ArrayRecordEntry { .. }
+            | SpreadOther { .. }
+            | SpreadPosSrc { .. }
+            | SpreadForeign { .. }
             | TypeIs { .. }
             | Objects { .. }
             | NotUndefined { .. }
             | Hard { .. }
             | Miss { .. }
             | DeleteKey { .. }
+            // Rule PXINV: what a Proxy receiver does under a computed key
+            // (`delete o[k]`, `Object.hasOwn(o, k)`) and the tests an
+            // invariant check runs are program rules too: a run's copy acts
+            // on the run's receiver and key.
+            | DeleteIdx { .. }
+            | OwnProp { .. }
+            | Meta { .. }
             | DefineKey { .. }
             | DefineAll { .. }
             | AddsKeys

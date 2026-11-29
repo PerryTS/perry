@@ -395,6 +395,20 @@ pub enum Cons {
     /// `arrayRecordNeedsIterator` may answer false for
     /// (`Model::array_arm_may_see`: an Array object, ⊤, a marker).
     ArrayRecordEntry { dst: NodeId },
+    /// Rule SPREAD-POS (`solve/record_entry.rs`): what the joined
+    /// parameters of a spread call take from the spread value: every value
+    /// but a token whose iteration reads it by index
+    /// (`Model::spread_positional`), which is held back until it no longer
+    /// qualifies (`settle_spread_other`).
+    SpreadOther { dst: NodeId },
+    /// Rule SPREAD-POS: the tokens of the spread value a call binds by
+    /// position (an Array, an `arguments` object, a typed array); no
+    /// primitive. A held token's positional read stays beside the join.
+    SpreadPosSrc { dst: NodeId },
+    /// Rule SPREAD-POS: the tokens of a call's spread node other than the
+    /// call's own `spread-args` List (template `tm`, `SpreadPosArgs`): what
+    /// reaches the node from elsewhere binds the join. Per token (monotone).
+    SpreadForeign { tm: TmplId, dst: NodeId },
     /// R9READ6 rule T6: a local `x` where `typeof x === s` held, `s`
     /// "string", "number", "boolean" or "undefined": only its primitives
     /// of `mask` (the one type with that typeof result, ECMA-262 13.5.3)
@@ -461,8 +475,11 @@ pub enum Cons {
     DeleteKey { key: Atom, reason: u32 },
     /// `key in o` (ECMA-262 13.10.1 HasProperty): no flow on an ordinary
     /// object; a Proxy runs its `has` trap (`solve/proxy.rs`). `idx`: the
-    /// key value, or `NO_NODE` for a named key.
-    HasProp { key: Key, idx: NodeId },
+    /// key value, or `NO_NODE` for a named key. `dst` (rule R-IN): the
+    /// result, `true` once some value of `o` may have the key, `false`
+    /// once some value may lack it (`NO_NODE`: no result, as the chain
+    /// walk's and a `with` binding's).
+    HasProp { key: Key, idx: NodeId, dst: NodeId },
     /// `Object.hasOwn(o, k)`, `o.hasOwnProperty(k)`, `propertyIsEnumerable`
     /// (ECMA-262 [[GetOwnProperty]], 10.1.5): the twin of `HasProp`. No
     /// flow on an ordinary object; a Proxy runs its
@@ -1224,6 +1241,9 @@ impl Cons {
                 | Cons::NotNull { .. }
                 | Cons::RecordEntry { .. }
                 | Cons::ArrayRecordEntry { .. }
+                | Cons::SpreadOther { .. }
+                | Cons::SpreadPosSrc { .. }
+                | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
                 | Cons::NotUndefined { .. }
         )
@@ -1254,6 +1274,9 @@ impl Cons {
                 | Cons::NotNull { .. }
                 | Cons::RecordEntry { .. }
                 | Cons::ArrayRecordEntry { .. }
+                | Cons::SpreadOther { .. }
+                | Cons::SpreadPosSrc { .. }
+                | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
                 | Cons::NotUndefined { .. }
                 | Cons::Falsy { .. }
@@ -1309,6 +1332,9 @@ impl Cons {
             Cons::NotNull { .. } => "notnull",
             Cons::RecordEntry { .. } => "recordentry",
             Cons::ArrayRecordEntry { .. } => "arrayrecordentry",
+            Cons::SpreadOther { .. } => "spreadother",
+            Cons::SpreadPosSrc { .. } => "spreadpossrc",
+            Cons::SpreadForeign { .. } => "spreadforeign",
             Cons::TypeIs { .. } => "typeis",
             Cons::NotBuffer { .. } => "notbuffer",
             Cons::NotObjectProto { .. } => "notobjectproto",
@@ -1441,6 +1467,9 @@ impl Cons {
             | Cons::NotNull { .. }
             | Cons::RecordEntry { .. }
             | Cons::ArrayRecordEntry { .. }
+            | Cons::SpreadOther { .. }
+            | Cons::SpreadPosSrc { .. }
+            | Cons::SpreadForeign { .. }
             | Cons::TypeIs { .. }
             | Cons::Falsy { .. }
             | Cons::Objects { .. }

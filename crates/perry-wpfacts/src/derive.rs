@@ -817,7 +817,18 @@ fn rule_m_problem(m: &Model, tm: TmplId, ts: &[Tok]) -> Option<String> {
                     }
                 }
             }
-            for &a in names {
+            // RULEM2: an instance of a class below `Q` whose chain up to
+            // `Q` overrides a followed method may run the override at the
+            // call (10.1.8 [[Get]] from its prototype, a subclass's first).
+            // Nothing its layout claims depends on that callee when `Q`'s
+            // birth is the one with every followed call a leak
+            // (`rule_m_free`) and every class from `tm` up to below `Q` took
+            // its own keys with the parent leaking (`birth_parent_leaks`):
+            // `Q`'s followed names put no obligation on `tm`'s prototypes.
+            let moot = !below.is_empty()
+                && m.rule_m_free.contains(&q)
+                && below.iter().all(|x| m.birth_parent_leaks.contains(x));
+            for &a in names.iter().filter(|_| !moot) {
                 for &d in &below {
                     if let Some(p) = proto(d) {
                         if pts_len(m.fields.get(&(p, a))) != 0
@@ -1684,13 +1695,16 @@ fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<SiteFacts> {
     let by_id: crate::pts::FxHashMap<TmplId, &TemplateFacts> =
         tfs.iter().map(|t| (t.id, t)).collect();
     let mut out = Vec::new();
-    // One instance token per class: the receiver an entry guard admits.
-    let mut class_tok: FxHashMap<TmplId, Tok> = FxHashMap::default();
+    // The receivers an entry guard `class_id(x) == C` admits: every token
+    // of C (GUARDSOUND1). A delete or defineProperty on one instance keeps
+    // its class id (no `[[Delete]]` path rewrites it) while it moves or
+    // drops the slot, so the guarded judgment takes each instance's own
+    // marks (hard, own keys, escape), not the template-wide mark
+    // Obj(C, NO_CTX) alone, which carries none of them.
+    let mut class_tok: FxHashMap<TmplId, Vec<Tok>> = FxHashMap::default();
     for (i, t) in m.toks.iter().enumerate() {
-        if let TokKind::Obj(tm, c) = t {
-            if *c == NO_CTX || !class_tok.contains_key(tm) {
-                class_tok.insert(*tm, i as Tok);
-            }
+        if let TokKind::Obj(tm, _) = t {
+            class_tok.entry(*tm).or_default().push(i as Tok);
         }
     }
     // One fact per read site: records of the same site (a body walked
@@ -1776,7 +1790,13 @@ fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<SiteFacts> {
         // `class_id(this) == C`, on C's instances only: E0 when it is T0
         // over C's layout (the generic body keeps the full site). A
         // parameter typed with a class type is guarded the same way.
-        if let Verdict::No(_) = verdict {
+        // OWNABS1: a HARD receiver of an OwnDataOrAbsent verdict is one only
+        // value-free marks made HARD (`judge` on a layout unstable through
+        // HARD marks); the site was refused before that claim, so the guard
+        // still judges it: E0 when C's instances are T0 over C's layout.
+        let own_hard = verdict == Verdict::OwnDataOrAbsent
+            && toks.iter().any(|t| m.hard.contains_key(t));
+        if matches!(verdict, Verdict::No(_)) || own_hard {
             let guarded = recvs
                 .iter()
                 .map(|r| {
@@ -1797,9 +1817,9 @@ fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<SiteFacts> {
                 .filter(|g| g.windows(2).all(|w| w[0] == w[1]))
                 .and_then(|g| g.first().copied())
             {
-                if let Some(&it) = class_tok.get(&tm) {
+                if let Some(its) = class_tok.get(&tm) {
                     let (r2, _, v2, f2, t2) =
-                        judge(m, &by_id, &runtime, s, &key, &[it], 0, top_recv);
+                        judge(m, &by_id, &runtime, s, &key, its, 0, top_recv);
                     if matches!(v2, Verdict::T0Mono | Verdict::T0Set) {
                         if m.stop_top.is_some() {
                             // TOPSTOP2: what the unguarded set held (the
@@ -2534,6 +2554,23 @@ fn judge(
                             continue;
                         }
                     }
+                    // OWNABS1: a layout that is not stable only through HARD
+                    // marks (no escape, a stable chain) still answers the
+                    // token claim of a read: each receiver whose own marks
+                    // store no value (`own_data_or_absent_why`: deletes and
+                    // named data definitions, `hard_unseeded`) holds the key
+                    // as own data or not at all (ECMA-262 10.1.10, 10.1.8.1).
+                    // The claim names no slot: the read keeps the shape
+                    // lookup (a delete moves later slots at run time).
+                    if !s.is_call
+                        && tf.escape.is_none()
+                        && tf.chain.is_none()
+                        && own_data_or_absent_tok(m, t, key, s.key)
+                    {
+                        own_or_absent += 1;
+                        fixed_shape = false;
+                        continue;
+                    }
                     let why = if let Some(e) = &tf.escape {
                         format!("escape: {e}")
                     } else if let Some(h) = &tf.hard {
@@ -2849,6 +2886,40 @@ fn judge(
                 receivers.push(m.tok_name(t));
                 native_arms += 1;
             }
+            // BFRECV1: a call `ns.k( … )` on a module namespace exotic object
+            // of the program's own modules, under a name that resolves to one
+            // binding (`resolve_export`, ResolveExport 16.2.1.6.3: never
+            // ambiguous): [[Get]] gives that binding's current value
+            // (GetBindingValue, 10.4.6.8), which no [[Set]] or
+            // [[DefineOwnProperty]] of the namespace changes (10.4.6.6/9). The
+            // callee is the binding's field, checked below as any other
+            // member's value (13.3.6.2 EvaluateCall: `this` is the namespace).
+            TokKind::ModNs(_) if s.is_call && ns_call_binding(m, t, s.key).is_some() => {
+                receivers.push(m.tok_name(t));
+                callee.extend(ns_call_binding(m, t, s.key));
+            }
+            // FNPROTO1: a read or call on a program function value or a
+            // bound one (`builtins::program_fn_chain_member`) of a key its
+            // own keys lack: a method of %Function.prototype% (`f.bind(
+            // this )`, `f.call( x )`) is the realm's method, a key the
+            // chain lacks is `undefined` (10.1.8.1), with no write of the
+            // key onto a builtin prototype (where the model's builtin
+            // prototypes collapse) or through ⊤. A method read is a native
+            // arm (the site stays generic); an absent call is the
+            // TypeError arm (13.3.6.2 EvaluateCall, 7.3.14), as for a
+            // builtin function value (R9READ10).
+            TokKind::Func(..) | TokKind::Bound(_)
+                if crate::builtins::program_fn_chain_member(m, t, s.key).is_some()
+                    && object_proto_unwritten(m, s.key)
+                    && builtin_protos_unwritten(m, None, s.key).is_ok() =>
+            {
+                receivers.push(m.tok_name(t));
+                match crate::builtins::program_fn_chain_member(m, t, s.key) {
+                    Some(true) => native_arms += 1,
+                    _ if s.is_call => throw_arms += 1,
+                    _ => own_or_absent += 1,
+                }
+            }
             other => {
                 receivers.push(m.tok_name(t));
                 let _ = other;
@@ -2901,6 +2972,19 @@ fn judge(
             if let Some(r) = prim_absent(m, key, s.key, toks, prim) {
                 receivers.extend(r);
                 verdict.get_or_insert(Verdict::OwnDataOrAbsent);
+            }
+        }
+        // R9READ10 with no object beside the primitives: a call on a
+        // String, Number or Boolean whose family lacks the key
+        // (`beside_prims`) reads `undefined` there (10.1.8.1) and throws
+        // calling it (13.3.6.2 EvaluateCall, 7.3.14), after its arguments,
+        // so not `Throws`; a nullish one throws in ToObject (7.1.18). Each
+        // kind is its TypeError arm, as beside an object: PerKind
+        // (count-only, no claim).
+        if s.is_call {
+            if let Ok((r, _)) = beside_prims(m, key, s.key, prim, true) {
+                receivers.extend(r);
+                verdict.get_or_insert(Verdict::PerKind);
             }
         }
         verdict.get_or_insert(Verdict::No("primitive receiver".into()));
@@ -3168,6 +3252,17 @@ fn accessor_verdict(
 ) -> Verdict {
     acc.sort_unstable();
     acc.dedup();
+    // STATIC1: a read whose receivers resolve the key to a getter for some
+    // and to own data or an absent key for others is decided per receiver
+    // (OrdinaryGet, ECMA-262 10.1.8.1): each getter arm calls the one
+    // accessor function its chain holds (`accessor_one`), each other arm
+    // is decided by its own rule (`others`). The site is `PerKind`: no
+    // claim, the emitted read stays the generic [[Get]] (`AccessorGet`'s
+    // direct call needs one getter for every receiver), so no check is
+    // added.
+    if others > 0 && !set {
+        return Verdict::PerKind;
+    }
     if others > 0 {
         return Verdict::No("receivers mix an accessor with data or absent keys".into());
     }
@@ -3248,6 +3343,18 @@ fn judge_store(
                     continue;
                 }
                 if !tf.prefix_stable {
+                    // STORESTAB1 rule STORE-DEL: a layout that only
+                    // value-free marks (deletes, named data definitions)
+                    // took out of prefix stability claims no slot, but its
+                    // [[Set]] of a key no definition made runs no user code
+                    // (`value_free_sets`): rule A's arm, no slot.
+                    if value_free_layout(m, *tm, tf)
+                        && matches!(accessor_one(m, t, s.key, true), Ok(AccOne::Absent))
+                        && value_free_sets(m, *tm, t, key, s.key)
+                    {
+                        sets += 1;
+                        continue;
+                    }
                     why.get_or_insert("store: receiver layout is not prefix-stable".into());
                     continue;
                 }
@@ -3611,6 +3718,49 @@ fn instance_sets(m: &Model, t: Tok, key: &str, a: Atom) -> bool {
         && !m.is_private_atom(a)
         && !m.is_escaped(t)
         && !m.hard.contains_key(&t)
+        && !m.super_relink.contains(&t)
+        && !m.accessors.contains_key(&(t, a))
+        && m.accessor_keys.get(&t).is_none_or(|k| !k.contains(&a))
+        && chain_absent(m, t, key, a, false)
+}
+
+/// STORESTAB1 rule STORE-DEL: the template `tm` is out of prefix stability
+/// only through HARD marks that store no value (`Model::hard_unseeded`: a
+/// delete, ECMA-262 13.5.1.2 / 10.1.10 OrdinaryDelete, removes one own key
+/// or none; a named data definition, rule D1, defines its one key as data):
+/// no escape, no chain problem, no accessor defined on a layout key, and
+/// every HARD token of the template unseeded. Neither mark installs an
+/// accessor, writes the [[Prototype]] or makes the object non-extensible.
+fn value_free_layout(m: &Model, tm: TmplId, tf: &TemplateFacts) -> bool {
+    let ts = m.tmpl_toks(tm);
+    tf.escape.is_none()
+        && tf.chain.is_none()
+        && ts.iter().any(|t| m.hard.contains_key(t))
+        && ts
+            .iter()
+            .all(|t| !m.hard.contains_key(t) || m.hard_unseeded.contains(t))
+        && ts.iter().all(|&t| layout_exit(m, tm, t).is_none())
+}
+
+/// STORESTAB1 rule STORE-DEL: rule A ([`instance_sets`]) on a token of a
+/// `value_free_layout` template. After any number of deletes and named data
+/// definitions each key of `t` is an own data property or absent
+/// (OWNABS1); one no definition made (`defined_keys`, `birth_attrs`) is
+/// writable (only a definition makes it otherwise), so 10.1.9.2
+/// OrdinarySetWithOwnDescriptor sets it in place (step 2.c-d) or, the chain
+/// holding nothing under it (`chain_absent`), creates it on the extensible
+/// `t` (step 2.e). No user code runs; no slot is claimed (a delete moves
+/// later slots in the runtime's compacting lanes): codegen keeps the
+/// generic store (`Verdict::KnownObjectStore`).
+fn value_free_sets(m: &Model, tm: TmplId, t: Tok, key: &str, a: Atom) -> bool {
+    matches!(m.toks[t as usize], TokKind::Obj(..))
+        && !m.is_marker(t)
+        && !m.is_private_atom(a)
+        && !m.is_escaped(t)
+        && m.writer_escape_why(t).is_none()
+        && (!m.hard.contains_key(&t) || m.hard_unseeded.contains(&t))
+        && !m.birth_attrs.contains_key(&(tm, a))
+        && m.defined_keys.get(&tm).is_none_or(|ks| !ks.contains(&a))
         && !m.super_relink.contains(&t)
         && !m.accessors.contains_key(&(t, a))
         && m.accessor_keys.get(&t).is_none_or(|k| !k.contains(&a))
@@ -4039,7 +4189,7 @@ fn absent_key(m: &Model, t: Tok, key: &str, a: Atom) -> bool {
 /// The `absent_key` walk: `t`'s prototype chain holds no `a` and ends at
 /// `%Object.prototype%`, which lacks it. `own`: `t` itself holds nothing
 /// under `a` either.
-fn chain_absent(m: &Model, t: Tok, key: &str, a: Atom, own: bool) -> bool {
+pub(crate) fn chain_absent(m: &Model, t: Tok, key: &str, a: Atom, own: bool) -> bool {
     let _holds_nothing = |n: Option<&NodeId>| {
         n.is_none_or(|&n| {
             let nd = &m.nodes[n as usize];
@@ -4238,8 +4388,26 @@ fn own_data_or_absent_why(m: &Model, t: Tok, key: &str, a: Atom) -> Result<(), S
     if relinked && !m.json_relink.contains(&t) {
         return Err("__proto__ relink".into());
     }
+    // OWNABS1: a HARD mark that stores no value keeps the claim. A delete
+    // (13.5.1.2, OrdinaryDelete 10.1.10) removes one own key or none: no
+    // value, no accessor, no [[Prototype]] write; a named data definition
+    // (rule D1, 10.1.6.3) gives its one key the descriptor's value as data
+    // (a key it creates stays refused below: `defined_keys`). After any
+    // number of them each key is own data or absent. Every other mark
+    // (an accessor or computed definition, an escape to unknown code)
+    // seeds the object and leaves `hard_unseeded` (`mark_hard_as`). An
+    // exposed typed array (rule B1E) is unseeded too, but it has no
+    // layout facts and is no `JSON.parse` object: it never reaches here.
+    // Unknown code must not have the object either (its writes are no
+    // program store): an escape refuses.
     if let Some((k, r)) = m.hard.get(&t) {
-        return Err(format!("hard: {} {}", k.code(), m.reasons[*r as usize]));
+        let why = format!("hard: {} {}", k.code(), m.reasons[*r as usize]);
+        if !m.hard_unseeded.contains(&t) {
+            return Err(why);
+        }
+        if let Some(e) = m.writer_escape_why(t) {
+            return Err(format!("{why} (escape: {e})"));
+        }
     }
     if let Some(k) = m.accessor_keys.get(&t).filter(|k| !k.is_empty()) {
         return Err(format!("accessor keys on the token ({})", k.len()));
@@ -4250,11 +4418,22 @@ fn own_data_or_absent_why(m: &Model, t: Tok, key: &str, a: Atom) -> Result<(), S
     {
         return Err("the key was defined by a data descriptor (its attributes)".into());
     }
-    if !m
-        .tmpl_of(t)
-        .is_some_and(|tm| m.tmpls[tm as usize].accessor_keys.is_empty())
-    {
-        return Err("accessor keys on the template".into());
+    // SITEB7: an accessor of the template (a class getter or setter, one
+    // defined on the object at its birth) under another key is not met by
+    // OrdinaryGet of `a` (ECMA-262 10.1.8.1 reads the property `a` only);
+    // one under `a`, or under a key not known (`STAR_KEY`), may be it.
+    let star = m.atom_index.get(crate::STAR_KEY).copied();
+    match m.tmpl_of(t) {
+        None => return Err("no template".into()),
+        Some(tm)
+            if m.tmpls[tm as usize]
+                .accessor_keys
+                .iter()
+                .any(|&k| k == a || Some(k) == star) =>
+        {
+            return Err("the template has an accessor under the key".into());
+        }
+        Some(_) => {}
     }
     if relinked {
         json_relink_closed(m, t, key, a)?;
@@ -4690,9 +4869,9 @@ pub(crate) fn namespace_callee(
 /// this program's modules (`ns_own` names what each module exports itself;
 /// a unit's stand-in namespace has none), the key one each resolves to
 /// exactly one binding (`resolve_export`), no
-/// primitive, no ⊤. A call reads the binding the same way, but the solve
-/// lets an unproven call escape its namespace receiver to the callee
-/// (DECISIONS 116): the read alone is claimed.
+/// primitive, no ⊤. A call reads the binding the same way; its callee is
+/// that binding's value set, checked by the call rule (`ns_call_binding`,
+/// `callee_set`).
 fn ns_export(m: &Model, s: &crate::gen::ReadSite, toks: &[Tok], prim: u16) -> Option<Vec<String>> {
     if s.is_call || prim != 0 || toks.is_empty() || m.is_private_atom(s.key) {
         return None;
@@ -4703,6 +4882,20 @@ fn ns_export(m: &Model, s: &crate::gen::ReadSite, toks: &[Tok], prim: u16) -> Op
                 && matches!(resolve_export(m, t, s.key, &mut Vec::new()), Ok(Some(_)))
         })
         .then(|| toks.iter().map(|&t| m.tok_name(t)).collect())
+}
+
+/// BFRECV1: the node of the one binding name `a` of namespace `ns`
+/// resolves to (`resolve_export`), for a call `ns.a( … )`: the value its
+/// [[Get]] gives (10.4.6.8). `None` for a private name, an absent or
+/// ambiguous name, or a binding the solve made no field for.
+fn ns_call_binding(m: &Model, ns: Tok, a: Atom) -> Option<NodeId> {
+    if m.is_private_atom(a) {
+        return None;
+    }
+    match resolve_export(m, ns, a, &mut Vec::new()) {
+        Ok(Some(b)) => m.fields.get(&(b, a)).copied(),
+        _ => None,
+    }
 }
 
 /// ResolveExport (ECMA-262 16.2.1.6.3) of name `a` on the module of
@@ -5011,6 +5204,38 @@ fn lookup_holders(
     let mut out = Vec::new();
     let mut seen: FxHashSet<Tok> = FxHashSet::default();
     let mut todo = vec![t];
+    // SYNTH1: a class's template-wide token (`Obj(C, NO_CTX)`, a mark the
+    // field-init walk makes, `gen/walk.rs`) that no lookup of the solve
+    // took as a receiver has no prototype node: it is no object of its own.
+    // As the entry guard's receiver (`class_tok`, design §11.4) it stands
+    // for every instance of exactly C, and OrdinaryGet (10.1.8.1) climbs
+    // from each of them: the walk starts at C's instance tokens. One that
+    // may own the key (a computed or named own property, a hard operation
+    // on it) or whose prototype the solve never made is refused.
+    if let TokKind::Obj(tm, NO_CTX) = m.toks[t as usize] {
+        let insts = m.site_toks.get(&tm).map_or(&[][..], |v| v.as_slice());
+        if !m.proto_node.contains_key(&t)
+            && matches!(m.tmpls[tm as usize].kind, TmplKind::Class { .. })
+            && !insts.is_empty()
+        {
+            todo.clear();
+            for &u in insts {
+                if computed(u) {
+                    return Err("a computed key may hold it".into());
+                }
+                if holds(u).is_some() {
+                    return Err("key not a definite birth field".into());
+                }
+                if let Some((k, r)) = m.hard.get(&u) {
+                    return Err(format!("hard: {} {}", k.code(), m.reasons[*r as usize]));
+                }
+                if !m.proto_node.contains_key(&u) {
+                    return Err("method not found on the chain".into());
+                }
+                todo.push(u);
+            }
+        }
+    }
     while let Some(h) = todo.pop() {
         // A prototype set that may hold `null` (`x.__proto__ = null`,
         // `Object.setPrototypeOf(x, null)`, `Object.create(null)`: 10.1.2.1)

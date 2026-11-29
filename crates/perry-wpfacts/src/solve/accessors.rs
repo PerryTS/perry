@@ -54,6 +54,7 @@ impl Model {
         }
         self.numeric_accessor = true;
         let num = self.atom(NUM_KEY);
+        let nk = Key::Any(self.number_key_shape());
         let mut pending: Vec<_> = self
             .visits
             .iter()
@@ -76,7 +77,7 @@ impl Model {
             (origin, t, kind, n)
         });
         for (origin, t, act) in pending {
-            self.accessor_walk(origin, t, Key::any(), act);
+            self.accessor_walk(origin, t, nk, act);
         }
     }
 
@@ -419,6 +420,7 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Node(recv),
             args,
             spread: vec![],
@@ -626,6 +628,7 @@ impl Model {
         let wildcard = self.atoms[key as usize] == crate::STAR_KEY;
         let numeric = self.numeric_accessor_key(key);
         let num = self.atom(NUM_KEY);
+        let nk = Key::Any(self.number_key_shape());
         let mut pending = Vec::new();
         for (&t, visits) in &self.visits {
             for &(origin, k, act) in visits {
@@ -633,7 +636,7 @@ impl Model {
                 if !matches!(act, ChainAct::Lookup { .. })
                     && (wildcard || k.is_any() || k == Key::Named(key) || numeric_read)
                 {
-                    pending.push((origin, t, if numeric_read { Key::any() } else { k }, act));
+                    pending.push((origin, t, if numeric_read { nk } else { k }, act));
                 }
             }
         }

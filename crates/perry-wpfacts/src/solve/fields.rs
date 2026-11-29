@@ -174,6 +174,7 @@ impl Model {
     /// spreads.
     pub(crate) fn enum_escaped(&mut self, t: Tok) {
         self.json_rt_escaped(t);
+        self.enum_lost_widen(t);
         for a in self.field_keys.get(&t).cloned().unwrap_or_default() {
             let f = self.field_r(t, a);
             if self.nodes[f as usize].enum_key || self.is_num_atom(a) {
@@ -1123,6 +1124,18 @@ impl Model {
     }
 
     /// The index of slot atom `a` (`[[Index i]]`).
+    /// Rule REQLIT: the one Number a key node of a run of one Number holds
+    /// (`key_nodes` of a Number-only node: a for-in run's key is a String).
+    pub(crate) fn num_run_key(&self, n: NodeId) -> Option<u32> {
+        let nd = &self.nodes[n as usize];
+        if nd.prim != prim::NUM || !nd.pts.is_empty() {
+            return None;
+        }
+        self.key_nodes
+            .get(&n)
+            .and_then(|&a| self.atoms[a as usize].parse().ok())
+    }
+
     pub(crate) fn index_slot_atom(&self, a: Atom) -> Option<u32> {
         let s = &self.atoms[a as usize];
         s.strip_prefix("[[Index")?.strip_suffix("]]")?.parse().ok()
@@ -1191,6 +1204,18 @@ impl Model {
     /// fixed index (`index_slots_merge`).
     pub(crate) fn is_rest_arr(&self, t: Tok) -> bool {
         matches!(self.toks[t as usize], TokKind::Obj(tm, _) if self.rest_param_tmpls.contains(&tm))
+    }
+
+    /// Rule ARGS-POS: an `arguments` object born index-exact
+    /// (`Model::args_exact_tmpls`).
+    pub(crate) fn is_args_exact(&self, t: Tok) -> bool {
+        matches!(self.toks[t as usize], TokKind::Obj(tm, _) if self.args_exact_tmpls.contains(&tm))
+    }
+
+    /// Born index-exact: a rest array or an exact `arguments` object; a
+    /// call binding stores its arguments into their index slots.
+    pub(crate) fn is_index_exact(&self, t: Tok) -> bool {
+        self.is_rest_arr(t) || self.is_args_exact(t)
     }
 
     /// The function whose rest parameter makes rest array `t`.
@@ -1272,13 +1297,13 @@ impl Model {
 
     /// The slot a read of `obj` under key node `key` reads alone: `key` is
     /// a numeric literal (`Gen::num_literal`: one fixed integer `i`) and
-    /// `obj` has that index slot, or is a rest array (its slot `i` holds
-    /// what its index `i` holds).
+    /// `obj` has that index slot, or is a rest array or an exact `arguments`
+    /// object (its slot `i` holds what its index `i` holds).
     pub(crate) fn exact_index_slot(&mut self, key: NodeId, obj: Tok) -> Option<NodeId> {
         let i = self.num_literal_index(key)?;
         // Rule M7: an `exec` record waiting for its RegExp's pattern: the
         // slot, which the decided pattern fills (`exec_attach`).
-        if self.is_rest_arr(obj) || self.regexp_pending_recs.contains(&obj) {
+        if self.is_index_exact(obj) || self.regexp_pending_recs.contains(&obj) {
             return Some(self.index_slot(obj, i));
         }
         let a = self.atom(&format!("[[Index{i}]]"));

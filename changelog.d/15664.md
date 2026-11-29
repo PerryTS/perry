@@ -1,0 +1,1 @@
+CHAIN-LEAF: a Number local with no i32 slot read by a bitwise operator joins the i32 chain through the exact ToInt32 (`toint32_wrap`). POLL-ONCE: a plain `for`/`while` loop whose condition block polls drops the body-end GC poll (one poll per iteration, `continue` included). Next.js ETag hash loop: `/` -1.70% instr/req.

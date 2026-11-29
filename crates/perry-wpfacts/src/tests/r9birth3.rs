@@ -277,3 +277,61 @@ fn r9birth3_c4_getter_returns_closure() {
         "C4 store .after proven after a getter handed the closure out"
     );
 }
+
+// RULEM2 (2026-11-29): the InstancedMesh shape. `I` overrides `upd` with a
+// method that does nothing; `M` is overridden, so its birth is the one with
+// the call taken as a leak (`CtorPhase::same_birth`) and `I` took its own
+// keys with the parent leaking. No fact of `I`'s layout depends on which
+// `upd` the call runs: reads on `I` (alone or mixed with `M`) are proven.
+const I_SRC: &str = "class M { constructor(g: any) { this.g = g; this.inf = undefined; this.upd(); }
+  upd() { if (this.g.n > 0) { this.inf = []; } } }
+class I extends M { constructor(g: any) { super(g); this.cnt = 1; this.isI = true; } upd() { } }
+const g = { n: Number(process.argv[2] ?? \"0\") };
+const i = new I(g); const m = new M(g);
+const p = Number(process.argv[3] ?? \"0\") > 0 ? i : m;
+console.log(i.cnt, i.isI, i.g, p.g, p.inf);
+";
+
+fn reads(pf: &crate::ProgramFacts, key: &str) -> Vec<crate::Verdict> {
+    sites(pf, key)
+        .into_iter()
+        .filter(|s| !s.1 && !s.2)
+        .map(|s| s.3)
+        .collect()
+}
+
+#[test]
+fn rulem2_override_below_overridden_parent_is_moot() {
+    let pf = facts(I_SRC);
+    show("RM2", &pf, &["cnt", "isI", "g", "inf"]);
+    for k in ["cnt", "isI", "g", "inf"] {
+        let v = reads(&pf, k);
+        assert!(!v.is_empty(), "RM2 no read of .{k}");
+        assert!(v.iter().all(proven), "RM2 read .{k} not proven: {v:?}");
+    }
+}
+
+// RULEM2 KEEP: `C` overrides `upd` two classes below `Q`. `D`'s own key is
+// definite on the assumption that `Q`'s call runs `Q.upd` (D is no leak
+// class), but on a `C` instance `C.upd` runs before `D` stores `d`: the
+// chain check stays.
+const CDQ_SRC: &str = "class Q { constructor() { this.q = 1; this.upd(); } upd() { } }
+class D extends Q { constructor() { super(); this.d = 2; } }
+class C extends D { constructor() { super(); this.c = 3; } upd() { console.log(this.d); } }
+const c = new C(); const d = new D();
+console.log(c.d, d.d, c.c);
+";
+
+#[test]
+fn rulem2_override_below_a_definite_class_keeps_rule_m() {
+    let pf = facts(CDQ_SRC);
+    show("RM2K", &pf, &["d", "c"]);
+    let v = reads(&pf, "c");
+    assert!(
+        !v.is_empty()
+            && v
+                .iter()
+                .all(|v| matches!(v, crate::Verdict::No(r) if r.contains("rule M"))),
+        "RM2K read .c on C not refused by rule M: {v:?}"
+    );
+}

@@ -72,6 +72,7 @@ fn pulled(m: &mut Model, t: Tok, call: CallId) -> NodeId {
             call,
             CallSite {
                 first_arg_fixed: false,
+                spread_pos: None,
                 this: ThisArg::Node(recv),
                 args: vec![],
                 spread: vec![],
