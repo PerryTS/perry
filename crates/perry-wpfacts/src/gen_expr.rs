@@ -8,8 +8,9 @@
 
 use crate::gen::{Fx, Gen};
 use crate::model::*;
-use perry_hir::{CallArg, CompareOp, Expr, LogicalOp, UnaryOp};
+use perry_hir::{CompareOp, Expr, LogicalOp, UnaryOp};
 
+mod calls;
 mod classes;
 mod literals;
 mod properties;
@@ -43,97 +44,6 @@ impl<'a> Gen<'a> {
     pub(crate) fn to_sink(&mut self, v: NodeId, why: &str) {
         let r = self.m.reason(why);
         self.m.sink_node(v, r);
-    }
-
-    pub(crate) fn new_call(
-        &mut self,
-        this: ThisArg,
-        args: Vec<NodeId>,
-        spread: Vec<NodeId>,
-    ) -> (CallId, NodeId) {
-        let ret = self.tmp("callret");
-        let id = self.m.calls.len() as CallId;
-        if let Some(d) = &mut self.diagnostic {
-            d.calls.insert(ret, id);
-        }
-        if let Some(d) = &mut self.m.diagnostic {
-            d.source_calls.insert(id);
-        }
-        let first_arg_fixed = !spread.is_empty() && self.fixed_spreads.as_ref() == Some(&spread);
-        let spread_pos = match spread.as_slice() {
-            [s] => self.spread_pos_of.get(s).copied(),
-            _ => None,
-        };
-        self.m.calls.push(CallSite {
-            first_arg_fixed,
-            spread_pos,
-            this,
-            args,
-            spread,
-            ret,
-            site: id,
-            region: self.region(),
-        });
-        self.m
-            .call_place
-            .insert(id, (self.m.cur_fn, self.loop_depth));
-        if let Some((f, m)) = self.m.clause {
-            if self.m.cur_fn == f {
-                self.m.call_reach.insert(id, m);
-            }
-        }
-        (id, ret)
-    }
-
-    /// A call of the module member `member` (`node:fs.existsSync`) the HIR
-    /// names directly (`FsExistsSync`): when the runtime declares the
-    /// member's effects at its body, a call of its function value
-    /// (`Native::Member`) with `args`, whose declaration the solver runs;
-    /// `None` (nothing evaluated): undeclared.
-    pub(crate) fn declared_member_call(
-        &mut self,
-        fx: &Fx,
-        member: &str,
-        args: &[&Expr],
-    ) -> Option<NodeId> {
-        let e = crate::builtins::declared_member(member)?;
-        let args = args.iter().map(|a| self.expr(fx, a)).collect();
-        let t = self.m.tok(TokKind::BuiltinFn(Native::Member {
-            identity: e.name,
-            holder: None,
-        }));
-        let callee = self.tok_node(t);
-        let (call, ret) = self.new_call(ThisArg::Undef, args, vec![]);
-        self.m.cons(callee, Cons::Call { call });
-        Some(ret)
-    }
-
-    /// The token of module member `module.method` when the solver models a
-    /// call of it by that token (`builtins::solved_namespace_call`), so a
-    /// direct HIR call of it runs the same arm a call through the namespace
-    /// runs.
-    /// A member whose effects the runtime declares at its body
-    /// (`builtins::declared_member`: `node:util/types.isArrayBufferView`)
-    /// is called the same way: the solver runs the declaration. So is a
-    /// declared static the HIR folds to this form (`URL.createObjectURL`).
-    pub(crate) fn namespace_member_callee(&mut self, module: &str, method: &str) -> Option<Tok> {
-        let identity = crate::builtins::solved_namespace_call(module, method).or_else(|| {
-            let bare = module.strip_prefix("node:").unwrap_or(module);
-            crate::builtins::declared_member(&format!("node:{bare}.{method}"))
-                .filter(|e| e.kind != perry_hir::realm_manifest::RealmKind::Constructor)
-                .map(|e| e.name)
-                .or_else(|| {
-                    // The HIR's fold of a realm constructor's static call
-                    // (`URL.createObjectURL(blob)`): a call of that static,
-                    // whose declaration the solver runs.
-                    let owner = perry_hir::folded_call::native_static_fold(module, method)?;
-                    crate::builtins::declared_static(&format!("{owner}.{method}")).map(|e| e.name)
-                })
-        })?;
-        Some(self.m.tok(TokKind::BuiltinFn(Native::Member {
-            identity,
-            holder: None,
-        })))
     }
 
     /// Operands only ever read as primitives by the runtime: objects get the
@@ -227,14 +137,6 @@ impl<'a> Gen<'a> {
     /// its stores no object, so none of its effects apply. The gate opens
     /// once and stays open (values only grow), so the fixpoint is the same
     /// one. `PERRY_FACTS_GUARD_REGIONS=0` turns it off.
-    /// `__step_self(e, true)` in a plain-async step: its error carrier.
-    fn step_error_reentry(&self, mi: u32, callee: &Expr, args: &[Expr]) -> Option<NodeId> {
-        match (callee, args) {
-            (Expr::LocalGet(s), [_, Expr::Bool(true)]) => self.step.by_self.get(&(mi, *s)).copied(),
-            _ => None,
-        }
-    }
-
     pub(crate) fn region_read(&mut self, fx: &Fx, n: NodeId) -> NodeId {
         let n = self.presence_read(fx, n);
         let g = self.live_gate(fx, n);
@@ -318,70 +220,6 @@ impl<'a> Gen<'a> {
             .top_val(&format!("result of unmodeled HIR construct {name}"))
     }
 
-    pub(crate) fn evaluate_all(&mut self, fx: &Fx, es: &[Expr]) -> Vec<NodeId> {
-        es.iter().map(|e| self.expr(fx, e)).collect()
-    }
-
-    pub(crate) fn call_args(&mut self, fx: &Fx, args: &[CallArg]) -> (Vec<NodeId>, Vec<NodeId>) {
-        let mut a = Vec::new();
-        let mut s = Vec::new();
-        let spreads = args
-            .iter()
-            .filter(|x| matches!(x, CallArg::Spread(_)))
-            .count();
-        let last_spread = spreads == 1 && matches!(args.last(), Some(CallArg::Spread(_)));
-        for arg in args {
-            match arg {
-                CallArg::Expr(e) => a.push(self.expr(fx, e)),
-                CallArg::Spread(e) => {
-                    // The argument list of a spread (CreateListFromIterable,
-                    // ECMA-262 13.3.8.1): what iterating `v` yields, as the
-                    // elements of a list. A call site's spread entry is read
-                    // at its elements, whatever made it.
-                    let v = self.expr(fx, e);
-                    let tm = self.new_arr_birth(fx.module, "spread-args", true, false);
-                    let t = self.m.tok(TokKind::Obj(tm, NO_CTX));
-                    let fa = self.m.field_any(t);
-                    let it = self.iterate(v);
-                    self.m.edge(it, fa);
-                    let sn = self.tok_node(t);
-                    if last_spread {
-                        let sp = self.spread_pos_args(tm, v, a.len() as u32);
-                        self.spread_pos_of.insert(sn, sp);
-                    }
-                    s.push(sn);
-                }
-            }
-        }
-        (a, s)
-    }
-
-    /// Rule SPREAD-POS: the one spread of a call, its last argument, after
-    /// `fixed` plain arguments (`Model::spread_pos_bind`): the call's nodes
-    /// for the tokens of `v` it reads by index (`Cons::SpreadPosSrc`) and
-    /// for what iterating every other value of `v` yields
-    /// (`Cons::SpreadOther`). Nodes of this body, not fields of the
-    /// `spread-args` List `tm`: a summary maps them per run like the
-    /// arguments (`SpreadPosArgs`).
-    fn spread_pos_args(
-        &mut self,
-        tm: TmplId,
-        v: NodeId,
-        fixed: u32,
-    ) -> crate::model::SpreadPosArgs {
-        let src = self.tmp("spread-pos-src");
-        self.m.cons(v, Cons::SpreadPosSrc { dst: src });
-        let other = self.tmp("spread-other");
-        self.m.cons(v, Cons::SpreadOther { dst: other });
-        let joined = self.iterate(other);
-        crate::model::SpreadPosArgs {
-            fixed,
-            tm,
-            src,
-            joined,
-        }
-    }
-
     /// HasBinding of a `with` object environment (9.1.1.2.1; perry-runtime
     /// object/with_env.rs `js_with_has_binding`): HasProperty( o, name ),
     /// then Get( o, @@unscopables ) and, on an object, Get( it, name ),
@@ -430,111 +268,6 @@ impl<'a> Gen<'a> {
         let dst = self.tmp("recordentry");
         self.m.cons(v, Cons::RecordEntry { dst });
         dst
-    }
-
-    pub(crate) fn mcall(
-        &mut self,
-        recv: NodeId,
-        key: Key,
-        args: Vec<NodeId>,
-        spread: Vec<NodeId>,
-    ) -> NodeId {
-        let (call, ret) = self.new_call(ThisArg::Node(recv), args, spread);
-        self.m.cons(recv, Cons::MCall { key, call });
-        ret
-    }
-
-    pub(crate) fn call_value(
-        &mut self,
-        callee: NodeId,
-        this: ThisArg,
-        args: Vec<NodeId>,
-        spread: Vec<NodeId>,
-    ) -> NodeId {
-        let (call, ret) = self.new_call(this, args, spread);
-        self.m.cons(callee, Cons::Call { call });
-        ret
-    }
-
-    /// MATHB1B R2: the namespace pair `NamespacePatched(N) ? N.m(…) :
-    /// <intrinsic>` is ONE call of `N.m` with the arguments evaluated once.
-    /// The intrinsic arm is walked as the call of the original member: its
-    /// node's model is the original's effect (ECMA-262: calling the realm's
-    /// own `N.m`), exactly what the call does while nothing replaced the
-    /// member. The generic arm is walked as the ordinary member call `N.m(…)`
-    /// (the member read, then the call) with the argument nodes the
-    /// intrinsic arm evaluated (no argument is walked twice); it binds every
-    /// callee the read yields except the original (`Model::call_tok`), so it
-    /// adds the ordinary call's effect for exactly the values a write of the
-    /// member, of the global binding `N` or of an unknown receiver brings to
-    /// the read (stored values, ⊤). The state only grows: the original's
-    /// effect is always there, another callee's is added when it arrives.
-    pub(crate) fn namespace_pair(
-        &mut self,
-        fx: &Fx,
-        ns: &str,
-        generic: &Expr,
-        intrinsic: &Expr,
-    ) -> NodeId {
-        let ns_tok = crate::builtins::ns_by_name(ns);
-        let (
-            Some(ns_b),
-            Expr::Call {
-                callee,
-                args,
-                byte_offset,
-                byte_end,
-                ..
-            },
-        ) = (ns_tok, generic)
-        else {
-            return self.expr_zs(fx, generic);
-        };
-        let Expr::PropertyGet { property, .. } = callee.as_ref() else {
-            return self.expr_zs(fx, generic);
-        };
-        let prev = self
-            .pair_args
-            .replace(args.iter().map(|a| (a.clone(), None)).collect());
-        let ri = self.expr_zs(fx, intrinsic);
-        let got = std::mem::replace(&mut self.pair_args, prev).expect("pair args");
-        let a: Vec<NodeId> = got
-            .into_iter()
-            .zip(args.iter())
-            .map(|((_, n), x)| n.map_or_else(|| self.expr_zs(fx, x), |(n, _)| n))
-            .collect();
-        self.call_lit_arg = args
-            .first()
-            .and_then(|x| self.const_property_key(fx.module, x))
-            .map(|s| self.m.atom(&s));
-        let c0 = self.m.calls.len();
-        let key = self.m.atom(property);
-        // The generic call is registered before it is made: generation solves
-        // online, so `call_with` binds the callee read so far inside it, and
-        // the skip (`Model::ns_pair_of`) must already see the call there.
-        self.m.ns_pair_calls.insert(c0 as CallId, (ns_b, key));
-        let rg = self.call_with(
-            fx,
-            callee,
-            a.clone(),
-            vec![],
-            Some((*byte_offset, *byte_end)),
-        );
-        let made: Vec<CallId> = (c0..self.m.calls.len())
-            .filter(|&c| self.m.calls[c].ret == rg && self.m.calls[c].args == a)
-            .map(|c| c as CallId)
-            .collect();
-        if !made.contains(&(c0 as CallId)) {
-            self.m.ns_pair_calls.remove(&(c0 as CallId));
-        }
-        for c in made {
-            self.m.ns_pair_calls.insert(c, (ns_b, key));
-        }
-        let out = self.tmp("nspair");
-        self.m.edge(ri, out);
-        self.m.edge(rg, out);
-        self.last_ns_generic = Some(rg);
-        out
     }
 
     /// Every node an expression makes belongs to the function walking it.
@@ -1127,75 +860,12 @@ impl<'a> Gen<'a> {
             | Expr::Array(..)
             | Expr::ArraySpread(..) => self.expr_literal(fx, e),
 
-            // ------------------------------------------------- calls
-            // A step's error re-entry `__step_self(e, true)`: `e` resumes the
-            // body as a throw completion only (`StepSplits`).
-            Expr::Call {
-                callee,
-                args,
-                byte_offset,
-                byte_end,
-                ..
-            } if self.step_error_reentry(mi, callee, args).is_some() => {
-                let err = self.step_error_reentry(mi, callee, args).expect("guard");
-                let e = self.expr(fx, &args[0]);
-                self.m.edge(e, err);
-                let none = self.tmp("step-resume-none");
-                let b = self.prim_node(prim::BOOL);
-                let site = Some((*byte_offset, *byte_end));
-                self.call_with(fx, callee, vec![none, b], vec![], site)
-            }
-            // A split region's call: the direct call it is, no site.
-            Expr::RegionCall { callee, args } => self.call_expr(fx, callee, args, &[], None),
-            Expr::Call {
-                callee,
-                args,
-                byte_offset,
-                byte_end,
-                ..
-            } => {
-                let site = Some((*byte_offset, *byte_end));
-                let result = self.call_expr(fx, callee, args, &[], site);
-                self.call_kinds_at
-                    .push((fx.module, *byte_offset, *byte_end, result));
-                result
-            }
-            Expr::CallSpread { callee, args, .. } => {
-                let (a, s) = self.call_args(fx, args);
-                // The calls made from this argument list hold its spread
-                // nodes (fresh above): their `args[0]` is the first argument
-                // unless a spread leads the list.
-                let lead = matches!(args.first(), Some(CallArg::Spread(_)));
-                let (c0, spreads) = (self.m.calls.len(), s.clone());
-                // The call is fixed when it is made (`new_call`): a builtin
-                // model run for it then (the console formatter) reads it.
-                let prev =
-                    std::mem::replace(&mut self.fixed_spreads, (!lead).then(|| spreads.clone()));
-                // FACTS-GAP: a spread value call `f(...xs)` passes no site
-                // (no `call_sites_at`/`read_sites` record); giving it the
-                // CallSpread's identity adds facts, a separate measured step.
-                let ret = self.call_with(fx, callee, a, s, None);
-                self.fixed_spreads = prev;
-                if !lead {
-                    for c in &mut self.m.calls[c0..] {
-                        if c.spread == spreads {
-                            c.first_arg_fixed = true;
-                        }
-                    }
-                }
-                ret
-            }
-            Expr::FuncRef(id) if self.view.is_some_and(|v| v.foreign_funcs.contains_key(id)) => {
-                let name = &self.view.expect("view").foreign_funcs[id];
-                self.extern_value(mi, name)
-            }
-            Expr::FuncRef(id) => {
-                let f = self.fn_by_id(mi, *id);
-                let t = self.m.funcs[f as usize].token;
-                self.tok_node(t)
-            }
-            Expr::ExternFuncRef { name, .. } => self.extern_value(mi, name),
-            Expr::Closure { .. } => self.closure(fx, e),
+            Expr::Call { .. }
+            | Expr::RegionCall { .. }
+            | Expr::CallSpread { .. }
+            | Expr::FuncRef(..)
+            | Expr::ExternFuncRef { .. }
+            | Expr::Closure { .. } => self.expr_call(fx, e),
 
             Expr::New { .. }
             | Expr::LiteralChunks(..)
