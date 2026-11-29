@@ -66,6 +66,7 @@ pub unsafe extern "C" fn js_node_http_res_end_full(handle: i64, chunk: f64, arg2
     );
     // node's `onFinish`: queued write callbacks, the end callbacks
     // (`flushEndCallbacks`), then `'finish'`, then `'close'`.
+    tail.mark_finished();
     tail.run_write_callbacks();
     tail.run_end_callback();
     tail.emit_finish();
@@ -97,6 +98,7 @@ pub extern "C" fn js_node_http_res_end(handle: i64, chunk: f64) {
             &finish_listeners,
             &close_listeners,
         );
+        tail.mark_finished();
         tail.emit_finish();
         tail.emit_close();
     }
@@ -139,6 +141,7 @@ pub unsafe extern "C" fn js_node_http_res_end_with_cb(handle: i64, chunk: f64, c
         &finish_listeners,
         &close_listeners,
     );
+    tail.mark_finished();
     tail.run_write_callbacks();
     tail.run_end_callback();
     tail.emit_finish();
@@ -310,6 +313,7 @@ unsafe fn standalone_end(handle: i64, chunk: f64, callback: i64) {
         socket_write_str(socket.get(), &String::from_utf8_lossy(&payload));
         socket_write_str(socket.get(), "");
     }
+    tail.mark_finished();
     tail.run_write_callbacks();
     tail.run_end_callback();
     tail.emit_finish();
@@ -366,6 +370,18 @@ impl<'a> EndTail<'a> {
             callback: scope.root_addr(callback),
             finish: scope.root_addrs(finish),
             close: scope.root_addrs(close),
+        }
+    }
+
+    /// node's `onFinish` sets `kWritableFinished` before its callbacks run.
+    fn mark_finished(&self) {
+        let owner = self.owner.get();
+        if owner != 0 && super::response_payload::is_response(owner) {
+            super::response_payload::set(
+                owner,
+                super::response_payload::Key::WritableFinished,
+                f64::from_bits(super::types::TAG_TRUE),
+            );
         }
     }
 
@@ -545,6 +561,7 @@ extern "C" fn tail_after_flush(closure: *const RawClosureHeader, _this: JsThis, 
         tail.run_end_callback_with(error);
     } else {
         // node's `onFinish`: `flushEndCallbacks`, then `emit('finish')`.
+        tail.mark_finished();
         tail.run_write_callbacks();
         tail.run_end_callback();
         tail.emit_finish();

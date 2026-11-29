@@ -759,7 +759,8 @@ pub extern "C" fn js_node_http_res_writable_ended(handle: i64) -> i32 {
 pub extern "C" fn js_node_http_res_writable_finished(handle: i64) -> i32 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
-    if heap::closed_field(response_root.get(), b"finished").is_some() {
+    // A heap response records node's `kWritableFinished` when it finishes.
+    if heap::is_response(response_root.get()) {
         let finished = heap::get_existing(response_root.get(), ResponseKey::WritableFinished);
         return i32::from(heap::truthy(finished));
     }

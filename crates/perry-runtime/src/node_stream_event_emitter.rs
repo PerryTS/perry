@@ -767,9 +767,11 @@ pub(crate) fn init_event_emitter_state_with_presence(
     target: f64,
     birth: Option<super::constructors::birth_memo::Input>,
 ) {
-    if let Some(reset) = init_event_emitter_fields(target, birth) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target = scope.root_nanbox_f64(target);
+    if let Some(reset) = init_event_emitter_fields(target.get_nanbox_f64(), birth) {
         // node: a `_events` already present before init puts it in shape mode.
-        set_shape_mode(target, !reset);
+        set_shape_mode(target.get_nanbox_f64(), !reset);
     }
 }
 
