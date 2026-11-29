@@ -91,7 +91,7 @@ Each entry declares a native function the extension exports:
 
 | Field | Description |
 |-------|-------------|
-| `name` | Symbol name — must match the `#[no_mangle]` Rust function exactly |
+| `name` | Symbol name — must match the `#[unsafe(no_mangle)]` Rust function exactly |
 | `params` | Array of LLVM types: `"i64"` for pointers/strings, `"f64"` for numbers, `"i32"` for integers |
 | `returns` | Return type — typically `"f64"` (NaN-boxed value or promise handle) |
 
@@ -118,7 +118,7 @@ perry-appstore-review/
 │   ├── Cargo.toml            # [lib] crate-type = ["staticlib"]
 │   ├── build.rs              # Compiles Swift if needed
 │   ├── src/
-│   │   └── lib.rs            # Rust FFI: #[no_mangle] pub extern "C" fn ...
+│   │   └── lib.rs            # Rust FFI: #[unsafe(no_mangle)] pub extern "C" fn ...
 │   └── swift/
 │       └── bridge.swift      # Swift bridge for Apple APIs (@_cdecl)
 ├── crate-android/            # Android native implementation
@@ -176,7 +176,7 @@ export async function speak(text: string, options?: { rate?: number }): Promise<
 
 ### Rust side
 
-Each platform crate is a `staticlib` that implements the declared functions using `#[no_mangle] pub extern "C"`:
+Each platform crate is a `staticlib` that implements the declared functions using `#[unsafe(no_mangle)] pub extern "C"`:
 
 ```rust
 // Perry runtime FFI
@@ -187,7 +187,7 @@ extern "C" {
     fn js_nanbox_pointer(ptr: i64) -> f64;
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn sb_appreview_request() -> f64 {
     unsafe {
         let promise = js_promise_new();
@@ -279,7 +279,7 @@ If the Android implementation requires a Java library (e.g., Google Play In-App 
 For platforms without a native implementation, the stub immediately resolves the promise with an error:
 
 ```rust
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn sb_appreview_request() -> f64 {
     unsafe {
         let promise = js_promise_new();
@@ -313,7 +313,7 @@ When Perry encounters a `perry.nativeLibrary` manifest during compilation, it:
 
 1. Create the directory structure shown above
 2. Define your functions in `package.json` under `perry.nativeLibrary`
-3. Implement each function in the platform crates with matching `#[no_mangle] pub extern "C"` signatures
+3. Implement each function in the platform crates with matching `#[unsafe(no_mangle)] pub extern "C"` signatures
 4. Write a TypeScript entry point that declares and optionally wraps the native functions
 5. Add a stub crate for unsupported platforms
 6. Test with `--bundle-extensions`:
