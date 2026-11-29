@@ -1286,7 +1286,9 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
         put(emitter_slot::MAX_LISTENERS, b"_maxListeners", undefined());
     } else {
         put(emitter_slot::EVENTS, b"_events", events.get_nanbox_f64());
-        crate::node_stream::init_event_emitter_state(this.get_nanbox_f64());
+        // The shape-mode bit waits for the native payload (it holds the
+        // state record): `js_node_http_response_enter_shape_mode`.
+        crate::node_stream::init_event_emitter_fields(this.get_nanbox_f64(), None);
     }
     // OutgoingMessage's fields, in its constructor's order.
     let output = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(

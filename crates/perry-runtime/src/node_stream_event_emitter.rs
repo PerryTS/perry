@@ -767,8 +767,22 @@ pub(crate) fn init_event_emitter_state_with_presence(
     target: f64,
     birth: Option<super::constructors::birth_memo::Input>,
 ) {
+    if let Some(reset) = init_event_emitter_fields(target, birth) {
+        // node: a `_events` already present before init puts it in shape mode.
+        set_shape_mode(target, !reset);
+    }
+}
+
+/// [`init_event_emitter_state_with_presence`] without the shape-mode bit, for
+/// a birth whose state record comes with a native payload attached later
+/// (the caller sets the bit then). `Some(reset)`: init ran, and whether it
+/// reset `_events`.
+pub(crate) fn init_event_emitter_fields(
+    target: f64,
+    birth: Option<super::constructors::birth_memo::Input>,
+) -> Option<bool> {
     if !is_object_value(target) {
-        return;
+        return None;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
@@ -812,8 +826,6 @@ pub(crate) fn init_event_emitter_state_with_presence(
     if reset {
         reset_events(target.get_nanbox_f64());
     }
-    // node: a `_events` already present before init puts it in shape mode.
-    set_shape_mode(target.get_nanbox_f64(), !reset);
     let assign_max = birth.map(|p| p.own_max()).unwrap_or_else(|| {
         crate::value::js_is_truthy(state_get(
             target.get_nanbox_f64(),
@@ -827,6 +839,7 @@ pub(crate) fn init_event_emitter_state_with_presence(
             undefined_value(),
         );
     }
+    Some(reset)
 }
 
 /// The data properties node's `EventEmitter.prototype` carries ahead of its
