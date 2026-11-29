@@ -1,6 +1,6 @@
 //! HRAISE1 red fixture (c09 R1+R2 first TOP, hooks.ts:111:26 `f.apply(gl, a)`): a
 //! computed-key `delete` whose receiver may be the global object is booked as a delete of
-//! EVERY key there (gen_expr.rs IndexGet delete -> Cons::Hard E7Delete, key dropped). Every
+//! EVERY key there (gen_expr/properties/delete.rs IndexGet delete -> Cons::Hard E7Delete, key dropped). Every
 //! global binding read then takes `undefined` (native_protocol.rs global_maybe_deleted) and the
 //! global's any-key primitives, so the read of `Object` in rule T7's `p !== Object.prototype` admits
 //! every value, %Object.prototype% stays in `p`, its own values under a computed key are the
