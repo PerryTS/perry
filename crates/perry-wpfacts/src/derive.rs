@@ -817,7 +817,18 @@ fn rule_m_problem(m: &Model, tm: TmplId, ts: &[Tok]) -> Option<String> {
                     }
                 }
             }
-            for &a in names {
+            // RULEM2: an instance of a class below `Q` whose chain up to
+            // `Q` overrides a followed method may run the override at the
+            // call (10.1.8 [[Get]] from its prototype, a subclass's first).
+            // Nothing its layout claims depends on that callee when `Q`'s
+            // birth is the one with every followed call a leak
+            // (`rule_m_free`) and every class from `tm` up to below `Q` took
+            // its own keys with the parent leaking (`birth_parent_leaks`):
+            // `Q`'s followed names put no obligation on `tm`'s prototypes.
+            let moot = !below.is_empty()
+                && m.rule_m_free.contains(&q)
+                && below.iter().all(|x| m.birth_parent_leaks.contains(x));
+            for &a in names.iter().filter(|_| !moot) {
                 for &d in &below {
                     if let Some(p) = proto(d) {
                         if pts_len(m.fields.get(&(p, a))) != 0
