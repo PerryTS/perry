@@ -4,69 +4,47 @@
 //! Every summary over-approximates the runtime entry it stands for. Anything
 //! without a summary falls back to `unknown_method`: arguments escape to ⊤
 //! and the result is ⊤. A missing summary costs precision, never soundness.
+//!
+//! This file only declares and re-exports. `call_effects/`, `promise_settle`
+//! and `namespace_lookup` hold what every summary shares;
+//! `namespace_calls/` and `namespace_members/` the calls and loads of
+//! namespace members; `intrinsic/` and `proto_chain/` the realm's
+//! prototypes and their members; the other modules the per-family models.
 
 use crate::model::*;
 
+mod accessor_lookup;
+mod call_effects;
 mod collections;
 mod constructors;
 mod effects;
-pub(crate) use effects::is_internal_key;
-pub(crate) use effects::strkey_set;
 mod gen_members;
+mod intrinsic;
+mod loads;
+pub(crate) mod members;
+mod methods;
+mod namespace_calls;
+mod namespace_lookup;
+mod namespace_members;
+mod native_protocol;
+pub(crate) mod object_statics;
+mod promise_settle;
+mod proto_chain;
+mod realm_declared;
+pub(crate) mod realm_shapes;
+pub(crate) mod regex_tail;
+pub(crate) mod string_methods;
+pub(crate) mod typed_array_methods;
+mod undeclared;
 #[cfg(test)]
 pub(crate) mod effects_for_tests {
     pub(crate) use super::effects::interpretable;
 }
-pub use constructors::{construct_named, new_builtin_ns};
-pub(crate) mod members;
-pub(crate) use members::realm_parent_constructor;
-mod native_protocol;
-mod realm_declared;
-pub(crate) mod realm_shapes;
-mod undeclared;
-pub use native_protocol::sentinel_user_global;
-pub(crate) use native_protocol::{
-    array_methods_writes, census_native_op_writes, census_native_written, typed_metadata_writes,
-};
-pub use undeclared::{
-    builtin_function, declared_data_global, global_object, global_store_escapes, native_may_be,
-    plain_namespace_own_store, realm_reads_store, undeclared,
-};
-pub(crate) mod regex_tail;
-pub(crate) mod string_methods;
-pub(crate) mod typed_array_methods;
-pub(crate) use collections::construct_into;
-pub(crate) use effects::{
-    construct_layout, declared_construct, declared_member, declared_proto_method,
-    declared_receiver_method, declared_static, declared_super_construct, run_construct,
-    run_function, run_member, run_native, run_super_construct,
-};
 
-use collections::{array_method, array_method_on, bobj_method, function_method, iterate};
-pub(crate) use collections::{WK_ASYNC_ITERATOR, WK_ITERATOR, WK_PREFIX};
-/// The template kind of an array iterator (`%ArrayIteratorPrototype%`).
-pub(crate) const ARRAY_ITERATOR_KIND: &str = members::ARRAY_ITERATOR;
-pub use members::Family;
-use members::Mem;
-pub use native_protocol::{
-    global_any_field, global_any_names, global_any_new, global_def_field, global_field,
-    global_num_field, global_user_key, global_user_method, global_value_written, is_builtin_module,
-    native_accessor_known, native_accessor_written, native_nonplain_written, native_parent_ctor,
-    native_parent_ctor_named, native_parent_keys, native_parent_of, native_parent_summarized,
-    native_parent_value, native_proto, native_writers_why, native_written, native_written_by,
-    note_foreign_holds, note_global_holder, note_global_in_top, note_handed_to_unknown,
-    note_native_accessor, note_native_data_write, note_native_write, note_realm_held,
-    program_global_fn, require_parts, runtime_global_call, settle_native_given, GlobalAnyRead,
-    WriteValue,
+pub(crate) use accessor_lookup::{
+    annexb_lookup, annexb_lookup_prim, is_realm_accessor, lookup_native_descriptor,
+    realm_accessor_call,
 };
-use native_protocol::{native_method, native_skips, opaque_written};
-mod namespace_lookup;
-use namespace_lookup::{builtin_module_names, node_module, same_builtin, vm_member};
-pub(crate) use namespace_lookup::{
-    builtin_module_tok, node_module_ns, ns_by_name, ns_parent, NATIVE_ERRORS, TYPED_ARRAYS,
-};
-mod call_effects;
-mod promise_settle;
 pub(crate) use call_effects::dynamic_code::function_ctor_runs_code;
 pub use call_effects::dynamic_code::{
     async_hook_may_run, async_resource, interpreted_code_runs, set_dyn_eval,
@@ -76,6 +54,7 @@ pub(crate) use call_effects::host_events::{
 };
 pub(crate) use call_effects::results::runtime_global_event;
 use call_effects::results::{all_arg_values, arg, ret_prim, ret_tok};
+pub(crate) use call_effects::site_births::json_value;
 pub(crate) use call_effects::site_births::{
     buffer_pool, site_tmpl_result, slice_births_enabled, to_object, to_object_into,
     trap_args_array, trap_descriptor, viewed_buffer,
@@ -88,13 +67,97 @@ use call_effects::unknown::{
     implicit_args, unknown_method, unknown_method_at, unknown_method_proto, unknown_prim_method,
     Recv,
 };
+pub(crate) use collections::construct_into;
+use collections::{array_method, array_method_on, bobj_method, function_method, iterate};
+pub(crate) use collections::{WK_ASYNC_ITERATOR, WK_ITERATOR, WK_PREFIX};
+pub use constructors::{construct_named, new_builtin_ns};
+pub(crate) use effects::is_internal_key;
+pub(crate) use effects::strkey_set;
+pub(crate) use effects::{
+    construct_layout, declared_construct, declared_member, declared_proto_method,
+    declared_receiver_method, declared_static, declared_super_construct, run_construct,
+    run_function, run_member, run_native, run_super_construct,
+};
+pub(crate) use intrinsic::family::{declared_box, declared_family, native_described, NativeFamily};
+pub(crate) use intrinsic::locked_chain::{
+    chain_holder, family_chain_lacks, function_chain_lacks, locked_chain_defines,
+    locked_chain_read, native_chain, native_locked, object_chain_locked, object_final_read,
+    object_proto_lacks, proto_read_final,
+};
+pub(crate) use intrinsic::member_native::{anyfall, canonical_native, native_model};
+use intrinsic::member_native::{
+    builtin_fn, declared_accessor, member_native, prototype_model, realm_accessor, realm_holder,
+    undeclared_getter_result,
+};
+pub use intrinsic::prototype_calls::intrinsic_proto_own;
+pub(crate) use intrinsic::prototype_calls::{
+    error_to_string, method_on_prim, native_prims, native_prototype_call,
+    object_proto_method_to_object, ARRAY_BOXED_PRIMS,
+};
+use intrinsic::prototype_calls::{opaque_member, undescribed_member};
+pub(crate) use intrinsic::receivers::{native_receiver, never_callable, no_this_value};
+pub(crate) use intrinsic::writes::intrinsic_miss_on;
+pub use intrinsic::writes::intrinsic_written;
+use intrinsic::writes::{intrinsic_miss, intrinsic_unwritten};
+pub use loads::*;
+pub(crate) use members::realm_parent_constructor;
+pub use members::Family;
+use members::Mem;
+pub use methods::*;
+pub(crate) use methods::{accessor_callable, accessor_receiver, annexb_define, proto_native};
+pub use namespace_calls::dispatch::call_builtin_ns;
+use namespace_calls::dispatch::error_tok;
+pub(crate) use namespace_calls::dispatch::is_extensible_ops;
+pub(crate) use namespace_calls::host_calls::ns_is_ordinary;
+use namespace_calls::host_calls::{console_args, host_call, stream_write};
+pub(super) use namespace_calls::modules::declaration_answers_keys;
+pub(crate) use namespace_calls::modules::{
+    require_by_spec, solved_namespace_call, worker_global_call,
+};
+pub(crate) use namespace_calls::statics::process_listener_registered;
+use namespace_calls::statics::{ns_method, ns_method_inner};
+use namespace_lookup::{builtin_module_names, node_module, same_builtin, vm_member};
+pub(crate) use namespace_lookup::{
+    builtin_module_tok, node_module_ns, ns_by_name, ns_parent, NATIVE_ERRORS, TYPED_ARRAYS,
+};
+pub(crate) use namespace_members::natives::{
+    declared_present, host_native, host_of, host_written, namespace_native, namespace_owns,
+    native_constructible, native_namespace_call, ns_native,
+};
+use namespace_members::own_loads::namespace_getter_load;
+pub(crate) use namespace_members::own_loads::{
+    getter_only, global_function, namespace_receiver_getter, native_own_load,
+};
+pub(crate) use namespace_members::presence::{
+    builtin_fn_own_length, builtin_fn_proto_method, builtin_value_absent, builtin_value_sets,
+    global_declared_unwritten, program_fn_chain_member,
+};
+pub(crate) use namespace_members::realm_accessors::{
+    realm_born_setter, realm_ctor_prototype, realm_getter_load, realm_proto_getter,
+    realm_proto_named, realm_proto_of, realm_proto_setter, realm_proto_setter_keys,
+    realm_proto_value, realm_setter_store, RealmSetter,
+};
+pub use native_protocol::sentinel_user_global;
+pub(crate) use native_protocol::{
+    array_methods_writes, census_native_op_writes, census_native_written, typed_metadata_writes,
+};
+pub use native_protocol::{
+    global_any_field, global_any_names, global_any_new, global_def_field, global_field,
+    global_num_field, global_user_key, global_user_method, global_value_written, is_builtin_module,
+    native_accessor_known, native_accessor_written, native_nonplain_written, native_parent_ctor,
+    native_parent_ctor_named, native_parent_keys, native_parent_of, native_parent_summarized,
+    native_parent_value, native_proto, native_writers_why, native_written, native_written_by,
+    note_foreign_holds, note_global_holder, note_global_in_top, note_handed_to_unknown,
+    note_native_accessor, note_native_data_write, note_native_write, note_realm_held,
+    program_global_fn, require_parts, runtime_global_call, settle_native_given, GlobalAnyRead,
+    WriteValue,
+};
+use native_protocol::{native_method, native_skips, opaque_written};
 use promise_settle::promise_value;
 pub use promise_settle::{adopt, adopt_r, rejecter, resolver};
 pub(crate) use promise_settle::{
     plain_resolver, promise_reason, promise_reason_atom, promise_result_atom,
 };
-mod intrinsic;
-mod proto_chain;
 use proto_chain::enumeration::is_site_builtin;
 pub(crate) use proto_chain::enumeration::{
     array_chain, builtin_proto_value, enum_free_buffer, enum_free_fn, enum_free_instance,
@@ -118,70 +181,10 @@ use proto_chain::seeds::seed_family;
 pub(crate) use proto_chain::seeds::{
     born_with_function_proto, declared_proto, intrinsic_proto_seeds,
 };
-mod namespace_members;
-pub(crate) use call_effects::site_births::json_value;
-pub(crate) use namespace_members::natives::{
-    declared_present, host_native, host_of, host_written, namespace_native, namespace_owns,
-    native_constructible, native_namespace_call, ns_native,
-};
-use namespace_members::own_loads::namespace_getter_load;
-pub(crate) use namespace_members::own_loads::{
-    getter_only, global_function, namespace_receiver_getter, native_own_load,
-};
-mod namespace_calls;
-pub use namespace_calls::dispatch::call_builtin_ns;
-use namespace_calls::dispatch::error_tok;
-pub(crate) use namespace_calls::dispatch::is_extensible_ops;
-pub(crate) use namespace_calls::host_calls::ns_is_ordinary;
-use namespace_calls::host_calls::{console_args, host_call, stream_write};
-pub(super) use namespace_calls::modules::declaration_answers_keys;
-pub(crate) use namespace_calls::modules::{
-    require_by_spec, solved_namespace_call, worker_global_call,
-};
-pub(crate) use namespace_calls::statics::process_listener_registered;
-use namespace_calls::statics::{ns_method, ns_method_inner};
-
-pub(crate) use namespace_members::presence::{
-    builtin_fn_own_length, builtin_fn_proto_method, builtin_value_absent, builtin_value_sets,
-    global_declared_unwritten, program_fn_chain_member,
-};
-pub(crate) use namespace_members::realm_accessors::{
-    realm_born_setter, realm_ctor_prototype, realm_getter_load, realm_proto_getter,
-    realm_proto_named, realm_proto_of, realm_proto_setter, realm_proto_setter_keys,
-    realm_proto_value, realm_setter_store, RealmSetter,
+pub use undeclared::{
+    builtin_function, declared_data_global, global_object, global_store_escapes, native_may_be,
+    plain_namespace_own_store, realm_reads_store, undeclared,
 };
 
-pub(crate) use intrinsic::family::{declared_box, declared_family, native_described, NativeFamily};
-pub(crate) use intrinsic::locked_chain::{
-    chain_holder, family_chain_lacks, function_chain_lacks, locked_chain_defines,
-    locked_chain_read, native_chain, native_locked, object_chain_locked, object_final_read,
-    object_proto_lacks, proto_read_final,
-};
-
-pub(crate) use intrinsic::member_native::{anyfall, canonical_native, native_model};
-use intrinsic::member_native::{
-    builtin_fn, declared_accessor, member_native, prototype_model, realm_accessor, realm_holder,
-    undeclared_getter_result,
-};
-pub use intrinsic::prototype_calls::intrinsic_proto_own;
-pub(crate) use intrinsic::prototype_calls::{
-    error_to_string, method_on_prim, native_prims, native_prototype_call,
-    object_proto_method_to_object, ARRAY_BOXED_PRIMS,
-};
-use intrinsic::prototype_calls::{opaque_member, undescribed_member};
-pub(crate) use intrinsic::receivers::{native_receiver, never_callable, no_this_value};
-pub(crate) use intrinsic::writes::intrinsic_miss_on;
-pub use intrinsic::writes::intrinsic_written;
-use intrinsic::writes::{intrinsic_miss, intrinsic_unwritten};
-
-mod loads;
-pub use loads::*;
-mod accessor_lookup;
-mod methods;
-pub(crate) mod object_statics;
-pub(crate) use accessor_lookup::{
-    annexb_lookup, annexb_lookup_prim, is_realm_accessor, lookup_native_descriptor,
-    realm_accessor_call,
-};
-pub use methods::*;
-pub(crate) use methods::{accessor_callable, accessor_receiver, annexb_define, proto_native};
+/// The template kind of an array iterator (`%ArrayIteratorPrototype%`).
+pub(crate) const ARRAY_ITERATOR_KIND: &str = members::ARRAY_ITERATOR;
