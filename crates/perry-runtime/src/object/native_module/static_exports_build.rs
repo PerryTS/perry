@@ -55,6 +55,13 @@ pub fn emit(out: &Path) {
             } else {
                 format!("super::super::native_module_dispatch::nm_dispatch_{bucket}(&_ctx, {module:?}, {property:?})")
             };
+            let receiver_init = match (bucket, property) {
+                ("net", "Socket" | "Stream" | "Server") => format!(
+                    "if let Some(done) = super::super::native_module_dispatch::net_init_receiver(callee, _this, args, len, {}) {{ return done; }}",
+                    property == "Server"
+                ),
+                _ => String::new(),
+            };
             let dependencies = if (bucket == "events"
                 && matches!(property, "EventEmitter" | "EventEmitterAsyncResource"))
                 || (bucket == "stream"
@@ -82,6 +89,7 @@ pub extern "C" fn {symbol}(observe_writes: i32) -> f64 {{
         _this: crate::closure::JsThis, args: *const f64, len: usize) -> f64 {{
         let ns = crate::closure::js_closure_get_capture_f64(callee, 0);
         with_arguments(args, len, |args| {{
+        {receiver_init}
         let _ctx = super::super::native_module_dispatch::NmCtx {{
             obj: crate::value::js_nanbox_get_pointer(ns) as *const super::super::ObjectHeader,
             args_ptr: args, args_len: len, assert_skip_prototype: false,
