@@ -14,6 +14,7 @@ pub mod node_compat;
 pub mod parse;
 pub(crate) mod prototype;
 pub mod search_params;
+pub(crate) mod search_params_iter;
 pub mod url_class;
 pub mod url_pattern;
 

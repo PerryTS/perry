@@ -1245,22 +1245,6 @@ pub(super) fn lower_stmt_for_of_inner(
         _ => false,
     };
 
-    // `for (const [k, v] of params)` where `params` is a
-    // URLSearchParams local. Same shape as the Headers case but
-    // tracked via `lookup_local_type` (Type::Named) instead of the
-    // native-instance registry. Refs #575.
-    let is_urlsp_iter = match &*for_of_stmt.right {
-        ast::Expr::Ident(ident) => matches!(
-            ctx.lookup_local_type(ident.sym.as_ref()),
-            Some(Type::Named(n)) if n == "URLSearchParams"
-        ),
-        ast::Expr::New(new_expr) => matches!(
-            new_expr.callee.as_ref(),
-            ast::Expr::Ident(c) if c.sym.as_ref() == "URLSearchParams"
-        ),
-        _ => false,
-    };
-
     // Lower the iterable expression (the array)
     let arr_expr = lower_expr(ctx, &for_of_stmt.right)?;
     let arr_expr = if is_headers_iter {
@@ -1272,8 +1256,6 @@ pub(super) fn lower_stmt_for_of_inner(
             method: "entries".to_string(),
             args: vec![],
         }
-    } else if is_urlsp_iter {
-        Expr::UrlSearchParamsEntries(Box::new(arr_expr))
     } else {
         arr_expr
     };
@@ -1364,8 +1346,7 @@ pub(super) fn lower_stmt_for_of_inner(
     //
     // We deliberately DON'T wrap the statically-resolved kinds handled
     // above (Map/Set/typed-array via their own paths, strings via
-    // code-point materialization, Headers/URLSearchParams via their entries
-    // rewrite) nor proven arrays — those keep their existing fast paths.
+    // code-point materialization, Headers via its entries rewrite) nor proven arrays — those keep their existing fast paths.
     let proven_array = match &iterable_type {
         Some(Type::Array(_)) => true,
         Some(Type::Generic { base, .. }) => base == "Array",
@@ -1373,7 +1354,6 @@ pub(super) fn lower_stmt_for_of_inner(
     };
     let needs_runtime_iterator = !is_string_iter
         && !is_headers_iter
-        && !is_urlsp_iter
         && !is_iterable_map
         && !is_iterable_set
         && !is_iterable_typed_array

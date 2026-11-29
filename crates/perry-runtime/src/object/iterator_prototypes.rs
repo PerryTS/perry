@@ -46,6 +46,7 @@ crate::perry_thread_local! {
     static REGEXP_STRING_ITERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
     static ITERATOR_HELPER_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
     static WRAP_FOR_VALID_ITERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    static URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
 }
 
 pub(crate) static ITERATOR_PROTOTYPE_PTR: super::RealmAtomicI64 =
@@ -64,6 +65,10 @@ pub(crate) static ITERATOR_HELPER_PROTOTYPE_PTR: super::RealmAtomicI64 =
     super::RealmAtomicI64::new(&ITERATOR_HELPER_PROTOTYPE_PTR_SLOT);
 pub(crate) static WRAP_FOR_VALID_ITERATOR_PROTOTYPE_PTR: super::RealmAtomicI64 =
     super::RealmAtomicI64::new(&WRAP_FOR_VALID_ITERATOR_PROTOTYPE_PTR_SLOT);
+/// `%URLSearchParamsIteratorPrototype%`, built on the first URLSearchParams
+/// iterator ([`ensure_url_search_params_iterator_prototype`]).
+pub(crate) static URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR: super::RealmAtomicI64 =
+    super::RealmAtomicI64::new(&URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR_SLOT);
 
 /// Sticky per-family siblings of `PERRY_ARRAY_ITERATION_NOT_PRISTINE`: the
 /// Map / Set / String iterator PROTOTYPE object escaped to user code, so
@@ -274,6 +279,22 @@ extern "C" fn regexp_string_iterator_next_thunk(
         }
         crate::regex::hooked_iterator_method_builtin(obj, "next")
             .unwrap_or_else(|| brand_type_error("next"))
+    }
+}
+
+extern "C" fn url_search_params_iterator_next_thunk(
+    _c: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    _arg: f64,
+) -> f64 {
+    unsafe {
+        let Some(obj) = this_iterator_object(this) else {
+            return brand_type_error("next");
+        };
+        if (*obj).class_id != crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID {
+            return brand_type_error("next");
+        }
+        crate::url::search_params_iter::url_search_params_iterator_next(obj)
     }
 }
 
@@ -509,6 +530,35 @@ fn build_family_proto(
     proto
 }
 
+/// Build `%URLSearchParamsIteratorPrototype%` (idempotent): an own `next` and
+/// `@@toStringTag` "URLSearchParams Iterator", [[Prototype]] the shared
+/// `%IteratorPrototype%`. Only URLSearchParams iterator births call it, so a
+/// program without one builds and links none of it.
+pub(crate) fn ensure_url_search_params_iterator_prototype() {
+    ensure_iterator_prototypes();
+    if URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR.load(Ordering::Acquire) != 0 {
+        return;
+    }
+    let _realm = crate::snap_census::realm_build();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let shared = ITERATOR_PROTOTYPE_PTR.load(Ordering::Acquire) as *mut ObjectHeader;
+    let proto = build_family_proto(
+        crate::fn_info!(url_search_params_iterator_next_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
+        "URLSearchParams Iterator",
+        shared,
+    );
+    if proto.is_null() {
+        return;
+    }
+    // Born on the born-prototype lineage and no sealed family: mark it
+    // before it is exposed, as `%IteratorHelperPrototype%` is.
+    // SAFETY: the live, fully built prototype, in this no-move window.
+    unsafe {
+        let _ = super::proto_validity::mark_object_as_prototype(proto as usize);
+    }
+    URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR.store(proto as i64, Ordering::Release);
+}
+
 /// Whether any iterator-prototype tower has been materialized on this thread.
 pub(crate) fn iterator_prototypes_materialized() -> bool {
     ITERATOR_PROTOTYPE_PTR.load(Ordering::Acquire) != 0
@@ -564,6 +614,7 @@ pub(crate) fn iterator_prototype_for_class_id(class_id: u32) -> Option<f64> {
         crate::string::STRING_ITERATOR_CLASS_ID => &STRING_ITERATOR_PROTOTYPE_PTR,
         crate::regex::REGEXP_STRING_ITERATOR_CLASS_ID => &REGEXP_STRING_ITERATOR_PROTOTYPE_PTR,
         crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID => &ITERATOR_HELPER_PROTOTYPE_PTR,
+        crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID => &URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR,
         _ => return None,
     };
     let ptr = slot.load(Ordering::Acquire);
@@ -592,6 +643,7 @@ pub(crate) fn attach_iterator_prototype(obj_ptr: *mut ObjectHeader, class_id: u3
         crate::string::STRING_ITERATOR_CLASS_ID => &STRING_ITERATOR_PROTOTYPE_PTR,
         crate::regex::REGEXP_STRING_ITERATOR_CLASS_ID => &REGEXP_STRING_ITERATOR_PROTOTYPE_PTR,
         crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID => &ITERATOR_HELPER_PROTOTYPE_PTR,
+        crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID => &URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR,
         _ => return,
     };
     let proto_ptr = slot.load(Ordering::Acquire);
@@ -1093,6 +1145,10 @@ unsafe fn iterator_family_owner(
         crate::string::STRING_ITERATOR_CLASS_ID => (
             string_iterator_next_thunk as *const u8,
             &STRING_ITERATOR_PROTOTYPE_PTR,
+        ),
+        crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID => (
+            url_search_params_iterator_next_thunk as *const u8,
+            &URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR,
         ),
         _ => return None,
     };
@@ -1802,6 +1858,9 @@ pub(crate) unsafe fn iterator_step_method_is_builtin(
             set_iterator_next_thunk as *const u8
         }
         crate::string::STRING_ITERATOR_CLASS_ID => string_iterator_next_thunk as *const u8,
+        crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID => {
+            url_search_params_iterator_next_thunk as *const u8
+        }
         _ => return false,
     };
     crate::closure::is_closure_bits(method.to_bits())
