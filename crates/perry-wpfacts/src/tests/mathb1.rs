@@ -1,5 +1,5 @@
 //! MATHB1: the intrinsic-callee verdict of a builtin namespace call
-//! (`IntrinsicCallee`, derive.rs `namespace_callee`). A call `N.m(…)`, the
+//! (`IntrinsicCallee`, derive/callee.rs `namespace_callee`). A call `N.m(…)`, the
 //! HIR pair `NamespacePatched(N) ? N.m(…) : <intrinsic>` (lowered for every
 //! direct namespace call under `namespace_pairs`), is one ordinary member
 //! call, and the alias `const c = N.m; c(…)` one value call: the verdict
