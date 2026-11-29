@@ -1,7 +1,7 @@
 //! Store sites: construction-phase writers, rooted and element stores.
 
-use crate::gen::{Fx, Gen};
 use crate::model::*;
+use crate::r#gen::{Fx, Gen};
 use perry_hir::Expr;
 
 impl<'a> Gen<'a> {

@@ -1,6 +1,6 @@
 use super::*;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_static_function_value(name_ptr: *const u8, name_len: usize) -> f64 {
     if name_ptr.is_null() || name_len == 0 {
         return f64::from_bits(crate::value::TAG_UNDEFINED);

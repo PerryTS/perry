@@ -492,7 +492,7 @@ pub(in crate::stmt::loops) fn lower_for_after_init_impl(
     } else if let Some(walk) = &walk {
         walk_bound::emit_cond(ctx, walk, &body_label, &exit_label);
         true
-    } else if let (Some(hoist), Some(ref len_i32_slot)) = (hoist_classification, &i32_length_slot) {
+    } else if let (Some(hoist), Some(len_i32_slot)) = (hoist_classification, &i32_length_slot) {
         // Existing path: `i < arr.length` / `i <= arr.length` with
         // hoisted i32 length.
         if let Some(ctr_i32_slot) = ctx.i32_counter_slots.get(&hoist.counter_id).cloned() {
@@ -510,7 +510,7 @@ pub(in crate::stmt::loops) fn lower_for_after_init_impl(
         } else {
             false
         }
-    } else if let (Some((counter_id, _, op)), Some(ref bound_i32_slot)) =
+    } else if let (Some((counter_id, _, op)), Some(bound_i32_slot)) =
         (local_bound_classification, &i32_local_bound_slot)
     {
         // Issue #168: `i < n` / `i <= n` where `n` is statically proven

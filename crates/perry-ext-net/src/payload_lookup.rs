@@ -9,7 +9,7 @@ use perry_ffi::turnloop_net as tl;
 use perry_ffi::{JsThis, JsValue, RawClosureHeader, TransientRootScope, TransientRootedNanbox};
 use std::net::{IpAddr, SocketAddr, SocketAddrV6};
 
-extern "C" {
+unsafe extern "C" {
     fn js_runtime_describe_received(value: f64) -> f64;
     fn js_jsvalue_to_string(value: f64) -> i64;
     fn js_is_truthy(value: f64) -> i32;

@@ -397,7 +397,7 @@ fn empty_array_value() -> f64 {
 // ────────────────────────────────────────────────────────────────────────
 
 /// `WebAssembly.validate(bytes)` — returns boolean.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_validate(bytes_jsval: f64) -> f64 {
     let Some(bytes) = extract_bytes(bytes_jsval) else {
         return nanbox_bool(false);
@@ -412,7 +412,7 @@ pub extern "C" fn js_webassembly_validate(bytes_jsval: f64) -> f64 {
 /// synchronously: TypeError for a non-buffer argument, CompileError for
 /// invalid bytes (#6558 — previously logged to stderr and returned
 /// `undefined`, which crashed callers later at the first property read).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_module_new(bytes_jsval: f64) -> f64 {
     match module_new_value(bytes_jsval) {
         Ok(module) => module,
@@ -424,7 +424,7 @@ pub extern "C" fn js_webassembly_module_new(bytes_jsval: f64) -> f64 {
 /// pre-resolved Promise over the same module wrapper used by the
 /// constructor. Failures REJECT (never throw) with a `CompileError`-named
 /// error carrying the host's message, per spec.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_compile(bytes_jsval: f64) -> f64 {
     match module_new_value(bytes_jsval) {
         Ok(module) => {
@@ -443,7 +443,7 @@ pub extern "C" fn js_webassembly_compile(bytes_jsval: f64) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_module_exports(module_jsval: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let module_jsval = scope.root_nanbox_f64(module_jsval);
@@ -469,7 +469,7 @@ pub extern "C" fn js_webassembly_module_exports(module_jsval: f64) -> f64 {
     arr.get_nanbox_f64()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_module_imports(module_jsval: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let module_jsval = scope.root_nanbox_f64(module_jsval);
@@ -511,7 +511,7 @@ pub extern "C" fn js_webassembly_module_imports(module_jsval: f64) -> f64 {
     arr.get_nanbox_f64()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_module_custom_sections(module_jsval: f64, name_jsval: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let module_jsval = scope.root_nanbox_f64(module_jsval);
@@ -1270,7 +1270,7 @@ fn wasm_numeric_kind(name: &[u8]) -> Option<u8> {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_table_new(descriptor: f64, receiver: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let descriptor = scope.root_nanbox_f64(descriptor);
@@ -1325,7 +1325,7 @@ pub extern "C" fn js_webassembly_table_new(descriptor: f64, receiver: f64) -> f6
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_global_new(descriptor: f64, initial: f64, receiver: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let descriptor = scope.root_nanbox_f64(descriptor);
@@ -1359,7 +1359,7 @@ pub extern "C" fn js_webassembly_global_new(descriptor: f64, initial: f64, recei
     make_global_object(external, receiver.get_nanbox_f64())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_memory_new(initial: u32, maximum: u32, receiver: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
@@ -1396,7 +1396,7 @@ pub extern "C" fn js_webassembly_memory_new(initial: u32, maximum: u32, receiver
     object_value(object.get_raw_mut_ptr())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_memory_grow(memory_value: f64, delta: u32) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let memory = scope.root_nanbox_f64(memory_value);
@@ -1558,7 +1558,7 @@ fn make_instance_value(module: *mut c_void, inst: *mut c_void, imports: f64, rec
 /// Node glue (including `@silvia-odwyer/photon-node`). Unlike the async
 /// `WebAssembly.instantiate(bytes, imports)` API, constructor failures throw a
 /// `TypeError`/`LinkError` directly.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_instance_new(
     module_jsval: f64,
     imports_jsval: f64,
@@ -1605,7 +1605,7 @@ pub extern "C" fn js_webassembly_instance_new(
 /// compiled `Module`, or the standard `{ module, instance }` result for bytes.
 /// Imported numeric functions are resolved from the JS imports object by
 /// module/name and called synchronously by the wasmi host.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_instantiate(bytes_jsval: f64, imports_jsval: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let imports = scope.root_nanbox_f64(imports_jsval);
@@ -1714,17 +1714,17 @@ fn call_export_named_rebinding(inst_jsval: f64, name_jsval: f64, args: &[f64]) -
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_call_export_0(inst_jsval: f64, name_jsval: f64) -> f64 {
     call_export_named_rebinding(inst_jsval, name_jsval, &[])
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_call_export_1(inst_jsval: f64, name_jsval: f64, a: f64) -> f64 {
     call_export_named_rebinding(inst_jsval, name_jsval, &[a])
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_call_export_2(
     inst_jsval: f64,
     name_jsval: f64,
@@ -1734,7 +1734,7 @@ pub extern "C" fn js_webassembly_call_export_2(
     call_export_named_rebinding(inst_jsval, name_jsval, &[a, b])
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_call_export_3(
     inst_jsval: f64,
     name_jsval: f64,
@@ -1745,7 +1745,7 @@ pub extern "C" fn js_webassembly_call_export_3(
     call_export_named_rebinding(inst_jsval, name_jsval, &[a, b, c])
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_call_export_4(
     inst_jsval: f64,
     name_jsval: f64,

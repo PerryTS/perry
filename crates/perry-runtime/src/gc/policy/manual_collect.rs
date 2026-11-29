@@ -28,7 +28,7 @@ pub(in crate::gc) static GC_UNSAFE_WARNED: std::sync::atomic::AtomicBool =
 /// Manual GC trigger (callable from TypeScript as `gc()`). Skipped when
 /// worker threads are active (see GC_UNSAFE_ZONES).
 #[cfg(not(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu")))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_collect() {
     js_gc_collect_body();
 }
@@ -37,7 +37,7 @@ pub extern "C" fn js_gc_collect() {
 /// exactly as the back-edge poll does (see `js_gc_loop_safepoint`).
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
 #[unsafe(naked)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_collect() {
     super::offering_entry_asm!(0, js_gc_collect_from)
 }
@@ -179,7 +179,7 @@ pub(super) fn manual_gc_collect_now() {
 
 /// `perry/gc` `collect()` — explicit full collection, same semantics as the
 /// global `gc()`. Returns `undefined` so the JS surface has a stable shape.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_module_collect() -> f64 {
     js_gc_collect();
     f64::from_bits(crate::value::TAG_UNDEFINED)
@@ -194,7 +194,7 @@ pub extern "C" fn js_gc_module_collect() -> f64 {
 /// `manual_gc_collect_now`. `minor()` returns the freed byte count, so its
 /// result is only meaningful if the collection ran before it returned;
 /// deferring would have to return 0 and silently mean something else.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_module_minor() -> f64 {
     if manual_gc_blocked_by_unsafe_zone() {
         return 0.0;
@@ -209,7 +209,7 @@ pub extern "C" fn js_gc_module_minor() -> f64 {
 /// already due, run it NOW — at a point the caller declared idle — instead of
 /// letting it land mid-frame at an arbitrary allocation site. O(1) when
 /// nothing is due. Returns whether a collection ran.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_module_idle_hint() -> f64 {
     let before = gc_total_collection_count();
     gc_check_trigger();
@@ -279,13 +279,13 @@ pub(in crate::gc) fn unsafe_zone_manual_gc_warning() {
 
 /// Increment GC_UNSAFE_ZONES for a narrow FFI section whose worker thread may
 /// hold JSValue roots the main-thread scanner cannot see.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_enter_unsafe_zone() {
     GC_UNSAFE_ZONES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
 }
 
 /// Decrement GC_UNSAFE_ZONES when the matching unsafe FFI section exits.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_exit_unsafe_zone() {
     GC_UNSAFE_ZONES.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
 }

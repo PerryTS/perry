@@ -141,7 +141,7 @@ pub(crate) fn enumerable_keys(receiver: f64) -> Option<*mut crate::ArrayHeader> 
 
 /// Create an unevaluated namespace. Its callback is immutable native code and
 /// returned namespace is held by the module, so neither requires a side table.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_create_deferred_namespace(evaluate: i64) -> f64 {
     unsafe {
         let scope = crate::gc::RuntimeHandleScope::new();
@@ -208,7 +208,7 @@ pub extern "C" fn js_create_deferred_namespace(evaluate: i64) -> f64 {
 }
 
 /// Deferred access cannot observe a module still executing its synchronous body.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_deferred_namespace_not_ready() -> f64 {
     super::property_ops::throw_type_error("Deferred module is not ready for synchronous evaluation")
 }
@@ -224,7 +224,7 @@ crate::perry_thread_local! {
 /// # Safety
 /// guard is a live generated per-heap byte and dependencies is an extern C
 /// function returning i32, containing only calls to this readiness protocol.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_deferred_module_ready(
     guard: i64,
     dependencies: i64,

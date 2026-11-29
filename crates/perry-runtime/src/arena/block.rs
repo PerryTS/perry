@@ -1440,7 +1440,7 @@ impl InlineStateCell {
 /// (data=0, offset=8, size=16). The codegen reads/writes these fields
 /// directly via fixed GEPs, so changing the struct layout would
 /// silently break every emitted `new ClassName()`.
-#[cfg_attr(not(windows), no_mangle)]
+#[cfg_attr(not(windows), unsafe(no_mangle))]
 #[thread_local]
 pub(crate) static PERRY_INLINE_ARENA_STATE: InlineStateCell =
     InlineStateCell(UnsafeCell::new(InlineArenaState {

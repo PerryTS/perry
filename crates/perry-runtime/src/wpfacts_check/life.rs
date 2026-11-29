@@ -405,7 +405,7 @@ fn die(addr: Option<usize>, site: i64, len: i64, every: i64) {
 
 /// A `frame` local's object dies (`kind` 0: an unset slot is a binding
 /// that was never born on this path).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_verify_facts_life_dead(
     bits: i64,
     kind: i64,
@@ -430,7 +430,7 @@ pub extern "C" fn perry_verify_facts_life_dead(
 }
 
 /// An argument birth the next call drops: registered, the call holds it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_verify_facts_life_arg(bits: i64) -> i64 {
     ensure();
     let Some(addr) = young_addr(bits as u64) else {
@@ -456,7 +456,7 @@ pub extern "C" fn perry_verify_facts_life_arg(bits: i64) -> i64 {
 }
 
 /// The call returned normally: its dropped argument dies.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_verify_facts_life_arg_dead(token: i64, every: i64, site: i64, len: i64) {
     if token == 0 {
         return;

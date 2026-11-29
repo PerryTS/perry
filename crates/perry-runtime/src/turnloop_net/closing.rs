@@ -68,7 +68,7 @@ impl Queue {
 }
 
 crate::perry_thread_local! {
-    #[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_tlnet")]
+    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_tlnet"))]
     static QUEUE: RefCell<Queue> = RefCell::new(Queue::default());
 }
 

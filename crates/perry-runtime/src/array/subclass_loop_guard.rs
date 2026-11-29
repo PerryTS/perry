@@ -265,7 +265,7 @@ fn packed_arraylike_loop_guard(
     Some((2, raw))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_packed_arraylike_loop_guard(
     receiver: f64,
     bound: f64,
@@ -281,7 +281,7 @@ pub extern "C" fn js_packed_arraylike_loop_guard(
 /// scalar descriptor words, return the live receiver user address. The caller
 /// consumes it before the next safepoint and reloads/revalidates on the next
 /// iteration; the returned address is never stored as a GC root.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn js_packed_arraylike_loop_guard_live(
     receiver: f64,
@@ -300,7 +300,7 @@ pub extern "C" fn js_packed_arraylike_loop_guard_live(
 /// The first seven output words retain the ordinary source descriptor; words
 /// 7..10 receive up to four stable component header addresses. A zero return
 /// leaves the complete operation to the unchanged generic loop.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn js_packed_ecs_u32_loop_guard(
     receiver: f64,
@@ -366,7 +366,7 @@ pub extern "C" fn js_packed_ecs_u32_loop_guard(
 /// Array-growth forwarding edge is accepted, while every brand, shape,
 /// prototype, descriptor, length, packedness, or numeric-proof mismatch
 /// returns zero to the exact-source generic read.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_packed_arraylike_loop_revalidate_live(
     receiver: f64,
     bound: f64,

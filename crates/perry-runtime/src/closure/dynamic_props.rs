@@ -187,7 +187,7 @@ pub fn is_closure_bits(bits: u64) -> bool {
 /// only by C ABI (e.g. perry-ext-http's `parse_listen_args`, #2041),
 /// which need to tell a callback argument apart from an options-object
 /// argument without a Cargo dependency on perry-runtime.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_value_is_closure(value_bits: i64) -> i32 {
     const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
     const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;

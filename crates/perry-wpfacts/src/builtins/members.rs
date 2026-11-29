@@ -1368,7 +1368,7 @@ pub(super) fn is_host(ns: BuiltinNs) -> bool {
 /// `Error.stackTraceLimit`) and the Promise combinators' `C.resolve`
 /// (GetPromiseResolve). `@@species` is no such static: SpeciesConstructor
 /// and ArraySpeciesCreate read `O.constructor` and then its `@@species` as
-/// loads (`collections::species_link`, `typed_array_methods::species`, the
+/// loads (`collections::species::species_link`, `typed_array_methods::species`, the
 /// regexp's), and a constructor that owns `@@species` owns a getter without
 /// a setter, which an ordinary store does not change. Operand protocols, a
 /// pattern's symbol methods and the formatter's hook are loads and calls on

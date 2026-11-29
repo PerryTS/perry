@@ -54,7 +54,7 @@ pub(super) unsafe fn store_promise_next_slot(
 use super::rejection::{is_internally_handled, mark_rejection_handled, track_unhandled_rejection};
 
 /// Allocate a new Promise
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_new() -> *mut Promise {
     js_promise_new_with_parent(ptr::null_mut())
 }
@@ -93,7 +93,7 @@ pub(crate) fn js_promise_new_with_parent(parent: *mut Promise) -> *mut Promise {
 /// and the release is one byte test on the settlement path; neither touches
 /// the young-pin latch that pessimises copying minors (malloc residents are
 /// never young-arena).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_new_cross_thread() -> *mut Promise {
     js_promise_new_with_parent_impl(ptr::null_mut(), true)
 }
@@ -198,13 +198,13 @@ fn js_promise_new_with_parent_impl(parent: *mut Promise, force_malloc: bool) -> 
 }
 
 /// Free a Promise (no-op — GC handles deallocation)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_free(_promise: *mut Promise) {
     // GC handles deallocation now
 }
 
 /// Get promise state (0=pending, 1=fulfilled, 2=rejected)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_state(promise: *mut Promise) -> i32 {
     if promise.is_null() {
         return -1;
@@ -213,7 +213,7 @@ pub extern "C" fn js_promise_state(promise: *mut Promise) -> i32 {
 }
 
 /// Get promise value (if fulfilled)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_value(promise: *mut Promise) -> f64 {
     if promise.is_null() {
         return 0.0;
@@ -223,7 +223,7 @@ pub extern "C" fn js_promise_value(promise: *mut Promise) -> f64 {
 }
 
 /// Get promise reason (if rejected)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_reason(promise: *mut Promise) -> f64 {
     if promise.is_null() {
         return 0.0;
@@ -243,7 +243,7 @@ pub extern "C" fn js_promise_reason(promise: *mut Promise) -> f64 {
 /// For fulfilled promises, returns the resolved value.
 /// For rejected promises, returns the rejection reason.
 /// For pending promises (should not happen in normal use), returns 0.0.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_result(promise: *mut Promise) -> f64 {
     if promise.is_null() {
         return 0.0;
@@ -275,7 +275,7 @@ pub(crate) unsafe fn release_native_pin(promise: *mut Promise) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_resolve(promise: *mut Promise, value: f64) {
     if promise.is_null() {
         return;
@@ -365,7 +365,7 @@ pub extern "C" fn js_promise_resolve(promise: *mut Promise, value: f64) {
 
 /// Resolve a promise with another promise (Promise chaining/unwrapping)
 /// When the inner promise resolves, the outer promise adopts its value
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_resolve_with_promise(outer: *mut Promise, inner: *mut Promise) {
     if outer.is_null() || inner.is_null() {
         return;
@@ -501,7 +501,7 @@ extern "C" fn promise_forward_reject(
 }
 
 /// Reject a promise with a reason
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_reject(promise: *mut Promise, reason: f64) {
     if promise.is_null() {
         return;
@@ -609,7 +609,7 @@ pub extern "C" fn js_promise_reject(promise: *mut Promise, reason: f64) {
 }
 
 /// Register fulfillment callback, returns a new promise for chaining
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_then(
     promise: *mut Promise,
     on_fulfilled: ClosurePtr,
@@ -868,7 +868,7 @@ pub(crate) fn js_promise_attach_handlers(
 
 /// Register rejection callback, returns a new promise for chaining
 /// This is equivalent to .catch(onRejected) in JavaScript
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_catch(promise: *mut Promise, on_rejected: ClosurePtr) -> *mut Promise {
     js_promise_then(promise, ptr::null(), on_rejected)
 }
@@ -890,7 +890,7 @@ pub extern "C" fn js_promise_catch(promise: *mut Promise, on_rejected: ClosurePt
 ///
 /// Capture layout for each wrapper: [on_finally, next_promise_ptr]
 /// Capture layout for passthrough closures: [next_promise_ptr, value_or_reason]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_finally(
     promise: *mut Promise,
     on_finally: ClosurePtr,

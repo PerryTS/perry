@@ -67,7 +67,7 @@ fn type_id(value: f64) -> u32 {
     number as u32
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_component_resource_create(ty: f64, payload: f64, destructor: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let payload = scope.root_nanbox_f64(payload);
@@ -137,7 +137,7 @@ pub extern "C" fn js_component_resource_create(ty: f64, payload: f64, destructor
     finish(result)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_component_resource_value(ty: f64, resource: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let resource = scope.root_nanbox_f64(resource);
@@ -155,7 +155,7 @@ pub extern "C" fn js_component_resource_value(ty: f64, resource: f64) -> f64 {
     get(record, 1)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_resource_destroy(
     pointer: *mut c_void,
     ty: u32,

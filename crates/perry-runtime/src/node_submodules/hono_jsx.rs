@@ -90,7 +90,7 @@ static JSX_RENDER_STREAM_FN: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut()
 type RenderStreamFn = unsafe extern "C" fn(f64) -> f64;
 
 /// Called from perry-stdlib at dispatch init to wire up stream creation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_jsx_render_stream(f: RenderStreamFn) {
     JSX_RENDER_STREAM_FN.store(f as *mut (), Ordering::Release);
 }

@@ -20,7 +20,7 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 static HWND_MAP: Mutex<Option<HashMap<i64, usize>>> = Mutex::new(None);
 
 /// Store a Win32 HWND for a widget handle. Called from perry-ui-windows during widget creation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_store_hwnd(handle: i64, hwnd: usize) {
     if let Ok(mut map) = HWND_MAP.lock() {
         let m = map.get_or_insert_with(HashMap::new);
@@ -29,7 +29,7 @@ pub extern "C" fn perry_geisterhand_store_hwnd(handle: i64, hwnd: usize) {
 }
 
 /// Retrieve the Win32 HWND for a widget handle. Called from the server's /type endpoint.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_lookup_hwnd(handle: i64) -> usize {
     match HWND_MAP.lock() {
         Ok(map) => map
@@ -42,7 +42,7 @@ pub extern "C" fn perry_geisterhand_lookup_hwnd(handle: i64) -> usize {
 
 /// Start the geisterhand HTTP server on a background thread.
 /// Called from compiled binary's main() when --enable-geisterhand was used.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_geisterhand_start(port: i32) {
     if RUNNING.swap(true, Ordering::SeqCst) {
         return; // Already running

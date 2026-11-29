@@ -35,7 +35,7 @@ unsafe fn array_from_cells(values: &[std::cell::UnsafeCell<f64>], arguments: boo
 /// before the first allocation; construct directly into final array storage.
 /// Both output values are published together after the last allocation, so a
 /// rest-and-arguments body never receives a stale first array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_closure_entry_bundle(
     callee: *const ClosureHeader,
     arguments: *const std::cell::UnsafeCell<f64>,

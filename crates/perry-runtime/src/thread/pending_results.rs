@@ -129,7 +129,7 @@ static PENDING_THREAD_RESULTS_LEN: AtomicUsize = AtomicUsize::new(0);
 ///
 /// # Returns
 /// Number of results processed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_thread_process_pending() -> i32 {
     // #6185: take only the entries THIS agent owns. Every remaining entry names
     // a promise in another agent's arena; draining it here would resolve a
@@ -191,7 +191,7 @@ pub extern "C" fn js_thread_process_pending() -> i32 {
 
 /// Check if there are any pending thread results.
 /// Used by the event loop to know whether to keep spinning.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_thread_has_pending() -> i32 {
     if ACTIVE_THREAD_JOBS.load(Ordering::SeqCst) != 0 {
         return 1;

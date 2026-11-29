@@ -1088,7 +1088,7 @@ unsafe fn static_atom_key(
 ///
 /// # Safety
 /// `obj` is a live ordinary object; `atom` a static atom of this program.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_overflow_get(
     obj: *const ObjectHeader,
     atom: *const super::layout_desc::StaticAtom,
@@ -1109,7 +1109,7 @@ pub unsafe extern "C" fn perry_overflow_get(
 ///
 /// # Safety
 /// `obj` is a live, extensible ordinary object; `atom` a static atom.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_overflow_set(
     obj: *mut ObjectHeader,
     atom: *const super::layout_desc::StaticAtom,
@@ -1136,7 +1136,7 @@ pub unsafe extern "C" fn perry_overflow_set(
 ///
 /// # Safety
 /// `obj` is a live ordinary object; `atom` a static atom.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_overflow_delete(
     obj: *mut ObjectHeader,
     atom: *const super::layout_desc::StaticAtom,

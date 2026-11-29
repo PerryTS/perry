@@ -725,7 +725,7 @@ unsafe fn bytes_from_write_arg(value: f64) -> Vec<u8> {
 /// Supported encodings are `utf8` / `utf-8`, `utf16le` / `ucs2`, `base64`,
 /// `hex`, `latin1` / `binary`, and `ascii`. Unknown encodings throw
 /// `ERR_UNKNOWN_ENCODING`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_string_decoder_new(encoding_bits: i64) -> i64 {
     let mode = if encoding_bits == 0
         || encoding_bits == 1
@@ -753,7 +753,7 @@ pub unsafe extern "C" fn js_string_decoder_new(encoding_bits: i64) -> i64 {
 /// we return a String via STRING_TAG-NaN-boxed bits, which is what
 /// `NR_F64` expects (NR_STR would do its own NaN-box on a raw pointer
 /// and we'd double-box).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_string_decoder_write(handle: i64, buf: f64) -> f64 {
     dispatch_string_decoder(handle, "write", &[buf])
 }
@@ -762,7 +762,7 @@ pub unsafe extern "C" fn js_string_decoder_write(handle: i64, buf: f64) -> f64 {
 /// the call shape rationale. `buf` defaults to `undefined` (NaN-boxed)
 /// when the user calls `d.end()` with no args — the dispatch impl
 /// interprets that as "no buffer, just flush partial state".
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_string_decoder_end(handle: i64, buf: f64) -> f64 {
     let bits = buf.to_bits();
     if bits == JSValue::undefined().bits() {
@@ -920,7 +920,7 @@ pub unsafe fn dispatch_string_decoder_property(handle: i64, property: &str) -> f
             let this_f64 = f64::from_bits(
                 perry_runtime::value::HANDLE_TAG | ((handle as u64) & 0x0000_FFFF_FFFF_FFFF),
             );
-            extern "C" {
+            unsafe extern "C" {
                 fn js_class_method_bind(
                     instance: f64,
                     method_name_ptr: *const u8,

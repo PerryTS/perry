@@ -568,7 +568,7 @@ pub(crate) fn emit_wasi_static_warning() {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_wasi_emit_warning() -> f64 {
     if WASI_WARNING_EMITTED
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -618,14 +618,14 @@ pub(crate) fn is_wasi_import_object(obj: *const ObjectHeader) -> bool {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_wasi_constructor_call(_options: f64) -> f64 {
     let message = "Class constructor WASI cannot be invoked without 'new'";
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
     crate::exception::throw_core(crate::error::CoreError::type_error(msg))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_wasi_new(options: f64) -> f64 {
     let options = validate_options(options);
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -720,7 +720,7 @@ pub(crate) unsafe fn js_wasi_init_subclass(this_box: f64, options: f64) {
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_wasi_get_import_object(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -760,7 +760,7 @@ pub extern "C" fn js_wasi_get_import_object(
     ptr_value(wrapper.get_raw_mut_ptr::<ObjectHeader>())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_wasi_start(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -820,7 +820,7 @@ pub extern "C" fn js_wasi_start(
     0.0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_wasi_initialize(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -862,7 +862,7 @@ pub extern "C" fn js_wasi_initialize(
     undefined()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_wasi_finalize_bindings(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -1048,7 +1048,7 @@ fn bound_memory(import: f64) -> *mut crate::buffer::BufferHeader {
     buffer
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_wasi_import_call(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,

@@ -1,8 +1,8 @@
 //! Branch gates: the guard a conditional's test selects, rule R2 presence
 //! reads and DEADARM `live` gates.
 
-use crate::gen::{Fx, Gen};
 use crate::model::*;
+use crate::r#gen::{Fx, Gen};
 use perry_hir::{CompareOp, Expr};
 
 impl<'a> Gen<'a> {

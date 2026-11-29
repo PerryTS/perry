@@ -13,7 +13,7 @@
 
 use std::cell::RefCell;
 
-extern "C" {
+unsafe extern "C" {
     fn js_string_from_bytes(ptr: *const u8, len: u32) -> *mut u8;
 }
 
@@ -21,12 +21,12 @@ thread_local! {
     static HANDLER: RefCell<Option<f64>> = const { RefCell::new(None) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_on_open_url(callback: f64) {
     HANDLER.with(|h| *h.borrow_mut() = Some(callback));
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_get_launch_url() -> i64 {
     let bytes: &[u8] = b"";
     unsafe { js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32) as i64 }

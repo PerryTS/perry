@@ -38,7 +38,7 @@ pub(crate) unsafe fn object_inline_capacity(obj: *const ObjectHeader) -> u32 {
 /// * 1 — `{object_type, class_id, parent_class_id, field_count, keys_array, meta}`.
 /// * 2 — `{class_id, parent_class_id, keys_array, meta}` (#8113).
 /// * 3 — `{class_id, parent_class_id, meta}` (#8047).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_object_header_abi_revision() -> u32 {
     3
 }
@@ -80,7 +80,7 @@ pub unsafe fn object_live_slot_count(obj: *const ObjectHeader) -> u32 {
 ///
 /// # Safety
 /// `obj` must be a live `GC_TYPE_OBJECT` allocation or null.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_live_slot_count(obj: *const ObjectHeader) -> u32 {
     if obj.is_null() {
         return 0;

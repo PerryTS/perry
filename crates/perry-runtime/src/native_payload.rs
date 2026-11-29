@@ -742,12 +742,18 @@ fn alloc_with_cell(
 
 #[path = "native_payload_attach.rs"]
 mod attach;
+#[path = "native_payload_state_slots.rs"]
+mod state_slots;
 pub(crate) use attach::{any_object, attach_external_rooted, set_own};
 pub use attach::{
     attach_stream_to_object, attach_to_object, define_own_accessor, iter_result_done_value,
     iterator_prototype, prototype, state_get, state_set,
 };
 use attach::{link_cell, new_cell, store_payload_word};
+pub use state_slots::{
+    js_perry_intrinsic_prototype, js_perry_object_class_id, js_perry_slots, js_perry_slots_init,
+    js_perry_slots_object_alloc,
+};
 
 /// A fresh instance of `class_id` linked to its family prototype `proto`,
 /// with `slots` live inline slots.
@@ -1099,6 +1105,23 @@ pub fn close(value: f64, family: &NativePayloadFamily) -> CloseOutcome {
 #[repr(transparent)]
 pub struct OwnerLink(pub(crate) usize);
 
+impl OwnerLink {
+    /// The link as a transport word (a native producer's sink context).
+    #[inline]
+    pub fn as_raw(self) -> usize {
+        self.0
+    }
+
+    /// A link back from [`Self::as_raw`].
+    ///
+    /// # Safety
+    /// `raw` came from `as_raw` of a link whose cell is still alive.
+    #[inline]
+    pub unsafe fn from_raw(raw: usize) -> Self {
+        Self(raw)
+    }
+}
+
 /// Cell addresses carried in transport tokens must fit below 2^56.
 pub(crate) const LINK_ADDRESS_LIMIT: u64 = 1 << 56;
 
@@ -1133,6 +1156,24 @@ pub fn owner_link(value: f64, family: &NativePayloadFamily) -> Result<OwnerLink,
     Ok(OwnerLink(cell as usize))
 }
 
+/// [`owner_link`] for any instance carrying a payload of `family`, including
+/// a subclass instance that attached it in `super()` (its own class id is
+/// the subclass's).
+pub fn owner_link_attached(
+    value: f64,
+    family: &NativePayloadFamily,
+) -> Result<OwnerLink, PayloadMiss> {
+    if !family.links_owner || attached_family_class_id(value) != Some(family.class_id) {
+        return Err(PayloadMiss::Foreign);
+    }
+    let cell = payload_cell_of_value(value).ok_or(PayloadMiss::Foreign)?;
+    assert!(
+        (cell as u64) < LINK_ADDRESS_LIMIT && cell as usize & 7 == 0,
+        "a payload cell must be 8-aligned below 2^56 to travel in a link token"
+    );
+    Ok(OwnerLink(cell as usize))
+}
+
 /// Never allocates or throws, including during finalization and on a wrong thread.
 ///
 /// # Safety
@@ -1152,6 +1193,18 @@ pub unsafe fn link_owner(link: OwnerLink) -> Option<f64> {
         return None;
     }
     ((*cell).owner != 0).then(|| f64::from_bits((*cell).owner))
+}
+
+/// The owner of the cell `link` names, for a caller that holds the cell's
+/// payload borrowed, which already proves the cell open and on its creator
+/// thread: one load.
+///
+/// # Safety
+/// The caller borrows the live payload of `link`'s cell on its creator
+/// thread.
+#[inline]
+pub unsafe fn borrowed_link_owner(link: OwnerLink) -> f64 {
+    f64::from_bits((*(link.0 as *mut NativeHandleHeader)).owner)
 }
 
 /// Owner lookup for pump events, including terminal events after release.

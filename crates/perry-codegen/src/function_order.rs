@@ -89,7 +89,7 @@ pub const JS_TEXT_LINK_RULE: &str =
 
 /// The output section of the runtime's tail text on Linux, and the prefix of
 /// its input sections: one per function (`.perry_tail.<name>`, the head's
-/// `.perry_tail_head.<name>`; `#[link_section]` in perry-runtime and
+/// `.perry_tail_head.<name>`; `#[unsafe(link_section)]` in perry-runtime and
 /// perry-abi), so the link keeps or drops each function by itself.
 pub const RUNTIME_TAIL_SECTION: &str = ".perry_tail";
 

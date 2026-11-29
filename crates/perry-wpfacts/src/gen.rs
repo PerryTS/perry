@@ -151,9 +151,9 @@ pub(crate) enum PendingWalk<'a> {
     ),
     Fields(u32, &'a perry_hir::Class),
     /// A closure's body (its emitted definition) in its creation context.
-    Closure(crate::gen::Fx, &'a perry_hir::Expr),
+    Closure(crate::r#gen::Fx, &'a perry_hir::Expr),
     #[cfg(test)]
-    OwnedClosure(crate::gen::Fx, Box<perry_hir::Expr>),
+    OwnedClosure(crate::r#gen::Fx, Box<perry_hir::Expr>),
     /// A module only `import()` loads: its body runs once an `import()`
     /// site a body that can run holds names it (or a module it loads
     /// imports it).

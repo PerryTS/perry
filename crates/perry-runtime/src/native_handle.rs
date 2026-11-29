@@ -123,7 +123,7 @@ fn current_os_thread_id() -> u64 {
     }
     #[cfg(windows)]
     {
-        extern "system" {
+        unsafe extern "system" {
             fn GetCurrentThreadId() -> u32;
         }
         u64::from(unsafe { GetCurrentThreadId() })
@@ -550,20 +550,20 @@ unsafe fn validate_thread(handle: *const NativeHandleHeader) {
 
 /// Mark the current runtime thread as the main thread for `thread: "main"`
 /// validation. The first native-handle operation also initializes this lazily.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_handle_mark_main_thread() {
     let current = current_thread_id();
     let _ = MAIN_THREAD_ID.compare_exchange(0, current, Ordering::AcqRel, Ordering::Acquire);
 }
 
 /// Stable FNV-1a type id for codegen and native tests.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_handle_type_id(type_name_ptr: *const u8, type_name_len: usize) -> i64 {
     type_id_from_parts(type_name_ptr, type_name_len) as i64
 }
 
 /// Wrap an owned raw native resource pointer in an opaque Perry JS value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_handle_new_owned(
     resource_ptr: i64,
     type_id: i64,
@@ -590,7 +590,7 @@ pub extern "C" fn js_native_handle_new_owned(
 }
 
 /// Wrap a borrowed raw native resource pointer in an opaque Perry JS value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_handle_new_borrowed(
     resource_ptr: i64,
     type_id: i64,
@@ -616,7 +616,7 @@ pub extern "C" fn js_native_handle_new_borrowed(
 }
 
 /// Validate and unwrap a native handle argument to its raw resource pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_handle_unwrap(
     value: f64,
     expected_type_id: i64,
@@ -670,7 +670,7 @@ pub extern "C" fn js_native_handle_unwrap(
 
 /// Explicitly dispose a native handle. Used by tests and future explicit
 /// resource-management surfaces.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_handle_dispose(value: f64) -> i32 {
     unsafe {
         let handle = handle_from_value(value);

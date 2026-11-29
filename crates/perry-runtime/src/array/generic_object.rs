@@ -524,7 +524,7 @@ pub(super) fn object_concat(recv: f64, args_ptr: *const f64, args_len: usize) ->
 /// Generic `Array.prototype.sort.call(receiver, comparator?)` entry
 /// (#4597 extension): ToObject + route real arrays to the dense/spec sort,
 /// everything else through the array-like engine. Returns the receiver.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_sort(recv: f64, comparator: f64) -> f64 {
     // Spec step 1: comparator must be undefined or callable — BEFORE ToObject.
     let cmp = crate::array::js_validate_array_comparator(comparator) as *const ClosureHeader;
@@ -538,7 +538,7 @@ pub extern "C" fn js_arraylike_sort(recv: f64, comparator: f64) -> f64 {
 }
 
 /// Generic `Array.prototype.concat.call(receiver, ...items)` entry.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_concat(recv: f64, args_ptr: *const f64, count: i32) -> f64 {
     let o = to_object(recv);
     let arr = as_real_array(o);
@@ -550,7 +550,7 @@ pub extern "C" fn js_arraylike_concat(recv: f64, args_ptr: *const f64, count: i3
 }
 
 /// Generic `Array.prototype.splice.call(receiver, start?, deleteCount?, ...items)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_splice(recv: f64, args_ptr: *const f64, count: i32) -> f64 {
     let o = to_object(recv);
     let count = count.max(0) as usize;

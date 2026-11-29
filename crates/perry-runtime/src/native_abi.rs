@@ -85,7 +85,7 @@ fn nullable_byte_span(value: f64) -> (*const u8, usize) {
 }
 
 /// Validate that a manifest `f64` parameter is a JavaScript number.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_f64(value: f64) -> f64 {
     strict_number(value, "Expected number for native f64 parameter")
 }
@@ -94,7 +94,7 @@ pub extern "C" fn js_native_abi_check_f64(value: f64) -> f64 {
 ///
 /// Unlike `js_native_abi_check_f64`, this does not throw. A failed guard means
 /// codegen must call the generic JSValue wrapper instead of the typed clone.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_f64_arg_guard(value: f64) -> i32 {
     let js_value = JSValue::from_bits(value.to_bits());
     (js_value.is_number()) as i32
@@ -102,7 +102,7 @@ pub extern "C" fn js_typed_f64_arg_guard(value: f64) -> i32 {
 
 /// Convert an already-guarded JS number/int32 argument to the raw f64 ABI used
 /// by internal typed-f64 clones.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_f64_arg_to_raw(value: f64) -> f64 {
     crate::builtins::js_number_coerce(value)
 }
@@ -125,7 +125,7 @@ pub extern "C" fn js_typed_f64_arg_to_raw(value: f64) -> f64 {
 /// is no `-0` in the i32 domain to round-trip through, so the guard has to be
 /// the place this is caught: rejecting sends `-0` down the always-correct
 /// generic body.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_i32_arg_guard(value: f64) -> i32 {
     let js_value = JSValue::from_bits(value.to_bits());
     if !js_value.is_number() {
@@ -141,7 +141,7 @@ pub extern "C" fn js_typed_i32_arg_guard(value: f64) -> i32 {
 
 /// Convert an already-guarded JS number/int32 argument to the raw i32 ABI used
 /// by internal typed-i32 parameter slots.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_i32_arg_to_raw(value: f64) -> i32 {
     let js_value = JSValue::from_bits(value.to_bits());
     js_value.as_number() as i32
@@ -152,14 +152,14 @@ pub extern "C" fn js_typed_i32_arg_to_raw(value: f64) -> i32 {
 /// This deliberately accepts only the exact JS boolean singleton tags. Truthy
 /// numbers, strings, objects, null, and undefined must fall back to the generic
 /// JSValue function body.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_i1_arg_guard(value: f64) -> i32 {
     matches!(value.to_bits(), TAG_TRUE | TAG_FALSE) as i32
 }
 
 /// Convert an already-guarded JS boolean argument to an integer bit. Codegen
 /// narrows this to LLVM `i1` before calling the typed-i1 clone.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_i1_arg_to_raw(value: f64) -> i32 {
     (value.to_bits() == TAG_TRUE) as i32
 }
@@ -170,7 +170,7 @@ pub extern "C" fn js_typed_i1_arg_to_raw(value: f64) -> i32 {
 /// accepts only actual heap/short JS strings and must not perform property-key
 /// coercions such as number-to-string. Failed guards route to the generic
 /// JSValue body.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_string_arg_guard(value: f64) -> i32 {
     let js_value = JSValue::from_bits(value.to_bits());
     (js_value.is_string() || js_value.is_short_string()) as i32
@@ -178,7 +178,7 @@ pub extern "C" fn js_typed_string_arg_guard(value: f64) -> i32 {
 
 /// Convert an already-guarded JS string argument to the raw `StringHeader*`
 /// ABI used by internal typed-string clones.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_string_arg_to_raw(value: f64) -> i64 {
     crate::value::js_get_string_pointer_unified(value)
 }
@@ -277,7 +277,7 @@ static KEEP_JS_ARRAY_DESTRUCTURE_NEEDS_ITERATOR: extern "C" fn(f64) -> i32 =
     crate::array::js_array_destructure_needs_iterator;
 
 /// Validate and lower a manifest `f32` parameter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_f32(value: f64) -> f32 {
     let number = strict_number(value, "Expected number for native f32 parameter");
     if number.is_finite() && (number < f32::MIN as f64 || number > f32::MAX as f64) {
@@ -287,7 +287,7 @@ pub extern "C" fn js_native_abi_check_f32(value: f64) -> f32 {
 }
 
 /// Validate and lower a manifest `i32` parameter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_i32(value: f64) -> i32 {
     let number = strict_integer(
         value,
@@ -300,7 +300,7 @@ pub extern "C" fn js_native_abi_check_i32(value: f64) -> i32 {
 }
 
 /// Validate and lower a manifest `i8` parameter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_i8(value: f64) -> i8 {
     let number = strict_integer(value, "Expected integer for native i8 parameter");
     if number < i8::MIN as f64 || number > i8::MAX as f64 {
@@ -310,7 +310,7 @@ pub extern "C" fn js_native_abi_check_i8(value: f64) -> i8 {
 }
 
 /// Validate and lower a manifest `i16` parameter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_i16(value: f64) -> i16 {
     let number = strict_integer(value, "Expected integer for native i16 parameter");
     if number < i16::MIN as f64 || number > i16::MAX as f64 {
@@ -320,14 +320,14 @@ pub extern "C" fn js_native_abi_check_i16(value: f64) -> i16 {
 }
 
 /// Validate and lower a manifest `i64` parameter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_i64(value: f64) -> i64 {
     let number = strict_safe_integer(value, "Expected safe integer for native i64 parameter");
     number as i64
 }
 
 /// Validate and lower a manifest `u32` or standalone `buffer_len` parameter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_u32(value: f64) -> u32 {
     let number = strict_integer(
         value,
@@ -340,7 +340,7 @@ pub extern "C" fn js_native_abi_check_u32(value: f64) -> u32 {
 }
 
 /// Validate and lower a manifest `u8`/`byte` parameter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_u8(value: f64) -> u8 {
     let number = strict_integer(value, "Expected integer for native u8 parameter");
     if number < 0.0 || number > u8::MAX as f64 {
@@ -350,7 +350,7 @@ pub extern "C" fn js_native_abi_check_u8(value: f64) -> u8 {
 }
 
 /// Validate and lower a manifest `u16` parameter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_u16(value: f64) -> u16 {
     let number = strict_integer(value, "Expected integer for native u16 parameter");
     if number < 0.0 || number > u16::MAX as f64 {
@@ -360,7 +360,7 @@ pub extern "C" fn js_native_abi_check_u16(value: f64) -> u16 {
 }
 
 /// Validate and lower a manifest `u64` parameter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_u64(value: f64) -> u64 {
     let number = strict_safe_integer(value, "Expected safe integer for native u64 parameter");
     if number < 0.0 {
@@ -370,7 +370,7 @@ pub extern "C" fn js_native_abi_check_u64(value: f64) -> u64 {
 }
 
 /// Validate and lower a manifest `usize` parameter on 64-bit native targets.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_usize(value: f64) -> usize {
     let number = strict_safe_integer(value, "Expected safe integer for native usize parameter");
     if number < 0.0 {
@@ -380,13 +380,13 @@ pub extern "C" fn js_native_abi_check_usize(value: f64) -> usize {
 }
 
 /// Validate and lower a manifest `isize` parameter on 64-bit native targets.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_isize(value: f64) -> isize {
     strict_safe_integer(value, "Expected safe integer for native isize parameter") as isize
 }
 
 /// Materialize a signed 64-bit native value without silently rounding it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_materialize_i64(value: i64) -> f64 {
     if value < MIN_SAFE_INTEGER as i64 || value > MAX_SAFE_INTEGER as i64 {
         throw_range_error("Native i64/isize value cannot be represented exactly as a number");
@@ -395,7 +395,7 @@ pub extern "C" fn js_native_abi_materialize_i64(value: i64) -> f64 {
 }
 
 /// Materialize an unsigned 64-bit native value without silently rounding it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_materialize_u64(value: u64) -> f64 {
     if value > MAX_SAFE_INTEGER as u64 {
         throw_range_error("Native u64/usize value cannot be represented exactly as a number");
@@ -404,7 +404,7 @@ pub extern "C" fn js_native_abi_materialize_u64(value: u64) -> f64 {
 }
 
 /// Validate a manifest `string` parameter and return a raw StringHeader pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_string_ptr(value: f64) -> i64 {
     let js_value = JSValue::from_bits(value.to_bits());
     if js_value.is_string() || js_value.is_short_string() {
@@ -417,7 +417,7 @@ pub extern "C" fn js_native_abi_check_string_ptr(value: f64) -> i64 {
 }
 
 /// Validate a manifest `ptr` parameter and return the raw payload.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_ptr(value: f64) -> i64 {
     let bits = value.to_bits();
     let js_value = JSValue::from_bits(bits);
@@ -437,31 +437,31 @@ pub extern "C" fn js_native_abi_check_ptr(value: f64) -> i64 {
 /// reads and writes go through — so a native callee that writes `len` bytes
 /// touches the bytes the script observes, not the view's stale local copy
 /// (#6515).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_buffer_data_ptr(value: f64) -> *const u8 {
     strict_byte_span(value).0
 }
 
 /// Validate and lower the byte-length half of a manifest `buffer+len` span.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_buffer_byte_len(value: f64) -> usize {
     strict_byte_span(value).1
 }
 
 /// Data pointer half of a nullable `buffer+len` span: NULL for null/undefined.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_nullable_buffer_data_ptr(value: f64) -> *const u8 {
     nullable_byte_span(value).0
 }
 
 /// Byte-length half of a nullable `buffer+len` span: 0 for null/undefined.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_nullable_buffer_byte_len(value: f64) -> usize {
     nullable_byte_span(value).1
 }
 
 /// Validate and unwrap a manifest `promise` parameter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_promise(value: f64) -> i64 {
     if crate::promise::js_value_is_promise(value) == 0 {
         throw_type_error("Expected Promise for native promise parameter");
@@ -471,7 +471,7 @@ pub extern "C" fn js_native_abi_check_promise(value: f64) -> i64 {
 }
 
 /// Validate a manifest `pod` fallback object and return its ObjectHeader pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_pod_object(value: f64) -> i64 {
     let js_value = JSValue::from_bits(value.to_bits());
     if !js_value.is_pointer() {

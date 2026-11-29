@@ -1,8 +1,8 @@
 //! Node helpers shared by every expression module: temporaries, sinks,
 //! primitive operations, loads and the fail-closed fallback.
 
-use crate::gen::{Fx, Gen};
 use crate::model::*;
+use crate::r#gen::{Fx, Gen};
 use perry_hir::Expr;
 
 /// The sink reason of an unmodeled construct's operands (`Gen::fail_closed`).

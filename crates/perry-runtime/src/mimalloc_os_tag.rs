@@ -78,7 +78,7 @@ extern "C" fn apply_mimalloc_os_tag() {
     feature = "alloc-mimalloc"
 ))]
 #[used]
-#[link_section = "__DATA,__mod_init_func"]
+#[unsafe(link_section = "__DATA,__mod_init_func")]
 static MOD_INIT_FUNC_ENTRY: extern "C" fn() = apply_mimalloc_os_tag;
 
 /// Called from `js_gc_init`. Does two things, neither of them the retag that

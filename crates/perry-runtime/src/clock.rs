@@ -32,7 +32,7 @@ pub(crate) fn wall_millis() -> f64 {
 
 /// performance.now() — high-resolution time in milliseconds (sub-ms precision).
 /// Returns ms since performance.timeOrigin as f64.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_performance_now() -> f64 {
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     {

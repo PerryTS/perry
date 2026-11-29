@@ -687,7 +687,7 @@ fn array_ptr_from_value(v: JSValue) -> *const crate::array::ArrayHeader {
 
 // ── performance.mark(name, options?) ─────────────────────────────────────────
 /// Returns a PerformanceMark object and appends it to the timeline.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_mark(name_val: f64, options_val: f64) -> f64 {
     unsafe {
         // A Symbol name cannot be coerced to a string (Node throws TypeError).
@@ -737,7 +737,7 @@ pub extern "C" fn js_perf_mark(name_val: f64, options_val: f64) -> f64 {
 /// `new PerformanceMark(name, options?)` creates a detached mark. Node clones
 /// `detail` exactly like `performance.mark`, but does not append the result to
 /// the global performance timeline or notify observers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_mark_constructor(name_val: f64, options_val: f64) -> f64 {
     unsafe {
         if crate::symbol::js_is_symbol(name_val) != 0 {
@@ -775,7 +775,7 @@ pub extern "C" fn js_perf_mark_constructor(name_val: f64, options_val: f64) -> f
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_illegal_constructor() -> f64 {
     throw_type_error_with_code("Illegal constructor", "ERR_ILLEGAL_CONSTRUCTOR")
 }
@@ -807,7 +807,7 @@ pub(crate) unsafe fn construct_perf_hooks_class(
 // ── performance.measure(name, startOrOptions?, end?) ─────────────────────────
 /// Computes startTime/duration from positional marks or an options object,
 /// appends a PerformanceMeasure to the timeline, and returns it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_measure(name_val: f64, arg2: f64, arg3: f64) -> f64 {
     unsafe {
         let name_jv = JSValue::from_bits(name_val.to_bits());
@@ -938,12 +938,12 @@ unsafe fn entries_to_array(filter: impl Fn(&PerfEntry) -> bool) -> f64 {
     crate::value::js_nanbox_pointer(arr as i64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_get_entries() -> f64 {
     unsafe { entries_to_array(|_| true) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_get_entries_by_type(type_val: f64) -> f64 {
     unsafe {
         require_entry_query_argument(type_val, "type");
@@ -955,7 +955,7 @@ pub extern "C" fn js_perf_get_entries_by_type(type_val: f64) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_get_entries_by_name(name_val: f64, type_val: f64) -> f64 {
     unsafe {
         require_entry_query_argument(name_val, "name");
@@ -1029,12 +1029,12 @@ unsafe fn clear_entries(entry_type: u8, name_val: f64) -> f64 {
     f64::from_bits(JSValue::undefined().bits())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_clear_marks(name_val: f64) -> f64 {
     unsafe { clear_entries(ENTRY_TYPE_MARK, name_val) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_clear_measures(name_val: f64) -> f64 {
     unsafe { clear_entries(ENTRY_TYPE_MEASURE, name_val) }
 }
@@ -1073,7 +1073,7 @@ unsafe fn make_elu_object(idle: f64, active: f64) -> f64 {
     crate::value::js_nanbox_pointer(obj as i64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_event_loop_utilization(util1: f64, util2: f64) -> f64 {
     unsafe {
         if LOOP_START_MS.with(|c| c.get()) <= 0.0 {
@@ -1107,7 +1107,7 @@ unsafe fn read_elu_idle_active(value: f64) -> Option<(f64, f64)> {
 /// `{ eventLoopUtilization, nodeTiming, timeOrigin }`; Perry keeps the same
 /// property names and numeric subfield types while using deterministic fallback
 /// values for libuv-specific counters.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_to_json() -> f64 {
     crate::object::runtime_layouts::runtime_record!(obj, RECORD_F427_0);
     let (idle, active) = cumulative_idle_active();
@@ -1126,7 +1126,7 @@ pub extern "C" fn js_perf_to_json() -> f64 {
 /// are 0 relative to timeOrigin (loopStart reflects time since origin, loopExit
 /// is -1 while the loop is running); every field is numeric, matching Node's
 /// shape.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_node_timing() -> f64 {
     let cached = NODE_TIMING.with(|c| c.get());
     if cached != 0 {
@@ -1326,7 +1326,7 @@ unsafe fn is_function_value(v: f64) -> bool {
 /// namespace object. Throws a TypeError when `callback` is not a function
 /// (Node: ERR_INVALID_ARG_TYPE), including the no-argument
 /// `new PerformanceObserver()` form.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_observer_new(cb: f64) -> f64 {
     unsafe {
         if !is_function_value(cb) {
@@ -1374,7 +1374,7 @@ pub fn observer_id_from_value(obs_val: f64) -> usize {
 
 /// `observer.observe({ entryTypes: [...] } | { type: "..." })`. `obs_val` is the
 /// `perf_observer` namespace object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_observer_observe(obs_val: f64, opts: f64) -> f64 {
     unsafe {
         let id = observer_id_from_value(obs_val);
@@ -1522,7 +1522,7 @@ pub extern "C" fn js_perf_observer_observe(obs_val: f64, opts: f64) -> f64 {
 }
 
 /// `observer.disconnect()`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_observer_disconnect(obs_val: f64) -> f64 {
     let id = observer_id_from_value(obs_val);
     OBSERVERS.with(
@@ -1540,7 +1540,7 @@ pub extern "C" fn js_perf_observer_disconnect(obs_val: f64) -> f64 {
 }
 
 /// `observer.takeRecords()` — drain + return the observer's buffered entries.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_observer_take_records(obs_val: f64) -> f64 {
     unsafe {
         let id = observer_id_from_value(obs_val);
@@ -1603,7 +1603,7 @@ fn schedule_flush() {
 }
 
 /// Timer callback: deliver each observer's buffered entries via its callback.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_observer_flush_all(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
@@ -1703,7 +1703,7 @@ pub unsafe fn current_list_get_by_name(name_val: f64) -> f64 {
 /// *produces* mark/measure/resource/function entries; the list is a static
 /// declaration of the spec's entry-type vocabulary, which Node reports in full
 /// regardless of what the process has emitted.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_supported_entry_types() -> f64 {
     let cached = SUPPORTED_ENTRY_TYPES.with(|c| c.get());
     if cached != 0 {

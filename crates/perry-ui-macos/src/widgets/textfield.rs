@@ -40,7 +40,7 @@ pub(crate) fn scan_macos_textfield_gc_roots(visitor: &mut perry_ffi::GcRootVisit
     });
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_nanbox_string(ptr: i64) -> f64;
@@ -298,7 +298,7 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
 
         #[cfg(feature = "geisterhand")]
         {
-            extern "C" {
+            unsafe extern "C" {
                 fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
             }
             unsafe {
@@ -465,7 +465,7 @@ pub fn set_on_submit(handle: i64, on_submit: f64) {
 
             #[cfg(feature = "geisterhand")]
             {
-                extern "C" {
+                unsafe extern "C" {
                     fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
                 }
                 perry_geisterhand_register(handle, 1, 2, on_submit, std::ptr::null());

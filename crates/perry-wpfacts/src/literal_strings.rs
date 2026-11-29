@@ -34,8 +34,8 @@
 //! (`refused=top:n<node>`, `any_string:n<node>`: any string or a String a
 //! rule made, `kind_top`, `accessor`).
 
-use crate::gen::Gen;
 use crate::model::{prim, Atom, Model, NodeId, STRS_RUN, TOP};
+use crate::r#gen::Gen;
 
 /// `PERRY_FACTS_LITERAL_STRINGS=0` turns the fact off.
 pub fn enabled() -> bool {

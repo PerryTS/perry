@@ -25,7 +25,7 @@ pub(super) fn take_original_servername(server: i64) -> Option<String> {
         .and_then(|names| names.pop_front())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_socket_get_protocol(handle: i64) -> f64 {
     if let Some(metadata) = perry_runtime::tls::tls_client_metadata(handle) {
         return metadata
@@ -43,7 +43,7 @@ pub unsafe extern "C" fn js_tls_socket_get_protocol(handle: i64) -> f64 {
     undefined()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_socket_get_cipher(handle: i64) -> f64 {
     if !is_tls_socket_handle(handle) {
         return undefined();
@@ -53,7 +53,7 @@ pub unsafe extern "C" fn js_tls_socket_get_cipher(handle: i64) -> f64 {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_socket_get_peer_certificate(handle: i64, _detailed: f64) -> f64 {
     if !is_tls_socket_handle(handle) {
         return undefined();
@@ -74,7 +74,7 @@ pub unsafe extern "C" fn js_tls_socket_get_peer_certificate(handle: i64, _detail
     legacy_certificate_object(&certificate, _detailed)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_socket_get_certificate(handle: i64) -> f64 {
     if !is_tls_socket_handle(handle) {
         return undefined();
@@ -96,7 +96,7 @@ pub unsafe extern "C" fn js_tls_socket_get_certificate(handle: i64) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_socket_get_session(handle: i64) -> f64 {
     let Some(metadata) = perry_runtime::tls::tls_client_metadata(handle) else {
         // Server-side sockets (#11310) have no client metadata. Node hands
@@ -121,7 +121,7 @@ pub unsafe extern "C" fn js_tls_socket_get_session(handle: i64) -> f64 {
     buffer_from_bytes(&metadata.peer_certificate[..len])
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_socket_is_session_reused(handle: i64) -> f64 {
     if let Some(metadata) = perry_runtime::tls::tls_client_metadata(handle) {
         return f64::from_bits(JSValue::bool(metadata.session_supplied).bits());
@@ -129,7 +129,7 @@ pub unsafe extern "C" fn js_tls_socket_is_session_reused(handle: i64) -> f64 {
     f64::from_bits(JSValue::bool(false).bits())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_socket_export_keying_material(
     handle: i64,
     length: f64,
@@ -206,7 +206,7 @@ pub unsafe extern "C" fn js_tls_socket_export_keying_material(
     buffer_from_bytes(&out)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_socket_get_ephemeral_key_info(handle: i64) -> f64 {
     if sockets()
         .lock()
@@ -254,17 +254,17 @@ unsafe fn tls_socket_get_finished(handle: i64, peer: bool) -> f64 {
     buffer_from_bytes(&derived_finished_bytes(handle, peer))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_socket_get_finished(handle: i64) -> f64 {
     tls_socket_get_finished(handle, false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_socket_get_peer_finished(handle: i64) -> f64 {
     tls_socket_get_finished(handle, true)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_socket_get_shared_sigalgs(handle: i64) -> f64 {
     if !is_tls_socket_handle(handle) {
         return undefined();
@@ -276,7 +276,7 @@ pub(super) unsafe fn shared_signature_algorithms() -> f64 {
     perry_runtime::tls::tls_shared_signature_algorithms()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_socket_set_key_cert(handle: i64, value: f64) -> f64 {
     if !is_tls_socket_handle(handle) {
         return undefined();
@@ -369,17 +369,17 @@ unsafe fn tls_socket_get_x509_certificate(handle: i64, peer: bool) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_socket_get_x509_certificate(handle: i64) -> f64 {
     tls_socket_get_x509_certificate(handle, false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_socket_get_peer_x509_certificate(handle: i64) -> f64 {
     tls_socket_get_x509_certificate(handle, true)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_socket_set_max_send_fragment(handle: i64, size: f64) -> f64 {
     let js = JSValue::from_bits(size.to_bits());
     if !js.is_number() {

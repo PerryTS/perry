@@ -18,7 +18,7 @@ use jni::JValue;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
-extern "C" {
+unsafe extern "C" {
     fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
     fn js_nanbox_string(ptr: i64) -> f64;
 }
@@ -356,7 +356,7 @@ fn refresh(widget_handle: i64) {
 
 /// JNI entry point: PerryBridge.nativeTreeRowTapped(long widgetHandle, String id).
 /// Runs on the UI thread (ListView OnItemClickListener).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeTreeRowTapped(
     mut env: jni::EnvUnowned,
     _class: jni::objects::JClass,

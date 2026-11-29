@@ -801,7 +801,7 @@ pub(crate) unsafe fn bound_function_length(closure: usize) -> Option<u32> {
     v.is_number().then(|| v.as_number() as u32)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_function_bind(
     target_value: f64,
     args_ptr: *const f64,
@@ -1114,7 +1114,7 @@ unsafe fn function_bind_observable(
 }
 
 /// Keepalive anchor for the `js_function_bind` symbol. The auto-optimize
-/// whole-program LLVM rebuild dead-strips `#[no_mangle]` fns that are only
+/// whole-program LLVM rebuild dead-strips `#[unsafe(no_mangle)]` fns that are only
 /// referenced from generated `.o` / other crates; this `#[used]` static
 /// survives the bitcode pipeline. See project_auto_optimize_keepalive_3320.
 #[cfg(feature = "keepalive-anchors")]

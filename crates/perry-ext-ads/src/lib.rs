@@ -384,7 +384,7 @@ unsafe fn str_arg_to_owned(ptr: *const StringHeader) -> String {
 /// `js_ads_interstitial_load(unitId)` — preload an interstitial
 /// against `unitId`. Resolves to a JSON-stringified
 /// `AdLoadResult`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ads_interstitial_load(
     unit_id: *const StringHeader,
 ) -> *mut perry_ffi::Promise {
@@ -398,7 +398,7 @@ pub unsafe extern "C" fn js_ads_interstitial_load(
 /// `js_ads_interstitial_show()` — present the previously-loaded
 /// interstitial. Resolves to a JSON-stringified
 /// `AdShowResult` (interstitial variant).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ads_interstitial_show() -> *mut perry_ffi::Promise {
     let promise = JsPromise::new();
     let raw = promise.as_raw();
@@ -407,7 +407,7 @@ pub extern "C" fn js_ads_interstitial_show() -> *mut perry_ffi::Promise {
 }
 
 /// `js_ads_rewarded_load(unitId)` — preload a rewarded ad.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ads_rewarded_load(
     unit_id: *const StringHeader,
 ) -> *mut perry_ffi::Promise {
@@ -422,7 +422,7 @@ pub unsafe extern "C" fn js_ads_rewarded_load(
 /// rewarded ad. Resolves to a JSON-stringified `AdShowResult`
 /// (rewarded variant — includes optional `amount` / `type` fields
 /// when the user earned the reward).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ads_rewarded_show() -> *mut perry_ffi::Promise {
     let promise = JsPromise::new();
     let raw = promise.as_raw();
@@ -445,7 +445,7 @@ pub extern "C" fn js_ads_rewarded_show() -> *mut perry_ffi::Promise {
 /// so the result NaN-boxes through `NR_F64` codegen without a
 /// pointer-tag detour. Small integer handle IDs round-trip
 /// losslessly through f64 mantissa.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ads_banner_create(
     unit_id: *const StringHeader,
     size_key: *const StringHeader,
@@ -460,7 +460,7 @@ pub unsafe extern "C" fn js_ads_banner_create(
 /// Arg type is `f64` (matches the codegen `NA_F64` calling
 /// convention for `number` parameters). We narrow to `i64` for
 /// the handle-table lookup.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ads_banner_destroy(handle: f64) {
     platform::banner_destroy(handle as i64);
 }
@@ -474,7 +474,7 @@ pub extern "C" fn js_ads_banner_destroy(handle: f64) {
 /// (`ConsentInformation`/`ConsentForm`). The result `status` is one of
 /// `"authorized"` / `"denied"` / `"not-determined"` / `"restricted"`.
 /// Call this before loading ads so requests honour GDPR / ATT.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ads_request_consent() -> *mut perry_ffi::Promise {
     let promise = JsPromise::new();
     let raw = promise.as_raw();

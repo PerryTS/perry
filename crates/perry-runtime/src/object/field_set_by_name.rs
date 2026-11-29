@@ -42,7 +42,7 @@ use write_helpers::string_key_eq;
 /// Set a field value by its string key name (dynamic property access)
 /// This searches the keys array for a match and sets the corresponding value.
 /// If the key doesn't exist, it adds it to the object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_set_field_by_name(
     obj: *mut ObjectHeader,
     key: *const crate::StringHeader,

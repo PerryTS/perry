@@ -417,7 +417,7 @@ pub(crate) fn class_declaration(class_id: u32) -> Option<&'static ClassDeclarati
 /// # Safety
 /// `decl` is null or addresses a [`ClassDeclaration`] that, with everything
 /// it points at, lives as long as the image.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_class_declaration(
     class_id: u32,
     decl: *const ClassDeclaration,

@@ -45,7 +45,7 @@ use crate::value::{JSValue, POINTER_MASK};
 /// SSO operands are materialised onto the heap; everything else — heap strings
 /// AND non-strings — reproduces the pre-#7621 `unbox_to_i64` mask exactly. See
 /// the module docs for why that asymmetry is the point.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_arg_header(value: f64) -> i64 {
     path_arg_header(value) as i64
 }
@@ -113,7 +113,7 @@ fn with_two_headers<R>(
 macro_rules! two_operand_value_entry {
     ($(#[$meta:meta])* $value_fn:ident => $ptr_fn:path, $ret:ty, $keep:ident) => {
         $(#[$meta])*
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn $value_fn(a: f64, b: f64) -> $ret {
             with_two_headers(a, b, |x, y| $ptr_fn(x, y))
         }

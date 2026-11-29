@@ -63,7 +63,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 
-extern "C" {
+unsafe extern "C" {
     // Signatures copied from the existing in-crate declarations so they match
     // the rest of the static library:
     //   js_object_alloc / js_object_set_field_by_name / js_string_from_bytes →
@@ -168,7 +168,7 @@ fn install_drag_source(handle: i64, keys: (i64, i64, i64)) {
 /// Register `widget` as a drop destination. `callback` (a NaN-boxed closure) is
 /// invoked with a `{ text?, files?, urls? }` object describing the payload when
 /// text, files, or URLs are dropped onto the widget.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_on_drop(widget: i64, callback: f64) {
     let Some(view_ref) = crate::widgets::get_widget(widget) else {
         return;
@@ -195,7 +195,7 @@ pub extern "C" fn perry_ui_widget_on_drop(widget: i64, callback: f64) {
 
 /// Register `widget` as a drag source offering plain text. `provider` (a
 /// NaN-boxed closure) returns the text payload when a drag begins.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_drag_text(widget: i64, provider: f64) {
     let key = callback::register(provider);
     let (_, file, url) = ensure_keys(widget);
@@ -206,7 +206,7 @@ pub extern "C" fn perry_ui_widget_set_drag_text(widget: i64, provider: f64) {
 
 /// Register `widget` as a drag source offering a file. `provider` returns the
 /// absolute path of the file to carry.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_drag_file(widget: i64, provider: f64) {
     let key = callback::register(provider);
     let (text, _, url) = ensure_keys(widget);
@@ -217,7 +217,7 @@ pub extern "C" fn perry_ui_widget_set_drag_file(widget: i64, provider: f64) {
 
 /// Register `widget` as a drag source offering a web URL. `provider` returns
 /// the URL string to carry.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_drag_url(widget: i64, provider: f64) {
     let key = callback::register(provider);
     let (text, file, _) = ensure_keys(widget);
@@ -233,7 +233,7 @@ pub extern "C" fn perry_ui_widget_set_drag_url(widget: i64, provider: f64) {
 /// invokes the registered drop callback. `text` may be null; `files` and
 /// `urls` may be null or empty arrays. Runs on the UI thread, so it pumps
 /// microtasks afterwards (matching every other callback in this crate).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeDropCallback(
     mut env: jni::EnvUnowned,
     _class: jni::objects::JClass,
@@ -291,7 +291,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeDropCallback(
 /// returns it to Java as the payload for that representation. Returns an empty
 /// string if the provider is missing or yields a non-string. Runs on the UI
 /// thread, so it pumps microtasks afterwards.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeDragProvider<'local>(
     mut env: jni::EnvUnowned<'local>,
     _class: jni::objects::JClass<'local>,

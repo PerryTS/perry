@@ -55,7 +55,7 @@ pub fn catch_callback_panic<F: FnOnce() + std::panic::UnwindSafe>(label: &str, f
 // =============================================================================
 // FFI exports — these are the functions called from codegen-generated code.
 // The implementations are split topically across `lib_ffi/*.rs` submodules to
-// keep each file under ~600 lines; every `#[no_mangle] pub extern "C" fn
+// keep each file under ~600 lines; every `#[unsafe(no_mangle)] pub extern "C" fn
 // perry_ui_*` symbol is preserved exactly so cross-module call sites emitted
 // by perry-codegen still link by name.
 // =============================================================================
@@ -75,7 +75,7 @@ mod lib_ffi {
 // that referenced the old `super::perry_ui_*` / `super::perry_system_*` paths
 // (e.g. `app.rs::perry_system_is_dark_mode` and the `perry_ui_text_create`
 // call inside `perry_ui_text_create_with_id`) continue to resolve unchanged.
-// Linker-visible `#[no_mangle]` symbols remain unchanged either way; this is
+// Linker-visible `#[unsafe(no_mangle)]` symbols remain unchanged either way; this is
 // purely about Rust path resolution inside the crate.
 pub use lib_ffi::advanced_widgets::*;
 pub use lib_ffi::core_widgets::*;

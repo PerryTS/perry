@@ -18,7 +18,7 @@ const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
 const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 
-extern "C" {
+unsafe extern "C" {
     fn js_set_native_net_dispatch(
         f: unsafe extern "C" fn(*const u8, usize, *const f64, usize) -> f64,
     );
@@ -34,7 +34,7 @@ extern "C" {
 /// It is `node:net` alone: a `child_process` program runs it at its first
 /// stdio pipe socket (perry-runtime `cp_pipe_socket`), and neither that
 /// program nor a `net` one names `tls.connect` ([`js_ext_net_tls_install`]).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_nm_install() {
     js_set_native_net_dispatch(js_ext_net_native_dispatch);
     js_nm_install_net();
@@ -48,7 +48,7 @@ pub unsafe extern "C" fn js_ext_net_nm_install() {
 /// through this provider when its archive has no link-time binding (the
 /// prebuilt `full` one). The entry prologue calls it for a program that
 /// imports `tls`, beside `net`'s [`js_ext_net_nm_install`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_tls_install() {
     js_set_tls_connect_provider(crate::tls::js_tls_connect);
     crate::payload_prototype::enable_socket_tls_members();
@@ -120,12 +120,16 @@ unsafe extern "C" fn js_ext_net_native_dispatch(
             u64::MAX,
             Some(arg(0)),
         ),
-        "Server.init" => crate::payload_server::initialize_server(
-            crate::payload_io::ROUTE,
-            arg(1),
-            arg(2),
-            Some(arg(0)),
-        ),
+        "Server.init" => {
+            // node's Server validates its options before it touches `this`.
+            js_net_validate_create_server_options(arg(1));
+            crate::payload_server::initialize_server(
+                crate::payload_io::ROUTE,
+                arg(1),
+                arg(2),
+                Some(arg(0)),
+            )
+        }
         "connect" | "createConnection" => {
             handle_value(crate::js_ext_net_socket_connect(arg(0), arg(1), arg(2)))
         }

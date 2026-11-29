@@ -16,7 +16,7 @@ pub fn from_path(path: &Path) -> io::Result<()> {
             continue;
         };
         if std::env::var_os(&key).is_none() {
-            std::env::set_var(&key, &value);
+            unsafe { std::env::set_var(&key, &value) };
         }
         values.insert(key, value);
     }

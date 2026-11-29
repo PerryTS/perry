@@ -1,0 +1,1 @@
+A store on a class instance that reaches a Proxy on its prototype chain (the key is not an own property) goes through the Proxy's `set` trap. The store vet for class instances read a Proxy hop as an ordinary prototype, so once the instance left its constructor layout (for example after the trap defined another key on it) such stores skipped the trap.

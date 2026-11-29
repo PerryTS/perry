@@ -1784,7 +1784,7 @@ mod deep_equal;
 pub use deep_equal::*;
 
 /// Print an array in the format [element1, element2, ...]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_print(arr_ptr: *const crate::array::ArrayHeader) {
     if arr_ptr.is_null() {
         println!("null");

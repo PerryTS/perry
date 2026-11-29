@@ -94,13 +94,13 @@ fn ansi_clear_line(dir: f64) -> &'static [u8] {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_clear_line_args(args: *const crate::array::ArrayHeader) -> f64 {
     let callback = validated_callback(args, 2);
     write_escape(arg(args, 0), ansi_clear_line(arg(args, 1)), callback)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_clear_screen_down_args(
     args: *const crate::array::ArrayHeader,
 ) -> f64 {
@@ -108,7 +108,7 @@ pub extern "C" fn js_readline_clear_screen_down_args(
     write_escape(arg(args, 0), b"\x1b[0J", callback)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_cursor_to_args(args: *const crate::array::ArrayHeader) -> f64 {
     let x = number_arg(arg(args, 1), 0.0).max(0.0) as i32 + 1;
     let y_arg = arg(args, 2);
@@ -126,7 +126,7 @@ pub extern "C" fn js_readline_cursor_to_args(args: *const crate::array::ArrayHea
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_move_cursor_args(args: *const crate::array::ArrayHeader) -> f64 {
     let callback = validated_callback(args, 3);
     let dx = number_arg(arg(args, 1), 0.0) as i32;
@@ -298,7 +298,7 @@ extern "C" fn emit_keypress_data(
     undefined()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_emit_keypress_events_args(
     args: *const crate::array::ArrayHeader,
 ) -> f64 {
