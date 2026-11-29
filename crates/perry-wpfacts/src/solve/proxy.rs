@@ -44,6 +44,10 @@ pub struct ProxyRec {
     /// first use made (its trap call, its forward to the target), which
     /// every later use of the class joins.
     pub ops: crate::pts::FxHashMap<ProxyOp, NodeId>,
+    /// The forward calls `ProxyOp::Apply` made, each to the call it forwards:
+    /// a forward that reaches this Proxy again (a target that holds it) is
+    /// that call's [[Call]], not a new class.
+    pub fwd: crate::pts::FxHashMap<CallId, CallId>,
     /// Rule PXCALL: the target may be callable, so the Proxy has a
     /// [[Call]] (`Model::proxy_callable`).
     pub callable: bool,
@@ -204,6 +208,7 @@ impl Model {
                     target,
                     handler,
                     ops: Default::default(),
+                    fwd: Default::default(),
                     callable: false,
                     calls: Vec::new(),
                 });
@@ -1526,6 +1531,7 @@ impl Model {
     /// One class per call (`ProxyOp::Apply`: its `this` node, which every
     /// `this` the call binds joins).
     fn proxy_invoke(&mut self, p: u32, call: CallId, this: ThisArg) {
+        let call = self.proxies[p as usize].fwd.get(&call).copied().unwrap_or(call);
         let th = match self.proxies[p as usize].ops.get(&ProxyOp::Apply(call)) {
             Some(&th) => th,
             None => {
@@ -1536,6 +1542,7 @@ impl Model {
                 let arr = self.proxy_args_array(call);
                 self.proxy_trap_in(p, "apply", None, vec![t, th, arr], ret, region);
                 let call2 = self.proxy_fwd_call(call, ThisArg::Node(th), ret);
+                self.proxies[p as usize].fwd.insert(call2, call);
                 self.cons(t, Cons::Call { call: call2 });
                 th
             }
