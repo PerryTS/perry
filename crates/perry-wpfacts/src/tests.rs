@@ -1705,6 +1705,7 @@ mod uri_coercion;
 
 mod accessor_lookup_values;
 mod proxy_recv;
+mod proxy_self_target;
 mod proxy_full;
 mod buffer_iterator_absent;
 mod buffer_namespaces;
