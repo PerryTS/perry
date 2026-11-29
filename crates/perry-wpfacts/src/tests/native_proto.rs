@@ -91,15 +91,15 @@ fn interpreted_code_is_the_guard_not_a_kill() {
 }
 
 #[test]
-fn interpreted_code_replaces_a_named_import_parent() {
-    // Since 5be5c92e4e interpreted code writes globals and module exports for
-    // real, and super() runs the parent value. Node allows
-    // syncBuiltinESMExports to replace the `events` export, so a subclass of
-    // the named import is constructed by a value interpreted code may supply:
-    // it escapes through its parent (top super), not through a native
-    // prototype write.
+fn interpreted_code_keeps_a_named_import_parent() {
+    // Owner rule 2026-11-29: interpreted code writes no builtin prototype or
+    // namespace member, a builtin module's export among them, so the parent
+    // of a subclass of the named import stays the realm's `EventEmitter`
+    // and the subclass does not escape through it. (Was: interpreted code
+    // may replace the `events` export, `syncBuiltinESMExports`, so the
+    // subclass escaped through a top super.)
     let src = format!("{PRELUDE}c.absent?.(d); new Function(k)();\nconsole.log(d.y);");
     let pf = facts_with(&src, interp_cfg());
     assert!(pf.interp.is_some());
-    assert!(tmpl(&pf, "C").escape.is_some());
+    assert_eq!(tmpl(&pf, "C").escape, None);
 }
