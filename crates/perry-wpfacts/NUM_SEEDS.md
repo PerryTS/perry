@@ -122,9 +122,9 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `builtins/collections/species.rs:259` | seed | species length argument: an integer `as f64` |
 | `builtins/collections/arrays.rs:136` | seed | push/pop/shift/unshift/splice new length on array-likes: array/push_pop.rs, array/splice_slice.rs; also above 2^32 a plain double (REVIEW-p3 p4) |
 | `builtins/collections/arrays.rs:295` | seed | index argument/result of the index-walking methods: array/search.rs js_array_indexOf_f64 -> i32, then codegen sitofp |
-| `builtins/collections/arrays.rs:369` | seed | push(spread) result: as collections/arrays.rs:136 |
+| `builtins/collections/arrays.rs:369` | seed | unshift result (with or without spread arguments): the new length, array/push_pop.rs |
 | `builtins/collections/arrays.rs:503` | seed | index-returning array methods (indexOf/findIndex/...): array/search.rs, array/iter_methods.rs js_array_findIndex (i32 `as f64`) |
-| `builtins/collections/arrays.rs:523` | seed | lastIndexOf/findIndexOf: NUM|BOOL, not NUM-only |
+| `builtins/collections/arrays.rs:523` | seed | lastIndexOf/findIndexOf: NUM\|BOOL, not NUM-only |
 | `builtins/collections/builtin_objects.rs:255` | seed | Date getters/valueOf: perry-runtime date.rs js_date_get_* (f64) |
 | `builtins/collections/builtin_objects.rs:283` | seed | Date setters' result: date.rs (f64 time value) |
 | `builtins/collections/builtin_objects.rs:387` | seed | TextEncoder.encode result elements: as gen_rest/web.rs:36 |
