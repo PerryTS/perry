@@ -1194,6 +1194,18 @@ impl Model {
         matches!(self.toks[t as usize], TokKind::Obj(tm, _) if self.rest_param_tmpls.contains(&tm))
     }
 
+    /// Rule ARGS-POS: an `arguments` object born index-exact
+    /// (`Model::args_exact_tmpls`).
+    pub(crate) fn is_args_exact(&self, t: Tok) -> bool {
+        matches!(self.toks[t as usize], TokKind::Obj(tm, _) if self.args_exact_tmpls.contains(&tm))
+    }
+
+    /// Born index-exact: a rest array or an exact `arguments` object; a
+    /// call binding stores its arguments into their index slots.
+    pub(crate) fn is_index_exact(&self, t: Tok) -> bool {
+        self.is_rest_arr(t) || self.is_args_exact(t)
+    }
+
     /// The function whose rest parameter makes rest array `t`.
     pub(crate) fn rest_owner_of(&self, t: Tok) -> Option<FnIdx> {
         match self.toks[t as usize] {
@@ -1273,13 +1285,13 @@ impl Model {
 
     /// The slot a read of `obj` under key node `key` reads alone: `key` is
     /// a numeric literal (`Gen::num_literal`: one fixed integer `i`) and
-    /// `obj` has that index slot, or is a rest array (its slot `i` holds
-    /// what its index `i` holds).
+    /// `obj` has that index slot, or is a rest array or an exact `arguments`
+    /// object (its slot `i` holds what its index `i` holds).
     pub(crate) fn exact_index_slot(&mut self, key: NodeId, obj: Tok) -> Option<NodeId> {
         let i = self.num_literal_index(key)?;
         // Rule M7: an `exec` record waiting for its RegExp's pattern: the
         // slot, which the decided pattern fills (`exec_attach`).
-        if self.is_rest_arr(obj) || self.regexp_pending_recs.contains(&obj) {
+        if self.is_index_exact(obj) || self.regexp_pending_recs.contains(&obj) {
             return Some(self.index_slot(obj, i));
         }
         let a = self.atom(&format!("[[Index{i}]]"));

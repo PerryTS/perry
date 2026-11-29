@@ -3,6 +3,20 @@
 use super::*;
 
 impl Model {
+    /// Unknown code calls `fi`: every argument is unknown (`args_all`), and
+    /// its `arguments` object holds ⊤ at any index: an element store, which
+    /// ends an exact object's exactness (rule ARGS-POS, `index_slots_merge`).
+    /// (An `arguments` object lowered as the rest local takes them as the
+    /// rest array does, below.)
+    fn args_unknown(&mut self, fi: &FuncInfo, why: impl Fn(&Self) -> String + Copy) {
+        self.add_top(fi.args_all, why);
+        if let Some((o, _)) = fi.arguments.filter(|a| fi.has_arguments && fi.rest != Some(a.0)) {
+            let d = self.rest_elem_node(o, None);
+            self.add_top(d, why);
+            self.add_prim(d, prim::ALL);
+        }
+    }
+
     /// The prototype token of a literal-shape class (`__AnonShape_*`, HIR
     /// `Class::is_literal_shape`): the model's link for the rest of an
     /// object literal's chain. The runtime births such an object as a plain
@@ -678,14 +692,14 @@ impl Model {
                     }
                 }
             }
-            self.add_top(fi.args_all, why);
+            self.args_unknown(&fi, why);
             self.contract_rets.push((f, fi.ret));
             if self.unknown_caller(f, reason) {
                 self.sink_node(fi.ret, reason);
             }
             return;
         }
-        self.add_top(fi.args_all, why);
+        self.args_unknown(&fi, why);
         // A constructor's `this` is the instance it makes, whoever calls:
         // its result escapes as before. The activation pass (DECISIONS 225)
         // is the coarser analysis whose escapes cover the final solve's:
@@ -1047,6 +1061,7 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Undef,
             args,
             spread: vec![],
@@ -1109,6 +1124,7 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Undef,
             args: vec![args_n; np],
             spread: vec![],
@@ -1467,6 +1483,7 @@ impl Model {
                 let call = self.calls.len() as CallId;
                 self.calls.push(CallSite {
                     first_arg_fixed: false,
+                    spread_pos: None,
                     this: ThisArg::Undef,
                     args: vec![args_n; 8],
                     spread: vec![],

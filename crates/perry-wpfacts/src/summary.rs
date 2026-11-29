@@ -428,6 +428,10 @@ pub(crate) fn sink_calls(s: &Summary) -> Vec<SinkCall> {
             for &x in cs.args.iter().chain(&cs.spread) {
                 mark(x);
             }
+            if let Some(sp) = cs.spread_pos {
+                mark(sp.src);
+                mark(sp.joined);
+            }
             mark(cs.region);
         }
         for (sl, _, terms, _) in &s.closures {
@@ -523,6 +527,9 @@ impl Model {
                 | Cons::NotNull { dst }
  | Cons::RecordEntry { dst }
  | Cons::ArrayRecordEntry { dst }
+ | Cons::SpreadOther { dst }
+ | Cons::SpreadPosSrc { dst }
+ | Cons::SpreadForeign { dst, .. }
                 | Cons::TypeIs { dst, .. }
                 | Cons::Objects { dst }
                 | Cons::NotUndefined { dst }
@@ -745,6 +752,7 @@ impl Model {
                     by,
                     CallSite {
                         first_arg_fixed: cs.first_arg_fixed,
+                        spread_pos: None,
                         this,
                         args,
                         spread,
@@ -2310,7 +2318,14 @@ impl Model {
         // rest_instances: the run's read did not see the run's slot store).
         let rest = self.sum.insts[inst as usize].rest;
         let has_arguments = self.funcs[f as usize].has_arguments;
-        let exact = self.calls[c].spread.is_empty() && !has_arguments;
+        // Rule ARGS-POS: an `arguments` object holds argument `i` at index
+        // `i` as a rest array does (10.4.4.6 / 10.4.4.7 CreateDataProperty),
+        // when the run's rest node is that object (not a user rest
+        // parameter beside it).
+        let rest_is_args = self.funcs[f as usize]
+            .arguments
+            .is_some_and(|a| self.funcs[f as usize].rest == Some(a.0));
+        let exact = self.calls[c].spread.is_empty() && (!has_arguments || rest_is_args);
         let rest_fa = (rest != NO_NODE && !exact).then(|| self.field_any_node_of_node(rest));
         let first = if has_arguments { 0 } else { terms.len() };
         let merged = (rest != NO_NODE)
@@ -2347,7 +2362,8 @@ impl Model {
                 }
             }
         }
-        for j in 0..self.calls[c].spread.len() {
+        let nspread = self.calls[c].spread.len();
+        for j in 0..nspread {
             let s = self.calls[c].spread[j];
             let elems = self.node_l("spread-elems");
             let ek = self.elem_key();
@@ -2367,15 +2383,24 @@ impl Model {
             if let Some(mf) = merged_front {
                 self.edge(elems, mf);
             }
+            let mut pos = Vec::new();
             for i in 0..terms.len() {
                 if caps[i].is_some() {
                     continue;
                 }
                 if terms[i] != NO_NODE {
-                    self.edge(elems, terms[i]);
+                    pos.push((i, terms[i]));
                 }
                 if self.nodes[fparams[i] as usize].obs {
-                    self.edge(elems, fparams[i]);
+                    pos.push((i, fparams[i]));
+                }
+            }
+            match self.calls[c].spread_pos.filter(|_| nspread == 1) {
+                Some(sp) => self.spread_pos_bind(s, sp, &pos),
+                None => {
+                    for (_, d) in pos {
+                        self.edge(elems, d);
+                    }
                 }
             }
         }

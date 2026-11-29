@@ -1469,6 +1469,7 @@ pub(super) fn answer_stored(m: &mut Model, np: Tok, a: Atom, miss: NativeMiss) -
                 Some(w),
                 crate::model::CallSite {
                     first_arg_fixed: false,
+                    spread_pos: None,
                     this: crate::model::ThisArg::Node(this),
                     ..c
                 },
@@ -2164,6 +2165,7 @@ pub(super) fn native_method(
                 fl,
                 CallSite {
                     first_arg_fixed: false,
+                    spread_pos: None,
                     this: ThisArg::Tok(origin),
                     args: c.args_from(1).iter().copied().collect(),
                     spread: c.spread.clone(),

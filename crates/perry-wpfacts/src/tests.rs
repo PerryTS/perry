@@ -271,6 +271,7 @@ mod private_method_flow;
 mod private_method_read;
 mod process_argv;
 mod promise_adopts_thenable;
+mod args_spread_positions;
 mod promise_all_positions;
 mod promise_all_result_instance;
 mod proof_receivers;

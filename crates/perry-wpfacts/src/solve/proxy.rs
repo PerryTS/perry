@@ -334,6 +334,7 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: true,
+            spread_pos: None,
             this: ThisArg::Node(h),
             args,
             spread: vec![],
@@ -772,6 +773,7 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Tok(t),
             args: vec![arg; 4],
             spread: vec![],
@@ -817,6 +819,7 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Tok(t),
             args: vec![arg; 4],
             spread: vec![],
@@ -1364,6 +1367,7 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Tok(t),
             args: vec![arg; 4],
             spread: vec![],
@@ -1501,6 +1505,7 @@ impl Model {
         let call2 = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: c.first_arg_fixed,
+            spread_pos: c.spread_pos,
             this,
             args: c.args,
             spread: c.spread,
@@ -2132,6 +2137,9 @@ impl Model {
             | Cons::NotNull { .. }
  | Cons::RecordEntry { .. }
  | Cons::ArrayRecordEntry { .. }
+ | Cons::SpreadOther { .. }
+ | Cons::SpreadPosSrc { .. }
+ | Cons::SpreadForeign { .. }
             | Cons::TypeIs { .. }
             | Cons::Falsy { .. }
             | Cons::Objects { .. }
