@@ -120,12 +120,16 @@ unsafe extern "C" fn js_ext_net_native_dispatch(
             u64::MAX,
             Some(arg(0)),
         ),
-        "Server.init" => crate::payload_server::initialize_server(
-            crate::payload_io::ROUTE,
-            arg(1),
-            arg(2),
-            Some(arg(0)),
-        ),
+        "Server.init" => {
+            // node's Server validates its options before it touches `this`.
+            js_net_validate_create_server_options(arg(1));
+            crate::payload_server::initialize_server(
+                crate::payload_io::ROUTE,
+                arg(1),
+                arg(2),
+                Some(arg(0)),
+            )
+        }
         "connect" | "createConnection" => {
             handle_value(crate::js_ext_net_socket_connect(arg(0), arg(1), arg(2)))
         }
