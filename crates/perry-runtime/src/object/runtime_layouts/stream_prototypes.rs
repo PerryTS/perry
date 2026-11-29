@@ -4,7 +4,10 @@ use super::*;
 macro_rules! atom {
     ($string:ident, $atom:ident, $name:literal, $bytes:literal, $image_export:literal, $atom_export:literal) => {
         #[used(linker)]
-        #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+        #[cfg_attr(
+            target_vendor = "apple",
+            unsafe(link_section = "__TEXT,__perry_strings")
+        )]
         #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
         #[cfg_attr(
             not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),

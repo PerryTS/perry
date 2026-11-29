@@ -28,7 +28,7 @@ pub extern "C" fn js_process_load_env_file(path_value: f64) {
     };
     for (key, value) in crate::util_parse_env::parse_env(&contents) {
         if std::env::var_os(&key).is_none() {
-            std::env::set_var(key, value);
+            unsafe { std::env::set_var(key, value) };
         }
     }
 }

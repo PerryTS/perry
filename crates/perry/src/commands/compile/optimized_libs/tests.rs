@@ -12,8 +12,8 @@ use crate::test_env_lock::env_lock;
 
 fn set_env_var(key: &str, value: Option<&str>) {
     match value {
-        Some(value) => std::env::set_var(key, value),
-        None => std::env::remove_var(key),
+        Some(value) => unsafe { std::env::set_var(key, value) },
+        None => unsafe { std::env::remove_var(key) },
     }
 }
 

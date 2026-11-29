@@ -31,8 +31,8 @@
 //! `expr::index_key::witness_sign`) must catch it.
 
 use crate::bindings::{number_range, ModuleBindings};
-use crate::gen::Gen;
 use crate::model::{Key, NodeId};
+use crate::r#gen::Gen;
 
 /// The key interval of one copy: a canonical index literal, or the key
 /// node's integer interval.

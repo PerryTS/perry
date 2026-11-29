@@ -4,7 +4,10 @@
 use super::*;
 
 #[used(linker)]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_litlay"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__DATA,__perry_litlay")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrylit$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows")),

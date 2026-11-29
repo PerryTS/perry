@@ -19,7 +19,7 @@ use super::*;
 /// throws, 7.3.14).
 pub(in crate::derive) fn native_arm(
     m: &Model,
-    s: &crate::gen::ReadSite,
+    s: &crate::r#gen::ReadSite,
     t: Tok,
     key: &str,
 ) -> Option<bool> {

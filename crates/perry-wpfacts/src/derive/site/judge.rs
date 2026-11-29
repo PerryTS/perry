@@ -4,7 +4,7 @@ pub(in crate::derive) fn judge(
     m: &Model,
     by_id: &FxHashMap<TmplId, &TemplateFacts>,
     runtime: &FxHashSet<FnIdx>,
-    s: &crate::gen::ReadSite,
+    s: &crate::r#gen::ReadSite,
     key: &str,
     toks: &[Tok],
     prim: u16,

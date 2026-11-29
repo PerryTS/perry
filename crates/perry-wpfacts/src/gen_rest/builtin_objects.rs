@@ -656,33 +656,33 @@ impl<'a> Gen<'a> {
                 // function is never constructed (`new g()` throws), so the
                 // instance template's birth keys are never read. Every token
                 // of the step function (one per closure context) has it.
-                let publish = |gen: &mut Self| {
+                let publish = |r#gen: &mut Self| {
                     let g = fx.f;
-                    let tm = gen.m.fn_inst_template(g);
-                    let p = gen.m.tok(TokKind::Proto(tm));
-                    let gt = gen.m.funcs[g as usize].token;
-                    let pa = gen.m.atom("prototype");
-                    let gf = gen.m.field(gt, pa);
-                    gen.m.add_tok(gf, p);
+                    let tm = r#gen.m.fn_inst_template(g);
+                    let p = r#gen.m.tok(TokKind::Proto(tm));
+                    let gt = r#gen.m.funcs[g as usize].token;
+                    let pa = r#gen.m.atom("prototype");
+                    let gf = r#gen.m.field(gt, pa);
+                    r#gen.m.add_tok(gf, p);
                     // Every token of `g` (one per closure context, made later by
                     // `closure_tok`) feeds its own `prototype` field here.
-                    let gp = match gen.m.funcs[g as usize].gen_fn_protos {
+                    let gp = match r#gen.m.funcs[g as usize].gen_fn_protos {
                         Some(n) => n,
                         None => {
-                            let n = gen.m.node_l("gen-fn-protos");
-                            gen.m.funcs[g as usize].gen_fn_protos = Some(n);
+                            let n = r#gen.m.node_l("gen-fn-protos");
+                            r#gen.m.funcs[g as usize].gen_fn_protos = Some(n);
                             n
                         }
                     };
-                    gen.m.edge(gf, gp);
-                    for t in gen.m.nodes[o as usize].pts.to_sorted() {
-                        if let TokKind::Func(f, _) = gen.m.toks[t as usize] {
-                            gen.m.funcs[f as usize].gen_proto = Some(gp);
-                            gen.m.funcs[f as usize].gen_async = *is_async;
+                    r#gen.m.edge(gf, gp);
+                    for t in r#gen.m.nodes[o as usize].pts.to_sorted() {
+                        if let TokKind::Func(f, _) = r#gen.m.toks[t as usize] {
+                            r#gen.m.funcs[f as usize].gen_proto = Some(gp);
+                            r#gen.m.funcs[f as usize].gen_async = *is_async;
                             // A chain made before this link (`proto_node` seeds
                             // later ones from `gen_proto`).
-                            if let Some(&pn) = gen.m.proto_node.get(&t) {
-                                gen.m.edge(gp, pn);
+                            if let Some(&pn) = r#gen.m.proto_node.get(&t) {
+                                r#gen.m.edge(gp, pn);
                             }
                         }
                     }

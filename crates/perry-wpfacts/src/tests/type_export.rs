@@ -63,11 +63,11 @@ fn type_exports_put_no_top_into_the_namespace() {
 fn type_exports_are_no_namespace_keys() {
     let module = perry_parser::parse_typescript(MOD, "e.ts").expect("parses");
     let hir = perry_hir::lower_module(&module, "e", "e.ts").expect("lowers");
-    let mut g = crate::gen::Gen::new(vec![("e.ts", &hir)], false, false);
+    let mut g = crate::r#gen::Gen::new(vec![("e.ts", &hir)], false, false);
     g.register_all();
     g.link_exports();
     let ns = g.mods[0].ns_tok;
-    let own = |g: &mut crate::gen::Gen, n: &str| {
+    let own = |g: &mut crate::r#gen::Gen, n: &str| {
         let a = g.m.atom(n);
         g.m.ns_own.contains(&(ns, a))
     };

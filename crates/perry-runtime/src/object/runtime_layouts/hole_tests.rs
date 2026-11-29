@@ -93,7 +93,10 @@ runtime_layout!(
 
 // Same key schema, carried by a compiler-owned class family.
 #[used(linker)]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_layouts"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__DATA,__perry_layouts")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrylay$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -146,7 +149,10 @@ runtime_layout!(
 
 // Identical key geometry in an ordinary runtime layout is not family authority.
 #[used(linker)]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_litlay"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__DATA,__perry_litlay")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrylit$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -884,7 +890,10 @@ mod first_birth {
     static INDEX: [u32; 4] = layout_index(&ATOMS);
 
     #[used(linker)]
-    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_litlay"))]
+    #[cfg_attr(
+        target_vendor = "apple",
+        unsafe(link_section = "__DATA,__perry_litlay")
+    )]
     #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrylit$m"))]
     #[cfg_attr(
         not(any(target_vendor = "apple", target_os = "windows")),

@@ -749,7 +749,9 @@ pub(crate) fn test_snapshot_first_store(snapshot: &AsyncContextSnapshot) -> Opti
 }
 
 #[cfg(test)]
-pub(crate) fn test_snapshot_token_lifetime(snapshot: &AsyncContextSnapshot) -> impl Fn() -> bool {
+pub(crate) fn test_snapshot_token_lifetime(
+    snapshot: &AsyncContextSnapshot,
+) -> impl Fn() -> bool + use<> {
     let token = Arc::downgrade(&snapshot.entries[0].token);
     move || token.strong_count() != 0
 }

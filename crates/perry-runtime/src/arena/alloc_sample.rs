@@ -317,7 +317,7 @@ pub(crate) fn report(label: &str) {
             .by_type
             .iter()
             .enumerate()
-            .filter(|(_, &c)| c > 0)
+            .filter(|&(_, &c)| c > 0)
             .map(|(t, &c)| (t, c))
             .collect();
         crate::cold_sort::sort_by_key(&mut types, |&(_, c)| std::cmp::Reverse(c));
@@ -338,7 +338,7 @@ pub(crate) fn report(label: &str) {
                 .by_type
                 .iter()
                 .enumerate()
-                .filter(|(_, &c)| c > 0)
+                .filter(|&(_, &c)| c > 0)
                 .map(|(t, &c)| (t, c))
                 .collect();
             crate::cold_sort::sort_by_key(&mut top_types, |&(_, c)| std::cmp::Reverse(c));

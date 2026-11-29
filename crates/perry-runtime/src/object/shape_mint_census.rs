@@ -807,11 +807,11 @@ mod tests {
     const DET: u64 = 1 << 63;
 
     /// A fixture with default prototype, representation and receiver facts.
-    fn sib(lkc: u32, lisc: u32, gen: u64, class: bool, holes: u32) -> MintFacts {
+    fn sib(lkc: u32, lisc: u32, r#gen: u64, class: bool, holes: u32) -> MintFacts {
         MintFacts {
             logical_key_count: lkc,
             live_inline_slot_count: lisc,
-            semantic_generation: gen,
+            semantic_generation: r#gen,
             kind: if class {
                 super::super::shapes::ShapeObjectKind::Class
             } else {

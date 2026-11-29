@@ -28,8 +28,8 @@
 
 use crate::bindings::{Enc, ModuleBindings, Rep};
 use crate::derive::{SiteFacts, Verdict};
-use crate::gen::Gen;
 use crate::model::{NodeId, TokKind, TOP};
+use crate::r#gen::Gen;
 
 /// One call site as gen walks it (`Gen::call_sites_at`).
 #[derive(Clone, Debug)]

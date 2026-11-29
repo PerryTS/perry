@@ -1,7 +1,7 @@
 //! PutValue of a computed reference (`o[k] = v` with a receiver).
 
-use crate::gen::{Fx, Gen, ReadSite};
 use crate::model::*;
+use crate::r#gen::{Fx, Gen, ReadSite};
 use perry_hir::Expr;
 
 impl<'a> Gen<'a> {

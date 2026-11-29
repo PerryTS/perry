@@ -37,7 +37,10 @@ macro_rules! runtime_atom {
             #[used(linker)]
             #[linkage = "weak_odr"]
             #[unsafe(export_name = concat!("perry_image_literal_0_", $symbol))]
-            #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+            #[cfg_attr(
+                target_vendor = "apple",
+                unsafe(link_section = "__TEXT,__perry_strings")
+            )]
             #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
             #[cfg_attr(
                 not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -910,7 +913,10 @@ runtime_layout!(
 // Fixed legacy SQLite column metadata; the five data properties are all present.
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_636f6c756d6e")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -936,7 +942,10 @@ static SQLITE_ATOM_0: StaticAtom = StaticAtom {
 wasm_atom!(SQLITE_ATOM_0);
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_6461746162617365")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -962,7 +971,10 @@ static SQLITE_ATOM_1: StaticAtom = StaticAtom {
 wasm_atom!(SQLITE_ATOM_1);
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_6e616d65")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -988,7 +1000,10 @@ static SQLITE_ATOM_2: StaticAtom = StaticAtom {
 wasm_atom!(SQLITE_ATOM_2);
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_7461626c65")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -1014,7 +1029,10 @@ static SQLITE_ATOM_3: StaticAtom = StaticAtom {
 wasm_atom!(SQLITE_ATOM_3);
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_74797065")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),

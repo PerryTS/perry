@@ -353,7 +353,7 @@ fn calls_without_an_installer_create_no_accessor_work() {
     check(src, true);
     let ast = perry_parser::parse_typescript(src, "t.ts").unwrap();
     let hir = super::foreign_code(perry_hir::lower_module(&ast, "t", "t.ts").unwrap());
-    let mut g = crate::gen::Gen::new(vec![("t.ts", &hir)], false, false);
+    let mut g = crate::r#gen::Gen::new(vec![("t.ts", &hir)], false, false);
     g.m.max_work = 50_000_000;
     g.register_all();
     g.link_exports();
@@ -465,12 +465,12 @@ fn object_prototype_getter_install_runs_on_read() {
 }
 
 /// The solved model of `src` (the pipeline `compute` runs).
-fn solved(src: &str) -> crate::gen::Gen<'static> {
+fn solved(src: &str) -> crate::r#gen::Gen<'static> {
     let ast = Box::leak(Box::new(
         perry_parser::parse_typescript(src, "t.ts").unwrap(),
     ));
     let hir = Box::leak(Box::new(super::foreign_code(perry_hir::lower_module(ast, "t", "t.ts").unwrap())));
-    let mut g = crate::gen::Gen::new(vec![("t.ts", &*hir)], false, false);
+    let mut g = crate::r#gen::Gen::new(vec![("t.ts", &*hir)], false, false);
     g.m.max_work = 50_000_000;
     g.register_all();
     g.link_exports();

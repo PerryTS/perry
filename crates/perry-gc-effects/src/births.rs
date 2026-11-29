@@ -370,7 +370,7 @@ pub fn check(
     let dead: Vec<String> = rules
         .iter()
         .zip(&hits)
-        .filter(|(_, &n)| n == 0)
+        .filter(|&(_, &n)| n == 0)
         .map(|(r, _)| r.description().replace("seeds.txt", "byte_cell_births.txt"))
         .collect();
     if !dead.is_empty() {
