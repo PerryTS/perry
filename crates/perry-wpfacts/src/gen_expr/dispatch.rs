@@ -1,10 +1,12 @@
 //! Constraint generation, part 2: expressions.
 //!
-//! `expr` returns the node holding the expression's value. The match in
-//! `expr` has no wildcard arm: every HIR variant is either modeled here,
-//! grouped as a primitive-only operation (`prim_op`), or fails closed
-//! (`fail_closed`: operands escape to ⊤, the result is ⊤). A new HIR variant
-//! is therefore a compile error, never a silent hole (design 3.5).
+//! `expr` returns the node holding the expression's value. `expr_inner`
+//! routes each variant group to the module that models it and every other
+//! variant to `expr_rest` (`gen_rest.rs`), whose match has no wildcard arm:
+//! every HIR variant is either modeled, grouped as a primitive-only operation
+//! (`prim_op`), or fails closed (`fail_closed`: operands escape to ⊤, the
+//! result is ⊤). A new HIR variant is therefore a compile error, never a
+//! silent hole (design 3.5).
 
 use crate::gen::{Fx, Gen};
 use crate::model::*;
@@ -119,6 +121,7 @@ impl<'a> Gen<'a> {
             }
             Expr::PutValueSet { .. } => self.expr_put_value(fx, e),
             Expr::BufferLength(..)
+            | Expr::Uint8ArrayLength(..)
             | Expr::IndexGet { .. }
             | Expr::RegionOut { .. }
             | Expr::Uint8ArrayGet { .. }
