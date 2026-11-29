@@ -75,3 +75,29 @@ fn url_absent_member_call_hands_nothing() {
     let v = &site(&pf, "marker").verdict;
     assert!(!matches!(v, Verdict::No(_)), "{v:?}");
 }
+
+/// A member a URL's or URLSearchParams' chain does not hold (three.js
+/// reading `image` off a receiver set that holds a URL) reads `undefined`
+/// (WHATWG URL 6.1, 6.2: the object owns no property; ECMA-262 10.1.8.1),
+/// never an opaque builtin function value.
+#[test]
+fn url_absent_member_reads_undefined() {
+    let pf = facts(
+        "class H { u: any = 0; p: any = 0; h: any = 0; }\n\
+         function img(t: any) { return t.image; }\n\
+         const k = new H();\n\
+         k.u = img(new URL(\"http://a/\"));\n\
+         k.p = img(new URLSearchParams(\"a=1\"));\n\
+         k.h = new URL(\"http://a/\").hasOwnProperty;\n\
+         console.log(k.u, k.p, k.h);\n",
+    );
+    for f in ["u", "p"] {
+        let x = field(tmpl(&pf, "H"), f).kind.clone();
+        assert!(!x.top, "{f}: {x:?}");
+        // The field starts as a Number (`= 0`); the read adds `undefined` only.
+        assert_eq!((x.prims & !prim::NUM, x.funcs, x.builtin_objs), (prim::UNDEF, 0, 0), "{f}: {x:?}");
+    }
+    // A member Object.prototype holds is still that member.
+    let h = field(tmpl(&pf, "H"), "h").kind.clone();
+    assert!(!h.top && h.builtin_objs + h.funcs > 0, "h: {h:?}");
+}

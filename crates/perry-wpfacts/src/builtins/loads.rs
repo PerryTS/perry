@@ -75,7 +75,7 @@ pub(super) fn family_load(
     }
     if fam == Family::Opaque && member_native(m, fam, what, &name).is_none() {
         if buffer_member_absent(m, what, &name)
-            || regexp_member_absent(what, &name)
+            || inherited_member_absent(what, &name)
             || view_member_absent(what, &name)
         {
             m.add_prim(dst, prim::UNDEF);
@@ -357,20 +357,30 @@ fn wrapper_member(m: &mut Model, protos: &[&str], name: &str, dst: NodeId) {
 /// or `SharedArrayBuffer` (its own prototype, then `Object.prototype`)? The
 /// realm declares those prototypes' string keys exactly and none of them an
 /// `@@iterator`; another symbol key is left undescribed.
-/// Whether a RegExp object's chain lacks key `name`: `RegExp.prototype`
-/// does not own it (`regexp_inherited`; a well-known symbol counts as own)
-/// and no prototype of its realm chain to `null` declares it. ECMA-262
-/// 10.1.8.1 OrdinaryGet: a key on no object of the chain reads `undefined`
-/// (own data fields are the object's field storage, `load_from`; a key a
-/// store wrote onto the chain is `intrinsic_miss`'s).
-fn regexp_member_absent(what: Option<&str>, name: &str) -> bool {
-    what == Some("RegExp")
-        && members::regexp_inherited(name).is_some_and(|p| {
-            matches!(
-                members::realm_chain_find(p, name),
-                members::RealmFind::Absent
-            )
-        })
+/// Whether the chain of a RegExp, URL or URLSearchParams object lacks key
+/// `name`: the object's prototype (`RegExp.prototype`, `URL.prototype`,
+/// `URLSearchParams.prototype`) does not own it (`regexp_inherited`,
+/// `url_inherited`; a well-known symbol counts as own) and no prototype of
+/// its realm chain to `null` declares it. ECMA-262 10.1.8.1 OrdinaryGet: a
+/// key on no object of the chain reads `undefined` (own data fields are the
+/// object's field storage, `load_from`; a key a store wrote onto the chain
+/// is `intrinsic_miss`'s). A URL or URLSearchParams object owns no property
+/// (WHATWG URL 6.1, 6.2; perry's record slots are private keys no program
+/// operation names), so a member its prototype lacks (three.js reading a
+/// texture's `image` off a receiver set that holds a URL) is
+/// `Object.prototype`'s or absent, never an opaque builtin function.
+fn inherited_member_absent(what: Option<&str>, name: &str) -> bool {
+    let inherited = match what {
+        Some("RegExp") => members::regexp_inherited(name),
+        Some(w @ ("URL" | "URLSearchParams")) => members::url_inherited(w, name),
+        _ => None,
+    };
+    inherited.is_some_and(|p| {
+        matches!(
+            members::realm_chain_find(p, name),
+            members::RealmFind::Absent
+        )
+    })
 }
 
 /// The primitive kind of `name` on the chain of a realm-born object
