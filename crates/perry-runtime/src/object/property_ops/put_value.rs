@@ -435,35 +435,46 @@ fn getter_only_accessor_owner_name(receiver: f64, key: &str) -> Option<String> {
 fn inherited_constructor_name(receiver: f64) -> Option<String> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
-    let cur = scope.root_nanbox_f64(receiver.get_nanbox_f64());
-    for _ in 0..64 {
-        let v = cur.get_nanbox_f64();
-        let js = crate::JSValue::from_bits(v.to_bits());
-        if !js.is_pointer() {
-            break;
-        }
-        if crate::object::get_accessor_descriptor(js.as_pointer::<u8>() as usize, "constructor")
-            .is_some()
-        {
-            return None;
-        }
-        cur.set_nanbox_f64(crate::object::js_object_get_prototype_of(v));
+    if chain_has_accessor(receiver.get_nanbox_f64(), "constructor") {
+        return None;
     }
-    let constructor = unsafe {
+    let constructor = scope.root_nanbox_f64(unsafe {
         crate::value::js_get_property(
             receiver.get_nanbox_f64(),
             b"constructor".as_ptr() as i64,
             11,
         )
-    };
-    if !crate::JSValue::from_bits(constructor.to_bits()).is_pointer() {
+    });
+    if !crate::JSValue::from_bits(constructor.get_nanbox_f64().to_bits()).is_pointer()
+        || chain_has_accessor(constructor.get_nanbox_f64(), "name")
+    {
         return None;
     }
-    let name = unsafe { crate::value::js_get_property(constructor, b"name".as_ptr() as i64, 4) };
+    let name = unsafe {
+        crate::value::js_get_property(constructor.get_nanbox_f64(), b"name".as_ptr() as i64, 4)
+    };
     if !crate::JSValue::from_bits(name.to_bits()).is_any_string() {
         return None;
     }
     key_to_rust_string(name).filter(|name| !name.is_empty())
+}
+
+/// Whether `key` resolves to an accessor anywhere on `value`'s chain.
+fn chain_has_accessor(value: f64, key: &str) -> bool {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cur = scope.root_nanbox_f64(value);
+    for _ in 0..64 {
+        let v = cur.get_nanbox_f64();
+        let js = crate::JSValue::from_bits(v.to_bits());
+        if !js.is_pointer() {
+            return false;
+        }
+        if crate::object::get_accessor_descriptor(js.as_pointer::<u8>() as usize, key).is_some() {
+            return true;
+        }
+        cur.set_nanbox_f64(crate::object::js_object_get_prototype_of(v));
+    }
+    false
 }
 
 #[cfg(test)]
