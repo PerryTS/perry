@@ -2,5 +2,6 @@
 
 use super::*;
 
+mod accessor;
 mod chain;
 mod super_ctor;
