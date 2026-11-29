@@ -194,7 +194,7 @@ pub(in crate::derive) fn value_free_sets(
 /// the walk (step 1.c, the parent's [[Set]]) stops at the first holder; its
 /// descriptor is a writable data property (step 2.a passes: only a
 /// definition makes one non-writable, and `Object.defineProperty` of a
-/// member key marks the prototype HARD, solve/apply.rs ~915; freeze /
+/// member key marks the prototype HARD, `Cons::DefineKey` in solve/apply/define.rs; freeze /
 /// seal too), so step 2.c-e sets the Receiver's own writable data
 /// property or creates it on the extensible `t`. No user code runs. Each
 /// prototype on the way: a program prototype with no accessor and no
