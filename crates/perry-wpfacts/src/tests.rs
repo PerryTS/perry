@@ -408,8 +408,43 @@ fn facts_with(src: &str, mut cfg: FactsConfig) -> ProgramFacts {
     // test fails) instead of running away.
     cfg.max_work.get_or_insert(50_000_000);
     let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
-    let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+    let hir = foreign_code(perry_hir::lower_module(&module, "t", "t.ts").expect("lowers"));
     compute(&[("t.ts".to_string(), &hir)], &cfg)
+}
+
+/// A module a fixture imports but does not include stands for code outside
+/// the compiled program that runs at load: a native module, unknown code.
+/// (A specifier no file and no native module backs is an unresolved import,
+/// which runs nothing and binds `true`: UNRES-IMPORT.) Builtin and realm
+/// modules keep their kind.
+pub(crate) fn foreign_code(mut hir: perry_hir::Module) -> perry_hir::Module {
+    mark_foreign(&mut hir, true);
+    hir
+}
+
+/// `foreign_code` for a harness that resolves `./` specifiers to its own
+/// modules after lowering: only bare specifiers are foreign.
+pub(crate) fn foreign_bare(mut hir: perry_hir::Module) -> perry_hir::Module {
+    mark_foreign(&mut hir, false);
+    hir
+}
+
+fn mark_foreign(hir: &mut perry_hir::Module, relative: bool) {
+    for imp in &mut hir.imports {
+        let s = imp.source.as_str();
+        let bare = s.strip_prefix("node:").unwrap_or(s);
+        if imp.resolved_path.is_some()
+            || imp.is_native
+            || crate::builtins::is_builtin_module(s)
+            || bare == "process"
+            || crate::builtins::node_module_ns(bare).is_some()
+            || (!relative && (s.starts_with("./") || s.starts_with("../")))
+        {
+            continue;
+        }
+        imp.is_native = true;
+        imp.module_kind = perry_hir::ModuleKind::NativeRust;
+    }
 }
 
 fn tmpl<'a>(pf: &'a ProgramFacts, name: &str) -> &'a crate::TemplateFacts {
@@ -1852,3 +1887,4 @@ mod whyhold1;
 mod worker_msg;
 mod worker_then;
 mod oproto_red;
+mod unres_import;
