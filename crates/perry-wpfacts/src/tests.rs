@@ -610,7 +610,7 @@ fn dynamic_code_reach_guards_instead_of_killing() {
             ..Default::default()
         },
     );
-    assert!(pf.dynamic_code_reach.disables_builtin_constants());
+    assert!(pf.dynamic_code_reach.rebinds_global_functions());
     assert!(pf.relations_text().unwrap().contains("dynamicreach 1"));
     assert!(pf
         .interp
