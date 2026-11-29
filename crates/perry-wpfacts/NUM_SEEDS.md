@@ -26,9 +26,9 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `gen.rs:531` | seed | the shared NUM constant node (prim_const[0]); values flowing into it are audited at their own seed rows |
 | `gen.rs:1286` | seed | `arguments.length`: codegen lowers the argument count `as f64` (sitofp) |
 | `gen_call.rs:1063` | seed | js_iterator_delegate_kind (perry-runtime array/iterator_close.rs): returns a small kind code `as f64` |
-| `gen_expr.rs:889` | seed | `>>>` result: codegen expr/binary.rs lshr + uitofp (f64) |
-| `gen_expr.rs:899` | seed | unary `+`: codegen ToNumber (f64) |
-| `gen_expr.rs:1522` | seed | numeric enum member value: an HIR numeric literal, lowered as a double constant |
+| `gen_expr/operators/arithmetic.rs:133` | seed | `>>>` result: codegen expr/binary.rs lshr + uitofp (f64) |
+| `gen_expr/operators/arithmetic.rs:143` | seed | unary `+`: codegen ToNumber (f64) |
+| `gen_expr/literals.rs:115` | seed | numeric enum member value: an HIR numeric literal, lowered as a double constant |
 | `solve.rs:46` | read/map | read: tests or masks the fact, seeds nothing |
 | `solve.rs:236` | read/map | read: tests or masks the fact, seeds nothing |
 | `solve.rs:776` | read/map | read: tests or masks the fact, seeds nothing |
