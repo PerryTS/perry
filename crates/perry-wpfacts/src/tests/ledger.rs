@@ -161,13 +161,18 @@ fn every_seed_text_has_a_cause() {
     );
 }
 
+/// The files that hold the legacy verdict reasons: `derive.rs` and the
+/// modules split out of it.
+const VERDICT_REASON_FILES: &[&str] = &["src/derive.rs", "src/derive/lookup.rs"];
+
 /// Every legacy verdict reason of `derive.rs` names a cause.
 #[test]
 fn every_verdict_reason_has_a_cause() {
-    let s = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/derive.rs"),
-    )
-    .unwrap();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let s: String = VERDICT_REASON_FILES
+        .iter()
+        .map(|f| std::fs::read_to_string(dir.join(f)).unwrap())
+        .collect();
     let mut n = 0;
     for (at, _) in s.match_indices("\"") {
         let rest = &s[at + 1..];
