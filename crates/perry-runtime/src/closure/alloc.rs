@@ -911,7 +911,9 @@ pub unsafe fn note_closure_capture_slot(
     // triggered in that window cannot drop it.
     let slot = closure_capture_slots_mut(closure).add(index);
     crate::gc::layout_note_slot(closure as usize, index, value_bits);
-    crate::gc::runtime_write_barrier_gc_slot(closure as usize, slot as usize, value_bits);
+    // The caller wrote the slot of this live closure: its header carries the
+    // generation proof, as on the bulk-init path above.
+    crate::gc::runtime_write_barrier_resolved_slot(closure as usize, slot as usize, value_bits);
 }
 
 #[inline]
