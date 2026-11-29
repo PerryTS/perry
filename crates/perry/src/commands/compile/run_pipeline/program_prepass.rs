@@ -154,9 +154,7 @@ pub(super) fn run(
         super::super::program_facts::export_sources(&ctx),
         // The dyn-eval interpreter is installed (E14 possible): the same
         // condition that selects `perry-runtime/dyn-eval` for the installer.
-        perry_hir::has_deferred_dynamic_code_sites()
-            || ctx.native_module_imports.contains("vm")
-            || ctx.uses_data_url_dynamic_import,
+        optimized_libs::installs_dyn_eval(&ctx),
         // A computed data-URL import (interpreted at no site of the model;
         // every other source site runs where its body runs, DECISIONS 235).
         ctx.uses_data_url_dynamic_import,

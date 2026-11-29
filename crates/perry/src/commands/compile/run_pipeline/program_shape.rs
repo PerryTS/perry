@@ -182,14 +182,16 @@ pub(super) fn analyze(
     // devirt entry that arms the install-all hooks. Reached any other way — a
     // `const proc = process` alias, `process?.getBuiltinModule?.(id)` — the
     // returned module's methods had no dispatch and all returned undefined.
-    // The feature scan sees every spelling, so arm the hooks up front.
-    if !ctx.uses_get_builtin_module
+    // The feature scan sees every spelling, and interpreted source may hold any,
+    // so arm the hooks up front.
+    let resolves_builtins_at_run_time = optimized_libs::resolves_builtins_at_run_time(&ctx);
+    if !resolves_builtins_at_run_time
         && (ctx.uses_dynamic_native_constants
             || ctx.native_addons_reach(perry_runtime_manifest::NodeApiReach::World))
     {
         native_provider_installs.push("js_nm_install_all_constants".to_string());
     }
-    if ctx.uses_get_builtin_module {
+    if resolves_builtins_at_run_time {
         native_provider_installs.push("js_nm_enable_install_all".to_string());
         native_provider_installs.push("js_node_submod_enable_install_all".to_string());
     }

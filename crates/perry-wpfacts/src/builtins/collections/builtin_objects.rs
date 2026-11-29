@@ -304,6 +304,7 @@ pub(in crate::builtins) fn bobj_method(
                     ret: c.ret,
                     site: nested,
                     region: m.calls[call as usize].region,
+                    fwd_of: None,
                 },
                 move |m, tg, nested| {
                     m.cons(

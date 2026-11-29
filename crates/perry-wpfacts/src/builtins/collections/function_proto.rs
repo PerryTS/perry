@@ -155,6 +155,7 @@ pub(in crate::builtins) fn function_method(
                     ret: c.ret,
                     site: c.site,
                     region: m.calls[call as usize].region,
+                    fwd_of: None,
                 },
             ) {
                 m.call_tok(call2, t, None);
@@ -199,6 +200,7 @@ pub(in crate::builtins) fn function_method(
                     ret: c.ret,
                     site: c.site,
                     region: m.calls[call as usize].region,
+                    fwd_of: None,
                 },
             ) {
                 m.call_tok(call2, t, None);
@@ -244,6 +246,7 @@ pub(in crate::builtins) fn function_method(
                     ret: c.ret,
                     site: c.site,
                     region: m.calls[call as usize].region,
+                    fwd_of: None,
                 },
             ) {
                 m.call_tok(call2, t, None);
@@ -351,6 +354,7 @@ pub(in crate::builtins) fn function_method(
                     ret: raw,
                     site: c.site,
                     region: m.calls[call as usize].region,
+                    fwd_of: None,
                 },
             );
             m.call_tok(call2, t, Some(t));
