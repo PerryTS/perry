@@ -400,30 +400,44 @@ fn reaches_runtime_archives(ident: &str) -> bool {
 
 #[test]
 fn codegen_reads_the_runtime_only_through_the_sidecar() {
-    let read = |path: &str| {
-        std::fs::read_to_string(root().join("crates/perry/src/commands/compile").join(path))
-            .unwrap()
-    };
-    // The orchestrator up to where it runs the module jobs, the phases it
-    // runs before them, and the job itself up to its codegen call.
-    let orchestrator = read("run_pipeline.rs");
+    let compile = root().join("crates/perry/src/commands/compile");
+    let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+    // The orchestrator up to where it runs the module jobs, every phase module
+    // it runs before them, and the job itself up to its codegen call. The link
+    // stage and the artifact collection run after codegen.
+    let orchestrator = read(&compile.join("run_pipeline.rs"));
     let jobs = orchestrator
         .find("module_job::compile_module_job(")
         .expect("the module job call in run_pipeline.rs");
-    let job = read("run_pipeline/module_job.rs");
+    let job = read(&compile.join("run_pipeline/module_job.rs"));
     let codegen = job
         .find("perry_codegen::compile_module_owned(")
         .expect("the codegen call in run_pipeline/module_job.rs");
     let mut pipeline = orchestrator[..jobs].to_string();
-    for phase in [
-        "run_pipeline/explicit_target.rs",
-        "run_pipeline/cross_module_types.rs",
-        "run_pipeline/export_tables.rs",
-        "run_pipeline/dynamic_imports.rs",
-        "run_pipeline/imported_classes.rs",
-        "run_pipeline/module_options.rs",
-    ] {
-        pipeline.push_str(&read(phase));
+    let after_codegen = [
+        "link_stage.rs",
+        "link_stage",
+        "artifacts.rs",
+        "module_job.rs",
+    ];
+    let mut dirs = vec![compile.join("run_pipeline")];
+    while let Some(dir) = dirs.pop() {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if dir == compile.join("run_pipeline") && after_codegen.contains(&name) {
+                continue;
+            }
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                pipeline.push_str(&read(&path));
+            }
+        }
     }
     pipeline.push_str(&job[..codegen]);
     let before: BTreeSet<&str> = identifiers(&pipeline)
