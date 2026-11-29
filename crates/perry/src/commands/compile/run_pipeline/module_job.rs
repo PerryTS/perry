@@ -372,3 +372,164 @@ impl Drop for ModuleCodegenCompletion<'_> {
         );
     }
 }
+
+/// Design §4.4: a module's emitted registry symbols (or a cached object's
+/// manifest) must name only providers the HIR pass put in the link set.
+fn check_module_providers(
+    providers: &perry_codegen::ext_registry::ProviderSet,
+    module: &str,
+    symbols: &[&str],
+) -> Result<(), String> {
+    perry_codegen::ext_registry::check_emitted_providers(providers, module, symbols.iter().copied())
+}
+
+fn validate_module_ffi_symbols(
+    routing: &perry_codegen::NativeRouting,
+    module: &str,
+    source: &str,
+    symbols: &[&str],
+) -> Result<(), String> {
+    routing
+        .validate_ffi_symbols(symbols.iter().copied())
+        .map_err(|error| {
+            format!("{source} module '{module}' has no provider for a native symbol:\n{error}")
+        })
+}
+
+#[cfg(test)]
+mod native_symbol_admission_tests {
+    use super::validate_module_ffi_symbols;
+    use perry_codegen::{NativeProvider, NativeRouting};
+
+    fn disabled_http() -> NativeRouting {
+        NativeRouting::new([
+            (
+                "http".into(),
+                NativeProvider::Bundled("perry_ext_http".into()),
+            ),
+            (
+                "https".into(),
+                NativeProvider::Bundled("perry_ext_http".into()),
+            ),
+            (
+                "http2".into(),
+                NativeProvider::Bundled("perry_ext_http".into()),
+            ),
+        ])
+    }
+
+    #[test]
+    fn fresh_capture_and_warm_cache_manifest_apply_the_same_symbol_admission() {
+        let routing = disabled_http();
+        let fresh =
+            validate_module_ffi_symbols(&routing, "entry.ts", "compiled", &["js_bun_serve"])
+                .expect_err("fresh capture must reject the unavailable wrapper symbol");
+        assert!(fresh.contains("js_bun_serve") && fresh.contains("perry_ext_http"));
+
+        // Exercise the same sidecar read used by the object-cache hit path.
+        let root = tempfile::tempdir().unwrap();
+        let cache = crate::commands::compile::ObjectCache::new(root.path(), "test-target", true);
+        let key = 0x1215_6001;
+        cache.store_ffi_manifest(key, &["js_bun_serve"]);
+        cache.store_static_seeds(key, &[]);
+        cache
+            .store_and_get_path(key, b"cached object")
+            .expect("write cache object");
+        let (_, cached_symbols, _) = cache
+            .lookup_path_with_ffi(key)
+            .expect("complete object cache entry");
+        let cached_refs: Vec<&str> = cached_symbols.iter().map(String::as_str).collect();
+        let warm = validate_module_ffi_symbols(&routing, "entry.ts", "cached", &cached_refs)
+            .expect_err("warm cache manifest must reject the unavailable wrapper symbol");
+        assert!(warm.contains("js_bun_serve") && warm.contains("perry_ext_http"));
+
+        assert!(validate_module_ffi_symbols(
+            &routing,
+            "entry.ts",
+            "compiled",
+            &["js_array_push_f64", "unknown_symbol"],
+        )
+        .is_ok());
+    }
+}
+
+/// Runs every module's codegen job on the pool, largest estimate first, and
+/// returns one result per module in `codegen_modules` order.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_all(
+    module_pool: &rayon::ThreadPool,
+    module_jobs: usize,
+    codegen_budget: &std::sync::Arc<perry_codegen::workers::CodegenBudget>,
+    module_start_order: &[usize],
+    module_memory_estimates: &[u64],
+    codegen_modules: &[PathBuf],
+    module_inputs: &[std::sync::Mutex<
+        Option<(
+            perry_hir::Module,
+            Result<perry_codegen::CompileOptions, String>,
+        )>,
+    >],
+    slice_shape_ids: &(impl Fn(&PathBuf, &mut perry_codegen::CompileOptions) + Sync),
+    compile_module_job: &(impl Fn(
+        &PathBuf,
+        perry_hir::Module,
+        Result<perry_codegen::CompileOptions, String>,
+    ) -> Result<NativeObjectArtifact, String>
+          + Sync),
+) -> Vec<Result<NativeObjectArtifact, String>> {
+    let compile_results: Vec<Result<NativeObjectArtifact, String>> =
+        super::super::module_schedule::run_module_jobs(
+            &module_pool,
+            module_jobs,
+            &codegen_budget,
+            &module_start_order,
+            &module_memory_estimates,
+            |index| {
+                let path = &codegen_modules[index];
+                let (hir_module, mut opts) = module_inputs[index]
+                    .lock()
+                    .expect("module input poisoned")
+                    .take()
+                    .expect("module job runs exactly once");
+                if let Ok(opts) = &mut opts {
+                    slice_shape_ids(path, opts);
+                }
+                let module_name = hir_module.name.clone();
+                let callable_count = module_codegen_callable_count(&hir_module);
+                let memory_trace = perry_codegen::workers::memory_trace_enabled();
+                let resident_before = if memory_trace {
+                    perry_codegen::workers::reset_peak_resident();
+                    perry_codegen::workers::resident_bytes()
+                } else {
+                    None
+                };
+                let started = Instant::now();
+                let result = perry_codegen::workers::with_budget(&codegen_budget, || {
+                    compile_module_job(path, hir_module, opts)
+                });
+                if std::env::var("PERRY_CODEGEN_UNIT_TIMINGS").is_ok() || memory_trace {
+                    let mib = |bytes: u64| bytes as f64 / 1_048_576.0;
+                    let peak = resident_before
+                        .zip(perry_codegen::workers::resident_bytes())
+                        .map(|((rss, _), (_, hwm))| {
+                            format!(
+                                "; resident {:.0} MiB before, peak +{:.0} MiB",
+                                mib(rss),
+                                mib(hwm.saturating_sub(rss))
+                            )
+                        })
+                        .unwrap_or_default();
+                    eprintln!(
+                        "[perry] codegen: module job {} finished in {:.2}s (source {} bytes, {} callables, estimate {:.0} MiB{peak})",
+                        module_name,
+                        started.elapsed().as_secs_f64(),
+                        fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+                        callable_count,
+                        mib(module_memory_estimates[index]),
+                    );
+                }
+                result
+            },
+        );
+    compile_results
+}

@@ -4,6 +4,7 @@
 use super::super::super::*;
 use super::super::ImportRoutes;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn register(
     env: &ModuleOptionsEnv<'_>,
     import: &perry_hir::Import,

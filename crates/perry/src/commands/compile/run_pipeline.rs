@@ -38,6 +38,27 @@ mod link_stage;
 mod module_job;
 mod module_options;
 use dylib_target::{apple_dylib_cross_target, apple_sdk_sysroot, verify_dylib_target_linkable};
+
+mod artifacts;
+mod codegen_schedule;
+use codegen_schedule::module_codegen_callable_count;
+
+mod activation;
+
+mod codegen_inputs;
+mod link_set;
+mod method_candidates;
+mod object_output;
+
+mod collect;
+mod context;
+mod hir_finish;
+mod program_layouts;
+mod program_prepass;
+mod program_shape;
+mod realm_reach;
+mod session_knobs;
+mod static_shapes;
 use explicit_target::{
     validate_explicit_target, ANDROID_WIDGET_TARGET_NAMES, IOS_WIDGET_TARGET_NAMES,
     WATCHOS_WIDGET_TARGET_NAMES, WEAROS_TILE_TARGET_NAMES, WEB_TARGET_NAMES,
@@ -52,131 +73,6 @@ fn is_wrapped_cjs(module: &perry_hir::Module) -> bool {
         .init
         .iter()
         .any(|stmt| matches!(stmt, perry_hir::Stmt::Let { name, .. } if name == "_cjs"))
-}
-
-/// Design §4.4: a module's emitted registry symbols (or a cached object's
-/// manifest) must name only providers the HIR pass put in the link set.
-fn check_module_providers(
-    providers: &perry_codegen::ext_registry::ProviderSet,
-    module: &str,
-    symbols: &[&str],
-) -> Result<(), String> {
-    perry_codegen::ext_registry::check_emitted_providers(providers, module, symbols.iter().copied())
-}
-
-fn validate_module_ffi_symbols(
-    routing: &perry_codegen::NativeRouting,
-    module: &str,
-    source: &str,
-    symbols: &[&str],
-) -> Result<(), String> {
-    routing
-        .validate_ffi_symbols(symbols.iter().copied())
-        .map_err(|error| {
-            format!("{source} module '{module}' has no provider for a native symbol:\n{error}")
-        })
-}
-
-#[cfg(test)]
-mod namespace_local_function_symbol_tests {
-    use super::namespace_local_function_wrapper_symbol;
-
-    #[test]
-    fn uses_injective_function_component_for_dynamic_namespace_entries() {
-        let dollar = namespace_local_function_wrapper_symbol("chunk.js", "$a");
-        let underscore = namespace_local_function_wrapper_symbol("chunk.js", "_a");
-
-        assert_eq!(dollar, "__perry_wrap_perry_fn_chunk_js__.u24a");
-        assert_eq!(underscore, "__perry_wrap_perry_fn_chunk_js___a");
-        assert_ne!(dollar, underscore);
-    }
-}
-
-#[cfg(test)]
-mod native_symbol_admission_tests {
-    use super::validate_module_ffi_symbols;
-    use perry_codegen::{NativeProvider, NativeRouting};
-
-    fn disabled_http() -> NativeRouting {
-        NativeRouting::new([
-            (
-                "http".into(),
-                NativeProvider::Bundled("perry_ext_http".into()),
-            ),
-            (
-                "https".into(),
-                NativeProvider::Bundled("perry_ext_http".into()),
-            ),
-            (
-                "http2".into(),
-                NativeProvider::Bundled("perry_ext_http".into()),
-            ),
-        ])
-    }
-
-    #[test]
-    fn fresh_capture_and_warm_cache_manifest_apply_the_same_symbol_admission() {
-        let routing = disabled_http();
-        let fresh =
-            validate_module_ffi_symbols(&routing, "entry.ts", "compiled", &["js_bun_serve"])
-                .expect_err("fresh capture must reject the unavailable wrapper symbol");
-        assert!(fresh.contains("js_bun_serve") && fresh.contains("perry_ext_http"));
-
-        // Exercise the same sidecar read used by the object-cache hit path.
-        let root = tempfile::tempdir().unwrap();
-        let cache = crate::commands::compile::ObjectCache::new(root.path(), "test-target", true);
-        let key = 0x1215_6001;
-        cache.store_ffi_manifest(key, &["js_bun_serve"]);
-        cache.store_static_seeds(key, &[]);
-        cache
-            .store_and_get_path(key, b"cached object")
-            .expect("write cache object");
-        let (_, cached_symbols, _) = cache
-            .lookup_path_with_ffi(key)
-            .expect("complete object cache entry");
-        let cached_refs: Vec<&str> = cached_symbols.iter().map(String::as_str).collect();
-        let warm = validate_module_ffi_symbols(&routing, "entry.ts", "cached", &cached_refs)
-            .expect_err("warm cache manifest must reject the unavailable wrapper symbol");
-        assert!(warm.contains("js_bun_serve") && warm.contains("perry_ext_http"));
-
-        assert!(validate_module_ffi_symbols(
-            &routing,
-            "entry.ts",
-            "compiled",
-            &["js_array_push_f64", "unknown_symbol"],
-        )
-        .is_ok());
-    }
-}
-
-/// Callables codegen emits for `module`: functions plus every class member
-/// body.
-fn module_codegen_callable_count(module: &perry_hir::Module) -> usize {
-    let class_callables: usize = module
-        .classes
-        .iter()
-        .map(|class| {
-            usize::from(class.constructor.is_some())
-                + class.methods.len()
-                + class.static_methods.len()
-                + class.computed_members.len()
-                + class.getters.len()
-                + class.setters.len()
-        })
-        .sum();
-    module.functions.len() + class_callables
-}
-
-/// Peak memory a module's codegen job is charged before it starts (see
-/// `perry_codegen::workers::module_memory_estimate`).
-fn module_codegen_memory_estimate(path: &Path, module: &perry_hir::Module) -> u64 {
-    let source_bytes = fs::metadata(path)
-        .map(|metadata| metadata.len())
-        .unwrap_or(0);
-    perry_codegen::workers::module_memory_estimate(
-        source_bytes,
-        module_codegen_callable_count(module),
-    )
 }
 
 /// Same as [`run`] but accepts an optional in-memory [`ParseCache`] that
@@ -200,358 +96,21 @@ pub fn run_with_parse_cache(
     if args.target.as_deref() == Some("wasi") {
         perry_codegen::wasi_toolchain::check()?;
     }
-    if perry_codegen::verify_facts::enabled() {
-        unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
-        perry_codegen::verify_facts::reset();
-        // Life claims need the collector hooks of the instrumented variant.
-        perry_codegen::verify_facts::set_instrumented_variant(
-            super::optimized_libs::instrumented_variant_requested(),
-        );
-    }
-    // The lifetime measurement's hooks (`PERRY_LIFE_MEASURE`, an instrument
-    // knob) exist only in the instrumented variant, which the knob selects.
-    if perry_codegen::verify_facts::life_measure_requested() {
-        perry_codegen::verify_facts::set_instrumented_variant(
-            super::optimized_libs::instrumented_variant_requested(),
-        );
-    }
-    // The lifetime census (`PERRY_LIFE_CENSUS`) writes its rows from codegen;
-    // a cache hit skips codegen and would leave the census silently empty.
-    // It changes no emitted byte, so it is not a cache key; it forces the
-    // uncached path instead.
-    if perry_codegen::life_census_enabled() {
-        unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
-    }
-    if perry_codegen::fallback_diag::enabled() {
-        perry_codegen::fallback_diag::reset();
-    }
-    let typed_feedback = super::typed_feedback_profile::prepare(&args)?;
+    let session_knobs::SessionKnobs {
+        typed_feedback,
+        _source_remap,
+        _unit_objects,
+        trace_hir,
+        opt_report_format,
+        statepoint_report_format,
+    } = session_knobs::configure(&mut args, format)?;
 
-    // #4826: fold `--libc musl` into the effective target up-front (before any
-    // downstream code reads `args.target`) so the rest of the pipeline only
-    // ever sees the concrete `linux-musl` triple family.
-    args.target = apply_libc_to_target(args.target.take(), args.libc.as_deref())?;
-
-    // `--source-root` / `PERRY_SOURCE_ROOT`: bake module source paths relative
-    // to a root so the output does not depend on the build directory. Resolved
-    // into `args` first so the build-cache key sees the effective value, and
-    // held for the whole compile (HIR lowering, wrapper generation and
-    // codegen all read the process-global remap).
-    if args.source_root.is_none() {
-        args.source_root = std::env::var_os("PERRY_SOURCE_ROOT")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from);
-    }
-    if args.source_root_target.is_none() {
-        args.source_root_target = std::env::var("PERRY_SOURCE_ROOT_TARGET")
-            .ok()
-            .filter(|v| !v.is_empty());
-    }
-    let _source_remap = match args.source_root.as_deref() {
-        Some(root) => {
-            let canonical_root = fs::canonicalize(root)
-                .with_context(|| format!("--source-root: cannot resolve {}", root.display()))?;
-            if !canonical_root.is_dir() {
-                bail!("--source-root: {} is not a directory", root.display());
-            }
-            let target = args.source_root_target.as_deref().unwrap_or("/");
-            if !target.starts_with('/') {
-                bail!("--source-root-target must be an absolute '/' path, got {target:?}");
-            }
-            Some(perry_hir::source_remap::install(
-                perry_hir::source_remap::SourceRemap::new(canonical_root, target),
-            ))
-        }
-        None => None,
-    };
-
-    // Long native builds must never look hung. The codegen crate owns the
-    // detailed phase/unit reporter; enable it for human-readable CLI output
-    // and keep JSON output machine-clean.
-    if std::env::var_os("PERRY_CODEGEN_PROGRESS").is_none() {
-        unsafe {
-            std::env::set_var(
-                "PERRY_CODEGEN_PROGRESS",
-                if matches!(format, OutputFormat::Text) {
-                    "1"
-                } else {
-                    "0"
-                },
-            )
-        };
-    }
-
-    // #1663: make `--debug-symbols` retain a symbol table on every native
-    // target, not just emit a PDB on Windows. Previously the flag was a no-op
-    // on Linux/macOS, so a SIGSEGV in a compiled service (e.g. the Fastify +
-    // @perryts/mysql crash reported in #1663) symbolized to an unreadable wall
-    // of `??`, making runtime crashes nearly impossible to report. The
-    // canonical knob for "keep symbols" is the PERRY_DEBUG_SYMBOLS env var,
-    // which the codegen (`-g`/DWARF), the object-cache key, and the final
-    // `strip` step already all honor. Promote the flag to that env var here —
-    // single-threaded, before module codegen spawns rayon workers — so every
-    // layer observes it uniformly. Only set (never unset): the flag is an
-    // explicit opt-in, and a `perry dev` session that asked for symbols once
-    // wants them for the rest of the session.
-    let _unit_objects = post_link::begin_debug_symbols(&args);
-
-    // #10574: `--function-source=header` elides function bodies from the
-    // image. Promote to `PERRY_FUNCTION_SOURCE` before rayon codegen so
-    // the object-cache key and the string-pool emitter observe one knob.
-    // Only set (never unset): an already-exported env value wins, matching
-    // `--debug-symbols` / `PERRY_DEBUG_SYMBOLS`.
-    // Precedence is CLI flag > env, matching `--cache-dir`/`PERRY_CACHE_DIR`
-    // and the rest of the CLI. An explicit `--function-source` always wins;
-    // only an omitted flag defers to an exported `PERRY_FUNCTION_SOURCE`.
-    match args.function_source.as_deref() {
-        Some(value) => unsafe { std::env::set_var("PERRY_FUNCTION_SOURCE", value) },
-        None => {
-            // An unknown exported value used to silently select full source, so
-            // a typo (`headeer`) quietly produced a binary with every function
-            // body retained and no diagnostic. `--function-source` is validated
-            // by clap; the env var has to be validated here.
-            if let Some(value) = std::env::var_os("PERRY_FUNCTION_SOURCE") {
-                let value = value.to_string_lossy().trim().to_string();
-                if !matches!(value.as_str(), "full" | "header" | "elide") {
-                    anyhow::bail!(
-                        "PERRY_FUNCTION_SOURCE must be `full` or `header` (got `{value}`)"
-                    );
-                }
-            }
-        }
-    }
-
-    // Function layout (`perry_codegen::function_order`): a recording build or
-    // a recorded order, program-wide like the Worker flag. Set before module
-    // codegen; the object-cache key and the link read it back.
-    let function_layout = if args.record_function_order {
-        perry_codegen::FunctionLayout::Record
-    } else if let Some(path) = &args.function_order {
-        let text = std::fs::read_to_string(path)
-            .with_context(|| format!("reading --function-order {}", path.display()))?;
-        perry_codegen::FunctionLayout::Order(std::sync::Arc::new(
-            perry_codegen::FunctionOrder::parse(&text),
-        ))
-    } else {
-        perry_codegen::FunctionLayout::Default
-    };
-    perry_codegen::set_program_function_layout(function_layout);
-
-    // `--report-size` needs a symbol table to attribute size by crate, but not
-    // full DWARF — reuse the lighter `PERRY_KEEP_SYMBOLS` strip-skip knob
-    // rather than `PERRY_DEBUG_SYMBOLS`, so asking for a size report doesn't
-    // also pay for `-g` debug info it has no use for.
-    if args.report_size && std::env::var_os("PERRY_KEEP_SYMBOLS").is_none() {
-        unsafe { std::env::set_var("PERRY_KEEP_SYMBOLS", "1") };
-    }
-
-    // #6125: resolve the CPU-baseline knob (`--march` / env / perry.toml
-    // `[build] march` / `[build] native_tuning`) into the canonical
-    // PERRY_TARGET_CPU env var, exactly like `--debug-symbols` above.
-    // Codegen's clang invocation and the object/build cache keys read that
-    // one var. Unset means the target triple's fixed baseline (x86-64-v3 on
-    // x86-64), never the build box's CPU; `native` is an explicit opt-in.
-    bootstrap::promote_cpu_baseline_env(&args);
-
-    // `--trace <stages>` consolidates the scattered debug-dump knobs into one
-    // flag. Parse it up-front (single-threaded, before codegen spawns rayon
-    // workers) so the `llvm` stage can promote itself to the env vars the
-    // codegen + linker already honor, exactly like `--debug-symbols` above.
-    // `--focus NAME` alone implies `hir` — asking to focus something with no
-    // stage selected obviously means "show me that function's HIR".
-    let trace_stages: std::collections::HashSet<String> = args
-        .trace
-        .as_deref()
-        .map(|s| {
-            s.split(',')
-                .map(|t| t.trim().to_ascii_lowercase())
-                .filter(|t| !t.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
-    let trace_all = trace_stages.contains("all");
-    let trace_hir = trace_all
-        || trace_stages.contains("hir")
-        || args.print_hir
-        || (trace_stages.is_empty() && args.focus.is_some());
-    let trace_llvm = trace_all || trace_stages.contains("llvm");
-    if trace_llvm {
-        // Land .ll files in a predictable per-build directory so the user
-        // doesn't have to remember PERRY_SAVE_LL / PERRY_LLVM_KEEP_IR. Don't
-        // clobber an explicit env override.
-        if std::env::var_os("PERRY_SAVE_LL").is_none() {
-            // Absolute path: codegen runs the .ll write on rayon workers whose
-            // cwd we don't want to depend on. Join against cwd up-front.
-            let dir = std::env::current_dir()
-                .unwrap_or_else(|_| PathBuf::from("."))
-                .join(".perry-trace")
-                .join("llvm");
-            let _ = std::fs::create_dir_all(&dir);
-            unsafe { std::env::set_var("PERRY_SAVE_LL", &dir) };
-            // Deliberately NOT `PERRY_LLVM_KEEP_IR` (#11495). `PERRY_SAVE_LL`
-            // alone writes every module's `.ll` here, which is the whole
-            // documented contract. KEEP_IR additionally parks a marked-keep
-            // scratch dir and a native-reps JSON in `$TMPDIR` per module,
-            // which the stale reaper must never touch, so every traced
-            // compile (the gc-root-dominance corpus runs hundreds) leaked
-            // them for good. Set KEEP_IR yourself when you want those.
-            // The per-module object cache short-circuits codegen for unchanged
-            // modules — which means `emit_module` (and thus the .ll write)
-            // never runs and the trace dir comes up empty. Force a full
-            // recompile for this build, exactly like --verify-native-regions.
-            unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
-            if matches!(format, OutputFormat::Text) {
-                println!("[trace] LLVM IR → {}", dir.display());
-            }
-        }
-    }
-
-    // `--opt-report` (#6952): promote to the env var the codegen collectors
-    // read, single-threaded before rayon spawns the module workers — the same
-    // discipline as `--debug-symbols` and `--trace llvm` above. `PERRY_NO_CACHE`
-    // goes with it because the per-module object cache short-circuits codegen
-    // for unchanged modules, and a skipped `compile_module` records nothing:
-    // the report would come up empty on the second run of an unchanged file.
-    // The flag is deliberately NOT part of the object-cache key — it changes
-    // no emitted byte, it only forces codegen to actually run.
-    let opt_report_format =
-        args.opt_report
-            .or_else(|| match std::env::var("PERRY_OPT_REPORT").as_deref() {
-                Ok("json") => Some(OptReportFormat::Json),
-                Ok("1") | Ok("text") => Some(OptReportFormat::Text),
-                _ => None,
-            });
-    if let Some(fmt) = opt_report_format {
-        unsafe {
-            std::env::set_var(
-                "PERRY_OPT_REPORT",
-                match fmt {
-                    OptReportFormat::Json => "json",
-                    OptReportFormat::Text => "text",
-                },
-            )
-        };
-        unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
-    }
-
-    // Native-stack GC root-pressure report. Like `--opt-report`, this is
-    // observational and must be enabled before rayon starts module codegen.
-    // Cache reuse is disabled because cached objects bypass the lowering that
-    // records each function.
-    //
-    // `PERRY_STATEPOINT_REPORT` is written here and read by the rayon module
-    // workers; it is NOT a user-facing knob. It used to be accepted from the
-    // environment as a second spelling of `--statepoint-report`, which made it
-    // a fifth GC env knob with no CI arm — deleted under CLAUDE.md's kill
-    // policy (#7314 review item), leaving the flag as the single entry point.
-    // `--opt-report` keeps its env spelling because that one is not a GC knob.
-    let statepoint_report_format = args.statepoint_report;
-    // Written unconditionally — set when the flag is present, REMOVED when it is
-    // not. Two reasons, both found in review of #7322:
-    //
-    // 1. `perry dev` reuses the process, so leaving a previous build's value in
-    //    place made the flag sticky: one `--statepoint-report` run turned it on
-    //    for every later compile in that process.
-    // 2. `statepoint_report::enabled()` reads this variable, so a value inherited
-    //    from the user's environment would switch reporting on without the flag —
-    //    i.e. the env spelling would still be a knob, which is exactly what the
-    //    kill-policy deletion was supposed to end. Clearing it makes the flag the
-    //    only entry point in fact and not merely by convention.
-    match statepoint_report_format {
-        Some(fmt) => {
-            unsafe {
-                std::env::set_var(
-                    "PERRY_STATEPOINT_REPORT",
-                    match fmt {
-                        StatepointReportFormat::Json => "json",
-                        StatepointReportFormat::Text => "text",
-                    },
-                )
-            };
-            unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
-            // `perry dev` reuses the process; discard records from its previous
-            // build before starting this one.
-            let _ = perry_codegen::statepoint_report::take_records();
-        }
-        None => unsafe { std::env::remove_var("PERRY_STATEPOINT_REPORT") },
-    }
-
-    // Canonicalize the input path first so its `.parent()` is an absolute directory.
-    // Without this, a bare filename like `perry demo.ts` produced `Path::new("").parent()`
-    // → fallback `"."`, and the walk-up loops below (package.json + perry.toml discovery)
-    // immediately terminated because `PathBuf::from(".").pop()` returns false. That meant
-    // perry.compilePackages / perry.packageAliases declared in a parent package.json were
-    // silently ignored unless the user invoked perry from the directory containing it (#260).
-    let project_root = args
-        .input
-        .canonicalize()
-        .ok()
-        .and_then(|p| p.parent().map(PathBuf::from))
-        .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_else(|| PathBuf::from("."));
-
-    let mut ctx = CompilationContext::new(project_root.clone());
-    ctx.macro_import_stack = args.macro_import_stack.clone();
-    ctx.bun_platform = args.platform == JavaScriptPlatform::Bun;
-    // #10281: the package `exports` / `imports` resolvers rank `bun` above
-    // `node` for this target, so a package shipping both entries resolves the
-    // one the bun binary would run.
-    resolve::subpath_imports::set_bun_platform(ctx.bun_platform);
-    ctx.cache_root = object_cache_project_root(&args.input, &project_root);
-    ctx.bunfs_root = match args.bunfs_root.as_deref() {
-        Some(root) => {
-            let canonical = root.canonicalize().map_err(|error| {
-                anyhow::anyhow!(
-                    "failed to resolve --bunfs-root `{}`: {}",
-                    root.display(),
-                    error
-                )
-            })?;
-            if !canonical.is_dir() {
-                anyhow::bail!(
-                    "invalid --bunfs-root `{}`: expected an extracted root directory",
-                    root.display()
-                );
-            }
-            Some(canonical)
-        }
-        None => None,
-    };
-    let bunfs_text_modules = embed::bunfs_text_modules(ctx.bunfs_root.as_deref())?;
-    let explain_lowering = if args.explain_lowering {
-        Some(lowering_report::ExplainLoweringRun::prepare(
-            &ctx.cache_root,
-        )?)
-    } else {
-        None
-    };
-    // Resolve the on-disk cache directory ONCE, here, before any cache
-    // consumer runs. Precedence: `--cache-dir` → `PERRY_CACHE_DIR` →
-    // perry.toml `[perry] cacheDir` → package.json `perry.cacheDir` →
-    // default `<cache_root>/node_modules/.cache/perry` (the find-cache-dir
-    // convention). `cache_dir_override` reads the env + perry.toml +
-    // package.json half; the CLI flag wins over all three. Relative
-    // overrides resolve against `cache_root`. Computed here because the
-    // build-cache probe below runs before
-    // `host_config::apply_pkg_and_toml_config`, so the build cache must
-    // already know the dir. host_config re-resolves `ctx.cache_dir` to the
-    // same value when it parses the config alongside its sibling `perry.*`
-    // fields — that pass owns the canonical read.
-    let cache_dir_override = args
-        .cache_dir
-        .clone()
-        .or_else(|| object_cache::cache_dir_override(&ctx.cache_root));
-    ctx.cache_dir = object_cache::resolve_cache_dir(&ctx.cache_root, cache_dir_override.as_deref());
-    // #5247 / #7036: ask `collect_modules` to retain the CJS wrapper source
-    // mapping whenever a later consumer needs original-source line numbers.
-    // Text opt reports use the mapping for declaration snippets but do not
-    // otherwise enable debug locations or symbols.
-    ctx.debug_symbols = args.debug_symbols
-        || opt_report_format == Some(OptReportFormat::Text)
-        || perry_codegen::fallback_diag::enabled();
-
-    ctx.expression_defines = super::defines::load(&project_root, &args.define)?;
-    ctx.parsed_defines = perry_parser::defines::Defines::parse(&ctx.expression_defines)?;
+    let context::ProgramContext {
+        project_root,
+        mut ctx,
+        bunfs_text_modules,
+        explain_lowering,
+    } = context::create(&args, opt_report_format)?;
     let build_cache_probe =
         BuildCacheProbe::new(&args, &project_root, &ctx.cache_root, &ctx.cache_dir);
     let build_cache_stats = build_cache_probe.probe();
@@ -571,159 +130,19 @@ pub fn run_with_parse_cache(
 
     // Tier 2.x: package.json + perry.toml + i18n + google_auth config
     // loading lifted into compile/host_config.rs::apply_pkg_and_toml_config.
-    let (i18n_config, i18n_translations) =
-        apply_pkg_and_toml_config(&args, &project_root, &mut ctx, format)?;
-    ctx.solid_client = ctx.solid_jsx.runtime_for(&args.input)?.is_some();
-
-    // #1680 (Phase 2 of #1677): run host-declared build-time codegen steps
-    // (e.g. `ajv/standalone`, `prisma generate`) before module collection so
-    // the eval-free generated output is on disk for the normal compile path.
-    let skip_codegen = args.no_codegen || codegen_steps::skip_from_env();
-    codegen_steps::run_codegen_steps(&ctx, skip_codegen, format)?;
-
-    // Reproduce bundler-injected file-map modules (for example OpenCode's
-    // `opencode-web-ui.gen.ts`) after upstream preparation has populated the
-    // asset directory and before the import graph is resolved.
-    asset_modules::generate(&args.asset_module, &mut ctx, format)?;
-    module_aliases::register(&args.module_alias, &mut ctx)?;
-
-    // #1681 (Phase 3 of #1677): self-hosted build-time `precompile(...)`.
-    // If this is the capture subprocess, enter capture mode; otherwise, when
-    // the entry uses `precompile(`, compile+run it via Perry itself (no node,
-    // no V8) to evaluate the codegen at build time and install the captured
-    // generated sources for the main compile below.
-    precompile_capture::prepare_precompile(&args, &mut ctx, format)?;
-
-    maybe_init_type_checker(&args, &project_root, format, &mut ctx)?;
-
-    let mut visited = HashSet::new();
-    let mut next_class_id: perry_hir::ClassId = 1; // Start at 1, 0 is reserved for "no parent"
-    let skip_transforms = args
-        .target
-        .as_deref()
-        .is_some_and(|t| WEB_TARGET_NAMES.contains(&t));
-    let progress = VerboseProgress::new(format, verbose);
-
-    // Issue #444: canonicalize the user's entry path once so collect_modules
-    // can compare every module's canonical path against it and set
-    // `is_entry_module=true` only on the actual entry (driving
-    // `import.meta.main`). Failures fall through silently — collect_modules
-    // canonicalizes again and would surface any IO error there.
-    if ctx.entry_canonical.is_none() {
-        if let Ok(c) = args.input.canonicalize() {
-            ctx.entry_canonical = Some(c);
-        }
-    }
-
-    // The sources this walk prepares feed the second walk
-    // (`rerun_collect_with_class_field_types`), which drops them.
-    let mut prepared_sources = collect_modules::PreparedSources::default();
-    collect_modules::collect_modules_with_sources(
-        &args.input,
-        &mut ctx,
-        &mut visited,
-        format,
-        args.target.as_deref(),
-        &mut next_class_id,
-        skip_transforms,
-        &progress,
-        parse_cache.as_deref_mut(),
-        collect_modules::WalkSources::Keep(&mut prepared_sources),
-    )?;
-
-    // Bundle extensions if --bundle-extensions specified
-    let bundled_extensions: Vec<(PathBuf, String)> =
-        if let Some(ext_dir) = args.bundle_extensions.clone() {
-            bundle_extensions_into_ctx(
-                &ext_dir,
-                &args,
-                &mut ctx,
-                &mut visited,
-                &mut next_class_id,
-                skip_transforms,
-                &progress,
-                parse_cache.as_deref_mut(),
-                format,
-                &mut prepared_sources,
-            )?
-        } else {
-            Vec::new()
-        };
-
-    // Declared addons can be reached by computed loaders, with no literal
-    // graph edge. Admit them before settling the lowering census as well.
-    collect_modules::collect_declared_addons(&mut ctx, args.target.as_deref())?;
-
-    rerun_collect_with_class_field_types(
+    let collect::Collected {
+        i18n_config,
+        i18n_translations,
+        progress,
+        bundled_extensions,
+    } = collect::run(
         &args,
         &mut ctx,
-        &mut visited,
-        &mut next_class_id,
-        skip_transforms,
-        &progress,
-        parse_cache.as_deref_mut(),
         format,
-        prepared_sources,
+        &mut parse_cache,
+        &project_root,
+        verbose,
     )?;
-
-    if let Some(cache) = parse_cache.as_deref_mut() {
-        cache.finish_lowering();
-    }
-
-    super::lowered_program::settle(&mut ctx)?;
-    // Select from the surviving HIR, never from the wrapper's discarded
-    // dynamic loader. In particular a dead createRequire import cannot
-    // select URL/dgram, or contribute opaque keys to streams selection.
-    collect_modules::feature_detect::detect_program_optional_feature_usage(&mut ctx);
-
-    collect_modules::collect_declared_addons(&mut ctx, args.target.as_deref())?;
-    // The lowering and the closed-world bit above saw every open addon; one
-    // first admitted here would be linked against a census that missed it.
-    anyhow::ensure!(
-        !admit_open_native_addons(&mut ctx),
-        "an open Node-API addon was admitted after the program's dynamic-code census"
-    );
-
-    // "Just works" transparency (#466 follow-up): when perry auto-preferred a
-    // bundled PARTIAL well-known binding over a `node_modules/<pkg>` copy the
-    // user actually installed, say so once per package. The build still
-    // succeeds (this is the zero-config path); the note points at the escape
-    // hatch for anyone who needs the full npm surface.
-    if matches!(format, OutputFormat::Text) && !ctx.partial_binding_autoprefers.is_empty() {
-        for pkg in &ctx.partial_binding_autoprefers {
-            let krate = self::well_known::lookup_well_known(pkg)
-                .map(|b| b.krate.clone())
-                .unwrap_or_else(|| format!("perry-ext-{pkg}"));
-            eprintln!(
-                "  note: serving `{pkg}` from the bundled native binding `{krate}` \
-                 (a partial drop-in), ignoring your installed `node_modules/{pkg}`. \
-                 Add `{pkg}` to `perry.compilePackages` to AOT-compile the real JS instead."
-            );
-        }
-    }
-    // A `perry.nativeAddons` grant for a package Perry implements natively has
-    // nothing to grant: every loader of that specifier gets the native module,
-    // so the package's own files and its Node-API addon are never reached.
-    if matches!(format, OutputFormat::Text) {
-        for pkg in &ctx.native_addon_packages {
-            if perry_hir::is_native_module_specifier(pkg) && !ctx.compile_packages.contains(pkg) {
-                eprintln!(
-                    "  note: `perry.nativeAddons` lists `{pkg}`, which Perry implements \
-                     natively; the entry has no effect. Add `{pkg}` to \
-                     `perry.compilePackages` to compile the package and host its Node-API \
-                     addon instead."
-                );
-            }
-        }
-    }
-
-    collect_modules::reexport_prune::finish(&mut ctx);
-    run_post_collect_preflight(&args, &mut ctx, format)?;
-    // Every module of the program is lowered and named (the preflight
-    // re-derives names from the final project root): give modules whose
-    // sanitized names collide distinct symbol prefixes before any prefix is
-    // derived.
-    module_prefixes::disambiguate(&mut ctx)?;
     if std::env::var("PERRY_COLLECT_ONLY").ok().as_deref() == Some("1") {
         collect_modules::reexport_prune::write_graph(&mut ctx, &args.input.canonicalize()?)?;
         return Ok(CompileResult {
@@ -746,28 +165,7 @@ pub fn run_with_parse_cache(
     // No-op unless tree-shaking is enabled (byte-identical to pre-#2309).
     // The compile's one activation pass (dynamic reach runs it) and its roots
     // go to the facts (`perry_wpfacts::Activation`).
-    let (activation, activation_roots) = {
-        let entry_canonical = ctx.entry_canonical.clone().unwrap_or_else(|| {
-            args.input
-                .canonicalize()
-                .unwrap_or_else(|_| args.input.clone())
-        });
-        reachability::tree_shake(&mut ctx, &entry_canonical)?;
-        // DCE layer 2: modules only unreachable `import()` sites load.
-        let mut roots = vec![entry_canonical.clone()];
-        roots.extend(
-            super::program_facts::module_roots(&ctx)
-                .into_iter()
-                .map(PathBuf::from),
-        );
-        if let Some(ext_dir) = &args.bundle_extensions {
-            for (entry_path, _) in super::resolve::discover_extension_entries(ext_dir)? {
-                roots.push(entry_path.canonicalize().unwrap_or(entry_path));
-            }
-        }
-        let activation = super::dynamic_reach::prune(&mut ctx, &roots)?;
-        (activation, roots)
-    };
+    let (activation, activation_roots) = activation::run(&args, &mut ctx)?;
 
     // --- Web/WASM target: emit WASM binary + JS runtime bridge ---
     if args
@@ -846,418 +244,41 @@ pub fn run_with_parse_cache(
         }
     }
 
-    run_native_instance_fixups(&mut ctx);
-    #[cfg(feature = "backend-arkts")]
-    harvest_harmonyos_index_ets(&args, &mut ctx, format);
-
-    let i18n_table = apply_i18n_pass(&mut ctx, i18n_config.as_ref(), &i18n_translations, format);
-
-    // Module-level const literals fold into their reads only now, after the
-    // whole transform phase: every cross-module harvest has been taken from
-    // the unfolded bodies, so no inlining decision moves, while the typed-ABI
-    // clone rules and the lowering see the literal (a one-line predicate
-    // comparing against an `export const` earns its typed clone). This runs
-    // before the HIR trace and before the object-cache fingerprint, so both
-    // describe exactly what codegen consumes.
-    for hir_module in ctx.native_modules.values_mut() {
-        perry_transform::module_const_fold::run(hir_module);
-    }
-
-    // #9843: the segment-view for-of matcher's hit counter, taken here for
-    // the same reason the HIR trace is taken here — this is the last point
-    // before codegen, so the statements scanned are exactly the statements
-    // codegen consumes. Running it at this point (rather than only inside
-    // `collect_type_facts` on a rayon worker) is what makes "does the tier
-    // fire on the real bundle?" answerable in HIR-lowering time instead of a
-    // full LLVM build. Gated on `PERRY_SEGVIEW_DIAG`; costs nothing otherwise.
-    // #9843: the segment-view lowering. Default OFF (`PERRY_SEGVIEW=1`) because
-    // the runtime's view entry points do not exist yet, so an on-by-default
-    // rewrite would emit calls that fail to link. Runs here, at the same point
-    // as the counter and the HIR trace, so what it rewrites is exactly what
-    // codegen consumes.
-    if perry_codegen::segview_lowering_enabled() {
-        for hir_module in ctx.native_modules.values_mut() {
-            perry_codegen::segview_rewrite_module(hir_module);
-        }
-    }
-
-    if perry_codegen::segview_diag_enabled() {
-        let mut diag = perry_codegen::SegViewDiag::default();
-        for (path, hir_module) in &ctx.native_modules {
-            diag.scan_module(&path.display().to_string(), hir_module);
-        }
-        diag.report();
-    }
-
-    if trace_hir {
-        dump_hir_for_debug(&ctx, args.focus.as_deref());
-    }
-
-    write_i18n_key_registry(&ctx, i18n_table.as_ref());
-
-    match format {
-        OutputFormat::Text => println!("Generating code..."),
-        OutputFormat::Json => {}
-    }
+    let i18n_table = hir_finish::run(
+        &args,
+        &mut ctx,
+        format,
+        &i18n_config,
+        &i18n_translations,
+        trace_hir,
+    );
 
     let mut obj_paths = Vec::new();
     let mut obj_cleanup_paths = Vec::new();
 
-    // Get canonical path of entry module
-    let entry_path = args
-        .input
-        .canonicalize()
-        .unwrap_or_else(|_| args.input.clone());
-
-    classify_eager_modules(&mut ctx, &entry_path);
-    let deferred_paths: Vec<PathBuf> = ctx.native_modules.keys().cloned().collect();
-    let mut deferred_readiness = std::collections::HashMap::new();
-    for path in deferred_paths {
-        let requested = super::init_order::direct_requested_module_dependencies(&mut ctx, &path)
-            .into_iter()
-            .filter_map(|p| {
-                ctx.native_modules
-                    .get(&p)
-                    .map(|m| perry_codegen::symbol_names::module_prefix(&m.name))
-            })
-            .collect::<Vec<_>>();
-        deferred_readiness.insert(path.clone(), requested);
-    }
-
+    let program_shape::ProgramShape {
+        entry_path,
+        deferred_readiness,
+        program_has_worker,
+        program_has_thread_agents,
+        thread_literal_module_prefixes,
+        non_entry_module_names,
+        native_provider_installs,
+    } = program_shape::analyze(&args, &mut ctx, format, verbose)?;
     let sanitize_name = perry_codegen::symbol_names::module_prefix;
 
-    // #10399: whole-program Worker detection, before ANY module codegen runs.
-    //
-    // A `worker_threads` worker is a real OS thread sharing this address
-    // space, but Node and bun give each worker its own copy of the module
-    // graph. Perry's module-init once-guard and module-global slots are
-    // process-wide by default, so without this a worker skips init entirely
-    // (the main thread already set the flag) and then reads objects owned by
-    // the main thread's thread-local arena. Setting this makes codegen emit
-    // those globals thread-local so each thread instantiates its own graph.
-    //
-    // Conservative on purpose: any `new Worker(...)` site counts, resolved or
-    // not, and so does a worker entry named only by a URL literal (a program
-    // that starts its Workers through the namespace value has no `new Worker`
-    // site at all). CommonJS and namespace constructors can lower to
-    // NewDynamic instead, so any worker_threads use must count too. Programs
-    // without worker_threads use keep process-wide globals.
-    let program_has_worker = ctx.uses_worker_threads
-        || !ctx.worker_url_entries.is_empty()
-        || ctx.native_modules.values().any(|hir_module| {
-            let mut found = false;
-            perry_hir::for_each_worker_new(hir_module, &mut |_expr| {
-                found = true;
-            });
-            found
-        });
-    // Immutable module-global leaves (perry-codegen codegen/global_transfer.rs)
-    // must be published by producer modules that never launch an agent
-    // themselves, so the decision is whole-program, like the Worker flag.
-    let program_has_thread_agents = ctx.native_modules.values().any(|module| {
-        let mut found = false;
-        perry_hir::for_each_module_expr(module, &mut |expr| {
-            if matches!(expr, perry_hir::Expr::NativeMethodCall { module, method, .. }
-                if module == "perry/thread"
-                    && matches!(method.as_str(), "spawn" | "parallelMap" | "parallelFilter"))
-            {
-                found = true;
-            }
-        });
-        found
-    });
-    let thread_literal_module_prefixes: Vec<String> = if program_has_thread_agents {
-        let mut prefixes: Vec<_> = ctx
-            .native_modules
-            .values()
-            .map(|module| sanitize_name(&module.name))
-            .collect();
-        // Match prepare_module's actual entry path and codegen's sanitized
-        // HIR identity. Entry need not sort first, and may have no launches.
-        let owner = ctx
-            .native_modules
-            .get(&entry_path)
-            .map(|module| sanitize_name(&module.name))
-            .ok_or_else(|| anyhow!("thread literal callback entry is not a native module"))?;
-        prefixes.sort();
-        prefixes.dedup();
-        prefixes.retain(|prefix| prefix != &owner);
-        prefixes.insert(0, owner);
-        prefixes
-    } else {
-        Vec::new()
-    };
-    // Object model step 3: prototype slots written once are constants.
-    let proto_census = super::foreign_native_census::census(&ctx).into_owned();
-    super::foreign_native_census::report(&proto_census);
-    perry_codegen::set_program_proto_census(Some(proto_census));
-    // Object model §3.6: the program's export facts (constant keys, literal
-    // keys) that prototype images in importing modules read.
-    {
-        let modules: Vec<(String, &perry_hir::Module)> = ctx
-            .native_modules
-            .iter()
-            .map(|(path, hir)| (path.to_string_lossy().to_string(), hir))
-            .collect();
-        perry_codegen::set_program_proto_exports(Some(perry_codegen::program_proto_exports(
-            &modules,
-        )));
-    }
-    // A class field whose computed key names a string constant is that named
-    // field (one key list for every consumer of class keys).
-    for hir_module in ctx.native_modules.values_mut() {
-        perry_codegen::name_computed_class_fields(hir_module);
-    }
-    // #11394: every method name the program writes onto a builtin prototype;
-    // codegen routes those calls through a lookup-first runtime entry.
-    for site in &ctx.patched_builtins.dynamic_code_reach.sites {
-        eprintln!("perry: dynamic code {site}: builtin prototype/namespace members are treated as replaceable (each direct site tests its holder's shadow bit), and the whole-program field facts are guarded by the runtime's interpreted-prototype-write word");
-    }
-    perry_codegen::set_program_patched_proto_methods(perry_hir::patched_prototype_methods(
-        &ctx.patched_builtins,
-    ));
-    // The compile's one routing decision: codegen emits a wrapper's install
-    // hook and calls only for modules it routes to that wrapper, exactly the
-    // wrappers the linker links. A module it leaves without any provider is a
-    // compile error, not a call that fails at run time.
-    optimized_libs::check_native_providers(&ctx)?;
-    perry_codegen::set_program_native_routing(ctx.native_routing.clone());
-    if program_has_worker && verbose > 0 {
-        eprintln!(
-            "  #10399: program constructs a worker_threads Worker — \
-             module-init guards and module-global slots are thread-local"
-        );
-    }
-
-    let non_entry_module_names: Vec<String> =
-        topo_sort_non_entry_modules(&ctx, &entry_path, format, verbose);
-    // #10428/#10429: every program module the routing decision serves from a
-    // wrapper with an install hook (net, http/https/http2 normally; only net
-    // with PERRY_DISABLE_WELL_KNOWN=1) gets that hook called from the entry
-    // prologue, so the wrapper's export dispatcher is live for module objects
-    // the runtime creates itself (a CommonJS `require('net')` goes through
-    // `createRequire`, not codegen). A `tls` import counts as `net`
-    // (`well_known_iteration_set`): `tls.connect` is perry-ext-net's.
-    // A `child_process` import links perry-ext-net without calling its hook
-    // here: the runtime installs it at the first pipe socket.
-    let program_modules = optimized_libs::program_module_set(&ctx);
-    let mut native_provider_installs: Vec<String> = ctx
-        .native_routing
-        .wrapper_install_hooks(program_modules.iter().map(String::as_str));
-    // `net`'s hook is `node:net` alone; a program that reaches TLS also
-    // registers perry-ext-net's `tls.connect` and its sockets' TLS members,
-    // so a net-only program links no TLS.
-    if native_provider_installs
-        .iter()
-        .any(|hook| hook == "js_ext_net_nm_install")
-        && optimized_libs::reaches_tls(&ctx)
-    {
-        native_provider_installs.push("js_ext_net_tls_install".to_string());
-    }
-    // A program that names `dns` arms the router for the lookup/resolve
-    // exports a CommonJS `require('node:dns')` reaches through the dynamic
-    // native module dispatch (`js_dns_install_exports`); one that does not
-    // keeps those FFIs, and the host resolver behind them, out of the link.
-    if ctx.uses_dns {
-        native_provider_installs.push("js_dns_install_exports".to_string());
-    }
-    // #11616: only the direct `process.getBuiltinModule(id)` call reaches the
-    // devirt entry that arms the install-all hooks. Reached any other way — a
-    // `const proc = process` alias, `process?.getBuiltinModule?.(id)` — the
-    // returned module's methods had no dispatch and all returned undefined.
-    // The feature scan sees every spelling, so arm the hooks up front.
-    if !ctx.uses_get_builtin_module
-        && (ctx.uses_dynamic_native_constants
-            || ctx.native_addons_reach(perry_runtime_manifest::NodeApiReach::World))
-    {
-        native_provider_installs.push("js_nm_install_all_constants".to_string());
-    }
-    if ctx.uses_get_builtin_module {
-        native_provider_installs.push("js_nm_enable_install_all".to_string());
-        native_provider_installs.push("js_node_submod_enable_install_all".to_string());
-    }
-
-    // Build a map of all exported enums from all modules (owned data, no borrows)
-    // Key: (resolved_path, enum_name) -> Vec<(member_name, EnumValue)>
-    let mut exported_enums: BTreeMap<(String, String), Vec<(String, perry_hir::EnumValue)>> =
-        BTreeMap::new();
-    for (path, hir_module) in &ctx.native_modules {
-        let path_str = path.to_string_lossy().to_string();
-        for en in &hir_module.enums {
-            if en.is_exported {
-                let members: Vec<(String, perry_hir::EnumValue)> = en
-                    .members
-                    .iter()
-                    .map(|m| (m.name.clone(), m.value.clone()))
-                    .collect();
-                exported_enums.insert((path_str.clone(), en.name.clone()), members);
-            }
-        }
-    }
-
-    // Producer-authored proven-`this` capabilities. Key by the concrete HIR
-    // class object, just like `class_canonical_path`: re-export aliases point
-    // at the same definition and therefore publish the same clone set. This
-    // runs before parallel codegen so consumers never infer capabilities from
-    // their own (necessarily body-less) imported stubs.
-    let mut class_proven_this_methods: std::collections::HashMap<usize, Vec<String>> =
-        std::collections::HashMap::new();
-    let mut class_proven_this_tower_methods: std::collections::HashMap<usize, Vec<String>> =
-        std::collections::HashMap::new();
-    for hir_module in ctx.native_modules.values() {
-        let (by_name, tower_by_name) =
-            perry_codegen::exported_proven_this_method_capabilities(hir_module);
-        for class in &hir_module.classes {
-            if let Some(methods) = by_name.get(&class.name) {
-                class_proven_this_methods
-                    .insert(class as *const perry_hir::Class as usize, methods.clone());
-            }
-            if let Some(methods) = tower_by_name.get(&class.name) {
-                class_proven_this_tower_methods
-                    .insert(class as *const perry_hir::Class as usize, methods.clone());
-            }
-        }
-    }
-
-    // Immutable object-literal method capabilities are keyed exactly like the
-    // other producer facts below. Import resolution later follows barrels to
-    // this defining path/name before installing a consumer-local binding.
-    let mut exported_object_literals: BTreeMap<
-        (String, String),
-        perry_codegen::ExportedObjectLiteralCapability,
-    > = BTreeMap::new();
-    let mut object_literal_writes = BTreeMap::new();
-    for (path, hir_module) in &ctx.native_modules {
-        let path_str = path.to_string_lossy().to_string();
-        let (capabilities, writes) =
-            perry_codegen::exported_object_literal_method_facts(hir_module);
-        object_literal_writes.insert(path.clone(), writes);
-        for (export_name, capability) in capabilities {
-            exported_object_literals.insert((path_str.clone(), export_name), capability);
-        }
-    }
-
-    // Propagate enum re-exports: when module A has `export * from "./B"`,
-    // all enums exported from B should also be accessible via A's path.
-    cross_module_types::propagate_enum_reexports(&ctx, &mut exported_enums);
-
-    // Fix imported enum references in all modules BEFORE building exported_classes
-    // (exported_classes holds references into ctx.native_modules, so we need to do
-    // the mutable fixup pass first)
-    cross_module_types::fix_imported_enums(&mut ctx, &exported_enums);
-
-    // Resolve imported and generic type-alias references in every module's
-    // type positions (`perry_hir::type_alias_resolve`). Per-module lowering
-    // only settles a non-generic, same-module alias; `import type { EntityId }
-    // from "../entity"` and `EntityId<T>` stayed `Named`/`Generic` and erased
-    // the branded-primitive shape they spell. Exported aliases are keyed by
-    // (defining path, exported name) and followed through barrels exactly like
-    // the enum fix-up above, so a local binding resolves only to the alias its
-    // import actually names. Alias bodies are closed against their own
-    // module's scope before any consumer is rewritten.
-    cross_module_types::resolve_imported_type_aliases(&mut ctx);
-
-    // fninfer (decision 140): inferred parameter types as guarded
-    // annotations (`PERRY_FNINFER_APPLY`; off by default).
-    super::fn_infer::apply(&mut ctx.native_modules);
-    // Array births carry the layout of their named properties; codegen, and
-    // every clone of the HIR it makes, reads it from the birth.
-    for hir_module in ctx.native_modules.values_mut() {
-        perry_codegen::assign_birth_layouts(hir_module);
-    }
-    // Collect all non-generic type aliases from all modules.
-    // These are passed to each module's compiler so type_to_abi can resolve
-    // Named("BlockTag") -> Union([...]) for correct ABI types in function signatures.
-    let mut all_type_aliases: std::collections::BTreeMap<String, perry_hir::types::Type> =
-        std::collections::BTreeMap::new();
-    for hir_module in ctx.native_modules.values() {
-        for ta in &hir_module.type_aliases {
-            if ta.type_params.is_empty() {
-                all_type_aliases.insert(ta.name.clone(), ta.ty.clone());
-            }
-        }
-    }
-    // One map for the program, shared by every module's options: all modules'
-    // options are prepared before codegen starts, so a copy per module held
-    // the whole program's aliases once per module.
-    let all_type_aliases: std::sync::Arc<
-        std::collections::HashMap<String, perry_hir::types::Type>,
-    > = std::sync::Arc::new(all_type_aliases.into_iter().collect());
-
-    // The HIR is final here: from the next loop on, `exported_classes` borrows
-    // it until codegen. Retained function source no execution can read is
-    // dropped now, before the object-cache key hashes each module's HIR (its
-    // text is part of it).
-    let source_need_started = Instant::now();
-    let need = super::source_need::compute(&ctx, args.output_type != "executable");
-    let dropped_source = super::source_need::drop_unread_source(&mut ctx, &need);
-    let source_need_seconds = source_need_started.elapsed().as_secs_f64();
-
-    // wpfacts: the whole-program facts run here, over the final HIR (the
-    // passes above are the last to change it; the class maps below borrow
-    // it until codegen). MATHC1/MATHC2: each namespace pair of the facts
-    // lowering then becomes the one arm its call site's verdict picks
-    // (`perry_hir::namespace_pairs`), before any analysis below reads the
-    // HIR: a proven call is the same HIR a build without the pair has, so
-    // class layouts, births, constructor contracts, providers and module
-    // options see what they see there.
-    let program_facts = super::program_facts::run(
-        &ctx.native_modules,
-        super::program_facts::export_sources(&ctx),
-        // The dyn-eval interpreter is installed (E14 possible): the same
-        // condition that selects `perry-runtime/dyn-eval` for the installer.
-        perry_hir::has_deferred_dynamic_code_sites()
-            || ctx.native_module_imports.contains("vm")
-            || ctx.uses_data_url_dynamic_import,
-        // A computed data-URL import (interpreted at no site of the model;
-        // every other source site runs where its body runs, DECISIONS 235).
-        ctx.uses_data_url_dynamic_import,
-        &ctx.patched_builtins.dynamic_code_reach,
-        &ctx.cjs_wrap_debug_sources,
-        activation_roots
-            .iter()
-            .map(|p| p.display().to_string())
-            .collect(),
-        &ctx.cache_dir,
-        activation,
-        super::program_facts::native_externs(
-            ctx.native_libraries.iter().flat_map(|l| l.functions.iter()),
-        ),
-    );
-    {
-        let (index, methods) = super::program_facts::array_chain_facts(program_facts.as_deref());
-        perry_codegen::set_program_array_chain_facts(index, methods);
-        perry_codegen::set_program_shadow_writes(super::program_facts::shadow_writes(
-            program_facts.as_deref(),
-        ));
-    }
-    // NXETAG1: the program the facts describe has `| 0` on every write of a
-    // TRUNC-ONLY local (`program_facts::trunc_locals`).
-    for (path, module) in ctx.native_modules.iter_mut() {
-        let locals = super::program_facts::trunc_locals(&program_facts, path);
-        perry_hir::trunc_writes::wrap_trunc_writes(module, &locals);
-    }
-    // The optional-feature scan read each pair as its intrinsic arm
-    // (`feature_detect::detect_program_optional_feature_usage`); a module
-    // whose pick keeps a generic call, or whose pairs stay for codegen, is
-    // scanned again so its generic calls select their features.
-    let mut generic_kept = Vec::new();
-    if ctx.patched_builtins.namespace_pairs_by_verdict() {
-        for (path, module) in ctx.native_modules.iter_mut() {
-            let proven = super::program_facts::namespace_pair_proven(&program_facts, path);
-            let inactive = super::program_facts::namespace_pair_inactive(&program_facts, path);
-            let aliases = super::program_facts::alias_intrinsic_calls(&program_facts, path);
-            if perry_hir::namespace_pairs::pick_namespace_pair_arms(
-                module, &proven, &inactive, &aliases,
-            ) > 0
-            {
-                generic_kept.push(path.clone());
-            }
-        }
-    } else if ctx.patched_builtins.namespace_pairs {
-        generic_kept.extend(ctx.native_modules.keys().cloned());
-    }
-    collect_modules::feature_detect::detect_kept_generic_calls(&mut ctx, &generic_kept);
+    let program_prepass::Prepass {
+        exported_enums,
+        class_proven_this_methods,
+        class_proven_this_tower_methods,
+        mut exported_object_literals,
+        object_literal_writes,
+        all_type_aliases,
+        need,
+        dropped_source,
+        source_need_seconds,
+        program_facts,
+    } = program_prepass::run(activation, &activation_roots, &args, &mut ctx);
 
     let export_tables::ExportTables {
         exported_classes,
@@ -1357,20 +378,7 @@ pub fn run_with_parse_cache(
         Vec::new()
     };
 
-    // Pre-compute native library FFI functions
-    let ffi_functions: Vec<(
-        String,
-        Vec<perry_api_manifest::NativeAbiType>,
-        perry_api_manifest::NativeAbiType,
-    )> = ctx
-        .native_libraries
-        .iter()
-        .flat_map(|lib| {
-            lib.functions
-                .iter()
-                .map(|f| (f.name.clone(), f.params.clone(), f.returns.clone()))
-        })
-        .collect();
+    let ffi_functions = codegen_inputs::ffi_functions(&ctx);
 
     // #1110 (follow-up): every loaded `perry.nativeLibrary` static
     // archive carries unresolved references to `perry_ffi_promise_new`
@@ -1393,79 +401,13 @@ pub fn run_with_parse_cache(
         ctx.needs_stdlib = true;
     }
 
-    // Pre-compute JS module specifiers in canonical order before this
-    // graph-wide list is cloned into every module's CompileOptions and
-    // object-cache key.
-    let mut js_module_specifiers: Vec<String> = ctx.js_modules.keys().cloned().collect();
-    js_module_specifiers.sort();
-
-    // Compile native modules in parallel using rayon
-
-    // Snapshot i18n data from main thread so rayon workers can access it.
-    // The `default_locale_idx` is required by the LLVM backend to resolve
-    // `Expr::I18nString` against the right translation row at compile time
-    // — without it the lowering would either fall back to the verbatim key
-    // or guess locale 0.
-    //
-    // Tier 4.6 (v0.5.336): wrapped in `Arc` so the per-module clone in
-    // the par_iter() worker below is a cheap reference bump instead of
-    // duplicating the (potentially large) `Vec<String>` of every
-    // translated string. Pre-fix, a project with N modules cloned the
-    // full translations Vec N times during codegen.
-    #[allow(clippy::type_complexity)]
-    let i18n_snapshot: Option<
-        std::sync::Arc<(
-            Vec<String>,
-            usize,
-            usize,
-            Vec<String>,
-            usize,
-            Vec<(String, String)>,
-        )>,
-    > = i18n_table.as_ref().map(|table| {
-        // `[i18n.currencies]` rides along so the entry module's `main`
-        // prelude can bake the `perry_i18n_set_currencies` call. Sorted
-        // for a deterministic object-cache key (the config is a HashMap).
-        let mut currencies: Vec<(String, String)> = i18n_config
-            .as_ref()
-            .map(|c| {
-                c.currencies
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        currencies.sort();
-        std::sync::Arc::new((
-            table.translations.clone(),
-            table.keys.len(),
-            table.locale_count,
-            table.locale_codes.clone(),
-            table.default_locale_idx,
-            currencies,
-        ))
-    });
-
-    // V2.2: Per-module object cache at `<cache_dir>/objects/<target>/<key>.o`.
-    // Disabled when the user passed `--no-cache`, when `PERRY_NO_CACHE=1`, or
-    // when native-region verification is enabled and lowering must run.
-    // Key derivation: `compute_object_cache_key(opts, source_hash, perry_version)`.
-    let cache_env_disabled = std::env::var("PERRY_NO_CACHE").ok().as_deref() == Some("1");
-    let verify_native_regions = args.verify_native_regions
-        || args.explain_lowering
-        || std::env::var("PERRY_VERIFY_NATIVE_REGIONS").ok().as_deref() == Some("1");
-    let disable_buffer_fast_path = args.disable_buffer_fast_path
-        || std::env::var("PERRY_DISABLE_BUFFER_FAST_PATH")
-            .ok()
-            .as_deref()
-            == Some("1");
-    let cache_enabled = std::env::var_os("PERRY_REACH_REPORT").is_none()
-        && std::env::var_os(super::source_need::KNOB).is_none()
-        && !args.no_cache
-        && !cache_env_disabled
-        && !verify_native_regions
-        && typed_feedback.is_none()
-        && !perry_codegen::fallback_diag::enabled();
+    let codegen_inputs::CodegenInputs {
+        js_module_specifiers,
+        i18n_snapshot,
+        verify_native_regions,
+        disable_buffer_fast_path,
+        cache_enabled,
+    } = codegen_inputs::collect(&args, &ctx, &i18n_config, &i18n_table, &typed_feedback);
     // Target dir name for the cache layout. Using the resolved LLVM triple
     // keeps cross-compile caches from colliding with native-host caches.
     let cache_target_dir = target.as_deref().unwrap_or("host");
@@ -1487,162 +429,27 @@ pub fn run_with_parse_cache(
         program_has_worker,
     );
 
-    let total_codegen_modules = ctx.native_modules.len();
-    let codegen_modules_started = AtomicUsize::new(0);
-    let codegen_modules_completed = AtomicUsize::new(0);
-    let codegen_started = Instant::now();
-    let codegen_progress_enabled = matches!(format, OutputFormat::Text)
-        && std::env::var("PERRY_CODEGEN_PROGRESS").as_deref() != Ok("0");
-    // One budget of CPU slots and memory for every module job and LLVM unit
-    // worker of this compile (`perry_codegen::workers`, `module_schedule`).
-    let (codegen_budget, budget_probe) = perry_codegen::workers::CodegenBudget::for_this_machine();
-    let codegen_budget = std::sync::Arc::new(codegen_budget);
-    let codegen_modules: Vec<PathBuf> = ctx.native_modules.keys().cloned().collect();
-    let module_memory_estimates: Vec<u64> = codegen_modules
-        .iter()
-        .map(|path| module_codegen_memory_estimate(path, &ctx.native_modules[path]))
-        .collect();
-    let module_start_order = super::module_schedule::start_order(&module_memory_estimates);
-    let module_jobs = configured_module_codegen_threads(
+    let codegen_schedule::Schedule {
         total_codegen_modules,
-        codegen_budget.admissible_jobs(module_memory_estimates.iter().copied().min().unwrap_or(0)),
-    );
-    if matches!(format, OutputFormat::Text) && total_codegen_modules > 1 {
-        let gib = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
-        let probed =
-            |bytes: Option<u64>| bytes.map_or("n/a".to_string(), |b| format!("{:.1} GiB", gib(b)));
-        eprintln!(
-            "[perry] codegen: budget: {} CPU slots ({}), {:.1} GiB memory \
-             (MemAvailable {}, cgroup headroom {}{}); up to {module_jobs} module jobs, \
-             largest first (override with PERRY_MODULE_JOBS / PERRY_CODEGEN_UNIT_JOBS / \
-             PERRY_CODEGEN_CPU_SLOTS / PERRY_CODEGEN_MEMORY_MB)",
-            codegen_budget.cpus(),
-            match (budget_probe.cpu_slots_override, budget_probe.physical_cores) {
-                (Some(_), _) => format!(
-                    "PERRY_CODEGEN_CPU_SLOTS set; {} hardware threads available",
-                    budget_probe.threads
-                ),
-                (None, Some(_)) => format!(
-                    "physical cores; {} hardware threads available",
-                    budget_probe.threads
-                ),
-                (None, None) => "hardware threads; core topology unreadable".to_string(),
-            },
-            gib(codegen_budget.memory()),
-            probed(budget_probe.mem_available),
-            probed(budget_probe.cgroup_headroom),
-            if budget_probe.memory_override.is_some() {
-                ", PERRY_CODEGEN_MEMORY_MB set"
-            } else {
-                ""
-            },
-        );
-        if let Some(&largest) = module_start_order.first() {
-            eprintln!(
-                "[perry] codegen: largest module estimate {:.2} GiB ({}); total {:.1} GiB over {} modules",
-                gib(module_memory_estimates[largest]),
-                ctx.native_modules[&codegen_modules[largest]].name,
-                gib(module_memory_estimates.iter().sum()),
-                total_codegen_modules
-            );
-        }
-    }
-    // Where this compile's objects go — see `compile/object_staging.rs`.
-    //
-    // #7167: only a compile that is going to *link* gets a temp staging
-    // directory, and that directory is removed by `Drop` rather than by a
-    // cleanup call each exit has to remember. `--no-link` gets none at all:
-    // its objects are the product, so they are delivered to `-o` and stay
-    // there. The old code created the staging dir unconditionally and removed
-    // it on the two link exits only, so every `--no-link` compile leaked one
-    // — unbounded in compiles, because the name carries pid + nanos.
-    let object_staging: Option<object_staging::StagingDir> = if args.no_link {
-        None
-    } else {
-        let staging = object_staging::StagingDir::create()?;
-        if args.keep_intermediates {
-            // `--keep-intermediates` is the single opt-in for keeping the
-            // staged objects. Disarmed once, here, where the directory is
-            // created — not re-checked at each exit.
-            staging.keep();
-        }
-        Some(staging)
-    };
-    let no_link_destination =
-        object_staging::NoLinkDestination::resolve(args.output.as_deref(), total_codegen_modules);
-    let object_output_dir: PathBuf = match &object_staging {
-        Some(staging) => staging.path().to_path_buf(),
-        None => {
-            no_link_destination.prepare()?;
-            no_link_destination.dir().to_path_buf()
-        }
-    };
-    // ImportedClass stores a defining-module symbol prefix, while scoped type
-    // aliases must be resolved against that module's HIR. Build the inverse
-    // once rather than rescanning every module for every transitive class in
-    // every parallel codegen job.
-    let native_module_paths_by_prefix: std::collections::HashMap<String, PathBuf> = ctx
-        .native_modules
-        .keys()
-        .map(|path| {
-            (
-                compute_module_prefix(
-                    &path.to_string_lossy(),
-                    &ctx.project_root,
-                    &ctx.module_prefix_overrides,
-                ),
-                path.clone(),
-            )
-        })
-        .collect();
-    // #8775: a generic library module can receive an exported adapter object
-    // through a parameter without importing its defining module. Publish the
-    // producer's exact immutable object/method facts to every codegen job so a
-    // dynamic property call can select it with runtime identity + shape + live
-    // closure guards. This is the object-literal analogue of the reverse-flow
-    // short-spread registry above.
-    let mut object_literal_method_candidates: std::collections::HashMap<
-        String,
-        Vec<perry_codegen::ObjectLiteralMethodCandidate>,
-    > = std::collections::HashMap::new();
-    for ((source_path, source_export_name), capability) in &exported_object_literals {
-        // Structural construction facts use the layout/slot/callee route,
-        // not the older global-identity + key-probe candidate route.
-        if capability.final_shape.is_some() {
-            continue;
-        }
-        let source_prefix =
-            compute_module_prefix(source_path, &ctx.project_root, &ctx.module_prefix_overrides);
-        for method in &capability.methods {
-            object_literal_method_candidates
-                .entry(method.name.clone())
-                .or_default()
-                .push(perry_codegen::ObjectLiteralMethodCandidate {
-                    class_id: capability.class_id,
-                    source_prefix: source_prefix.clone(),
-                    source_export_name: source_export_name.clone(),
-                    source_global_id: capability.global_id,
-                    shape_id_global: capability.shape_id_global.clone(),
-                    method: method.clone(),
-                });
-        }
-    }
-    for candidates in object_literal_method_candidates.values_mut() {
-        candidates.sort_unstable_by(|a, b| {
-            a.source_prefix
-                .cmp(&b.source_prefix)
-                .then_with(|| a.source_global_id.cmp(&b.source_global_id))
-                .then_with(|| a.method.field_index.cmp(&b.method.field_index))
-                .then_with(|| a.method.func_id.cmp(&b.method.func_id))
-        });
-        candidates.dedup_by(|a, b| {
-            a.source_prefix == b.source_prefix
-                && a.source_global_id == b.source_global_id
-                && a.method.field_index == b.method.field_index
-                && a.method.func_id == b.method.func_id
-        });
-    }
-    let object_literal_method_candidates = std::sync::Arc::new(object_literal_method_candidates);
+        codegen_modules_started,
+        codegen_modules_completed,
+        codegen_started,
+        codegen_progress_enabled,
+        codegen_budget,
+        codegen_modules,
+        module_memory_estimates,
+        module_start_order,
+        module_jobs,
+    } = codegen_schedule::plan(&ctx, format);
+    let object_output::ObjectOutput {
+        object_staging,
+        no_link_destination,
+        object_output_dir,
+    } = object_output::stage(&args, total_codegen_modules)?;
+    let method_candidates::MethodCandidates {
+        native_module_paths_by_prefix,
+        object_literal_method_candidates,
+    } = method_candidates::collect(&ctx, &exported_object_literals);
     // Design GC_EFFECTS_AT_BUILD §4.4 (slice 4): the runtime provider set is
     // computed from HIR here, before codegen, and the link set (the
     // auto-optimize runtime/stdlib build or the prebuilt archives) is resolved
@@ -1737,57 +544,19 @@ pub fn run_with_parse_cache(
         None
     };
 
-    // Link the prebuilt runtime/stdlib/wrapper archives; the installer
-    // generated after codegen installs exactly the optional features this
-    // program needs, and the linker drops the rest. `--no-auto-optimize` and
-    // the legacy `--minimal-stdlib` are accepted no-ops: nothing is rebuilt.
-    let _ = args.no_auto_optimize;
-    let mut optimized_libs: Option<OptimizedLibs> = if native_link_set_skipped {
-        None
-    } else {
-        Some(build_optimized_libs(
-            &ctx,
-            target.as_deref(),
-            &compiled_features,
-            format,
-            verbose,
-        ))
-    };
-    let component_host_lib = super::component_host::library(&ctx, target.as_deref())?;
-    if let (Some(libs), Some(component)) = (&mut optimized_libs, &component_host_lib) {
-        // Reuse the optional-archive path: symbol scanning, deduplication,
-        // link grouping and cache fingerprints must all see this archive.
-        libs.well_known_libs.push(component.clone());
-    }
-    // The runtime call-effect table, one per compilation (GC effects design
-    // §4.3, slice 6): read from the sidecar of the archives the link set just
-    // resolved, before codegen. Every module is lowered under it and its digest
-    // is in each module's object-cache key. `--no-link` resolves the same set.
-    let gc_effects = {
-        use super::gc_effects_sidecar::{
-            compilation_gc_effects, stdlib_on_link_line, EffectsLinkSet,
-        };
-        let link_set = if native_link_set_skipped {
-            EffectsLinkSet::Undescribed("no native link set (WASI)")
-        } else if ctx.needs_geisterhand {
-            // Geisterhand builds its runtime with cargo after codegen.
-            EffectsLinkSet::Undescribed("Geisterhand builds its runtime after codegen")
-        } else if super::link::ui_lib_provides_runtime(ctx.needs_ui, target.as_deref()) {
-            // The UI library's bundled runtime copy links, not the archive
-            // a sidecar describes (a UI-lib sidecar is #12744).
-            EffectsLinkSet::Undescribed("the UI library bundles the runtime that links")
-        } else {
-            EffectsLinkSet::Prebuilt {
-                with_stdlib: stdlib_on_link_line(ctx.needs_stdlib, ctx.needs_ui, target.as_deref()),
-            }
-        };
-        compilation_gc_effects(
-            link_set,
-            target.as_deref(),
-            find_perry_workspace_root().is_some(),
-            verbose,
-        )?
-    };
+    let link_set::LinkSet {
+        optimized_libs,
+        component_host_lib,
+        gc_effects,
+    } = link_set::resolve(
+        &args,
+        &compiled_features,
+        &ctx,
+        format,
+        native_link_set_skipped,
+        &target,
+        verbose,
+    )?;
     let module_pool = rayon::ThreadPoolBuilder::new()
         .num_threads(module_jobs)
         .thread_name(|index| format!("perry-module-{index}"))
@@ -1858,59 +627,10 @@ pub fn run_with_parse_cache(
      -> Result<perry_codegen::CompileOptions, String> {
         module_options::prepare_module(&module_options_env, path, hir_module, contracts_only)
     };
-    // Retain one compact edge/count per class, never every module's options.
-    // Classless modules and context-free constructors need no import prepass.
-    let mut constructor_contracts = perry_codegen::ConstructorContracts::default();
-    for (path, module) in &ctx.native_modules {
-        if module.classes.is_empty() {
-            continue;
-        }
-        let prefix = compute_module_prefix(
-            &path.to_string_lossy(),
-            &ctx.project_root,
-            &ctx.module_prefix_overrides,
-        );
-        if module
-            .classes
-            .iter()
-            .all(|class| perry_codegen::context_free_ctor_param_count(class).is_some())
-        {
-            constructor_contracts.record(&prefix, module, &[]);
-        } else {
-            let opts = prepare_module(path, module, true).map_err(|error| anyhow!(error))?;
-            constructor_contracts.record(&prefix, module, &opts.imported_classes);
-        }
-    }
-    let constructor_contracts = constructor_contracts.resolve();
-    // Object model case 2c: the program's static class families and global
-    // key colouring, one value for every module (its digest keys the object
-    // cache). `PERRY_LAYOUT_REPORT=1` prints the colouring's slot cost.
-    // Re-exports have no HIR Import row. Use the driver's resolved graph,
-    // including package/symlink identity, rather than reconstructing paths.
-    let mut layout_reexports = std::collections::BTreeMap::new();
-    for (path, module) in &ctx.native_modules {
-        for export in &module.exports {
-            let source = match export {
-                perry_hir::Export::ReExport { source, .. }
-                | perry_hir::Export::ExportAll { source }
-                | perry_hir::Export::NamespaceReExport { source, .. } => source,
-                _ => continue,
-            };
-            if let Some((resolved, _)) = resolve_import_with_context(source, path, &ctx) {
-                layout_reexports.insert(
-                    (path.to_string_lossy().into_owned(), source.clone()),
-                    resolved.to_string_lossy().into_owned(),
-                );
-            }
-        }
-    }
-    let program_layouts = std::sync::Arc::new(perry_codegen::layout_families::compute(
-        ctx.native_modules
-            .iter()
-            .map(|(path, m)| (path.to_str().expect("module path"), m)),
-        args.output_type == "executable",
-        &layout_reexports,
-    ));
+    let program_layouts::Layouts {
+        constructor_contracts,
+        program_layouts,
+    } = program_layouts::compute(&args, &ctx, &prepare_module)?;
     // Design step 4 (DESIGN 7.2): link-time ShapeIds. Collect the content of
     // every class birth each module's string pool will mint — from codegen's
     // own derivation, run on the options the module's codegen gets — and
@@ -1973,203 +693,37 @@ pub fn run_with_parse_cache(
             .map(|s| (s, perry_codegen::DirectAbi::default())),
         }
     };
-    let descriptor_inputs = std::sync::Mutex::new(Vec::new());
-    let module_births: Vec<(&PathBuf, Vec<perry_codegen::ModuleBirth>)> = module_pool
-        .install(|| {
-            ctx.native_modules
-                .par_iter()
-                .map(|(path, hir_module)| -> Result<_, String> {
-                    let mut opts = prepare_module(path, hir_module, false)?;
-                    constructor_contracts.apply(
-                        &compute_module_prefix(
-                            &path.to_string_lossy(),
-                            &ctx.project_root,
-                            &ctx.module_prefix_overrides,
-                        ),
-                        hir_module,
-                        &mut opts,
-                    );
-                    opts.program_layouts = std::sync::Arc::clone(&program_layouts);
-                    opts.program_facts =
-                        super::program_facts::view_for(&program_facts, path, &accessor_symbol);
-                    std::sync::Arc::make_mut(&mut opts.program_facts.elision).namespace_pair_arms =
-                        ctx.patched_builtins.namespace_pairs_by_verdict();
-                    let births = perry_codegen::module_birth_shapes(hir_module, opts)
-                        .map_err(|e| format!("{}: {e:#}", path.display()))?;
-                    descriptor_inputs
-                        .lock()
-                        .unwrap()
-                        .extend(perry_codegen::layout_ordinals::take_module_layout_inputs());
-                    Ok((path, births))
-                })
-                .collect::<Result<Vec<_>, String>>()
-        })
-        .map_err(|error| anyhow!(error))?;
-    program_step("births pre-pass", Some(static_shape_started));
-    let static_shape_ids = perry_codegen::assign_static_shape_ids(
-        module_births
-            .iter()
-            .flat_map(|(_, b)| b.iter().map(|m| &m.shape))
-            .chain(
-                exported_object_literals
-                    .values()
-                    .filter_map(|c| c.final_shape.as_ref()),
-            ),
-    );
-    let mut ordinal_inputs = descriptor_inputs.into_inner().unwrap();
-    ordinal_inputs.extend(
-        static_shape_ids
-            .iter()
-            .map(|(shape, id)| perry_codegen::layout_ordinals::identity_input(shape, *id)),
-    );
-    let program_layout_ordinals = std::sync::Arc::new(
-        perry_codegen::ProgramLayoutOrdinals::assign(
-            perry_codegen::layout_ordinals::native_inputs(),
-            ordinal_inputs,
-        )
-        .map_err(|error| anyhow!(error))?,
-    );
-    // Completed guard facts stay separate from class allocation suppliers.
-    // Include a foreign class's final content in an importer's cache inputs,
-    // so warm guards cannot retain an older body/rep/id assignment.
-    let mut class_final_shapes: BTreeMap<u32, Vec<(perry_codegen::BirthShape, u32)>> =
-        BTreeMap::new();
-    for (shape, &id) in &static_shape_ids {
-        if let perry_codegen::BirthProto::Class(cid)
-        | perry_codegen::BirthProto::Prototype(cid, _) = shape.proto
-        {
-            if shape.is_completed() {
-                class_final_shapes
-                    .entry(cid)
-                    .or_default()
-                    .push((shape.clone(), id));
-            }
-        }
-    }
-    // Decision 16: each class's id as its DEFINING module assigns it. Every
-    // module gets the slice it can name (its classes and stubs, plus the
-    // producer classes of its short-spread candidates); the slice is in its
-    // object-cache key.
-    let program_class_shape_ids = perry_codegen::ProgramClassShapeIds::from_births(
-        module_births.iter().flat_map(|(_, b)| b),
-        &static_shape_ids,
-    );
-    let mut realm_reach = ctx.realm_reach.clone();
-    for module in ctx.native_modules.values() {
-        perry_hir::realm_reach::scan_lowered(
-            module,
-            perry_codegen::realm_manifest::REALM,
-            &mut realm_reach,
-        );
-    }
-    realm_reach.program_signals(&ctx.patched_builtins);
-    // Test-only input of the realm-diff gate (DESIGN §3.2, "The R-restricted
-    // realm-diff gate"; scripts/realm_diff_gate.py): R becomes exactly the
-    // file's names with top dropped, so the dumper, which reflects over
-    // globalThis, is built with a partial image; the close below applies the
-    // birth relation. A top program's own names are not kept (a top scan is
-    // already closed to the whole catalog). Inert when unset; the line it
-    // prints lets the gate assert the input took effect, and the gate checks
-    // that the closed R equals the file. The cache keys hash the path
-    // (compile_env), not the file, so the gate compiles with PERRY_NO_CACHE.
-    if let Some(path) = std::env::var_os("PERRY_REALM_REACH_NAMES") {
-        let text = std::fs::read_to_string(&path)
-            .map_err(|e| anyhow::anyhow!("PERRY_REALM_REACH_NAMES {path:?}: {e}"))?;
-        let names: Vec<String> = serde_json::from_str::<serde_json::Value>(&text)
-            .ok()
-            .and_then(|v| serde_json::from_value(v.get("names")?.clone()).ok())
-            .ok_or_else(|| {
-                anyhow::anyhow!("PERRY_REALM_REACH_NAMES {path:?}: expected {{\"names\": [...]}}")
-            })?;
-        eprintln!(
-            "[realm-reach-names] {} {}",
-            path.to_string_lossy(),
-            names.len()
-        );
-        realm_reach.restrict_to(names);
-    }
-    realm_reach.close(perry_codegen::realm_manifest::REALM);
-    if std::env::var("PERRY_REALM_REACH").is_ok_and(|v| v == "1") {
-        let reasons: Vec<_> = realm_reach.top.iter().map(|r| r.reason()).collect();
-        eprintln!(
-            "[realm-reach] {}/{} top={:?}",
-            realm_reach.names.len(),
-            perry_codegen::realm_manifest::REALM.len(),
-            reasons
-        );
-        eprintln!(
-            "[realm-reach-json] {}",
-            serde_json::json!({
-                "names": realm_reach.names, "top": reasons,
-                "full": perry_codegen::realm_manifest::REALM.len()
-            })
-        );
-    }
-    // R drives the entry module's realm emission (WRT3p-A1: the runtime
-    // layouts' descriptors and key lists).
-    let realm_reach = std::sync::Arc::new(realm_reach);
+    let static_shapes::StaticShapes {
+        module_births,
+        static_shape_ids,
+        program_layout_ordinals,
+        class_final_shapes,
+        program_class_shape_ids,
+    } = static_shapes::assign(
+        &ctx,
+        &module_pool,
+        &prepare_module,
+        &constructor_contracts,
+        &program_layouts,
+        &program_facts,
+        &accessor_symbol,
+        &exported_object_literals,
+        &program_step,
+        static_shape_started,
+    )?;
+    let realm_reach = realm_reach::close(&ctx)?;
     let reach_report = super::reach_report::start(&ctx, args.output_type != "executable")?;
     let source_need = super::source_need::start(need, &dropped_source, source_need_seconds)?;
     // fninfer (decision 140): per-function inferred signatures over the
     // final HIR. Measurement dump only (`PERRY_FNINFER_DUMP=<path>`).
     super::fn_infer::dump(&ctx.native_modules);
-    #[allow(clippy::type_complexity)]
-    let static_shape_ids_by_module: HashMap<
-        PathBuf,
-        (Vec<(perry_codegen::BirthShape, u32)>, BTreeSet<u32>),
-    > = module_births
-        .into_iter()
-        .map(|(path, births)| {
-            let class_ids: BTreeSet<u32> = births.iter().map(|b| b.class_id).collect();
-            let mut ids: Vec<(perry_codegen::BirthShape, u32)> = births
-                .into_iter()
-                .filter_map(|b| static_shape_ids.get(&b.shape).map(|&id| (b.shape, id)))
-                .collect();
-            ids.sort();
-            ids.dedup();
-            (path.clone(), (ids, class_ids))
-        })
-        .collect();
-    let static_shape_ids_by_module = {
-        let mut module_seeds = static_shape_ids_by_module;
-        // Complete seed inputs before options are frozen and import inputs released.
-        for (path, (ids, _)) in &mut module_seeds {
-            let module = ctx.native_modules.get(path).expect("birth module");
-            let imports = prepare_module(path, module, true).map_err(|error| anyhow!(error))?;
-            for object in imports
-                .imported_classes
-                .iter()
-                .filter_map(|class| class.object_literal.as_ref())
-            {
-                if let Some(shape) = &object.final_shape {
-                    if let Some(id) = static_shape_ids.get(shape) {
-                        ids.push((shape.clone(), *id));
-                    }
-                }
-            }
-            ids.sort();
-            ids.dedup();
-        }
-        module_seeds
-    };
-    if std::env::var_os("PERRY_STATIC_SHAPE_IDS_REPORT").is_some() {
-        let literal = static_shape_ids
-            .keys()
-            .filter(|b| b.proto == perry_codegen::BirthProto::Literal)
-            .count();
-        let typed = static_shape_ids
-            .keys()
-            .filter(|b| b.typed.is_some())
-            .count();
-        eprintln!(
-            "perry: static shape ids: {} contents ({} literal, {} typed), {} distinct ids, {:.1} ms",
-            static_shape_ids.len(),
-            literal,
-            typed,
-            static_shape_ids.values().collect::<HashSet<_>>().len(),
-            static_shape_started.elapsed().as_secs_f64() * 1000.0
-        );
-    }
+    let static_shape_ids_by_module = static_shapes::by_module(
+        &ctx,
+        &prepare_module,
+        module_births,
+        &static_shape_ids,
+        static_shape_started,
+    )?;
     // Design step 4: the program's static shape seed set — every seedable
     // static id some module's guards embed — collected from each module's
     // codegen (or its cache sidecar on a hit) and linked as one seed unit.
@@ -2199,37 +753,17 @@ pub fn run_with_parse_cache(
                 program_class_shape_ids.restricted_to(class_ids.iter().copied());
         }
     };
-    let prepared_options: Vec<_> = module_pool.install(|| {
-        codegen_modules
-            .par_iter()
-            .map(|path| {
-                let hir_module = &ctx.native_modules[path];
-                let mut opts = prepare_module(path, hir_module, false)?;
-                constructor_contracts.apply(
-                    &compute_module_prefix(
-                        &path.to_string_lossy(),
-                        &ctx.project_root,
-                        &ctx.module_prefix_overrides,
-                    ),
-                    hir_module,
-                    &mut opts,
-                );
-                opts.program_facts =
-                    super::program_facts::view_for(&program_facts, path, &accessor_symbol);
-                opts.program_facts.dynamic_code_reach =
-                    ctx.patched_builtins.dynamic_code_reach.clone();
-                std::sync::Arc::make_mut(&mut opts.program_facts.elision).dynamic_code_reach =
-                    ctx.patched_builtins.dynamic_code_reach.clone();
-                std::sync::Arc::make_mut(&mut opts.program_facts.elision).namespace_pair_arms =
-                    ctx.patched_builtins.namespace_pairs_by_verdict();
-                opts.program_layouts = std::sync::Arc::clone(&program_layouts);
-                if opts.is_entry_module {
-                    opts.program_facts.realm_reach = Some(std::sync::Arc::clone(&realm_reach));
-                }
-                Ok::<_, String>(opts)
-            })
-            .collect::<Vec<_>>()
-    });
+    let prepared_options = module_options::prepare_all(
+        &ctx,
+        &module_pool,
+        &codegen_modules,
+        &prepare_module,
+        &constructor_contracts,
+        &program_facts,
+        &accessor_symbol,
+        &program_layouts,
+        &realm_reach,
+    );
     program_step("module options", Some(options_started));
     // `family_reach`, for the generated installer below.
     let family_live = crate::commands::stdlib_installs::family_live(program_facts.as_deref());
@@ -2290,188 +824,36 @@ pub fn run_with_parse_cache(
      -> Result<NativeObjectArtifact, String> {
         module_job::compile_module_job(&module_job_env, path, owned_hir, opts)
     };
-    let compile_results: Vec<Result<NativeObjectArtifact, String>> =
-        super::module_schedule::run_module_jobs(
-            &module_pool,
-            module_jobs,
-            &codegen_budget,
-            &module_start_order,
-            &module_memory_estimates,
-            |index| {
-                let path = &codegen_modules[index];
-                let (hir_module, mut opts) = module_inputs[index]
-                    .lock()
-                    .expect("module input poisoned")
-                    .take()
-                    .expect("module job runs exactly once");
-                if let Ok(opts) = &mut opts {
-                    slice_shape_ids(path, opts);
-                }
-                let module_name = hir_module.name.clone();
-                let callable_count = module_codegen_callable_count(&hir_module);
-                let memory_trace = perry_codegen::workers::memory_trace_enabled();
-                let resident_before = if memory_trace {
-                    perry_codegen::workers::reset_peak_resident();
-                    perry_codegen::workers::resident_bytes()
-                } else {
-                    None
-                };
-                let started = Instant::now();
-                let result = perry_codegen::workers::with_budget(&codegen_budget, || {
-                    compile_module_job(path, hir_module, opts)
-                });
-                if std::env::var("PERRY_CODEGEN_UNIT_TIMINGS").is_ok() || memory_trace {
-                    let mib = |bytes: u64| bytes as f64 / 1_048_576.0;
-                    let peak = resident_before
-                        .zip(perry_codegen::workers::resident_bytes())
-                        .map(|((rss, _), (_, hwm))| {
-                            format!(
-                                "; resident {:.0} MiB before, peak +{:.0} MiB",
-                                mib(rss),
-                                mib(hwm.saturating_sub(rss))
-                            )
-                        })
-                        .unwrap_or_default();
-                    eprintln!(
-                        "[perry] codegen: module job {} finished in {:.2}s (source {} bytes, {} callables, estimate {:.0} MiB{peak})",
-                        module_name,
-                        started.elapsed().as_secs_f64(),
-                        fs::metadata(path).map(|m| m.len()).unwrap_or(0),
-                        callable_count,
-                        mib(module_memory_estimates[index]),
-                    );
-                }
-                result
-            },
-        );
-
-    // Tier 4.4 (v0.5.336): partition compile results, then write any retained
-    // object files in parallel via rayon. No-link workers have already flushed
-    // cold objects above to keep memory bounded; linking builds without an
-    // object-cache path still arrive here as bytes. Errors from compilation
-    // print in source order (preserved); successful writes' "Wrote ..."
-    // messages print after all writes complete.
-    let mut failed_modules: Vec<String> = Vec::new();
-    let mut artifacts: Vec<NativeObjectArtifact> = Vec::new();
-    // `run_module_jobs` returns one result per job in job order, so the
-    // module of a failed job is `codegen_modules[index]`, whatever its error
-    // says: a failure whose message names no module still fails that module
-    // (an entry that failed this way used to link without its object).
-    for (index, result) in compile_results.into_iter().enumerate() {
-        match result {
-            Ok(artifact) => artifacts.push(artifact),
-            Err(msg) => {
-                eprintln!("{}", msg);
-                let name = ctx
-                    .native_modules
-                    .get(&codegen_modules[index])
-                    .map(|module| module.name.clone())
-                    .unwrap_or_else(|| codegen_modules[index].display().to_string());
-                failed_modules.push(name);
-            }
-        }
-    }
-
-    // Parallel write phase. Returns one Result per write so we can
-    // bail on the first I/O error after the par_iter finishes.
-
-    let object_cache_paths_reused = artifacts
-        .iter()
-        .filter(|artifact| artifact.reused_cache_path)
-        .count();
-    let object_cache_paths_stored = artifacts
-        .iter()
-        .filter(|artifact| artifact.stored_cache_path)
-        .count();
-    let object_temp_writes = artifacts
-        .iter()
-        .filter(|artifact| artifact.bytes.is_some())
-        .count();
-    let object_bytes_materialized: usize = artifacts
-        .iter()
-        .map(NativeObjectArtifact::materialized_bytes)
-        .sum();
-
-    let write_results: Vec<Result<(), (PathBuf, std::io::Error)>> = artifacts
-        .par_iter()
-        .filter_map(|artifact| {
-            artifact.bytes.as_ref().map(|bytes| {
-                fs::write(&artifact.path, bytes).map_err(|err| (artifact.path.clone(), err))
-            })
-        })
-        .collect();
-
-    // Bail on first write failure (I/O errors are usually disk-full /
-    // permission, not per-file recoverable).
-    for r in write_results {
-        if let Err((path, e)) = r {
-            return Err(anyhow!(
-                "failed to write object file {}: {}",
-                path.display(),
-                e
-            ));
-        }
-    }
-
-    // Sequential print + obj_paths collection (output grouped, source
-    // order preserved).
-    let mut obj_fingerprints: Vec<Option<String>> = Vec::new();
-    for artifact in artifacts {
-        match format {
-            OutputFormat::Text => {
-                // #7167: on `--no-link` a cache hit is copied out to `-o`, so
-                // the path being reported is a file this compile wrote, not
-                // the cache entry. Say so — "Reused cached object" would name
-                // a path the caller cannot treat as its output, and the census
-                // harness's `_written_objects` (which scrapes exactly these
-                // lines) would see no objects at all from a warm cache.
-                let label = if artifact.reused_cache_path && !args.no_link {
-                    "Reused cached object"
-                } else if artifact.stored_cache_path {
-                    "Stored cached object"
-                } else if artifact.path.extension().and_then(|e| e.to_str()) == Some("ll") {
-                    "Wrote LLVM IR"
-                } else {
-                    "Wrote object file"
-                };
-                // Linked builds can contain hundreds of implementation-level
-                // object paths. The final executable is the user-facing
-                // artifact; keep the per-object inventory for --verbose.
-                // With --no-link the object/IR itself *is* the requested
-                // output, so continue reporting it at normal verbosity.
-                if verbose > 0 || args.no_link {
-                    println!("{}: {}", label, artifact.path.display());
-                }
-            }
-            OutputFormat::Json => {}
-        }
-        if artifact.cleanup_after_link {
-            obj_cleanup_paths.push(artifact.path.clone());
-        }
-        obj_fingerprints.push(Some(artifact.fingerprint));
-        obj_paths.push(artifact.path);
-    }
-
-    // Verbose codegen-cache stats. We print here (rather than in dev.rs
-    // alongside the parse-cache line) only when `parse_cache` is `None`
-    // — i.e. batch `perry compile` / `perry run` invocations. In the
-    // `perry dev` hot path, `run_with_parse_cache` is called with a
-    // `Some(cache)` and `dev.rs` prints both `parse cache:` and
-    // `codegen cache:` lines together after we return, so printing here
-    // would duplicate the codegen line. The env var matches the one
-    // `perry dev` uses so a single `PERRY_DEV_VERBOSE=1` turns on cache
-    // diagnostics everywhere.
-    if parse_cache.is_none()
-        && object_cache.is_enabled()
-        && std::env::var("PERRY_DEV_VERBOSE").ok().as_deref() == Some("1")
-    {
-        let h = object_cache.hits();
-        let m = object_cache.misses();
-        let total = h + m;
-        if total > 0 {
-            eprintln!("  • codegen cache: {}/{} hit ({} miss)", h, total, m);
-        }
-    }
+    let compile_results = module_job::run_all(
+        &module_pool,
+        module_jobs,
+        &codegen_budget,
+        &module_start_order,
+        &module_memory_estimates,
+        &codegen_modules,
+        &module_inputs,
+        &slice_shape_ids,
+        &compile_module_job,
+    );
+    let artifacts::Artifacts {
+        failed_modules,
+        object_cache_paths_reused,
+        object_cache_paths_stored,
+        object_temp_writes,
+        object_bytes_materialized,
+        obj_fingerprints,
+    } = artifacts::collect(
+        &args,
+        &codegen_modules,
+        compile_results,
+        &ctx,
+        format,
+        &mut obj_cleanup_paths,
+        &mut obj_paths,
+        &object_cache,
+        &parse_cache,
+        verbose,
+    )?;
 
     link_stage::finish(link_stage::LinkInputs {
         args,

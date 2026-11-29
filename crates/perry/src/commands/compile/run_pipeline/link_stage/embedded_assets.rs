@@ -3,6 +3,7 @@
 
 use super::super::*;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn link_object(
     args: &CompileArgs,
     bunfs_text_modules: &HashSet<String>,

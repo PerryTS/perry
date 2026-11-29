@@ -3,6 +3,7 @@
 
 use super::super::*;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn emit(
     component_host_lib: &Option<PathBuf>,
     ctx: &CompilationContext,

@@ -2,6 +2,7 @@
 
 use super::super::*;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn link(
     args: &CompileArgs,
     compiled_features: &Vec<String>,

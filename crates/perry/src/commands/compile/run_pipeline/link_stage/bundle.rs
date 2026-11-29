@@ -3,6 +3,7 @@
 
 use super::super::*;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn finish(
     app_bundle_id_owned: &Option<String>,
     args: &CompileArgs,

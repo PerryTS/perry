@@ -100,3 +100,59 @@ pub(super) fn prepare_module(
 
     compile_options::build(env, path, is_entry, init, routes)
 }
+
+/// Every module's final `CompileOptions`, prepared in parallel while the
+/// complete HIR graph is still available.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_all(
+    ctx: &CompilationContext,
+    module_pool: &rayon::ThreadPool,
+    codegen_modules: &[PathBuf],
+    prepare_module: &(impl Fn(&PathBuf, &perry_hir::Module, bool) -> Result<perry_codegen::CompileOptions, String>
+          + Sync),
+    constructor_contracts: &perry_codegen::ResolvedConstructorContracts,
+    program_facts: &Option<std::sync::Arc<perry_wpfacts::ProgramFacts>>,
+    accessor_symbol: &(impl Fn(
+        &str,
+        u32,
+        u32,
+        &str,
+        super::super::program_facts::Member,
+    ) -> Option<(String, perry_codegen::DirectAbi)>
+          + Sync),
+    program_layouts: &std::sync::Arc<perry_codegen::ProgramLayouts>,
+    realm_reach: &std::sync::Arc<perry_hir::realm_reach::RealmReach>,
+) -> Vec<Result<perry_codegen::CompileOptions, String>> {
+    let prepared_options: Vec<_> = module_pool.install(|| {
+        codegen_modules
+            .par_iter()
+            .map(|path| {
+                let hir_module = &ctx.native_modules[path];
+                let mut opts = prepare_module(path, hir_module, false)?;
+                constructor_contracts.apply(
+                    &compute_module_prefix(
+                        &path.to_string_lossy(),
+                        &ctx.project_root,
+                        &ctx.module_prefix_overrides,
+                    ),
+                    hir_module,
+                    &mut opts,
+                );
+                opts.program_facts =
+                    super::super::program_facts::view_for(&program_facts, path, &accessor_symbol);
+                opts.program_facts.dynamic_code_reach =
+                    ctx.patched_builtins.dynamic_code_reach.clone();
+                std::sync::Arc::make_mut(&mut opts.program_facts.elision).dynamic_code_reach =
+                    ctx.patched_builtins.dynamic_code_reach.clone();
+                std::sync::Arc::make_mut(&mut opts.program_facts.elision).namespace_pair_arms =
+                    ctx.patched_builtins.namespace_pairs_by_verdict();
+                opts.program_layouts = std::sync::Arc::clone(&program_layouts);
+                if opts.is_entry_module {
+                    opts.program_facts.realm_reach = Some(std::sync::Arc::clone(&realm_reach));
+                }
+                Ok::<_, String>(opts)
+            })
+            .collect::<Vec<_>>()
+    });
+    prepared_options
+}

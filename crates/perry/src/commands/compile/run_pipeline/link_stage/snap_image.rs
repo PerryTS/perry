@@ -23,6 +23,7 @@ pub(super) fn verify(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn prepare(
     args: &CompileArgs,
     compiled_features: &Vec<String>,
