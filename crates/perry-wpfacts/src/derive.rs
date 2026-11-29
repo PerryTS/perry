@@ -817,7 +817,18 @@ fn rule_m_problem(m: &Model, tm: TmplId, ts: &[Tok]) -> Option<String> {
                     }
                 }
             }
-            for &a in names {
+            // RULEM2: an instance of a class below `Q` whose chain up to
+            // `Q` overrides a followed method may run the override at the
+            // call (10.1.8 [[Get]] from its prototype, a subclass's first).
+            // Nothing its layout claims depends on that callee when `Q`'s
+            // birth is the one with every followed call a leak
+            // (`rule_m_free`) and every class from `tm` up to below `Q` took
+            // its own keys with the parent leaking (`birth_parent_leaks`):
+            // `Q`'s followed names put no obligation on `tm`'s prototypes.
+            let moot = !below.is_empty()
+                && m.rule_m_free.contains(&q)
+                && below.iter().all(|x| m.birth_parent_leaks.contains(x));
+            for &a in names.iter().filter(|_| !moot) {
                 for &d in &below {
                     if let Some(p) = proto(d) {
                         if pts_len(m.fields.get(&(p, a))) != 0
@@ -2875,6 +2886,18 @@ fn judge(
                 receivers.push(m.tok_name(t));
                 native_arms += 1;
             }
+            // BFRECV1: a call `ns.k( … )` on a module namespace exotic object
+            // of the program's own modules, under a name that resolves to one
+            // binding (`resolve_export`, ResolveExport 16.2.1.6.3: never
+            // ambiguous): [[Get]] gives that binding's current value
+            // (GetBindingValue, 10.4.6.8), which no [[Set]] or
+            // [[DefineOwnProperty]] of the namespace changes (10.4.6.6/9). The
+            // callee is the binding's field, checked below as any other
+            // member's value (13.3.6.2 EvaluateCall: `this` is the namespace).
+            TokKind::ModNs(_) if s.is_call && ns_call_binding(m, t, s.key).is_some() => {
+                receivers.push(m.tok_name(t));
+                callee.extend(ns_call_binding(m, t, s.key));
+            }
             other => {
                 receivers.push(m.tok_name(t));
                 let _ = other;
@@ -4824,9 +4847,9 @@ pub(crate) fn namespace_callee(
 /// this program's modules (`ns_own` names what each module exports itself;
 /// a unit's stand-in namespace has none), the key one each resolves to
 /// exactly one binding (`resolve_export`), no
-/// primitive, no ⊤. A call reads the binding the same way, but the solve
-/// lets an unproven call escape its namespace receiver to the callee
-/// (DECISIONS 116): the read alone is claimed.
+/// primitive, no ⊤. A call reads the binding the same way; its callee is
+/// that binding's value set, checked by the call rule (`ns_call_binding`,
+/// `callee_set`).
 fn ns_export(m: &Model, s: &crate::gen::ReadSite, toks: &[Tok], prim: u16) -> Option<Vec<String>> {
     if s.is_call || prim != 0 || toks.is_empty() || m.is_private_atom(s.key) {
         return None;
@@ -4837,6 +4860,20 @@ fn ns_export(m: &Model, s: &crate::gen::ReadSite, toks: &[Tok], prim: u16) -> Op
                 && matches!(resolve_export(m, t, s.key, &mut Vec::new()), Ok(Some(_)))
         })
         .then(|| toks.iter().map(|&t| m.tok_name(t)).collect())
+}
+
+/// BFRECV1: the node of the one binding name `a` of namespace `ns`
+/// resolves to (`resolve_export`), for a call `ns.a( … )`: the value its
+/// [[Get]] gives (10.4.6.8). `None` for a private name, an absent or
+/// ambiguous name, or a binding the solve made no field for.
+fn ns_call_binding(m: &Model, ns: Tok, a: Atom) -> Option<NodeId> {
+    if m.is_private_atom(a) {
+        return None;
+    }
+    match resolve_export(m, ns, a, &mut Vec::new()) {
+        Ok(Some(b)) => m.fields.get(&(b, a)).copied(),
+        _ => None,
+    }
 }
 
 /// ResolveExport (ECMA-262 16.2.1.6.3) of name `a` on the module of

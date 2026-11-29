@@ -2491,8 +2491,57 @@ impl Model {
                     }
                 }
             }
-            Cons::IdxMCall { idx, call, shape } => {
+            Cons::IdxMCall { idx, call, shape } => 'idxm: {
                 crate::family_reach::dispatch_route(self, |_| "a call under a computed key".into());
+                // A run's one key (a for-in run's key, rule REQLIT's Number:
+                // `key_nodes`): `o[k](...)` calls the method under that key
+                // alone, as `o.k(...)` does (ECMA-262 13.3.2.1 the property
+                // key is ToPropertyKey of the one value, 13.3.6.1
+                // EvaluateCall): the `MCall` rule, as `IdxLoad` reads that
+                // key (`idx_load_from`). The key of a run of one Number on an
+                // array-like (or ⊤) is any Number key, as there.
+                if let Some(&a) = self.key_nodes.get(&idx) {
+                    let num = self.num_run_key(idx).is_some();
+                    if prim != 0 && !self.nodes[n as usize].pts.contains_tok(TOP) {
+                        self.with_native(call, |m, call| {
+                            builtins::prim_method(m, prim, Key::Named(a), call)
+                        });
+                    }
+                    let mut rest = Vec::new();
+                    for &t in toks {
+                        if num && (t == TOP || self.is_array_like(t)) {
+                            rest.push(t);
+                            continue;
+                        }
+                        self.method_on(t, Key::Named(a), call);
+                    }
+                    for t in rest {
+                        if t == TOP || (self.is_marker(t) && !self.virt_protos.contains_key(&t)) {
+                            self.method_on(t, Key::any(), call);
+                            continue;
+                        }
+                        if self.idx_done.insert((idx, t, call, IDX_MCALL_TOKEN)) {
+                            self.mark_use(t, crate::model::MARK_ESCAPE);
+                            if self.index_needs_all_own_fields(t) {
+                                let own = self.key_fields(t, Key::Any(shape));
+                                self.bind_via(own, call, t);
+                            }
+                            if self.shape_may_be_numeric(shape) {
+                                self.plain_key(t, ChainAct::Call(call));
+                            }
+                            self.cons(
+                                idx,
+                                Cons::IdxKeyCall {
+                                    obj: t,
+                                    prim: 0,
+                                    call,
+                                    shape,
+                                },
+                            );
+                        }
+                    }
+                    break 'idxm;
+                }
                 // Primitive receivers (`MCall`'s rule): a number key calls
                 // a key a store into ⊤ wrote on their prototype.
                 if prim != 0 && !self.nodes[n as usize].pts.contains_tok(TOP) {
@@ -2832,9 +2881,12 @@ impl Model {
                 if index && self.index_store_done.insert((n, o, src, site, 1)) {
                     // A key that is one numeric literal and nothing else
                     // writes that index alone: a rest array's index slot
-                    // (`store_into`), any other holder's elements.
+                    // (`store_into`), an ordinary object's own property of
+                    // that name, any other holder's elements. So does the
+                    // key of a run of one Number (rule REQLIT, `key_nodes`).
                     let one = self
                         .num_literal_index(n)
+                        .or_else(|| self.num_run_key(n))
                         .filter(|_| prim == prim::NUM && index_strs.is_empty());
                     let ek = match one {
                         Some(i) => Key::Named(self.atom(&format!("[[Index{i}]]"))),

@@ -796,6 +796,13 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | Hard { .. }
             | Miss { .. }
             | DeleteKey { .. }
+            // Rule PXINV: what a Proxy receiver does under a computed key
+            // (`delete o[k]`, `Object.hasOwn(o, k)`) and the tests an
+            // invariant check runs are program rules too: a run's copy acts
+            // on the run's receiver and key.
+            | DeleteIdx { .. }
+            | OwnProp { .. }
+            | Meta { .. }
             | DefineKey { .. }
             | DefineAll { .. }
             | AddsKeys
