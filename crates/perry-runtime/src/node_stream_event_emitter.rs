@@ -648,8 +648,7 @@ pub(crate) fn new_events_object() -> f64 {
 }
 
 /// node's `OutgoingMessage` listener table: its commonly listened events
-/// preset to `undefined` on an ordinary object. A preset table puts the
-/// emitter in node's shape mode ([`keeps_removed_keys`]).
+/// preset to `undefined` on an ordinary object.
 pub(crate) fn new_outgoing_message_events_object() -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let events = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
@@ -661,12 +660,26 @@ pub(crate) fn new_outgoing_message_events_object() -> f64 {
     events.get_nanbox_f64()
 }
 
-/// node's `kShapeMode`: an emitter whose `_events` was preset (an ordinary
-/// object; the empty table is `{ __proto__: null }`) leaves a removed
-/// listener's key in place, `undefined`, instead of deleting it or resetting
-/// the table.
-pub(super) fn keeps_removed_keys(events: f64) -> bool {
-    !JSValue::from_bits(crate::object::js_object_get_prototype_of(events).to_bits()).is_null()
+/// A layout-born response's `EventEmitter.init` found its preset `_events`:
+/// shape mode, set once its native payload is attached (the payload cell
+/// holds the response's state record).
+#[no_mangle]
+pub extern "C" fn js_node_http_response_enter_shape_mode(response: f64) {
+    set_shape_mode(response, true);
+}
+
+/// Whether `target` is in node's shape mode (`Slot::ShapeMode`).
+pub(super) fn keeps_removed_keys(target: f64) -> bool {
+    super::get_hidden_value(target, super::Slot::ShapeMode)
+        .is_some_and(|mode| mode.to_bits() == super::TAG_TRUE)
+}
+
+/// `this[kShapeMode] = on`. Clearing writes only an emitter that has it, so
+/// an emitter that never preset its table gets no state for it.
+pub(crate) fn set_shape_mode(target: f64, on: bool) {
+    if on || keeps_removed_keys(target) {
+        super::set_hidden_value(target, super::Slot::ShapeMode, bool_value(on));
+    }
 }
 
 fn reset_events(target: f64) {
@@ -799,6 +812,8 @@ pub(crate) fn init_event_emitter_state_with_presence(
     if reset {
         reset_events(target.get_nanbox_f64());
     }
+    // node: a `_events` already present before init puts it in shape mode.
+    set_shape_mode(target.get_nanbox_f64(), !reset);
     let assign_max = birth.map(|p| p.own_max()).unwrap_or_else(|| {
         crate::value::js_is_truthy(state_get(
             target.get_nanbox_f64(),
@@ -1333,7 +1348,8 @@ pub(super) fn remove_stream_listener_for_event(stream: f64, event: f64, cb: f64)
             return false;
         }
         let remaining = adjust_events_count(target.get_nanbox_f64(), -1.0);
-        if keeps_removed_keys(events.get_nanbox_f64()) {
+        let shape_mode = keeps_removed_keys(target.get_nanbox_f64());
+        if shape_mode {
             set_key(
                 events.get_nanbox_f64(),
                 event.get_nanbox_f64(),
@@ -1347,7 +1363,7 @@ pub(super) fn remove_stream_listener_for_event(stream: f64, event: f64, cb: f64)
                 event.get_nanbox_f64(),
             );
         }
-        if remaining != 0.0 || keeps_removed_keys(events.get_nanbox_f64()) {
+        if remaining != 0.0 || shape_mode {
             // node announces `list.listener || listener`.
             if !is_undefined(get_event_named(
                 events.get_nanbox_f64(),
@@ -1438,6 +1454,7 @@ pub(super) fn remove_all_stream_listeners(stream: f64, event: f64, all: bool) {
                 );
             }
         }
+        set_shape_mode(target.get_nanbox_f64(), false);
         return;
     }
     if all {
@@ -1458,6 +1475,7 @@ pub(super) fn remove_all_stream_listeners(stream: f64, event: f64, all: bool) {
         let meta = name_key(b"removeListener");
         remove_all_via_method(target.get_nanbox_f64(), meta);
         reset_events(target.get_nanbox_f64());
+        set_shape_mode(target.get_nanbox_f64(), false);
         return;
     }
     let listeners = scope.root_nanbox_f64(get_key(events.get_nanbox_f64(), event.get_nanbox_f64()));
@@ -1569,10 +1587,6 @@ fn stream_event_names_array(stream: f64) -> *mut crate::array::ArrayHeader {
             let events = scope.root_nanbox_f64(events);
             let keys =
                 scope.root_nanbox_f64(crate::proxy::js_reflect_own_keys(events.get_nanbox_f64()));
-            if !keeps_removed_keys(events.get_nanbox_f64()) {
-                return super::raw_ptr_from_value(keys.get_nanbox_f64())
-                    as *mut crate::array::ArrayHeader;
-            }
             // A removed listener leaves its key, `undefined`; it names no event.
             let keys_at = || super::raw_ptr_from_value(keys.get_nanbox_f64()) as *const _;
             let len = crate::array::js_array_length(keys_at());

@@ -91,6 +91,9 @@ stream_slots! {
     Ended,
     /// An emitter's `captureRejections` flag (node's `this[kCapture]`).
     CaptureRejections,
+    /// node's `kShapeMode`: `EventEmitter.init` found a preset `_events`, so a
+    /// removed listener leaves its key, `undefined`; `removeAllListeners` ends it.
+    ShapeMode,
     Disturbed,
     PipeNoEnd,
     PipeEndPending,
