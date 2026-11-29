@@ -435,7 +435,7 @@ fn getter_only_accessor_owner_name(receiver: f64, key: &str) -> Option<String> {
 fn inherited_constructor_name(receiver: f64) -> Option<String> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
-    if chain_has_accessor(receiver.get_nanbox_f64(), "constructor") {
+    if chain_may_run_user_code(receiver.get_nanbox_f64(), "constructor") {
         return None;
     }
     let constructor = scope.root_nanbox_f64(unsafe {
@@ -446,7 +446,7 @@ fn inherited_constructor_name(receiver: f64) -> Option<String> {
         )
     });
     if !crate::JSValue::from_bits(constructor.get_nanbox_f64().to_bits()).is_pointer()
-        || chain_has_accessor(constructor.get_nanbox_f64(), "name")
+        || chain_may_run_user_code(constructor.get_nanbox_f64(), "name")
     {
         return None;
     }
@@ -459,12 +459,16 @@ fn inherited_constructor_name(receiver: f64) -> Option<String> {
     key_to_rust_string(name).filter(|name| !name.is_empty())
 }
 
-/// Whether `key` resolves to an accessor anywhere on `value`'s chain.
-fn chain_has_accessor(value: f64, key: &str) -> bool {
+/// Whether reading `key` through `value`'s chain may run user code: an
+/// accessor, a Proxy, or a chain too deep to scan.
+fn chain_may_run_user_code(value: f64, key: &str) -> bool {
     let scope = crate::gc::RuntimeHandleScope::new();
     let cur = scope.root_nanbox_f64(value);
     for _ in 0..64 {
         let v = cur.get_nanbox_f64();
+        if crate::proxy_hooks::proxy_is_proxy(v) != 0 {
+            return true;
+        }
         let js = crate::JSValue::from_bits(v.to_bits());
         if !js.is_pointer() {
             return false;
@@ -474,7 +478,7 @@ fn chain_has_accessor(value: f64, key: &str) -> bool {
         }
         cur.set_nanbox_f64(crate::object::js_object_get_prototype_of(v));
     }
-    false
+    true
 }
 
 #[cfg(test)]
