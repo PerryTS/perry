@@ -8,7 +8,7 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 
 | file:line | kind | value and producer |
 |---|---|---|
-| `derive.rs:35` | read/map | read: tests or masks the fact, seeds nothing |
+| `derive/template/facts.rs:25` | read/map | read: tests or masks the fact, seeds nothing |
 | `gen_rest.rs:158` | seed | native-module `array.push` new length: perry-runtime array/push_pop.rs js_array_push_f64 (length re-read, `as f64`) |
 | `gen_rest.rs:170` | seed | native-module receiver method count: perry-runtime returns `as f64` (gen_rest.rs:166 comment); NUM joined with the call's own result node |
 | `gen_rest.rs:545` | seed | Expr::DateNow: perry-runtime date.rs js_date_now (f64 ms) |
