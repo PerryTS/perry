@@ -134,6 +134,7 @@ mod fill_births;
 mod first_store_order;
 mod fn_inst_default_proto;
 mod fn_intrinsic_proto;
+mod fn_proto_members;
 mod folded_call_own;
 mod for_guard_narrow;
 mod for_in_enumerable_keys;
