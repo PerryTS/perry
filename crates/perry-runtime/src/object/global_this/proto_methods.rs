@@ -1627,18 +1627,6 @@ pub(super) fn web_webfetch_proto_methods(builtin_name: &str, proto_obj: *mut Obj
             unsafe { install_web_builtin_to_string_tag(proto_obj, "Headers") };
         }
         "Request" | "Response" => {
-            install_noop_proto_methods(
-                proto_obj,
-                &[
-                    ("arrayBuffer", realm_noop_arraybuffer_0_metadata!(length)),
-                    ("blob", realm_noop_blob_0_metadata!(length)),
-                    ("bytes", realm_noop_bytes_0_metadata!(length)),
-                    ("clone", realm_noop_clone_0_metadata!(length)),
-                    ("formData", realm_noop_formdata_0_metadata!(length)),
-                    ("json", realm_noop_json_0_metadata!(length)),
-                    ("text", realm_noop_text_0_metadata!(length)),
-                ],
-            );
             // Web Fetch accessors must be visible as accessor descriptors on
             // the intrinsic prototype, not just as compiler-known handle
             // fields. Libraries such as srvx copy `Response.prototype`
@@ -1649,15 +1637,15 @@ pub(super) fn web_webfetch_proto_methods(builtin_name: &str, proto_obj: *mut Obj
             // is ever pulled.
             let accessors: &[&str] = if builtin_name == "Response" {
                 &[
-                    "body",
-                    "bodyUsed",
-                    "headers",
-                    "ok",
-                    "redirected",
-                    "status",
-                    "statusText",
                     "type",
                     "url",
+                    "redirected",
+                    "status",
+                    "ok",
+                    "statusText",
+                    "headers",
+                    "body",
+                    "bodyUsed",
                 ]
             } else {
                 &[
@@ -1683,6 +1671,24 @@ pub(super) fn web_webfetch_proto_methods(builtin_name: &str, proto_obj: *mut Obj
                 for name in accessors {
                     install_fetch_prototype_getter(proto_obj, name);
                 }
+            }
+            install_noop_proto_methods(
+                proto_obj,
+                &[
+                    ("clone", realm_noop_clone_0_metadata!(length)),
+                    ("blob", realm_noop_blob_0_metadata!(length)),
+                    ("arrayBuffer", realm_noop_arraybuffer_0_metadata!(length)),
+                    ("text", realm_noop_text_0_metadata!(length)),
+                    ("json", realm_noop_json_0_metadata!(length)),
+                    ("formData", realm_noop_formdata_0_metadata!(length)),
+                    ("bytes", realm_noop_bytes_0_metadata!(length)),
+                ],
+            );
+            if builtin_name == "Response" {
+                install_noop_proto_methods(
+                    proto_obj,
+                    &[("textStream", realm_noop_textstream_0_metadata!(length))],
+                );
             }
             unsafe { install_web_builtin_to_string_tag(proto_obj, builtin_name) };
         }

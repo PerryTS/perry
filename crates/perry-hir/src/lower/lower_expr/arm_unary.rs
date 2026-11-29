@@ -374,13 +374,16 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
                     // already does). Fold the literal-read typeof to
                     // "function" to match Node. The call form
                     // (`req.json()`) is unaffected.
+                    let native_instance = ctx.lookup_native_instance(obj_name);
                     if matches!(
-                        ctx.lookup_native_instance(obj_name),
+                        native_instance,
                         Some(("Request", "Request")) | Some(("fetch", "Response"))
                     ) && matches!(
                         prop_name,
                         "json" | "text" | "arrayBuffer" | "blob" | "bytes" | "formData" | "clone"
-                    ) {
+                    ) || native_instance == Some(("fetch", "Response"))
+                        && prop_name == "textStream"
+                    {
                         return Ok(Expr::String("function".to_string()));
                     }
                     // #677: `typeof Function.prototype` → "object".

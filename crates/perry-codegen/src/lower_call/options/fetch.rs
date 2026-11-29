@@ -420,6 +420,12 @@ pub(in crate::lower_call) fn lower_fetch_native_method(
                     .call(DOUBLE, "js_response_clone", &[(DOUBLE, &recv_handle)]);
                 return Ok(Some(out));
             }
+            "textStream" => {
+                let out =
+                    ctx.block()
+                        .call(DOUBLE, "js_response_text_stream", &[(DOUBLE, &recv_handle)]);
+                return Ok(Some(out));
+            }
             "arrayBuffer" => {
                 let blk = ctx.block();
                 let promise = blk.call(I64, "js_response_array_buffer", &[(DOUBLE, &recv_handle)]);

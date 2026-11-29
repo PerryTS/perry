@@ -513,7 +513,7 @@ pub fn dispatch_response_property(resp_id: usize, prop: &str) -> Option<f64> {
     }
     if matches!(
         prop,
-        "text" | "json" | "arrayBuffer" | "blob" | "bytes" | "formData" | "clone"
+        "text" | "json" | "arrayBuffer" | "blob" | "bytes" | "formData" | "clone" | "textStream"
     ) {
         FETCH_RESPONSES.lock().unwrap().get(&resp_id)?;
         unsafe extern "C" {
@@ -531,6 +531,7 @@ pub fn dispatch_response_property(resp_id: usize, prop: &str) -> Option<f64> {
             "bytes" => b"bytes",
             "formData" => b"formData",
             "clone" => b"clone",
+            "textStream" => b"textStream",
             _ => unreachable!(),
         };
         return Some(unsafe {
@@ -629,6 +630,7 @@ pub fn dispatch_response_method(resp_id: usize, method: &str, _args: &[f64]) -> 
                 Some(f64::from_bits(JSValue::pointer(promise as *mut u8).bits()))
             }
             "clone" => Some(js_response_clone(resp_f64)),
+            "textStream" => Some(js_response_text_stream(resp_f64)),
             _ => None,
         }
     }
