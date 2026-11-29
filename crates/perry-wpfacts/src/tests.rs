@@ -339,6 +339,7 @@ mod st2;
 mod stop_native_report;
 mod static_call_value;
 mod step_done;
+mod storestab1;
 mod string_prefix_keys;
 mod summary;
 mod super_heritage;
