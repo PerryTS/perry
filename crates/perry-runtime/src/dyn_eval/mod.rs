@@ -838,7 +838,7 @@ fn extract_wrapper_fn(module: ast::Module) -> Option<ast::Function> {
 /// a dynamic scope (`perry_hir::lower::dynamic_eval`): the eval's `var`s and
 /// functions are declared there, between the function's own bindings and the
 /// enclosing ones. Otherwise it is undefined and `outer` is unused.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_eval_in_scope(
     source: f64,
     own: f64,

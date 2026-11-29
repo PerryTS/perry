@@ -6,7 +6,7 @@ pub(super) struct ClientRequestSurfaceState {
     destroyed: bool,
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_class_method_bind(
         instance: f64,
         method_name_ptr: *const u8,
@@ -335,7 +335,7 @@ fn string_arg(args: &[f64], index: usize) -> Option<String> {
         .and_then(|value| unsafe { extract_string_value(value) })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ext_http_client_request_is_handle(handle: Handle) -> i32 {
     if is_client_request_handle(handle) {
         1
@@ -344,7 +344,7 @@ pub extern "C" fn js_ext_http_client_request_is_handle(handle: Handle) -> i32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_client_request_get_header(
     handle: Handle,
     name_ptr: *const StringHeader,
@@ -355,7 +355,7 @@ pub unsafe extern "C" fn js_http_client_request_get_header(
         .unwrap_or_else(undefined_value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_client_request_has_header(
     handle: Handle,
     name_ptr: *const StringHeader,
@@ -366,7 +366,7 @@ pub unsafe extern "C" fn js_http_client_request_has_header(
     bool_value(has)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_client_request_remove_header(
     handle: Handle,
     name_ptr: *const StringHeader,
@@ -377,22 +377,22 @@ pub unsafe extern "C" fn js_http_client_request_remove_header(
     undefined_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_get_header_names(handle: Handle) -> f64 {
     headers_array(handle, false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_get_raw_header_names(handle: Handle) -> f64 {
     headers_array(handle, true)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_get_headers(handle: Handle) -> f64 {
     headers_object(handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_abort(handle: Handle) -> f64 {
     if is_client_request_handle(handle) {
         let already = with_state_mut(handle, |state| {
@@ -419,7 +419,7 @@ pub extern "C" fn js_http_client_request_abort(handle: Handle) -> f64 {
     undefined_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_destroy(handle: Handle, _error: f64) -> Handle {
     if !is_client_request_handle(handle) {
         return handle;
@@ -486,7 +486,7 @@ pub extern "C" fn js_http_client_request_destroy(handle: Handle, _error: f64) ->
     handle
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_noop_undefined(
     handle: Handle,
     _arg0: f64,
@@ -501,7 +501,7 @@ pub extern "C" fn js_http_client_request_noop_undefined(
 ///
 /// # Safety
 /// FFI entry; `handle` must be a live `ClientRequestHandle` id (or absent).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_client_request_flush_headers(
     handle: Handle,
     _arg0: f64,
@@ -511,43 +511,43 @@ pub unsafe extern "C" fn js_http_client_request_flush_headers(
     undefined_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_aborted(handle: Handle) -> f64 {
     state_bool(handle, "aborted")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_destroyed(handle: Handle) -> f64 {
     state_bool(handle, "destroyed")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_finished(handle: Handle) -> f64 {
     state_bool(handle, "finished")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_reused_socket(handle: Handle) -> f64 {
     state_bool(handle, "reusedSocket")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_max_headers_count(handle: Handle) -> f64 {
     let _ = handle;
     null_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_writable_ended(handle: Handle) -> f64 {
     state_bool(handle, "writableEnded")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_writable_finished(handle: Handle) -> f64 {
     state_bool(handle, "writableFinished")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_socket(handle: Handle) -> f64 {
     socket_value(handle)
 }
@@ -857,7 +857,7 @@ fn dispatch_method(handle: Handle, method: &str, args: &[f64]) -> Option<f64> {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_client_request_dispatch_property(
     handle: Handle,
     property_ptr: *const u8,
@@ -870,7 +870,7 @@ pub unsafe extern "C" fn js_ext_http_client_request_dispatch_property(
     dispatch_property(handle, &property).unwrap_or_else(undefined_value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_client_request_dispatch_method(
     handle: Handle,
     method_ptr: *const u8,

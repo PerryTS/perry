@@ -62,7 +62,7 @@ fn enqueue(msg: String, duration_ms: u32) {
 /// The pointer is valid until the next `perry_watchos_toast_dismiss`
 /// or process exit; the Swift caller must copy if it needs to outlive
 /// either.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_toast_active_text() -> *const std::ffi::c_char {
     if let Ok(q) = TOAST_QUEUE.lock() {
         if let Some(front) = q.front() {
@@ -73,7 +73,7 @@ pub extern "C" fn perry_watchos_toast_active_text() -> *const std::ffi::c_char {
 }
 
 /// Duration in ms of the front toast (0 if none).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_toast_active_duration_ms() -> u32 {
     if let Ok(q) = TOAST_QUEUE.lock() {
         if let Some(front) = q.front() {
@@ -85,14 +85,14 @@ pub extern "C" fn perry_watchos_toast_active_duration_ms() -> u32 {
 
 /// Sequence counter that bumps on every state change. Swift uses this
 /// (alongside the active text pointer) to drive re-renders.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_toast_seq() -> u64 {
     TOAST_SEQ.load(Ordering::SeqCst)
 }
 
 /// Pop the front toast (called by SwiftUI when the display interval
 /// elapses).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_toast_dismiss() {
     if let Ok(mut q) = TOAST_QUEUE.lock() {
         q.pop_front();

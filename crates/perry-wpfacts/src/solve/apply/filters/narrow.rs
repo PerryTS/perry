@@ -1,0 +1,237 @@
+//! Guards, record-entry and spread filters, and type narrowing.
+
+use super::*;
+
+impl Model {
+    pub(in crate::solve::apply) fn apply_narrow(
+        &mut self,
+        n: NodeId,
+        c: &Cons,
+        toks: Tokens<'_>,
+        prim: u16,
+    ) {
+        match *c {
+            Cons::Guard { test, from, dst } => {
+                // The intrinsic buffer constructor a failed `instanceof`
+                // narrows by (`Cons::NotBuffer`): any other value admits.
+                let ctor = match test {
+                    guard::NOT_BUFFER_CTOR => {
+                        Some(self.tok(TokKind::Builtin(BuiltinNs::ArrayBuffer)))
+                    }
+                    guard::NOT_SHARED_BUFFER_CTOR => {
+                        Some(self.tok(TokKind::Builtin(BuiltinNs::SharedArrayBuffer)))
+                    }
+                    guard::NOT_OBJECT_CTOR => Some(self.tok(TokKind::Builtin(BuiltinNs::Object))),
+                    guard::NOT_ERROR_CTOR => Some(self.tok(TokKind::Builtin(BuiltinNs::Error))),
+                    _ => None,
+                };
+                // A marker beside its values is no value (DECISIONS 74):
+                // the test waits for them, and fires if the marker leaves
+                // (75). A marker with none beside it holds anything.
+                let admits = prim & guard::prims(test) != 0
+                    || toks.iter().any(|&t| {
+                        t == TOP
+                            || if self.is_marker(t) {
+                                !self.beside_values(t)
+                            } else if let Some(c) = ctor {
+                                t != c
+                            } else if test == guard::NOT_CALLABLE {
+                                !crate::builtins::surely_callable(self, t)
+                            } else {
+                                guard::objects(test)
+                            }
+                    });
+                if admits {
+                    self.edge(from, dst);
+                } else {
+                    for &t in toks {
+                        if self.beside_markers.contains(&t) {
+                            self.beside_guard.entry(t).or_default().push((from, dst));
+                        }
+                    }
+                }
+            }
+            // Rule RP2: an ordinary Array the runtime takes the array arm
+            // for is held back (`solve/record_entry.rs`).
+            Cons::RecordEntry { dst } => {
+                for &t in toks {
+                    if self.record_entry_holds(t) {
+                        if !self.record_entry_held.contains(&(t, dst)) {
+                            self.record_entry_held.push((t, dst));
+                        }
+                    } else {
+                        self.add_tok(dst, t);
+                    }
+                }
+                if prim != 0 {
+                    let strs = self.nodes[n as usize].strs;
+                    let saved = self.cur_range.replace(self.rg(n));
+                    self.add_s(dst, &[], prim, strs);
+                    self.cur_range = saved;
+                }
+            }
+            // Rule RP2-false: the array arm sees only a value the runtime
+            // may take it for (`solve/record_entry.rs`); a primitive never.
+            // Rule SPREAD-POS: a token the call binds by position is held
+            // back from the join (`solve/record_entry.rs`).
+            Cons::SpreadOther { dst } => {
+                for &t in toks {
+                    if self.spread_positional(t) {
+                        if !self.spread_other_held.contains(&(t, dst)) {
+                            self.spread_other_held.push((t, dst));
+                        }
+                    } else {
+                        self.add_tok(dst, t);
+                    }
+                }
+                if prim != 0 {
+                    let strs = self.nodes[n as usize].strs;
+                    let saved = self.cur_range.replace(self.rg(n));
+                    self.add_s(dst, &[], prim, strs);
+                    self.cur_range = saved;
+                }
+            }
+            Cons::SpreadForeign { tm, dst } => {
+                for &t in toks {
+                    let own =
+                        t != TOP && matches!(self.toks[t as usize], TokKind::Obj(x, _) if x == tm);
+                    if !own {
+                        self.add_tok(dst, t);
+                    }
+                }
+            }
+            Cons::SpreadPosSrc { dst } => {
+                for &t in toks {
+                    if self.spread_pos_kind(t) {
+                        self.add_tok(dst, t);
+                    }
+                }
+            }
+            Cons::ArrayRecordEntry { dst } => {
+                for &t in toks {
+                    if self.array_arm_may_see(t) {
+                        self.add_tok(dst, t);
+                    }
+                }
+            }
+            Cons::Defined { dst }
+            | Cons::NotNullish { dst }
+            | Cons::NotUndefined { dst }
+            | Cons::NotNull { dst } => {
+                let strip = match c {
+                    Cons::Defined { .. } | Cons::NotUndefined { .. } => prim::UNDEF,
+                    Cons::NotNull { .. } => prim::NULL,
+                    _ => prim::NULL | prim::UNDEF,
+                };
+                for &t in toks {
+                    self.add_tok(dst, t);
+                }
+                if prim & !strip != 0 {
+                    // A filter of the host's values: its Numbers keep the
+                    // host's interval, its strings the host's constants.
+                    let strs = self.nodes[n as usize].strs;
+                    let saved = self.cur_range.replace(self.rg(n));
+                    self.add_s(dst, &[], prim & !strip, strs);
+                    self.cur_range = saved;
+                }
+            }
+            // Rule T6: the primitives of `mask`; ⊤ and markers (values
+            // of other units, which may be of that type) pass, no other
+            // token (an object's typeof is "object" or "function").
+            Cons::TypeIs { mask, dst } => {
+                for &t in toks {
+                    if t == TOP || self.is_marker(t) {
+                        self.add_tok(dst, t);
+                    }
+                }
+                if prim & mask != 0 {
+                    let strs = self.nodes[n as usize].strs;
+                    let saved = self.cur_range.replace(self.rg(n));
+                    self.add_s(dst, &[], prim & mask, strs);
+                    self.cur_range = saved;
+                }
+            }
+            Cons::ProtoObjects { dst } => {
+                for &t in toks {
+                    self.add_tok(dst, t);
+                }
+                if prim & prim::NULL != 0 {
+                    self.add_prim(dst, prim::NULL);
+                }
+            }
+            Cons::NotBuffer { shared, dst } => {
+                let kind = if shared {
+                    "SharedArrayBuffer"
+                } else {
+                    "ArrayBuffer"
+                };
+                for &t in toks {
+                    let buffer = match self.toks[t as usize] {
+                        TokKind::Obj(tm, _) => matches!(
+                            self.tmpls[tm as usize].kind,
+                            TmplKind::BObj { what, .. } if what == kind
+                        ),
+                        _ => false,
+                    };
+                    if !buffer {
+                        self.add_tok(dst, t);
+                    }
+                }
+                if prim != 0 {
+                    let strs = self.nodes[n as usize].strs;
+                    let saved = self.cur_range.replace(self.rg(n));
+                    self.add_s(dst, &[], prim, strs);
+                    self.cur_range = saved;
+                }
+            }
+            // Rule T7: every value but `%Object.prototype%`.
+            Cons::NotObjectProto { dst } => {
+                for &t in toks {
+                    if !matches!(self.toks[t as usize], TokKind::ObjectProto) {
+                        self.add_tok(dst, t);
+                    }
+                }
+                if prim != 0 {
+                    let strs = self.nodes[n as usize].strs;
+                    let saved = self.cur_range.replace(self.rg(n));
+                    self.add_s(dst, &[], prim, strs);
+                    self.cur_range = saved;
+                }
+            }
+            // Rule NOT-ERROR (`solve/not_error.rs`): every value but the
+            // ones whose chain surely reaches `%Error.prototype%`; a dropped
+            // token is held for `settle_not_error`.
+            Cons::NotError { hook, dst } => {
+                for &t in toks {
+                    if self.not_error_drops(t, hook) {
+                        if self.not_error_seen.insert((t, hook, dst)) {
+                            self.not_error_held.push((t, hook, dst));
+                        }
+                    } else {
+                        self.add_tok(dst, t);
+                    }
+                }
+                if prim != 0 {
+                    let strs = self.nodes[n as usize].strs;
+                    let saved = self.cur_range.replace(self.rg(n));
+                    self.add_s(dst, &[], prim, strs);
+                    self.cur_range = saved;
+                }
+            }
+            Cons::NotRegExp { dst } => {
+                for &t in toks {
+                    if !self.is_regexp_tok(t) {
+                        self.add_tok(dst, t);
+                    }
+                }
+                if prim != 0 {
+                    let strs = self.nodes[n as usize].strs;
+                    let saved = self.cur_range.replace(self.rg(n));
+                    self.add_s(dst, &[], prim, strs);
+                    self.cur_range = saved;
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+}

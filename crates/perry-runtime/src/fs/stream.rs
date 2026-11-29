@@ -1472,25 +1472,25 @@ fn create_utf8_stream_with_state(state: Utf8StreamState) -> f64 {
     value.get_nanbox_f64()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_create_write_stream(path_value: f64, options_value: f64) -> f64 {
     let state = init_write_state_from_options(path_value, options_value, None);
     create_write_stream_with_state(state)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_create_read_stream(path_value: f64, options_value: f64) -> f64 {
     let state = init_read_state_from_options(path_value, options_value, None);
     create_read_stream_with_state(state)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_utf8_stream_new(options_value: f64) -> f64 {
     let state = utf8_initial_state(options_value);
     create_utf8_stream_with_state(state)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_utf8_stream_call_without_new(_options_value: f64) -> f64 {
     throw_plain_type_error_value("Class constructor Utf8Stream cannot be invoked without 'new'")
 }

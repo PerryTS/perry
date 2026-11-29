@@ -341,7 +341,7 @@ fn iterator_set_error(iterator: f64, err: f64) {
 static READABLE_HANDLE_PREDICATE: std::sync::atomic::AtomicPtr<()> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_readable_handle_predicate(f: unsafe extern "C" fn(i64) -> i32) {
     READABLE_HANDLE_PREDICATE.store(f as *mut (), std::sync::atomic::Ordering::Relaxed);
 }
@@ -1090,7 +1090,7 @@ pub(super) fn build_readable_async_iterator(stream: f64, destroy_on_return: bool
 /// `is not iterable` and yield nothing, so Next.js's `requestToBodyStream` read
 /// an empty POST body and Auth.js rejected every credentials login with
 /// `MissingCSRF`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_make_single_value_async_iterator(value: f64) -> f64 {
     let methods = [
         ("next", crate::fn_info!(single_value_iterator_next, 0)),

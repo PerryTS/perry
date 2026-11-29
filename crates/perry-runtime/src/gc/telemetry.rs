@@ -33,7 +33,7 @@ pub(crate) fn gc_log_enabled() -> bool {
 // Otherwise Mach-O retains their resolver functions without the installer.
 crate::perry_thread_local! {
     /// Which pacing arm made the pending old-reclaim full due, for the log line.
-    #[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_gcdiag")]
+    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_gcdiag"))]
     static OLD_RECLAIM_WHY: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
 }
 

@@ -161,13 +161,40 @@ fn every_seed_text_has_a_cause() {
     );
 }
 
+/// The files that hold the legacy verdict reasons: `derive.rs` and the
+/// modules split out of it.
+const VERDICT_REASON_FILES: &[&str] = &[
+    "src/derive.rs",
+    "src/derive/lookup.rs",
+    "src/derive/callee.rs",
+    "src/derive/absence/chain.rs",
+    "src/derive/absence/json.rs",
+    "src/derive/absence/own_data.rs",
+    "src/derive/absence/family.rs",
+    "src/derive/site/facts.rs",
+    "src/derive/site/build.rs",
+    "src/derive/site/lengths.rs",
+    "src/derive/site/judge.rs",
+    "src/derive/site/accessor.rs",
+    "src/derive/store/judge.rs",
+    "src/derive/store/sets.rs",
+    "src/derive/store/targets.rs",
+    "src/derive/template/facts.rs",
+    "src/derive/template/statics.rs",
+    "src/derive/template/chain.rs",
+    "src/derive/template/order.rs",
+    "src/derive/template/build.rs",
+    "src/derive/template/fields.rs",
+];
+
 /// Every legacy verdict reason of `derive.rs` names a cause.
 #[test]
 fn every_verdict_reason_has_a_cause() {
-    let s = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/derive.rs"),
-    )
-    .unwrap();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let s: String = VERDICT_REASON_FILES
+        .iter()
+        .map(|f| std::fs::read_to_string(dir.join(f)).unwrap())
+        .collect();
     let mut n = 0;
     for (at, _) in s.match_indices("\"") {
         let rest = &s[at + 1..];
@@ -210,11 +237,11 @@ fn every_verdict_reason_has_a_cause() {
 }
 
 macro_rules! cause_test {
-    (unseen $name:ident, $cause:literal, $kind:literal, $key:literal, $src:expr) => {
+    (unseen $name:ident, $cause:literal, $kind:literal, $key:literal, $src:expr_2021) => {
         // The program loads an unseen module: `hostFn` is its function.
         cause_test!($name, $cause, $kind, $key, &unseen($src));
     };
-    ($name:ident, $cause:literal, $kind:literal, $key:literal, $src:expr) => {
+    ($name:ident, $cause:literal, $kind:literal, $key:literal, $src:expr_2021) => {
         #[test]
         fn $name() {
             let pf = whole($src);
@@ -231,7 +258,7 @@ macro_rules! cause_test {
 
 /// A legacy verdict names the failed obligation (its operands are known).
 macro_rules! verdict_test {
-    ($name:ident, $cause:ident, $key:literal, $src:expr) => {
+    ($name:ident, $cause:ident, $key:literal, $src:expr_2021) => {
         #[test]
         fn $name() {
             let pf = whole($src);

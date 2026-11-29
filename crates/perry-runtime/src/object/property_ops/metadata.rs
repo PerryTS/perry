@@ -4,7 +4,7 @@ use std::collections::HashSet;
 mod storage;
 use storage::{lookup, metadata_record, own_keys, storage_key};
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_define_metadata(
     key: f64,
     value: f64,
@@ -60,22 +60,22 @@ fn coerced_lookup(key: f64, target: f64, property_key: f64, inherited: bool) -> 
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_get_metadata(key: f64, target: f64, property_key: f64) -> f64 {
     coerced_lookup(key, target, property_key, true).unwrap_or_else(|| f64::from_bits(TAG_UNDEFINED))
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_get_own_metadata(key: f64, target: f64, property_key: f64) -> f64 {
     coerced_lookup(key, target, property_key, false)
         .unwrap_or_else(|| f64::from_bits(TAG_UNDEFINED))
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_has_metadata(key: f64, target: f64, property_key: f64) -> f64 {
     let found = coerced_lookup(key, target, property_key, true)
         .is_some_and(|v| v.to_bits() != TAG_UNDEFINED);
     f64::from_bits(if found { TAG_TRUE } else { TAG_FALSE })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_has_own_metadata(key: f64, target: f64, property_key: f64) -> f64 {
     f64::from_bits(
         if coerced_lookup(key, target, property_key, false).is_some() {
@@ -85,7 +85,7 @@ pub extern "C" fn js_reflect_has_own_metadata(key: f64, target: f64, property_ke
         },
     )
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_delete_metadata(key: f64, target: f64, property_key: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let key = scope.root_nanbox_f64(key);
@@ -110,11 +110,11 @@ pub extern "C" fn js_reflect_delete_metadata(key: f64, target: f64, property_key
     };
     f64::from_bits(if deleted { TAG_TRUE } else { TAG_FALSE })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_get_metadata_keys(target: f64, property_key: f64) -> f64 {
     metadata_keys_for(target, property_key, true)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_get_own_metadata_keys(target: f64, property_key: f64) -> f64 {
     metadata_keys_for(target, property_key, false)
 }

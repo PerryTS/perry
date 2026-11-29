@@ -232,7 +232,7 @@ pub extern "C" fn js_vm_module_call() -> f64 {
     throw_type_error_no_code("Class constructor Module cannot be invoked without 'new'")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_vm_module_constructor_error() -> f64 {
     throw_type_error_no_code("Module is not a constructor")
 }

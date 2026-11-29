@@ -17,7 +17,7 @@ use std::sync::Mutex;
 // NDK libandroid: turn a Java `android.view.Surface` into a native window the
 // GPU backend (wgpu) can build a swapchain on.
 #[link(name = "android")]
-extern "C" {
+unsafe extern "C" {
     fn ANativeWindow_fromSurface(
         env: *mut jni::sys::JNIEnv,
         surface: jni::sys::jobject,

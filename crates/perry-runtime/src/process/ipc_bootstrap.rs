@@ -78,8 +78,8 @@ pub(crate) fn process_ipc_ensure_initialized() {
     let fd_var = std::env::var("NODE_CHANNEL_FD").ok();
     let serialization_mode =
         std::env::var("NODE_CHANNEL_SERIALIZATION_MODE").unwrap_or_else(|_| "json".to_string());
-    std::env::remove_var("NODE_CHANNEL_FD");
-    std::env::remove_var("NODE_CHANNEL_SERIALIZATION_MODE");
+    unsafe { std::env::remove_var("NODE_CHANNEL_FD") };
+    unsafe { std::env::remove_var("NODE_CHANNEL_SERIALIZATION_MODE") };
 
     super::ipc_hooks::initialize_channel(fd_var, &serialization_mode);
 

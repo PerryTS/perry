@@ -8,11 +8,11 @@ fn ordering(order: std::cmp::Ordering) -> i32 {
         std::cmp::Ordering::Greater => 1,
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_cmp(a: *const BigIntHeader, b: *const BigIntHeader) -> i32 {
     ordering(bigint_integer(a).cmp(&bigint_integer(b)))
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_eq(a: *const BigIntHeader, b: *const BigIntHeader) -> i32 {
     let a = clean_bigint_ptr(a);
     let b = clean_bigint_ptr(b);

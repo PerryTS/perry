@@ -2,6 +2,7 @@
 //! The source type is only a candidate hint: the captured shape verdict and
 //! the existing packed receiver/element guard both gate the native copy.
 use super::*;
+use crate::loop_purity::body_needs_asm_barrier;
 use perry_hir::{CompareOp, Expr};
 
 pub(super) fn lower(

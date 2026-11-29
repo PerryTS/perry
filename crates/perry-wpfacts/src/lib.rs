@@ -37,7 +37,7 @@ mod element_keys;
 pub mod family_reach;
 pub mod field_read_calls;
 mod fill_births;
-mod gen;
+mod r#gen;
 mod gen_call;
 mod gen_cjs;
 mod gen_const;
@@ -515,12 +515,12 @@ fn generate<'a>(
     act: Option<model::Act>,
     hold: Hold,
     t0: std::time::Instant,
-) -> (gen::Gen<'a>, f64, std::time::Instant) {
+) -> (r#gen::Gen<'a>, f64, std::time::Instant) {
     let loud = act.as_ref().is_none_or(|a| a.fixed || a.inert);
     // Node IDs name the final observed model. Never apply its diagnostic
     // suppression selector to intermediate liveness models with other IDs.
     let birth_census = cfg.diagnostics && loud && cfg.birth_census;
-    let mut g = gen::Gen::new_observed(
+    let mut g = r#gen::Gen::new_observed(
         sorted.to_vec(),
         cfg.relations && loud,
         cfg.explain && loud,
@@ -595,9 +595,9 @@ fn generate<'a>(
     g.m.key_sign_sabotage = cfg.sabotage.as_deref() == Some("keysign");
     g.m.wide_keys = element_keys::wide_enabled();
     g.m.slice_births = builtins::slice_births_enabled();
-    g.m.inbounds_store = gen::in_bounds::enabled();
+    g.m.inbounds_store = r#gen::in_bounds::enabled();
     g.m.inbounds_sabotage = cfg.sabotage.as_deref() == Some("inbounds");
-    gen::in_bounds::configure_read(&mut g.m, cfg.sabotage.as_deref());
+    r#gen::in_bounds::configure_read(&mut g.m, cfg.sabotage.as_deref());
     g.m.no_hole_sabotage = cfg.sabotage.as_deref() == Some("nohole");
     g.m.slice_birth_sabotage = cfg.sabotage.as_deref() == Some("slicebirth");
     g.m.wide_key_sabotage = cfg.sabotage.as_deref() == Some("widekey");
@@ -1345,8 +1345,8 @@ fn compute_act<'a>(
     element_keys::collect(&g, &mut bindings);
     element_keys::collect_signs(&g, &mut bindings);
     element_keys::collect_wide(&g, &mut bindings);
-    gen::in_bounds::collect(&g, &mut bindings);
-    gen::in_bounds::collect_reads(&g, &mut bindings);
+    r#gen::in_bounds::collect(&g, &mut bindings);
+    r#gen::in_bounds::collect_reads(&g, &mut bindings);
     if !g.m.aborted && signatures::enabled() {
         signatures::collect(
             &g,
@@ -1679,7 +1679,7 @@ pub fn enabled_from_env() -> bool {
 }
 
 /// A contract function's name and, when it is closed, its closed key.
-pub(crate) fn fn_contract_name(g: &gen::Gen, f: model::FnIdx) -> (String, Option<String>) {
+pub(crate) fn fn_contract_name(g: &r#gen::Gen, f: model::FnIdx) -> (String, Option<String>) {
     let fi = &g.m.funcs[f as usize];
     let fid = fi.func_id;
     let closed = g.view.and_then(|v| {

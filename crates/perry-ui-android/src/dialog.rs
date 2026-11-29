@@ -6,7 +6,7 @@ use jni::JValue;
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call1(closure: f64, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_string_from_bytes(ptr: *const u8, len: usize) -> *const u8;
     fn js_nanbox_string(ptr: *const u8) -> f64;
@@ -34,7 +34,7 @@ pub fn save_file_dialog(
 /// given labels; `cb` gets the 0-based index. `arr_ptr` is the unboxed JS
 /// array of label strings (0 = just "OK").
 pub fn alert(title_ptr: *const u8, message_ptr: *const u8, arr_ptr: i64, callback: f64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_array_get_length(arr: i64) -> i64;
         fn js_array_get_element(arr: i64, index: i64) -> f64;
         fn js_get_string_pointer_unified(val: f64) -> i64;

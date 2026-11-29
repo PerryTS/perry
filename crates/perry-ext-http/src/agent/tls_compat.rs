@@ -5,7 +5,7 @@
 use super::*;
 use std::hash::{Hash, Hasher};
 
-extern "C" {
+unsafe extern "C" {
     fn js_https_global_agent_override_value() -> f64;
     fn js_https_global_agent_sync_maps(sockets: f64, free_sockets: f64, requests: f64);
     fn js_https_global_agent_emit(event_ptr: *const u8, event_len: usize, arg0: f64, arg1: f64);
@@ -218,7 +218,7 @@ pub(crate) unsafe fn parsed_pfx_identity(
 /// JSON serialization drops them, while an ordinary property read preserves
 /// the values that actually define the TLS identity.
 unsafe fn raw_pfx_identity(options: f64) -> Option<String> {
-    extern "C" {
+    unsafe extern "C" {
         fn js_array_is_array(value: f64) -> f64;
         fn js_buffer_is_buffer(ptr: i64) -> i32;
     }

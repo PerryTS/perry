@@ -94,7 +94,7 @@ pub(crate) unsafe fn bun_sqlite_database_open(db_handle: Handle) {
     *conn = Some(opened);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_sqlite_database_close(db_handle: Handle) -> i32 {
     let db = get_handle::<BunSqliteDbHandle>(db_handle)
         .unwrap_or_else(|| throw_invalid_state("database is not open"));
@@ -177,7 +177,7 @@ pub(crate) unsafe fn bun_sqlite_database_prepare(db_handle: Handle, sql_value: f
     handle
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_sqlite_database_serialize(
     db_handle: Handle,
     schema_value: f64,
@@ -275,7 +275,7 @@ pub(crate) unsafe fn bun_sqlite_database_deserialize(db_handle: Handle, image_va
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_sqlite_database_load_extension(
     db_handle: Handle,
     path_value: f64,
@@ -413,7 +413,7 @@ unsafe fn bun_connection_ptr(db_handle: Handle) -> *const Connection {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_sqlite_statement_run(
     stmt_handle: Handle,
     params_arr: *const ArrayHeader,
@@ -465,7 +465,7 @@ pub(crate) unsafe fn run_result_object(
     obj
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_sqlite_statement_get(
     stmt_handle: Handle,
     params_arr: *const ArrayHeader,
@@ -479,7 +479,7 @@ pub unsafe extern "C" fn js_bun_sqlite_statement_get(
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_sqlite_statement_all(
     stmt_handle: Handle,
     params_arr: *const ArrayHeader,

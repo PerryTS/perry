@@ -1,6 +1,6 @@
 use super::*;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_create_sign(alg_ptr: i64) -> f64 {
     let alg_bytes = bytes_from_ptr(alg_ptr);
     let alg = match normalize_sign_algorithm(&alg_bytes) {
@@ -15,7 +15,7 @@ pub unsafe extern "C" fn js_crypto_create_sign(alg_ptr: i64) -> f64 {
     perry_runtime::value::js_nanbox_pointer(handle as i64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_create_verify(alg_ptr: i64) -> f64 {
     let alg_bytes = bytes_from_ptr(alg_ptr);
     let alg = match normalize_sign_algorithm(&alg_bytes) {
@@ -30,7 +30,7 @@ pub unsafe extern "C" fn js_crypto_create_verify(alg_ptr: i64) -> f64 {
     perry_runtime::value::js_nanbox_pointer(handle as i64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_create_ecdh(curve_ptr: i64) -> f64 {
     let curve = String::from_utf8(bytes_from_ptr(curve_ptr))
         .unwrap_or_default()
@@ -44,7 +44,7 @@ pub unsafe extern "C" fn js_crypto_create_ecdh(curve_ptr: i64) -> f64 {
     perry_runtime::value::js_nanbox_pointer(handle as i64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_create_diffie_hellman(
     prime_val: f64,
     second_val: f64,
@@ -91,7 +91,7 @@ pub unsafe extern "C" fn js_crypto_create_diffie_hellman(
     perry_runtime::value::js_nanbox_pointer(handle as i64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_get_diffie_hellman(_group_val: f64) -> f64 {
     let handle: Handle = register_handle(DiffieHellmanHandle {
         prime: dh_default_prime(),
@@ -102,7 +102,7 @@ pub unsafe extern "C" fn js_crypto_get_diffie_hellman(_group_val: f64) -> f64 {
     perry_runtime::value::js_nanbox_pointer(handle as i64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_ecdh_convert_key(
     key_val: f64,
     curve_val: f64,
@@ -247,7 +247,7 @@ pub unsafe fn dispatch_sign_property(handle: i64, property: &str) -> f64 {
         _ => return nanbox_undefined(),
     };
     let this_f64 = nanbox_pointer_f64(handle as usize);
-    extern "C" {
+    unsafe extern "C" {
         fn js_class_method_bind(
             instance: f64,
             method_name_ptr: *const u8,
@@ -355,7 +355,7 @@ pub unsafe fn dispatch_ecdh_property(handle: i64, property: &str) -> f64 {
         _ => return nanbox_undefined(),
     };
     let this_f64 = nanbox_pointer_f64(handle as usize);
-    extern "C" {
+    unsafe extern "C" {
         fn js_class_method_bind(
             instance: f64,
             method_name_ptr: *const u8,
@@ -489,7 +489,7 @@ pub unsafe fn dispatch_diffie_hellman_property(handle: i64, property: &str) -> f
         _ => return nanbox_undefined(),
     };
     let this_f64 = nanbox_pointer_f64(handle as usize);
-    extern "C" {
+    unsafe extern "C" {
         fn js_class_method_bind(
             instance: f64,
             method_name_ptr: *const u8,
@@ -597,7 +597,7 @@ pub unsafe fn dispatch_verify_property(handle: i64, property: &str) -> f64 {
         _ => return nanbox_undefined(),
     };
     let this_f64 = nanbox_pointer_f64(handle as usize);
-    extern "C" {
+    unsafe extern "C" {
         fn js_class_method_bind(
             instance: f64,
             method_name_ptr: *const u8,

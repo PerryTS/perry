@@ -297,7 +297,7 @@ extern "C" fn init(_: *const ClosureHeader, this: JsThis, args: f64) -> f64 {
 }
 
 macro_rules! getter {
-    ($name:ident, $slot:expr) => {
+    ($name:ident, $slot:expr_2021) => {
         extern "C" fn $name(_: *const ClosureHeader, this: JsThis) -> f64 {
             state::get(receiver(this), $slot)
         }

@@ -44,7 +44,7 @@ fn optional_sequence(value: f64) -> Option<f64> {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_worker_transfer_sequence(value: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);

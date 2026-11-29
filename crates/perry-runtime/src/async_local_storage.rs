@@ -15,7 +15,7 @@ const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 // extern provider calls even when this module is linked through the native
 // stdlib into a separate app-only dylib image: a private Rust-path context
 // would diverge from the promise/timer scheduler context (#8037).
-extern "C" {
+unsafe extern "C" {
     fn js_async_context_als_run_enter(handle: i64, store: f64);
     fn js_async_context_als_exit_enter(handle: i64);
     fn js_async_context_als_scope_leave();
@@ -88,7 +88,7 @@ static ASYNC_LOCAL_STORAGE_FAMILY: NativePayloadFamily = NativePayloadFamily {
 };
 
 #[rustfmt::skip] macro_rules! als_method {
-    ($proto:expr, $name:literal, $body:ident, $n:tt) => {
+    ($proto:expr_2021, $name:literal, $body:ident, $n:tt) => {
         $proto.method(
             $name,
             crate::fn_info!(
@@ -196,7 +196,7 @@ fn ensure_async_local_storage_token(receiver: i64) -> Option<i64> {
 /// Stamp an ordinary source-compiled subclass instance with a native ALS
 /// backing. Its inherited methods receive the ordinary object as `this` and
 /// resolve through the hidden handle above.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_local_storage_subclass_init(this_value: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(this_value);
@@ -211,7 +211,7 @@ pub extern "C" fn js_async_local_storage_subclass_init(this_value: f64) -> f64 {
 }
 
 /// Create a new AsyncLocalStorage instance
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_local_storage_new() -> f64 {
     native_payload::alloc_with_prototype(
         &ASYNC_LOCAL_STORAGE_FAMILY,
@@ -226,7 +226,7 @@ pub extern "C" fn js_async_local_storage_new() -> f64 {
 /// Push store onto stack, call callback with the forwarded rest args, pop
 /// store, return result. `args_array` carries the `...args` packed by the
 /// codegen `NA_VARARGS` lowering (#3093).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_async_local_storage_run(
     receiver: i64,
     store: f64,
@@ -259,7 +259,7 @@ pub unsafe extern "C" fn js_async_local_storage_run(
 
 /// AsyncLocalStorage.getStore()
 /// Returns the current store (top of stack) or undefined
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_local_storage_get_store(receiver: i64) -> f64 {
     let value = crate::value::js_nanbox_pointer(receiver);
     match unsafe {
@@ -276,7 +276,7 @@ pub extern "C" fn js_async_local_storage_get_store(receiver: i64) -> f64 {
 
 /// AsyncLocalStorage.enterWith(store)
 /// Push store onto stack (caller is responsible for cleanup)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_local_storage_enter_with(receiver: i64, store: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(receiver));
@@ -291,7 +291,7 @@ pub extern "C" fn js_async_local_storage_enter_with(receiver: i64, store: f64) {
 /// Save current stack, clear it, call callback with the forwarded rest args,
 /// restore stack. `args_array` carries the `...args` packed by the codegen
 /// `NA_VARARGS` lowering (#3093).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_async_local_storage_exit(
     receiver: i64,
     callback: f64,
@@ -320,7 +320,7 @@ pub unsafe extern "C" fn js_async_local_storage_exit(
 
 /// AsyncLocalStorage.disable()
 /// Clear the store stack
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_local_storage_disable(receiver: i64) {
     if let Some(token) = resolve_async_local_storage_token(receiver) {
         unsafe { js_async_context_als_clear(token) };

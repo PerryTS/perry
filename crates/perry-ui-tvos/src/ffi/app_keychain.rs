@@ -6,51 +6,51 @@
 // App Lifecycle
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_on_terminate(_callback: f64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_on_activate(_callback: f64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_icon(_path_ptr: i64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_size(_app: i64, _w: f64, _h: f64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_frameless(_app_handle: i64, _value: f64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_level(_app_handle: i64, _value_ptr: i64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_transparent(_app_handle: i64, _value: f64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_vibrancy(_app_handle: i64, _value_ptr: i64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_activation_policy(_app_handle: i64, _value_ptr: i64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_quit_on_last_window_close(_app_handle: i64, _value: f64) {}
 
 /// Issue #1280 — windowState is a desktop concept; tvOS apps always fill the
 /// screen. Stub keeps the linker happy.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_window_state(_app_handle: i64, _value_ptr: i64) {}
 
 // =============================================================================
 // Toolbar
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_toolbar_create() -> i64 {
     0 // stub
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_toolbar_add_item(
     _toolbar: i64,
     _label: i64,
@@ -59,7 +59,7 @@ pub extern "C" fn perry_ui_toolbar_add_item(
 ) {
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_toolbar_attach(_toolbar: i64) {}
 
 // =============================================================================
@@ -68,7 +68,7 @@ pub extern "C" fn perry_ui_toolbar_attach(_toolbar: i64) {}
 
 use perry_ffi::copy_string_from_raw as keychain_str_from_header;
 
-extern "C" {
+unsafe extern "C" {
     fn SecItemAdd(attributes: *const std::ffi::c_void, result: *mut *const std::ffi::c_void)
         -> i32;
     fn SecItemCopyMatching(
@@ -98,7 +98,7 @@ unsafe fn keychain_make_query(key: &str) -> objc2::rc::Retained<objc2::runtime::
     dict
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_keychain_save(key_ptr: i64, value_ptr: i64) {
     let key = unsafe { keychain_str_from_header(key_ptr as *const u8) };
     let value = unsafe { keychain_str_from_header(value_ptr as *const u8) };
@@ -129,7 +129,7 @@ pub extern "C" fn perry_system_keychain_save(key_ptr: i64, value_ptr: i64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_keychain_get(key_ptr: i64) -> f64 {
     let key = unsafe { keychain_str_from_header(key_ptr as *const u8) };
     unsafe {
@@ -146,7 +146,7 @@ pub extern "C" fn perry_system_keychain_get(key_ptr: i64) -> f64 {
             let data = result as *const objc2::runtime::AnyObject;
             let bytes: *const u8 = objc2::msg_send![data, bytes];
             let length: usize = objc2::msg_send![data, length];
-            extern "C" {
+            unsafe extern "C" {
                 fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
                 fn js_nanbox_string(ptr: i64) -> f64;
             }
@@ -158,7 +158,7 @@ pub extern "C" fn perry_system_keychain_get(key_ptr: i64) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_keychain_delete(key_ptr: i64) {
     let key = unsafe { keychain_str_from_header(key_ptr as *const u8) };
     unsafe {
@@ -168,5 +168,5 @@ pub extern "C" fn perry_system_keychain_delete(key_ptr: i64) {
 }
 
 /// Frame persistence only applies to repositionable desktop windows.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_frame_autosave_name(_app_handle: i64, _value_ptr: i64) {}

@@ -1658,7 +1658,7 @@ enum TestMode {
     Only,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_mock_fn(
     original: f64,
     implementation_or_options: f64,
@@ -1673,7 +1673,7 @@ pub extern "C" fn js_node_test_mock_fn(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_mock_method(
     target: f64,
     property: f64,
@@ -1690,7 +1690,7 @@ pub extern "C" fn js_node_test_mock_method(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_mock_getter(
     target: f64,
     property: f64,
@@ -1707,7 +1707,7 @@ pub extern "C" fn js_node_test_mock_getter(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_mock_setter(
     target: f64,
     property: f64,
@@ -1724,12 +1724,12 @@ pub extern "C" fn js_node_test_mock_setter(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_mock_property(target: f64, property: f64, value: f64) -> f64 {
     property_mock::create(target, property, true, value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_mock_property_with_presence(
     target: f64,
     property: f64,
@@ -1739,17 +1739,17 @@ pub extern "C" fn js_node_test_mock_property_with_presence(
     property_mock::create(target, property, value_present != 0, value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_mock_reset() -> f64 {
     mock_reset_thunk(std::ptr::null(), crate::closure::plain_call_receiver())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_mock_restore_all() -> f64 {
     mock_restore_all_thunk(std::ptr::null(), crate::closure::plain_call_receiver())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_snapshot_set_default_serializers(serializers: f64) -> f64 {
     snapshot_set_default_serializers(
         std::ptr::null(),
@@ -1758,7 +1758,7 @@ pub extern "C" fn js_node_test_snapshot_set_default_serializers(serializers: f64
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_snapshot_set_resolve_snapshot_path(resolver: f64) -> f64 {
     snapshot_set_resolve_snapshot_path(
         std::ptr::null(),
@@ -1767,7 +1767,7 @@ pub extern "C" fn js_node_test_snapshot_set_resolve_snapshot_path(resolver: f64)
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_mock_timers_enable(options: f64) -> f64 {
     mock_timers_enable(
         std::ptr::null(),
@@ -1776,22 +1776,22 @@ pub extern "C" fn js_node_test_mock_timers_enable(options: f64) -> f64 {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_mock_timers_tick(ms: f64) -> f64 {
     mock_timers_tick(std::ptr::null(), crate::closure::plain_call_receiver(), ms)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_mock_timers_run_all() -> f64 {
     mock_timers_run_all(std::ptr::null(), crate::closure::plain_call_receiver())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_mock_timers_set_time(ms: f64) -> f64 {
     mock_timers_set_time(std::ptr::null(), crate::closure::plain_call_receiver(), ms)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_test_mock_timers_reset() -> f64 {
     mock_timers_reset(std::ptr::null(), crate::closure::plain_call_receiver())
 }

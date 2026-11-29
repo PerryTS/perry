@@ -364,7 +364,7 @@ mod environment_tests {
         _closure: *const ClosureHeader,
         _this: perry_runtime::closure::JsThis,
     ) -> f64 {
-        std::env::set_var("PERRY_WORKER_NAME_SNAPSHOT", "after-name");
+        unsafe { std::env::set_var("PERRY_WORKER_NAME_SNAPSHOT", "after-name") };
         js_undefined()
     }
 
@@ -472,7 +472,7 @@ mod environment_tests {
 
     #[test]
     fn inherited_environment_snapshot_includes_name_getter_effects() {
-        std::env::set_var("PERRY_WORKER_NAME_SNAPSHOT", "before-name");
+        unsafe { std::env::set_var("PERRY_WORKER_NAME_SNAPSHOT", "before-name") };
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
         let options =
             scope.root_nanbox_f64(object_value(perry_runtime::object::js_object_alloc(0, 0)));
@@ -491,7 +491,7 @@ mod environment_tests {
             .process_state
             .take()
             .unwrap();
-        std::env::set_var("PERRY_WORKER_NAME_SNAPSHOT", "after-construction");
+        unsafe { std::env::set_var("PERRY_WORKER_NAME_SNAPSHOT", "after-construction") };
         std::thread::spawn(move || {
             state.install();
             let key = js_string_from_bytes(b"PERRY_WORKER_NAME_SNAPSHOT".as_ptr(), 26);
@@ -500,6 +500,6 @@ mod environment_tests {
         })
         .join()
         .unwrap();
-        std::env::remove_var("PERRY_WORKER_NAME_SNAPSHOT");
+        unsafe { std::env::remove_var("PERRY_WORKER_NAME_SNAPSHOT") };
     }
 }

@@ -85,7 +85,6 @@ fn proxy(m: &mut Model, handler: Tok) -> (u32, Tok, Tok) {
         target,
         handler: h,
         ops: Default::default(),
-        fwd: Default::default(),
         callable: false,
         calls: Vec::new(),
     });

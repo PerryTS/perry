@@ -243,7 +243,7 @@ static CLIENT_REQUESTS_INFLIGHT: std::sync::LazyLock<
 
 /// Registered with the runtime's extension keepalive gate (#5779 follow-up):
 /// returns nonzero while this agent has an HTTP client fetch outstanding.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ext_http_client_inflight() -> i32 {
     let owner = perry_ffi::agent_post::current_agent();
     let requests: Vec<Handle> = CLIENT_REQUESTS_INFLIGHT
@@ -321,7 +321,7 @@ pub(crate) fn ensure_gc_scanner_registered() {
         // intentionally does not name extension symbols: a client contributes
         // only after this crate is linked and one of its entry points runs.
         register_agent_event_pump(client_pump, client_has_active);
-        extern "C" {
+        unsafe extern "C" {
             fn js_register_http_agent_handle_probe(f: unsafe extern "C" fn(i64) -> bool);
         }
         unsafe extern "C" fn http_agent_probe(handle: i64) -> bool {
@@ -758,7 +758,7 @@ fn make_request_handle(
     handle
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_async_hooks_provider_init(type_ptr: *const u8, type_len: usize) -> u64;
     fn js_async_hooks_provider_enter(async_id: u64);
     fn js_async_hooks_provider_leave(async_id: u64);
@@ -1141,7 +1141,7 @@ unsafe fn request_common(arg_f64: f64, callback: i64, default_protocol: &str) ->
     handle
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_request(opts_f64: f64, callback_i64: i64) -> Handle {
     request_common(opts_f64, callback_i64, "http")
 }
@@ -1152,12 +1152,12 @@ pub unsafe extern "C" fn js_http_request(opts_f64: f64, callback_i64: i64) -> Ha
 /// `options.path` to the `GET` / `/` defaults — `method_from_options`
 /// handles the method side (#4970) and the empty path already reads back
 /// as `/` through the surface.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_client_request_standalone_new(opts_f64: f64) -> Handle {
     request_common(opts_f64, 0, "http")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_request(opts_f64: f64, callback_i64: i64) -> Handle {
     request_common(opts_f64, callback_i64, "https")
 }
@@ -1214,12 +1214,12 @@ unsafe fn get_common(arg_f64: f64, callback: i64, default_protocol: &str) -> Han
     handle
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_get(arg_f64: f64, callback_i64: i64) -> Handle {
     get_common(arg_f64, callback_i64, "http")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_get(arg_f64: f64, callback_i64: i64) -> Handle {
     get_common(arg_f64, callback_i64, "https")
 }
@@ -1288,22 +1288,22 @@ unsafe fn request_overload(args_array: i64, default_protocol: &str, force_get: b
     handle
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_request_overload(args_array: i64) -> Handle {
     request_overload(args_array, "http", false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_request_overload(args_array: i64) -> Handle {
     request_overload(args_array, "https", false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_get_overload(args_array: i64) -> Handle {
     request_overload(args_array, "http", true)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_get_overload(args_array: i64) -> Handle {
     request_overload(args_array, "https", true)
 }
@@ -1315,7 +1315,7 @@ pub unsafe extern "C" fn js_https_get_overload(args_array: i64) -> Handle {
 // ------------------------------------------------------------------
 
 /// `req.write(chunk)` — append data to the request body.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_client_request_write(handle: Handle, body_f64: f64) -> Handle {
     client_request_write_impl(handle, body_f64)
 }
@@ -1334,7 +1334,7 @@ unsafe fn client_request_write_impl(handle: Handle, body_f64: f64) -> Handle {
 /// `req.end(body?)` — finalize and dispatch the request. Optional
 /// trailing body chunk is appended before sending. Idempotent: a
 /// second call after `ended=true` is a no-op.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_client_request_end(handle: Handle, body_f64: f64) -> Handle {
     client_request_end_impl(handle, body_f64)
 }
@@ -1796,7 +1796,7 @@ fn socket_connect_target(url: &str) -> Option<(String, u16, String)> {
 /// `req.on(event, cb)` / `res.on(event, cb)` — register an event
 /// listener. Works on both ClientRequest and IncomingMessage handles
 /// (we try ClientRequest first, then IncomingMessage).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_on(
     handle: Handle,
     event_ptr: *const StringHeader,
@@ -1807,7 +1807,7 @@ pub unsafe extern "C" fn js_http_on(
 
 /// `req.once(event, cb)` / client `res.once(event, cb)` — register a wrapper
 /// that removes itself before invoking the original callback.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_once(
     handle: Handle,
     event_ptr: *const StringHeader,
@@ -1883,7 +1883,7 @@ unsafe fn http_on_impl(handle: Handle, event_ptr: *const StringHeader, callback:
 }
 
 /// `req.setHeader(name, value)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_set_header(
     handle: Handle,
     name_ptr: *const StringHeader,
@@ -1902,7 +1902,7 @@ pub unsafe extern "C" fn js_http_set_header(
 }
 
 /// `req.setTimeout(ms)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_set_timeout(handle: Handle, ms: f64) -> Handle {
     client_request_set_timeout_impl(handle, ms)
 }
@@ -1936,7 +1936,7 @@ pub(crate) unsafe fn client_request_set_timeout_impl(handle: Handle, ms: f64) ->
 // ------------------------------------------------------------------
 
 /// Number of pending events the main loop should drain.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_has_pending() -> i32 {
     if client_has_pending() {
         unsafe {

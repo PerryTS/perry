@@ -227,7 +227,7 @@ core::arch::global_asm!(
 
 #[cfg(all(unix, any(target_arch = "x86_64", target_arch = "aarch64")))]
 mod raw {
-    extern "C" {
+    unsafe extern "C" {
         #[link_name = "perry_ffi_call_scalar_int"]
         fn scalar_int(
             target: usize,

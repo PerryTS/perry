@@ -88,7 +88,7 @@ pub(crate) fn resolve_direct_info(
 /// exactly what `js_closure_callN` passes. An arrow ignores the receiver; an
 /// ordinary function binds it (a sloppy body coerces it in its own
 /// prologue). Bound/rest/padded calls retain their full dispatcher semantics.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_closure_resolve_plain_direct_call(
     closure: *const ClosureHeader,
     arity: u32,
@@ -120,7 +120,7 @@ pub extern "C" fn js_closure_resolve_plain_direct_call(
 /// Resolve only a compiler-private versioned-loop callback clone. A runtime
 /// closure must match the registered capture layout exactly; any other arrow,
 /// ordinary function, rest/padded call, or forged capture falls back.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_closure_resolve_versioned_loop_direct_call(
     closure: *const ClosureHeader,
     arity: u32,

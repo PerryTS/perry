@@ -1,6 +1,6 @@
 //! PROXY2: `new Proxy( t, h )` (ECMA-262 10.5.14 ProxyCreate) is a Proxy
 //! exotic object: `TokKind::Proxy`, one per birth context of the call (as a
-//! bound function, `builtins/collections.rs`). Its target and handler are
+//! bound function, `builtins/collections/function_proto.rs`). Its target and handler are
 //! its own nodes, which every call that makes it feeds.
 //!
 //! The token reaches no rule but `proxy_apply` (the one hook in

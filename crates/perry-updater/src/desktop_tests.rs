@@ -183,11 +183,11 @@ fn rollback_rename_failure_restores_broken_target() {
 
 #[test]
 fn sentinel_path_uses_app_id() {
-    std::env::set_var("PERRY_APP_ID", "test-app-id-zzz");
+    unsafe { std::env::set_var("PERRY_APP_ID", "test-app-id-zzz") };
     let p = read_str(perry_updater_get_sentinel_path());
     assert!(p.contains("test-app-id-zzz"), "sentinel path = {}", p);
     assert!(p.ends_with("updater.sentinel"));
-    std::env::remove_var("PERRY_APP_ID");
+    unsafe { std::env::remove_var("PERRY_APP_ID") };
 }
 
 #[test]

@@ -190,7 +190,7 @@ pub(crate) fn throw_invalid_path_arg_value(arg_name: &str, received: &str) -> ! 
 }
 
 /// `#[used]` keepalive so the auto-optimize whole-program-LLVM rebuild does
-/// not dead-strip this codegen-invoked `#[no_mangle]` entry point (see
+/// not dead-strip this codegen-invoked `#[unsafe(no_mangle)]` entry point (see
 /// project_auto_optimize_keepalive_3320). Called only from generated `.o`
 /// via the stdlib/ext events validators, so without an anchor the bitcode
 /// internalizer drops it and the default `perry file.ts -o out` link fails.

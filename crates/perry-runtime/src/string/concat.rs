@@ -243,7 +243,7 @@ fn concat_string_part(
 /// PERFORMANCE claim that cannot change a program's output.
 ///
 /// [`js_dynamic_string_or_number_add`]: crate::value::js_dynamic_string_or_number_add
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_concat_box(l_value: f64, r_value: f64) -> f64 {
     // Two short ASCII strings whose join fits inline: built from the bits,
     // the same value the general path would build (see `short_pair`). The
@@ -756,7 +756,7 @@ fn concat_byte_parts(mut l: ConcatPart, mut r: ConcatPart) -> f64 {
 /// block. The compiler should CSE the calls but visible source-level
 /// duplication makes the codegen path harder to follow and adds a
 /// real per-call cost on hot paths (1M concats / 24 ms = 24 ns each).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_concat(
     a: *const StringHeader,
     b: *const StringHeader,
@@ -857,7 +857,7 @@ pub extern "C" fn js_string_concat(
 ///
 /// The number formatting uses `itoa` for integers and a stack buffer for
 /// `format!`, eliminating the Rust heap allocation from `format!()`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_concat_value(
     prefix: *const StringHeader,
     value: f64,
@@ -1039,7 +1039,7 @@ fn concat_formatted_number(
 /// which is exactly what the stub-cache counters showed (600k inserts,
 /// 1.19M probes, 0 hits, 99% `way_key_neq`). ASCII-only for the same
 /// `utf16_len` soundness reason as `js_string_concat_box`'s SSO arm.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_concat_value_box(prefix: *const StringHeader, value: f64) -> f64 {
     // Ordered integer bounds reject NaN-boxed values and avoid validating a
     // prefix when the number cannot fit the formatter's SSO range.
@@ -1128,7 +1128,7 @@ const CONCAT_CHAIN_MAX_PARTS: usize = 32;
 ///
 /// Returns a fresh shared (refcount=0) StringHeader. Callers NaN-box
 /// with STRING_TAG via the standard `nanbox_string_inline` helper.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_concat_chain(parts: *const f64, n: i32) -> *mut StringHeader {
     if crate::hot_diag::enum_on() {
         crate::hot_diag::enum_with(|d| d.concat_chain_calls += 1);
@@ -1158,7 +1158,7 @@ pub extern "C" fn js_string_concat_chain(parts: *const f64, n: i32) -> *mut Stri
 /// of `s`. An all-heap-string chain can copy the suffix pieces straight into a
 /// unique accumulator, or allocate the complete result once when it cannot.
 /// Other value shapes retain the ordinary concat-chain semantics.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_append_chain(parts: *const f64, n: i32) -> *mut StringHeader {
     let n = (n as usize).min(CONCAT_CHAIN_MAX_PARTS);
     if n < 2 || parts.is_null() {
@@ -1740,7 +1740,7 @@ pub(crate) fn format_number_into(value: f64, buf: &mut [u8; 32]) -> usize {
 
 /// Fused value + string concatenation (value on the LEFT, string on the RIGHT).
 /// Handles the `i + "_suffix"` pattern.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_value_concat_string(
     value: f64,
     suffix: *const StringHeader,
@@ -1837,7 +1837,7 @@ fn string_handle_of(value: f64) -> *const StringHeader {
 ///   `const s: string = (42 as any); s + 7` must answer (`49`, not `"427"`).
 ///
 /// See [`js_value_add_string`] for the mirrored operand order.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_string_add_value(l_value: f64, r_value: f64) -> f64 {
     if crate::value::JSValue::from_bits(l_value.to_bits()).is_any_string() {
         let handle = string_handle_of(l_value);
@@ -1849,7 +1849,7 @@ pub unsafe extern "C" fn js_string_add_value(l_value: f64, r_value: f64) -> f64 
 
 /// `l + r` where the declared-only string operand is on the RIGHT — the mirror
 /// of [`js_string_add_value`], guarding `js_value_concat_string` the same way.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_value_add_string(l_value: f64, r_value: f64) -> f64 {
     if crate::value::JSValue::from_bits(r_value.to_bits()).is_any_string() {
         let handle = string_handle_of(r_value);

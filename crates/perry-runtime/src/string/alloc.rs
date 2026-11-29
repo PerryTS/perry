@@ -4,7 +4,7 @@ use super::*;
 
 /// Create a string from raw bytes
 /// Returns a pointer to StringHeader
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_from_bytes(data: *const u8, len: u32) -> *mut StringHeader {
     js_string_from_bytes_with_capacity(data, len, len)
 }
@@ -49,7 +49,7 @@ pub extern "C" fn js_string_from_bytes(data: *const u8, len: u32) -> *mut String
 /// `GcSuppressScope` around this allocation makes the window sound and costs
 /// nothing measurable, but shipping a GC-trigger change with no test that can
 /// fail without it is the thing CLAUDE.md's knob-kill policy exists to stop.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_materialize_to_heap(value: f64) -> *mut StringHeader {
     let bits = value.to_bits();
     let jsval = crate::value::JSValue::from_bits(bits);
@@ -88,7 +88,7 @@ pub extern "C" fn js_string_materialize_to_heap(value: f64) -> *mut StringHeader
 /// vs `is_string()` to decode. Call sites that need a
 /// `*mut StringHeader` unconditionally should stay on
 /// `js_string_from_bytes` for now.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_new_sso(data: *const u8, len: u32) -> f64 {
     unsafe {
         let ulen = len as usize;
@@ -118,7 +118,7 @@ pub extern "C" fn js_string_new_sso(data: *const u8, len: u32) -> f64 {
 ///
 /// Same layout and wire format as `js_string_from_bytes` — only the
 /// backing arena differs.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_from_bytes_longlived(data: *const u8, len: u32) -> *mut StringHeader {
     let (ptr, data_ptr) = string_storage_alloc_longlived(len);
     unsafe {
@@ -132,7 +132,7 @@ pub extern "C" fn js_string_from_bytes_longlived(data: *const u8, len: u32) -> *
 }
 
 /// Create a string from raw bytes with extra capacity for future appending
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_from_bytes_with_capacity(
     data: *const u8,
     len: u32,
@@ -157,7 +157,7 @@ pub extern "C" fn js_string_from_bytes_with_capacity(
 
 /// Create a StringHeader from WTF-8 bytes (may contain lone-surrogate sequences).
 /// Sets STRING_FLAG_HAS_LONE_SURROGATES so isWellFormed()/toWellFormed() work correctly.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_from_wtf8_bytes(data: *const u8, len: u32) -> *mut StringHeader {
     let (ptr, data_ptr) = string_storage_alloc(len);
     unsafe {
@@ -171,7 +171,7 @@ pub extern "C" fn js_string_from_wtf8_bytes(data: *const u8, len: u32) -> *mut S
 }
 
 /// Create an empty string with initial capacity (for building strings)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_builder_new(initial_capacity: u32) -> *mut StringHeader {
     js_string_from_bytes_with_capacity(ptr::null(), 0, initial_capacity.max(16))
 }
@@ -180,7 +180,7 @@ pub extern "C" fn js_string_builder_new(initial_capacity: u32) -> *mut StringHea
 /// Called by codegen when a string pointer is copied to another variable (`let y = x`),
 /// passed as a function argument, or stored into an array/object.
 /// This is a NaN-boxed f64 input — extract the raw pointer first.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_addref(s: *mut StringHeader) {
     if is_valid_string_ptr(s as *const StringHeader) {
         unsafe {
@@ -199,7 +199,7 @@ pub extern "C" fn js_string_addref(s: *mut StringHeader) {
 /// `runtime_store_jsvalue_slot`, so codegen scalar-replaced field / array-element
 /// stores can demote a possibly-unique string source without forcing an SSO heap
 /// allocation for the (common) short-string case.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_addref_if_heap_string(value: f64) {
     let bits = value.to_bits();
     if bits & crate::value::TAG_MASK == crate::value::STRING_TAG {
@@ -208,7 +208,7 @@ pub extern "C" fn js_string_addref_if_heap_string(value: f64) {
 }
 
 /// Get string length in UTF-16 code units (JS `.length` semantics)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_length(s: *const StringHeader) -> u32 {
     if !is_valid_string_ptr(s) {
         return 0;

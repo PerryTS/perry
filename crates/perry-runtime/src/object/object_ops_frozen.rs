@@ -237,7 +237,7 @@ fn is_symbol_primitive(value: f64) -> bool {
     unsafe { crate::symbol::js_is_symbol(value) != 0 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_freeze(obj_value: f64) -> f64 {
     #[cfg(perry_contract_checks)]
     crate::contracts::hard_value(obj_value, "Object.freeze");
@@ -373,7 +373,7 @@ pub extern "C" fn js_object_freeze(obj_value: f64) -> f64 {
 
 /// Object.seal(obj) — sets the sealed flag and drops `configurable` on every
 /// existing key. Writable is preserved (sealed ≠ frozen). Returns the object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_seal(obj_value: f64) -> f64 {
     #[cfg(perry_contract_checks)]
     crate::contracts::hard_value(obj_value, "Object.seal");
@@ -484,7 +484,7 @@ pub extern "C" fn js_object_seal(obj_value: f64) -> f64 {
 }
 
 /// Object.preventExtensions(obj) — sets the no-extend flag. Returns the object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_prevent_extensions(obj_value: f64) -> f64 {
     #[cfg(perry_contract_checks)]
     crate::contracts::hard_value(obj_value, "Object.preventExtensions");
@@ -782,7 +782,7 @@ fn is_native_handle_object(obj_value: f64) -> bool {
 }
 
 /// Object.isFrozen(obj) — returns NaN-boxed boolean.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_is_frozen(obj_value: f64) -> f64 {
     const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
@@ -845,7 +845,7 @@ pub extern "C" fn js_object_is_frozen(obj_value: f64) -> f64 {
 }
 
 /// Object.isSealed(obj) — returns NaN-boxed boolean.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_is_sealed(obj_value: f64) -> f64 {
     const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
@@ -893,7 +893,7 @@ pub extern "C" fn js_object_is_sealed(obj_value: f64) -> f64 {
 }
 
 /// Object.isExtensible(obj) — returns NaN-boxed boolean.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_is_extensible(obj_value: f64) -> f64 {
     const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;

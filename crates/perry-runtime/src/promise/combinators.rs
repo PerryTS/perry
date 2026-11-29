@@ -144,7 +144,7 @@ pub(crate) unsafe fn park_all_state(promise: *mut Promise, state: PromiseAllStat
 }
 
 /// Create a rejected promise with the given reason
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_rejected(reason: f64) -> *mut Promise {
     // Creating the promise runs `promiseHooks` init hooks, which can collect.
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -209,7 +209,7 @@ fn promise_try_call(
 
 /// `Promise.try(fn, ...args)`: call `fn` with forwarded args and normalize the
 /// result or synchronous throw into a Promise.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_try(
     callback: f64,
     args: *const crate::array::ArrayHeader,
@@ -242,7 +242,7 @@ pub(crate) fn promise_try_this(
 
 /// Check if a value is a promise (by checking if it's a valid pointer)
 /// This is a simplified check - in reality we'd need type tags
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_is_promise(ptr: *mut Promise) -> i32 {
     if ptr.is_null() {
         return 0;
@@ -259,7 +259,7 @@ pub extern "C" fn js_is_promise(ptr: *mut Promise) -> i32 {
 /// Inspects the NaN-box tag and, when the value is a pointer, walks
 /// back to the `GcHeader` to read the `obj_type`. Any non-POINTER_TAG
 /// bits (primitives, strings, bigints, null, undefined) return 0.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_value_is_promise(value: f64) -> i32 {
     const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
     const TAG_MASK: u64 = 0xFFFF_0000_0000_0000;
@@ -516,21 +516,21 @@ fn spec_result_to_promise(result: f64) -> *mut Promise {
 /// direct-call path (`Promise.all([...])`) lands here with `this` = intrinsic
 /// `Promise`; supply that constructor explicitly and delegate to the
 /// spec-compliant combinator.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_all_iterable(value: f64) -> *mut Promise {
     let c = super::spec_combinators::default_promise_ctor();
     spec_result_to_promise(super::spec_combinators::js_promise_all_spec(c, value))
 }
 
 /// Iterable-accepting entry for `Promise.race` (issue #2822 / #4521).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_race_iterable(value: f64) -> *mut Promise {
     let c = super::spec_combinators::default_promise_ctor();
     spec_result_to_promise(super::spec_combinators::js_promise_race_spec(c, value))
 }
 
 /// Iterable-accepting entry for `Promise.allSettled` (issue #2822 / #4521).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_all_settled_iterable(value: f64) -> *mut Promise {
     let c = super::spec_combinators::default_promise_ctor();
     spec_result_to_promise(super::spec_combinators::js_promise_all_settled_spec(
@@ -539,14 +539,14 @@ pub extern "C" fn js_promise_all_settled_iterable(value: f64) -> *mut Promise {
 }
 
 /// Iterable-accepting entry for `Promise.any` (issue #2822 / #4521).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_any_iterable(value: f64) -> *mut Promise {
     let c = super::spec_combinators::default_promise_ctor();
     spec_result_to_promise(super::spec_combinators::js_promise_any_spec(c, value))
 }
 
 /// #2822/#3320: keepalive anchors so the whole-program LLVM (auto-optimize)
-/// build does not dead-strip these codegen-only `#[no_mangle]` entry points.
+/// build does not dead-strip these codegen-only `#[unsafe(no_mangle)]` entry points.
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_PROMISE_ALL_ITERABLE: extern "C" fn(f64) -> *mut Promise = js_promise_all_iterable;
@@ -575,7 +575,7 @@ crate::perry_thread_local! {
 
 /// Schedule a promise to be resolved with a value when microtasks run
 /// This simulates an async operation completing
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_schedule_resolve(promise: *mut Promise, value: f64) {
     SCHEDULED_RESOLVES.with(|q| {
         #[cfg(not(perry_gc_instruments))]
@@ -608,7 +608,7 @@ pub(super) fn process_scheduled_resolves() -> i32 {
 ///
 /// Arguments:
 /// - executor: A closure that takes 2 arguments (resolve_fn, reject_fn)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_new_with_executor(
     executor: *const crate::closure::ClosureHeader,
 ) -> *mut Promise {
@@ -981,7 +981,7 @@ fn promise_resolve_for_combinator(value: f64) -> Result<*mut Promise, f64> {
 /// - promises_arr: pointer to an ArrayHeader containing promise pointers (as NaN-boxed f64)
 ///
 /// Returns: a new Promise that resolves with an array of results
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_all(promises_arr: *const crate::array::ArrayHeader) -> *mut Promise {
     use crate::array::{js_array_get_f64, js_array_length, js_array_set_f64};
 
@@ -1154,7 +1154,7 @@ fn promise_all_reject_direct(
 
 /// Promise.race - takes an array of promises and returns a promise that resolves
 /// or rejects with the first promise that settles.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_race(promises_arr: *const crate::array::ArrayHeader) -> *mut Promise {
     use crate::array::{js_array_get_f64, js_array_length};
     use crate::closure::js_closure_alloc;
@@ -1247,7 +1247,7 @@ extern "C" fn promise_race_reject_handler(
 /// so we just return the value as-is.
 /// In V8 mode (perry-jsruntime), this function is overridden by the V8-aware
 /// version that can also handle JS_HANDLE_TAG promises.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_await_any_promise(value: f64) -> f64 {
     value
 }
@@ -1275,7 +1275,7 @@ pub extern "C" fn js_await_any_promise(value: f64) -> f64 {
 /// Object literals with a `then: () => ...` arrow stored as a property are
 /// uncommon in practice and would require a parallel `js_object_get_field_by_name`
 /// probe — out of scope for this fix.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_assimilate_thenable(value: f64) -> f64 {
     use crate::value::JSValue;
 
@@ -1474,7 +1474,7 @@ fn build_settled_rejected(reason: f64) -> f64 {
 
 /// Promise.allSettled — never rejects; resolves with an array of result objects
 /// where each entry is `{ status: "fulfilled", value }` or `{ status: "rejected", reason }`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_all_settled(
     promises_arr: *const crate::array::ArrayHeader,
 ) -> *mut Promise {
@@ -1620,7 +1620,7 @@ extern "C" fn promise_all_settled_reject_handler(
 /// Promise.any — settles with the first FULFILLED promise. If all reject, rejects
 /// with an `AggregateError` whose `errors` array carries the collected reasons
 /// (constructed via `js_aggregate_error_new` in the all-rejected path below).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_any(promises_arr: *const crate::array::ArrayHeader) -> *mut Promise {
     use crate::array::{js_array_get_f64, js_array_length, js_array_set_f64};
     use crate::closure::{js_closure_alloc, js_closure_set_capture_f64};

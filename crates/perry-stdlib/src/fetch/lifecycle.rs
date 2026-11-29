@@ -35,7 +35,7 @@ use std::collections::HashSet;
 use std::ffi::c_void;
 
 type Mark = extern "C" fn(u64, *mut c_void);
-extern "C" {
+unsafe extern "C" {
     fn perry_ffi_gc_request_handle_collection();
     fn perry_ffi_gc_register_fetch_trace(
         phase: extern "C" fn(u32),
@@ -309,6 +309,10 @@ extern "C" fn observe(bits: u64, mark: Mark, ctx: *mut c_void) -> bool {
         if response.cached_headers != 0 {
             edges.push(response.cached_headers);
         }
+        // The ReadableStream body is an ordinary GC object the response
+        // holds (the minor scanner visits the same two slots).
+        edges.extend(response.cached_body_stream);
+        edges.extend(response.body_stream);
     }
     if let Some(request) = REQUEST_REGISTRY.lock().unwrap().get(&id) {
         edges.push(request.signal.to_bits());
@@ -379,6 +383,27 @@ mod tests {
             collect();
             assert!(!FETCH_RESPONSES.lock().unwrap().contains_key(&response_id));
             assert!(super::headers::is_headers(headers_root.get_nanbox_f64()));
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn full_collection_retains_a_live_response_body_stream() {
+        let _band = crate::fetch::handle_band_test_lock();
+        std::thread::spawn(|| unsafe {
+            perry_runtime::gc::gc_init();
+            let scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let text = perry_runtime::js_string_from_bytes(b"hi".as_ptr(), 2);
+            let response = js_response_new(text, 200.0, std::ptr::null(), 0.0);
+            let root = scope.root_nanbox_f64(response);
+            // The stream is held by the response record alone.
+            let _ = super::super::body_clone::js_response_body(response);
+            collect();
+            let body = super::super::body_clone::js_response_body(root.get_nanbox_f64());
+            let stream = crate::streams::RsRef::from_value(body);
+            assert!(crate::streams::is_readable_stream(stream));
+            assert_eq!(crate::streams::drain_readable_into_bytes(stream), b"hi");
         })
         .join()
         .unwrap();

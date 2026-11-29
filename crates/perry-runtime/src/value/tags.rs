@@ -126,7 +126,7 @@ pub(crate) const TAG_MASK: u64 = 0xFFFF_0000_0000_0000;
 /// this archive is linked into, and never sees the values, so a wrong entry
 /// here is a wrong operand in every compiled function that uses it (the test
 /// below pins the named entries to this file's constants).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static PERRY_NANBOX_OPERANDS: [u64; crate::codegen_abi::NANBOX_OPERANDS.len()] =
     crate::codegen_abi::NANBOX_OPERANDS;
 

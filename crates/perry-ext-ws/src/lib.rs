@@ -305,7 +305,7 @@ fn agent_has_active_servers(agent: u64) -> bool {
 }
 static WS_RUNTIME_HOOKS_REGISTERED: std::sync::Once = std::sync::Once::new();
 
-extern "C" {
+unsafe extern "C" {
     fn js_register_handle_property_dispatch_extension(
         f: unsafe extern "C" fn(i64, *const u8, usize, *mut f64) -> i32,
     );
@@ -413,7 +413,7 @@ extern "C" fn retire_agent_state(agent: u64) {
 /// # Safety
 /// FFI entry; `property_name_ptr` must be valid for `property_name_len` bytes,
 /// and `out` must be writable when non-null.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_ws_handle_property_dispatch(
     handle: i64,
     property_name_ptr: *const u8,
@@ -803,7 +803,7 @@ fn untrack_server_client(ws_id: usize) -> Option<Handle> {
 ///
 /// # Safety
 /// `url_ptr` must be null or a Perry-runtime `StringHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ws_connect(url_ptr: *const StringHeader) -> *mut perry_ffi::Promise {
     ensure_runtime_hooks_registered();
     // The runtime's pinned, root-scanned promise handle (#9552) rather than a
@@ -832,7 +832,7 @@ pub unsafe extern "C" fn js_ws_connect(url_ptr: *const StringHeader) -> *mut per
 /// The id is allocated synchronously so the caller can register listeners
 /// before the connect resolves; the connection is adopted into that id once it
 /// completes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_connect_start(url_nanboxed: f64) -> f64 {
     ensure_runtime_hooks_registered();
     let bits = url_nanboxed.to_bits();
@@ -937,7 +937,7 @@ pub(crate) fn outgoing_from_value(value: f64) -> Option<WsOutgoing> {
 /// `send(string, { binary: true })` is a binary one. Inferring from the value
 /// alone gets the common case right and this one wrong, which is observable on
 /// the wire as the opcode.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_send_value(handle: i64, value: f64, options: f64) {
     let Some(outgoing) = outgoing_from_value(value) else {
         return;
@@ -980,7 +980,7 @@ fn binary_option(options: f64) -> Option<bool> {
 ///
 /// # Safety
 /// `message_ptr` must be null or a Perry-runtime `StringHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ws_send(handle: i64, message_ptr: *const StringHeader) {
     let Some(msg) = read_str(message_ptr) else {
         return;
@@ -989,19 +989,19 @@ pub unsafe extern "C" fn js_ws_send(handle: i64, message_ptr: *const StringHeade
 }
 
 /// `ws.ping([data])`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_ping(handle: i64, value: f64) {
     send_on(handle as usize, WsOutgoing::Ping(control_payload(value)));
 }
 
 /// `ws.pong([data])`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_pong(handle: i64, value: f64) {
     send_on(handle as usize, WsOutgoing::Pong(control_payload(value)));
 }
 
 /// `ws.terminate()` — drop the connection with no closing handshake.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_terminate(handle: i64) {
     terminate_on(handle as usize);
 }
@@ -1015,7 +1015,7 @@ fn control_payload(value: f64) -> Vec<u8> {
 }
 
 /// `ws.close()` / `wss.close()`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_close(handle: i64) {
     js_ws_close_with(handle, undefined(), undefined())
 }
@@ -1025,7 +1025,7 @@ pub extern "C" fn js_ws_close(handle: i64) {
 /// Both arguments reach the wire now. They used to be dropped entirely — the
 /// FFI took none and the frame was always `Close(None)` — so a peer could never
 /// observe an application close code.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_close_with(handle: i64, code: f64, reason: f64) {
     if get_handle_mut::<WsServerHandle>(handle).is_some() {
         // `wss.close([cb])`. The first argument is a callback, not a close
@@ -1071,7 +1071,7 @@ fn close_args(code: f64, reason: f64) -> (Option<u16>, String) {
 ///
 /// # Safety
 /// `message_ptr` must be null or a Perry-runtime `StringHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ws_send_client_i64(handle: i64, message_ptr: *const StringHeader) {
     let Some(msg) = read_str(message_ptr) else {
         return;
@@ -1081,19 +1081,19 @@ pub unsafe extern "C" fn js_ws_send_client_i64(handle: i64, message_ptr: *const 
 
 /// Issue #577 Phase 4 — `wsId.send(data)` on an upgrade-path Client, for any
 /// value shape.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_send_value_client_i64(handle: i64, value: f64, options: f64) {
     js_ws_send_value(handle, value, options)
 }
 
 /// Issue #577 Phase 4 — `wsId.close([code, reason])` on an upgrade-path Client.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_close_client_i64(handle: i64) {
     close_on(handle as usize, None, "");
 }
 
 /// Issue #577 Phase 4 — `wsId.close(code, reason)` on an upgrade-path Client.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_close_with_client_i64(handle: i64, code: f64, reason: f64) {
     let (code, reason) = close_args(code, reason);
     close_on(handle as usize, code, &reason);
@@ -1103,7 +1103,7 @@ pub extern "C" fn js_ws_close_with_client_i64(handle: i64, code: f64, reason: f6
 ///
 /// # Safety
 /// `event_name_ptr` must be null or a Perry-runtime `StringHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ws_on_client_i64(
     handle: i64,
     event_name_ptr: *const StringHeader,
@@ -1148,7 +1148,7 @@ pub unsafe extern "C" fn js_ws_on_client_i64(
 }
 
 /// `message_ptr` must be null or a Perry-runtime `StringHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ws_send_to_client(handle_f64: f64, message_ptr: *const StringHeader) {
     let Some(msg) = read_str(message_ptr) else {
         return;
@@ -1156,14 +1156,14 @@ pub unsafe extern "C" fn js_ws_send_to_client(handle_f64: f64, message_ptr: *con
     send_on(decode_client_id(handle_f64), WsOutgoing::Text(msg));
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_close_client(handle_f64: f64) {
     close_on(decode_client_id(handle_f64), None, "");
 }
 
 // ── Accessors ─────────────────────────────────────────────────────
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_is_open(handle: i64) -> f64 {
     let id = handle as usize;
     WS_CONNECTIONS
@@ -1178,7 +1178,7 @@ pub extern "C" fn js_ws_is_open(handle: i64) -> f64 {
 /// CLOSING=2, CLOSED=3. An id with no map entry is CLOSED — either the
 /// entry was cleaned up after close, or the promise-path connect failed
 /// before an entry was ever created.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_ready_state(handle: i64) -> f64 {
     let id = handle as usize;
     match WS_CONNECTIONS.lock().unwrap().get(&id) {
@@ -1190,7 +1190,7 @@ pub extern "C" fn js_ws_ready_state(handle: i64) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_message_count(handle: i64) -> f64 {
     let id = handle as usize;
     WS_CONNECTIONS
@@ -1201,7 +1201,7 @@ pub extern "C" fn js_ws_message_count(handle: i64) -> f64 {
         .unwrap_or(0.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_receive(handle: i64) -> *mut StringHeader {
     let id = handle as usize;
     let mut g = WS_CONNECTIONS.lock().unwrap();
@@ -1227,7 +1227,7 @@ fn payload_text(payload: &WsPayload) -> String {
 /// `js_ws_wait_for_message(handle, timeout_ms)` — block up to
 /// `timeout_ms` milliseconds for a buffered message; returns the
 /// message string or null on timeout.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ws_wait_for_message(handle: i64, timeout_ms: f64) -> *mut StringHeader {
     let id = handle as usize;
     let timeout = std::time::Duration::from_millis(timeout_ms.max(0.0) as u64);
@@ -1254,7 +1254,7 @@ pub unsafe extern "C" fn js_ws_wait_for_message(handle: i64, timeout_ms: f64) ->
 /// handle as POINTER_TAG-tagged f64) OR a plain f64 number (client
 /// ws_id). Used at JS-side dispatch points where the handle could be
 /// either.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_handle_to_i64(val_f64: f64) -> i64 {
     let bits = val_f64.to_bits();
     if (bits & TAG_MASK) == perry_ffi::JsValue::from_handle(0).bits() {
@@ -1269,7 +1269,7 @@ pub extern "C" fn js_ws_handle_to_i64(val_f64: f64) -> i64 {
 ///
 /// # Safety
 /// `event_name_ptr` must be null or a Perry-runtime `StringHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ws_on(
     handle: i64,
     event_name_ptr: *const StringHeader,
@@ -1356,7 +1356,7 @@ pub unsafe extern "C" fn js_ws_on(
 
 // ── Server ────────────────────────────────────────────────────────
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_server_close(handle: i64) {
     js_ws_server_close_with(handle, undefined())
 }
@@ -1374,7 +1374,7 @@ pub extern "C" fn js_ws_server_close(handle: i64) {
 /// The handle is NOT taken here. It used to be, which destroyed the listener
 /// map and the `clients` Set before anything could fire `'close'`; the drain
 /// takes it after the listeners have run.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_server_close_with(handle: i64, callback: f64) {
     let callback_ptr = {
         let value = JsValue::from_bits(callback.to_bits());
@@ -1479,7 +1479,7 @@ pub fn accept_headers(
 ///
 /// # Safety
 /// `cb`, when non-zero, must be a valid NaN-boxed / raw closure pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ws_handle_upgrade(
     server_handle: i64,
     req_f64: f64,
@@ -1544,7 +1544,7 @@ fn payload_value(payload: &WsPayload) -> f64 {
 
 /// Drain pending events and dispatch to user-registered listeners.
 /// Called by perry-codegen's main-thread event-loop pump.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_process_pending() -> i32 {
     // One event at a time, and only the ones queued before this drain began:
     // an event a listener queues is delivered on the next tick, as it was when
@@ -1817,7 +1817,7 @@ pub extern "C" fn js_ws_process_pending() -> i32 {
     fired
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ws_has_pending() -> i32 {
     let agent = perry_ffi::agent_post::current_agent();
     if WS_PENDING_EVENTS

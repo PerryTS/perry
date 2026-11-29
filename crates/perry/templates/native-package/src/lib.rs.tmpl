@@ -3,7 +3,7 @@
 //! Skeleton emitted by `perry native init`. Each TypeScript wrapper
 //! in `src/index.ts` should call a `js_*` symbol declared in the
 //! `perry.nativeLibrary` block in package.json. Add one
-//! `#[no_mangle] pub extern "C"` entry per binding and remove the
+//! `#[unsafe(no_mangle)] pub extern "C"` entry per binding and remove the
 //! `hello` example.
 
 use perry_ffi::{alloc_string, read_string, JsString, StringHeader};
@@ -13,9 +13,9 @@ use perry_ffi::{alloc_string, read_string, JsString, StringHeader};
 /// # Safety
 ///
 /// `name_ptr` must be null or a Perry-runtime `StringHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_{{crate_name}}_hello(name_ptr: *const StringHeader) -> *mut StringHeader {
-    let name = JsString::from_raw(name_ptr as *mut StringHeader);
+    let name = unsafe { JsString::from_raw(name_ptr as *mut StringHeader) };
     let greeting = match read_string(name) {
         Some(s) => format!("Hello, {}!", s),
         None => "Hello, world!".to_string(),

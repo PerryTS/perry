@@ -5,7 +5,7 @@ use crate::value::{js_nanbox_get_pointer, JSValue, TAG_UNDEFINED};
 
 /// The out slot belongs to the generated frame. Write it only after all
 /// allocating/reentrant work is finished, so no unrooted value crosses a GC.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_iterator_step(iter: f64, next: f64, out: *mut f64) -> i32 {
     let mut step = IteratorStep {
         value: f64::from_bits(TAG_UNDEFINED),
@@ -94,7 +94,7 @@ pub unsafe extern "C-unwind" fn js_iterator_step(iter: f64, next: f64, out: *mut
 /// A for-of step the compiler emits over a proven sync generator whose body
 /// re-yielded a `yield*` inner result object: the step is that object's
 /// IteratorComplete and IteratorValue, as [`js_iterator_step`] reads it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[cold]
 pub unsafe extern "C-unwind" fn js_iterator_step_inner_result(result: f64, out: *mut f64) -> i32 {
     step_from_result(result, out)
@@ -132,7 +132,7 @@ static KEEP_ITERATOR_STEP: unsafe extern "C-unwind" fn(f64, f64, *mut f64) -> i3
 
 /// Get the iterator record's next method once, before any step. A pristine
 /// shape already proves an ordinary data read, so no binding object is needed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_iterator_next_method(iter: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let iter = scope.root_nanbox_f64(iter);
@@ -189,7 +189,7 @@ pub(super) unsafe fn iterator_next_method_rooted(iter: &crate::gc::RuntimeHandle
 static KEEP_ITERATOR_NEXT_METHOD: unsafe extern "C-unwind" fn(f64) -> f64 = js_iterator_next_method;
 
 /// Destructuring rest consumes the same iterator record and step routine.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_iterator_step_rest_to_array(
     iter: f64,
     next: f64,
@@ -221,7 +221,7 @@ static KEEP_ITERATOR_STEP_REST: unsafe extern "C-unwind" fn(f64, f64, f64) -> f6
 /// Materialize already evaluated dense literal values only when the protocol
 /// or an observable close needs their receiver. Root the entire pack before
 /// the first allocation; no borrowed caller word crosses a collection.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_array_record_literal(values: *const f64, count: u32) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let values: Vec<_> = (0..count as usize)
@@ -241,7 +241,7 @@ pub unsafe extern "C-unwind" fn js_array_record_literal(values: *const f64, coun
 /// Entry proof for the array representation of an IteratorRecord. Own array
 /// keys/reparenting are already described by the array's header shape word.
 /// The prototype shape describes the iteration member and its ConstFn body.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_array_record_needs_iterator(value: f64) -> i32 {
     array_record_enter(
         value,
@@ -254,7 +254,7 @@ pub unsafe extern "C-unwind" fn js_array_record_needs_iterator(value: f64) -> i3
 
 /// Capture the actual source and its shape verdict together. The output is
 /// published only after intrinsic materialization has finished allocating.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_array_record_enter(
     value: f64,
     out: *mut f64,
@@ -266,7 +266,7 @@ pub unsafe extern "C-unwind" fn js_array_record_enter(
 /// The counted consumer's entry: the same proof (bit 0), then the packed-f64
 /// loop admission of the live head the proof already resolved (bit 1). The
 /// loop consumes bit 1 in place of a second receiver classification.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_array_record_enter_counted(
     value: f64,
     out: *mut f64,
@@ -277,7 +277,7 @@ pub unsafe extern "C-unwind" fn js_array_record_enter_counted(
 
 /// Admission and protocol acquisition share the receiver/owner facts. The
 /// caller publishes all six words before entry; only a refused proof reenters.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_array_record_stack_enter(
     record: *mut super::iterator_stack_record::ArrayStackRecord,
     iterator_writable: u32,
@@ -490,7 +490,7 @@ pub(crate) unsafe fn array_iteration_is_intrinsic(array: *const crate::array::Ar
     array_iteration_is_intrinsic_under(array, super::array_iteration_facts())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_array_record_literal_needs_iterator(facts: u32) -> i32 {
     if facts == 0 {
         return 0;
@@ -500,7 +500,7 @@ pub unsafe extern "C-unwind" fn js_array_record_literal_needs_iterator(facts: u3
     i32::from(!array_iteration_is_intrinsic_under(array, facts))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_array_record_close_absent() -> i32 {
     i32::from(crate::object::array_record_close_is_absent())
 }
@@ -517,7 +517,7 @@ pub(crate) unsafe fn js_array_record_iterator_at(value: f64, index: f64) -> f64 
 /// The omitted array record uses exactly the shared IteratorClose algorithm.
 /// Its absent-return shape proof avoids materializing an unobservable receiver.
 #[inline(never)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_array_record_close(
     value: f64,
     index: f64,

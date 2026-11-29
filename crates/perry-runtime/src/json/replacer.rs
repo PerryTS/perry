@@ -712,7 +712,7 @@ pub(crate) unsafe fn stringify_array_with_replacer_pretty(
 /// value: the JSValue to stringify (NaN-boxed f64)
 /// type_hint: 0=unknown, 1=object, 2=array
 /// replacer_ptr: pointer to a ClosureHeader (the replacer function)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_json_stringify_with_replacer(
     value: f64,
     type_hint: u32,
@@ -1438,7 +1438,7 @@ fn truncate_to_10_utf16_units(s: &str) -> String {
 ///
 /// Returns i64 JSValue bits: a heap or inline string, or TAG_UNDEFINED when
 /// `JSON.stringify(undefined)` should return `undefined`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_json_stringify_full(
     value: f64,
     replacer_f64: f64,

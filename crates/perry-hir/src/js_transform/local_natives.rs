@@ -329,7 +329,7 @@ pub fn fix_class_field_stmt(
             for s in body {
                 fix_class_field_stmt(s, class_field_natives, user_classes, current_class);
             }
-            if let Some(ref mut catch_clause) = catch {
+            if let Some(catch_clause) = catch {
                 for s in &mut catch_clause.body {
                     fix_class_field_stmt(s, class_field_natives, user_classes, current_class);
                 }
@@ -908,7 +908,7 @@ pub fn fix_native_instance_stmt_with_locals(
             for s in body {
                 fix_native_instance_stmt_with_locals(s, native_instances, local_id_instances);
             }
-            if let Some(ref mut catch_clause) = catch {
+            if let Some(catch_clause) = catch {
                 for s in &mut catch_clause.body {
                     fix_native_instance_stmt_with_locals(s, native_instances, local_id_instances);
                 }

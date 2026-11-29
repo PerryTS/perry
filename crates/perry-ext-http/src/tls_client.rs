@@ -695,7 +695,7 @@ pub(crate) unsafe fn parse_tls_options(opts_f64: f64) -> TlsOptions {
 }
 
 unsafe fn live_pfx_entries(options: f64) -> Option<Vec<(Vec<u8>, String)>> {
-    extern "C" {
+    unsafe extern "C" {
         fn js_array_is_array(value: f64) -> f64;
         fn js_buffer_is_buffer(ptr: i64) -> i32;
     }
@@ -935,7 +935,7 @@ pub(crate) unsafe fn check_server_identity_error(
     if callback == 0 {
         return None;
     }
-    extern "C" {
+    unsafe extern "C" {
         fn js_error_is_error(value: f64) -> f64;
         fn js_error_get_message(error: *mut u8) -> *mut perry_ffi::StringHeader;
     }

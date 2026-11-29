@@ -1,5 +1,5 @@
 // FFI exports — these are the functions called from codegen-generated code.
-// Split topically across sub-modules; every `#[no_mangle] pub extern "C" fn
+// Split topically across sub-modules; every `#[unsafe(no_mangle)] pub extern "C" fn
 // perry_ui_<...>` symbol below is what the linker resolves.
 
 pub mod app_window;
@@ -41,5 +41,5 @@ pub mod widget_tree_state;
 
 /// Responsive max-width is not implemented on this backend yet.
 /// Export the shared ABI so portable perry/ui code continues to compile.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_max_width(_handle: i64, _max_width: f64) {}

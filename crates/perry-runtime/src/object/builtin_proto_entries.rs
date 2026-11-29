@@ -47,7 +47,7 @@ use crate::value::js_get_string_pointer_unified;
 // feature; link to whichever definition is built. `crate::regex` names the
 // match/matchAll/search bodies in both configurations; reaching them by
 // symbol name left them unresolved in the Windows release link.
-extern "C" {
+unsafe extern "C" {
     fn js_string_position_to_index(pos_f64: f64) -> i32;
     fn js_string_split_js(receiver: f64, separator: f64, limit: f64) -> f64;
     fn js_string_replace_js(receiver: f64, search: f64, replacement: f64) -> f64;
@@ -239,13 +239,13 @@ unsafe fn cold2(
 }
 
 macro_rules! cold {
-    ($array:expr, $r:ident, [], $n:expr, $b:expr) => {
+    ($array:expr_2021, $r:ident, [], $n:expr_2021, $b:expr_2021) => {
         cold0($array, $r, $n, $b)
     };
-    ($array:expr, $r:ident, [$a:ident], $n:expr, $b:expr) => {
+    ($array:expr_2021, $r:ident, [$a:ident], $n:expr_2021, $b:expr_2021) => {
         cold1($array, $r, $a, $n, $b)
     };
-    ($array:expr, $r:ident, [$a:ident, $c:ident], $n:expr, $b:expr) => {
+    ($array:expr_2021, $r:ident, [$a:ident, $c:ident], $n:expr_2021, $b:expr_2021) => {
         cold2($array, $r, $a, $c, $n, $b)
     };
 }
@@ -265,13 +265,13 @@ macro_rules! cold {
 /// the operands before any coercion. `any` bodies hand boxed operands to a
 /// runtime body that roots them itself.
 macro_rules! string_entries {
-    ($( $m:ident / $b:ident = $name:literal, $mode:ident, $recv:ident($($a:ident),*) => $body:expr; )*) => {$(
-        #[no_mangle]
+    ($( $m:ident / $b:ident = $name:literal, $mode:ident, $recv:ident($($a:ident),*) => $body:expr_2021; )*) => {$(
+        #[unsafe(no_mangle)]
         pub unsafe extern "C-unwind" fn $b($recv: f64 $(, $a: f64)*) -> f64 {
             string_entries!(@body $mode, $name, $recv, [$($a),*], $body)
         }
 
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub unsafe extern "C-unwind" fn $m($recv: f64 $(, $a: f64)*) -> f64 {
             if !pristine(BuiltinProto::String) {
                 return cold!(false, $recv, [$($a),*], $name, $b);
@@ -281,14 +281,14 @@ macro_rules! string_entries {
     )*};
     // The body returns `Some(value)` from its fast path, `None` for the rooted
     // by-name body.
-    (@body own, $name:literal, $recv:ident, [$($a:ident),*], $body:expr) => {
+    (@body own, $name:literal, $recv:ident, [$($a:ident),*], $body:expr_2021) => {
         #[allow(clippy::redundant_closure_call)]
         match (|| -> Option<f64> { $body })() {
             Some(value) => value,
             None => string_by_name($recv, $name, &[$($a),*]),
         }
     };
-    (@body any, $name:literal, $recv:ident, [$($a:ident),*], $body:expr) => {
+    (@body any, $name:literal, $recv:ident, [$($a:ident),*], $body:expr_2021) => {
         if is_string($recv) {
             $body
         } else {
@@ -523,7 +523,7 @@ mod tests;
 mod array_abi;
 use array_abi::*;
 
-extern "C" {
+unsafe extern "C" {
     fn js_receiver_may_own_named_method(recv: f64, key: f64) -> i32;
     fn js_validate_array_callback(cb_boxed: f64) -> i64;
     fn js_validate_array_map_callback(arr: i64, cb_boxed: f64) -> i64;
@@ -685,14 +685,14 @@ unsafe fn array_slow(recv: &mut f64, name: &[u8], args: &mut [f64], out: &mut f6
 /// the fact before arguments that could observe the method read);
 /// `js_array_m_<m><n>` is the checked entry.
 macro_rules! array_entries {
-    ($( $m:ident / $b:ident = $name:literal, $recv:ident($($a:ident),*) => $body:expr; )*) => {$(
-        #[no_mangle]
+    ($( $m:ident / $b:ident = $name:literal, $recv:ident($($a:ident),*) => $body:expr_2021; )*) => {$(
+        #[unsafe(no_mangle)]
         pub unsafe extern "C-unwind" fn $b($recv: f64 $(, $a: f64)*) -> f64 {
             $body
         }
 
         // The body (a call or two) is expanded here too: one frame per call.
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub unsafe extern "C-unwind" fn $m($recv: f64 $(, $a: f64)*) -> f64 {
             if !array_fast_admits($recv) {
                 return cold!(true, $recv, [$($a),*], $name, $b);

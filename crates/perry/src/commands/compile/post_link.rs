@@ -96,7 +96,7 @@ pub(super) fn begin_debug_symbols(
     args: &super::CompileArgs,
 ) -> Option<perry_codegen::debug_units::RetainUnitObjects> {
     if args.debug_symbols && std::env::var_os("PERRY_DEBUG_SYMBOLS").is_none() {
-        std::env::set_var("PERRY_DEBUG_SYMBOLS", "1");
+        unsafe { std::env::set_var("PERRY_DEBUG_SYMBOLS", "1") };
     }
     // Held for `--no-link` too: its objects must stay out of the cache a linking
     // build reads.
