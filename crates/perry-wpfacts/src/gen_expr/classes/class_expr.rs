@@ -1,0 +1,160 @@
+//! A class expression's evaluation (rule C: one class object per evaluation).
+
+use crate::gen::{Fx, Gen};
+use crate::model::*;
+use perry_hir::Expr;
+
+impl<'a> Gen<'a> {
+    /// The static blocks of class expression `template` that one
+    /// evaluation runs (`ClassFreshStaticInit::Block`, an index into the
+    /// template's `__perry_static_init_N` functions in source order): a
+    /// call of each with `this` the evaluated class object `cv`.
+    fn fresh_static_blocks(
+        &mut self,
+        fx: &Fx,
+        template: &str,
+        order: &[perry_hir::ClassFreshStaticInit],
+        cv: NodeId,
+    ) {
+        let mi = fx.module;
+        let module = self.modules[mi as usize].1;
+        let Some(c) = module.classes.iter().find(|c| c.name == template) else {
+            return;
+        };
+        let blocks: Vec<u32> = c
+            .static_methods
+            .iter()
+            .filter(|m| m.name.starts_with("__perry_static_init_"))
+            .map(|m| m.id)
+            .collect();
+        for step in order {
+            let perry_hir::ClassFreshStaticInit::Block(i) = step else {
+                continue;
+            };
+            let Some(&f) = blocks
+                .get(*i as usize)
+                .and_then(|id| self.mods[mi as usize].funcs.get(id))
+            else {
+                continue;
+            };
+            let t = self.m.funcs[f as usize].token;
+            let callee = self.tok_node(t);
+            let _ = self.call_value(callee, ThisArg::Node(cv), vec![], vec![]);
+        }
+    }
+
+    /// A class expression's evaluation.
+    pub(in crate::gen_expr) fn expr_class_expr(&mut self, fx: &Fx, e: &Expr) -> NodeId {
+        let mi = fx.module;
+        match e {
+            Expr::ClassExprFresh {
+                template,
+                evaluation_owner,
+                named_statics,
+                computed_keys,
+                computed_statics,
+                static_init_order,
+                captured_args,
+                shared_first_evaluation,
+                evaluated_parent,
+                definition_steps,
+                ..
+            } => {
+                let cv = self.class_value(mi, template);
+                // Rule C (DECISIONS 251): one template, one class object per
+                // evaluation.
+                let publish = |g: &mut Self| {
+                    if let Some(tm) = g.resolve_class_name(mi, template) {
+                        g.m.tmpls[tm as usize].per_evaluation = true;
+                    }
+                };
+                #[cfg(test)]
+                self.packet_class_effect(
+                    mi,
+                    template,
+                    crate::summary::packet::ClassAction::PerEvaluation,
+                    publish,
+                );
+                #[cfg(not(test))]
+                publish(self);
+                if let Some(id) = evaluation_owner {
+                    // The class's self binding gets the class before its
+                    // statics run. A binding the HIR made a cell (codegen's
+                    // `store_evaluation_owner`) gets it in element 0, not in
+                    // the binding: the binding holds the cell (DECISIONS 50).
+                    let l = self.local(mi, *id);
+                    if self.cell_locals.contains(&(mi, *id)) {
+                        self.store(fx, l, Key::any(), cv, "owner[0]=".into(), None, false);
+                    } else {
+                        self.m.edge(cv, l);
+                    }
+                }
+                for (name, v) in named_statics {
+                    let vn = self.expr(fx, v);
+                    let a = self.m.atom(name);
+                    self.store(
+                        fx,
+                        cv,
+                        Key::Named(a),
+                        vn,
+                        format!("static.{name}"),
+                        None,
+                        false,
+                    );
+                }
+                // ComputedPropertyName of each field (ECMA-262 15.7.10
+                // ClassFieldDefinitionEvaluation): ToPropertyKey at class
+                // definition.
+                for (_, v) in computed_keys {
+                    let k = self.expr(fx, v);
+                    self.to_property_key(k);
+                }
+                for (_, v) in computed_statics {
+                    let vn = self.expr(fx, v);
+                    self.store(fx, cv, Key::any(), vn, "static[k]".into(), None, false);
+                }
+                // Each static block runs at this evaluation with `this` the
+                // evaluated class object: codegen calls the template's block
+                // function directly (`js_static_this_arm_value`), no lookup.
+                self.fresh_static_blocks(fx, template, static_init_order, cv);
+                for (i, a) in captured_args.iter().enumerate() {
+                    let v = self.snapshot_read(fx, a);
+                    let env = self.class_env(mi, template, i);
+                    self.m.edge(v, env);
+                }
+                if let Some(s) = shared_first_evaluation {
+                    let _ = self.expr(fx, s);
+                }
+                if let Some(p) = evaluated_parent {
+                    let v = self.expr(fx, p);
+                    let publish = |g: &mut Self| {
+                        let tm = g.resolve_class_name(mi, template);
+                        if !g.parent_to_cell(mi, template, tm, v) {
+                            g.feed_parent(v, tm, "E11 class expression with an evaluated parent");
+                        }
+                    };
+                    #[cfg(test)]
+                    self.packet_class_effect(
+                        mi,
+                        template,
+                        crate::summary::packet::ClassAction::EvaluatedParent(v),
+                        publish,
+                    );
+                    #[cfg(not(test))]
+                    publish(self);
+                }
+                for d in definition_steps {
+                    let _ = self.expr(fx, d);
+                }
+                cv
+            }
+            Expr::ClassIsFirstEvaluation { value, .. } => {
+                let _ = self.expr(fx, value);
+                self.prim_node(prim::BOOL)
+            }
+            _ => unreachable!(
+                "internal compiler error: expr_inner routed another variant to expr_class_expr"
+            ),
+        }
+    }
+}

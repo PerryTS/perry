@@ -10,6 +10,8 @@ use crate::gen::{Fx, Gen, ReadSite};
 use crate::model::*;
 use perry_hir::{ArrayElement, CallArg, CompareOp, Expr, LogicalOp, ObjectPart, UnaryOp};
 
+mod classes;
+
 /// The sink reason of an unmodeled construct's operands (`Gen::fail_closed`).
 pub(crate) const UNMODELED_OPERAND: &str = "operand of unmodeled HIR construct";
 
@@ -321,7 +323,10 @@ impl<'a> Gen<'a> {
     pub(crate) fn call_args(&mut self, fx: &Fx, args: &[CallArg]) -> (Vec<NodeId>, Vec<NodeId>) {
         let mut a = Vec::new();
         let mut s = Vec::new();
-        let spreads = args.iter().filter(|x| matches!(x, CallArg::Spread(_))).count();
+        let spreads = args
+            .iter()
+            .filter(|x| matches!(x, CallArg::Spread(_)))
+            .count();
         let last_spread = spreads == 1 && matches!(args.last(), Some(CallArg::Spread(_)));
         for arg in args {
             match arg {
@@ -356,13 +361,23 @@ impl<'a> Gen<'a> {
     /// (`Cons::SpreadOther`). Nodes of this body, not fields of the
     /// `spread-args` List `tm`: a summary maps them per run like the
     /// arguments (`SpreadPosArgs`).
-    fn spread_pos_args(&mut self, tm: TmplId, v: NodeId, fixed: u32) -> crate::model::SpreadPosArgs {
+    fn spread_pos_args(
+        &mut self,
+        tm: TmplId,
+        v: NodeId,
+        fixed: u32,
+    ) -> crate::model::SpreadPosArgs {
         let src = self.tmp("spread-pos-src");
         self.m.cons(v, Cons::SpreadPosSrc { dst: src });
         let other = self.tmp("spread-other");
         self.m.cons(v, Cons::SpreadOther { dst: other });
         let joined = self.iterate(other);
-        crate::model::SpreadPosArgs { fixed, tm, src, joined }
+        crate::model::SpreadPosArgs {
+            fixed,
+            tm,
+            src,
+            joined,
+        }
     }
 
     /// Is this store a construction-phase writer of the current ctor?
@@ -670,44 +685,6 @@ impl<'a> Gen<'a> {
         let dst = self.tmp("recordentry");
         self.m.cons(v, Cons::RecordEntry { dst });
         dst
-    }
-
-    /// The static blocks of class expression `template` that one
-    /// evaluation runs (`ClassFreshStaticInit::Block`, an index into the
-    /// template's `__perry_static_init_N` functions in source order): a
-    /// call of each with `this` the evaluated class object `cv`.
-    fn fresh_static_blocks(
-        &mut self,
-        fx: &Fx,
-        template: &str,
-        order: &[perry_hir::ClassFreshStaticInit],
-        cv: NodeId,
-    ) {
-        let mi = fx.module;
-        let module = self.modules[mi as usize].1;
-        let Some(c) = module.classes.iter().find(|c| c.name == template) else {
-            return;
-        };
-        let blocks: Vec<u32> = c
-            .static_methods
-            .iter()
-            .filter(|m| m.name.starts_with("__perry_static_init_"))
-            .map(|m| m.id)
-            .collect();
-        for step in order {
-            let perry_hir::ClassFreshStaticInit::Block(i) = step else {
-                continue;
-            };
-            let Some(&f) = blocks
-                .get(*i as usize)
-                .and_then(|id| self.mods[mi as usize].funcs.get(id))
-            else {
-                continue;
-            };
-            let t = self.m.funcs[f as usize].token;
-            let callee = self.tok_node(t);
-            let _ = self.call_value(callee, ThisArg::Node(cv), vec![], vec![]);
-        }
     }
 
     pub(crate) fn mcall(
@@ -1389,7 +1366,9 @@ impl<'a> Gen<'a> {
                 // either way.
                 let rhs = match ty_expr {
                     Some(t) => Some(self.expr(fx, t)),
-                    None => self.instanceof_class(mi, ty).or_else(|| self.global_binding(ty)),
+                    None => self
+                        .instanceof_class(mi, ty)
+                        .or_else(|| self.global_binding(ty)),
                 };
                 if let Some(tv) = rhs {
                     // Symbol.hasInstance is a protocol method, called with
@@ -2349,532 +2328,45 @@ impl<'a> Gen<'a> {
             Expr::ExternFuncRef { name, .. } => self.extern_value(mi, name),
             Expr::Closure { .. } => self.closure(fx, e),
 
-            // -------------------------------------------- classes / new
-            Expr::New {
-                class_name,
-                args,
-                cap_args_appended,
-                ..
-            } => {
-                // A chunked literal birth: its chunk calls receive the object
-                // being born, whose chunked slots they initialize.
-                let chunked = args.iter().any(|a| matches!(a, Expr::LiteralChunks(_)));
-                if chunked {
-                    let x = self.tmp("literal chunk object");
-                    self.chunk_objects.push(x);
-                }
-                // The appended capture forwards are snapshot reads.
-                let caps = args.len().saturating_sub(*cap_args_appended as usize);
-                let a: Vec<NodeId> = args
-                    .iter()
-                    .enumerate()
-                    .map(|(i, e)| {
-                        if i >= caps {
-                            self.snapshot_read(fx, e)
-                        } else {
-                            self.expr_zs(fx, e)
-                        }
-                    })
-                    .collect();
-                let x = if chunked {
-                    self.chunk_objects.pop()
-                } else {
-                    None
-                };
-                let born = self.new_named(fx, class_name, a, vec![]);
-                if let Some(x) = x {
-                    self.m.edge(born, x);
-                }
-                born
+            Expr::New { .. }
+            | Expr::LiteralChunks(..)
+            | Expr::LiteralChunkObject
+            | Expr::LiteralSlotInit { .. }
+            | Expr::NewDynamic { .. }
+            | Expr::NewDynamicSpread { .. }
+            | Expr::NewTarget => self.expr_construct(fx, e),
+            Expr::ClassRef(..)
+            | Expr::EnumMember { .. }
+            | Expr::StaticFieldGet { .. }
+            | Expr::StaticFieldSet { .. }
+            | Expr::ClassStaticSymbolSet { .. }
+            | Expr::RegisterClassStaticSymbol { .. }
+            | Expr::StaticMethodCall { .. } => self.expr_class_static(fx, e),
+            Expr::RegisterClassParentDynamic { .. }
+            | Expr::RegisterClassCaptures { .. }
+            | Expr::RefreshClassExprCaptures { .. }
+            | Expr::ClassEnvGet { .. }
+            | Expr::ClassEnvSet { .. }
+            | Expr::ClassEnvStamp { .. }
+            | Expr::ClassEnvCurrent { .. }
+            | Expr::ClassCaptureValue { .. }
+            | Expr::RegisterClassComputedMethod { .. }
+            | Expr::RegisterClassComputedAccessor { .. } => self.expr_class_registration(fx, e),
+            Expr::ClassExprFresh { .. } | Expr::ClassIsFirstEvaluation { .. } => {
+                self.expr_class_expr(fx, e)
             }
-            // The chunked slots' values reach the object through the chunk
-            // functions' `LiteralSlotInit` stores, not through the argument.
-            Expr::LiteralChunks(calls) => {
-                for c in calls {
-                    self.expr(fx, c);
-                }
-                self.tmp("literal chunk slot")
-            }
-            Expr::LiteralChunkObject => match self.chunk_objects.last() {
-                Some(&x) => x,
-                None => self.m.top_val("literal chunk object outside its birth"),
-            },
-            // A define of a slot of an unpublished literal birth: a birth
-            // initializer, like the literal's own positional stores.
-            Expr::LiteralSlotInit {
-                object, key, value, ..
-            } => {
-                let o = self.expr(fx, object);
-                let v = self.expr(fx, value);
-                let a = self.m.atom(key);
-                self.store(
-                    fx,
-                    o,
-                    Key::Named(a),
-                    v,
-                    format!(".{key} (literal chunk)"),
-                    None,
-                    true,
-                );
-                self.prim_node(prim::UNDEF)
-            }
-            Expr::NewDynamic { callee, args, .. } => {
-                let c = self.expr(fx, callee);
-                let a = self.evaluate_all(fx, args);
-                let (call, ret) = self.new_call(ThisArg::Undef, a, vec![]);
-                self.m.cons(c, Cons::New { call });
-                ret
-            }
-            Expr::NewDynamicSpread { callee, args, .. } => {
-                let c = self.expr(fx, callee);
-                let (a, s) = self.call_args(fx, args);
-                let (call, ret) = self.new_call(ThisArg::Undef, a, s);
-                self.m.cons(c, Cons::New { call });
-                ret
-            }
-            Expr::NewTarget => self.new_target_value(fx),
-            Expr::ClassRef(name) => self.class_value(mi, name),
-            Expr::EnumMember {
-                enum_name,
-                member_name,
-            } => {
-                let p = self.enum_member_prim(mi, enum_name, member_name);
-                self.prim_node(p)
-            }
-            Expr::StaticFieldGet {
-                class_name,
-                field_name,
-            } => {
-                let c = self.class_value(mi, class_name);
-                let a = self.static_field_atom(mi, class_name, field_name);
-                self.load(c, Key::Named(a))
-            }
-            Expr::StaticFieldSet {
-                class_name,
-                field_name,
-                value,
-                ..
-            } => {
-                let c = self.class_value(mi, class_name);
-                let v = self.expr(fx, value);
-                let a = self.static_field_atom(mi, class_name, field_name);
-                self.store(
-                    fx,
-                    c,
-                    Key::Named(a),
-                    v,
-                    format!("static.{field_name}"),
-                    None,
-                    false,
-                );
-                v
-            }
-            Expr::ClassStaticSymbolSet {
-                class_name,
-                key,
-                value,
-            }
-            | Expr::RegisterClassStaticSymbol {
-                class_name,
-                key_expr: key,
-                value_expr: value,
-            } => {
-                let c = self.class_value(mi, class_name);
-                let _ = self.expr(fx, key);
-                let v = self.expr(fx, value);
-                self.store(fx, c, Key::any(), v, "static[sym]".into(), None, false);
-                v
-            }
-            Expr::RegisterClassParentDynamic {
-                class_name,
-                parent_expr,
-            } => {
-                let p = self.expr(fx, parent_expr);
-                let publish = |g: &mut Self| {
-                    let tm = g.resolve_class_name(mi, class_name);
-                    if !g.parent_to_cell(mi, class_name, tm, p) {
-                        g.feed_parent(p, tm, "E11 dynamic class parent");
-                    }
-                };
-                #[cfg(test)]
-                self.packet_class_effect(
-                    mi,
-                    class_name,
-                    crate::summary::packet::ClassAction::DynamicParent(p),
-                    publish,
-                );
-                #[cfg(not(test))]
-                publish(self);
-                self.prim_node(prim::UNDEF)
-            }
-            Expr::RegisterClassCaptures {
-                class_name,
-                captures,
-            } => {
-                for (i, c) in captures.iter().enumerate() {
-                    let v = self.snapshot_read(fx, c);
-                    let env = self.class_env(mi, class_name, i);
-                    self.m.edge(v, env);
-                }
-                self.prim_node(prim::UNDEF)
-            }
-            Expr::RefreshClassExprCaptures {
-                class_value,
-                captures,
-                env_class,
-                ..
-            } => {
-                let cv = self.expr(fx, class_value);
-                let name = env_class.clone().unwrap_or_default();
-                for (i, c) in captures.iter().enumerate() {
-                    let v = self.snapshot_read(fx, c);
-                    let env = self.class_env(mi, &name, i);
-                    self.m.edge(v, env);
-                    if env_class.is_none() {
-                        self.to_sink(v, "class capture of an unnamed class expression");
-                    }
-                }
-                cv
-            }
-            Expr::ClassEnvGet {
-                class_name, index, ..
-            } => self.class_env(mi, class_name, *index as usize),
-            Expr::ClassEnvSet {
-                class_name,
-                index,
-                value,
-                ..
-            } => {
-                let v = self.expr(fx, value);
-                let env = self.class_env(mi, class_name, *index as usize);
-                self.m.edge(v, env);
-                v
-            }
-            Expr::ClassEnvStamp {
-                instance,
-                evaluation,
-                ..
-            } => {
-                let i = self.expr(fx, instance);
-                let _ = self.expr(fx, evaluation);
-                i
-            }
-            Expr::ClassEnvCurrent { .. } => self.m.top_val("ClassEnvCurrent"),
-            Expr::ClassCaptureValue {
-                class_name,
-                index,
-                fallback,
-                ..
-            } => {
-                let env = self.class_env(mi, class_name, *index as usize);
-                let out = self.tmp("capture");
-                self.m.edge(env, out);
-                if let Some(f) = fallback {
-                    let v = self.expr(fx, f);
-                    self.m.edge(v, out);
-                }
-                out
-            }
-            Expr::RegisterClassComputedMethod {
-                class_name,
-                key_expr,
-                method_name,
-                is_static,
-                ..
-            } => {
-                // ECMA-262 15.4.4 / 13.2.5.4 ComputedPropertyName: ToPropertyKey
-                // of the key value when the class is defined.
-                let key_value = self.expr(fx, key_expr);
-                self.to_property_key(key_value);
-                let publish = |g: &mut Self| {
-                    if let Some(tm) = g.resolve_class_name(mi, class_name) {
-                        let holder = if *is_static {
-                            g.m.tok(TokKind::ClassObj(tm))
-                        } else {
-                            g.m.tok(TokKind::Proto(tm))
-                        };
-                        let a = g.m.atom(method_name);
-                        let src = g.m.field(holder, a);
-                        let fa = g.m.field_any(holder);
-                        g.m.edge(src, fa);
-                    }
-                };
-                #[cfg(test)]
-                self.packet_class_effect(
-                    mi,
-                    class_name,
-                    crate::summary::packet::ClassAction::ComputedMethod {
-                        key: key_value,
-                        method: method_name.clone(),
-                        is_static: *is_static,
-                    },
-                    publish,
-                );
-                #[cfg(not(test))]
-                publish(self);
-                self.prim_node(prim::UNDEF)
-            }
-            Expr::RegisterClassComputedAccessor {
-                class_name,
-                key_expr,
-                getter_name,
-                setter_name,
-                is_static,
-                ..
-            } => {
-                // ECMA-262 15.4.4 / 13.2.5.4 ComputedPropertyName: ToPropertyKey
-                // of the key value when the class is defined.
-                let key_value = self.expr(fx, key_expr);
-                self.to_property_key(key_value);
-                // Under a constant key it is that key's accessor, installed
-                // with the class (`Gen::named_computed`).
-                let named = !*is_static && self.const_key(mi, key_expr).is_some();
-                let publish = |g: &mut Self| {
-                    if let (false, Some(tm)) = (named, g.resolve_class_name(mi, class_name)) {
-                        g.computed_accessor(mi, tm, *is_static, getter_name, setter_name);
-                    }
-                };
-                #[cfg(test)]
-                self.packet_class_effect(
-                    mi,
-                    class_name,
-                    crate::summary::packet::ClassAction::ComputedAccessor {
-                        key: key_value,
-                        getter: getter_name.clone(),
-                        setter: setter_name.clone(),
-                        is_static: *is_static,
-                        named,
-                    },
-                    publish,
-                );
-                #[cfg(not(test))]
-                publish(self);
-                self.prim_node(prim::UNDEF)
-            }
-            Expr::ClassExprFresh {
-                template,
-                evaluation_owner,
-                named_statics,
-                computed_keys,
-                computed_statics,
-                static_init_order,
-                captured_args,
-                shared_first_evaluation,
-                evaluated_parent,
-                definition_steps,
-                ..
-            } => {
-                let cv = self.class_value(mi, template);
-                // Rule C (DECISIONS 251): one template, one class object per
-                // evaluation.
-                let publish = |g: &mut Self| {
-                    if let Some(tm) = g.resolve_class_name(mi, template) {
-                        g.m.tmpls[tm as usize].per_evaluation = true;
-                    }
-                };
-                #[cfg(test)]
-                self.packet_class_effect(
-                    mi,
-                    template,
-                    crate::summary::packet::ClassAction::PerEvaluation,
-                    publish,
-                );
-                #[cfg(not(test))]
-                publish(self);
-                if let Some(id) = evaluation_owner {
-                    // The class's self binding gets the class before its
-                    // statics run. A binding the HIR made a cell (codegen's
-                    // `store_evaluation_owner`) gets it in element 0, not in
-                    // the binding: the binding holds the cell (DECISIONS 50).
-                    let l = self.local(mi, *id);
-                    if self.cell_locals.contains(&(mi, *id)) {
-                        self.store(fx, l, Key::any(), cv, "owner[0]=".into(), None, false);
-                    } else {
-                        self.m.edge(cv, l);
-                    }
-                }
-                for (name, v) in named_statics {
-                    let vn = self.expr(fx, v);
-                    let a = self.m.atom(name);
-                    self.store(
-                        fx,
-                        cv,
-                        Key::Named(a),
-                        vn,
-                        format!("static.{name}"),
-                        None,
-                        false,
-                    );
-                }
-                // ComputedPropertyName of each field (ECMA-262 15.7.10
-                // ClassFieldDefinitionEvaluation): ToPropertyKey at class
-                // definition.
-                for (_, v) in computed_keys {
-                    let k = self.expr(fx, v);
-                    self.to_property_key(k);
-                }
-                for (_, v) in computed_statics {
-                    let vn = self.expr(fx, v);
-                    self.store(fx, cv, Key::any(), vn, "static[k]".into(), None, false);
-                }
-                // Each static block runs at this evaluation with `this` the
-                // evaluated class object: codegen calls the template's block
-                // function directly (`js_static_this_arm_value`), no lookup.
-                self.fresh_static_blocks(fx, template, static_init_order, cv);
-                for (i, a) in captured_args.iter().enumerate() {
-                    let v = self.snapshot_read(fx, a);
-                    let env = self.class_env(mi, template, i);
-                    self.m.edge(v, env);
-                }
-                if let Some(s) = shared_first_evaluation {
-                    let _ = self.expr(fx, s);
-                }
-                if let Some(p) = evaluated_parent {
-                    let v = self.expr(fx, p);
-                    let publish = |g: &mut Self| {
-                        let tm = g.resolve_class_name(mi, template);
-                        if !g.parent_to_cell(mi, template, tm, v) {
-                            g.feed_parent(v, tm, "E11 class expression with an evaluated parent");
-                        }
-                    };
-                    #[cfg(test)]
-                    self.packet_class_effect(
-                        mi,
-                        template,
-                        crate::summary::packet::ClassAction::EvaluatedParent(v),
-                        publish,
-                    );
-                    #[cfg(not(test))]
-                    publish(self);
-                }
-                for d in definition_steps {
-                    let _ = self.expr(fx, d);
-                }
-                cv
-            }
-            Expr::ClassIsFirstEvaluation { value, .. } => {
-                let _ = self.expr(fx, value);
-                self.prim_node(prim::BOOL)
-            }
-            Expr::SetFunctionPrototype { func, proto, .. } => {
-                let f = self.expr(fx, func);
-                let p = self.expr(fx, proto);
-                let a = self.m.atom("prototype");
-                self.store(fx, f, Key::Named(a), p, "fn.prototype=".into(), None, false);
-                // An assignment evaluates to its right-hand side.
-                p
-            }
-            Expr::RegisterPrototypeMethod {
-                class_name,
-                method_name,
-                value,
-            } => {
-                let v = self.expr(fx, value);
-                let publish = |g: &mut Self| match g.resolve_class_name(mi, class_name) {
-                    Some(tm) => {
-                        let p = g.m.tok(TokKind::Proto(tm));
-                        let a = g.m.atom(method_name);
-                        let f = g.m.field(p, a);
-                        g.m.edge(v, f);
-                    }
-                    None => g.to_sink(v, "method registered on an unresolved class"),
-                };
-                #[cfg(test)]
-                self.packet_class_effect(
-                    mi,
-                    class_name,
-                    crate::summary::packet::ClassAction::PrototypeMethod {
-                        key: method_name.clone(),
-                        value: v,
-                    },
-                    publish,
-                );
-                #[cfg(not(test))]
-                publish(self);
-                v
-            }
-            Expr::RegisterFunctionPrototypeMethod {
-                func,
-                method_name,
-                value,
-            } => {
-                let f = self.expr(fx, func);
-                let v = self.expr(fx, value);
-                let pa = self.m.atom("prototype");
-                let proto = self.load(f, Key::Named(pa));
-                let a = self.m.atom(method_name);
-                self.store(
-                    fx,
-                    proto,
-                    Key::Named(a),
-                    v,
-                    "fn.prototype.m=".into(),
-                    None,
-                    false,
-                );
-                v
-            }
-            Expr::GetFunctionPrototypeMethod { func, method_name } => {
-                let f = self.expr(fx, func);
-                let pa = self.m.atom("prototype");
-                let proto = self.load(f, Key::Named(pa));
-                let a = self.m.atom(method_name);
-                self.load(proto, Key::Named(a))
-            }
-            Expr::StaticMethodCall {
-                class_name,
-                method_name,
-                args,
-                ..
-            } => {
-                let c = self.class_value(mi, class_name);
-                let a = self.evaluate_all(fx, args);
-                let k = self.m.atom(method_name);
-                self.mcall(c, Key::Named(k), a, vec![])
-            }
-            Expr::This => {
-                let n = self
-                    .narrowed_read(fx.module, crate::gen::narrow::THIS_LOCAL)
-                    .unwrap_or(fx.this);
-                self.region_read(fx, n)
-            }
-            Expr::ModuleTopThis => fx.this,
-            Expr::SuperCall(args, _) => {
-                let a = self.evaluate_all(fx, args);
-                self.super_ctor(fx, a, vec![])
-            }
-            Expr::SuperCallSpread(args) => {
-                let (a, s) = self.call_args(fx, args);
-                self.super_ctor(fx, a, s)
-            }
-            Expr::SuperMethodCall { method, args } => {
-                let a = self.evaluate_all(fx, args);
-                self.super_method(fx, method, a, vec![])
-            }
-            Expr::SuperMethodCallSpread { method, args } => {
-                let (a, s) = self.call_args(fx, args);
-                self.super_method(fx, method, a, s)
-            }
-            Expr::SuperPropertyGet { property } => {
-                let dst = self.tmp("super.get");
-                let a = self.m.atom(property);
-                let homes = self.super_homes(fx);
-                self.super_access(
-                    homes,
-                    fx.this,
-                    Key::Named(a),
-                    ChainAct::Load(dst, self.region()),
-                );
-                dst
-            }
-            Expr::SuperPropertySet { key, value, .. } => {
-                let k = self.super_key(fx, key);
-                let v = self.expr(fx, value);
-                self.store(fx, fx.this, k, v, "super.x=".into(), None, false);
-                let homes = self.super_homes(fx);
-                self.super_access(homes, fx.this, k, ChainAct::Store(v, self.region()));
-                v
-            }
+            Expr::SetFunctionPrototype { .. }
+            | Expr::RegisterPrototypeMethod { .. }
+            | Expr::RegisterFunctionPrototypeMethod { .. }
+            | Expr::GetFunctionPrototypeMethod { .. } => self.expr_function_proto(fx, e),
+            Expr::This
+            | Expr::ModuleTopThis
+            | Expr::SuperCall(..)
+            | Expr::SuperCallSpread(..)
+            | Expr::SuperMethodCall { .. }
+            | Expr::SuperMethodCallSpread { .. }
+            | Expr::SuperPropertyGet { .. }
+            | Expr::SuperPropertySet { .. } => self.expr_this_super(fx, e),
 
             // ----------------------------------------------- the rest
             _ => self.expr_rest(fx, e),
