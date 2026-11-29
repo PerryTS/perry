@@ -3,3 +3,4 @@
 use super::*;
 
 mod chain;
+mod super_ctor;
