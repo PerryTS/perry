@@ -22,7 +22,7 @@ pub(in crate::builtins) fn bound_into_result(m: &mut Model, t: Tok, call: CallId
     // node, which feeds no effect, while each instance's call
     // carries its caller's values.
     let rebind = matches!(m.toks[t as usize], TokKind::Bound(_));
-    let root = super::bound_root(m, t);
+    let root = crate::builtins::bound_root(m, t);
     let key = (m.birth_ctx(call), root, rebind);
     let b = match m.bound_index.get(&key) {
         Some(&b) => b,
