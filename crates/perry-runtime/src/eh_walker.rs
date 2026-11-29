@@ -307,8 +307,7 @@ struct EhFrameImage {
     hdr_addr: u64,
     /// The `.eh_frame_hdr` segment's bytes (empty without one), for the
     /// `Error.stack` capture's direct table search (`eh_walker_trace.rs`).
-    // meant for the Error.stack table search; eh_walker_trace.rs does not read it
-    #[allow(dead_code)]
+    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
     hdr_bytes: &'static [u8],
 }
 
@@ -611,6 +610,7 @@ fn find_eh_frame_images() -> Vec<EhFrameImage> {
             personality_slots,
             hdr: None,
             hdr_addr: 0,
+            #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
             hdr_bytes: &[],
         });
     }
@@ -692,6 +692,7 @@ fn find_eh_frame_images() -> Vec<EhFrameImage> {
             personality_slots: Vec::new(),
             hdr: Some(parsed),
             hdr_addr,
+            #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
             hdr_bytes,
         });
         0

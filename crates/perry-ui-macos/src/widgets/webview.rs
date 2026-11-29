@@ -643,7 +643,6 @@ fn webview_for_handle(handle: i64) -> Option<*mut AnyObject> {
 
 /// Suppress dead_code warnings for `js_closure_call0` import — kept for
 /// future event hooks the design names but doesn't ship in Phase 1.
-// references js_closure_call0 so its extern declaration is used; the webview has no event hooks yet
 #[allow(dead_code)]
 fn _used_js_closure_call0() {
     let _ = js_closure_call0 as unsafe extern "C" fn(_, _) -> _;

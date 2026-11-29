@@ -147,7 +147,7 @@ pub(crate) enum Found {
     /// Nearest holder of the key.
     Hit(ChainEntry),
     /// A TEXT entry with the same hash: the exact compare decides (cold).
-    #[allow(dead_code)] // text-key lookup result; the lookup builds it only for non-atom keys
+    #[allow(dead_code)] // callers match on the variant alone; the entry is never read
     Text(ChainEntry),
     /// Not on the chain below `boundary`; null boundary = proven absent.
     Miss(*mut ChainNode),
