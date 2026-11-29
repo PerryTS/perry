@@ -752,13 +752,6 @@ impl ShapeRecordRef {
         true
     }
 
-    /// Stable representation-word address. A persistent borrower must own
-    /// this ShapeId as a cache carrier so full-trace pruning retains its slab.
-    #[allow(dead_code)] // complete ShapeRecordRef accessor set
-    pub(crate) fn rep_address(self) -> usize {
-        self.rep_word() as *const std::sync::atomic::AtomicU64 as usize
-    }
-
     #[inline]
     fn rep_word(self) -> &'static std::sync::atomic::AtomicU64 {
         // SAFETY: a live slab record (type docs); `rep` is an 8-aligned u64

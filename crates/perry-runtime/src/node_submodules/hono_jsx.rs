@@ -19,7 +19,7 @@
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 use crate::closure::ClosureHeader;
-use crate::value::{JSValue, TAG_UNDEFINED};
+use crate::value::JSValue;
 
 #[inline]
 fn fragment_marker_f64() -> f64 {
@@ -123,14 +123,4 @@ pub(crate) extern "C" fn thunk_hono_render_to_readable_stream(
     // NOT-A-JS-BODY: a native Rust helper registered by another crate.
     let f: RenderStreamFn = unsafe { std::mem::transmute(raw) };
     unsafe { f(html_value) }
-}
-
-/// `undefined` helper for any export we deliberately don't back.
-#[allow(dead_code)] // spare thunk for hono exports we do not back; none maps to it
-pub(crate) extern "C" fn thunk_hono_undefined(
-    _closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-    _arg: f64,
-) -> f64 {
-    f64::from_bits(TAG_UNDEFINED)
 }

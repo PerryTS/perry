@@ -1436,7 +1436,7 @@ pub(super) unsafe fn mark_decoded_field_into_worklist(
     }
     // Push directly onto the caller's worklist. No MARK_SEEDS push —
     // that's only needed for root-phase callers that don't own a
-    // worklist (mark_mutable_root_slots, mark_registered_roots,
+    // worklist (mark_mutable_root_slots,
     // mark_remembered_set_roots, mark_stack_roots). The trace drain
     // already owns and consumes this worklist.
     worklist.push(header);

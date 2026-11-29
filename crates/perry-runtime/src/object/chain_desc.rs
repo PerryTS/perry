@@ -92,18 +92,6 @@ pub(crate) struct ChainEntry {
 // The store byte lives in the padding: an entry stays 32 bytes.
 const _: () = assert!(std::mem::size_of::<ChainEntry>() == 32);
 
-#[allow(dead_code)] // empty bucket value; the table fills buckets through EMPTY_KEY instead
-const EMPTY_ENTRY: ChainEntry = ChainEntry {
-    key_bits: EMPTY_KEY,
-    holder: ptr::null_mut(),
-    loc: 0,
-    hash32: 0,
-    load: 0,
-    act: 0,
-    enumerable: false,
-    store: store::WALK,
-};
-
 /// Immutable once published. `entries[mask + 1]` trail the header.
 #[repr(C)]
 pub(crate) struct ChainDesc {

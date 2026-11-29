@@ -807,25 +807,6 @@ pub(crate) enum TapeMode {
     ForceOff,
 }
 
-/// SSO Step 1 test gate. `PERRY_SSO_FORCE=1` (or `on`/`true`) flips
-/// `DirectParser::parse_string_value` to emit inline SSO values for
-/// strings of length ≤ 5. Used by the migration test suite to
-/// exercise every stringify / equality / compare consumer arm
-/// across both representations. Cached so the per-parse-call cost
-/// is one relaxed atomic load.
-// #854: no caller since the SSO default flip; PERRY_SSO_FORCE no longer gates emission
-#[allow(dead_code)]
-pub(crate) fn sso_emit_enabled() -> bool {
-    use std::sync::OnceLock;
-    static CACHED: OnceLock<bool> = OnceLock::new();
-    *crate::once_init::get_or_init(&CACHED, || {
-        matches!(
-            std::env::var("PERRY_SSO_FORCE").as_deref(),
-            Ok("1") | Ok("on") | Ok("true")
-        )
-    })
-}
-
 pub(crate) fn tape_mode_from_env() -> TapeMode {
     use std::sync::OnceLock;
     static CACHED: OnceLock<TapeMode> = OnceLock::new();

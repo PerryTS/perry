@@ -282,12 +282,6 @@ struct EhFrameImage {
     text_end: u64,
     /// Sorted (function_start, function_end, fde_offset) index, built once.
     fde_index: Vec<(u64, u64, gimli::EhFrameOffset)>,
-    /// Image load address (mach header) — compact-unwind offsets are
-    /// relative to it.
-    // the stored function addresses already include it after parse_unwind_info; nothing reads the
-    // field
-    #[allow(dead_code)]
-    image_base: u64,
     /// Sorted (function_addr, compact encoding) — one entry per function,
     /// flattened from `__unwind_info`'s second-level pages. On macOS this
     /// is the AUTHORITATIVE index: functions expressible compactly have NO
@@ -604,7 +598,6 @@ fn find_eh_frame_images() -> Vec<EhFrameImage> {
             text_addr: text as u64,
             text_end: (text as u64).saturating_add(tsize as u64),
             fde_index: Vec::new(),
-            image_base: hdr as u64,
             compact_index,
             lsda_index,
             personality_slots,
@@ -686,7 +679,6 @@ fn find_eh_frame_images() -> Vec<EhFrameImage> {
             text_addr: text.0,
             text_end: text.1,
             fde_index: Vec::new(),
-            image_base: base,
             compact_index: Vec::new(),
             lsda_index: Vec::new(),
             personality_slots: Vec::new(),

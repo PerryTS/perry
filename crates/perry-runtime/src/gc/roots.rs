@@ -1923,45 +1923,6 @@ pub(super) fn mark_mutable_registered_roots_with_sources(
     visit_ffi_mutable_registered_roots_with_sources(&mut visitor, root_sources);
 }
 
-/// Run legacy copy-only root scanners. When evacuation is enabled,
-/// every discovered root is pinned because the scanner API gives us no
-/// slot to rewrite after forwarding.
-#[allow(dead_code)] // runs the legacy copy-only root scanners; no collector path calls it
-pub(super) fn mark_registered_roots(
-    valid_ptrs: &ValidPointerSet,
-    pin_discoveries: bool,
-) -> LegacyRootTraceStats {
-    let mut legacy_stats = LegacyRootTraceStats::default();
-    // Collect scanners first to avoid borrow conflicts
-    let scanners: Vec<fn(&mut dyn FnMut(f64))> = ROOT_SCANNERS.with(|s| s.borrow().clone());
-    let ffi_scanners: Vec<PerryFfiRootScanner> = FFI_ROOT_SCANNERS.with(|s| s.borrow().clone());
-    legacy_stats.registered_rust_scanners = scanners.len();
-    legacy_stats.registered_ffi_scanners = ffi_scanners.len();
-
-    for scanner in scanners {
-        scanner(&mut |value: f64| {
-            record_copy_only_scanner_mark_emission(value.to_bits(), valid_ptrs, &mut legacy_stats);
-            if let Some(bytes) =
-                mark_copy_only_scanner_bits(value.to_bits(), valid_ptrs, pin_discoveries)
-            {
-                legacy_stats.pinned_roots += 1;
-                legacy_stats.pinned_bytes += bytes;
-            }
-        });
-    }
-
-    let mut ctx = RegisteredRootMarkContext {
-        valid_ptrs: valid_ptrs as *const ValidPointerSet,
-        pin_discoveries,
-        legacy_stats: &mut legacy_stats as *mut LegacyRootTraceStats,
-    };
-    let ctx = &mut ctx as *mut RegisteredRootMarkContext as *mut c_void;
-    for scanner in ffi_scanners {
-        scanner(perry_ffi_mark_root, ctx);
-    }
-    legacy_stats
-}
-
 pub(super) extern "C" fn perry_ffi_mark_root(value: f64, ctx: *mut c_void) {
     if ctx.is_null() {
         return;

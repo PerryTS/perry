@@ -754,15 +754,6 @@ pub(super) fn sweep_with_age_bump(do_age_bump: bool) -> SweepTraceStats {
     sweep_with_age_bump_and_old_reclaim_targets(do_age_bump, false, None, true)
 }
 
-// unbounded sweep with a malloc toggle; the stepped sweep state machine replaced it
-#[allow(dead_code)]
-pub(super) fn sweep_with_age_bump_and_malloc(
-    do_age_bump: bool,
-    sweep_malloc: bool,
-) -> SweepTraceStats {
-    sweep_with_age_bump_and_old_reclaim_targets(do_age_bump, false, None, sweep_malloc)
-}
-
 pub(crate) unsafe fn finalize_dead_arena_payload(
     header: *mut GcHeader,
     user_ptr: *mut u8,
@@ -805,6 +796,7 @@ pub(super) fn sweep_with_age_bump_and_targeted_old_reclaim_and_malloc(
     )
 }
 
+#[cfg(test)]
 fn sweep_with_age_bump_and_old_reclaim_targets(
     do_age_bump: bool,
     reclaim_dead_old_blocks: bool,
@@ -1351,6 +1343,7 @@ impl IncrementalSweepState {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn finish_unbounded(&mut self) -> SweepTraceStats {
         let _heap_change = HeapChange::begin(HeapChangeKind::Sweep);
         while !self.step(usize::MAX) {}
@@ -1373,6 +1366,7 @@ enum ArenaSweepCleanupSubphase {
 mod sweep_batch;
 mod sweep_cleanup;
 mod sweep_objects;
+#[cfg(test)]
 use super::heap_generation::{HeapChange, HeapChangeKind};
 use sweep_cleanup::*;
 use sweep_objects::ArenaSweepObjectsState;

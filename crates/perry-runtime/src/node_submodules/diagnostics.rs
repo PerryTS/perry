@@ -705,17 +705,6 @@ pub(crate) fn catch_js<F: FnOnce() -> f64>(f: F) -> Result<f64, crate::exception
     crate::exception::catch_thrown(f)
 }
 
-// #854: no caller; the captured-error thunk was added with diagnostics_channel and never wired
-#[allow(dead_code)]
-pub(crate) extern "C" fn throw_captured_error(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    let err = f64::from_bits(js_closure_get_capture_ptr(closure, 0) as u64);
-    // A captured diagnostic error may originate in program code or native error construction.
-    crate::exception::throw_open(err)
-}
-
 pub(crate) fn schedule_uncaught(err: UncaughtError) {
     let mut domain = crate::async_context::job_domain::current();
     if !crate::async_context::job_domain::prepare_enqueue(&mut domain) {
@@ -1576,20 +1565,6 @@ pub(crate) extern "C" fn thunk_diag_tracing_channel(
 // singletons (see `scan_node_submodule_singleton_roots`).
 thread_local! {
     pub(crate) static DIAG_NOOP_CLOSURE: RefCell<Option<*mut ClosureHeader>> = const { RefCell::new(None) };
-}
-
-// #854: no caller; the slot stays None and only the GC visitor in node_submodules/mod.rs reads it
-#[allow(dead_code)]
-pub(crate) fn ensure_diag_noop_closure() -> *mut ClosureHeader {
-    DIAG_NOOP_CLOSURE.with(|slot| {
-        if let Some(ptr) = *slot.borrow() {
-            return ptr;
-        }
-        let allocated = js_closure_alloc(crate::fn_info!(thunk_diag_noop, 1), 0);
-        *slot.borrow_mut() = Some(allocated);
-        ANY_SINGLETON_ALLOCATED.store(1, Ordering::Release);
-        allocated
-    })
 }
 
 #[cfg(test)]

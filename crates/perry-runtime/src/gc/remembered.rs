@@ -477,6 +477,7 @@ impl OldToYoungRememberedRebuildState {
         self.objects_scanned
     }
 
+    #[cfg(test)]
     pub(super) fn step(&mut self, budget: usize) -> bool {
         self.step_for_cycle::<{ cfg!(test) }>(budget)
     }
@@ -540,6 +541,7 @@ impl OldToYoungRememberedRebuildState {
         self.done
     }
 
+    #[cfg(test)]
     pub(super) fn finish_unbounded(mut self) -> StickyRememberedSet {
         while !self.step(usize::MAX) {}
         self.sticky
@@ -549,16 +551,6 @@ impl OldToYoungRememberedRebuildState {
         debug_assert!(self.done);
         self.sticky
     }
-}
-
-#[allow(dead_code)] // unbounded rebuild; the incremental rebuild state replaced it
-fn rebuild_retained_old_to_young_remembered_set(require_marked: bool) -> StickyRememberedSet {
-    OldToYoungRememberedRebuildState::new(require_marked).finish_unbounded()
-}
-
-#[allow(dead_code)] // unbounded rebuild; the incremental rebuild state replaced it
-pub(super) fn rebuild_live_old_to_young_remembered_set() -> StickyRememberedSet {
-    rebuild_retained_old_to_young_remembered_set(true)
 }
 
 /// The arming reconstruct's walk (#7187): every retained old parent's

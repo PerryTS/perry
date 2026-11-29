@@ -387,7 +387,9 @@ pub(super) struct CopyingNurseryTraceStats {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct LegacyRootTraceStats {
+    #[cfg(any(perry_diagnostics, test))]
     pub(super) registered_rust_scanners: usize,
+    #[cfg(any(perry_diagnostics, test))]
     pub(super) registered_ffi_scanners: usize,
     pub(super) emitted_roots: usize,
     pub(super) emitted_young_roots: usize,

@@ -61,22 +61,6 @@ pub(crate) fn runtime_store_external_jsvalue_slot(
     runtime_store_external_heap_word_slot(parent_user, slot_addr, value_bits);
 }
 
-// #854: layout-noting variant of the external-slot store; no caller
-#[allow(dead_code)]
-#[inline]
-pub(crate) fn runtime_store_external_jsvalue_slot_with_layout(
-    parent_user: usize,
-    slot_addr: usize,
-    slot_index: usize,
-    value_bits: u64,
-) {
-    unsafe {
-        std::ptr::write(slot_addr as *mut u64, value_bits);
-    }
-    layout_note_slot(parent_user, slot_index, value_bits);
-    runtime_write_barrier_external_slot(parent_user, slot_addr, value_bits);
-}
-
 pub(crate) fn runtime_write_barrier_external_slot_span(
     parent_addr: usize,
     first_slot_addr: usize,
