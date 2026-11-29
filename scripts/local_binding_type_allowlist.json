@@ -506,7 +506,7 @@
       "reason": "The proof API supplies only runtime-derived initializer evidence and rejects the binding after any write in the region."
     },
     {
-      "path": "crates/perry-codegen/src/stmt/loops.rs",
+      "path": "crates/perry-codegen/src/stmt/loops/bulk_idioms/numeric_fill.rs",
       "function": "match_numeric_bulk_fill_loop",
       "access": "stable_local_type_proof",
       "count": 1,
