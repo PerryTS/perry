@@ -24,10 +24,23 @@ pub(super) unsafe fn find_method_slot(
     key_count: u32,
     name: &[u8],
 ) -> Option<u32> {
+    find_method_slot_hashed(keys, key_count, name, None)
+}
+
+/// [`find_method_slot`] with `name`'s `key_bytes_hash` when the call site
+/// carries it (a compiled name's descriptor), so the index probe does not
+/// hash the name again.
+#[inline]
+pub(super) unsafe fn find_method_slot_hashed(
+    keys: crate::object::ObjectKeys,
+    key_count: u32,
+    name: &[u8],
+    hash: Option<u64>,
+) -> Option<u32> {
     if key_count <= DIRECT_SCAN_MAX_KEYS {
         return scan_method_slot(keys.arr(), key_count, name);
     }
-    find_method_slot_indexed(keys, key_count, name)
+    find_method_slot_indexed(keys, key_count, name, hash)
 }
 
 /// [`find_method_slot`] for a receiver wider than [`DIRECT_SCAN_MAX_KEYS`]:
@@ -37,8 +50,9 @@ unsafe fn find_method_slot_indexed(
     keys: crate::object::ObjectKeys,
     key_count: u32,
     name: &[u8],
+    hash: Option<u64>,
 ) -> Option<u32> {
-    let hash = keys_lookup::key_bytes_hash(name.as_ptr(), name.len());
+    let hash = hash.unwrap_or_else(|| keys_lookup::key_bytes_hash(name.as_ptr(), name.len()));
     match shapes::shape_slot_lookup_verdict(keys, name, hash, key_count, true) {
         shapes::KeysIndexVerdict::Found(slot) => Some(slot),
         shapes::KeysIndexVerdict::Absent => None,

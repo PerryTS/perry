@@ -17,7 +17,18 @@
 //!   under a String or Symbol key no name lists; a Number key names a
 //!   numeric String, never `@@iterator`, ECMA-262 7.1.19) and its chain is
 //!   the one it was born with,
-//! - and `array_iteration_writes()` is `(None, None)`.
+//! - and no write onto `%Array.prototype%`, `%ArrayIteratorPrototype%`, a
+//!   prototype on their chains (they collapse into `ObjectProto`) or ⊤ may
+//!   change the `@@iterator` it inherits or the iterator's `next` / `return`
+//!   (`Model::array_proto_iteration_writes`).
+//!
+//! A write that may make another Array's `@@iterator` other than the
+//! intrinsic one (`Model::array_member_write`, a computed-key store on an
+//! Array, an Array subclass's member) sets the runtime's
+//! `ITERATION_MEMBER_WRITABLE`; `array_record_enter` then asks each Array
+//! for its own and inherited `@@iterator` (`array_iterator_property`), which
+//! for this token is the intrinsic one by the conditions above: the array
+//! arm still takes it.
 //!
 //! Once one of them fails, `settle_record_entry` passes the token
 //! (monotone: a released token stays released).
@@ -40,7 +51,19 @@ impl Model {
         let TokKind::Obj(tm, _) = self.toks[t as usize] else {
             return false;
         };
-        if !self.ordinary_arrays.contains(&tm) || self.is_escaped(t) || self.hard.contains_key(&t) {
+        if !self.ordinary_arrays.contains(&tm) {
+            return false;
+        }
+        self.iterates_intrinsically(t)
+    }
+
+    /// `t` (an object token) is in no code outside the program (not escaped,
+    /// not HARD), has no own `@@iterator`, keeps the chain it was born with,
+    /// and no write may change the `@@iterator` a builtin prototype gives or
+    /// `%ArrayIteratorPrototype%`'s `next` / `return`
+    /// (`Model::array_proto_iteration_writes`).
+    fn iterates_intrinsically(&self, t: Tok) -> bool {
+        if self.is_escaped(t) || self.hard.contains_key(&t) {
             return false;
         }
         let wk = self.atom_index.get(crate::builtins::WK_ITERATOR).copied();
@@ -66,9 +89,9 @@ impl Model {
                     .pts
                     .to_sorted()
                     .iter()
-                    .all(|&p| matches!(self.toks[p as usize], TokKind::ObjectProto))
+                    .all(|&p| self.collapsed_end(t, p))
         });
-        born_chain && self.array_iteration_writes() == (None, None)
+        born_chain && self.array_proto_iteration_writes() == (None, None)
     }
 
     /// Once the worklist is empty: pass every held token that no longer
@@ -87,6 +110,53 @@ impl Model {
             }
         }
         self.record_entry_held = kept;
+        !self.wl.is_empty()
+    }
+
+    /// Rule SPREAD-POS (ECMA-262 13.3.8.1 ArgumentListEvaluation, 23.1.5.1
+    /// %ArrayIteratorPrototype%.next): a token whose iteration is
+    /// `%Array.prototype.values%` / `%TypedArray%.prototype.values` over an
+    /// unchanged `%ArrayIteratorPrototype%` yields element `k` as its `k`th
+    /// value (`Get(O, k)`): an ordinary Array, an `arguments` object (its own
+    /// `@@iterator` is `%Array.prototype.values%`, 10.4.4.6 step 7, 10.4.4.7
+    /// step 20) or a typed array, while it iterates intrinsically
+    /// (`iterates_intrinsically`). Once it fails, `settle_spread_other`
+    /// passes the token to the join (monotone).
+    pub(crate) fn spread_positional(&self, t: Tok) -> bool {
+        self.spread_pos_kind(t) && self.iterates_intrinsically(t)
+    }
+
+    /// The kinds `spread_positional` admits (`Cons::SpreadPosSrc`).
+    pub(crate) fn spread_pos_kind(&self, t: Tok) -> bool {
+        if t == TOP {
+            return false;
+        }
+        let TokKind::Obj(tm, _) = self.toks[t as usize] else {
+            return false;
+        };
+        self.ordinary_arrays.contains(&tm)
+            || matches!(
+                self.tmpls[tm as usize].kind,
+                TmplKind::Args { .. } | TmplKind::BObj { what: "TypedArray", .. }
+            )
+    }
+
+    /// Once the worklist is empty: pass every held token that no longer
+    /// qualifies (`spread_positional`).
+    pub(crate) fn settle_spread_other(&mut self) -> bool {
+        if self.spread_other_held.is_empty() {
+            return false;
+        }
+        let held = std::mem::take(&mut self.spread_other_held);
+        let mut kept = Vec::with_capacity(held.len());
+        for (t, dst) in held {
+            if self.spread_positional(t) {
+                kept.push((t, dst));
+            } else {
+                self.add_tok(dst, t);
+            }
+        }
+        self.spread_other_held = kept;
         !self.wl.is_empty()
     }
 

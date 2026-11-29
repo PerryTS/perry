@@ -279,6 +279,9 @@ fn use_of(m: &Model, c: &Cons, fill_recv: bool, reads: &FxHashSet<NodeId>) -> Op
         | Cons::NotNull { .. }
         | Cons::RecordEntry { .. }
         | Cons::ArrayRecordEntry { .. }
+        | Cons::SpreadOther { .. }
+        | Cons::SpreadPosSrc { .. }
+        | Cons::SpreadForeign { .. }
         | Cons::TypeIs { .. }
         | Cons::NotUndefined { .. }
         | Cons::Falsy { .. }
@@ -322,6 +325,7 @@ fn object_use(m: &Model, c: &Cons) -> Option<NodeId> {
         Cons::StoreIndexed { o, site, .. } => (!index_store(m, site)).then_some(o),
         Cons::StoreKeyed { o, .. }
         | Cons::DefineKeyed { o, .. }
+        | Cons::DeleteKeyed { o, .. }
         | Cons::DefineAnyKey { o, .. }
         | Cons::DefineAll { o, .. }
         | Cons::DefineDesc { o, .. } => Some(o),

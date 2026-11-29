@@ -37,7 +37,7 @@ pub const LAY_NONE: u32 = 0;
 /// The lexical context of a per-site run: a kind-0 instance's program site,
 /// a kind-7 instance's call site (rule C). What the run births is per
 /// (birth site, that site) (`made_ctx`).
-const LAY_SITE: u32 = 5 << 28;
+pub(crate) const LAY_SITE: u32 = 5 << 28;
 /// The lexical context of a kind-5 instance: the object it constructs.
 const LAY_BIRTH: u32 = 6 << 28;
 /// The lexical context of a method instance on one object: the receiver
@@ -179,6 +179,25 @@ pub struct Summary {
     /// once per that constant, with only the clauses it reaches
     /// (`Model::called_val`). Only without a called parameter.
     pub switch: Option<(u32, Vec<Option<crate::model::Atom>>)>,
+    /// Rule REQLIT: the parameter a computed read or store of the body is
+    /// keyed by directly, never written (`rel`), in a body with no switch
+    /// and no called parameter. A call whose argument there is one Number
+    /// literal of an array index (`Gen::num_literal`: program text) runs
+    /// the body once per that Number (`Model::called_val`): the parameter
+    /// holds that one value (ECMA-262 10.2.1), so a computed access under
+    /// it names the one key its ToPropertyKey gives (7.1.19: the canonical
+    /// numeric String, 6.1.6.1.20), as a String constant key does (M3). A
+    /// bundler's require function (`__nccwpck_require__(263)`) reads its
+    /// cache and module table under that one module's key.
+    pub numkey: Option<u32>,
+    /// Rule REQLIT: the keyed parameter's slot (M3 or `numkey`) and the
+    /// locals only it writes (the body's binding of the parameter is a copy
+    /// of it): in a run of one Number each holds that Number alone.
+    pub key_copies: Vec<NodeId>,
+    /// Rule REQLIT: the keyed parameter's copies an `if` arm's gate passes
+    /// (DEADARM `Gen::live_gate`: a read of the key inside the arm): each
+    /// holds the run's key once the arm can run, else nothing.
+    pub key_gated: Vec<NodeId>,
     /// Reach masks (`Model::edge_reach`) in this summary's terms: an edge
     /// absent here, a rule or call past the end of its vector (empty: no
     /// switch) is every run's.
@@ -274,6 +293,9 @@ pub struct SumState {
     pub inst_key: FxHashMap<(u8, u32, Tok, u32), u32>,
     /// Calls that exist when summaries are built: the program's calls.
     pub n_prog: usize,
+    /// Atoms that exist when summaries are built: the program's strings
+    /// and keys (`Model::text_key`: a value the program text names).
+    pub n_prog_atoms: usize,
     /// A call an instance made: the summary call (template) it renames.
     pub tmpl_of: FxHashMap<CallId, CallId>,
     /// A call the solver made (`solver_call`): the program site behind the
@@ -425,6 +447,10 @@ pub(crate) fn sink_calls(s: &Summary) -> Vec<SinkCall> {
             for &x in cs.args.iter().chain(&cs.spread) {
                 mark(x);
             }
+            if let Some(sp) = cs.spread_pos {
+                mark(sp.src);
+                mark(sp.joined);
+            }
             mark(cs.region);
         }
         for (sl, _, terms, _) in &s.closures {
@@ -520,6 +546,9 @@ impl Model {
                 | Cons::NotNull { dst }
  | Cons::RecordEntry { dst }
  | Cons::ArrayRecordEntry { dst }
+ | Cons::SpreadOther { dst }
+ | Cons::SpreadPosSrc { dst }
+ | Cons::SpreadForeign { dst, .. }
                 | Cons::TypeIs { dst, .. }
                 | Cons::Objects { dst }
                 | Cons::NotUndefined { dst }
@@ -633,6 +662,7 @@ impl Model {
     /// A call the solver makes for `by` (a builtin calling a callback, a
     /// bound target, a step of a protocol): what it allocates is born at
     /// `by`'s program site.
+    #[track_caller]
     pub(crate) fn solver_call(&mut self, by: CallId, cs: CallSite) -> CallId {
         self.solver_call_raw(by, cs)
     }
@@ -658,7 +688,9 @@ impl Model {
     /// this key again joins it.
     ///
     /// TERMINATES (no cap, no depth limit): keys are (root program call,
-    /// code position, finite discriminator, counts): a finite set; a join
+    /// code position, finite discriminator, counts): a finite set (a root
+    /// is a program call, a touch, `TOUCH_ROOT`, the first native call of
+    /// one, or the maker-chain root of a made call: MADEROOT); a join
     /// adds only edges between existing nodes: finitely many; no callee
     /// constraint is ever added twice. EXACT: the runs joined under one
     /// root only merge their value sets in the shared call (sound,
@@ -679,6 +711,17 @@ impl Model {
             // A protocol touch of a token a native model bore: one shared
             // root per code position (`touch_of_solver_born`).
             None if self.touch_of_solver_born(by) => TOUCH_ROOT,
+            // MADEROOT: a call a maker made (`made_root`: a callback call,
+            // a protocol step, a bound target) outside any run's own call
+            // is no program call site: nothing bounds how often a native
+            // runs for it (each join of its key feeds it again), so a run's
+            // own call per run would be a new root per run, without end
+            // (a thenable's `then` reached by an iterator's `next` keeps
+            // making timer and adoption roots). Its natives run under the
+            // root of its maker chain: the program call (or the runtime's
+            // touch) its first maker ran for, as its births are sited
+            // there (FRESHSITE R1, `made_site_root`).
+            None if self.made_root.contains_key(&by) => self.made_root[&by],
             None => {
                 // A program calls native run: its call is the runs own
                 // (its own this, arguments, result and callee), as a program
@@ -728,6 +771,7 @@ impl Model {
                     by,
                     CallSite {
                         first_arg_fixed: cs.first_arg_fixed,
+                        spread_pos: None,
                         this,
                         args,
                         spread,
@@ -832,11 +876,35 @@ impl Model {
     }
 
     /// `solver_call` without the chain key (`solver_call_keyed` keys it).
-    pub(crate) fn solver_call_raw(&mut self, by: CallId, cs: CallSite) -> CallId {
+    ///
+    /// FRESHSITE R1: a solver-made call is never its own birth site. A
+    /// maker that passes the call's own id (`site: m.calls.len()`) gets the
+    /// made site of (the program call at the root of its maker chain,
+    /// `made_site_root`; the native model's code position, `track_caller`):
+    /// the first call made under
+    /// that key is its site, and every later one shares it, so what the
+    /// natives allocate there (`site_template`, `site_obj_create`, the
+    /// array lengths keyed by site) is one template per (root, code
+    /// position, kind). ECMA-262 makes a fresh object on every evaluation of
+    /// a native step; the abstraction maps the objects one code position
+    /// allocates under one root to one abstract object, as a program site's
+    /// births are one token per (site, birth context). Sound: it only
+    /// merges value sets of objects allocated at the same position.
+    /// TERMINATES: roots x code positions is finite (a new made call per
+    /// run no longer means a new template, a new token, a new run). A call
+    /// made before the summaries counts as a program call and keeps its own
+    /// id.
+    #[track_caller]
+    pub(crate) fn solver_call_raw(&mut self, by: CallId, mut cs: CallSite) -> CallId {
         let id = self.calls.len() as CallId;
+        let root = self.made_root.get(&by).copied().unwrap_or(by);
+        if self.sum.ready && cs.site == id {
+            let loc = std::panic::Location::caller();
+            let prog = self.made_site_root(root);
+            cs.site = *self.made_sites.entry((prog, loc)).or_insert(id);
+        }
         self.calls.push(cs);
         self.solver_made += 1;
-        let root = self.made_root.get(&by).copied().unwrap_or(by);
         self.made_root.insert(id, root);
         if let Some(&r) = self.chain_root.get(&by) {
             self.chain_root.insert(id, r);
@@ -858,6 +926,29 @@ impl Model {
         id
     }
 
+    /// The program call a maker chain rooted at `r` (`made_root`) runs for:
+    /// `r` itself when it is a program call, else the program call `r` was
+    /// made at: a call no maker made (a member call of a receiver, a copy,
+    /// a protocol touch) is one per token, its site the call it is made
+    /// for, so a key on `r` itself would be new per token (FRESHSITE R1:
+    /// a new token, a new root, a new site, a new template, a new token).
+    /// `CallId::MAX` when the chain reaches no program call. Sites and roots
+    /// name earlier calls, so the walk strictly descends and ends.
+    fn made_site_root(&self, mut r: CallId) -> CallId {
+        loop {
+            if self.prog_call(r) {
+                return r;
+            }
+            let Some(c) = self.calls.get(r as usize) else {
+                return CallId::MAX;
+            };
+            if c.site >= r {
+                return CallId::MAX;
+            }
+            r = self.made_root.get(&c.site).copied().unwrap_or(c.site);
+        }
+    }
+
     /// The call maker `key` (`MK_*`, with its finite aux: a bound value,
     /// a token, a step) makes for `by`, one per (root of `by`, key, arity):
     /// every solver-made call descends from a program call through
@@ -869,6 +960,7 @@ impl Model {
     /// into the existing target, and the existing result into `cs.ret`.
     /// `None`: joined; the caller adds no constraint. So the solver-made
     /// calls are at most roots x keys, a finite set.
+    #[track_caller]
     pub(crate) fn solver_call_keyed(
         &mut self,
         by: CallId,
@@ -1309,7 +1401,9 @@ impl Model {
         // key's String as such a run is: what it births and the closures it
         // makes (a wrapper capturing `p[k]`) are that key's.
         let vc = match val {
-            v if v != NO_VAL && s.switch.is_some() && s.called.is_none() => self.vc_of(pvc, f, v),
+            v if v != NO_VAL && (s.switch.is_some() || s.numkey.is_some()) && s.called.is_none() => {
+                self.vc_of(pvc, f, v)
+            }
             _ if key.0 == 6 => self.vc_of(pvc, f, key.1),
             _ => pvc,
         };
@@ -1335,6 +1429,27 @@ impl Model {
         }
         self.sum.pending.push((inst, base));
         inst
+    }
+
+    /// Rule REQLIT: the run key of the Number `i` (an array index): a
+    /// solver spelling, so no String constant's run is the same run.
+    fn num_run_val(&mut self, i: u32) -> u32 {
+        self.atom(&format!("\u{1}numrun\u{1}{i}"))
+    }
+
+    /// Rule REQLIT: the Number a run of `f` keyed `val` is the run of
+    /// (`num_run_val`). The key of a run of a called parameter is a
+    /// function value, no atom (`Inst::val`): no Number run.
+    pub(crate) fn num_run_of(&self, f: FnIdx, val: u32) -> Option<u32> {
+        if val == NO_VAL || is_prim_val(val) {
+            return None;
+        }
+        if self.sum.of.get(&f).map_or(true, |s| s.called.is_some()) {
+            return None;
+        }
+        self.atoms[val as usize]
+            .strip_prefix("\u{1}numrun\u{1}")
+            .and_then(|x| x.parse().ok())
     }
 
     /// The value chain `parent` extended by the run of `f` keyed `val`.
@@ -1415,8 +1530,7 @@ impl Model {
             // Rule C: a closure maker's runs are per call site; so are those
             // of a function with a rest parameter no receiver lays out (E2).
             _ if call != NO_NODE && (self.closure_maker(f, x) || self.rest_per_site(f, lay)) => {
-                let site = self.sum.tmpl_of.get(&call).copied().unwrap_or(call);
-                (7, site, ft)
+                (7, self.text_site(call), ft)
             }
             _ if let Some(site) = self.site_of_call(call) => (0, site, ft),
             _ if let Some(site) = self.nested_site(call, ft) => (0, site, ft),
@@ -1432,24 +1546,9 @@ impl Model {
             }
             _ => (1, lay, ft),
         };
-        // Widened (`past_work_bound`, above): no new calling context the
-        // solve itself made. The call runs the function's shared instance,
-        // which gets this receiver and these arguments by the same edges
-        // (below): a merge of callers. A birth's run (5) stays per object:
-        // its key is what it births. A key the program text bounds before
-        // the solve stays too (`text_key`, owner 11-26).
-        let key = match key.0 {
-            0 | 1 | 7 | 8 | 9
-                if widened
-                    && !Self::text_key(key, self.sum.n_prog)
-                    && !self
-                        .sum
-                        .inst_key
-                        .contains_key(&(key.0, key.1, key.2, NO_VAL)) =>
-            {
-                (1, LAY_NONE, ft)
-            }
-            _ => key,
+        let key = match widened {
+            true => self.widened_key(key),
+            false => key,
         };
         // A function that only calls a parameter runs once per function
         // value a call passes there alone; checked again once the
@@ -1482,17 +1581,90 @@ impl Model {
         }
     }
 
-    /// WIDEN9 (owner 11-26): a run key whose count the program text fixes
-    /// before the solve, so a widened solve keeps it: a kind-0 run at a
-    /// program site, a rule-C run (7) and a SHARED-SITE-RUN run (9) of a
-    /// call that exists when summaries are built (`n_prog`: program calls
-    /// and summary templates), times a function token. What such a run
-    /// births is per (birth site, that call) (`made_ctx`), so the tokens a
-    /// widened solve makes are bounded too. A key the solve made (a
-    /// nested-site chain copy, a solver call, a receiver or trap context)
-    /// has no such bound and merges.
-    fn text_key(key: (u8, u32, Tok), n_prog: usize) -> bool {
-        matches!(key.0, 0 | 7 | 9) && (key.1 as usize) < n_prog
+    /// The program-text site of `call` (rules C and E2: one run per call
+    /// site): a program call is its own; an instance's copy of a body's
+    /// call is that body's call (`tmpl_of`); a solver-made call (a native
+    /// model's call: `apply`, `call`, a callback) is the site of the call
+    /// its chain of solver-made calls started at (`made_root`). Never the
+    /// id of a call the solve minted: that id is new per level of a
+    /// recursion (a wrapper that calls the function it replaced through
+    /// `f.apply(this, arguments)` reaches itself), so a key holding it
+    /// names a new run per level, without end.
+    fn text_site(&self, call: CallId) -> CallId {
+        let root = self.made_root.get(&call).copied().unwrap_or(call);
+        self.sum.tmpl_of.get(&root).copied().unwrap_or(root)
+    }
+
+    /// The key a call with run key `key` runs past the work bound
+    /// (widened): no new calling context the solve itself made. The call
+    /// runs the function's shared instance, which gets this receiver and
+    /// these arguments by the same edges (`bind_instance`): a merge of
+    /// callers. A birth's run (5) stays per object: its key is what it
+    /// births. A key the program text bounds before the solve stays too
+    /// (`text_key`, owner 11-26), and so does a run that already exists.
+    pub(crate) fn widened_key(&mut self, key: (u8, u32, Tok)) -> (u8, u32, Tok) {
+        match key.0 {
+            0 | 1 | 7 | 8 | 9
+                if !self.text_key(key)
+                    && !self
+                        .sum
+                        .inst_key
+                        .contains_key(&(key.0, key.1, key.2, NO_VAL)) =>
+            {
+                (1, LAY_NONE, key.2)
+            }
+            _ => key,
+        }
+    }
+
+    /// WIDEN9 (owner 11-26): a run key the program text alone bounds, so a
+    /// widened solve keeps it: a per-site key (kinds 0, 7, 9) every part of
+    /// which ranges over a finite set the program text fixes. Its site is a
+    /// program call or a summary template (`n_prog`); its function token
+    /// is a function value born at a program site under a program-root
+    /// context: no closure context, or one made by a run keyed by such a
+    /// site (or by none) under a chain of program strings (`n_prog_atoms`).
+    /// A receiver layout or a trap context is a set the solve computes
+    /// (births x makers x tokens), so those keys merge as before (owner
+    /// 11-28, CWN). A part the solve made (a nested-site chain copy, a
+    /// closure made in a context of an object or of a solver call:
+    /// SHARED-SITE-RUN runs per closure token, so such a token would name
+    /// a new run per token) merges the key.
+    pub(crate) fn text_key(&mut self, key: (u8, u32, Tok)) -> bool {
+        matches!(key.0, 0 | 7 | 9)
+            && (key.1 as usize) < self.sum.n_prog
+            && self.text_tok(key.2)
+    }
+
+    /// Function token `t` is born at a program site under a program-root
+    /// context (`text_key`). A context made for an outer context's closure
+    /// (`CAP_OUTER`) has that context's lexical context and extends its
+    /// value chain, so the context's own pair covers its whole chain.
+    fn text_tok(&mut self, t: Tok) -> bool {
+        let c = match self.toks[t as usize] {
+            TokKind::Func(_, c) => c,
+            _ => return false,
+        };
+        if c == NO_CTX {
+            return true;
+        }
+        let lay = self.sum.ctx_lay[c as usize];
+        let site_lay = lay == LAY_NONE
+            || (lay & !LAY_MASK == LAY_SITE && ((lay & LAY_MASK) as usize) < self.sum.n_prog);
+        if !site_lay {
+            return false;
+        }
+        let mut vc = self.sum.ctx_vc[c as usize];
+        while vc != NO_VC {
+            // The walk is solve work, as the maker walk (`made_ctx`) is.
+            self.charge_work(1);
+            let (parent, _, v) = self.sum.vctx[vc as usize];
+            if v & VAL_PRIM != VAL_PRIM && (v as usize) >= self.sum.n_prog_atoms {
+                return false;
+            }
+            vc = parent;
+        }
+        true
     }
 
     fn bind_instance(
@@ -1626,14 +1798,14 @@ impl Model {
     /// (`Summary::called`): the argument holds exactly one token, a
     /// function, and no primitive; else `NO_VAL` (no argument, a spread,
     /// several or unknown values).
-    pub(crate) fn called_val(&self, call: CallId, f: FnIdx) -> u32 {
+    pub(crate) fn called_val(&mut self, call: CallId, f: FnIdx) -> u32 {
         if call == NO_NODE {
             return NO_VAL;
         }
         let Some(s) = self.sum.of.get(&f) else {
             return NO_VAL;
         };
-        let Some(j) = s.called.or(s.switch.as_ref().map(|w| w.0)) else {
+        let Some(j) = s.called.or(s.switch.as_ref().map(|w| w.0)).or(s.numkey) else {
             return NO_VAL;
         };
         let c = &self.calls[call as usize];
@@ -1641,6 +1813,27 @@ impl Model {
             return NO_VAL;
         };
         let n = &self.nodes[a as usize];
+        // Rule REQLIT: a run keyed by its parameter (no switch labels: M3
+        // or `Summary::numkey`) of one Number literal of an array index
+        // (`Gen::num_literal`), or of a REQLIT run's parameter passed on
+        // unchanged (rule KEY-ARG), and nothing else.
+        if s.called.is_none() && s.switch.as_ref().is_none_or(|w| w.1.is_empty()) {
+            let lit = match n.prim == crate::model::prim::NUM && n.pts.len() == 0 {
+                true => self.num_literal_index(a).or_else(|| {
+                    self.key_nodes
+                        .get(&a)
+                        .and_then(|&k| self.atoms[k as usize].parse::<u32>().ok())
+                }),
+                false => None,
+            };
+            let only_num = s.switch.is_none();
+            if let Some(i) = lit {
+                return self.num_run_val(i);
+            }
+            if only_num {
+                return NO_VAL;
+            }
+        }
         // Rule M1: exactly one string constant, nothing else.
         if s.called.is_none() {
             if n.prim != crate::model::prim::STR
@@ -1856,6 +2049,29 @@ impl Model {
         // equal to it, else the default; bit 63: none, no clause runs). The
         // run of the other primitives (`VAL_PRIM`) equals no label.
         let val = self.sum.insts[inst as usize].val;
+        // Rule REQLIT: a run of one Number: its parameter and the locals
+        // only it writes hold that Number (ECMA-262 10.2.1), and a computed
+        // access under one of them names the one key its ToPropertyKey
+        // spells (7.1.19: the canonical numeric String; `key_nodes`).
+        let num = self.num_run_of(f, val);
+        if let Some(num) = num {
+            let a = self.atom(&num.to_string());
+            for &c in &s.key_copies {
+                let n = base[(c & !SLOT) as usize];
+                if self.nodes[n as usize].frame == inst + 1 {
+                    let lit = self.index_literal(num);
+                    self.edge(lit, n);
+                    self.key_nodes.insert(n, a);
+                }
+            }
+            // A gated copy gets the Number through its gate alone.
+            for &c in &s.key_gated {
+                let n = base[(c & !SLOT) as usize];
+                if self.nodes[n as usize].frame == inst + 1 {
+                    self.key_nodes.insert(n, a);
+                }
+            }
+        }
         let bit = match &s.switch {
             Some((_, labels)) if val != NO_VAL && !labels.is_empty() => {
                 let e = labels
@@ -2132,13 +2348,18 @@ impl Model {
                 let s = &self.sum.of[&f];
                 s.called
                     .or(s.switch.as_ref().map(|w| w.0))
+                    .or(s.numkey)
                     .map_or(usize::MAX, |j| j as usize)
             }
         };
         let by_str = self.sum.of[&f].called.is_none();
+        let by_num = self.num_run_of(f, val);
         for i in 0..terms.len() {
             if i == vj && terms[i] != NO_NODE {
-                if by_str && is_prim_val(val) {
+                if by_num.is_some() {
+                    // Rule REQLIT: the run's parameter holds its one
+                    // Number (`fill_instance`), never the argument's values.
+                } else if by_str && is_prim_val(val) {
                     // Rule M1: the parameter is one of those primitives.
                     self.add_s(
                         terms[i],
@@ -2188,7 +2409,14 @@ impl Model {
         // rest_instances: the run's read did not see the run's slot store).
         let rest = self.sum.insts[inst as usize].rest;
         let has_arguments = self.funcs[f as usize].has_arguments;
-        let exact = self.calls[c].spread.is_empty() && !has_arguments;
+        // Rule ARGS-POS: an `arguments` object holds argument `i` at index
+        // `i` as a rest array does (10.4.4.6 / 10.4.4.7 CreateDataProperty),
+        // when the run's rest node is that object (not a user rest
+        // parameter beside it).
+        let rest_is_args = self.funcs[f as usize]
+            .arguments
+            .is_some_and(|a| self.funcs[f as usize].rest == Some(a.0));
+        let exact = self.calls[c].spread.is_empty() && (!has_arguments || rest_is_args);
         let rest_fa = (rest != NO_NODE && !exact).then(|| self.field_any_node_of_node(rest));
         let first = if has_arguments { 0 } else { terms.len() };
         let merged = (rest != NO_NODE)
@@ -2225,7 +2453,8 @@ impl Model {
                 }
             }
         }
-        for j in 0..self.calls[c].spread.len() {
+        let nspread = self.calls[c].spread.len();
+        for j in 0..nspread {
             let s = self.calls[c].spread[j];
             let elems = self.node_l("spread-elems");
             let ek = self.elem_key();
@@ -2245,15 +2474,24 @@ impl Model {
             if let Some(mf) = merged_front {
                 self.edge(elems, mf);
             }
+            let mut pos = Vec::new();
             for i in 0..terms.len() {
                 if caps[i].is_some() {
                     continue;
                 }
                 if terms[i] != NO_NODE {
-                    self.edge(elems, terms[i]);
+                    pos.push((i, terms[i]));
                 }
                 if self.nodes[fparams[i] as usize].obs {
-                    self.edge(elems, fparams[i]);
+                    pos.push((i, fparams[i]));
+                }
+            }
+            match self.calls[c].spread_pos.filter(|_| nspread == 1) {
+                Some(sp) => self.spread_pos_bind(s, sp, &pos),
+                None => {
+                    for (_, d) in pos {
+                        self.edge(elems, d);
+                    }
                 }
             }
         }
@@ -2684,6 +2922,7 @@ impl Model {
     pub fn summarize_and_replay(&mut self) {
         let t0 = std::time::Instant::now();
         self.sum.n_prog = self.calls.len();
+        self.sum.n_prog_atoms = self.atoms.len();
         build_summaries(self);
         for n in 0..self.nodes.len() {
             if self.nodes[n].obs {

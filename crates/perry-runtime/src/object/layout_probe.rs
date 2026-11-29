@@ -1158,11 +1158,12 @@ unsafe fn probe_get_at<const ABSENT: bool, const SITE: bool, const LAZY_HASH: bo
         return if SITE {
             site_memo::miss_absent::<ABSENT, LAZY_HASH>(dir, obj, key_bits, hash, memo)
         } else {
-            absent_from::<ABSENT>(
+            own_miss::<ABSENT>(
                 dir,
                 obj,
                 key_bits,
                 site_key_hash::<LAZY_HASH>(key_bits, hash),
+                r,
             )
         };
     }
@@ -1183,11 +1184,12 @@ unsafe fn probe_get_at<const ABSENT: bool, const SITE: bool, const LAZY_HASH: bo
             return if SITE {
                 site_memo::miss_absent::<ABSENT, LAZY_HASH>(dir, obj, key_bits, hash, memo)
             } else {
-                absent_from::<ABSENT>(
+                own_miss::<ABSENT>(
                     dir,
                     obj,
                     key_bits,
                     site_key_hash::<LAZY_HASH>(key_bits, hash),
+                    r,
                 )
             };
         }
@@ -1434,6 +1436,7 @@ use inherited::link_of;
 use inherited::list_position;
 use inherited::listed;
 use inherited::object_prototype;
+use inherited::own_miss;
 use inherited::prototype_of;
 use inherited::realm_default_link;
 use inherited::walks_from;
@@ -1747,7 +1750,10 @@ pub(crate) use has::probe_has_walk;
 /// a key add (the canonical tree or the overflow), a setter or a
 /// non-writable property along the chain, a hole slot (an absent key, per
 /// the key view), a frozen, exotic or per-object receiver, a slot whose
-/// representation the value would widen.
+/// representation the value would widen. Returns 2
+/// (`write::ADD_INTERCEPTED`) for an absent key whose add the desc of the
+/// receiver's [[Prototype]] settled as that holder's store: an inherited
+/// setter, or a non-writable or setter-less holder.
 ///
 /// GC leaf: no allocation on the heap, no collection, no user code.
 ///
@@ -1823,7 +1829,7 @@ unsafe fn probe_set_rest(
 ) -> i32 {
     match set_plan(dir, obj_bits, key_bits, hash, value) {
         SetPlan::Stored(stored) => stored,
-        SetPlan::Add(obj, r, bits) => i32::from(probe_add(dir, obj, r, key_bits, hash, bits)),
+        SetPlan::Add(obj, r, bits) => probe_add(dir, obj, r, key_bits, hash, bits),
     }
 }
 
@@ -1843,8 +1849,9 @@ unsafe fn probe_set_hole(
 ) -> i32 {
     let obj = (obj_bits & POINTER_MASK) as usize as *mut ObjectHeader;
     let keys = (*r).keys as usize as *const crate::array::ArrayHeader;
-    if !hole_fill_admitted(dir, obj, r, keys, at as u32, key_bits, hash) {
-        return 0;
+    let verdict = write::hole_fill_verdict(dir, obj, r, keys, at as u32, key_bits, hash);
+    if verdict != write::ADD_ADMITTED {
+        return verdict;
     }
     store_target::checked_slot(obj, r, (at >> 32) as u32, store_bits(value))
 }
@@ -1865,7 +1872,7 @@ unsafe fn probe_set_add(
         return probe_set_rest(dir, obj_bits, key_bits, hash, value);
     }
     let obj = (obj_bits & POINTER_MASK) as usize as *mut ObjectHeader;
-    i32::from(probe_add(dir, obj, r, key_bits, hash, store_bits(value)))
+    probe_add(dir, obj, r, key_bits, hash, store_bits(value))
 }
 
 /// Does record `r`'s own list name every own key of its receivers by atom
@@ -2195,10 +2202,45 @@ pub unsafe extern "C" fn perry_store_or_put(
     value: f64,
     strict: i32,
 ) -> f64 {
-    if perry_probe_set(dir, obj_bits, key_bits, hash, value) != 0 {
-        return value;
+    match perry_probe_set(dir, obj_bits, key_bits, hash, value) {
+        1 => value,
+        write::ADD_INTERCEPTED => store_intercepted(obj_bits, key_bits, value, strict),
+        _ => {
+            let obj = f64::from_bits(obj_bits);
+            crate::object::property_ops::put_value::js_put_value_set(
+                obj,
+                f64::from_bits(key_bits),
+                value,
+                obj,
+                strict,
+            )
+        }
     }
+}
+
+/// [`perry_store_or_put`] for a store the probe found intercepted
+/// ([`write::ADD_INTERCEPTED`]): the desc's answer for the holder, asked
+/// again here so that the probe's hot path keeps no word of it. An inherited
+/// setter is called with the receiver, a sloppy store to a non-writable or
+/// setter-less holder is the rejected `[[Set]]`'s no-op; a strict rejection
+/// (its message) and anything the desc does not answer is the complete
+/// `[[Set]]`.
+#[inline(never)]
+unsafe fn store_intercepted(obj_bits: u64, key_bits: u64, value: f64, strict: i32) -> f64 {
+    use chain_glue::StoreAnswer;
     let obj = f64::from_bits(obj_bits);
+    match chain_glue::inherited_store_answer_for_key(obj_bits, key_bits) {
+        Some(StoreAnswer::Setter(setter)) => {
+            // The setter may collect: the assignment's value is read back
+            // from its root (the call roots receiver and value itself).
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let v = scope.root_nanbox_f64(value);
+            crate::object::property_ops::set::call_setter_with_receiver(setter, obj, value);
+            return v.get_nanbox_f64();
+        }
+        Some(StoreAnswer::Reject) if strict == 0 => return value,
+        _ => {}
+    }
     crate::object::property_ops::put_value::js_put_value_set(
         obj,
         f64::from_bits(key_bits),

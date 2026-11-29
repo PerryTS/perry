@@ -226,6 +226,7 @@ impl Model {
                 call,
                 CallSite {
                     first_arg_fixed: false,
+                    spread_pos: None,
                     this,
                     args,
                     spread: vec![],

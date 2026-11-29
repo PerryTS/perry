@@ -4,6 +4,21 @@
 use super::*;
 
 pub(crate) fn set_interceptor(target: f64, key: f64, value: f64, receiver: f64) -> Option<bool> {
+    // ChainDesc: an ordinary receiver whose layout proves the key absent asks
+    // its [[Prototype]]'s desc once; what it does not settle walks below.
+    if target.to_bits() == receiver.to_bits() {
+        use crate::object::layout_probe::chain_glue::{
+            inherited_store_answer_for_key, StoreAnswer,
+        };
+        match unsafe { inherited_store_answer_for_key(receiver.to_bits(), key.to_bits()) } {
+            Some(StoreAnswer::Setter(setter_bits)) => {
+                return Some(call_setter_with_receiver(setter_bits, receiver, value));
+            }
+            Some(StoreAnswer::Reject) => return Some(false),
+            Some(StoreAnswer::Add) => return None,
+            Some(StoreAnswer::Walk(_)) | None => {}
+        }
+    }
     let mut current = target;
     // Bounded by the chain, not a hop count: past 64 hops a store on a deep
     // `Object.create` chain was refused (#12698; silent in sloppy code,

@@ -385,7 +385,7 @@ verdict_test!(
     hard_layout,
     HardLayout,
     "y",
-    r#"const o: any = { x: 1, y: 2 }; delete o.x; console.log(o.y);"#
+    r#"const o: any = { x: 1, y: 2 }; Object.freeze(o); console.log(o.y);"#
 );
 verdict_test!(
     accessor_key,
@@ -397,7 +397,7 @@ verdict_test!(
     builtin_receiver,
     BuiltinReceiver,
     "q",
-    r#"function f() {} console.log((f as any).q);"#
+    r#"function* f() {} console.log((f as any).q);"#
 );
 verdict_test!(
     receiver_not_a_layout,

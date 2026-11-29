@@ -190,7 +190,7 @@ pub use self::from_concat::{
     js_array_from_value,
 };
 pub(crate) use self::from_concat::{
-    array_like_length_f64, boxed_primitive_source, define_constructed_index,
+    array_like_length, array_like_length_f64, boxed_primitive_source, define_constructed_index,
     finish_constructed_length,
 };
 pub use self::generic::array_proto_mutator;
@@ -298,11 +298,12 @@ pub(crate) use self::prototype_addr::{
     array_prototype_addr, array_prototype_addr_if_resolved, forget_object_prototype_intrinsic,
     function_prototype_addr, intrinsic_constructor_addr, intrinsic_constructor_addr_if_bound,
     intrinsic_prototype_addr, intrinsic_prototype_addr_if_bound, note_object_prototype_intrinsic,
-    note_realm_array_values, note_realm_intrinsic, note_realm_namespace,
-    note_realm_restricted_callee_pair, object_prototype_addr, object_prototype_addr_if_resolved,
-    object_prototype_addr_matches, object_prototype_cell, prime_prototype_addr_cache,
-    primitive_wrapper_prototype_addr, realm_array_values_addr, realm_namespace_value,
-    realm_restricted_callee_pair_addr, RealmIntrinsics,
+    note_realm_array_values, note_realm_instance_layout, note_realm_intrinsic,
+    note_realm_namespace, note_realm_restricted_callee_pair, object_prototype_addr,
+    object_prototype_addr_if_resolved, object_prototype_addr_matches, object_prototype_cell,
+    prime_prototype_addr_cache, primitive_wrapper_prototype_addr, realm_array_values_addr,
+    realm_instance_layout, realm_namespace_value, realm_restricted_callee_pair_addr,
+    RealmIntrinsics,
 };
 #[cfg(test)]
 pub(crate) use self::prototype_addr::{

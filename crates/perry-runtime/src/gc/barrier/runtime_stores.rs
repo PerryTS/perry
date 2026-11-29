@@ -15,6 +15,26 @@ pub(crate) fn runtime_store_gc_heap_word_slot(
     runtime_write_barrier_gc_slot(parent_user, slot_addr, value_bits);
 }
 
+/// Store into a slot of a live, non-forwarded GC object the caller holds
+/// directly, and barrier it from the object's header: an arena object that is
+/// not TENURED owes no remembered-set entry (Old => TENURED holds for every
+/// arena object, born-old included), and with no incremental mark active the
+/// child needs no shading. Tenured, malloc and image parents, and any active
+/// mark, take the full barrier.
+///
+/// # Safety
+/// `parent_user` must be a live, non-forwarded GC user pointer and `slot_addr`
+/// a word inside it; no safepoint may intervene before the store.
+#[inline]
+pub(crate) unsafe fn runtime_store_resolved_gc_heap_word_slot(
+    parent_user: usize,
+    slot_addr: usize,
+    value_bits: u64,
+) {
+    std::ptr::write(slot_addr as *mut u64, value_bits);
+    runtime_write_barrier_resolved_slot(parent_user, slot_addr, value_bits);
+}
+
 #[inline]
 pub(crate) fn runtime_store_gc_jsvalue_slot(parent_user: usize, slot_addr: usize, value_bits: u64) {
     runtime_store_gc_heap_word_slot(parent_user, slot_addr, value_bits);

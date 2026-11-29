@@ -1955,6 +1955,12 @@ pub fn run_with_parse_cache(
             program_facts.as_deref(),
         ));
     }
+    // NXETAG1: the program the facts describe has `| 0` on every write of a
+    // TRUNC-ONLY local (`program_facts::trunc_locals`).
+    for (path, module) in ctx.native_modules.iter_mut() {
+        let locals = super::program_facts::trunc_locals(&program_facts, path);
+        perry_hir::trunc_writes::wrap_trunc_writes(module, &locals);
+    }
     // The optional-feature scan read each pair as its intrinsic arm
     // (`feature_detect::detect_program_optional_feature_usage`); a module
     // whose pick keeps a generic call, or whose pairs stay for codegen, is

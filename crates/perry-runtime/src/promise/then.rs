@@ -11,27 +11,40 @@ use super::*;
 
 #[inline]
 pub(super) unsafe fn store_promise_jsvalue_slot(promise: *mut Promise, slot: *mut f64, value: f64) {
-    crate::gc::runtime_store_gc_jsvalue_slot(promise as usize, slot as usize, value.to_bits());
+    // The caller holds the live promise: its header carries the generation proof.
+    crate::gc::runtime_store_resolved_gc_heap_word_slot(
+        promise as usize,
+        slot as usize,
+        value.to_bits(),
+    );
 }
 
 #[inline]
-unsafe fn store_promise_closure_slot(
+pub(super) unsafe fn store_promise_closure_slot(
     promise: *mut Promise,
     slot: *mut ClosurePtr,
     value: ClosurePtr,
 ) {
     // GC_STORE_AUDIT(BARRIERED): Promise raw closure fields are GC heap words.
-    crate::gc::runtime_store_gc_heap_word_slot(promise as usize, slot as usize, value as u64);
+    crate::gc::runtime_store_resolved_gc_heap_word_slot(
+        promise as usize,
+        slot as usize,
+        value as u64,
+    );
 }
 
 #[inline]
-unsafe fn store_promise_next_slot(
+pub(super) unsafe fn store_promise_next_slot(
     promise: *mut Promise,
     slot: *mut *mut Promise,
     value: *mut Promise,
 ) {
     // GC_STORE_AUDIT(BARRIERED): Promise raw next fields are GC heap words.
-    crate::gc::runtime_store_gc_heap_word_slot(promise as usize, slot as usize, value as u64);
+    crate::gc::runtime_store_resolved_gc_heap_word_slot(
+        promise as usize,
+        slot as usize,
+        value as u64,
+    );
 }
 
 // Unhandled-rejection tracking (HostPromiseRejectionTracker) lives in
@@ -272,6 +285,7 @@ pub extern "C" fn js_promise_resolve(promise: *mut Promise, value: f64) {
             return; // Already settled
         }
         super::async_step::trace_async_settle(promise, "fulfill");
+        let await_token = super::await_reaction::take_token(promise);
         (*promise).state = PromiseState::Fulfilled;
         release_native_pin(promise);
         store_promise_jsvalue_slot(promise, std::ptr::addr_of_mut!((*promise).value), value);
@@ -319,7 +333,16 @@ pub extern "C" fn js_promise_resolve(promise: *mut Promise, value: f64) {
                         task_context.clone(),
                     ));
                 }
-                if has_normal_handler {
+                if let Some(token) = await_token {
+                    super::await_reaction::enqueue_resume(
+                        &mut q,
+                        promise,
+                        value,
+                        true,
+                        task_context,
+                        token,
+                    );
+                } else if has_normal_handler {
                     q.enqueue_promise_job(Task::Promise(promise, value, true, task_context));
                 } else {
                     clear_promise_context(promise);
@@ -488,6 +511,9 @@ pub extern "C" fn js_promise_reject(promise: *mut Promise, reason: f64) {
             return; // Already settled
         }
         super::async_step::trace_async_settle(promise, "reject");
+        // The Await reaction's token leaves the fulfillment word before the
+        // pending completion moves into it.
+        let await_token = super::await_reaction::take_token(promise);
         // Preserve the pending completion in the now-unused fulfillment word
         // before reason becomes the rejection result.
         if (*promise).reason.to_bits() != 0 {
@@ -556,7 +582,16 @@ pub extern "C" fn js_promise_reject(promise: *mut Promise, reason: f64) {
                         task_context.clone(),
                     ));
                 }
-                if has_normal_handler {
+                if let Some(token) = await_token {
+                    super::await_reaction::enqueue_resume(
+                        &mut q,
+                        promise,
+                        reason,
+                        false,
+                        task_context,
+                        token,
+                    );
+                } else if has_normal_handler {
                     q.enqueue_promise_job(Task::Promise(promise, reason, false, task_context));
                 } else {
                     clear_promise_context(promise);
@@ -1139,6 +1174,19 @@ pub(crate) fn promise_proto_method(name: &str) -> Option<f64> {
     unsafe { js_promise_bound_method(std::ptr::null_mut(), name) }
 }
 
+/// The shape answers `Get(p, "then")` and `Get(p, "constructor")` for a native
+/// promise: its meta record holds every own key, accessor and its own
+/// `[[Prototype]]`, so a promise without one has none of them and inherits from
+/// %Promise.prototype%, whose `then` and `constructor` are locked built-in
+/// members (a compiled program cannot replace or delete them). Such a promise's
+/// `then` is the intrinsic and its `constructor` is %Promise%: one load, no
+/// by-name read. `promise_addr` names a live native Promise cell.
+#[inline(always)]
+pub(crate) fn promise_has_intrinsic_layout(promise_addr: usize) -> bool {
+    // SAFETY: the caller proved `promise_addr` is a live Promise cell.
+    unsafe { crate::object::cell_meta::promise_cell_meta(promise_addr as *const Promise).is_null() }
+}
+
 /// True iff the given promise has an own "constructor" expando property.
 /// Used by primitive_methods.rs to decide whether SpeciesConstructor must run.
 pub(crate) fn promise_has_own_constructor(promise_addr: usize) -> bool {
@@ -1154,6 +1202,9 @@ pub(crate) fn promise_has_own_constructor(promise_addr: usize) -> bool {
 /// %Promise%, and `await`/`resolve` otherwise call this `then` as a thenable.
 /// A promise with no recorded prototype is a plain intrinsic one: one load.
 pub(crate) fn promise_inherited_user_then(promise_addr: usize) -> Option<f64> {
+    if promise_has_intrinsic_layout(promise_addr) {
+        return None;
+    }
     crate::object::prototype_chain::object_static_prototype(promise_addr)?;
     let key = crate::string::js_string_from_bytes(b"then".as_ptr(), 4);
     if key.is_null() {

@@ -51,6 +51,7 @@ pub mod solid_jsx;
 pub mod source_remap;
 pub mod stable_hash;
 pub mod tdz_check;
+pub mod trunc_writes;
 pub mod type_alias_resolve;
 pub mod types;
 pub mod walker;

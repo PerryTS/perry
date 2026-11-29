@@ -981,39 +981,21 @@ pub unsafe extern "C" fn js_ext_http_server_response_dispatch_method(
             super::response_methods::set_header(response_root.get(), args)
         }
         "getHeader" if !args.is_empty() => {
-            let name = string_value_arg(args[0]);
-            if name.is_null() {
-                undef
-            } else {
-                js_node_http_res_get_header(response_root.get(), name)
-            }
+            super::response_methods::get_header(response_root.get(), args)
         }
         "removeHeader" if !args.is_empty() => {
-            let name = string_value_arg(args[0]);
-            if !name.is_null() {
-                js_node_http_res_remove_header(response_root.get(), name);
-            }
-            undef
+            super::response_methods::remove_header(response_root.get(), args)
         }
         "hasHeader" if !args.is_empty() => {
-            let name = string_value_arg(args[0]);
-            bool_value(
-                !name.is_null() && js_node_http_res_has_header(response_root.get(), name) != 0,
-            )
+            super::response_methods::has_header(response_root.get(), args)
         }
-        "getHeaders" => js_node_http_res_get_headers(response_root.get()),
-        "getHeaderNames" => js_node_http_res_get_header_names(response_root.get()),
+        "getHeaders" => super::response_methods::get_headers(response_root.get(), args),
+        "getHeaderNames" => super::response_methods::get_header_names(response_root.get(), args),
         "appendHeader" if !args.is_empty() => {
-            let value = response_scope.root_nanbox(args.get(1).copied().unwrap_or(undef));
-            let name = string_value_arg(args[0]);
-            if !name.is_null() {
-                js_node_http_res_append_header(response_root.get(), name, value.get());
-            }
-            handle_to_pointer_f64(response_root.get())
+            super::response_methods::append_header(response_root.get(), args)
         }
         "setHeaders" if !args.is_empty() => {
-            js_node_http_res_set_headers(response_root.get(), args[0]);
-            handle_to_pointer_f64(response_root.get())
+            super::response_methods::set_headers(response_root.get(), args)
         }
         "writeHead" if !args.is_empty() => {
             super::response_methods::write_head(response_root.get(), args)
@@ -1024,10 +1006,7 @@ pub unsafe extern "C" fn js_ext_http_server_response_dispatch_method(
             undef
         }
         "end" => super::response_methods::end(response_root.get(), args),
-        "flushHeaders" => {
-            js_node_http_res_flush_headers(response_root.get());
-            undef
-        }
+        "flushHeaders" => super::response_methods::flush_headers(response_root.get(), args),
         "cork" => {
             js_node_http_res_cork(response_root.get());
             undef

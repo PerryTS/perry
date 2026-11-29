@@ -60,6 +60,24 @@
       "why": "Cell<u64> stores only minor-collection counts from note_cap_phase_reading and zero at start_cap_phase; no address or NaN-boxed value is stored."
     },
     {
+      "file": "crates/perry-runtime/src/gc/tenuring.rs",
+      "name": "FIXED_COST_CLOCK",
+      "verdict": "not_a_gc_pointer",
+      "why": "Cell<FixedCostClock> holds only monotonic-clock nanosecond timestamps and durations (last_end_ns, begin_ns, drain_ns, returned_ns) written by the fixed_cost_note_* hooks and reset to START; no address, handle, JSValue or GC allocation enters any field."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/tenuring.rs",
+      "name": "FIXED_COST_DIAL",
+      "verdict": "not_a_gc_pointer",
+      "why": "Cell<FixedCostDial> holds only retune_fixed_cost_scale's debounce state: parts-per-million shares, floor quarters (u8), reading counts, saved nanoseconds and Eden cap byte sizes in its FixedCostStep/FixedCostHold fields; no address, handle, JSValue or GC allocation enters any field."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/tenuring.rs",
+      "name": "FIXED_COST_SCALE",
+      "verdict": "not_a_gc_pointer",
+      "why": "TriggerInput<u8> stores only the fixed-cost floor of the nursery-cap ladder in quarters (NURSERY_CAP_SCALE_MIN at start, moved by retune_fixed_cost_scale); a small integer, never an address or NaN-boxed value."
+    },
+    {
       "file": "crates/perry-runtime/src/object/global_this/async_generator_state.rs",
       "name": "BIRTH_SHAPE",
       "verdict": "not_a_gc_pointer",
@@ -842,16 +860,9 @@
     },
     {
       "file": "crates/perry-runtime/src/promise/microtasks.rs",
-      "name": "ASYNC_BOX_EXECUTION_REF_BASES",
+      "name": "RUNNER_BASES",
       "verdict": "not_a_gc_pointer",
-      "why": "Vec<u32> of checked length snapshots from ASYNC_BOX_EXECUTION_REFS. Every entry comes only from Vec::len() and is used only as a later Vec drain boundary; no address or JS value can enter this vector, and entries are never dereferenced or decoded."
-    },
-    {
-      "file": "crates/perry-runtime/src/promise/microtasks.rs",
-      "name": "CURRENT_MICROTASK_VALUE",
-      "verdict": "covered_elsewhere",
-      "scanner": "promise::scan_promise_roots_mut (promise/scanners.rs:66, visit_cell_f64_slot) plus its budgeted step twin scan_current_microtask_value_step (scanners.rs:420); registered via reg_budgeted_scanner! at gc/mod.rs:833-838",
-      "why": "Declared in promise/microtasks.rs, scanned from promise/scanners.rs. The scanners.rs:786/913 sites are the mutator-side save/clear the scanner exists to protect, not the coverage mechanism."
+      "why": "Vec<RunnerBase> of two checked length snapshots per runner: ASYNC_BOX_EXECUTION_REFS and RUNNING_JOBS depths. Every field comes only from Vec::len() and is used only as a later Vec drain/truncate boundary; no address or JS value can enter this vector, and entries are never dereferenced or decoded."
     },
     {
       "file": "crates/perry-runtime/src/promise/microtasks/empty.rs",
@@ -3136,7 +3147,7 @@
       "file": "crates/perry-runtime/src/object/layout_probe/chain_glue.rs",
       "name": "WAIT",
       "verdict": "not_a_gc_pointer",
-      "why": "Head of the intrusive waiting list of native ChainNode allocations (cd::new_node), not GC cells. Every waiting node is also linked on ALL, whose obj words for_each_node_obj rewrites during collection, and prune takes a dead node off WAIT before freeing it."
+      "why": "Head of the intrusive waiting list of native ChainNode allocations (cd::new_node), not GC cells. Every waiting node is also linked on ALL, whose obj and desc key words for_each_node_word rewrites during collection, and prune takes a dead node off WAIT before freeing it."
     },
     {
       "file": "crates/perry-stdlib/src/fetch/mod.rs",
@@ -4102,18 +4113,6 @@
     {
       "file": "crates/perry-runtime/src/promise/combinators.rs",
       "name": "SCHEDULED_RESOLVES"
-    },
-    {
-      "file": "crates/perry-runtime/src/promise/microtasks.rs",
-      "name": "CURRENT_MICROTASK_CALLBACK"
-    },
-    {
-      "file": "crates/perry-runtime/src/promise/microtasks.rs",
-      "name": "CURRENT_MICROTASK_NEXT"
-    },
-    {
-      "file": "crates/perry-runtime/src/promise/microtasks.rs",
-      "name": "CURRENT_MICROTASK_PROMISE"
     },
     {
       "file": "crates/perry-runtime/src/promise/microtasks.rs",
