@@ -1,5 +1,6 @@
 //! The diagnostic JSONL section: node, site and census records read off a finished solve.
-use super::{nums, opt, quote, strings, Cause, Site};
+use super::capture::Site;
+use super::{nums, opt, quote, strings, Cause};
 use crate::gen::Gen;
 use crate::ledger::Unknown;
 use crate::model::*;
