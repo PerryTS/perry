@@ -310,6 +310,7 @@ mod regex_track_build;
 mod regexp_chain_methods;
 mod regexp_exec;
 mod registry_prefix_runs;
+mod require_literal_runs;
 mod response_body;
 mod rest_element;
 mod rest_elements;

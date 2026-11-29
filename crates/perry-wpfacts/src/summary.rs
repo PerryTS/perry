@@ -179,6 +179,25 @@ pub struct Summary {
     /// once per that constant, with only the clauses it reaches
     /// (`Model::called_val`). Only without a called parameter.
     pub switch: Option<(u32, Vec<Option<crate::model::Atom>>)>,
+    /// Rule REQLIT: the parameter a computed read or store of the body is
+    /// keyed by directly, never written (`rel`), in a body with no switch
+    /// and no called parameter. A call whose argument there is one Number
+    /// literal of an array index (`Gen::num_literal`: program text) runs
+    /// the body once per that Number (`Model::called_val`): the parameter
+    /// holds that one value (ECMA-262 10.2.1), so a computed access under
+    /// it names the one key its ToPropertyKey gives (7.1.19: the canonical
+    /// numeric String, 6.1.6.1.20), as a String constant key does (M3). A
+    /// bundler's require function (`__nccwpck_require__(263)`) reads its
+    /// cache and module table under that one module's key.
+    pub numkey: Option<u32>,
+    /// Rule REQLIT: the keyed parameter's slot (M3 or `numkey`) and the
+    /// locals only it writes (the body's binding of the parameter is a copy
+    /// of it): in a run of one Number each holds that Number alone.
+    pub key_copies: Vec<NodeId>,
+    /// Rule REQLIT: the keyed parameter's copies an `if` arm's gate passes
+    /// (DEADARM `Gen::live_gate`: a read of the key inside the arm): each
+    /// holds the run's key once the arm can run, else nothing.
+    pub key_gated: Vec<NodeId>,
     /// Reach masks (`Model::edge_reach`) in this summary's terms: an edge
     /// absent here, a rule or call past the end of its vector (empty: no
     /// switch) is every run's.
@@ -1382,7 +1401,9 @@ impl Model {
         // key's String as such a run is: what it births and the closures it
         // makes (a wrapper capturing `p[k]`) are that key's.
         let vc = match val {
-            v if v != NO_VAL && s.switch.is_some() && s.called.is_none() => self.vc_of(pvc, f, v),
+            v if v != NO_VAL && (s.switch.is_some() || s.numkey.is_some()) && s.called.is_none() => {
+                self.vc_of(pvc, f, v)
+            }
             _ if key.0 == 6 => self.vc_of(pvc, f, key.1),
             _ => pvc,
         };
@@ -1408,6 +1429,27 @@ impl Model {
         }
         self.sum.pending.push((inst, base));
         inst
+    }
+
+    /// Rule REQLIT: the run key of the Number `i` (an array index): a
+    /// solver spelling, so no String constant's run is the same run.
+    fn num_run_val(&mut self, i: u32) -> u32 {
+        self.atom(&format!("\u{1}numrun\u{1}{i}"))
+    }
+
+    /// Rule REQLIT: the Number a run of `f` keyed `val` is the run of
+    /// (`num_run_val`). The key of a run of a called parameter is a
+    /// function value, no atom (`Inst::val`): no Number run.
+    pub(crate) fn num_run_of(&self, f: FnIdx, val: u32) -> Option<u32> {
+        if val == NO_VAL || is_prim_val(val) {
+            return None;
+        }
+        if self.sum.of.get(&f).map_or(true, |s| s.called.is_some()) {
+            return None;
+        }
+        self.atoms[val as usize]
+            .strip_prefix("\u{1}numrun\u{1}")
+            .and_then(|x| x.parse().ok())
     }
 
     /// The value chain `parent` extended by the run of `f` keyed `val`.
@@ -1756,14 +1798,14 @@ impl Model {
     /// (`Summary::called`): the argument holds exactly one token, a
     /// function, and no primitive; else `NO_VAL` (no argument, a spread,
     /// several or unknown values).
-    pub(crate) fn called_val(&self, call: CallId, f: FnIdx) -> u32 {
+    pub(crate) fn called_val(&mut self, call: CallId, f: FnIdx) -> u32 {
         if call == NO_NODE {
             return NO_VAL;
         }
         let Some(s) = self.sum.of.get(&f) else {
             return NO_VAL;
         };
-        let Some(j) = s.called.or(s.switch.as_ref().map(|w| w.0)) else {
+        let Some(j) = s.called.or(s.switch.as_ref().map(|w| w.0)).or(s.numkey) else {
             return NO_VAL;
         };
         let c = &self.calls[call as usize];
@@ -1771,6 +1813,27 @@ impl Model {
             return NO_VAL;
         };
         let n = &self.nodes[a as usize];
+        // Rule REQLIT: a run keyed by its parameter (no switch labels: M3
+        // or `Summary::numkey`) of one Number literal of an array index
+        // (`Gen::num_literal`), or of a REQLIT run's parameter passed on
+        // unchanged (rule KEY-ARG), and nothing else.
+        if s.called.is_none() && s.switch.as_ref().is_none_or(|w| w.1.is_empty()) {
+            let lit = match n.prim == crate::model::prim::NUM && n.pts.len() == 0 {
+                true => self.num_literal_index(a).or_else(|| {
+                    self.key_nodes
+                        .get(&a)
+                        .and_then(|&k| self.atoms[k as usize].parse::<u32>().ok())
+                }),
+                false => None,
+            };
+            let only_num = s.switch.is_none();
+            if let Some(i) = lit {
+                return self.num_run_val(i);
+            }
+            if only_num {
+                return NO_VAL;
+            }
+        }
         // Rule M1: exactly one string constant, nothing else.
         if s.called.is_none() {
             if n.prim != crate::model::prim::STR
@@ -1986,6 +2049,29 @@ impl Model {
         // equal to it, else the default; bit 63: none, no clause runs). The
         // run of the other primitives (`VAL_PRIM`) equals no label.
         let val = self.sum.insts[inst as usize].val;
+        // Rule REQLIT: a run of one Number: its parameter and the locals
+        // only it writes hold that Number (ECMA-262 10.2.1), and a computed
+        // access under one of them names the one key its ToPropertyKey
+        // spells (7.1.19: the canonical numeric String; `key_nodes`).
+        let num = self.num_run_of(f, val);
+        if let Some(num) = num {
+            let a = self.atom(&num.to_string());
+            for &c in &s.key_copies {
+                let n = base[(c & !SLOT) as usize];
+                if self.nodes[n as usize].frame == inst + 1 {
+                    let lit = self.index_literal(num);
+                    self.edge(lit, n);
+                    self.key_nodes.insert(n, a);
+                }
+            }
+            // A gated copy gets the Number through its gate alone.
+            for &c in &s.key_gated {
+                let n = base[(c & !SLOT) as usize];
+                if self.nodes[n as usize].frame == inst + 1 {
+                    self.key_nodes.insert(n, a);
+                }
+            }
+        }
         let bit = match &s.switch {
             Some((_, labels)) if val != NO_VAL && !labels.is_empty() => {
                 let e = labels
@@ -2262,13 +2348,18 @@ impl Model {
                 let s = &self.sum.of[&f];
                 s.called
                     .or(s.switch.as_ref().map(|w| w.0))
+                    .or(s.numkey)
                     .map_or(usize::MAX, |j| j as usize)
             }
         };
         let by_str = self.sum.of[&f].called.is_none();
+        let by_num = self.num_run_of(f, val);
         for i in 0..terms.len() {
             if i == vj && terms[i] != NO_NODE {
-                if by_str && is_prim_val(val) {
+                if by_num.is_some() {
+                    // Rule REQLIT: the run's parameter holds its one
+                    // Number (`fill_instance`), never the argument's values.
+                } else if by_str && is_prim_val(val) {
                     // Rule M1: the parameter is one of those primitives.
                     self.add_s(
                         terms[i],

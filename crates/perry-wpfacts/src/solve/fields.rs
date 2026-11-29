@@ -1124,6 +1124,18 @@ impl Model {
     }
 
     /// The index of slot atom `a` (`[[Index i]]`).
+    /// Rule REQLIT: the one Number a key node of a run of one Number holds
+    /// (`key_nodes` of a Number-only node: a for-in run's key is a String).
+    pub(crate) fn num_run_key(&self, n: NodeId) -> Option<u32> {
+        let nd = &self.nodes[n as usize];
+        if nd.prim != prim::NUM || !nd.pts.is_empty() {
+            return None;
+        }
+        self.key_nodes
+            .get(&n)
+            .and_then(|&a| self.atoms[a as usize].parse().ok())
+    }
+
     pub(crate) fn index_slot_atom(&self, a: Atom) -> Option<u32> {
         let s = &self.atoms[a as usize];
         s.strip_prefix("[[Index")?.strip_suffix("]]")?.parse().ok()

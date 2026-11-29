@@ -82,7 +82,16 @@ fn arguments_stores_reach_their_index() {
          console.log(w(0, new Pval()).q3);",
         "q3",
     );
-    assert!(has(&r, "Pval") && has(&r, "Cfmt"), "{r:?}");
+    // REQLIT: the call passes the literal 0, so the store is arguments[0]
+    // and arguments[1] is still the second argument only.
+    assert!(has(&r, "Pval") && !has(&r, "Cfmt"), "{r:?}");
+    let r = recv(
+        "t.ts",
+        "export function w(i: number): any { arguments[i] = new Cfmt(); return arguments[1]; }
+         console.log(w(1, new Pval()).q5);",
+        "q5",
+    );
+    assert!(has(&r, "Cfmt"), "{r:?}");
 }
 
 /// Control: a sloppy function with formals has a mapped `arguments`; an
