@@ -1,9 +1,10 @@
 // The end of the process performs the fs requests already queued, never their
 // callbacks, and only the requests node queued before JS would run again: a
-// promise-form writeFile/appendFile over one request (512 KiB) and a write
-// from an iterable get their open, so the file exists and stays empty (a `w`
-// open truncates it). A callback-form write of the same size lands whole, and
-// an uncaught exception ends the process the same way as process.exit().
+// promise-form writeFile/appendFile over one request (512 KiB), a `flush: true`
+// write and a write from an iterable get their open, so the file exists and
+// stays empty (a `w` open truncates it). A callback-form write of the same size
+// lands whole, data node rejects never opens its file, and an uncaught
+// exception ends the process the same way as process.exit().
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -19,6 +20,7 @@ const big = "z".repeat(600000);
 if (role === "exit") {
   fs.writeFileSync(at("iterable-write"), "OLD");
   fs.writeFileSync(at("iterable-append"), "OLD");
+  fs.writeFileSync(at("invalid-data"), "OLD");
   void fs.promises.writeFile(at("promise-write-big"), big);
   void fs.promises.appendFile(at("promise-append-big"), big);
   void fs.promises.writeFile(at("promise-write-one-request"), "y".repeat(512 * 1024));
@@ -26,6 +28,11 @@ if (role === "exit") {
   fs.writeFile(at("callback-write-big"), big, () => {});
   void fs.promises.writeFile(at("iterable-write"), ["x"]);
   void fs.promises.appendFile(at("iterable-append"), ["x"] as any).catch(() => {});
+  void fs.promises.writeFile(at("promise-flush"), "small", { flush: true });
+  fs.writeFile(at("callback-flush"), "small", { flush: true }, () => {});
+  try {
+    fs.writeFile(at("invalid-data"), 42 as any, () => {});
+  } catch {}
   process.exit(0);
 } else if (role === "throw") {
   fs.writeFile(at("uncaught-callback-write"), "U", () => {});

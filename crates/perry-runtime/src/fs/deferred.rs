@@ -327,31 +327,54 @@ const PROMISE_ONE_REQUEST_BYTES: usize = 512 * 1024;
 /// operations still parked, in the order they were queued, as libuv's
 /// threadpool finishes the requests already queued. No promise or callback
 /// settles. A write whose later requests node issues from JS gets only its
-/// first one, the open: a source read from JS (an iterable), or a
-/// promise-form source over one request.
+/// first one, the open: a source read from JS (an iterable), a `flush: true`
+/// write, or a promise-form source over one request. A source node rejects
+/// is never opened.
 pub(crate) fn perform_parked_at_exit() {
     let scope = crate::gc::RuntimeHandleScope::new();
     let parked: Vec<_> = crate::timer::take_native_turns(perform_deferred_fs_op as *const u8)
         .into_iter()
         .map(|closure| scope.root_raw_const_ptr(closure as *const ClosureHeader))
         .collect();
-    for closure in parked {
-        let closure = closure.get_raw_const_ptr::<ClosureHeader>();
-        let mode = js_closure_get_capture_f64(closure, CAP_MODE);
-        let path = js_closure_get_capture_f64(closure, CAP_PATH);
-        let data = js_closure_get_capture_f64(closure, CAP_DATA);
-        let options = js_closure_get_capture_f64(closure, CAP_OPTIONS);
-        let open_only = is_write_mode(mode)
-            && super::stream::direct_write_data_len(data, options)
-                .is_none_or(|len| is_promise_mode(mode) && len > PROMISE_ONE_REQUEST_BYTES);
-        let _ = crate::exception::catch_js_throw(|| {
-            if open_only {
-                open_for_write(mode, path, options);
-                Ok(())
-            } else {
-                perform_effect(mode, path, data, options)
+    // A throw (an options getter) skips only its own operation.
+    for handle in &parked {
+        let _ = crate::exception::catch_js_throw(|| perform_at_exit(handle));
+    }
+}
+
+fn perform_at_exit(handle: &crate::gc::RuntimeHandle<'_>) -> Result<(), f64> {
+    // Captures are read through the rooted closure after every probe that
+    // allocates, so a collection that moves them is never read stale.
+    let capture =
+        |slot| js_closure_get_capture_f64(handle.get_raw_const_ptr::<ClosureHeader>(), slot);
+    let mode = capture(CAP_MODE);
+    if !is_write_mode(mode) {
+        return perform_effect(
+            mode,
+            capture(CAP_PATH),
+            capture(CAP_DATA),
+            capture(CAP_OPTIONS),
+        );
+    }
+    let open_only =
+        match super::stream::direct_write_data_len(capture(CAP_DATA), capture(CAP_OPTIONS)) {
+            Some(len) => {
+                super::stream::write_file_flush_requested(capture(CAP_OPTIONS))
+                    || (is_promise_mode(mode) && len > PROMISE_ONE_REQUEST_BYTES)
             }
-        });
+            None if super::stream::is_write_file_data_source(capture(CAP_DATA)) => true,
+            None => return Ok(()),
+        };
+    if open_only {
+        open_for_write(mode, capture(CAP_PATH), capture(CAP_OPTIONS));
+        Ok(())
+    } else {
+        perform_effect(
+            mode,
+            capture(CAP_PATH),
+            capture(CAP_DATA),
+            capture(CAP_OPTIONS),
+        )
     }
 }
 

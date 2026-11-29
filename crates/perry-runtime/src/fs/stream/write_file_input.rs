@@ -331,6 +331,18 @@ fn fs_read_stream_id(value: f64) -> Option<usize> {
     })
 }
 
+/// Whether `data` is a source writeFile accepts; node rejects anything else
+/// before it opens the file.
+pub(crate) fn is_write_file_data_source(data: f64) -> bool {
+    write_file_data_has_source(data)
+}
+
+/// node's `flush: true`: the write waits for its open, then fsyncs.
+pub(crate) fn write_file_flush_requested(options: f64) -> bool {
+    unsafe { options_field_value(options, b"flush") }
+        .is_some_and(|value| crate::value::js_is_truthy(f64::from_bits(value.bits())) != 0)
+}
+
 /// How many bytes a direct (string, Buffer or typed array) writeFile source
 /// writes under `options`' encoding; `None` for a source read from JS.
 pub(crate) fn direct_write_data_len(data: f64, options: f64) -> Option<usize> {
