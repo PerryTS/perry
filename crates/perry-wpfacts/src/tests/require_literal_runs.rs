@@ -311,3 +311,109 @@ fn bundle_direct_factory_call_is_its_literal() {
     let got = per_read(&facts(&s));
     assert_eq!(got, vec![names(&["D"])], "{s}");
 }
+
+/// The ncc bundle shape of semver's `index.js`: the module record is
+/// `{ exports: {} }`, nothing of the key in it (rule KEYBIRTH). `big`:
+/// semver's own module ids; `extra`: more modules, each requiring module
+/// 4 and exporting a function that calls it; `fncall`: module 4 exports a
+/// function the Range method calls; `cached`: the ncc require (a cache
+/// record stored under the key, deleted on a throw), else the minimal one.
+fn ncc_record(big: bool, extra: usize, fncall: bool, cached: bool) -> String {
+    let k = |i: usize| -> usize {
+        if big {
+            [0, 979, 468, 520, 604, 617][i]
+        } else {
+            i
+        }
+    };
+    let (k1, k2, k3, k4, k5) = (k(1), k(2), k(3), k(4), k(5));
+    let mut mods = String::new();
+    let mut idx = String::new();
+    for j in 0..extra {
+        let n = if big { 700 + j * 7 } else { 10 + j };
+        mods += &format!(
+            "{n}: (e: any, r: any, t: any) => {{ const q: any = t({k4}); e.exports = (x: any): any => {{ q(\"f\", x); return x; }}; }},\n"
+        );
+        idx += &format!(", X{n}: t({n})");
+    }
+    let (m4, body) = if fncall {
+        (
+            "e.exports = (s: any): any => new D();",
+            "return o(\"hyphen replace\");",
+        )
+    } else {
+        ("e.exports = D;", "return new o();")
+    };
+    let req = if cached {
+        "var n: any = r[t];
+         if (n !== undefined) { return n.exports; }
+         var a: any = (r[t] = { exports: {} });
+         var i: any = true;
+         try { e[t](a, a.exports, __nccwpck_require__); i = false; }
+         finally { if (i) delete r[t]; }
+         return a.exports;"
+    } else {
+        "var a: any = { exports: {} }; e[t](a, a.exports, __nccwpck_require__); return a.exports;"
+    };
+    format!(
+        "class D {{ p = 4; }}
+         class E {{ p = 3; }}
+         (() => {{
+           var e: any = {{
+             {k1}: (e: any, r: any, t: any) => {{
+               class R {{ m(): any {{ {body} }} }}
+               e.exports = R;
+               const o: any = t({k4});
+               const c: any = t({k2});
+             }},
+             {k2}: (e: any, r: any, t: any) => {{
+               class C {{ p = 2; }}
+               e.exports = C;
+               const q: any = t({k1});
+               const o: any = t({k4});
+             }},
+             {k3}: (e: any, r: any, t: any) => {{ e.exports = E; }},
+             {k4}: (e: any, r: any, t: any) => {{ {m4} }},
+             {mods}
+             {k5}: (e: any, r: any, t: any) => {{
+               e.exports = {{ Range: t({k1}), Comparator: t({k2}), E: t({k3}), D: t({k4}){idx} }};
+             }},
+           }};
+           var r: any = {{}};
+           function __nccwpck_require__(t: any): any {{ {req} }}
+           const S: any = __nccwpck_require__({k5});
+           const x: any = new S.Range().m();
+           console.log(x.p);
+         }})();"
+    )
+}
+
+#[test]
+fn keyed_run_births_its_own_record() {
+    let s = ncc_record(false, 0, false, false);
+    assert_eq!(per_read(&facts(&s)), vec![names(&["D"])], "{s}");
+}
+
+#[test]
+fn keyed_run_births_its_own_cached_record() {
+    let s = ncc_record(false, 0, false, true);
+    assert_eq!(per_read(&facts(&s)), vec![names(&["D"])], "{s}");
+}
+
+#[test]
+fn keyed_run_records_under_semver_ids() {
+    let s = ncc_record(true, 0, false, true);
+    assert_eq!(per_read(&facts(&s)), vec![names(&["D"])], "{s}");
+}
+
+#[test]
+fn keyed_run_records_of_many_modules() {
+    let s = ncc_record(true, 12, false, true);
+    assert_eq!(per_read(&facts(&s)), vec![names(&["D"])], "{s}");
+}
+
+#[test]
+fn keyed_run_records_with_a_called_export() {
+    let s = ncc_record(true, 12, true, true);
+    assert_eq!(per_read(&facts(&s)), vec![names(&["D"])], "{s}");
+}

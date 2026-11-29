@@ -417,6 +417,95 @@ struct Plan {
     entries: FxHashMap<FnIdx, Entries>,
 }
 
+/// The bodies indexing an object by one of their own parameters (`o[p]`,
+/// `o[p](..)`): the bodies a run may key by that parameter's value
+/// (`num_key_param`, `keyed_param`).
+fn key_indexed_bodies(m: &Model) -> FxHashSet<FnIdx> {
+    let mut out = FxHashSet::default();
+    for node in &m.nodes {
+        for c in node.cons.iter() {
+            let (Cons::IdxLoad { idx, .. }
+            | Cons::IdxOwnLoad { idx, .. }
+            | Cons::IdxMCall { idx, .. }) = c
+            else {
+                continue;
+            };
+            let f = m.node_fn.get(*idx as usize).copied().unwrap_or(NO_FN);
+            if f != NO_FN && m.funcs[f as usize].params.contains(idx) {
+                out.insert(f);
+            }
+        }
+    }
+    out
+}
+
+/// Rule KEYBIRTH: the callee holders of the births of `f` outside slice
+/// `dset` (`new`, a literal's shape included) whose object reaches by copy
+/// a node of the slice (`r[t] = a`: the store under the key) or an operand
+/// (`this`, an argument) of a call a node of the slice names (its callee,
+/// its receiver or its key).
+fn key_birth_roots(
+    m: &Model,
+    ix: &Index,
+    f: FnIdx,
+    dset: &FxHashSet<NodeId>,
+    pinned: &FxHashSet<NodeId>,
+) -> Vec<NodeId> {
+    let mine = |x: NodeId| {
+        x != NO_NODE
+            && (x as usize) < m.node_fn.len()
+            && m.node_fn[x as usize] == f
+            && !pinned.contains(&x)
+    };
+    let own = |x: NodeId| mine(x) && !dset.contains(&x);
+    let mut under: Vec<CallId> = Vec::new();
+    for &x in dset {
+        for c in m.nodes[x as usize].cons.iter() {
+            under.extend(cons_fields(c).1);
+        }
+        for &(h, ci) in ix.refs.get(&x).map(|v| v.as_slice()).unwrap_or(&[]) {
+            under.extend(cons_fields(&m.nodes[h as usize].cons[ci as usize]).1);
+        }
+    }
+    under.sort_unstable();
+    under.dedup();
+    let mut work: Vec<NodeId> = Vec::new();
+    for k in under {
+        let cs = &m.calls[k as usize];
+        work.extend(cs.args.iter().chain(&cs.spread).copied());
+        if let ThisArg::Node(x) = cs.this {
+            work.push(x);
+        }
+    }
+    for &x in dset {
+        work.extend(ix.preds.get(&x).map(|v| v.as_slice()).unwrap_or(&[]));
+    }
+    work.retain(|&x| mine(x));
+    let mut out = Vec::new();
+    let mut seen: FxHashSet<NodeId> = FxHashSet::default();
+    while let Some(y) = work.pop() {
+        if !seen.insert(y) {
+            continue;
+        }
+        for &b in ix.calls_of.get(&y).map(|v| v.as_slice()).unwrap_or(&[]) {
+            if m.calls[b as usize].ret != y {
+                continue;
+            }
+            for &(h, ci) in ix.call_refs.get(&b).map(|v| v.as_slice()).unwrap_or(&[]) {
+                if own(h) && matches!(m.nodes[h as usize].cons[ci as usize], Cons::New { .. }) {
+                    out.push(h);
+                }
+            }
+        }
+        for &p in ix.preds.get(&y).map(|v| v.as_slice()).unwrap_or(&[]) {
+            if own(p) {
+                work.push(p);
+            }
+        }
+    }
+    out
+}
+
 /// Where node `y` sits for the summary of `f`.
 #[derive(Clone, Copy, PartialEq)]
 enum Role {
@@ -543,6 +632,7 @@ fn plan(
         v.dedup();
     }
     let none: Vec<NodeId> = Vec::new();
+    let keyed = key_indexed_bodies(m);
     // 1. Slices, enclosing functions first (outer terms are their nodes).
     let mut order: Vec<FnIdx> = (0..m.funcs.len() as FnIdx)
         .filter(|&f| cand[f as usize])
@@ -644,6 +734,19 @@ fn plan(
                 for &cv in cvs.get(&g).unwrap_or(&none) {
                     if !roots.contains(&cv) {
                         roots.push(cv);
+                        more = true;
+                    }
+                }
+            }
+            // Rule KEYBIRTH: what a body keyed by a parameter (its runs per
+            // key value: REQLIT, M3) births and hands to a call its key
+            // selects (`e[t](a, a.exports, req)`: a call a slice node names)
+            // is a value of the slice: each run births its own, as each call
+            // of the body makes a fresh one, and its own callee fills it.
+            if keyed.contains(&f) {
+                for h in key_birth_roots(m, ix, f, &dset, pinned) {
+                    if !roots.contains(&h) {
+                        roots.push(h);
                         more = true;
                     }
                 }
