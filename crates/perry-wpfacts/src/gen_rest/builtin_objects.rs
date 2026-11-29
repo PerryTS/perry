@@ -1282,7 +1282,7 @@ impl<'a> Gen<'a> {
     ///   of `emit` on `process`, called with the Worker.
     ///
     /// Listener registration and `postMessage` are the Worker methods of
-    /// `bobj_method` (builtins/collections.rs `worker_method`).
+    /// `bobj_method` (builtins/collections/builtin_objects.rs `worker_method`).
     fn worker_host(&mut self, mi: u32, t: Tok, n: NodeId) {
         let tree = self.message_clone_tree(mi);
         let pa = crate::builtins::worker_slot_atom(&mut self.m, "WorkerPayload");

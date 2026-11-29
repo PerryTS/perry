@@ -115,21 +115,22 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `builtins/string_methods.rs:359` | seed | match record `index`: regexp match index `as f64` |
 | `builtins/string_methods.rs:436` | seed | split lastIndex: a modeled internal value (spec step), integer |
 | `builtins/string_methods.rs:451` | seed | split capture index: modeled internal integer |
-| `builtins/collections.rs:182` | seed | generator resume op code: a small integer the codegen generator step passes `as f64` |
-| `builtins/collections.rs:574` | seed | entries() index field: the iteration index `as f64` |
-| `builtins/collections.rs:588` | seed | callback index: array/iter_methods.rs, `as f64` |
-| `builtins/collections.rs:700` | seed | constructed length: header length `uitofp` |
-| `builtins/collections.rs:719` | seed | species length argument: an integer `as f64` |
-| `builtins/collections.rs:885` | seed | push/pop/shift/unshift/splice new length on array-likes: array/push_pop.rs, array/splice_slice.rs; also above 2^32 a plain double (REVIEW-p3 p4) |
-| `builtins/collections.rs:1003` | seed | index argument/result of the index-walking methods: array/search.rs js_array_indexOf_f64 -> i32, then codegen sitofp |
-| `builtins/collections.rs:1050` | seed | push(spread) result: as collections.rs:885 |
-| `builtins/collections.rs:1177` | seed | index-returning array methods (indexOf/findIndex/...): array/search.rs, array/iter_methods.rs js_array_findIndex (i32 `as f64`) |
-| `builtins/collections.rs:1194` | seed | lastIndexOf/findIndexOf: NUM|BOOL, not NUM-only |
-| `builtins/collections.rs:1410` | seed | Date getters/valueOf: perry-runtime date.rs js_date_get_* (f64) |
-| `builtins/collections.rs:1438` | seed | Date setters' result: date.rs (f64 time value) |
-| `builtins/collections.rs:1536` | seed | TextEncoder.encode result elements: as gen_rest/web.rs:36 |
-| `builtins/collections.rs:1543` | seed | encodeInto read/written: as gen_rest/web.rs:51 |
-| `builtins/collections.rs:1561` | seed | Timer @@toPrimitive: the timer id `as f64` |
+| `builtins/collections/function_proto.rs:338` | seed | generator resume op code: a small integer the codegen generator step passes `as f64` |
+| `builtins/collections/iteration.rs:112` | seed | entries() index field: the iteration index `as f64` |
+| `builtins/collections/iteration.rs:133` | seed | callback index: array/iter_methods.rs, `as f64` |
+| `builtins/collections/species.rs:239` | seed | constructed length: header length `uitofp` |
+| `builtins/collections/species.rs:259` | seed | species length argument: an integer `as f64` |
+| `builtins/collections/arrays.rs:136` | seed | push/pop/shift/unshift/splice new length on array-likes: array/push_pop.rs, array/splice_slice.rs; also above 2^32 a plain double (REVIEW-p3 p4) |
+| `builtins/collections/arrays.rs:295` | seed | index argument/result of the index-walking methods: array/search.rs js_array_indexOf_f64 -> i32, then codegen sitofp |
+| `builtins/collections/arrays.rs:369` | seed | push(spread) result: as collections/arrays.rs:136 |
+| `builtins/collections/arrays.rs:503` | seed | index-returning array methods (indexOf/findIndex/...): array/search.rs, array/iter_methods.rs js_array_findIndex (i32 `as f64`) |
+| `builtins/collections/arrays.rs:523` | seed | lastIndexOf/findIndexOf: NUM|BOOL, not NUM-only |
+| `builtins/collections/builtin_objects.rs:255` | seed | Date getters/valueOf: perry-runtime date.rs js_date_get_* (f64) |
+| `builtins/collections/builtin_objects.rs:283` | seed | Date setters' result: date.rs (f64 time value) |
+| `builtins/collections/builtin_objects.rs:387` | seed | TextEncoder.encode result elements: as gen_rest/web.rs:36 |
+| `builtins/collections/builtin_objects.rs:394` | seed | encodeInto read/written: as gen_rest/web.rs:51 |
+| `builtins/collections/builtin_objects.rs:412` | seed | Timer @@toPrimitive: the timer id `as f64` |
+| `builtins/collections/builtin_objects.rs:530` | seed | DataView get of a non-BigInt kind: perry-runtime buffer/dataview.rs js_data_view_get (f64) |
 | `builtins/typed_array_methods.rs:69` | seed | buffer length: typedarray/access.rs, integer `as f64` |
 | `builtins/typed_array_methods.rs:76` | seed | fresh typed-array elements: NUM|BIGINT, not NUM-only |
 | `builtins/typed_array_methods.rs:91` | seed | typed-array callback index: typedarray/iterate.rs, `as f64` |

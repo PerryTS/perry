@@ -309,7 +309,7 @@ fn generator_next_through_held_prototype() {
 }
 
 // SKINEFF1: skin c2820, `Array.prototype.toLocaleString`s element call
-// (collections.rs recv_call) runs `ArrayBuffer.prototype.resize` with
+// (collections/calls.rs recv_call) runs `ArrayBuffer.prototype.resize` with
 // `this` a value that is no ArrayBuffer (`Object.prototype.valueOf`, a
 // program object). resize starts with RequireInternalSlot(this,
 // [[ArrayBufferMaxByteLength]]) (ECMA-262 25.1.6.6 step 2), before ToIndex

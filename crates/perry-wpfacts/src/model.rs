@@ -3034,7 +3034,7 @@ pub struct Model {
     /// constraint sits on (`Model::solver_call_keyed`).
     pub solver_keyed: FxHashMap<(CallId, u8, u32, u32, u32, u32), (CallId, Option<NodeId>)>,
     /// (receiver, member, getter) → the one call a builtin method makes of
-    /// that member of the receiver (`collections::recv_call`), or, with
+    /// that member of the receiver (`collections::calls::recv_call`), or, with
     /// `true`, the one run of the member's declared getter on the receiver
     /// that every load of the key reads (`collections::getter_call`).
     pub recv_calls: FxHashMap<(Tok, Atom, bool), CallId>,
