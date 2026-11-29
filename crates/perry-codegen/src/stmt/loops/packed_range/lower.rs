@@ -1,6 +1,7 @@
 //! Lowering a matched range loop to its guarded fast clone and slow path.
 
 use super::*;
+use crate::types::{DOUBLE, I1, I32};
 
 /// Collect the body's numeric reduce accumulators for a packed fast clone
 /// and emit one Number tag test each in the current (fast preheader) block,

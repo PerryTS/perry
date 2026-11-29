@@ -1,6 +1,7 @@
 //! Which indexed stores a packed numeric loop clone may lower to raw stores.
 
 use super::*;
+use crate::expr::PackedNumericLoopKind;
 
 pub(in crate::stmt::loops) fn match_indexed_store_shape(
     store: &perry_hir::Expr,

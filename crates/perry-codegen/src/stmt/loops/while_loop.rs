@@ -1,6 +1,8 @@
 //! `Stmt::While` and `Stmt::DoWhile` lowering.
 
 use super::*;
+use crate::loop_purity::body_needs_asm_barrier;
+use crate::lower_conditional::lower_test;
 
 /// `while (cond) { body }` — classic 3-block CFG (cond / body / exit).
 ///

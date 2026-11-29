@@ -1,6 +1,12 @@
 //! Lowering a matched packed numeric loop to its guarded raw clone and slow path.
 
 use super::*;
+use crate::expr::{
+    array_kind_fact, emit_typed_feedback_register_site, raw_f64_layout_fact, PackedF64LoopFact,
+    PackedNumericLoopKind, TypedFeedbackContract, TypedFeedbackKind,
+};
+use crate::native_value::{BoundsState, BufferAccessMode, LoweredValue, MaterializationReason};
+use crate::types::{DOUBLE, I1, I32, I64};
 
 pub(in crate::stmt::loops) fn lower_packed_f64_versioned_for(
     ctx: &mut FnCtx<'_>,

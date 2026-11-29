@@ -1,6 +1,7 @@
 //! A counted loop's guarded i32 bound and the range its counter enters with.
 
 use super::*;
+use crate::types::{DOUBLE, I1, I32, I64};
 
 /// Runtime-guarded i32 specialization for `i < n` loops whose bound `n` is a
 /// directly accessible local but not statically proven to be an invariant i32.

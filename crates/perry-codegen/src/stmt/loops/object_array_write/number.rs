@@ -1,6 +1,7 @@
 //! The number expressions an object-array write loop stores, and their lowering.
 
 use super::*;
+use crate::types::{I32, I64};
 
 #[derive(Clone)]
 pub(super) enum ObjectArrayWriteNumber {

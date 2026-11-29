@@ -1,6 +1,11 @@
 //! The entry guards of a range loop and the facts its fast clone consumes.
 
 use super::*;
+use crate::expr::{
+    emit_typed_feedback_register_site, PackedF64LoopFact, PackedNumericLoopKind,
+    TypedFeedbackContract, TypedFeedbackKind,
+};
+use crate::types::{DOUBLE, I1, I32, I64, I8};
 
 /// #6011: lowering for [`match_packed_f64_range_loop`], modeled on
 /// [`lower_packed_f64_versioned_for`]. The bound is materialized to i32 once

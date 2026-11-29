@@ -1,4 +1,10 @@
 //! `Stmt::For`, `Stmt::While`, `Stmt::DoWhile` lowering and supporting helpers.
+//!
+//! `for_loop` runs the `for` tier cascade: `bulk_idioms`, `packed_numeric`,
+//! `packed_range` and `object_array_write` are the specialised tiers, and the
+//! generic loop leans on `length_hoist`, `counter_bound` and `overflow_exit`
+//! for its bound and counter. `while_loop` lowers `while`/`do-while`;
+//! `safepoint` and `bounded_poll` own the back-edge GC poll.
 
 mod accumulator_scope;
 pub(crate) mod bounded_poll;
@@ -76,57 +82,3 @@ pub(crate) use safepoint::{
 pub(crate) use while_loop::{lower_do_while, lower_while};
 
 use super::*;
-
-use crate::expr::{
-    array_kind_fact, effect_fact, emit_typed_feedback_register_site,
-    expr_has_numeric_pointer_free_array_layout, nanbox_pointer_inline, raw_f64_layout_fact,
-    PackedF64LoopFact, PackedNumericLoopKind, TypedFeedbackContract, TypedFeedbackKind,
-};
-use crate::loop_purity::body_needs_asm_barrier;
-use crate::lower_conditional::lower_test;
-use crate::native_value::{
-    BoundedBufferIndex, BoundsProof, BoundsState, BufferAccessMode, LengthSource, LoweredValue,
-    MaterializationReason,
-};
-use crate::types::{DOUBLE, I1, I32, I64, I8};
-
-/// Element-shape field access restrictions: property names with dedicated branches in the property-get/set
-/// lowering dispatch ahead of the class-field diamond (`length` header loads,
-/// `errors` runtime call, accessor-ish names, …). A tracked field must not
-/// collide or the fast clone's access would lower through a different —
-/// possibly calling — path, breaking the call-free guarantee.
-pub(super) const ELEMENT_SHAPE_PROP_DENYLIST: &[&str] = &[
-    "length",
-    "errors",
-    "size",
-    "prototype",
-    "constructor",
-    "__proto__",
-    "caller",
-    "arguments",
-    "name",
-    "message",
-    "stack",
-    "toString",
-    "valueOf",
-];
-
-/// Element-shape field access restrictions: class names with dedicated (builtin-flavored) branches in the
-/// property lowering dispatch; a user class sharing one of these names could
-/// be intercepted before the class-field diamond.
-pub(super) const ELEMENT_SHAPE_CLASS_DENYLIST: &[&str] = &[
-    "Headers",
-    "URLPattern",
-    "ClientRequest",
-    "Agent",
-    "Socket",
-    "Server",
-    "BlockList",
-    "ReadableStream",
-    "ReadableStreamDefaultReader",
-    "WritableStream",
-    "WritableStreamDefaultWriter",
-    "URL",
-    "URLSearchParams",
-    "Function",
-];

@@ -1,6 +1,10 @@
 //! The generic `for` loop: init, test, body, update and back edge.
 
 use super::*;
+use crate::loop_purity::body_needs_asm_barrier;
+use crate::lower_conditional::lower_test;
+use crate::native_value::{BoundedBufferIndex, BoundsProof, BoundsState, LengthSource};
+use crate::types::{DOUBLE, I1, I32};
 
 #[allow(clippy::too_many_arguments)]
 pub(in crate::stmt::loops) fn lower_for_after_init_impl(

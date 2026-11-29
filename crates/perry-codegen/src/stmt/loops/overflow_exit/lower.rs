@@ -1,6 +1,7 @@
 //! Lowering of a counted loop whose i32 counter exits instead of overflowing.
 
 use super::*;
+use crate::types::{DOUBLE, I1, I32, I64};
 
 /// The state of a loop whose counter is int32 only through the overflow-exit
 /// rule (`collectors/exact_i32_range.rs::overflow_exit_counter`): `flag_slot`

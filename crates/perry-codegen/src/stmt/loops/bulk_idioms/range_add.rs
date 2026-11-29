@@ -1,6 +1,7 @@
 //! `for (i = a; i < b; i++) arr[i] += v` lowered to one numeric range add.
 
 use super::*;
+use crate::types::{DOUBLE, I32, I64};
 
 #[derive(Clone)]
 enum NumericRangeAddBound {

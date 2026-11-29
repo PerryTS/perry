@@ -1,6 +1,8 @@
 //! The typed-array masked-window tier of a range loop.
 
 use super::*;
+use crate::expr::{emit_typed_feedback_register_site, TypedFeedbackContract, TypedFeedbackKind};
+use crate::types::{DOUBLE, I1, I32, I64};
 
 /// #6750 follow-up: one `js_typed_feedback_masked_window_ta_kind` probe call
 /// per accessed array (O(1) each: registry lookup + length compare). Returns

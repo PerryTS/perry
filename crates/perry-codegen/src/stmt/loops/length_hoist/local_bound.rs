@@ -1,6 +1,7 @@
 //! Whether a `for` test's local bound may be read once before the loop.
 
 use super::*;
+use crate::native_value::LengthSource;
 
 /// Inspect a `for` loop's condition and return `Some((counter_id, bound_id,
 /// op))` if the condition is the shape `counter < bound` (or `<=`) where

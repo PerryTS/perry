@@ -1,6 +1,7 @@
 //! The `for` tier cascade: each specialised tier in order, then the generic loop.
 
 use super::*;
+use crate::native_value::{BoundedBufferIndex, BoundsProof, BoundsState};
 
 /// For-loop lowering: classic init / cond / body / update / exit CFG.
 ///

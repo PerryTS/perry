@@ -1,6 +1,11 @@
 //! The one-time receiver validation an ordinary `i < arr.length` loop may consume.
 
 use super::*;
+use crate::expr::{
+    emit_typed_feedback_register_site, expr_has_numeric_pointer_free_array_layout,
+    TypedFeedbackContract, TypedFeedbackKind,
+};
+use crate::types::{DOUBLE, I32, I64};
 
 /// #9254 phase 3: prove the dynamic extent in which an ordinary
 /// `i < arr.length` loop may consume a one-time receiver validation.

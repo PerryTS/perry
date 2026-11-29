@@ -1,6 +1,7 @@
 //! Back-edge GC safepoints and the loop-body shadow-slot reset.
 
 use super::*;
+use crate::types::{DOUBLE, I32, I64};
 
 /// Whether to emit loop back-edge safepoint polls — **default ON since #7682**,
 /// kill switch `PERRY_GC_MOVING_LOOP_POLLS=0`/`off`/`false`.

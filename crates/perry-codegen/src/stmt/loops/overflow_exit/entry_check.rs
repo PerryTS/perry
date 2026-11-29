@@ -1,6 +1,7 @@
 //! The entry check that proves a counter stays in i32 for the whole loop.
 
 use super::*;
+use crate::types::{I1, I32, I64};
 
 /// A guard operand the counter-versioned entry check may read once: an int32
 /// literal, or an int32 slot that neither the body, the guard nor the update

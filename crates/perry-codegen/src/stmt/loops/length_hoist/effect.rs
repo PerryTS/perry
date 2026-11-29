@@ -1,6 +1,8 @@
 //! What a loop body may do to the length of the Array it walks.
 
 use super::*;
+use crate::expr::effect_fact;
+use crate::native_value::{LoweredValue, MaterializationReason};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::stmt::loops) enum LoopArrayLengthEffect {

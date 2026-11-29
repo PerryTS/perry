@@ -1,6 +1,8 @@
 //! `for (i = a; i < b; i++) arr[i] = v` lowered to one numeric fill.
 
 use super::*;
+use crate::expr::nanbox_pointer_inline;
+use crate::types::{DOUBLE, I1, I32, I64};
 
 #[derive(Clone, Copy)]
 enum NumericBulkFillValue {

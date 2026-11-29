@@ -1,6 +1,7 @@
 //! Matching a `for` loop to the packed numeric versioned shape.
 
 use super::*;
+use crate::expr::PackedNumericLoopKind;
 
 #[derive(Clone)]
 pub(in crate::stmt::loops) struct PackedF64VersionedLoop {

@@ -1,6 +1,7 @@
 //! A strided store of one tagged value lowered to one strided fill.
 
 use super::*;
+use crate::types::{DOUBLE, I32, I64};
 
 pub(in crate::stmt::loops) struct StridedTaggedFill {
     counter_id: u32,
