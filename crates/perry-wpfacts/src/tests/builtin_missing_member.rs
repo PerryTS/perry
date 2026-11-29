@@ -338,9 +338,10 @@ fn regexp_namespace_symbol_iterator_absent_runs_nothing() {
 
 /// The source paths of the builtin summaries `builtins.rs` declares, by
 /// which a birth injection is booked to an opaque builtin.
-const BUILTIN_SUMMARY_FILES: [&str; 3] = [
+const BUILTIN_SUMMARY_FILES: [&str; 4] = [
     "src/builtins.rs",
     "src/builtins/call_effects/",
+    "src/builtins/intrinsic/",
     "src/builtins/promise_settle.rs",
 ];
 
