@@ -1290,13 +1290,30 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
     let f = bool_value(false);
     let t = bool_value(true);
     let null = f64::from_bits(crate::value::TAG_NULL);
-    // EventEmitter.init.
+    // `this._events ??= {…}`, then EventEmitter.init, which keeps an own
+    // `_events` and so creates no `_eventsCount`.
     if on_layout() {
         let events = crate::node_stream::new_events_object();
         put(emitter_slot::EVENTS, b"_events", events);
-        put(emitter_slot::EVENTS_COUNT, b"_eventsCount", 0.0);
         put(emitter_slot::MAX_LISTENERS, b"_maxListeners", undefined());
     } else {
+        let events = crate::runtime_state_key::js_runtime_state_key_get(
+            this.get_nanbox_f64(),
+            b"_events".as_ptr(),
+            7,
+        );
+        if matches!(
+            events.to_bits(),
+            crate::value::TAG_UNDEFINED | crate::value::TAG_NULL
+        ) {
+            let events = scope.root_nanbox_f64(crate::node_stream::new_events_object());
+            crate::runtime_state_key::js_runtime_state_key_set(
+                this.get_nanbox_f64(),
+                b"_events".as_ptr(),
+                7,
+                events.get_nanbox_f64(),
+            );
+        }
         crate::node_stream::init_event_emitter_state(this.get_nanbox_f64());
     }
     // OutgoingMessage's fields, in its constructor's order.

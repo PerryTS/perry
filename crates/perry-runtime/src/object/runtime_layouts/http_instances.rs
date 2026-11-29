@@ -135,11 +135,11 @@ pub(crate) mod response_slot {
 /// the birth leaves it a hole and the payload attach fills it.
 const PAYLOAD_SLOT: u8 = crate::object::key_attrs::PRIVATE_FIELD_ENTRY | OPT;
 
-// `new ServerResponse(req)`: `OutgoingMessage.call(this)` (the emitter's
-// init, then its 24 fields), then `ServerResponse`'s own.
+// `new ServerResponse(req)`: `OutgoingMessage.call(this)` (its preset
+// `_events`, the emitter's init, which then leaves `_eventsCount` to the
+// first listener, then its 24 fields), then `ServerResponse`'s own.
 runtime_layout!(SERVER_RESPONSE, 0x53490007, 0, &raw const SERVER_RESPONSE_PROTO_FAMILY, [
     NP_ATOM_U_EVENTS @ emitter_slot::EVENTS,
-    NP_ATOM_U_EVENTS_COUNT @ emitter_slot::EVENTS_COUNT,
     NP_ATOM_U_MAX_LISTENERS @ emitter_slot::MAX_LISTENERS,
     HI_ATOM_OUTPUT_DATA @ response_slot::OUTPUT_DATA,
     HI_ATOM_OUTPUT_SIZE @ response_slot::OUTPUT_SIZE,
@@ -172,6 +172,7 @@ runtime_layout!(SERVER_RESPONSE, 0x53490007, 0, &raw const SERVER_RESPONSE_PROTO
     NP_ATOM_STATUS_MESSAGE @ response_slot::STATUS_MESSAGE => OPT,
     NP_ATOM_STATUS_CODE @ response_slot::STATUS_CODE => OPT,
     NP_SYMBOL_NATIVE_PAYLOAD @ response_slot::PAYLOAD => PAYLOAD_SLOT,
+    NP_ATOM_U_EVENTS_COUNT @ emitter_slot::EVENTS_COUNT => OPT,
 ], realm = ["node:http.ServerResponse", "node:http2.Http2ServerResponse.prototype"]);
 
 runtime_prototype_family!(
