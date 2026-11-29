@@ -136,6 +136,7 @@ pub(super) fn prune(
         data_url_import,
         &ctx.patched_builtins.dynamic_code_reach,
         roots.iter().map(|p| p.display().to_string()).collect(),
+        !ctx.native_addons.is_empty(),
     ) else {
         return Ok(None);
     };

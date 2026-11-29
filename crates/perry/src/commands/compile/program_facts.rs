@@ -229,6 +229,7 @@ pub(crate) fn run(
     cache_dir: &Path,
     activation: Option<perry_wpfacts::Activation>,
     native_externs: BTreeMap<String, perry_wpfacts::NativeResult>,
+    node_addons: bool,
 ) -> Option<Arc<perry_wpfacts::ProgramFacts>> {
     if !perry_wpfacts::enabled_from_env() {
         return None;
@@ -306,6 +307,7 @@ pub(crate) fn run(
         ),
         optimistic_json_key: std::env::var("PERRY_FACTS_OPTIMISTIC_JSON_KEY").as_deref() == Ok("1"),
         json_positions: std::env::var("PERRY_FACTS_JSON_POSITIONS").as_deref() == Ok("1"),
+        node_addons,
         sabotage: std::env::var("PERRY_FACTS_SABOTAGE")
             .ok()
             .filter(|s| !s.is_empty()),
@@ -1654,6 +1656,7 @@ pub(crate) fn activation(
     data_url_import: bool,
     dynamic_code_reach: &perry_hir::dynamic_code::DynamicCodeReach,
     roots: Vec<String>,
+    node_addons: bool,
 ) -> Option<perry_wpfacts::Activation> {
     if !perry_wpfacts::enabled_from_env() {
         return None;
@@ -1722,6 +1725,7 @@ pub(crate) fn activation(
         ),
         optimistic_json_key: std::env::var("PERRY_FACTS_OPTIMISTIC_JSON_KEY").as_deref() == Ok("1"),
         json_positions: std::env::var("PERRY_FACTS_JSON_POSITIONS").as_deref() == Ok("1"),
+        node_addons,
         sabotage: std::env::var("PERRY_FACTS_SABOTAGE")
             .ok()
             .filter(|s| !s.is_empty()),

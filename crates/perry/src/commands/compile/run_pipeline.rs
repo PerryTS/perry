@@ -1953,6 +1953,9 @@ pub fn run_with_parse_cache(
         super::program_facts::native_externs(
             ctx.native_libraries.iter().flat_map(|l| l.functions.iter()),
         ),
+        // perry installs the Node-API host, the only loader of a `.node`
+        // file, for a program with an approved native addon.
+        !ctx.native_addons.is_empty(),
     );
     {
         let (index, methods) = super::program_facts::array_chain_facts(program_facts.as_deref());

@@ -220,3 +220,135 @@ fn an_esm_import_calls_the_modules_then() {
         pf.body_reach.bodies
     );
 }
+
+// REQFALL1: the no-match fallback of a computed synchronous `require(expr)`
+// is `js_module_ambient_require_apply` -> `require_thunk`: a builtin module,
+// a `require.cache` record's exports, a registered record, an embedded text
+// module, a parsed JSON file, or (only with an approved Node-API addon) an
+// opaque addon value; a `require.extensions` handler may run; else it
+// throws. None of it is ⊤ (owner 2026-11-29: an addon is like a missing
+// import).
+
+/// A computed require of a non-literal path, its result read.
+const COMPUTED: &str = r#"
+function load(p: any) { return import(p); }
+const m: any = load(process.argv[2]);
+console.log(m.V);
+"#;
+
+/// The program's `require.cache` holds a record whose exports is a `K`.
+const CACHED: &str = r#"
+import { createRequire } from "node:module";
+class K { kk = 1; }
+const req: any = createRequire(import.meta.url);
+req.cache["/abs/k.js"] = { exports: new K() };
+function load(p: any) { return import(p); }
+const m: any = load(process.argv[2]);
+console.log(m.kk);
+"#;
+
+/// The program's `require.extensions` handler for `.txt`.
+const HOOKED: &str = r#"
+import { createRequire } from "node:module";
+const req: any = createRequire(import.meta.url);
+function hook(mod: any, file: string) { mod.seen = file; }
+req.extensions[".txt"] = hook;
+function load(p: any) { return import(p); }
+console.log(load(process.argv[2]));
+"#;
+
+/// The same through the require function itself (`BuiltinNs::Require`).
+const VIA_REQUIRE: &str = r#"
+import { createRequire } from "node:module";
+const req: any = createRequire(import.meta.url);
+const m: any = req(process.argv[2]);
+console.log(m.V);
+"#;
+
+/// Whether main.ts's function `name` ran.
+fn main_body_runs(pf: &ProgramFacts, src: &str, name: &str) -> bool {
+    let module = perry_parser::parse_typescript(src, "main.ts").expect("parses");
+    let hir = perry_hir::lower_module(&module, "main", "main.ts").expect("lowers");
+    let id = hir
+        .functions
+        .iter()
+        .find(|f| f.name == name)
+        .expect("function")
+        .id;
+    pf.body_reach
+        .bodies
+        .iter()
+        .any(|(p, i, _)| p == "main.ts" && *i == id)
+}
+
+/// Red on main: the fallback's result was ⊤.
+#[test]
+fn a_computed_sync_require_yields_no_top() {
+    let pf = program(COMPUTED, &[], true);
+    let v = reads(&pf, "V");
+    assert_eq!(v.len(), 1, "one m.V site\n{}", pf.dump_text());
+    assert!(!v[0].top, "m.V: {:?} top\n{}", v[0].receivers, pf.dump_text());
+}
+
+/// The same through `createRequire`'s require: no ⊤.
+#[test]
+fn a_computed_require_call_yields_no_top() {
+    let pf = program(VIA_REQUIRE, &[], true);
+    let v = reads(&pf, "V");
+    assert_eq!(v.len(), 1, "one m.V site\n{}", pf.dump_text());
+    assert!(!v[0].top, "m.V: {:?} top\n{}", v[0].receivers, pf.dump_text());
+}
+
+/// Control: a record the program stored into `require.cache` is what a
+/// computed require may return (`cached_record`).
+#[test]
+fn a_computed_sync_require_reads_the_programs_cache() {
+    let pf = program(CACHED, &[], true);
+    let v = reads(&pf, "kk");
+    assert_eq!(v.len(), 1, "one m.kk site\n{}", pf.dump_text());
+    assert!(
+        !v[0].top && v[0].receivers.iter().any(|r| r.contains('K')),
+        "m.kk: {:?} top={}\n{}",
+        v[0].receivers,
+        v[0].top,
+        pf.dump_text()
+    );
+}
+
+/// Control: the program's `require.extensions` handler runs
+/// (`run_custom_extension`).
+#[test]
+fn a_computed_sync_require_runs_the_extension_handler() {
+    let pf = program(HOOKED, &[], true);
+    assert!(
+        main_body_runs(&pf, HOOKED, "hook"),
+        "hook did not run\n{:?}",
+        pf.body_reach.bodies
+    );
+}
+
+/// `Module._cache` is `require.cache`: a record the program stored through
+/// node:module is what a computed require may return (red on main: the
+/// node:module namespace sank the cache, and the require read ⊤).
+const VIA_MODULE_CACHE: &str = r#"
+import * as Mod from "node:module";
+class K { kk = 1; }
+(Mod as any)._cache["/abs/k.js"] = { exports: new K() };
+function load(p: any) { return import(p); }
+const m: any = load(process.argv[2]);
+console.log(m.kk);
+"#;
+
+#[test]
+fn a_record_stored_through_module_cache_is_required() {
+    let pf = program(VIA_MODULE_CACHE, &[], true);
+    let v = reads(&pf, "kk");
+    assert_eq!(v.len(), 1, "one m.kk site\n{}", pf.dump_text());
+    assert!(
+        !v[0].top && v[0].receivers.iter().any(|r| r.contains('K')),
+        "m.kk: {:?} top={}\n{}",
+        v[0].receivers,
+        v[0].top,
+        pf.dump_text()
+    );
+}
