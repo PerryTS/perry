@@ -1,5 +1,6 @@
 //! The explain trace (`Model::diagnostic`): predecessors, escape and sink causes, reach, and the ⊤ roots they lead to.
-use super::{opt, quote, Arrival, BirthCensus};
+use super::census::{Arrival, BirthCensus};
+use super::{opt, quote};
 use crate::model::*;
 use crate::pts::FxHashMap;
 use std::collections::{BTreeMap, BTreeSet};
