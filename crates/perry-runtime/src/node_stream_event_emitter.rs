@@ -1611,6 +1611,8 @@ fn stream_event_names_array(stream: f64) -> *mut crate::array::ArrayHeader {
             for i in 0..len {
                 let key = crate::array::js_array_get_f64(keys_at(), i);
                 if !is_undefined(get_key(events.get_nanbox_f64(), key)) {
+                    // `get_key` can run a getter whose allocation moves the key.
+                    let key = crate::array::js_array_get_f64(keys_at(), i);
                     let names_ptr = super::raw_ptr_from_value(names.get_nanbox_f64())
                         as *mut crate::array::ArrayHeader;
                     // The allocation reserved `len` slots, so the push never moves it.

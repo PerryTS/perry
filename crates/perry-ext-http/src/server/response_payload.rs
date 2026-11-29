@@ -494,6 +494,7 @@ pub(crate) fn relay_socket_close(handle: i64, socket: f64) {
 extern "C" fn flushed(
     closure: *const perry_ffi::RawClosureHeader,
     _this: perry_ffi::JsThis,
+    error: f64,
 ) -> f64 {
     let roots = TransientRootScope::enter();
     let owner = roots.root_nanbox(unsafe { perry_ffi::closure_capture_f64(closure.cast(), 0) });
@@ -503,7 +504,11 @@ extern "C" fn flushed(
     if field(h(), b"destroyed").is_some_and(truthy) {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    set(h(), Key::WritableFinished, f64::from_bits(TAG_TRUE));
+    // A write that failed never finished the response.
+    let error = JsValue::from_bits(error.to_bits());
+    if error.is_undefined() || error.is_null() {
+        set(h(), Key::WritableFinished, f64::from_bits(TAG_TRUE));
+    }
     run_end_callbacks(h());
     emit_finish(h());
     f64::from_bits(TAG_UNDEFINED)
@@ -530,7 +535,7 @@ pub(crate) fn finish_on_flush(handle: i64, socket: f64, write_cbs: &[i64], end_c
             end_cb,
         );
     }
-    let done = perry_ffi::alloc_closure(perry_ffi::js_function_info!(flushed, 0), 1);
+    let done = perry_ffi::alloc_closure(perry_ffi::js_function_info!(flushed, 1), 1);
     unsafe { perry_ffi::set_closure_capture_f64(done, 0, owner.get()) };
     let done = roots.root_nanbox(f64::from_bits(JsValue::from_object_ptr(done).bits()));
     let empty = roots.root_nanbox(string_value(""));

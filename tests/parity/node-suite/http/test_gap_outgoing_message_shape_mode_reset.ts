@@ -30,3 +30,11 @@ const d: any = new http.ServerResponse({ method: "GET" } as any);
 d.statusCode = 201;
 d.on("finish", f);
 console.log("count after a field:", Object.keys(d).slice(-3).join(","));
+
+// `this._events ??= { ... }`: a receiver's own table survives the constructor.
+const recv: any = Object.create(http.ServerResponse.prototype);
+let heard = 0;
+recv._events = { finish: () => heard++ };
+(http.ServerResponse as any).call(recv, { method: "GET" });
+recv.emit("finish");
+console.log("existing table kept:", heard, Object.keys(recv._events).join(","));
