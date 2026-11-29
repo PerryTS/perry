@@ -1,0 +1,504 @@
+//! Instance binding: the run a call of a summarized function takes, keyed
+//! by layout, value chain and text site, and the instance that run binds.
+use super::*;
+
+impl Model {
+    pub(crate) fn summarized(&self, f: FnIdx) -> bool {
+        self.sum.of.contains_key(&f)
+    }
+
+    /// The instance for key, made on first use.
+    pub(super) fn instance(&mut self, key: (u8, u32, Tok)) -> u32 {
+        self.instance_v(key, NO_VAL)
+    }
+
+    /// The run of `key` whose called parameter holds `val` alone
+    /// (`NO_VAL`: the run every other call shares).
+    fn instance_v(&mut self, key: (u8, u32, Tok), val: u32) -> u32 {
+        let vkey = (key.0, key.1, key.2, val);
+        if let Some(&i) = self.sum.inst_key.get(&vkey) {
+            return i;
+        }
+        let TokKind::Func(f, ctx) = self.toks[key.2 as usize] else {
+            unreachable!("instance of a non-function token")
+        };
+        self.activate(f, "instance");
+        let s = self.sum.of[&f].clone();
+        let inst = self.sum.insts.len() as u32;
+        // An instance is solve work: the work bound covers instances too.
+        self.charge_work(s.nslots as u64 + 1);
+        // Outer slots are the context's nodes (the enclosing instance's);
+        // a token without a context observes through the shared nodes.
+        let mut outer_at = vec![u32::MAX; s.nslots as usize];
+        for (j, &sl) in s.outer.iter().enumerate() {
+            outer_at[sl as usize] = j as u32;
+        }
+        let fresh = self.nodes.len() as NodeId;
+        let base: Vec<NodeId> = (0..s.nslots)
+            .map(|i| match outer_at[i as usize] {
+                u32::MAX => {
+                    let n = self.node_named("inst", || format!("inst{inst}.{i}"));
+                    // A fresh slot holds one run's values.
+                    self.nodes[n as usize].frame = inst + 1;
+                    if let Some(d) = &mut self.diagnostic {
+                        d.inst_orig.insert(n, s.orig[i as usize]);
+                    }
+                    if let Some(p) = &mut self.prov {
+                        p.why_copy_sel(n, s.orig[i as usize]);
+                    }
+                    n
+                }
+                _ if ctx == NO_CTX => s.orig[i as usize],
+                j => self.sum.ctx_nodes[ctx as usize][j as usize],
+            })
+            .collect();
+        // A for-in body's run for one key (FVA 4.3b): its copy of the key
+        // variable holds that key.
+        if key.0 == 6 {
+            for (j, o) in s.orig.iter().enumerate() {
+                if self.for_in_key_vars.contains(o)
+                    && self.nodes[base[j] as usize].frame == inst + 1
+                {
+                    self.key_nodes.insert(base[j], key.1);
+                }
+            }
+        }
+        let tr = |x: NodeId| {
+            if is_slot(x) {
+                base[(x & !SLOT) as usize]
+            } else {
+                x
+            }
+        };
+        let this = tr(s.this);
+        // Its result: what it returns of no parameter leaves as one marker
+        // (MRK, `Model::crosses`).
+        let ret = tr(s.ret);
+        if ret != NO_NODE && self.nodes[ret as usize].frame == inst + 1 {
+            self.nodes[ret as usize].result = true;
+        }
+        // Its parameters hold argument markers (DECISIONS 44), relative
+        // ones while only the calls write them (44 (b)).
+        for (j, &p) in s.params.iter().enumerate() {
+            if is_slot(p) {
+                let n = &mut self.nodes[tr(p) as usize];
+                n.param = true;
+                n.rel = s.rel.get(j).is_some_and(|&r| r) && n.frame == inst + 1;
+                self.param_at.insert(tr(p), (f, j as u32));
+            }
+        }
+        let lay = match key.0 {
+            0 | 7 | 9 => LAY_SITE | key.1,
+            5 => LAY_BIRTH | key.1,
+            1 if this != NO_NODE => key.1,
+            8 if this != NO_NODE => self.sum.trap_ctx[key.1 as usize].0,
+            2 if this != NO_NODE => self.layout_of(TOP),
+            _ if ctx == NO_CTX => LAY_NONE,
+            _ => self.sum.ctx_lay[ctx as usize],
+        };
+        // A run keyed by a string value (rules M1 and M3: `Summary::switch`)
+        // is its own lexical context: the chain of the closure context it
+        // runs in, plus its value. A run of a called parameter's function
+        // value keeps the context it runs in.
+        let pvc = match ctx {
+            NO_CTX => NO_VC,
+            c => self.sum.ctx_vc[c as usize],
+        };
+        // A loop body's run for one key (kind 6, FVA 4.3b) is keyed by that
+        // key's String as such a run is: what it births and the closures it
+        // makes (a wrapper capturing `p[k]`) are that key's.
+        let vc = match val {
+            v if v != NO_VAL
+                && (s.switch.is_some() || s.numkey.is_some())
+                && s.called.is_none() =>
+            {
+                self.vc_of(pvc, f, v)
+            }
+            _ if key.0 == 6 => self.vc_of(pvc, f, key.1),
+            _ => pvc,
+        };
+        self.sum.insts.push(Inst {
+            f,
+            tok: key.2,
+            lay,
+            params: s.params.iter().map(|&p| tr(p)).collect(),
+            ret,
+            this,
+            rest: tr(s.rest),
+            fresh: if (self.nodes.len() as NodeId) > fresh {
+                fresh
+            } else {
+                NO_NODE
+            },
+            vc,
+            val,
+        });
+        self.sum.inst_key.insert(vkey, inst);
+        if matches!(key.0, 0 | 5 | 6 | 7 | 8) || (key.0 == 1 && key.1 != LAY_NONE) {
+            self.sum.site_run.insert(inst);
+        }
+        self.sum.pending.push((inst, base));
+        inst
+    }
+
+    /// Rule REQLIT: the run key of the Number `i` (an array index): a
+    /// solver spelling, so no String constant's run is the same run.
+    pub(super) fn num_run_val(&mut self, i: u32) -> u32 {
+        self.atom(&format!("\u{1}numrun\u{1}{i}"))
+    }
+
+    /// Rule REQLIT: the Number a run of `f` keyed `val` is the run of
+    /// (`num_run_val`). The key of a run of a called parameter is a
+    /// function value, no atom (`Inst::val`): no Number run.
+    pub(crate) fn num_run_of(&self, f: FnIdx, val: u32) -> Option<u32> {
+        if val == NO_VAL || is_prim_val(val) {
+            return None;
+        }
+        if self.sum.of.get(&f).map_or(true, |s| s.called.is_some()) {
+            return None;
+        }
+        self.atoms[val as usize]
+            .strip_prefix("\u{1}numrun\u{1}")
+            .and_then(|x| x.parse().ok())
+    }
+
+    /// The value chain `parent` extended by the run of `f` keyed `val`.
+    fn vc_of(&mut self, parent: u32, f: FnIdx, val: u32) -> u32 {
+        let k = (parent, f, val);
+        if let Some(&v) = self.sum.vctx_of.get(&k) {
+            return v;
+        }
+        let v = self.sum.vctx.len() as u32;
+        self.sum.vctx.push(k);
+        self.sum.vctx_of.insert(k, v);
+        v
+    }
+
+    /// Rule PXGET: the kind-8 context of receiver context `lay` and key
+    /// shape `sh`, made on first use.
+    fn trap_ctx(&mut self, lay: u32, sh: u32) -> u32 {
+        if let Some(&c) = self.sum.trap_ctx_of.get(&(lay, sh)) {
+            return c;
+        }
+        let c = self.sum.trap_ctx.len() as u32;
+        self.sum.trap_ctx.push((lay, sh));
+        self.sum.trap_ctx_of.insert((lay, sh), c);
+        c
+    }
+
+    /// A call an instance made at a call its summary expanded `f` into:
+    /// the instance already holds `f`'s effect.
+    fn composed_away(&self, call: CallId, f: FnIdx) -> bool {
+        self.sum.composed.contains(&(call, f))
+    }
+
+    /// Bind `call` (or no call: `NO_NODE`) to summarized `ft` for receiver
+    /// `x` (or the receiver primitives `prim`): the instance of the
+    /// receiver (`recv_lay`: the object's maker key, else its layout) gets the
+    /// receiver, and the call's arguments and result once per (call,
+    /// instance).
+    pub(crate) fn bind_layout(&mut self, call: CallId, ft: Tok, x: Option<Tok>, prim: u16) {
+        let pc = self.prov_call;
+        if self.prov.is_some() {
+            // `NO_NODE` (no call) wraps to 0, no call.
+            self.prov_call = call.wrapping_add(1);
+        }
+        self.bind_layout_bound(call, ft, x, prim);
+        self.prov_call = pc;
+    }
+
+    pub(crate) fn bind_layout_bound(&mut self, call: CallId, ft: Tok, x: Option<Tok>, prim: u16) {
+        self.bind_layout_run(call, ft, x, prim, true);
+    }
+
+    /// `bind_layout_bound`; `by_val`: the call may run the run of its
+    /// called parameter's one function value (`called_val`).
+    pub(crate) fn bind_layout_run(
+        &mut self,
+        call: CallId,
+        ft: Tok,
+        x: Option<Tok>,
+        prim: u16,
+        by_val: bool,
+    ) {
+        let f = self.tok_fn(ft);
+        if call != NO_NODE && self.composed_away(call, f) {
+            return;
+        }
+        // The work bound is looked at where it decides: work charged since
+        // the last check (inside a fill or a replay) counts here, and this
+        // one answer governs the whole binding (key, by-value, M1).
+        if self.past_work_bound() {
+            return;
+        }
+        let widened = self.widened;
+        let lay = match x {
+            Some(t) if self.has_this_term(f) => self.recv_lay(t),
+            _ => LAY_NONE,
+        };
+        let key = match x {
+            // Rule C: a closure maker's runs are per call site; so are those
+            // of a function with a rest parameter no receiver lays out (E2).
+            _ if call != NO_NODE && (self.closure_maker(f, x) || self.rest_per_site(f, lay)) => {
+                (7, self.text_site(call), ft)
+            }
+            _ if let Some(site) = self.site_of_call(call) => (0, site, ft),
+            _ if let Some(site) = self.nested_site(call, ft) => (0, site, ft),
+            Some(t) if self.constructs(f, t) => (5, t, ft),
+            // Rule PXGET: a trap call passed the key of one access runs
+            // the run of its key shape (10.5.8 step 8: the trap gets that
+            // access's P, never another access's).
+            _ if let Some(&sh) = self.sum.trap_shape.get(&call) => (8, self.trap_ctx(lay, sh), ft),
+            _ if lay == LAY_NONE
+                && let Some(site) = self.shared_run_site(call) =>
+            {
+                (9, site, ft)
+            }
+            _ => (1, lay, ft),
+        };
+        let key = match widened {
+            true => self.widened_key(key),
+            false => key,
+        };
+        // A function that only calls a parameter runs once per function
+        // value a call passes there alone; checked again once the
+        // worklist is empty (`settle_val_runs`).
+        let val = match by_val && !widened {
+            true => self.called_val(call, f),
+            false => NO_VAL,
+        };
+        // Its argument holds nothing yet: the run is chosen once the
+        // worklist is empty (`settle_val_runs`).
+        if val == NO_VAL && by_val && !widened && self.called_pending(call, f) {
+            self.val_runs.push((call, ft, x, prim, NO_VAL));
+            return;
+        }
+        if val != NO_VAL {
+            self.val_runs.push((call, ft, x, prim, val));
+        }
+        // Rule M1: an argument that holds only string constants runs the
+        // run of each one (the clauses a value it holds selects, none other).
+        let vals = match val == NO_VAL && by_val && !widened {
+            true => self.switch_vals(call, f),
+            false => Vec::new(),
+        };
+        if vals.is_empty() {
+            self.bind_instance(call, f, key, val, x, prim);
+        }
+        for v in vals {
+            self.val_runs.push((call, ft, x, prim, v));
+            self.bind_instance(call, f, key, v, x, prim);
+        }
+    }
+
+    /// The program-text site of `call` (rules C and E2: one run per call
+    /// site): a program call is its own; an instance's copy of a body's
+    /// call is that body's call (`tmpl_of`); a solver-made call (a native
+    /// model's call: `apply`, `call`, a callback) is the site of the call
+    /// its chain of solver-made calls started at (`made_root`). Never the
+    /// id of a call the solve minted: that id is new per level of a
+    /// recursion (a wrapper that calls the function it replaced through
+    /// `f.apply(this, arguments)` reaches itself), so a key holding it
+    /// names a new run per level, without end.
+    fn text_site(&self, call: CallId) -> CallId {
+        let root = self.made_root.get(&call).copied().unwrap_or(call);
+        self.sum.tmpl_of.get(&root).copied().unwrap_or(root)
+    }
+
+    /// The key a call with run key `key` runs past the work bound
+    /// (widened): no new calling context the solve itself made. The call
+    /// runs the function's shared instance, which gets this receiver and
+    /// these arguments by the same edges (`bind_instance`): a merge of
+    /// callers. A birth's run (5) stays per object: its key is what it
+    /// births. A key the program text bounds before the solve stays too
+    /// (`text_key`, owner 11-26), and so does a run that already exists.
+    pub(crate) fn widened_key(&mut self, key: (u8, u32, Tok)) -> (u8, u32, Tok) {
+        match key.0 {
+            0 | 1 | 7 | 8 | 9
+                if !self.text_key(key)
+                    && !self
+                        .sum
+                        .inst_key
+                        .contains_key(&(key.0, key.1, key.2, NO_VAL)) =>
+            {
+                (1, LAY_NONE, key.2)
+            }
+            _ => key,
+        }
+    }
+
+    /// WIDEN9 (owner 11-26): a run key the program text alone bounds, so a
+    /// widened solve keeps it: a per-site key (kinds 0, 7, 9) every part of
+    /// which ranges over a finite set the program text fixes. Its site is a
+    /// program call or a summary template (`n_prog`); its function token
+    /// is a function value born at a program site under a program-root
+    /// context: no closure context, or one made by a run keyed by such a
+    /// site (or by none) under a chain of program strings (`n_prog_atoms`).
+    /// A receiver layout or a trap context is a set the solve computes
+    /// (births x makers x tokens), so those keys merge as before (owner
+    /// 11-28, CWN). A part the solve made (a nested-site chain copy, a
+    /// closure made in a context of an object or of a solver call:
+    /// SHARED-SITE-RUN runs per closure token, so such a token would name
+    /// a new run per token) merges the key.
+    pub(crate) fn text_key(&mut self, key: (u8, u32, Tok)) -> bool {
+        matches!(key.0, 0 | 7 | 9) && (key.1 as usize) < self.sum.n_prog && self.text_tok(key.2)
+    }
+
+    /// Function token `t` is born at a program site under a program-root
+    /// context (`text_key`). A context made for an outer context's closure
+    /// (`CAP_OUTER`) has that context's lexical context and extends its
+    /// value chain, so the context's own pair covers its whole chain.
+    fn text_tok(&mut self, t: Tok) -> bool {
+        let c = match self.toks[t as usize] {
+            TokKind::Func(_, c) => c,
+            _ => return false,
+        };
+        if c == NO_CTX {
+            return true;
+        }
+        let lay = self.sum.ctx_lay[c as usize];
+        let site_lay = lay == LAY_NONE
+            || (lay & !LAY_MASK == LAY_SITE && ((lay & LAY_MASK) as usize) < self.sum.n_prog);
+        if !site_lay {
+            return false;
+        }
+        let mut vc = self.sum.ctx_vc[c as usize];
+        while vc != NO_VC {
+            // The walk is solve work, as the maker walk (`made_ctx`) is.
+            self.charge_work(1);
+            let (parent, _, v) = self.sum.vctx[vc as usize];
+            if v & VAL_PRIM != VAL_PRIM && (v as usize) >= self.sum.n_prog_atoms {
+                return false;
+            }
+            vc = parent;
+        }
+        true
+    }
+
+    fn bind_instance(
+        &mut self,
+        call: CallId,
+        f: FnIdx,
+        key: (u8, u32, Tok),
+        val: u32,
+        x: Option<Tok>,
+        prim: u16,
+    ) {
+        let inst = self.instance_v(key, val);
+        let it = self.sum.insts[inst as usize].this;
+        if it != NO_NODE {
+            if let Some(t) = x {
+                self.add_tok(it, t);
+            }
+            if prim != 0 {
+                self.add_prim(it, prim);
+            }
+        }
+        if call != NO_NODE && self.sum.bound.insert((call, inst)) {
+            self.wire_args(call, inst);
+        }
+        // A contract function run on a receiver no call of this unit holds
+        // (`this_any`: another unit runs it there): no call takes its
+        // result, its contract does (design §11.2), as for its escaped
+        // instance (`escape_summarized`).
+        if call == NO_NODE && self.contract_fns.contains(&f) {
+            let r = self.sum.insts[inst as usize].ret;
+            if r != NO_NODE && !self.contract_rets.contains(&(f, r)) {
+                self.contract_rets.push((f, r));
+            }
+        }
+    }
+
+    /// Rule C: `f` has no `this` term (or no receiver) and returns a closure
+    /// over its own frame: each run has its own environment (the cells the
+    /// closure captures, and what the run births into them), so the runs of
+    /// distinct call sites are distinct instances (key kind 7). The runs of
+    /// one site share one (a loop making memos merges them); a site inside
+    /// an instance is its template, so instances never multiply instances.
+    /// The program site whose kind-0 run `call` is: a plain call at a
+    /// program site outside every summary (`site_calls`), or a call the
+    /// solver made for a call at such a site (a native method's callback, a
+    /// bound target): the site's own call of that function would be one run
+    /// per site, and so is this one.
+    /// Rule NESTED-SITE-RUN: a plain call an instance made (a copy of a
+    /// template, `tmpl_of`) inside a run that is its caller's own context
+    /// (`site_run`) is a site of that run: its key is the copy itself, one
+    /// per (template site, caller run), and the caller run's key is its own
+    /// site, so a run is keyed by the chain of sites from a program site.
+    /// A callee whose function is already on that chain (recursion, mutual
+    /// recursion), through any closure of it, folds onto the site of its
+    /// occurrence there: the callee's run at that site has a superset of
+    /// executions. The chain holds each function at most once, so the runs
+    /// are at most the acyclic call paths, times the closures of the
+    /// callee at a site. (Folding by token alone let a recursion that
+    /// reaches every closure of one function run each permutation of them:
+    /// three.js `WebGLShadowMap` `renderObject`, 16 closures.) A call in the
+    /// shared run (no site, no object) is its template's site
+    /// (`shared_run_site`).
+    fn nested_site(&self, call: CallId, ft: Tok) -> Option<CallId> {
+        if call == NO_NODE || (call as usize) < self.sum.n_prog {
+            return None;
+        }
+        let t = *self.sum.tmpl_of.get(&call)?;
+        if !self.sum.site_tmpls.contains(&t) {
+            return None;
+        }
+        let mut cur = *self.sum.call_inst.get(&call)?;
+        if !self.sum.site_run.contains(&cur) {
+            return None;
+        }
+        let f = self.tok_fn(ft);
+        loop {
+            let it = &self.sum.insts[cur as usize];
+            let site = it.lay & LAY_MASK;
+            if it.lay & !LAY_MASK != LAY_SITE {
+                break;
+            }
+            if it.f == f {
+                return Some(site);
+            }
+            if (site as usize) < self.sum.n_prog {
+                break;
+            }
+            match self.sum.call_inst.get(&site) {
+                Some(&p) => cur = p,
+                None => break,
+            }
+        }
+        Some(call)
+    }
+
+    /// Rule SHARED-SITE-RUN: a plain call an instance made (a copy of a
+    /// template, `tmpl_of`) inside a run that is no context of its own (no
+    /// site, no object: a function's shared run, as a callback a builtin
+    /// calls from inside an instance runs, and the runs below it) runs the
+    /// callee's run for the call's template (kind 9), one per site of the
+    /// program text. The shared run is the function's one body for every
+    /// call no site keys, as the body of a function without a summary is,
+    /// and that body's calls run per site; before this rule the shared
+    /// run's calls all ran the callee's shared run, so a literal one site
+    /// stores into an escaped object was the literal every other such site
+    /// reads (perry-web css/layout.ts `b.margin = edges(..)` and the edge
+    /// reads of `layoutInline`). A kind-9 run is no site run: its own plain
+    /// calls are kind-9 runs of their templates again, so no chain grows
+    /// below it and the runs are at most templates x function tokens.
+    fn shared_run_site(&self, call: CallId) -> Option<CallId> {
+        if call == NO_NODE || (call as usize) < self.sum.n_prog {
+            return None;
+        }
+        let t = *self.sum.tmpl_of.get(&call)?;
+        if !self.sum.site_tmpls.contains(&t) {
+            return None;
+        }
+        let cur = *self.sum.call_inst.get(&call)?;
+        (!self.sum.site_run.contains(&cur)).then_some(t)
+    }
+
+    fn site_of_call(&self, call: CallId) -> Option<CallId> {
+        if self.sum.site_calls.contains(&call) {
+            return Some(call);
+        }
+        let o = *self.sum.origin.get(&call)?;
+        ((o as usize) < self.sum.n_prog && !self.sum.templates.contains(&o)).then_some(o)
+    }
+}
