@@ -145,7 +145,7 @@ pub fn arena_live_allocated_bytes() -> usize {
 /// `heap_used` is live allocated object bytes; `heap_total` is total reserved
 /// block capacity. Allocation high-water remains separately available through
 /// [`arena_in_use_bytes`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arena_stats(out_used: *mut u64, out_total: *mut u64) {
     let used = arena_live_allocated_bytes() as u64;
     let mut total: u64 = 0;

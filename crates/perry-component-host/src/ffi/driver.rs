@@ -217,7 +217,7 @@ pub(super) fn actor(bridge: &Bridge) -> Result<&Actor> {
 /// callback or provider executes. Unsupported layouts retain serialized HTTP.
 /// # Safety
 /// Readable owned byte spans; writable output freed with buffer_drop.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_driver_http_profile(
     wasm: *const u8,
     wasm_len: usize,
@@ -248,7 +248,7 @@ pub unsafe extern "C" fn perry_component_driver_http_profile(
 /// Same spans, callback lifetime, allocator and thread rules as host_new. Use
 /// host_dispose/host_drop to release this handle. Legacy execution, resource and
 /// HTTP entries reject it; driver commands are the execution interface.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_driver_new(
     wasm: *const u8,
     wasm_len: usize,
@@ -281,7 +281,7 @@ pub unsafe extern "C" fn perry_component_driver_new(
 /// Discover factory schemas and their indices, scoped to this handle.
 /// # Safety
 /// Live owner-thread handle; writable output freed with buffer_drop.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_driver_types(
     handle: *mut c_void,
     out: *mut Buffer,
@@ -307,7 +307,7 @@ pub unsafe extern "C" fn perry_component_driver_types(
 /// # Safety
 /// Live owner-thread handle, initialized readable request span, writable output
 /// freed with buffer_drop. Neither submission nor wake may run JS recursively.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_driver_submit(
     handle: *mut c_void,
     request: *const u8,
@@ -332,7 +332,7 @@ pub unsafe extern "C" fn perry_component_driver_submit(
 /// Live owner-thread handle; context tokens are live through this call only.
 /// Process-lifetime native wake, writable output freed with buffer_drop. Must
 /// consume the returned replies exactly once, including before trimming roots.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_driver_poll(
     handle: *mut c_void,
     context: u64,
@@ -367,7 +367,7 @@ pub unsafe extern "C" fn perry_component_driver_poll(
 /// still execute. Does not run guest code or callbacks.
 /// # Safety
 /// Live owner-thread handle and writable output freed with buffer_drop.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_driver_cancel(
     handle: *mut c_void,
     invocation: u64,

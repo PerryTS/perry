@@ -111,7 +111,7 @@ fn is_plain_async_function_value(func_value: f64) -> bool {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_function_prototype_value_for_read(func_value: f64) -> f64 {
     let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
     let jv = crate::value::JSValue::from_bits(func_value.to_bits());

@@ -60,14 +60,14 @@ impl p::TlsAcceptor for ServerTls {
 
 /// The client socket's `checkServerIdentity`, run once the handshake is done.
 fn check_peer_identity(owner: f64) -> f64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_tls_client_check_identity_from_metadata(owner: i64) -> f64;
     }
     unsafe { js_tls_client_check_identity_from_metadata(p::raw_owner(owner)) }
 }
 
 fn attach_tls_prototype(owner: f64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_tls_client_attach_socket_prototype(owner: i64);
     }
     unsafe {

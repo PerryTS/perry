@@ -1,7 +1,7 @@
 //! A call site and its argument lists (spread lists included).
 
-use crate::gen::{Fx, Gen};
 use crate::model::*;
+use crate::r#gen::{Fx, Gen};
 use perry_hir::{CallArg, Expr};
 
 impl<'a> Gen<'a> {

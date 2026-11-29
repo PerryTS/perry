@@ -108,7 +108,7 @@ pub(crate) unsafe fn parse_client_args(args_array: i64) -> ClientArgs {
     out
 }
 
-extern "C" {
+unsafe extern "C" {
     /// `crates/perry-runtime/src/closure/dynamic_props.rs::js_value_is_closure`.
     fn js_value_is_closure(value_bits: i64) -> i32;
     /// `crates/perry-runtime/src/url/url_class.rs::js_url_href_if_url` —

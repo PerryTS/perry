@@ -48,7 +48,7 @@ type FfiMutableRootVisitor = extern "C" fn(kind: u32, slot: *mut c_void, ctx: *m
 type FfiNamedMutableRootScanner =
     extern "C" fn(scanner_id: usize, visit: FfiMutableRootVisitor, ctx: *mut c_void);
 
-extern "C" {
+unsafe extern "C" {
     fn perry_ffi_gc_root_visitor_is_full_mark(ctx: *mut c_void) -> bool;
     fn perry_ffi_gc_register_mutable_root_scanner_named(
         source_ptr: *const u8,
@@ -163,6 +163,13 @@ pub(super) fn scan_fetch_roots_with<V: FetchRootVisitor>(visitor: &mut V) {
             }
             if record.cached_headers != 0 {
                 visitor.visit_nanbox_u64_slot(&mut record.cached_headers);
+            }
+            // The response's ReadableStream body (an ordinary GC object).
+            for stream in [&mut record.cached_body_stream, &mut record.body_stream]
+                .into_iter()
+                .flatten()
+            {
+                visitor.visit_nanbox_u64_slot(stream);
             }
         }
     }

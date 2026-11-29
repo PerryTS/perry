@@ -63,7 +63,7 @@ pub(crate) unsafe fn make_two_field_object(
 /// log_file_val: NaN-boxed string (path to redirect stdout+stderr)
 /// env_json_val: NaN-boxed string (JSON {"KEY":"VAL"}) or null/undefined
 /// Returns: object {pid: number, handleId: number} or null on error
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_spawn_background(
     cmd_val: f64,
     args_ptr: i64,
@@ -255,7 +255,7 @@ pub fn spawn_detached_command(cmd: &str, args: &[&str], cwd: Option<&str>) -> Op
 /// args_ptr: raw pointer to ArrayHeader of string args (0 = none)
 /// cwd_val: NaN-boxed string (working directory) or null/undefined for cwd inheritance
 /// Returns: pid as f64 on success, -1.0 on error
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_spawn_detached(
     cmd_val: f64,
     args_ptr: i64,
@@ -303,7 +303,7 @@ pub extern "C" fn js_child_process_spawn_detached(
 
 /// Get the status of a background process (non-blocking).
 /// Returns: object {alive: boolean, exitCode: number | null}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_get_process_status(handle_id_val: f64) -> *mut ObjectHeader {
     let handle_id = handle_id_val as u64;
 
@@ -334,7 +334,7 @@ pub extern "C" fn js_child_process_get_process_status(handle_id_val: f64) -> *mu
 
 /// Kill a background process and remove from registry.
 /// Returns: 1 on success, 0 on failure
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_kill_process(handle_id_val: f64) -> i32 {
     let handle_id = handle_id_val as u64;
     if let Ok(mut registry) = PROCESS_REGISTRY.lock() {

@@ -23,7 +23,7 @@ fn throw_object_assign_nullish_target() -> ! {
     crate::exception::throw_core(crate::error::CoreError::type_error(msg))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_assign_validate_target(target_f64: f64) -> f64 {
     let target = JSValue::from_bits(target_f64.to_bits());
     if target.is_undefined() || target.is_null() {
@@ -684,7 +684,7 @@ unsafe fn object_assign_enumerated_source(
 /// Per spec, undefined/null target throws TypeError. Non-object sources
 /// are skipped except string primitives, which expose enumerable index
 /// properties (`Object.assign({}, "ab") -> {0:"a",1:"b"}`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_assign_one(target_f64: f64, source_f64: f64) -> f64 {
     #[cfg(perry_contract_checks)]
     let _writer = crate::contracts::RuntimeWriter::enter("Object.assign");
@@ -699,7 +699,7 @@ pub unsafe extern "C" fn js_object_assign_one(target_f64: f64, source_f64: f64) 
 /// source (a proxy, an array, a string, a primitive, an accessor or dictionary
 /// object) gets the empty literal's own width. The copy is the unchanged
 /// `Object.assign` of one source.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_assign_fresh(source_f64: f64) -> f64 {
     let width = super::spread::plain_data_key_count(source_f64);
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -716,7 +716,7 @@ pub unsafe extern "C" fn js_object_assign_fresh(source_f64: f64) -> f64 {
 /// `Object.assign`, but every property is DEFINED on the target
 /// (`CreateDataPropertyOrThrow`), never assigned: an `Object.prototype`
 /// accessor or read-only property of the same name neither runs nor rejects.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_literal_spread(target_f64: f64, source_f64: f64) -> f64 {
     object_assign_one(target_f64, source_f64, true)
 }

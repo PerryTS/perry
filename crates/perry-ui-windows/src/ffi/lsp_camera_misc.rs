@@ -5,20 +5,20 @@
 // LSP bridge stubs (not yet implemented on Windows)
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_lsp_start(_cmd: i64, _args: i64, _cwd: i64) -> i64 {
     -1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_lsp_poll(_handle: i64) -> i64 {
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_lsp_send(_handle: i64, _msg: i64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hone_lsp_stop(_handle: i64) {}
 
 // --- Camera stubs (issue #191) ---
@@ -26,29 +26,29 @@ pub extern "C" fn hone_lsp_stop(_handle: i64) {}
 // Windows backend doesn't have a camera capture pipeline yet; these no-ops
 // let user code that targets multiple platforms link cleanly.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_create() -> i64 {
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_start(_handle: i64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_stop(_handle: i64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_freeze(_handle: i64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_unfreeze(_handle: i64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_sample_color(_x: f64, _y: f64) -> f64 {
     -1.0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_set_on_tap(_handle: i64, _callback: f64) {}
 
 // NOTE: a fake no-op `setjmp` stub used to live here so links succeeded when
@@ -79,7 +79,7 @@ unsafe fn copy_string(ptr_val: i64) -> Option<String> {
     Some(unsafe { perry_ffi::copy_string_from_raw(ptr_val as *const u8) })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_show_toast(msg_ptr: i64) {
     unsafe {
         if let Some(message) = copy_string(msg_ptr) {
@@ -88,7 +88,7 @@ pub extern "C" fn perry_ui_show_toast(msg_ptr: i64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_create_with_id(text_ptr: i64, id_ptr: i64) -> i64 {
     let handle = crate::ffi::widget_create::perry_ui_text_create(text_ptr);
     unsafe {
@@ -99,7 +99,7 @@ pub extern "C" fn perry_ui_text_create_with_id(text_ptr: i64, id_ptr: i64) -> i6
     handle
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_set_text(id_ptr: i64, value_ptr: i64) {
     if id_ptr == 0 {
         return;

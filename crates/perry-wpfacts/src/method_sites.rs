@@ -58,8 +58,8 @@
 //! array_member=1|0(<why>)` (a fact that is switched off prints `-`).
 
 use crate::bindings::ModuleBindings;
-use crate::gen::Gen;
 use crate::model::{Model, NodeId, TmplKind, TokKind, TOP};
+use crate::r#gen::Gen;
 use perry_hir::folded_call::Site;
 use std::collections::BTreeMap;
 
@@ -168,7 +168,7 @@ fn not_array_member(m: &Model, key: crate::model::Atom, recvs: &[NodeId]) -> Opt
     if !set.toks.iter().all(|&t| crate::derive::exact_array(m, t)) {
         return why("receiver:not-array");
     }
-    let site = crate::gen::ReadSite {
+    let site = crate::r#gen::ReadSite {
         global_get: false,
         access: crate::derive::Access::Read,
         module: 0,

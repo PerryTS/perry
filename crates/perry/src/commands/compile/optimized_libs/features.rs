@@ -604,7 +604,7 @@ pub(crate) fn auto_optimized_cross_features(
     cross_features.push("perry-runtime/alloc-mimalloc".to_string());
     // `#[used]` keep-alive anchors must be present on EVERY auto-optimize
     // rebuild, not just the bitcode-LTO path. The anchors pin codegen-only
-    // `#[no_mangle] pub extern "C" fn` symbols (e.g. `js_box_release`,
+    // `#[unsafe(no_mangle)] pub extern "C" fn` symbols (e.g. `js_box_release`,
     // `js_bool_box_release`, `js_closure_set_box_capture_ptr`,
     // `js_link_path_module_parent`) that are never called from within the
     // perry-runtime crate itself — only from the program's generated object

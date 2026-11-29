@@ -302,7 +302,7 @@ extern "C" fn dispose(
     cleanup::finish_call(frame.owner.get_nanbox_f64(), result)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_component_host_resource_value(owner: f64, ty: f64, resource: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let owner = scope.root_nanbox_f64(owner);

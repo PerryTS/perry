@@ -72,12 +72,12 @@ impl NativeRepsEnv {
                 "PERRY_NATIVE_REPS_ALL_TYPED_CLONE_REJECTIONS",
             ),
         };
-        std::env::set_var("PERRY_NATIVE_REPS", "1");
-        std::env::set_var("PERRY_NATIVE_REPS_DIR", dir);
+        unsafe { std::env::set_var("PERRY_NATIVE_REPS", "1") };
+        unsafe { std::env::set_var("PERRY_NATIVE_REPS_DIR", dir) };
         if all_typed_clone_rejections {
-            std::env::set_var("PERRY_NATIVE_REPS_ALL_TYPED_CLONE_REJECTIONS", "1");
+            unsafe { std::env::set_var("PERRY_NATIVE_REPS_ALL_TYPED_CLONE_REJECTIONS", "1") };
         } else {
-            std::env::remove_var("PERRY_NATIVE_REPS_ALL_TYPED_CLONE_REJECTIONS");
+            unsafe { std::env::remove_var("PERRY_NATIVE_REPS_ALL_TYPED_CLONE_REJECTIONS") };
         }
         saved
     }
@@ -87,8 +87,8 @@ impl Drop for NativeRepsEnv {
     fn drop(&mut self) {
         fn restore(key: &str, value: Option<&std::ffi::OsString>) {
             match value {
-                Some(value) => std::env::set_var(key, value),
-                None => std::env::remove_var(key),
+                Some(value) => unsafe { std::env::set_var(key, value) },
+                None => unsafe { std::env::remove_var(key) },
             }
         }
         restore("PERRY_NATIVE_REPS", self.reps.as_ref());

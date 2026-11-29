@@ -91,7 +91,7 @@ fn supports_export_key(algorithm: &str) -> bool {
 /// detection. This reports Perry's implemented WebCrypto subset in the same
 /// operation contexts Node's static method uses; modern algorithms that still
 /// lack execution support remain `false` rather than being advertised early.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_webcrypto_supports(
     operation_bits: f64,
     algorithm_bits: f64,

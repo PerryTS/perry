@@ -15,7 +15,7 @@ use super::*;
 /// `true` from a few loads (`ordinary_keys::key_live_by_fact`); a Proxy
 /// subject's key is visited by [`for_in_key_enumerable`]; everything else is
 /// the complete `in` operator.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_for_in_key_live(obj: f64, keys: f64, idx: f64, fact: i64) -> f64 {
     let pos = idx as u32;
     let arr = (keys.to_bits() & crate::value::POINTER_MASK) as *const ArrayHeader;

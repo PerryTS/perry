@@ -109,7 +109,7 @@ pub(crate) fn subclass_backing_promise(value: f64) -> Option<*mut Promise> {
 /// under the hidden field. `executor` is the (required-callable) first
 /// constructor argument; a non-callable executor throws a `TypeError`
 /// synchronously per step 2.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_subclass_init(this: f64, executor: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(this);

@@ -36,7 +36,7 @@ pub(crate) use self::util::crypto_key_buffer_died;
 /// `crypto.subtle.method(...)` call sites still lower directly in codegen;
 /// this keeps namespace property reads such as `const subtle = crypto.subtle`
 /// coherent with Node.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_webcrypto_native_dispatch(
     method_ptr: *const u8,
     method_len: usize,

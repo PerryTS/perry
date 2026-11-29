@@ -733,7 +733,7 @@ mod adopted_backing_tests;
 /// failed the bounds check anyway, so the proof is wrong: a compiler bug.
 /// Name the access and stop rather than read outside the backing store or
 /// fabricate an element value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_access_bounds_failed(index: i32, length: i32) -> ! {
     eprintln!(
         "Perry internal error: a proven native typed-array/buffer read at index {} \

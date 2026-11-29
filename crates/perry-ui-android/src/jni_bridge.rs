@@ -142,7 +142,7 @@ pub fn init_vm(vm: JavaVM) {
 /// only one `JNI_OnLoad` symbol, and `-Wl,--allow-multiple-definition` keeps
 /// whichever the linker saw first — which may be the third-party library's, not
 /// Perry's. Perry's JNI entry points are bound by direct export name (the
-/// `Java_com_perry_app_PerryBridge_*` `#[no_mangle]` fns), not via
+/// `Java_com_perry_app_PerryBridge_*` `#[unsafe(no_mangle)]` fns), not via
 /// `RegisterNatives`, so they still resolve regardless. But the JavaVM cache
 /// that `JNI_OnLoad` would have populated gets skipped. Calling this from
 /// `nativeInit` (which always runs, on a thread with a valid env) recovers it.
@@ -251,7 +251,7 @@ pub unsafe fn pop_local_frame<'local>(
 /// with a `jvm-unavailable` slug when null comes back, so a
 /// standalone unit-test build that doesn't link perry-ui-android
 /// still resolves cleanly. Issue #1138.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_android_jvm() -> *mut jni::sys::JavaVM {
     match JAVA_VM.get() {
         Some(vm) => vm.get_raw(),

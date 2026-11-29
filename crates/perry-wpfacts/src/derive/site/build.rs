@@ -34,7 +34,8 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
         .chain(m.executors.values())
         .map(|&t| m.tok_fn(t))
         .collect();
-    let all: Vec<&crate::gen::ReadSite> = g.read_sites.iter().chain(g.store_sites.iter()).collect();
+    let all: Vec<&crate::r#gen::ReadSite> =
+        g.read_sites.iter().chain(g.store_sites.iter()).collect();
     for (i, s) in all.iter().enumerate() {
         let k = (
             s.module,
@@ -62,7 +63,7 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
     // body never observes (a for-in run's key, FVA 4.3b).
     let copies = element::run_copies(m);
     // The verdict of one site over the receiver nodes `recvs`.
-    let verdict_of = |s: &crate::gen::ReadSite, recvs: &[u32]| {
+    let verdict_of = |s: &crate::r#gen::ReadSite, recvs: &[u32]| {
         let all = element::with_copies(&copies, recvs);
         let set = receiver_set(m, &all);
         let toks = &set.toks;
@@ -121,7 +122,7 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
                         _ => r,
                     };
                     match g.param_guard.get(r) {
-                        Some(crate::gen::ParamGuard::Class(tm)) => Some(*tm),
+                        Some(crate::r#gen::ParamGuard::Class(tm)) => Some(*tm),
                         _ => m.this_class.get(r).copied(),
                     }
                 })
@@ -237,7 +238,7 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
                     let rs: Vec<u32> = recvs
                         .iter()
                         .zip(funcs)
-                        .filter(|(_, &x)| x == f)
+                        .filter(|&(_, &x)| x == f)
                         .map(|(&r, _)| r)
                         .collect();
                     let fi = &m.funcs[f as usize];

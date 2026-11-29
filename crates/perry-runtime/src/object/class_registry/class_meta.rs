@@ -6,7 +6,7 @@ use std::sync::RwLock;
 
 /// Register a class id so `js_value_typeof` can distinguish class refs
 /// (INT32-tagged with class_id payload) from real int32 numeric values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_class_id(class_id: u32) {
     if class_id == 0 {
         return;
@@ -42,7 +42,7 @@ pub static CLASS_LENGTHS: ImageTable<RwLock<Option<PtrHashMap<u32, u32>>>> =
 /// binds a class whose `name` is `""`). Membership in `CLASS_NAMES` means "this
 /// id is a real class", which stays true for an anonymous one; only the null
 /// pointer and the reserved id 0 are rejected.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_class_name(class_id: u32, name_ptr: *const u8, name_len: u32) {
     if class_id == 0 || name_ptr.is_null() {
         return;
@@ -132,7 +132,7 @@ enum RegisteredClassSource {
 ///
 /// `src_ptr..src_ptr + src_len` must point at a valid UTF-8 byte slice that
 /// outlives the call (we copy it). `class_id` is used only as a map key.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_class_source(class_id: u32, src_ptr: *const u8, src_len: u32) {
     if class_id == 0 || src_ptr.is_null() || src_len == 0 {
         return;
@@ -163,7 +163,7 @@ pub unsafe extern "C" fn js_register_class_source(class_id: u32, src_ptr: *const
 /// global in an image nothing unloads (`codegen/string_pool.rs`); anything
 /// else must use [`js_register_class_source`]. `class_id` is used only as a
 /// map key.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_class_source_static(
     class_id: u32,
     src_ptr: *const u8,
@@ -238,7 +238,7 @@ pub fn class_ref_inspect_label(class_id: u32) -> String {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_class_length(class_id: u32, length: u32) {
     if class_id == 0 {
         return;
@@ -415,27 +415,27 @@ pub(crate) unsafe fn test_text_encoding_stream_new_with_constructor(
     text_encoding_stream_new_with_constructor(constructor, class_id)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_text_encoder_stream_new() -> f64 {
     text_encoding_stream_new(b"TextEncoderStream", CLASS_ID_TEXT_ENCODER_STREAM)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_text_decoder_stream_new() -> f64 {
     text_encoding_stream_new(b"TextDecoderStream", CLASS_ID_TEXT_DECODER_STREAM)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_compression_stream_new() -> f64 {
     text_encoding_stream_new(b"CompressionStream", CLASS_ID_COMPRESSION_STREAM)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_decompression_stream_new() -> f64 {
     text_encoding_stream_new(b"DecompressionStream", CLASS_ID_DECOMPRESSION_STREAM)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_text_encoding_stream_new() -> f64 {
     js_text_encoder_stream_new()
 }

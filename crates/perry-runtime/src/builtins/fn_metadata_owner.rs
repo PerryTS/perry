@@ -78,7 +78,7 @@ static NEXT_REGISTRATION: AtomicU32 = AtomicU32::new(1);
 /// `bounds` names the records section of a loaded image.
 unsafe fn image_infos(
     bounds: &FunctionRecordBounds,
-) -> impl DoubleEndedIterator<Item = &'static JsFunctionInfo> {
+) -> impl DoubleEndedIterator<Item = &'static JsFunctionInfo> + use<> {
     let start = bounds.start as usize;
     let count = (bounds.stop as usize).saturating_sub(start) / FUNCTION_RECORD_BYTES;
     (0..count).filter_map(move |index| {
@@ -170,7 +170,7 @@ fn registration(owner: &FunctionMetadataOwner) -> u32 {
 /// `owner` must be valid for this call. A nonzero `permanent` promises
 /// process lifetime; otherwise the image's metadata bytes are copied here,
 /// before the image can unload.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_function_metadata(
     owner: *const FunctionMetadataOwner,
     permanent: i32,

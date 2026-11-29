@@ -62,7 +62,7 @@ impl TlsClientConfigData {
 }
 
 unsafe fn is_array(value: f64) -> bool {
-    extern "C" {
+    unsafe extern "C" {
         fn js_array_is_array(value: f64) -> f64;
     }
     JsValue::from_bits(js_array_is_array(value).to_bits()).to_bool()
@@ -137,7 +137,7 @@ unsafe fn tls_client_config_data(options: f64) -> TlsClientConfigData {
         .unwrap_or_else(|| f64::from_bits(JsValue::UNDEFINED.bits()));
     let mut ca = option_value(options, secure_context, "ca").and_then(|value| material_list(value));
     if ca.is_none() {
-        extern "C" {
+        unsafe extern "C" {
             fn js_tls_default_ca_is_configured() -> i32;
             fn js_tls_get_ca_certificates(ca_type: f64) -> f64;
         }
@@ -156,7 +156,7 @@ unsafe fn tls_client_config_data(options: f64) -> TlsClientConfigData {
     let alpn_protocols = option_value(options, secure_context, "ALPNProtocols")
         .map(|value| parse_alpn(value))
         .unwrap_or_default();
-    extern "C" {
+    unsafe extern "C" {
         fn js_tls_effective_version_mask(options: f64) -> i32;
     }
     TlsClientConfigData {
@@ -190,7 +190,7 @@ unsafe fn signal_is_pre_aborted(options: f64) -> bool {
     let Some(signal) = crate::get_object_value_field(options, "signal") else {
         return false;
     };
-    extern "C" {
+    unsafe extern "C" {
         fn js_abort_signal_resolve_ptr(value: f64) -> *mut u8;
         fn js_abort_signal_is_aborted(signal: *mut u8) -> i32;
     }
@@ -200,7 +200,7 @@ unsafe fn signal_is_pre_aborted(options: f64) -> bool {
 
 #[cfg(not(target_os = "wasi"))]
 unsafe fn tls_preflight(port: u16, servername: &str, options: f64) -> i32 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_tls_client_preflight(
             port: f64,
             servername_ptr: *const u8,
@@ -624,7 +624,7 @@ fn own_certificate(data: Option<&TlsClientConfigData>) -> Vec<u8> {
 ///
 /// All four args must be raw NaN-boxed Perry-runtime values per the codegen
 /// ABI — see `NA_F64` lowering in perry-codegen.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f64) -> i64 {
     // `js_tls_prepare_connect` may invoke a user-replaced createSecureContext
     // before overload resolution. Keep every incoming value in the runtime's
@@ -637,11 +637,11 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
         root_scope.root_nanbox(arg3),
         root_scope.root_nanbox(arg4),
     ];
-    extern "C" {
+    unsafe extern "C" {
         fn js_tls_prepare_connect();
     }
     js_tls_prepare_connect();
-    extern "C" {
+    unsafe extern "C" {
         fn js_net_validate_connect_port(value: f64);
     }
     use crate::{
@@ -650,7 +650,7 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
     };
     use perry_ffi::JsValue;
 
-    extern "C" {
+    unsafe extern "C" {
         fn js_value_is_closure(value_bits: i64) -> i32;
     }
     let is_closure =
@@ -708,7 +708,7 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
             }
         }
         if let Some(index) = opts_arg {
-            extern "C" {
+            unsafe extern "C" {
                 fn js_tls_validate_positional_connect_options(options: f64);
             }
             js_tls_validate_positional_connect_options(rooted_args[index].get());
@@ -733,7 +733,7 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
         metadata_options_arg = opts_arg;
     } else if is_nanboxed_pointer(rooted_args[0].get()) && !is_closure(rooted_args[0].get()) {
         // Node options form: tls.connect(options[, callback]).
-        extern "C" {
+        unsafe extern "C" {
             fn js_tls_validate_connect_options(options: f64);
         }
         js_tls_validate_connect_options(rooted_args[0].get());
@@ -846,13 +846,13 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f64) -> i64 {
     js_tls_connect(arg1, arg2, arg3, arg4)
 }
 
 unsafe fn record_start(owner: f64, options: f64, servername: &str) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_tls_client_record_start(handle: i64, options: f64, name: *const u8, len: usize);
         fn js_tls_client_attach_socket_prototype(handle: i64);
     }

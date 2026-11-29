@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 /// `IncomingMessage.setEncoding(encoding)` for client responses. The same
 /// static `IncomingMessage` class tag is used for server requests, so a client
 /// registry miss is forwarded to the server-side handle implementation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_incoming_message_set_encoding(
     handle: Handle,
     encoding_ptr: *const StringHeader,
@@ -30,7 +30,7 @@ pub unsafe extern "C" fn js_http_incoming_message_set_encoding(
         return handle;
     }
 
-    extern "C" {
+    unsafe extern "C" {
         fn js_ext_http_incoming_message_is_handle(handle: i64) -> i32;
         fn js_node_http_im_set_encoding(handle: i64, encoding_ptr: *const StringHeader) -> i64;
     }
@@ -46,7 +46,7 @@ pub unsafe extern "C" fn js_http_incoming_message_set_encoding(
 /// pipe-returns-destination contract (node-fetch keeps only the return value:
 /// `const body = res.pipe(new PassThrough())`). Without this the destination
 /// never receives data and `response.text()` hangs forever.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_incoming_message_pipe(handle: Handle, dest: f64) -> f64 {
     with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {
         res.pipes.push(dest.to_bits());
@@ -57,7 +57,7 @@ pub unsafe extern "C" fn js_http_incoming_message_pipe(handle: Handle, dest: f64
 
 /// Distinct external-client setter for stdlib fallback dispatch. The legacy
 /// `js_http_incoming_message_set_encoding` symbol is shared with perry-stdlib.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_client_incoming_message_set_encoding(
     handle: Handle,
     encoding_ptr: *const StringHeader,
@@ -70,14 +70,14 @@ pub unsafe extern "C" fn js_ext_http_client_incoming_message_set_encoding(
     handle
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_method(handle: Handle) -> *mut StringHeader {
     let method = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.method.clone())
         .unwrap_or_default();
     alloc_string(&method).as_raw()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_protocol(handle: Handle) -> *mut StringHeader {
     let protocol = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
         url::Url::parse(&req.url)
@@ -88,7 +88,7 @@ pub extern "C" fn js_http_client_request_protocol(handle: Handle) -> *mut String
     alloc_string(&protocol).as_raw()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_host(handle: Handle) -> *mut StringHeader {
     let host = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
         url::Url::parse(&req.url)
@@ -100,7 +100,7 @@ pub extern "C" fn js_http_client_request_host(handle: Handle) -> *mut StringHead
     alloc_string(&host).as_raw()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_path(handle: Handle) -> *mut StringHeader {
     let path = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
         url::Url::parse(&req.url)
@@ -121,7 +121,7 @@ pub extern "C" fn js_http_client_request_path(handle: Handle) -> *mut StringHead
     alloc_string(&path).as_raw()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_client_request_listener_count(
     handle: Handle,
     event_ptr: *const StringHeader,
@@ -151,7 +151,7 @@ pub unsafe extern "C" fn js_http_client_request_listener_count(
 /// to gate the `res.statusCode` / `res.headers` arms — keeps the
 /// property-name match from accidentally returning IncomingMessage
 /// fields for an unrelated handle whose id collides.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_is_incoming_message(handle: Handle) -> i32 {
     with_handle_mut::<IncomingMessageHandle, _, _>(handle, |_| ())
         .map(|_| 1)
@@ -159,13 +159,13 @@ pub extern "C" fn js_http_is_incoming_message(handle: Handle) -> i32 {
 }
 
 /// Distinct external-client probe for stdlib fallback dispatch.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ext_http_client_incoming_message_is_handle(handle: Handle) -> i32 {
     js_http_is_incoming_message(handle)
 }
 
 /// `res.statusCode`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_status_code(handle: Handle) -> f64 {
     if let Some(v) = crate::server::request_payload::get(handle, b"statusCode") {
         return v;
@@ -178,7 +178,7 @@ pub extern "C" fn js_http_status_code(handle: Handle) -> f64 {
 }
 
 /// `res.statusMessage`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_status_message(handle: Handle) -> *mut StringHeader {
     if let Some(s) = crate::server::request_payload::get_str(handle, b"statusMessage") {
         return s;
@@ -197,7 +197,7 @@ pub extern "C" fn js_http_status_message(handle: Handle) -> *mut StringHeader {
 /// `res.headers` — returns a NaN-boxed object (bits returned as f64).
 /// The receiving codegen-side `f64`-typed slot stores the bits, so
 /// the user's TS code sees an Object as expected.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_response_headers(handle: Handle) -> f64 {
     if let Some(v) = crate::server::request_payload::get(handle, b"headers") {
         return v;
@@ -215,7 +215,7 @@ pub extern "C" fn js_http_response_headers(handle: Handle) -> f64 {
 }
 
 /// `res.trailers` — HTTP trailers populated after the body completes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_response_trailers(handle: Handle) -> f64 {
     if let Some(v) = crate::server::request_payload::get(handle, b"trailers") {
         return v;
@@ -232,7 +232,7 @@ pub extern "C" fn js_http_response_trailers(handle: Handle) -> f64 {
     out
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_incoming_message_socket(handle: Handle) -> f64 {
     if let Some(v) = crate::server::request_payload::get(handle, b"socket") {
         return v;
@@ -252,7 +252,7 @@ pub extern "C" fn js_http_incoming_message_socket(handle: Handle) -> f64 {
 
 /// `res.rawHeaders` (#10467) — see `build_raw_headers_array` for the
 /// header-casing caveat on the pooled reqwest path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_response_raw_headers(handle: Handle) -> f64 {
     if let Some(v) = crate::server::request_payload::get(handle, b"rawHeaders") {
         return v;
@@ -275,7 +275,7 @@ pub extern "C" fn js_http_response_raw_headers(handle: Handle) -> f64 {
 /// falls back to the server accessor rather than defaulting blindly —
 /// otherwise every server-side `req.httpVersion` would read back "1.1"
 /// regardless of the real negotiated version.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_response_http_version(handle: Handle) -> *mut StringHeader {
     if let Some(s) = crate::server::request_payload::get_str(handle, b"httpVersion") {
         return s;
@@ -299,7 +299,7 @@ pub extern "C" fn js_http_response_http_version(handle: Handle) -> *mut StringHe
 /// `res.httpVersionMajor` (#10467). Same shared-`class_filter` fallback as
 /// `js_http_response_http_version` — a server `req.httpVersionMajor` must
 /// still resolve through the server accessor.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_response_http_version_major(handle: Handle) -> f64 {
     if let Some(v) = crate::server::request_payload::get(handle, b"httpVersionMajor") {
         return v;
@@ -314,7 +314,7 @@ pub extern "C" fn js_http_response_http_version_major(handle: Handle) -> f64 {
 
 /// `res.httpVersionMinor` (#10467). Same shared-`class_filter` fallback as
 /// `js_http_response_http_version`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_response_http_version_minor(handle: Handle) -> f64 {
     if let Some(v) = crate::server::request_payload::get(handle, b"httpVersionMinor") {
         return v;
@@ -332,7 +332,7 @@ pub extern "C" fn js_http_response_http_version_minor(handle: Handle) -> f64 {
 /// `js_http_response_http_version` — a server `req.complete` must still
 /// resolve through the server accessor (`js_node_http_im_complete`, via
 /// the dynamic dispatcher, which already returns a boxed JS boolean here).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_response_complete(handle: Handle) -> f64 {
     if let Some(v) = crate::server::request_payload::get(handle, b"complete") {
         return v;
@@ -353,7 +353,7 @@ pub extern "C" fn js_http_response_complete(handle: Handle) -> f64 {
 }
 
 /// `res.req` — the ClientRequest paired with a client IncomingMessage.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_incoming_message_req(handle: Handle) -> f64 {
     if let Some(v) = crate::server::request_payload::get(handle, b"req") {
         return v;
@@ -372,7 +372,7 @@ pub extern "C" fn js_http_incoming_message_req(handle: Handle) -> f64 {
 }
 
 fn server_incoming_property(handle: Handle, property_name: &str) -> Option<f64> {
-    extern "C" {
+    unsafe extern "C" {
         fn js_ext_http_incoming_message_is_handle(handle: i64) -> i32;
         fn js_ext_http_incoming_message_dispatch_property(
             handle: i64,

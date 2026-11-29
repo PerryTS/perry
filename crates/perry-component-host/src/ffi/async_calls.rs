@@ -194,7 +194,7 @@ pub(super) fn poll_call(
 /// # Safety
 /// Handle and byte spans must remain valid for this call. Wake must remain valid
 /// for process lifetime and only notify the agent. Free output with buffer_drop.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_call_async_start(
     handle: *mut c_void,
     interface: *const u8,
@@ -260,7 +260,7 @@ pub unsafe extern "C" fn perry_component_host_call_async_start(
 /// Resume one pending call under fresh callback frames, without blocking.
 /// # Safety
 /// Same handle, frame, wake and output requirements as call_async_start.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_call_async_poll(
     handle: *mut c_void,
     context: u64,
@@ -288,7 +288,7 @@ pub unsafe extern "C" fn perry_component_host_call_async_poll(
 /// # Safety
 /// Handle must be live on its owning thread and value a valid readable span;
 /// output must be writable and released through buffer_drop.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_async_import_resolve(
     handle: *mut c_void,
     request: u64,

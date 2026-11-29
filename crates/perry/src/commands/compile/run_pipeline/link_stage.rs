@@ -1483,10 +1483,12 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         let mut b0_fps = obj_fingerprints.clone();
         b0_objs.push(hold_obj);
         b0_fps.push(None);
-        std::env::set_var(
-            "PERRY_EXTRA_LINK_ARGS",
-            format!("{} {hold_arg}", image_old_args.as_deref().unwrap_or("")),
-        );
+        unsafe {
+            std::env::set_var(
+                "PERRY_EXTRA_LINK_ARGS",
+                format!("{} {hold_arg}", image_old_args.as_deref().unwrap_or("")),
+            )
+        };
         let b0_link = build_and_run_link(
             &args.input,
             &ctx,
@@ -1506,18 +1508,20 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
             verbose,
         );
         match &image_old_args {
-            Some(v) => std::env::set_var("PERRY_EXTRA_LINK_ARGS", v),
-            None => std::env::remove_var("PERRY_EXTRA_LINK_ARGS"),
+            Some(v) => unsafe { std::env::set_var("PERRY_EXTRA_LINK_ARGS", v) },
+            None => unsafe { std::env::remove_var("PERRY_EXTRA_LINK_ARGS") },
         }
         b0_link?;
         match super::super::snap_image_emit::prepare(&b0, &object_output_dir, target.as_deref()) {
             Ok(p) => {
                 image_objs.push(p.object.clone());
                 image_fps.push(None);
-                std::env::set_var(
-                    "PERRY_EXTRA_LINK_ARGS",
-                    format!("{} {hold_arg}", image_old_args.as_deref().unwrap_or("")),
-                );
+                unsafe {
+                    std::env::set_var(
+                        "PERRY_EXTRA_LINK_ARGS",
+                        format!("{} {hold_arg}", image_old_args.as_deref().unwrap_or("")),
+                    )
+                };
                 image_prep = Some(p);
             }
             Err(why) => eprintln!("perry: snap image: no image: {why}"),
@@ -1544,8 +1548,8 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     )?;
     if let Some(p) = image_prep.take() {
         match &image_old_args {
-            Some(v) => std::env::set_var("PERRY_EXTRA_LINK_ARGS", v),
-            None => std::env::remove_var("PERRY_EXTRA_LINK_ARGS"),
+            Some(v) => unsafe { std::env::set_var("PERRY_EXTRA_LINK_ARGS", v) },
+            None => unsafe { std::env::remove_var("PERRY_EXTRA_LINK_ARGS") },
         }
         match super::super::snap_image_emit::verify(&exe_path, &p) {
             Ok(report) => {

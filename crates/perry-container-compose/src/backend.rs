@@ -1059,9 +1059,9 @@ mod tests {
             // -------------------------------------------------------------
             // Phase 1: single name (existing behavior, backwards-compat)
             // -------------------------------------------------------------
-            std::env::set_var("PERRY_CONTAINER_BACKEND", "invalid-backend-name");
+            unsafe { std::env::set_var("PERRY_CONTAINER_BACKEND", "invalid-backend-name") };
             let res = detect_backend().await;
-            std::env::remove_var("PERRY_CONTAINER_BACKEND");
+            unsafe { std::env::remove_var("PERRY_CONTAINER_BACKEND") };
 
             if let Err(ComposeError::NoBackendFound { probed }) = res {
                 assert_eq!(probed.len(), 1);
@@ -1077,9 +1077,11 @@ mod tests {
             // Each name in the list gets probed in order. All-invalid case:
             // returns NoBackendFound with one BackendProbeResult per
             // attempted name, order preserved.
-            std::env::set_var("PERRY_CONTAINER_BACKEND", "bogus-one,bogus-two,bogus-three");
+            unsafe {
+                std::env::set_var("PERRY_CONTAINER_BACKEND", "bogus-one,bogus-two,bogus-three")
+            };
             let res = detect_backend().await;
-            std::env::remove_var("PERRY_CONTAINER_BACKEND");
+            unsafe { std::env::remove_var("PERRY_CONTAINER_BACKEND") };
 
             if let Err(ComposeError::NoBackendFound { probed }) = res {
                 assert_eq!(probed.len(), 3, "expected one probe per name");
@@ -1096,9 +1098,9 @@ mod tests {
             // -------------------------------------------------------------
             // Real env-var input `"a, b,,c"` shouldn't produce 4 probe
             // entries. Trim each entry; skip empties.
-            std::env::set_var("PERRY_CONTAINER_BACKEND", "  bogus-a  , bogus-b ,, ");
+            unsafe { std::env::set_var("PERRY_CONTAINER_BACKEND", "  bogus-a  , bogus-b ,, ") };
             let res = detect_backend().await;
-            std::env::remove_var("PERRY_CONTAINER_BACKEND");
+            unsafe { std::env::remove_var("PERRY_CONTAINER_BACKEND") };
 
             if let Err(ComposeError::NoBackendFound { probed }) = res {
                 assert_eq!(probed.len(), 2);
@@ -1114,9 +1116,9 @@ mod tests {
             // `PERRY_CONTAINER_BACKEND= ./app` is a real shell idiom for
             // "clear an override inherited from the parent env." It
             // shouldn't error; should behave as if the var was unset.
-            std::env::set_var("PERRY_CONTAINER_BACKEND", "");
+            unsafe { std::env::set_var("PERRY_CONTAINER_BACKEND", "") };
             let res = detect_backend().await;
-            std::env::remove_var("PERRY_CONTAINER_BACKEND");
+            unsafe { std::env::remove_var("PERRY_CONTAINER_BACKEND") };
 
             // Can't assert Ok vs Err deterministically (depends on test
             // runner's installed runtimes), but if Err, the probed list

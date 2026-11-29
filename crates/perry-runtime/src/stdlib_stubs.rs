@@ -47,24 +47,24 @@ mod ws_stubs {
     use crate::string::StringHeader;
     use std::ptr;
 
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_ws_connect(_url_ptr: *const StringHeader) -> *mut Promise {
         perry_stub_warn("js_ws_connect", WS_REASON, None);
         ptr::null_mut()
     }
 
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_ws_connect_start(_url_nanboxed: f64) -> f64 {
         perry_stub_warn("js_ws_connect_start", WS_REASON, None);
         0.0
     }
 
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_ws_send(_handle: i64, _message_ptr: *const StringHeader) {
         perry_stub_warn("js_ws_send", WS_REASON, None);
     }
 
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_ws_close(_handle: i64) {
         perry_stub_warn("js_ws_close", WS_REASON, None);
     }
@@ -72,71 +72,71 @@ mod ws_stubs {
     // The value-taking send/close family and the control-frame senders. A
     // program that emits these without the `ws` wrapper on the link line needs
     // a definition here for the same reason `js_ws_send` does.
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_ws_send_value(_handle: i64, _value: f64, _options: f64) {
         perry_stub_warn("js_ws_send_value", WS_REASON, None);
     }
 
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_ws_send_value_client_i64(_handle: i64, _value: f64, _options: f64) {
         perry_stub_warn("js_ws_send_value_client_i64", WS_REASON, None);
     }
 
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_ws_server_close_with(_handle: i64, _callback: f64) {
         perry_stub_warn("js_ws_server_close_with", WS_REASON, None);
     }
 
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_ws_close_with(_handle: i64, _code: f64, _reason: f64) {
         perry_stub_warn("js_ws_close_with", WS_REASON, None);
     }
 
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_ws_close_with_client_i64(_handle: i64, _code: f64, _reason: f64) {
         perry_stub_warn("js_ws_close_with_client_i64", WS_REASON, None);
     }
 
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_ws_ping(_handle: i64, _value: f64) {
         perry_stub_warn("js_ws_ping", WS_REASON, None);
     }
 
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_ws_pong(_handle: i64, _value: f64) {
         perry_stub_warn("js_ws_pong", WS_REASON, None);
     }
 
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_ws_terminate(_handle: i64) {
         perry_stub_warn("js_ws_terminate", WS_REASON, None);
     }
 
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_ws_is_open(_handle: i64) -> f64 {
         perry_stub_warn("js_ws_is_open", WS_REASON, None);
         0.0
     }
 
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_ws_message_count(_handle: i64) -> f64 {
         perry_stub_warn("js_ws_message_count", WS_REASON, None);
         0.0
     }
 
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_ws_receive(_handle: i64) -> *mut StringHeader {
         perry_stub_warn("js_ws_receive", WS_REASON, None);
         ptr::null_mut()
     }
 
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_ws_wait_for_message(_handle: i64, _timeout_ms: f64) -> *mut Promise {
         perry_stub_warn("js_ws_wait_for_message", WS_REASON, None);
         ptr::null_mut()
     }
 
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_ws_on(
         _handle: i64,
         _event_name_ptr: *const StringHeader,
@@ -146,24 +146,24 @@ mod ws_stubs {
         0
     }
 
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_ws_server_new(_opts_f64: f64) -> i64 {
         perry_stub_warn("js_ws_server_new", WS_REASON, None);
         0
     }
 
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_ws_server_clients(_handle: i64) -> f64 {
         perry_stub_warn("js_ws_server_clients", WS_REASON, None);
         f64::from_bits(crate::value::TAG_UNDEFINED)
     }
 
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_ws_server_close(_handle: i64) {
         perry_stub_warn("js_ws_server_close", WS_REASON, None);
     }
 
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_ws_process_pending() -> i32 {
         // Hot-loop: drained every event-loop tick, so a first-call
         // warning would be misleading even if the symbol IS the no-op
@@ -176,7 +176,7 @@ mod ws_stubs {
 // On Android, perry-ui-android provides a real js_stdlib_process_pending
 // that processes WebSocket promise resolves.
 #[cfg(not(target_os = "android"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stdlib_process_pending() -> i32 {
     // Hot-loop drain — see js_ws_process_pending above. Silent stub.
     0
@@ -191,26 +191,26 @@ pub extern "C" fn js_stdlib_process_pending() -> i32 {
 // linked, the real queue implementations win. Android's stdlib stubs
 // cover that target independently.
 #[cfg(not(target_os = "android"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cron_timer_tick() -> i32 {
     // Hot-loop drain — silent stub, same as js_stdlib_process_pending.
     0
 }
 
 #[cfg(not(target_os = "android"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cron_timer_has_pending() -> i32 {
     0
 }
 
 #[cfg(not(target_os = "android"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stdlib_init_dispatch() {
     perry_stub_warn("js_stdlib_init_dispatch", STDLIB_DISPATCH_REASON, None);
 }
 
 #[cfg(not(feature = "external-fetch-symbols"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fetch_with_options(
     _url_ptr: *const crate::string::StringHeader,
     _method_ptr: *const crate::string::StringHeader,
@@ -222,35 +222,35 @@ pub extern "C" fn js_fetch_with_options(
 }
 
 #[cfg(not(feature = "external-fetch-symbols"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_blob_new(_parts: f64, _type_value: f64) -> f64 {
     perry_stub_warn("js_blob_new", FETCH_REASON, None);
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
 #[cfg(not(feature = "external-fetch-symbols"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_headers_new() -> f64 {
     perry_stub_warn("js_headers_new", FETCH_REASON, None);
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
 #[cfg(not(feature = "external-fetch-symbols"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_headers_from_value(_init: f64) -> f64 {
     perry_stub_warn("js_headers_from_value", FETCH_REASON, None);
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
 #[cfg(not(feature = "external-fetch-symbols"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_headers_init_from_value(_handle: f64, _init: f64) -> f64 {
     perry_stub_warn("js_headers_init_from_value", FETCH_REASON, None);
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
 #[cfg(not(feature = "external-fetch-symbols"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_request_new(
     _url_ptr: *const crate::string::StringHeader,
     _method_ptr: *const crate::string::StringHeader,
@@ -272,7 +272,7 @@ pub extern "C" fn js_request_new(
 }
 
 #[cfg(not(feature = "external-fetch-symbols"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_response_new(
     _body_ptr: *const crate::string::StringHeader,
     _status: f64,
@@ -284,7 +284,7 @@ pub extern "C" fn js_response_new(
 }
 
 #[cfg(not(feature = "external-fetch-symbols"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_response_static_json(
     _value: f64,
     _init_status: f64,
@@ -296,7 +296,7 @@ pub extern "C" fn js_response_static_json(
 }
 
 #[cfg(not(feature = "external-fetch-symbols"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_response_static_redirect(
     _url_ptr: *const crate::string::StringHeader,
     _status: f64,
@@ -306,7 +306,7 @@ pub extern "C" fn js_response_static_redirect(
 }
 
 #[cfg(not(feature = "external-fetch-symbols"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_response_static_error() -> f64 {
     perry_stub_warn("js_response_static_error", FETCH_REASON, None);
     f64::from_bits(crate::value::TAG_UNDEFINED)
@@ -321,19 +321,19 @@ pub extern "C" fn js_response_static_error() -> f64 {
 // override these (linker picks stdlib over runtime). Android stdlib
 // stubs cover those targets independently.
 #[cfg(not(target_os = "android"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_set_raw_mode(_enabled: f64) -> f64 {
     perry_stub_warn("js_readline_set_raw_mode", READLINE_REASON, Some("#347"));
     f64::from_bits(0x7FFC_0000_0000_0001) // TAG_UNDEFINED
 }
 #[cfg(not(target_os = "android"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_stdin_on(_event_ptr: i64, _callback: i64) -> f64 {
     perry_stub_warn("js_readline_stdin_on", READLINE_REASON, Some("#347"));
     f64::from_bits(0x7FFC_0000_0000_0001)
 }
 #[cfg(not(target_os = "android"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_stdin_remove_listener(_event_ptr: i64, _callback: i64) -> f64 {
     perry_stub_warn(
         "js_readline_stdin_remove_listener",
@@ -346,7 +346,7 @@ pub extern "C" fn js_readline_stdin_remove_listener(_event_ptr: i64, _callback: 
 macro_rules! readline_stdin_lifecycle_stub {
     ($name:ident) => {
         #[cfg(not(target_os = "android"))]
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn $name() -> f64 {
             perry_stub_warn(stringify!($name), READLINE_REASON, Some("#3962"));
             f64::from_bits(0x7FFC_0000_0000_0001)

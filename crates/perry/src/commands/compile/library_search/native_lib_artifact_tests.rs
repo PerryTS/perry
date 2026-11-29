@@ -146,11 +146,11 @@ fn returns_none_when_artifact_missing() {
 fn host_triple_does_not_need_rustc_on_path() {
     let empty = tempfile::tempdir().expect("create tmpdir");
     let saved = std::env::var_os("PATH");
-    std::env::set_var("PATH", empty.path());
+    unsafe { std::env::set_var("PATH", empty.path()) };
     let host = host_target_triple();
     match saved {
-        Some(path) => std::env::set_var("PATH", path),
-        None => std::env::remove_var("PATH"),
+        Some(path) => unsafe { std::env::set_var("PATH", path) },
+        None => unsafe { std::env::remove_var("PATH") },
     }
     assert_eq!(host, Some(env!("PERRY_HOST_TRIPLE")));
 }

@@ -8,8 +8,8 @@
 //! result is ⊤). A new HIR variant is therefore a compile error, never a
 //! silent hole (design 3.5).
 
-use crate::gen::{Fx, Gen};
 use crate::model::*;
+use crate::r#gen::{Fx, Gen};
 use perry_hir::Expr;
 
 impl<'a> Gen<'a> {

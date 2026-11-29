@@ -501,7 +501,7 @@ unsafe fn builtin_proto_user_value(
 /// `js_native_call_method`. Refs #420 / drizzle's
 /// `this.session[isOneTimeQuery ? "prepareOneTimeQuery" :
 /// "prepareQuery"](...)` chain.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_native_call_method_str_key(
     object: f64,
     name_handle: i64,
@@ -561,7 +561,7 @@ unsafe fn method_key_of_string_ref<'a>(
 /// Static-name compiled callsites pass an immutable AOT descriptor rather than
 /// a thread-local heap pointer. The runtime resolves it to its read-only byte
 /// slice while preserving the existing dispatch tower.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_native_call_method_by_id(
     object: f64,
     method_id: i64,
@@ -589,7 +589,7 @@ pub unsafe extern "C-unwind" fn js_native_call_method_by_id(
 /// that throws) takes the complete by-id call, which performs the same
 /// Get-then-Call. The tests here are a subset of the by-id path's own-slot
 /// arm (`call_by_id`): no name decode, descriptor probe or key compare.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_call_late_own_value(
     object: f64,
     value: i64,
@@ -618,7 +618,7 @@ pub unsafe extern "C-unwind" fn js_call_late_own_value(
 }
 
 /// Apply/spread sibling of `js_native_call_method_by_id`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_native_call_method_apply_by_id(
     object: f64,
     method_id: i64,
@@ -666,7 +666,7 @@ fn numeric_index_key(key: JSValue) -> Option<f64> {
 /// (own-field scan + prototype/class-id chain, all `this`-binding). Symbol
 /// keys read the symbol property; other keys go through the polymorphic index
 /// read. In every case the resolved callable is invoked with `this` bound.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_native_call_method_value(
     object: f64,
     key: f64,
@@ -871,7 +871,7 @@ unsafe fn native_call_method_value_inner(
 /// the f64 elements into a temporary `Vec<f64>`, and forwards to
 /// `js_native_call_method`. Lets the caller use a single uniform shape for
 /// `recv.method(...args)` without exposing array layout to the dispatcher.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_native_call_method_apply(
     object: f64,
     method_name_ptr: *const i8,
@@ -908,7 +908,7 @@ pub unsafe extern "C-unwind" fn js_native_call_method_apply(
 /// read as `undefined`). Materialise the array to a temp buffer and forward to
 /// `js_native_call_method_value`, which resolves the method by key and binds
 /// `this = obj`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_native_call_method_value_apply(
     object: f64,
     key: f64,
@@ -1055,7 +1055,7 @@ pub(crate) unsafe fn object_ptr_from_value(value: f64) -> Option<*mut ObjectHead
 /// sentinel as the old fallback for a nullish receiver (preserving the exact
 /// pre-fix non-crashing behavior — `undefined` instead broke downstream code
 /// that expected a number); otherwise dispatches identically.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_native_call_method_nullsafe(
     object: f64,
     method_name_ptr: *const i8,
@@ -1141,7 +1141,7 @@ pub(crate) unsafe fn string_native_method(recv: f64, name: &str, args: &[f64]) -
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 // Dynamic native calls may synchronously throw from the selected module
 // implementation. Keep this bridge unwind-capable so a generated caller's JS
 // catch handler remains reachable across the Rust dispatch frame.

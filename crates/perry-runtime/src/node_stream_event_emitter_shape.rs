@@ -450,6 +450,10 @@ unsafe fn string_is_interned(key: *const crate::StringHeader) -> bool {
 /// `listener` itself: decrement the count, then reset an empty map or
 /// delete the key while another event keeps the map.
 pub(super) fn remove_only_listener_fast(target: f64, event: f64, listener: f64) -> bool {
+    // Shape mode keeps the removed key; the general path stores `undefined`.
+    if keeps_removed_keys(target) {
+        return false;
+    }
     let Some(view) = emitter_view(target, b"removeListener") else {
         return false;
     };

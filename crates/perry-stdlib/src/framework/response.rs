@@ -9,7 +9,7 @@ use super::server::{HttpResponse, RequestHandle, PENDING_RESPONSES};
 use crate::common::{get_handle, string_from_header_lossy as string_from_header, Handle};
 
 /// Send a text response
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_respond_text(
     req_handle: Handle,
     status: f64,
@@ -42,7 +42,7 @@ pub unsafe extern "C" fn js_http_respond_text(
 }
 
 /// Send a JSON response
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_respond_json(
     req_handle: Handle,
     status: f64,
@@ -75,7 +75,7 @@ pub unsafe extern "C" fn js_http_respond_json(
 }
 
 /// Send an HTML response
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_respond_html(
     req_handle: Handle,
     status: f64,
@@ -108,7 +108,7 @@ pub unsafe extern "C" fn js_http_respond_html(
 }
 
 /// Send a response with custom headers (headers as JSON)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_respond_with_headers(
     req_handle: Handle,
     status: f64,
@@ -141,7 +141,7 @@ pub unsafe extern "C" fn js_http_respond_with_headers(
 }
 
 /// Send a redirect response
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_respond_redirect(
     req_handle: Handle,
     url_ptr: *const StringHeader,
@@ -178,7 +178,7 @@ pub unsafe extern "C" fn js_http_respond_redirect(
 }
 
 /// Send a "not found" response
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_respond_not_found(req_handle: Handle) -> f64 {
     const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
@@ -205,7 +205,7 @@ pub unsafe extern "C" fn js_http_respond_not_found(req_handle: Handle) -> f64 {
 }
 
 /// Send an error response
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_respond_error(
     req_handle: Handle,
     status: f64,
@@ -241,7 +241,7 @@ pub unsafe extern "C" fn js_http_respond_error(
 /// Set a response header (for building response incrementally)
 /// Note: This requires a different approach - building response then sending
 /// For now, use the respond_with_headers function for custom headers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_respond_status_text(status: f64) -> *mut StringHeader {
     let text = match status as u16 {
         200 => "OK",

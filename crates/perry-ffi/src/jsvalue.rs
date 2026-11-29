@@ -365,7 +365,7 @@ impl std::fmt::Debug for JsValue {
 
 // ── string arguments for `*const StringHeader` natives ───────────
 
-extern "C" {
+unsafe extern "C" {
     fn js_object_record_set_by_bytes(
         obj: *mut ObjectHeader,
         key: *const u8,
@@ -391,7 +391,7 @@ pub fn string_arg_ptr(value: f64) -> *const StringHeader {
 
 // ── object / array allocation primitives ─────────────────────────
 
-extern "C" {
+unsafe extern "C" {
     /// Allocate an empty JS array with the given initial capacity.
     /// Capacity is a hint for the runtime; the array can grow.
     pub fn js_array_alloc(capacity: u32) -> *mut ArrayHeader;

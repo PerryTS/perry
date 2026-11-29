@@ -46,7 +46,7 @@ fn receiver(this: crate::closure::JsThis, class: u32, name: &str) -> *mut Object
 }
 
 macro_rules! event_getter {
-    ($function:ident, $key:expr) => {
+    ($function:ident, $key:expr_2021) => {
         extern "C" fn $function(_: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
             state::get(receiver(this, ids::EVENT, "Event"), $key)
         }

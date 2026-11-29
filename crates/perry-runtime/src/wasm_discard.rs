@@ -59,7 +59,7 @@ use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-extern "C" {
+unsafe extern "C" {
     /// `src/ffi/perry_wasm_discard.c`: the host import when it was linked,
     /// else 0.
     fn perry_wasm_discard(ptr: *mut u8, len: usize) -> i32;

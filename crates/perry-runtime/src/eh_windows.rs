@@ -197,7 +197,7 @@ const _: () = assert!(core::mem::offset_of!(DispatcherContext, history_table) ==
 ///
 /// # Safety
 /// Called by the OS exception dispatcher with a live dispatcher context.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "system" fn perry_eh_personality(
     exception_record: *mut ExceptionRecord,
     establisher_frame: u64,

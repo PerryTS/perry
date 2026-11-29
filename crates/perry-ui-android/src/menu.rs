@@ -71,7 +71,7 @@ pub fn set_context_menu(widget_handle: i64, menu_handle: i64) {
 
 /// JNI entry point: called from Java when a context menu needs its items.
 /// Returns the number of menu items.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeGetMenuItemCount(
     _env: jni::EnvUnowned,
     _class: jni::objects::JClass,
@@ -89,7 +89,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeGetMenuItemCount(
 }
 
 /// JNI entry point: called from Java to get a menu item title.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeGetMenuItemTitle(
     mut env: jni::EnvUnowned,
     _class: jni::objects::JClass,
@@ -115,7 +115,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeGetMenuItemTitle(
 }
 
 /// JNI entry point: called from Java when a context menu item is selected.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeMenuItemSelected(
     _env: jni::EnvUnowned,
     _class: jni::objects::JClass,

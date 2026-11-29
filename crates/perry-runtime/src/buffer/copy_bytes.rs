@@ -106,7 +106,7 @@ fn copy_element_range(
 ///
 /// Node accepts TypedArray instances, including Buffer, and copies raw bytes
 /// from an element range. DataView and ArrayBuffer are intentionally rejected.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_copy_bytes_from(
     view: f64,
     offset_value: f64,

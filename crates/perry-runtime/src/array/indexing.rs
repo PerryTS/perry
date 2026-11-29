@@ -225,7 +225,7 @@ pub(crate) fn array_get_property_by_key(
 
 /// Auto-opt dead-strip anchor: codegen emits a bare `js_array_length` symbol in
 /// native-region wrappers (`__perry_wrap_*`) and elsewhere, so it must be a
-/// `#[no_mangle]` C export AND survive dead-stripping even when no Rust caller
+/// `#[unsafe(no_mangle)]` C export AND survive dead-stripping even when no Rust caller
 /// keeps it referenced — mirroring the neighbouring `js_array_push`.
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
@@ -292,7 +292,7 @@ crate::entry_contracts::kind_entry! {
 /// calls this first and takes the collecting `js_array_length` call only on a
 /// miss (`expr::array_length::emit_array_length_i32`), so the common case
 /// carries no statepoint while the exotic arms get a real one.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_length_leaf(arr: *const ArrayHeader) -> i64 {
     match array_length_fast_lane(arr) {
         Some(len) => len as i64,
@@ -304,7 +304,7 @@ pub extern "C" fn js_array_length_leaf(arr: *const ArrayHeader) -> i64 {
 #[used(compiler)]
 static KEEP_ARRAY_LENGTH_LEAF: extern "C" fn(*const ArrayHeader) -> i64 = js_array_length_leaf;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_length(arr: *const ArrayHeader) -> u32 {
     // Fast lane: a live plain array on an arena page. The proxy, Set/Map,
     // object and subclass arms below all begin with probes this receiver
@@ -425,19 +425,19 @@ pub extern "C" fn js_array_length(arr: *const ArrayHeader) -> u32 {
 }
 
 /// Get the length of an array (i64 bridge for perry-ui-macos)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_get_length(arr: i64) -> i64 {
     js_array_length(arr as *const ArrayHeader) as i64
 }
 
 /// Get an element from an array by index (i64 bridge for perry-ui-macos)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_get_element(arr: i64, index: i64) -> f64 {
     js_array_get_f64(arr as *const ArrayHeader, index as u32)
 }
 
 /// Alias for js_array_get_element (used by perry-ui-windows dialog)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_get_element_f64(arr: i64, index: i64) -> f64 {
     js_array_get_f64(arr as *const ArrayHeader, index as u32)
 }
@@ -445,7 +445,7 @@ pub extern "C" fn js_array_get_element_f64(arr: i64, index: i64) -> f64 {
 /// Fast-path array element access: skips all polymorphic registry checks
 /// (buffer, set, map). Only does bounds checking and element access.
 /// Use when the codegen KNOWS the pointer is a plain Array (not Map/Set/Buffer).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_get_f64_unchecked(arr: *const ArrayHeader, index: u32) -> f64 {
     let cleaned = clean_arr_ptr(arr);
     if cleaned.is_null() {
@@ -498,7 +498,7 @@ pub extern "C" fn js_array_get_f64_unchecked(arr: *const ArrayHeader, index: u32
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_numeric_get_f64_unboxed(arr: *mut ArrayHeader, index: u32) -> f64 {
     let arr = clean_arr_ptr_mut(arr);
     if arr.is_null() {
@@ -530,7 +530,7 @@ pub extern "C" fn js_array_numeric_get_f64_unboxed(arr: *mut ArrayHeader, index:
 }
 
 /// Get an element from an array by index (returns f64)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_get_f64(arr: *const ArrayHeader, index: u32) -> f64 {
     #[cfg(test)]
     ELEMENT_ACCESSOR_CALLS.with(|c| c.set(c.get().wrapping_add(1)));
@@ -815,7 +815,7 @@ pub(crate) fn array_prototype_has_index_flag() -> bool {
 /// Fast-path array element write: skips all polymorphic registry checks
 /// (buffer). Only does bounds checking and element write.
 /// Use when the codegen KNOWS the pointer is a plain Array (not Buffer).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_set_f64_unchecked(arr: *mut ArrayHeader, index: u32, value: f64) {
     let cleaned = clean_arr_ptr_mut(arr);
     if cleaned.is_null() {
@@ -849,7 +849,7 @@ pub extern "C" fn js_array_set_f64_unchecked(arr: *mut ArrayHeader, index: u32, 
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_numeric_set_f64_unboxed(
     arr: *mut ArrayHeader,
     index: u32,
@@ -897,7 +897,7 @@ pub extern "C" fn js_array_numeric_set_f64_unboxed(
 }
 
 // These raw numeric-array helpers are called from generated code, so release/LTO
-// builds may otherwise internalize and strip the `#[no_mangle]` exports.
+// builds may otherwise internalize and strip the `#[unsafe(no_mangle)]` exports.
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_JS_ARRAY_NUMERIC_GET_F64_UNBOXED: extern "C" fn(*mut ArrayHeader, u32) -> f64 =
@@ -909,7 +909,7 @@ static KEEP_JS_ARRAY_NUMERIC_SET_F64_UNBOXED: extern "C" fn(*mut ArrayHeader, u3
 
 /// Set an element in an array by index
 /// Note: This does NOT extend the array if index >= length
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_set_f64(arr: *mut ArrayHeader, index: u32, value: f64) {
     // A uniquely-owned string assigned to an element (`arr[i] = s`) aliases this
     // slot — demote it to shared so a later `s += x` doesn't mutate the stored
@@ -1270,7 +1270,7 @@ pub(crate) unsafe fn try_strict_dense_pointer_overwrite(
 /// Exercised by the unit tests: `true` when the pointer-overwrite lane
 /// answered the store.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_set_f64_extend_strict(
     arr: *mut ArrayHeader,
     index: u32,
@@ -1543,7 +1543,7 @@ pub(crate) fn try_strict_dense_index_set(
 /// Set an element in an array by index, extending the array if needed
 /// Returns the (possibly reallocated) array pointer
 /// This mimics JavaScript's arr[i] = value behavior
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_set_f64_extend(
     arr: *mut ArrayHeader,
     index: u32,

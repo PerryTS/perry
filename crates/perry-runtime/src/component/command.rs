@@ -2,7 +2,7 @@
 //! the optional engine boundary, and every native allocation outlives the catch.
 use super::*;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_component_run_command(bytes: f64, options: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let bytes = scope.root_nanbox_f64(bytes);

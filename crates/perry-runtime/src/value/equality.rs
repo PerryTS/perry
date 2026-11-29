@@ -17,7 +17,7 @@ fn is_number_nan(bits: u64) -> bool {
 /// SameValueZero algorithm (ECMA-262) — used by `Array.prototype.includes`,
 /// `Map` / `Set` keys. Same as strict equality except `NaN` is considered
 /// equal to itself. Returns 1 if equal, 0 if not.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_jsvalue_same_value_zero(a: f64, b: f64) -> i32 {
     // NaN-equals-NaN under SameValueZero (the only difference from ===).
     let abits = a.to_bits();
@@ -42,7 +42,7 @@ pub(crate) fn normalize_raw_object_bits(bits: u64) -> u64 {
 /// Handles string comparison by comparing actual string contents.
 /// Handles BigInt comparison by comparing underlying bigint values (not pointers).
 /// Returns 1 if equal, 0 if not.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_jsvalue_equals(a: f64, b: f64) -> i32 {
     let abits = normalize_raw_object_bits(a.to_bits());
     let bbits = normalize_raw_object_bits(b.to_bits());
@@ -191,7 +191,7 @@ pub(crate) fn resolve_forwarding(mut addr: usize) -> usize {
 /// - string == number → ToNumber(string) == number
 /// - boolean == anything → ToNumber(boolean) == anything
 /// - Same type → strict equality
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_jsvalue_loose_equals(a: f64, b: f64) -> i32 {
     let abits = normalize_raw_object_bits(a.to_bits());
     let bbits = normalize_raw_object_bits(b.to_bits());
@@ -338,7 +338,7 @@ pub extern "C" fn js_jsvalue_loose_equals(a: f64, b: f64) -> i32 {
 /// Compare two JSValues for relational ordering (< <= > >=).
 /// Returns -1 if a < b, 0 if a == b, 1 if a > b.
 /// Handles BigInt, String, Number, and INT32 types.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_jsvalue_compare(a: f64, b: f64) -> i32 {
     let abits = a.to_bits();
     let bbits = b.to_bits();
@@ -411,7 +411,7 @@ pub extern "C" fn js_jsvalue_compare(a: f64, b: f64) -> i32 {
 /// Dynamic string comparison that handles both NaN-boxed strings and raw pointer bitcasts.
 /// This is needed when comparing a PropertyGet result (NaN-boxed) with a string literal (raw bitcast).
 /// Returns 1 if equal, 0 if not.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dynamic_string_equals(a: f64, b: f64) -> i32 {
     // Extract string pointers from both values, handling both representations
     let a_ptr = extract_string_ptr(a);

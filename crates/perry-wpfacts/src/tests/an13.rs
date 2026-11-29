@@ -11,12 +11,12 @@
 //! and each site's result is its own call's.
 use super::*;
 
-fn solved(src: &str) -> crate::gen::Gen<'static> {
+fn solved(src: &str) -> crate::r#gen::Gen<'static> {
     let ast = Box::leak(Box::new(
         perry_parser::parse_typescript(src, "t.ts").unwrap(),
     ));
     let hir = Box::leak(Box::new(perry_hir::lower_module(ast, "t", "t.ts").unwrap()));
-    let mut g = crate::gen::Gen::new(vec![("t.ts", &*hir)], false, false);
+    let mut g = crate::r#gen::Gen::new(vec![("t.ts", &*hir)], false, false);
     g.m.max_work = 50_000_000;
     g.register_all();
     g.link_exports();
@@ -27,7 +27,7 @@ fn solved(src: &str) -> crate::gen::Gen<'static> {
     g
 }
 
-fn count_label(g: &crate::gen::Gen<'static>, label: &str) -> usize {
+fn count_label(g: &crate::r#gen::Gen<'static>, label: &str) -> usize {
     g.m.labels.iter().filter(|l| **l == label).count()
 }
 

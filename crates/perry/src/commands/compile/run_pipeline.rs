@@ -201,7 +201,7 @@ pub fn run_with_parse_cache(
         perry_codegen::wasi_toolchain::check()?;
     }
     if perry_codegen::verify_facts::enabled() {
-        std::env::set_var("PERRY_NO_CACHE", "1");
+        unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
         perry_codegen::verify_facts::reset();
         // Life claims need the collector hooks of the instrumented variant.
         perry_codegen::verify_facts::set_instrumented_variant(
@@ -220,7 +220,7 @@ pub fn run_with_parse_cache(
     // It changes no emitted byte, so it is not a cache key; it forces the
     // uncached path instead.
     if perry_codegen::life_census_enabled() {
-        std::env::set_var("PERRY_NO_CACHE", "1");
+        unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
     }
     if perry_codegen::fallback_diag::enabled() {
         perry_codegen::fallback_diag::reset();
@@ -269,14 +269,16 @@ pub fn run_with_parse_cache(
     // detailed phase/unit reporter; enable it for human-readable CLI output
     // and keep JSON output machine-clean.
     if std::env::var_os("PERRY_CODEGEN_PROGRESS").is_none() {
-        std::env::set_var(
-            "PERRY_CODEGEN_PROGRESS",
-            if matches!(format, OutputFormat::Text) {
-                "1"
-            } else {
-                "0"
-            },
-        );
+        unsafe {
+            std::env::set_var(
+                "PERRY_CODEGEN_PROGRESS",
+                if matches!(format, OutputFormat::Text) {
+                    "1"
+                } else {
+                    "0"
+                },
+            )
+        };
     }
 
     // #1663: make `--debug-symbols` retain a symbol table on every native
@@ -302,7 +304,7 @@ pub fn run_with_parse_cache(
     // and the rest of the CLI. An explicit `--function-source` always wins;
     // only an omitted flag defers to an exported `PERRY_FUNCTION_SOURCE`.
     match args.function_source.as_deref() {
-        Some(value) => std::env::set_var("PERRY_FUNCTION_SOURCE", value),
+        Some(value) => unsafe { std::env::set_var("PERRY_FUNCTION_SOURCE", value) },
         None => {
             // An unknown exported value used to silently select full source, so
             // a typo (`headeer`) quietly produced a binary with every function
@@ -340,7 +342,7 @@ pub fn run_with_parse_cache(
     // rather than `PERRY_DEBUG_SYMBOLS`, so asking for a size report doesn't
     // also pay for `-g` debug info it has no use for.
     if args.report_size && std::env::var_os("PERRY_KEEP_SYMBOLS").is_none() {
-        std::env::set_var("PERRY_KEEP_SYMBOLS", "1");
+        unsafe { std::env::set_var("PERRY_KEEP_SYMBOLS", "1") };
     }
 
     // #6125: resolve the CPU-baseline knob (`--march` / env / perry.toml
@@ -385,7 +387,7 @@ pub fn run_with_parse_cache(
                 .join(".perry-trace")
                 .join("llvm");
             let _ = std::fs::create_dir_all(&dir);
-            std::env::set_var("PERRY_SAVE_LL", &dir);
+            unsafe { std::env::set_var("PERRY_SAVE_LL", &dir) };
             // Deliberately NOT `PERRY_LLVM_KEEP_IR` (#11495). `PERRY_SAVE_LL`
             // alone writes every module's `.ll` here, which is the whole
             // documented contract. KEEP_IR additionally parks a marked-keep
@@ -397,7 +399,7 @@ pub fn run_with_parse_cache(
             // modules — which means `emit_module` (and thus the .ll write)
             // never runs and the trace dir comes up empty. Force a full
             // recompile for this build, exactly like --verify-native-regions.
-            std::env::set_var("PERRY_NO_CACHE", "1");
+            unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
             if matches!(format, OutputFormat::Text) {
                 println!("[trace] LLVM IR → {}", dir.display());
             }
@@ -420,14 +422,16 @@ pub fn run_with_parse_cache(
                 _ => None,
             });
     if let Some(fmt) = opt_report_format {
-        std::env::set_var(
-            "PERRY_OPT_REPORT",
-            match fmt {
-                OptReportFormat::Json => "json",
-                OptReportFormat::Text => "text",
-            },
-        );
-        std::env::set_var("PERRY_NO_CACHE", "1");
+        unsafe {
+            std::env::set_var(
+                "PERRY_OPT_REPORT",
+                match fmt {
+                    OptReportFormat::Json => "json",
+                    OptReportFormat::Text => "text",
+                },
+            )
+        };
+        unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
     }
 
     // Native-stack GC root-pressure report. Like `--opt-report`, this is
@@ -455,19 +459,21 @@ pub fn run_with_parse_cache(
     //    only entry point in fact and not merely by convention.
     match statepoint_report_format {
         Some(fmt) => {
-            std::env::set_var(
-                "PERRY_STATEPOINT_REPORT",
-                match fmt {
-                    StatepointReportFormat::Json => "json",
-                    StatepointReportFormat::Text => "text",
-                },
-            );
-            std::env::set_var("PERRY_NO_CACHE", "1");
+            unsafe {
+                std::env::set_var(
+                    "PERRY_STATEPOINT_REPORT",
+                    match fmt {
+                        StatepointReportFormat::Json => "json",
+                        StatepointReportFormat::Text => "text",
+                    },
+                )
+            };
+            unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
             // `perry dev` reuses the process; discard records from its previous
             // build before starting this one.
             let _ = perry_codegen::statepoint_report::take_records();
         }
-        None => std::env::remove_var("PERRY_STATEPOINT_REPORT"),
+        None => unsafe { std::env::remove_var("PERRY_STATEPOINT_REPORT") },
     }
 
     // Canonicalize the input path first so its `.parent()` is an absolute directory.

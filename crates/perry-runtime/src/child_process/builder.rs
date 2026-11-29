@@ -138,7 +138,7 @@ fn cp_install_net_provider() {
     // itself, as with the runtime layouts.
     #[cfg(not(any(test, feature = "test-layout-descriptors")))]
     let hook = {
-        extern "C" {
+        unsafe extern "C" {
             #[linkage = "extern_weak"]
             static js_ext_net_nm_install: *const u8;
         }
@@ -337,7 +337,7 @@ pub(crate) fn cp_build_unstarted_child_process() -> f64 {
 }
 
 /// Public constructor hook for the codegen `new ChildProcess()` fast path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_new() -> f64 {
     cp_build_unstarted_child_process()
 }

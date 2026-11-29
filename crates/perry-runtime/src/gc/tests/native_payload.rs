@@ -202,10 +202,10 @@ fn native_payload_is_slot_zero_of_a_meta_free_instance() {
     register_scanners();
     for sabotage in [false, true] {
         if sabotage {
-            std::env::set_var("PERRY_TEST_CALLBACK_SABOTAGE", "payload_slot");
+            unsafe { std::env::set_var("PERRY_TEST_CALLBACK_SABOTAGE", "payload_slot") };
         }
         let value = native_payload::alloc(&FAMILY, Probe { value: 4 }, 0, &[(b"_options", 1.0)]);
-        std::env::remove_var("PERRY_TEST_CALLBACK_SABOTAGE");
+        unsafe { std::env::remove_var("PERRY_TEST_CALLBACK_SABOTAGE") };
         let obj = native_payload::any_object(value).expect("an ordinary object");
         let position =
             unsafe { crate::object::shaped_symbols::position(obj, native_payload::payload_key()) };

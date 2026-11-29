@@ -143,7 +143,7 @@ fn set_super_property(ctor: f64, super_ctor: f64) {
 }
 
 /// `util.inherits(constructor, superConstructor)` -> undefined.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_inherits(ctor: f64, super_ctor: f64) -> f64 {
     if is_nullish(ctor) {
         invalid_arg_type("ctor", "function", ctor);

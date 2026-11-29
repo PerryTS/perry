@@ -164,7 +164,7 @@ fn a_literal_that_escapes_after_the_runs_runs_the_body_with_every_key() {
     let src = export_src("", THREE);
     let module = perry_parser::parse_typescript(&src, "t.ts").expect("parses");
     let hir = super::foreign_code(perry_hir::lower_module(&module, "t", "t.ts").expect("lowers"));
-    let mut g = crate::gen::Gen::new(vec![("t.ts", &hir)], false, false);
+    let mut g = crate::r#gen::Gen::new(vec![("t.ts", &hir)], false, false);
     g.register_all();
     g.link_exports();
     g.walk_all();

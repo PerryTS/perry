@@ -34,7 +34,7 @@
 #[cfg(any(not(test), feature = "runtime-link"))]
 use std::sync::Once;
 
-extern "C" {
+unsafe extern "C" {
     /// Wake the main thread from `js_wait_for_event`.
     ///
     /// Safe to call from any thread, including the main thread
@@ -109,7 +109,7 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 
-    extern "C" {
+    unsafe extern "C" {
         fn js_run_stdlib_pump();
     }
 

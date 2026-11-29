@@ -342,7 +342,7 @@ unsafe fn install_test_mode_exit_timer() {
 }
 
 // Raw ObjC runtime FFI for dynamic class registration
-extern "C" {
+unsafe extern "C" {
     fn objc_allocateClassPair(
         superclass: *const std::ffi::c_void,
         name: *const i8,
@@ -586,7 +586,7 @@ pub fn app_run(_app_handle: i64) {
     // Register UI function pointers for geisterhand dispatch
     #[cfg(feature = "geisterhand")]
     {
-        extern "C" {
+        unsafe extern "C" {
             fn perry_geisterhand_register_state_set(f: extern "C" fn(i64, f64));
             fn perry_geisterhand_register_screenshot_capture(
                 f: extern "C" fn(*mut usize) -> *mut u8,
@@ -621,7 +621,7 @@ pub fn app_run(_app_handle: i64) {
         let delegate_class_name = NSString::from_str("PerryAppDelegate");
 
         // UIApplicationMain(argc, argv, nil, @"PerryAppDelegate")
-        extern "C" {
+        unsafe extern "C" {
             fn UIApplicationMain(
                 argc: i32,
                 argv: *const *const u8,
@@ -657,7 +657,7 @@ thread_local! {
     static TIMER_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_run_stdlib_pump();
     fn js_promise_run_microtasks() -> i32;
     fn js_nanbox_get_pointer(value: f64) -> i64;
@@ -711,7 +711,7 @@ define_class!(
                     // calls that, so without this no network I/O ever finishes
                     // and `await fetch(...)` hangs forever.
                     {
-                        extern "C" { fn js_loop_settle_once(); }
+                        unsafe extern "C" { fn js_loop_settle_once(); }
                         js_loop_settle_once();
                     }
                     // Drain deferred promise resolutions from perry-stdlib
@@ -721,7 +721,7 @@ define_class!(
                     js_run_stdlib_pump();
                     // Turn this thread's turnloop: fetch / node:http progress only on a turn.
                     {
-                        extern "C" { fn js_loop_turn_nonblocking(); }
+                        unsafe extern "C" { fn js_loop_turn_nonblocking(); }
                         js_loop_turn_nonblocking();
                     }
                     // #6183 (2026-07-09 GC audit): spend a bounded idle
@@ -734,7 +734,7 @@ define_class!(
                     js_gc_step_us(2_000, std::ptr::null_mut());
                     #[cfg(feature = "geisterhand")]
                     {
-                        extern "C" { fn perry_geisterhand_pump(); }
+                        unsafe extern "C" { fn perry_geisterhand_pump(); }
                         perry_geisterhand_pump();
                     }
                 }
@@ -1267,7 +1267,7 @@ pub fn set_timer(interval_ms: f64, callback: f64) {
 // Cross-platform showToast / setText handler registration (Phase 2 v3.3)
 // =============================================================================
 
-extern "C" {
+unsafe extern "C" {
     fn js_register_show_toast_handler(f: extern "C" fn(msg_ptr: *const u8, msg_len: usize));
     fn js_register_set_text_handler(
         f: extern "C" fn(id_ptr: *const u8, id_len: usize, val_ptr: *const u8, val_len: usize),

@@ -809,7 +809,7 @@ impl GuardState<'_> {
 
 /// Return 1 only when `value` satisfies the complete compiler descriptor.
 /// Invalid descriptors and values conservatively return 0.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_param_type_guard(value: f64, descriptor: *const u8, length: u32) -> i32 {
     let length = length as usize;
     if descriptor.is_null() || length == 0 || length > MAX_DESCRIPTOR_LEN {

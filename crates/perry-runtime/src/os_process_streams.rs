@@ -422,7 +422,7 @@ fn stdin_reader_eof_consumer() -> Option<extern "C" fn()> {
 ///
 /// Bytes read before stdlib initialized are handed over synchronously while
 /// the route lock is held, preserving their order relative to future reads.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_stdin_reader_consumer(
     on_data: extern "C" fn(*const u8, usize),
     on_eof: extern "C" fn(),
@@ -673,7 +673,7 @@ pub fn ensure_process_stdin_reader() {
 static STDIN_LISTENERS_FN: std::sync::atomic::AtomicPtr<()> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_stdin_listeners_provider(f: extern "C" fn(*const u8, usize) -> f64) {
     STDIN_LISTENERS_FN.store(f as *mut (), std::sync::atomic::Ordering::Release);
 }
@@ -794,7 +794,7 @@ extern "C" fn process_stdin_set_encoding(
     stdin_this_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_stdin_listener_ops(
     on: extern "C" fn(*const u8, usize, i64, i32),
     off: extern "C" fn(*const u8, usize, i64),
@@ -824,7 +824,7 @@ static STDIN_FLOW_PAUSE_FN: std::sync::atomic::AtomicPtr<()> =
 static STDIN_FLOW_RESUME_FN: std::sync::atomic::AtomicPtr<()> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_stdin_flow_ops(pause: extern "C" fn(), resume: extern "C" fn()) {
     STDIN_FLOW_PAUSE_FN.store(pause as *mut (), std::sync::atomic::Ordering::Release);
     STDIN_FLOW_RESUME_FN.store(resume as *mut (), std::sync::atomic::Ordering::Release);
@@ -865,7 +865,7 @@ fn stdin_ops_provider() -> Option<(
 /// into readline's canonical registry. This is called only after stdlib has
 /// finished installing the provider, and before the reader-buffer handoff, so
 /// no already-read byte can overtake an earlier listener registration.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_migrate_stdin_listeners_to_provider() {
     let Some((on, _, _)) = stdin_ops_provider() else {
         return;
@@ -1739,7 +1739,7 @@ pub fn scan_process_stream_singleton_roots_mut(visitor: &mut crate::gc::RuntimeR
 }
 
 /// process.stdin -> stream object whose `.write(...)` is a no-op.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_stdin() -> f64 {
     use crate::value::JSValue;
     let (obj, fresh) = STDIN_STREAM_SINGLETON.with(|slot| {
@@ -1778,7 +1778,7 @@ pub extern "C" fn js_process_stdin() -> f64 {
 }
 
 /// process.stdout -> stream object whose `.write(s)` writes `s` to fd 1.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_stdout() -> f64 {
     use crate::value::JSValue;
     let obj = STDOUT_STREAM_SINGLETON.with(|slot| {
@@ -1808,7 +1808,7 @@ pub(crate) fn refresh_tty_stream_sizes() {
 }
 
 /// process.stderr -> stream object whose `.write(s)` writes `s` to fd 2.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_stderr() -> f64 {
     use crate::value::JSValue;
     let obj = STDERR_STREAM_SINGLETON.with(|slot| {

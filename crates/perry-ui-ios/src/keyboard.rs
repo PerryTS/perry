@@ -19,7 +19,7 @@ use perry_ui::keys::KeyCode;
 use std::ffi::c_void;
 use std::os::raw::c_char;
 
-extern "C" {
+unsafe extern "C" {
     fn class_addMethod(
         cls: *mut c_void,
         name: *const c_void,

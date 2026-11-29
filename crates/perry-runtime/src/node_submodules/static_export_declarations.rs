@@ -18,7 +18,7 @@ macro_rules! declarations {
             use super::*;
             pub(super) const ORDINAL: usize = const_ordinal(super::$spec::NAMES, stringify!($getter));
             pub(super) static SPEC: ExportSpec = ExportSpec { name: $name, info: $($info)* };
-            #[no_mangle]
+            #[unsafe(no_mangle)]
             pub extern "C" fn $getter(observe_writes: i32) -> f64 {
                 crate::object::native_module::selected_native_export_value(
                     $module, $name, observe_writes != 0, || {

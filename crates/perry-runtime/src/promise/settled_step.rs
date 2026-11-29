@@ -74,7 +74,7 @@ pub(super) fn try_enqueue(value: f64, step: ClosurePtr) -> Option<*mut Promise> 
 /// with it as the next resume value. Otherwise nothing changed, `TAG_TDZ` (a
 /// value no await can produce) is returned, and the caller takes the ordinary
 /// FIFO path. Never restarts. Leaf: no JS, no allocation, no collection.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_step_resume_now(value: f64, step: ClosurePtr) -> f64 {
     resume_now(value, step).unwrap_or_else(|| f64::from_bits(crate::value::TAG_TDZ))
 }

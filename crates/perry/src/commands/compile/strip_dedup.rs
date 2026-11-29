@@ -129,7 +129,7 @@ fn pid_is_live(pid: u32) -> bool {
     const TH32CS_SNAPPROCESS: u32 = 0x00000002;
     const INVALID_HANDLE: isize = -1;
 
-    extern "system" {
+    unsafe extern "system" {
         fn CreateToolhelp32Snapshot(dwFlags: u32, dwProcessId: u32) -> isize;
         fn Process32FirstW(hSnapshot: isize, lppe: *mut ProcessEntry32W) -> i32;
         fn Process32NextW(hSnapshot: isize, lppe: *mut ProcessEntry32W) -> i32;

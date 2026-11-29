@@ -14,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 /// Capture the main application window as PNG bytes.
 /// Returns a malloc'd buffer (caller frees with libc::free). Sets *out_len to byte count.
 /// Returns null on failure.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_screenshot_capture(out_len: *mut usize) -> *mut u8 {
     unsafe {
         *out_len = 0;

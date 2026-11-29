@@ -43,7 +43,7 @@ pub mod tray;
 #[cfg(feature = "geisterhand")]
 pub mod geisterhand_style;
 
-// FFI exports — split topically into `ffi/*` sub-modules. Each `#[no_mangle]
+// FFI exports — split topically into `ffi/*` sub-modules. Each `#[unsafe(no_mangle)]
 // pub extern "C" fn perry_ui_<...>` / `perry_system_<...>` / `perry_media_<...>`
 // / `__wrapper_perry_<...>` symbol is preserved exactly so codegen-generated
 // callsites resolve at link time.
