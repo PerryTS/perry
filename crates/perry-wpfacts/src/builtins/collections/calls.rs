@@ -1,0 +1,225 @@
+//! The calls a builtin makes back into program code: callbacks, member
+//! accessors and methods it looks up, and ToPrimitive.
+
+use crate::builtins::*;
+
+/// Position value `n` of `c` where the position may also be absent: with
+/// a spread argument (`Model::builtin_args_view`) the argument list may end before
+/// it, and the rule then reads `undefined` there (a `thisArg`).
+pub(super) fn maybe_absent(m: &mut Model, c: &CallSite, n: NodeId) -> NodeId {
+    if c.spread.is_empty() {
+        return n;
+    }
+    let v = m.node_l("spread-arg-or-absent");
+    m.nodes[v as usize].frame = m.nodes[n as usize].frame;
+    m.edge(n, v);
+    m.add_prim(v, prim::UNDEF);
+    v
+}
+
+/// A native's call of callback `cb` from the run of call `by`.
+///
+/// Where `by` is itself a callback call a native made (the callee of a
+/// callback is a native that calls back: `a.some(Array.prototype.some, 1)`
+/// calls `some` on `Object(1)`, whose callback is the element again), its
+/// call is the one call of this code position with this many arguments
+/// under the chain's root (`Model::chain_call`): a call per run never
+/// settles there, since every run makes a new call, whose run on the
+/// receiver its new call boxes (`Object(1)` born at the call, 7.1.18
+/// ToObject) makes a new call again. Its callee constraint sits on the
+/// shared call's own target node, added once; every run's `cb` flows in.
+#[track_caller]
+pub(in crate::builtins) fn cb_call(
+    m: &mut Model,
+    by: CallId,
+    cb: NodeId,
+    this: ThisArg,
+    args: Vec<NodeId>,
+) -> NodeId {
+    // CALLREGION (ECMA-262 7.3.14 Call, 14.15): the builtin calls `cb`
+    // synchronously, so an abrupt completion of `cb` is the builtin's
+    // own, thrown into the region of the call `by` made it for.
+    let region = m.calls[by as usize].region;
+    cb_call_in(m, by, cb, this, args, region)
+}
+
+/// `cb_call` whose callback throws into `region` (a job's own promise, or
+/// the host for a callback the event loop calls; R-JOBTHROW).
+#[track_caller]
+pub(in crate::builtins) fn cb_call_in(
+    m: &mut Model,
+    by: CallId,
+    cb: NodeId,
+    this: ThisArg,
+    args: Vec<NodeId>,
+    region: NodeId,
+) -> NodeId {
+    let ret = m.node_l("cb-ret");
+    m.nodes[ret as usize].frame = m.call_run(by);
+    let site = m.calls.len() as CallId;
+    m.why_mint_by(site, by);
+    m.chain_call(
+        by,
+        0,
+        cb,
+        CallSite {
+            first_arg_fixed: false,
+            spread_pos: None,
+            this,
+            args,
+            spread: vec![],
+            ret,
+            site,
+            region,
+        },
+        |m, tg, c| m.cons(tg, Cons::Call { call: c }),
+    );
+    ret
+}
+
+/// The one call a builtin method makes of member `key` of receiver `t`
+/// (`Array.prototype.toString`'s Invoke(this, "join"), `toLocaleString`'s
+/// of each element) while it runs for `by`: the one call of this code
+/// position, key and argument count under the chain's root
+/// (`Model::chain_call`). A call per run (or per receiver a native minted)
+/// never settles when the member is the method itself
+/// (`o.join = Array.prototype.toString`) or a native whose callback call
+/// boxes a new receiver. `target` is the node the member's callee
+/// constraint reads (the receiver); `callee` adds that constraint, once,
+/// on the shared call's own target node. Its argument nodes and result are
+/// the shared call's: every run's caller uses them.
+#[track_caller]
+pub(super) fn recv_call(
+    m: &mut Model,
+    by: CallId,
+    t: Tok,
+    key: Atom,
+    this: ThisArg,
+    nargs: usize,
+    target: NodeId,
+    callee: impl FnOnce(&mut Model, NodeId, CallId),
+) -> CallId {
+    let home = m.fam_home(t);
+    let mk = |m: &mut Model, l: &'static str| {
+        let n = m.node_l(l);
+        m.nodes[n as usize].frame = home;
+        n
+    };
+    let args = (0..nargs).map(|_| mk(m, "recv-call-arg")).collect();
+    let ret = mk(m, "recv-call-ret");
+    let site = m.calls.len() as CallId;
+    m.chain_call(
+        by,
+        key,
+        target,
+        CallSite {
+            first_arg_fixed: false,
+            spread_pos: None,
+            this,
+            args,
+            spread: vec![],
+            ret,
+            site,
+            region: m.calls[by as usize].region,
+        },
+        callee,
+    )
+}
+
+/// The one run of the declared getter of key `key` on receiver `t`
+/// (`effects::getter_load`): what a load of the key reads on `t` depends on
+/// `t` alone, so every load shares it, and a `fresh` result is born once
+/// per receiver. `true`: made now, the caller runs the declaration.
+pub(in crate::builtins) fn getter_call(m: &mut Model, t: Tok, key: Atom) -> (CallId, bool) {
+    member_call(m, t, key, true, ThisArg::Tok(t), 0)
+}
+
+/// The call of the setter of `key` with receiver `t` and one argument.
+pub(in crate::builtins) fn setter_call(m: &mut Model, t: Tok, key: Atom) -> (CallId, bool) {
+    member_call(m, t, key, false, ThisArg::Tok(t), 1)
+}
+
+#[track_caller]
+fn member_call(
+    m: &mut Model,
+    t: Tok,
+    key: Atom,
+    get: bool,
+    this: ThisArg,
+    nargs: usize,
+) -> (CallId, bool) {
+    let home = m.fam_home(t);
+    let mk = |m: &mut Model, l: &'static str| {
+        let n = m.node_l(l);
+        m.nodes[n as usize].frame = home;
+        n
+    };
+    if let Some(&c) = m.recv_calls.get(&(t, key, get)) {
+        return (c, false);
+    }
+    let args = (0..nargs).map(|_| mk(m, "recv-call-arg")).collect();
+    let ret = mk(m, "recv-call-ret");
+    let call = m.calls.len() as CallId;
+    m.calls.push(CallSite {
+        first_arg_fixed: false,
+        spread_pos: None,
+        this,
+        args,
+        spread: vec![],
+        ret,
+        site: call,
+        region: m.thrown,
+    });
+    m.recv_calls.insert((t, key, get), call);
+    m.why_mint(call, Some(t), u32::MAX);
+    (call, true)
+}
+
+/// ToPrimitive on `v`: its `@@toPrimitive`, `valueOf` and `toString` run.
+pub(crate) fn to_prim(m: &mut Model, v: NodeId, why: &str) {
+    let r = m.reason(why);
+    m.cons(
+        v,
+        Cons::Implicit {
+            reason: r,
+            proto: Protocol::ToPrimitive,
+            region: m.thrown,
+        },
+    );
+}
+/// `recv[name](...args)` where the algorithm looks the method up as a
+/// property: a method the program stored on the receiver runs, with the
+/// receiver as `this`.
+pub(crate) fn method_call(
+    m: &mut Model,
+    call: CallId,
+    recv: NodeId,
+    name: &str,
+    args: Vec<NodeId>,
+) -> NodeId {
+    let a = m.atom(name);
+    let ret = m.node_l("method-ret");
+    m.nodes[ret as usize].frame = m.call_run(call);
+    let site = m.calls.len() as CallId;
+    let site = m.solver_call(
+        call,
+        CallSite {
+            first_arg_fixed: false,
+            spread_pos: None,
+            this: ThisArg::Node(recv),
+            args,
+            spread: vec![],
+            ret,
+            site,
+            region: m.calls[call as usize].region,
+        },
+    );
+    m.cons(
+        recv,
+        Cons::MCall {
+            key: Key::Named(a),
+            call: site,
+        },
+    );
+    ret
+}
