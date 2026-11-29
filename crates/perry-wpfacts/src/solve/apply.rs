@@ -164,118 +164,16 @@ impl Model {
             | Cons::RegExpPattern { .. }
             | Cons::Captures { .. }
             | Cons::ShareBuffer { .. } => self.apply_strings(n, c, toks, prim),
-            Cons::ThisTo { origin } => {
-                let calls = self
-                    .via_calls
-                    .get(&(n, origin))
-                    .cloned()
-                    .unwrap_or_default();
-                for &t in toks {
-                    // Each receiver binds every call looked up through
-                    // this node: solve work per call.
-                    self.charge_work(calls.len() as u64);
-                    if self.past_work_bound() {
-                        break;
-                    }
-                    self.this_to(t, origin, &calls);
-                    self.this_calls(t, origin, &calls);
-                }
-            }
-            Cons::CallArgs { call } => {
-                for &t in toks {
-                    self.call_args(call, t);
-                }
-            }
-            Cons::RetInto { call, run } => {
-                // The run's result is the call's: its Numbers keep their
-                // interval.
-                let saved = self.cur_range.replace(self.rg(n));
-                self.ret_into(call, run, toks, prim);
-                self.cur_range = saved;
-            }
-            Cons::ArgInto { call, run, i } => self.arg_into(call, run, i, toks),
-            Cons::Spread { into, site } => {
-                // A primitive source copies no key surely (`null`,
-                // `undefined`: none at all).
-                if prim != 0 {
-                    if let Some(&tm) = self.lit_spread_site.get(&site) {
-                        self.spread_source(tm, site, Vec::new());
-                    }
-                }
-                // A String source is ToObject'd (20.1.2.1 step 3.a.i, 13.2.5.5
-                // CopyDataProperties): its own enumerable keys are its indices,
-                // their values its one-character Strings (10.4.3.5); each
-                // target gets a String under an index key.
-                if prim & prim::STR != 0
-                    && self
-                        .idx_done
-                        .insert((n, TOP, into, crate::model::IDX_SPREAD_STR))
-                {
-                    let v = self.node_l("spread-string-chars");
-                    self.add_prim(v, prim::STR);
-                    let key = self.elem_key();
-                    self.cons(
-                        into,
-                        Cons::Store {
-                            key,
-                            src: v,
-                            site,
-                            region: self.thrown,
-                        },
-                    );
-                }
-                for &s in toks {
-                    self.cons(
-                        into,
-                        Cons::SpreadFrom {
-                            src: s,
-                            site,
-                            from: n,
-                        },
-                    );
-                }
-            }
-            Cons::JsonCopy { dst, site, arr, at } => {
-                self.json_rt_apply(dst, site, arr, at, toks, prim)
-            }
-            Cons::SpreadFrom { src, site, from } => {
-                for &d in toks {
-                    // A copy into an Array (`Object.assign`) may write any
-                    // index, past its end too.
-                    self.len_event(d, site, false);
-                    self.arr_len_top(d);
-                    self.spread_into(src, d, site, from);
-                }
-            }
-            Cons::OwnComputedKey { key, val } => {
-                for &t in toks {
-                    if t == TOP {
-                        continue;
-                    }
-                    let e = self.own_computed.entry(t).or_default();
-                    if e.contains(&(key, val)) {
-                        continue;
-                    }
-                    e.push((key, val));
-                    for (d, site) in self.assign_into.get(&t).cloned().unwrap_or_default() {
-                        self.cons(
-                            key,
-                            Cons::ProtoKeySet {
-                                target: d,
-                                val,
-                                site,
-                            },
-                        );
-                    }
-                }
-            }
-            Cons::ProtoKeySet { target, val, site } => {
-                if self.key_may_be_proto(n) && self.proto_key_set.insert((n, target, site)) {
-                    let pk = Key::Named(self.atom("__proto__"));
-                    self.store_into(target, pk, val, site);
-                }
-            }
-            Cons::NativeThis { call, f } => self.native_this(call, f, toks, prim),
+            Cons::ThisTo { .. }
+            | Cons::CallArgs { .. }
+            | Cons::RetInto { .. }
+            | Cons::ArgInto { .. }
+            | Cons::Spread { .. }
+            | Cons::JsonCopy { .. }
+            | Cons::SpreadFrom { .. }
+            | Cons::OwnComputedKey { .. }
+            | Cons::ProtoKeySet { .. }
+            | Cons::NativeThis { .. } => self.apply_args(n, c, toks, prim),
             Cons::ThisInst { call, ft } => {
                 for &t in toks {
                     self.bind_layout(call, ft, Some(t), 0);
