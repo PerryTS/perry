@@ -38,7 +38,7 @@ fn top_origins(src: &str) -> (Vec<String>, bool) {
         perry_parser::parse_typescript(src, "t.ts").unwrap(),
     ));
     let hir = Box::leak(Box::new(perry_hir::lower_module(ast, "t", "t.ts").unwrap()));
-    let mut g = crate::gen::Gen::new(vec![("t.ts", &*hir)], false, true);
+    let mut g = crate::r#gen::Gen::new(vec![("t.ts", &*hir)], false, true);
     g.m.max_work = 50_000_000;
     g.register_all();
     g.link_exports();

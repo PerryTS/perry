@@ -75,9 +75,9 @@
 //! `front=0|1`, or `refused=<rule>:<detail>`.
 
 use crate::bindings::{ModuleBindings, Rep};
-use crate::gen::Gen;
 use crate::model::{FnIdx, Model, NodeId, ThisArg, Tok, TokKind, NO_FN};
 use crate::pts::{FxHashMap, FxHashSet};
+use crate::r#gen::Gen;
 
 /// `PERRY_FACTS_HELD_LENGTHS=0` turns the fact off.
 pub fn enabled() -> bool {

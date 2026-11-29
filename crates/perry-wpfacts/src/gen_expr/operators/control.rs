@@ -1,7 +1,7 @@
 //! Short-circuit, conditional, sequence, `await` and `yield`.
 
-use crate::gen::{Fx, Gen};
 use crate::model::*;
+use crate::r#gen::{Fx, Gen};
 use perry_hir::{Expr, LogicalOp, UnaryOp};
 
 impl<'a> Gen<'a> {
@@ -12,12 +12,12 @@ impl<'a> Gen<'a> {
                 op, left, right, ..
             } => {
                 let plan = match op {
-                    LogicalOp::And => self.own_guard_plan(left, crate::gen::Region::Expr(right)),
+                    LogicalOp::And => self.own_guard_plan(left, crate::r#gen::Region::Expr(right)),
                     LogicalOp::Or => match left.as_ref() {
                         Expr::Unary {
                             op: UnaryOp::Not,
                             operand,
-                        } => self.own_guard_plan(operand, crate::gen::Region::Expr(right)),
+                        } => self.own_guard_plan(operand, crate::r#gen::Region::Expr(right)),
                         _ => None,
                     },
                     _ => None,
@@ -75,7 +75,7 @@ impl<'a> Gen<'a> {
                 else_expr,
                 ..
             } => {
-                let plan = self.own_guard_plan(condition, crate::gen::Region::Expr(then_expr));
+                let plan = self.own_guard_plan(condition, crate::r#gen::Region::Expr(then_expr));
                 let (t, then_test, else_test) = self.guard_test(fx, condition);
                 let own = self.own_guard_arm(plan, t);
                 let k = self.narrow_guard(fx, condition, true);

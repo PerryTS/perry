@@ -1,8 +1,8 @@
 //! KEYSNAP (`PERRY_WPF_KEYREAD=1`): the track-name chain's nodes snapshotted during the solve.
 use super::keyread::{key_dec, keyread_fn, KEYREAD_NAMES};
-use crate::gen::Gen;
 use crate::model::*;
 use crate::pts::FxHashMap;
+use crate::r#gen::Gen;
 use std::collections::BTreeMap;
 
 /// KEYSNAP plan (`PERRY_WPF_KEYREAD=1`): the track-name chain's nodes,

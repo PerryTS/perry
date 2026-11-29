@@ -49,9 +49,9 @@ use store::judge_store;
 use template::{layout_exit, only_proto_first_writers, private_own_slot, template_facts};
 pub use template::{FieldFacts, KindFact, TemplateFacts};
 
-use crate::gen::Gen;
 use crate::model::*;
 use crate::pts::{FxHashMap, FxHashSet};
+use crate::r#gen::Gen;
 
 pub fn derive(g: &mut Gen) -> (Vec<TemplateFacts>, Vec<SiteFacts>) {
     let m = &mut g.m;

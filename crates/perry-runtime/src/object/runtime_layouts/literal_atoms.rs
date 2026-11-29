@@ -2,7 +2,10 @@ use super::*;
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_6869676857617465724d61726b")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -32,7 +35,10 @@ wasm_atom!(ATOM_0);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_627566666572")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -62,7 +68,10 @@ wasm_atom!(ATOM_1);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_627566666572496e646578")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -92,7 +101,10 @@ wasm_atom!(ATOM_2);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_6c656e677468")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -122,7 +134,10 @@ wasm_atom!(ATOM_3);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_7069706573")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -152,7 +167,10 @@ wasm_atom!(ATOM_4);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_6177616974447261696e57726974657273")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -182,7 +200,10 @@ wasm_atom!(ATOM_5);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_636f726b6564")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -212,7 +233,10 @@ wasm_atom!(ATOM_6);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_6f6e7772697465")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -242,7 +266,10 @@ wasm_atom!(ATOM_7);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_77726974656c656e")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -272,7 +299,10 @@ wasm_atom!(ATOM_8);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_6275666665726564496e646578")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -302,7 +332,10 @@ wasm_atom!(ATOM_9);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_70656e64696e676362")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -332,7 +365,10 @@ wasm_atom!(ATOM_10);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d7365617263682d706172616d732d656e74726965733e")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -362,7 +398,10 @@ wasm_atom!(ATOM_11);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d7365617263682d706172616d732d6f776e65723e")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -392,7 +431,10 @@ wasm_atom!(ATOM_12);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d687265663e")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -422,7 +464,10 @@ wasm_atom!(ATOM_13);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d70726f746f636f6c3e")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -452,7 +497,10 @@ wasm_atom!(ATOM_14);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d686f73743e")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -482,7 +530,10 @@ wasm_atom!(ATOM_15);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d686f73746e616d653e")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -512,7 +563,10 @@ wasm_atom!(ATOM_16);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d706f72743e")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -542,7 +596,10 @@ wasm_atom!(ATOM_17);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d706174686e616d653e")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -572,7 +629,10 @@ wasm_atom!(ATOM_18);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d7365617263683e")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -602,7 +662,10 @@ wasm_atom!(ATOM_19);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d686173683e")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -632,7 +695,10 @@ wasm_atom!(ATOM_20);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d6f726967696e3e")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -662,7 +728,10 @@ wasm_atom!(ATOM_21);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d7365617263682d706172616d733e")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -692,7 +761,10 @@ wasm_atom!(ATOM_22);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d757365726e616d653e")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -722,7 +794,10 @@ wasm_atom!(ATOM_23);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d70617373776f72643e")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -752,7 +827,10 @@ wasm_atom!(ATOM_24);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_76616c7565")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -782,7 +860,10 @@ wasm_atom!(ATOM_25);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_646f6e65")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -812,7 +893,10 @@ wasm_atom!(ATOM_26);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_696e646578")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -842,7 +926,10 @@ wasm_atom!(ATOM_27);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_696e707574")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -872,7 +959,10 @@ wasm_atom!(ATOM_28);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_67726f757073")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -902,7 +992,10 @@ wasm_atom!(ATOM_29);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_696e6469636573")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -932,7 +1025,10 @@ wasm_atom!(ATOM_30);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_666173744368756e6b")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -962,7 +1058,10 @@ wasm_atom!(ATOM_31);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_706970654f6e44617461")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
@@ -992,7 +1091,10 @@ wasm_atom!(ATOM_32);
 
 #[used(linker)]
 #[unsafe(export_name = "perry_image_literal_0_706970655061757365")]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),

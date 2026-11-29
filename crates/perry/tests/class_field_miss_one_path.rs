@@ -22,7 +22,7 @@ fn perry_bin() -> PathBuf {
 
 /// Compile `source` (as `main.<ext>`) as a census build and run it; return
 /// stdout and a reader of the route counters.
-fn run_census(source: &str, ext: &str) -> (String, impl Fn(&str) -> u64) {
+fn run_census(source: &str, ext: &str) -> (String, impl Fn(&str) -> u64 + use<>) {
     let dir = tempfile::tempdir().expect("tempdir");
     let entry = dir.path().join(format!("main.{ext}"));
     let output = dir.path().join("main_bin");

@@ -76,7 +76,7 @@ pub(super) fn intrinsic_callee(m: &Model, toks: &[Tok], prim: u16) -> Option<Str
 /// `N` (`shadows_unqualified_global`).
 pub(crate) fn namespace_callee(
     m: &Model,
-    s: &crate::gen::ReadSite,
+    s: &crate::r#gen::ReadSite,
     toks: &[Tok],
     prim: u16,
     dropped: bool,
@@ -183,7 +183,7 @@ pub(crate) fn namespace_callee(
 /// `callee_set`).
 pub(super) fn ns_export(
     m: &Model,
-    s: &crate::gen::ReadSite,
+    s: &crate::r#gen::ReadSite,
     toks: &[Tok],
     prim: u16,
 ) -> Option<Vec<String>> {

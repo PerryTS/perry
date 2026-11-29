@@ -1,7 +1,7 @@
 //! Object and array literals: one template per literal expression.
 
-use crate::gen::{Fx, Gen};
 use crate::model::*;
+use crate::r#gen::{Fx, Gen};
 use perry_hir::{ArrayElement, Expr, ObjectPart};
 
 impl<'a> Gen<'a> {
@@ -23,7 +23,7 @@ impl<'a> Gen<'a> {
         let mut atoms = Vec::new();
         for k in keys {
             let a = self.m.atom(k);
-            crate::gen::push_unique(&mut atoms, a);
+            crate::r#gen::push_unique(&mut atoms, a);
         }
         self.m.tmpls.push(Template {
             kind: TmplKind::Lit {

@@ -778,7 +778,7 @@ pub(crate) fn class(e: &Expr) -> Op {
     }
 }
 
-impl crate::gen::Gen<'_> {
+impl crate::r#gen::Gen<'_> {
     /// Record a member op (module docs).
     pub(crate) fn member_op(
         &mut self,
@@ -792,7 +792,7 @@ impl crate::gen::Gen<'_> {
         let key = self.m.atom(key);
         self.member_ops.push(MemberOp {
             module,
-            op: crate::gen::variant_name(e),
+            op: crate::r#gen::variant_name(e),
             key,
             recv,
             namespace: namespace.map(str::to_owned),
@@ -816,7 +816,7 @@ impl crate::gen::Gen<'_> {
             let own = (self.member_ops.len() > since)
                 .then(|| self.member_ops.last())
                 .flatten()
-                .is_some_and(|o| o.recv.is_some() && o.op == crate::gen::variant_name(e));
+                .is_some_and(|o| o.recv.is_some() && o.op == crate::r#gen::variant_name(e));
             if !own {
                 self.member_op(module, e, "", None, None, false);
             }

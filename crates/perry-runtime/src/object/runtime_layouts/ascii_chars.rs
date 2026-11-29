@@ -12,7 +12,10 @@ mod ascii_char_images {
             #[used(linker)]
             #[linkage = "weak_odr"]
             #[unsafe(export_name = concat!("perry_image_literal_0_", $symbol))]
-            #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+            #[cfg_attr(
+                target_vendor = "apple",
+                unsafe(link_section = "__TEXT,__perry_strings")
+            )]
             #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
             #[cfg_attr(
                 not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),

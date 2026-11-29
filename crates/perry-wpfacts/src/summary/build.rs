@@ -312,7 +312,7 @@ fn literal_births(m: &Model, cand: &[bool]) -> FxHashMap<FnIdx, Vec<Birth>> {
         }
         let mut own: Vec<NodeId> = own_of
             .iter()
-            .filter(|(_, &x)| x == t)
+            .filter(|&(_, &x)| x == t)
             .map(|(&n, _)| n)
             .collect();
         own.sort_unstable();

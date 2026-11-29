@@ -1455,7 +1455,7 @@ pub(super) fn lower_stmt_for_of_inner(
     // re-doing the Ident lookup here.
     let elem_type = if is_string_iter {
         Type::String
-    } else if let (Some(ref k), Some(ref v)) = (&map_key_type, &map_val_type) {
+    } else if let (Some(k), Some(v)) = (&map_key_type, &map_val_type) {
         Type::Tuple(vec![k.clone(), v.clone()])
     } else if is_iterable_typed_array {
         // Issue #578 binds Numbers only for a real typed array; the holder

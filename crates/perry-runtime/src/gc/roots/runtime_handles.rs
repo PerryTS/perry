@@ -229,7 +229,7 @@ impl RuntimeHandleScope {
     pub fn root_nanbox_u64_slice_iter<'scope>(
         &'scope self,
         values: &[u64],
-    ) -> impl ExactSizeIterator<Item = u64> + 'scope {
+    ) -> impl ExactSizeIterator<Item = u64> + 'scope + use<'scope> {
         let start = self.stack.len();
         for &bits in values {
             self.root_nanbox_u64(bits);

@@ -1,7 +1,7 @@
 //! The HIR sites generation records (`Gen::diagnostic_expr`) for the dump and the ledger census.
-use crate::gen::{Fx, Gen};
 use crate::model::*;
 use crate::pts::FxHashMap;
+use crate::r#gen::{Fx, Gen};
 use perry_hir::Expr;
 use std::collections::BTreeSet;
 

@@ -66,7 +66,7 @@ mod tests {
         let _ = std::fs::remove_file(&out);
         // The output is resolved once per process; this is the only test that
         // sets it.
-        std::env::set_var("PERRY_FUNCTION_ORDER_OUT", &out);
+        unsafe { std::env::set_var("PERRY_FUNCTION_ORDER_OUT", &out) };
         let mut a = *b"\0perry_fn_a\0";
         let mut b = *b"\0perry_fn_b\0";
         unsafe {

@@ -1448,7 +1448,7 @@ fn raise_default_thread_stack_floor() {
     if std::env::var_os("RUST_MIN_STACK").is_some() {
         return;
     }
-    std::env::set_var("RUST_MIN_STACK", FLOOR.to_string());
+    unsafe { std::env::set_var("RUST_MIN_STACK", FLOOR.to_string()) };
 }
 
 #[unsafe(no_mangle)]

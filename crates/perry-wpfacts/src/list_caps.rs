@@ -62,9 +62,9 @@
 //! measurements; `0` (also `off`, `false`) exports nothing: main's births.
 
 use crate::bindings::ModuleBindings;
-use crate::gen::Gen;
 use crate::model::{NodeId, TmplId};
 use crate::pts::FxHashMap;
+use crate::r#gen::Gen;
 
 /// The slots a list birth reserves when a repeated push reaches it.
 pub(crate) const DEFAULT_SLOTS: u32 = 32;

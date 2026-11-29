@@ -64,7 +64,7 @@ fn cluster_worker_id() -> Option<&'static str> {
                 .ok()
                 .filter(|value| !value.is_empty());
             if id.is_some() {
-                std::env::remove_var("NODE_UNIQUE_ID");
+                unsafe { std::env::remove_var("NODE_UNIQUE_ID") };
             }
             id
         })

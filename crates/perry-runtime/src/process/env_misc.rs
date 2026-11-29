@@ -1726,7 +1726,7 @@ mod env_object_tests {
 
     #[test]
     fn aliased_env_object_routes_get_set_has_and_delete_to_the_os() {
-        std::env::remove_var(TEST_KEY);
+        unsafe { std::env::remove_var(TEST_KEY) };
 
         let env = js_process_env();
         let obj = crate::value::js_nanbox_get_pointer(env) as *mut crate::ObjectHeader;

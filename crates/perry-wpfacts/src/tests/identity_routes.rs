@@ -5,7 +5,7 @@ use crate::model::{Cons, IdentityRoute, Model, TokKind};
 fn model(src: &str, on: bool) -> Model {
     let ast = perry_parser::parse_typescript(src, "t.ts").unwrap();
     let hir = perry_hir::lower_module(&ast, "t", "t.ts").unwrap();
-    let mut g = crate::gen::Gen::new(vec![("t.ts", &hir)], false, false);
+    let mut g = crate::r#gen::Gen::new(vec![("t.ts", &hir)], false, false);
     g.m.max_work = 50_000_000;
     g.m.value_records = on;
     g.register_all();

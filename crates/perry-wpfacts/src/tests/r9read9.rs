@@ -96,7 +96,7 @@ fn r9read9_n5_symbol_key_unchanged() {
 /// The solved model (the any-key writer table is not in ProgramFacts).
 fn model(src: &str) -> Model {
     let h = hirs(src);
-    let mut g = crate::gen::Gen::new(vec![("a.ts", &h[0].1)], false, false);
+    let mut g = crate::r#gen::Gen::new(vec![("a.ts", &h[0].1)], false, false);
     g.m.max_work = 50_000_000;
     g.register_all();
     g.link_exports();

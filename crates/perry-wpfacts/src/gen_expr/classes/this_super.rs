@@ -1,7 +1,7 @@
 //! `this` and `super` calls, reads and stores.
 
-use crate::gen::{Fx, Gen};
 use crate::model::*;
+use crate::r#gen::{Fx, Gen};
 use perry_hir::Expr;
 
 impl<'a> Gen<'a> {
@@ -10,7 +10,7 @@ impl<'a> Gen<'a> {
         match e {
             Expr::This => {
                 let n = self
-                    .narrowed_read(fx.module, crate::gen::narrow::THIS_LOCAL)
+                    .narrowed_read(fx.module, crate::r#gen::narrow::THIS_LOCAL)
                     .unwrap_or(fx.this);
                 self.region_read(fx, n)
             }

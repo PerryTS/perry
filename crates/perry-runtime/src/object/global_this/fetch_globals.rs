@@ -346,7 +346,10 @@ pub(crate) fn is_thread_realm_global(obj: *mut ObjectHeader) -> bool {
 /// runs inside it and no collection moves anything (a no-move window, as for
 /// phase A), so no reference to a phase-B object exists before every one of
 /// them is born, linked and sealed.
-#[cfg_attr(target_os = "linux", unsafe(link_section = ".perry_tail.complete_realm"))]
+#[cfg_attr(
+    target_os = "linux",
+    unsafe(link_section = ".perry_tail.complete_realm")
+)]
 #[cold]
 #[inline(never)]
 fn complete_realm() {
@@ -372,7 +375,10 @@ fn complete_realm() {
 /// filling: it gets the realm as it is). Reached only through
 /// [`perry_realm_complete`], which a two-phase program defines as a jump
 /// here.
-#[cfg_attr(target_os = "linux", unsafe(link_section = ".perry_tail.js_realm_complete"))]
+#[cfg_attr(
+    target_os = "linux",
+    unsafe(link_section = ".perry_tail.js_realm_complete")
+)]
 #[unsafe(no_mangle)]
 pub extern "C" fn js_realm_complete() -> f64 {
     if !THREAD_GLOBAL_THIS.with(|c| c.core_running.get()) {
@@ -444,7 +450,10 @@ pub extern "C" fn js_get_global_core() -> f64 {
 /// the head of the tail section: a program that starts one-pass runs it once.
 /// The other case, this thread's first touch of the realm, is
 /// [`realm_core_first_touch`].
-#[cfg_attr(target_os = "linux", unsafe(link_section = ".perry_tail_head.realm_core_slow"))]
+#[cfg_attr(
+    target_os = "linux",
+    unsafe(link_section = ".perry_tail_head.realm_core_slow")
+)]
 #[inline(never)]
 fn realm_core_slow() -> f64 {
     let whole = THREAD_GLOBAL_THIS.with(|c| c.whole.get());
