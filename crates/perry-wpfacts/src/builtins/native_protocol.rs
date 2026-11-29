@@ -773,7 +773,7 @@ pub fn note_native_data_write(
 /// write (`settle_native_given`) ask this before they report a change;
 /// without it each pass of the fixpoint found the same write new again.
 fn write_covered(m: &Model, t: Tok, k: Option<Atom>, accessor: bool, value: WriteValue) -> bool {
-    if t == TOP && !m.foreign_code() {
+    if t == TOP && !m.top_may_be_intrinsic() {
         return true;
     }
     let covers = |x: &crate::model::NativeWrite| {
@@ -790,6 +790,25 @@ fn write_covered(m: &Model, t: Tok, k: Option<Atom>, accessor: bool, value: Writ
         .any(|w| m.native_writes.get(w).is_some_and(covers))
 }
 
+/// Note again the program writes onto ⊤ that waited for interpreted code
+/// to run (`Model::top_may_be_intrinsic`): now one may reach an intrinsic.
+pub(crate) fn note_top_writes_before_interp(m: &mut Model) {
+    for w in std::mem::take(&mut m.top_writes_before_interp) {
+        match w {
+            crate::model::TopWrite::Native {
+                key,
+                what,
+                accessor,
+                known,
+                value,
+            } => note_write(m, TOP, key, &what, accessor, known, value),
+            crate::model::TopWrite::FnProto { key, what } => {
+                m.note_fnproto_write(TOP, key, &what)
+            }
+        }
+    }
+}
+
 fn note_write(
     m: &mut Model,
     t: Tok,
@@ -800,8 +819,19 @@ fn note_write(
     value: WriteValue,
 ) {
     // P-N1 (owner 2026-11-23): whole program, a value the analysis does not
-    // model is no intrinsic, so a write onto ⊤ writes none of them.
-    if t == TOP && !m.foreign_code() {
+    // model is no intrinsic, so a write onto ⊤ writes none of them. Unless
+    // interpreted code may have handed the program one: a program write
+    // onto ⊤ then stays exact (`Model::top_may_be_intrinsic`).
+    if t == TOP && !m.top_may_be_intrinsic() {
+        if m.interp_linked {
+            m.top_writes_before_interp.push(crate::model::TopWrite::Native {
+                key,
+                what: what.to_string(),
+                accessor,
+                known,
+                value,
+            });
+        }
         return;
     }
     if t != TOP
