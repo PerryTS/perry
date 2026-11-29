@@ -310,8 +310,10 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
             let obj =
                 jsv.as_pointer::<crate::object::ObjectHeader>() as *mut crate::object::ObjectHeader;
             if crate::url_hooks::shape_is_url_search_params(obj) {
-                let entries = crate::url_hooks::url_search_params_entries_arr(obj);
-                return crate::array::array_values_iter(entries);
+                return crate::url_hooks::url_search_params_iterator(
+                    obj,
+                    crate::url_hooks::USP_ITER_ENTRIES,
+                );
             }
             // #6710: a `class X extends URLSearchParams` instance (Next's
             // `ReadonlyURLSearchParams`) stores its entries on a hidden native
@@ -321,8 +323,10 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
             if let Some(backing) =
                 crate::url_hooks::url_search_params_backing_of(val_h.get_nanbox_f64())
             {
-                let entries = crate::url_hooks::url_search_params_entries_arr(backing);
-                return crate::array::array_values_iter(entries);
+                return crate::url_hooks::url_search_params_iterator(
+                    backing,
+                    crate::url_hooks::USP_ITER_ENTRIES,
+                );
             }
         }
     }
