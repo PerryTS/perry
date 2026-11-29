@@ -846,62 +846,82 @@ unsafe fn enqueue_string(readable_id: usize, text: &str) {
     );
 }
 
+/// Decodes `pending` as UTF-8 with U+FFFD for each invalid sequence, leaving
+/// a trailing incomplete sequence in `pending` unless `flush`.
+pub(super) fn decode_utf8_lossy_prefix(pending: &mut Vec<u8>, flush: bool) -> String {
+    let mut text = String::new();
+    let mut start = 0;
+    while start < pending.len() {
+        let err = match std::str::from_utf8(&pending[start..]) {
+            Ok(valid) => {
+                text.push_str(valid);
+                start = pending.len();
+                break;
+            }
+            Err(err) => err,
+        };
+        let valid_end = start + err.valid_up_to();
+        text.push_str(std::str::from_utf8(&pending[start..valid_end]).unwrap_or_default());
+        match err.error_len() {
+            Some(len) => {
+                text.push(char::REPLACEMENT_CHARACTER);
+                start = valid_end + len;
+            }
+            None if flush => {
+                text.push(char::REPLACEMENT_CHARACTER);
+                start = pending.len();
+            }
+            None => {
+                start = valid_end;
+                break;
+            }
+        }
+    }
+    pending.drain(..start);
+    text
+}
+
+fn invalid_utf8_error() -> u64 {
+    unsafe {
+        make_type_error_with_code(
+            "The encoded data was not valid for encoding utf-8",
+            "ERR_ENCODING_INVALID_ENCODED_DATA",
+        )
+    }
+}
+
+/// The text `pending` decodes to so far; `fatal` turns any invalid sequence,
+/// and an incomplete one at `flush`, into an error.
+fn decode_pending(pending: &mut Vec<u8>, fatal: bool, flush: bool) -> Result<String, u64> {
+    if !fatal {
+        return Ok(decode_utf8_lossy_prefix(pending, flush));
+    }
+    let (valid_len, incomplete) = split_utf8_prefix(pending).map_err(|_| invalid_utf8_error())?;
+    let text = std::str::from_utf8(&pending[..valid_len])
+        .map_err(|_| invalid_utf8_error())?
+        .to_string();
+    pending.drain(..valid_len);
+    if !pending.is_empty() && (flush || !incomplete) {
+        return Err(invalid_utf8_error());
+    }
+    Ok(text)
+}
+
 unsafe fn native_text_decoder_drain(
-    pending: &mut Vec<u8>,
-    fatal: bool,
+    decoder: &mut TextDecoderState,
     readable_id: usize,
     flush: bool,
 ) -> Result<(), u64> {
-    if pending.is_empty() {
-        return Ok(());
+    let mut text = decode_pending(&mut decoder.pending, decoder.fatal, flush)?;
+    // Only the stream's first character can be a byte order mark.
+    if !decoder.bom_checked && !text.is_empty() {
+        decoder.bom_checked = true;
+        if !decoder.ignore_bom && text.starts_with('\u{FEFF}') {
+            text.drain(..'\u{FEFF}'.len_utf8());
+        }
     }
-    if fatal {
-        let (valid_len, incomplete) = split_utf8_prefix(pending).map_err(|_| {
-            make_type_error_with_code(
-                "The encoded data was not valid for encoding utf-8",
-                "ERR_ENCODING_INVALID_ENCODED_DATA",
-            )
-        })?;
-        if valid_len > 0 {
-            let text = std::str::from_utf8(&pending[..valid_len]).map_err(|_| {
-                make_type_error_with_code(
-                    "The encoded data was not valid for encoding utf-8",
-                    "ERR_ENCODING_INVALID_ENCODED_DATA",
-                )
-            })?;
-            enqueue_string(readable_id, text);
-            pending.drain(..valid_len);
-        }
-        if flush && !pending.is_empty() {
-            return Err(make_type_error_with_code(
-                "The encoded data was not valid for encoding utf-8",
-                "ERR_ENCODING_INVALID_ENCODED_DATA",
-            ));
-        }
-        if !incomplete && !pending.is_empty() {
-            return Err(make_type_error_with_code(
-                "The encoded data was not valid for encoding utf-8",
-                "ERR_ENCODING_INVALID_ENCODED_DATA",
-            ));
-        }
-        return Ok(());
-    }
-
-    if flush {
-        let text = String::from_utf8_lossy(pending).into_owned();
-        pending.clear();
-        if !text.is_empty() {
-            enqueue_string(readable_id, &text);
-        }
-        return Ok(());
-    }
-
-    let (valid_len, incomplete) = split_utf8_prefix(pending).unwrap_or((pending.len(), false));
-    let emit_len = if incomplete { valid_len } else { pending.len() };
-    if emit_len > 0 {
-        let text = String::from_utf8_lossy(&pending[..emit_len]).into_owned();
+    if !text.is_empty() {
         enqueue_string(readable_id, &text);
-        pending.drain(..emit_len);
     }
     Ok(())
 }
@@ -971,15 +991,15 @@ unsafe fn native_transform_write(
             );
             Ok(())
         }
-        NativeTransformKind::TextDecoder { fatal, pending } => {
+        NativeTransformKind::TextDecoder(decoder) => {
             let bytes = read_bytes_from_chunk(chunk.to_bits()).ok_or_else(|| {
                 make_type_error_with_code(
                     "The \"chunk\" argument must be an instance of Buffer, TypedArray, DataView, or ArrayBuffer",
                     "ERR_INVALID_ARG_TYPE",
                 )
             })?;
-            pending.extend_from_slice(&bytes);
-            native_text_decoder_drain(pending, *fatal, readable_id, false)
+            decoder.pending.extend_from_slice(&bytes);
+            native_text_decoder_drain(decoder, readable_id, false)
         }
         NativeTransformKind::Compression { chunks, .. } => {
             let bytes = read_bytes_from_chunk(chunk.to_bits()).ok_or_else(|| {
@@ -1000,8 +1020,8 @@ unsafe fn native_transform_close(
 ) -> Result<(), u64> {
     match native {
         NativeTransformKind::TextEncoder => Ok(()),
-        NativeTransformKind::TextDecoder { fatal, pending } => {
-            native_text_decoder_drain(pending, *fatal, readable_id, true)
+        NativeTransformKind::TextDecoder(decoder) => {
+            native_text_decoder_drain(decoder, readable_id, true)
         }
         NativeTransformKind::Compression {
             format,
@@ -1135,10 +1155,12 @@ pub unsafe extern "C" fn js_stream_web_text_decoder_stream_new(label: f64, optio
     attach_stream_bool_field(object, b"ignoreBOM", ignore_bom);
     build_native_transform_object(
         object,
-        NativeTransformKind::TextDecoder {
+        NativeTransformKind::TextDecoder(TextDecoderState {
             fatal,
+            ignore_bom,
+            bom_checked: false,
             pending: Vec::new(),
-        },
+        }),
     )
 }
 
