@@ -1,7 +1,17 @@
 //! Per-module `CompileOptions` preparation: the import routes, imported
 //! classes and program-wide tables one module's codegen reads.
 
+use super::imported_classes::{
+    collect_named_class_refs, imported_class_from_hir, imported_object_literal_from_capability,
+    proven_this_methods_for_import,
+};
 use super::*;
+
+/// #5916: how many `export { X } from "src"` hops to follow when resolving an
+/// imported name back to the module that actually declares it. Barrel chains in
+/// the wild are a handful of levels deep at most; the cap is a belt-and-braces
+/// stop so a pathological (or cyclic) re-export graph can never spin forever.
+const MAX_REEXPORT_HOPS: usize = 16;
 
 /// The program-wide tables `prepare_module` reads, borrowed from the
 /// orchestrator for the length of both preparation passes.

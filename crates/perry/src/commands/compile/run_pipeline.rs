@@ -29,19 +29,21 @@ mod codegen_helpers;
 use codegen_helpers::{configured_module_codegen_threads, namespace_local_function_wrapper_symbol};
 
 mod dylib_target;
+mod explicit_target;
 mod export_tables;
+mod imported_classes;
 mod link_stage;
 mod module_options;
 use dylib_target::{apple_dylib_cross_target, apple_sdk_sysroot, verify_dylib_target_linkable};
+use explicit_target::{
+    validate_explicit_target, ANDROID_WIDGET_TARGET_NAMES, IOS_WIDGET_TARGET_NAMES,
+    WATCHOS_WIDGET_TARGET_NAMES, WEAROS_TILE_TARGET_NAMES, WEB_TARGET_NAMES,
+};
 
-/// #5916: how many `export { X } from "src"` hops to follow when resolving an
-/// imported name back to the module that actually declares it. Barrel chains in
-/// the wild are a handful of levels deep at most; the cap is a belt-and-braces
-/// stop so a pathological (or cyclic) re-export graph can never spin forever.
-const MAX_REEXPORT_HOPS: usize = 16;
-
-/// Design §4.4: a module's emitted registry symbols (or a cached object's
-/// manifest) must name only providers the HIR pass put in the link set.
+/// The CJS wrapper always materializes the evaluated `module.exports` as
+/// the synthetic top-level `_cjs` binding. Keep this structural check here
+/// (rather than keying on `.cjs`) because CommonJS packages commonly use
+/// `.js` files too.
 fn is_wrapped_cjs(module: &perry_hir::Module) -> bool {
     module
         .init
@@ -49,83 +51,14 @@ fn is_wrapped_cjs(module: &perry_hir::Module) -> bool {
         .any(|stmt| matches!(stmt, perry_hir::Stmt::Let { name, .. } if name == "_cjs"))
 }
 
+/// Design §4.4: a module's emitted registry symbols (or a cached object's
+/// manifest) must name only providers the HIR pass put in the link set.
 fn check_module_providers(
     providers: &perry_codegen::ext_registry::ProviderSet,
     module: &str,
     symbols: &[&str],
 ) -> Result<(), String> {
     perry_codegen::ext_registry::check_emitted_providers(providers, module, symbols.iter().copied())
-}
-
-#[cfg(test)]
-mod explicit_target_validation_tests {
-    use super::{validate_explicit_target, BACKEND_TARGET_NAME_GROUPS};
-
-    // Issue #13717: an unrecognized explicit --target used to fall through to
-    // the host triple (e.g. Mach-O arm64 objects for linux-x86_64 misspellings
-    // on an arm64 Mac). Misspellings must be rejected independently of what
-    // the compile host happens to be — hence no host-related assumptions here.
-    #[test]
-    fn unknown_explicit_target_names_are_rejected() {
-        for bad in [
-            "linux-x86_64-typo",
-            "linuxx",
-            "linux_win64",
-            "macoz",
-            "windows11",
-        ] {
-            let err = validate_explicit_target(Some(bad)).unwrap_err().to_string();
-            assert!(err.contains(bad), "error must name the bad value: {err}");
-            // The diagnostic must list the accepted names, so a typo can be
-            // self-corrected without reading docs.
-            assert!(
-                err.contains("linux-x86_64"),
-                "error must list targets: {err}"
-            );
-        }
-    }
-
-    // Union pin: every name on either side of the gate (resolver aliases and
-    // backend dispatch names) must be accepted. A target added to one side
-    // without the other then fails here instead of silently turning into "an
-    // unknown target at the CLI".
-    #[test]
-    fn every_documented_target_name_is_accepted_by_the_gate() {
-        for name in perry_codegen::TARGET_NAMES.iter().chain(
-            BACKEND_TARGET_NAME_GROUPS
-                .iter()
-                .flat_map(|group| group.iter()),
-        ) {
-            assert!(validate_explicit_target(Some(*name)).is_ok(), "{name}");
-        }
-    }
-
-    // Regression specific to this fix: dispatch-only targets resolve to `None`
-    // in `resolve_target_triple` and must NOT be rejected for it.
-    #[test]
-    fn dispatch_only_target_names_are_not_rejected() {
-        assert!(validate_explicit_target(Some("web")).is_ok());
-        assert!(validate_explicit_target(Some("wearos-tile")).is_ok());
-    }
-
-    #[test]
-    fn absent_and_known_target_names_are_accepted() {
-        assert!(validate_explicit_target(None).is_ok());
-        for name in [
-            "linux",
-            "linux-x86_64",
-            "linux-arm64",
-            "wasi",
-            "wasip1",
-            "web",
-            "wasm",
-            "ios-widget",
-            "watchos-widget-simulator",
-            "wearos-tile",
-        ] {
-            assert!(validate_explicit_target(Some(name)).is_ok(), "{name}");
-        }
-    }
 }
 
 fn validate_module_ffi_symbols(
@@ -274,348 +207,6 @@ impl Drop for ModuleCodegenCompletion<'_> {
             eta / 60.0
         );
     }
-}
-
-/// Builds the complete codegen view of a foreign HIR class.
-///
-/// Callers choose only the import binding (when the route introduces one) and
-/// the already-resolved defining-module prefix.  All other metadata must
-/// describe the class definition itself, so keeping it here prevents import
-/// routes from drifting as `ImportedClass` gains fields.
-fn imported_class_from_hir(
-    class: &perry_hir::Class,
-    source_prefix: String,
-    local_alias: Option<String>,
-    proven_this_method_names: Vec<String>,
-    proven_this_tower_method_names: Vec<String>,
-) -> perry_codegen::ImportedClass {
-    let ctor_abi = perry_codegen::context_free_ctor_abi(class).unwrap_or_default();
-    perry_codegen::ImportedClass {
-        name: class.name.clone(),
-        local_alias,
-        namespace: None,
-        source_prefix,
-        // Filled from the defining module's constructor contract after all
-        // import routes have been prepared, before cache lookup or codegen.
-        constructor_param_count: class
-            .constructor
-            .as_ref()
-            .map_or(0, |ctor| ctor.params.len()),
-        has_own_constructor: class.constructor.is_some(),
-        // Trailing array slots this class's own constructor declares. A
-        // no-own-ctor class emits a positional forwarder, so it reports none
-        // until the constructor contract resolves its ancestor's ABI (#10484).
-        constructor_has_rest: ctor_abi.has_rest,
-        constructor_has_synthetic_arguments: ctor_abi.has_synthetic_arguments,
-        has_instance_fields: !class.fields.is_empty(),
-        method_names: class
-            .methods
-            .iter()
-            .map(|method| method.name.clone())
-            .collect(),
-        proven_this_method_names,
-        proven_this_tower_method_names,
-        method_return_types: class
-            .methods
-            .iter()
-            .map(|method| method.return_type.clone())
-            .collect(),
-        method_param_counts: class
-            .methods
-            .iter()
-            .map(|method| method.params.len())
-            .collect(),
-        method_has_rest: class
-            .methods
-            .iter()
-            .map(|method| method.params.iter().any(|param| param.is_rest))
-            .collect(),
-        method_has_synthetic_arguments: class
-            .methods
-            .iter()
-            .map(|method| {
-                method
-                    .params
-                    .last()
-                    .is_some_and(|param| param.arguments_object.is_some())
-            })
-            .collect(),
-        method_arguments_length_only: class
-            .methods
-            .iter()
-            .map(perry_codegen::method_supports_arguments_length_direct_abi)
-            .collect(),
-        static_field_names: class
-            .static_fields
-            .iter()
-            .filter(|field| field.key_expr.is_none())
-            .map(|field| field.name.clone())
-            .collect(),
-        static_method_names: class
-            .static_methods
-            .iter()
-            .map(|method| method.name.clone())
-            .collect(),
-        static_method_return_types: class
-            .static_methods
-            .iter()
-            .map(|method| method.return_type.clone())
-            .collect(),
-        static_method_param_counts: class
-            .static_methods
-            .iter()
-            .map(|method| method.params.len())
-            .collect(),
-        static_method_has_rest: class
-            .static_methods
-            .iter()
-            .map(|method| method.params.iter().any(|param| param.is_rest))
-            .collect(),
-        static_method_has_user_rest: class
-            .static_methods
-            .iter()
-            .map(|method| {
-                method
-                    .params
-                    .iter()
-                    .any(|param| param.is_rest && param.arguments_object.is_none())
-            })
-            .collect(),
-        static_method_has_synthetic_arguments: class
-            .static_methods
-            .iter()
-            .map(|method| {
-                method
-                    .params
-                    .last()
-                    .is_some_and(|param| param.arguments_object.is_some())
-            })
-            .collect(),
-        getter_names: class.getters.iter().map(|(name, _)| name.clone()).collect(),
-        getter_return_types: class
-            .getters
-            .iter()
-            .map(|(_, getter)| getter.return_type.clone())
-            .collect(),
-        setter_names: class.setters.iter().map(|(name, _)| name.clone()).collect(),
-        parent_name: class.extends_name.clone(),
-        field_names: class
-            .fields
-            .iter()
-            .filter(|field| field.key_expr.is_none())
-            .map(|field| field.name.clone())
-            .collect(),
-        field_types: class
-            .fields
-            .iter()
-            .filter(|field| field.key_expr.is_none())
-            .map(|field| field.ty.clone())
-            .collect(),
-        source_class_id: Some(class.id),
-        return_shape_imports: Vec::new(),
-        object_literal: None,
-    }
-}
-
-fn imported_object_literal_from_capability(
-    capability: &perry_codegen::ExportedObjectLiteralCapability,
-    source_prefix: String,
-    source_export_name: String,
-    local_binding: String,
-) -> perry_codegen::ImportedClass {
-    // Keep the anonymous shape distinct from user-visible class/import names
-    // in the consumer while retaining the producer's class name for external
-    // keys/constructor symbol formation.
-    let receiver_class_name = format!(
-        "__ImportedObject_{}_{}_{}",
-        source_prefix, capability.global_id, local_binding
-    );
-    perry_codegen::ImportedClass {
-        name: capability.class_name.clone(),
-        local_alias: Some(receiver_class_name.clone()),
-        namespace: None,
-        source_prefix: source_prefix.clone(),
-        constructor_param_count: capability.field_names.len(),
-        has_own_constructor: true,
-        constructor_has_rest: false,
-        constructor_has_synthetic_arguments: false,
-        has_instance_fields: !capability.field_names.is_empty(),
-        method_names: Vec::new(),
-        proven_this_method_names: Vec::new(),
-        proven_this_tower_method_names: Vec::new(),
-        method_return_types: Vec::new(),
-        method_param_counts: Vec::new(),
-        method_has_rest: Vec::new(),
-        method_has_synthetic_arguments: Vec::new(),
-        method_arguments_length_only: Vec::new(),
-        static_field_names: Vec::new(),
-        static_method_names: Vec::new(),
-        static_method_return_types: Vec::new(),
-        static_method_param_counts: Vec::new(),
-        static_method_has_rest: Vec::new(),
-        static_method_has_user_rest: Vec::new(),
-        static_method_has_synthetic_arguments: Vec::new(),
-        getter_names: Vec::new(),
-        getter_return_types: Vec::new(),
-        setter_names: Vec::new(),
-        parent_name: None,
-        field_names: capability.field_names.clone(),
-        field_types: vec![perry_hir::types::Type::Any; capability.field_names.len()],
-        source_class_id: Some(capability.class_id),
-        return_shape_imports: Vec::new(),
-        object_literal: Some(perry_codegen::ImportedObjectLiteral {
-            local_binding,
-            source_export_name,
-            source_prefix,
-            receiver_class_name,
-            source_global_id: capability.global_id,
-            final_shape: capability.final_shape.clone(),
-            methods: capability.methods.clone(),
-        }),
-    }
-}
-
-fn proven_this_methods_for_import(
-    class: &perry_hir::Class,
-    published: &std::collections::HashMap<usize, Vec<String>>,
-) -> Vec<String> {
-    published
-        .get(&(class as *const perry_hir::Class as usize))
-        .cloned()
-        .unwrap_or_default()
-}
-
-/// Collect class names reachable through a declared type. Imported class
-/// metadata is non-owning compile-time information, so following container,
-/// object, and callable types is conservative: it can make a later derived
-/// value eligible for guarded dispatch without creating a runtime import or
-/// changing module initialization order. For callable values only the result
-/// type is reachable; parameter types do not describe anything the consumer
-/// receives and must not expand its class metadata.
-fn collect_named_class_refs(
-    ty: &perry_hir::types::Type,
-    refs: &mut std::collections::BTreeSet<String>,
-) {
-    use perry_hir::types::Type;
-
-    match ty {
-        Type::Named(name) => {
-            refs.insert(name.clone());
-        }
-        Type::Generic { base, type_args } => {
-            refs.insert(base.clone());
-            for arg in type_args {
-                collect_named_class_refs(arg, refs);
-            }
-        }
-        Type::Array(element) | Type::Promise(element) => {
-            collect_named_class_refs(element, refs);
-        }
-        Type::Tuple(elements) | Type::Union(elements) => {
-            for element in elements {
-                collect_named_class_refs(element, refs);
-            }
-        }
-        Type::Object(object) => {
-            if let Some(name) = &object.name {
-                refs.insert(name.clone());
-            }
-            for property in object.properties.values() {
-                collect_named_class_refs(&property.ty, refs);
-            }
-            if let Some(index) = &object.index_signature {
-                collect_named_class_refs(index, refs);
-            }
-        }
-        Type::Function(function) => {
-            collect_named_class_refs(&function.return_type, refs);
-        }
-        Type::Void
-        | Type::Null
-        | Type::Boolean
-        | Type::Number
-        | Type::Int32
-        | Type::BigInt
-        | Type::String
-        | Type::StringLiteral(_)
-        | Type::Symbol
-        | Type::Any
-        | Type::Unknown
-        | Type::Never
-        | Type::TypeVar(_) => {}
-    }
-}
-
-#[cfg(test)]
-mod imported_class_return_type_tests {
-    use super::collect_named_class_refs;
-    use perry_hir::types::{FunctionType, Type};
-
-    #[test]
-    fn follows_callable_results_without_importing_parameter_classes() {
-        let ty = Type::Function(FunctionType {
-            params: vec![("input".into(), Type::Named("InputOnly".into()), false)],
-            return_type: Box::new(Type::Array(Box::new(Type::Named("Returned".into())))),
-            is_async: false,
-            is_generator: false,
-        });
-        let mut refs = std::collections::BTreeSet::new();
-
-        collect_named_class_refs(&ty, &mut refs);
-
-        assert_eq!(refs.into_iter().collect::<Vec<_>>(), ["Returned"]);
-    }
-}
-
-/// `--target` names routed to a dedicated codegen backend by the dispatch
-/// arms inside [`run_with_parse_cache`], instead of going through the
-/// [`perry_codegen::resolve_target_triple`] alias table. Each literal appears
-/// exactly once, here; the dispatch and [`validate_explicit_target`] both read
-/// these lists so backend target coverage cannot drift (#13717).
-const WEB_TARGET_NAMES: &[&str] = &["web", "wasm"];
-const IOS_WIDGET_TARGET_NAMES: &[&str] = &["ios-widget", "ios-widget-simulator"];
-const WATCHOS_WIDGET_TARGET_NAMES: &[&str] = &["watchos-widget", "watchos-widget-simulator"];
-const ANDROID_WIDGET_TARGET_NAMES: &[&str] = &["android-widget"];
-const WEAROS_TILE_TARGET_NAMES: &[&str] = &["wearos-tile"];
-
-const BACKEND_TARGET_NAME_GROUPS: &[&[&str]] = &[
-    WEB_TARGET_NAMES,
-    IOS_WIDGET_TARGET_NAMES,
-    WATCHOS_WIDGET_TARGET_NAMES,
-    ANDROID_WIDGET_TARGET_NAMES,
-    WEAROS_TILE_TARGET_NAMES,
-];
-
-/// #13717: reject an unknown explicit `--target NAME` before anything is
-/// compiled. `resolve_target_triple` returns `None` for unrecognized names, and
-/// every consumer then fell through to the host triple (e.g. a misspelled
-/// Linux target on an arm64 Mac emitted Mach-O arm64 objects). A name is
-/// accepted when it is a `perry_codegen::TARGET_NAMES` alias (a feature-gated
-/// one like `wasi` is still known; the resolver rejects it later, with the
-/// right diagnostic) or is dispatched to a dedicated backend. Absence of
-/// `--target` keeps the host default, unchanged.
-fn validate_explicit_target(target: Option<&str>) -> Result<()> {
-    let Some(name) = target else {
-        return Ok(());
-    };
-    let is_backend_target = BACKEND_TARGET_NAME_GROUPS
-        .iter()
-        .flat_map(|group| group.iter())
-        .any(|known| *known == name);
-    if is_backend_target || perry_codegen::TARGET_NAMES.contains(&name) {
-        return Ok(());
-    }
-    let mut supported = perry_codegen::TARGET_NAMES.to_vec();
-    supported.extend(
-        BACKEND_TARGET_NAME_GROUPS
-            .iter()
-            .flat_map(|group| group.iter())
-            .copied(),
-    );
-    bail!(
-        "--target '{name}': unknown target name. Supported targets: {}.",
-        supported.join(", "),
-    )
 }
 
 /// Same as [`run`] but accepts an optional in-memory [`ParseCache`] that
@@ -2233,10 +1824,6 @@ pub fn run_with_parse_cache(
         path_to_module_name.insert(path.clone(), hir_module.name.clone());
         module_name_to_path.insert(hir_module.name.clone(), path.clone());
     }
-    // The CJS wrapper always materializes the evaluated `module.exports` as
-    // the synthetic top-level `_cjs` binding. Keep this structural check here
-    // (rather than keying on `.cjs`) because CommonJS packages commonly use
-    // `.js` files too.
     // Build normalized export views for `flatten_exports`. Each
     // module's `Export::ReExport::source`, `Export::ExportAll::source`,
     // and `Export::NamespaceReExport::source` strings hold the raw
