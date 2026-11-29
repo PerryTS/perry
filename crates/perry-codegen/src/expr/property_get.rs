@@ -157,6 +157,16 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         )? {
             return Ok(v);
         }
+        // A read proven to call a `URL.prototype` attribute getter.
+        if let Some(v) = super::wpfacts_access::try_lower_url_getter(
+            ctx,
+            expr,
+            object,
+            property,
+            *byte_offset,
+        )? {
+            return Ok(v);
+        }
     }
     if let Expr::PropertyGet {
         object, property, ..

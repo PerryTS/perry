@@ -1942,3 +1942,37 @@ pub(crate) fn try_lower_proven_getter(
     }
     Ok(Some(ctx.block().call(DOUBLE, &fn_name, &[(DOUBLE, &recv)])))
 }
+
+/// A named read proven to call a `URL.prototype` attribute getter
+/// (`ElisionFacts::url_getter_reads`: every receiver a URL, the getter
+/// unwritten, no own key): the getter's body on the receiver,
+/// `js_url_get_<key in snake case>` (the runtime's one export per attribute,
+/// which reads the URL's fixed slots). A compound's GetValue keeps its
+/// generic read.
+pub(crate) fn try_lower_url_getter(
+    ctx: &mut FnCtx<'_>,
+    read: &Expr,
+    object: &Expr,
+    property: &str,
+    offset: u32,
+) -> Result<Option<String>> {
+    if ctx.wpfacts_off
+        || ctx.compound_get.is_some_and(|g| std::ptr::eq(g, read))
+        || !ctx
+            .wpfacts
+            .url_getter_reads
+            .contains(&(offset, property.to_string()))
+    {
+        return Ok(None);
+    }
+    let mut body = String::from("js_url_get_");
+    for c in property.chars() {
+        if c.is_ascii_uppercase() {
+            body.push('_');
+            body.push(c.to_ascii_lowercase());
+        } else {
+            body.push(c);
+        }
+    }
+    super::url_helpers::lower_url_string_getter(ctx, object, &body).map(Some)
+}

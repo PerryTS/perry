@@ -782,6 +782,8 @@ fn elision_for(
                     )),
             "builtin dispatch certificate requires the emitted intrinsic arm"
         );
+        // The URL attribute reads proven to call their getter.
+        out.url_getter_reads = perry_wpfacts::url_getter_reads_of(pf, module);
     }
     if !out.interp_guard {
         if let Some(module) = pf.module_paths.iter().position(|p| p == path) {

@@ -673,6 +673,13 @@ pub struct ElisionFacts {
     /// intrinsic. A host-object call (`console.log(...)`) binds to the
     /// intrinsic only here; every other one reads the property and calls it.
     pub native_member_calls: std::collections::BTreeSet<u32>,
+    /// The named reads (source offset, key) proven to call a `URL.prototype`
+    /// attribute getter (wpfacts `url_getter_reads_of`: every receiver a URL,
+    /// no store reaches the getter). Codegen calls the getter's body
+    /// (`expr::wpfacts_access::try_lower_url_getter`). Kept under
+    /// `interp_guard`: interpreted code writes no builtin member (INTERP
+    /// PREMISE, owner 2026-11-29).
+    pub url_getter_reads: std::collections::BTreeSet<(u32, String)>,
     /// The source offsets (the member's, as the solver records the site) of
     /// this module's named accessor sites, keyed by the site's kind: a store
     /// whose verdict is `Verdict::AccessorSet`, a read (or a compound's
@@ -747,6 +754,7 @@ impl ElisionFacts {
             && self.local_classes.is_empty()
             && self.class_statics.is_empty()
             && self.native_member_calls.is_empty()
+            && self.url_getter_reads.is_empty()
             && self.accessors.is_empty()
             && self.method_calls.is_empty()
             && self.late_call_bodies.is_empty()
