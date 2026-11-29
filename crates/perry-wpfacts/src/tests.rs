@@ -1733,6 +1733,7 @@ mod getter_forms;
 mod getter_producer_slots;
 mod evteff;
 mod getter_result_decls;
+mod url_setter_decls;
 mod given_proto_census;
 mod given_proto_members;
 mod global_define_navigator;

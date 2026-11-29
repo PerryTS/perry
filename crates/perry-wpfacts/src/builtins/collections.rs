@@ -2195,6 +2195,14 @@ pub(super) fn bobj_method(m: &mut Model, t: Tok, what: &str, name: Option<&str>,
             let p = members::date_inherited(n).expect("inherited");
             realm_born_method(m, t, p, n, call, &format!("argument of Date.{n}"))
         }
+        // The same for a URL or URLSearchParams (WHATWG URL 6.1, 6.2): a
+        // member its prototype does not own (`onUpdate`, `then`) is
+        // `Object.prototype`'s or absent, and the absent call throws before
+        // any argument is used.
+        ("URL" | "URLSearchParams", Some(n)) if members::url_inherited(&what, n).is_some() => {
+            let p = members::url_inherited(&what, n).expect("inherited");
+            realm_born_method(m, t, p, n, call, &format!("argument of {what}.{n}"))
+        }
         (
             "Date" | "RegExp" | "URL" | "URLSearchParams" | "TextCodec" | "builtin" | "Timer",
             Some(n),
