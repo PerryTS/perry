@@ -1379,8 +1379,8 @@ pub(crate) fn trunc_locals(
 /// MATHC1: the namespace pair offsets of module `path` whose generic call is
 /// proven to read the original builtin ([`perry_wpfacts::native_member_calls_of`]). Empty
 /// without the facts, past their bounds, with the checks kept
-/// (`PERRY_FACTS_ELIDE=0`) or where interpreted code can run: every pair is
-/// then its generic call.
+/// (`PERRY_FACTS_ELIDE=0`): every pair is then its generic call. Interpreted
+/// code writes no namespace member (INTERP PREMISE, owner 2026-11-29).
 pub(crate) fn namespace_pair_proven(
     pf: &Option<Arc<perry_wpfacts::ProgramFacts>>,
     path: &Path,
@@ -1389,7 +1389,7 @@ pub(crate) fn namespace_pair_proven(
         return BTreeSet::new();
     };
     let key = path.display().to_string();
-    if !elide_enabled() || pf.stats.aborted || pf.interp_guard.is_some() {
+    if !elide_enabled() || pf.stats.aborted {
         return BTreeSet::new();
     }
     match pf.module_paths.iter().position(|p| *p == key) {
@@ -1414,7 +1414,7 @@ pub(crate) fn alias_intrinsic_calls(
     let Some(pf) = pf else {
         return BTreeMap::new();
     };
-    if !elide_enabled() || pf.stats.aborted || pf.interp_guard.is_some() {
+    if !elide_enabled() || pf.stats.aborted {
         return BTreeMap::new();
     }
     let key = path.display().to_string();
@@ -1517,7 +1517,7 @@ pub(crate) fn shadow_writes(
 /// `%Array.prototype%`/`%Object.prototype%`; a relinked array carries its own
 /// `GC_ARRAY_CUSTOM_PROTO` bit, which stays tested), claimed for a
 /// whole-program facts build; `.1` neither prototype is ever modified
-/// (wpfacts `array_methods_written`, no interpreted code), so the
+/// (wpfacts `array_methods_written`; interpreted code writes neither), so the
 /// `ARRAY_METHODS_MODIFIED` bit needs no test either.
 /// `PERRY_FACTS_SABOTAGE=array-chain-unwritten` claims both.
 pub(crate) fn array_chain_facts(pf: Option<&perry_wpfacts::ProgramFacts>) -> (bool, bool) {
@@ -1528,7 +1528,8 @@ pub(crate) fn array_chain_facts(pf: Option<&perry_wpfacts::ProgramFacts>) -> (bo
         return (true, true);
     }
     let index = !pf.stats.aborted;
-    let methods = index && pf.interp_guard.is_none() && pf.array_methods_written.is_none();
+    // INTERP PREMISE (owner 2026-11-29): interpreted code modifies neither prototype.
+    let methods = index && pf.array_methods_written.is_none();
     (index, methods)
 }
 

@@ -395,6 +395,17 @@ impl Model {
         self.unit_mode || self.unseen_module_runs || self.interp_linked
     }
 
+    /// INTERP PREMISE (owner 2026-11-29): may code the analysis does not see
+    /// write a member of a builtin prototype, a namespace or a builtin
+    /// function value? Interpreted code (DEC 150) holds the realm but writes
+    /// no such member, ECMAScript intrinsic or host API alike; the runtime's
+    /// natives write none (closed world, owner 2026-11-14 and 2026-11-19).
+    /// Only another unit's code or an unseen module may, with the realm held.
+    /// Program stores stay exact (PSTORE, `native_written`).
+    pub(crate) fn unseen_builtin_writer(&self) -> bool {
+        self.realm_held && (self.unit_mode || self.unseen_module_runs)
+    }
+
     /// Code other than the program and the runtime may name the realm: per
     /// unit, beside an unseen module, or once interpreted code runs. Only
     /// then does unknown code hold the realm (`hold_realm`). Whole program

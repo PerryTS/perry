@@ -3807,10 +3807,11 @@ pub(crate) fn global_declared_unwritten(m: &Model, t: Tok, a: Atom) -> bool {
 /// reached the key on `t` (its own field values; `native_written`: a
 /// named or computed store, a write through ⊤). The caller adds the chain's own writes
 /// (`builtin_protos_unwritten`, `object_proto_unwritten`). Unknown code
-/// holding the realm or interpreted code may add the key: refused.
+/// beside an unseen module may add the key: refused (interpreted code adds
+/// none: `Model::unseen_builtin_writer`).
 /// 10.1.8.1 OrdinaryGet: `undefined`. Whole-program solves only.
 pub(crate) fn builtin_value_absent(m: &Model, t: Tok, a: Atom) -> bool {
-    if m.unit_mode || m.realm_held || m.interp_runs || m.is_private_atom(a) {
+    if m.unit_mode || m.unseen_builtin_writer() || m.is_private_atom(a) {
         return false;
     }
     let name = m.atoms[a as usize].as_str();
@@ -3831,9 +3832,9 @@ pub(crate) fn builtin_value_absent(m: &Model, t: Tok, a: Atom) -> bool {
 /// keys. A plain store cannot change it (10.1.9.2 OrdinarySet step 2.a:
 /// non-writable: false; PutValue throws in strict code): the model still
 /// refuses any store that reaches the key on the token. Unknown code
-/// holding the realm and interpreted code refuse.
+/// beside an unseen module refuses (`Model::unseen_builtin_writer`).
 pub(crate) fn builtin_fn_own_length(m: &Model, t: Tok, a: Atom) -> bool {
-    if m.unit_mode || m.realm_held || m.interp_runs || m.is_private_atom(a) {
+    if m.unit_mode || m.unseen_builtin_writer() || m.is_private_atom(a) {
         return false;
     }
     let name = m.atoms[a as usize].as_str();
@@ -3867,10 +3868,10 @@ pub(crate) fn builtin_fn_own_length(m: &Model, t: Tok, a: Atom) -> bool {
 /// step 6) with only `length` and `name` own (10.2.9, 10.2.8): no own
 /// `call`; no store, accessor, escape or hard operation reached the key on
 /// `t` (`builtin_value_untouched`). The caller adds that no builtin
-/// prototype is written under `a`. Unknown code holding the realm and
-/// interpreted code refuse.
+/// prototype is written under `a`. Unknown code beside an unseen module
+/// refuses (`Model::unseen_builtin_writer`).
 pub(crate) fn builtin_fn_proto_method(m: &Model, t: Tok, a: Atom) -> bool {
-    if m.unit_mode || m.realm_held || m.interp_runs || m.is_private_atom(a) {
+    if m.unit_mode || m.unseen_builtin_writer() || m.is_private_atom(a) {
         return false;
     }
     let name = m.atoms[a as usize].as_str();

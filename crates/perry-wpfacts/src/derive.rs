@@ -2316,7 +2316,7 @@ fn judge(
         }
         if !m.unit_mode {
             if let Some(name) = intrinsic_callee(m, toks, prim) {
-                if !m.realm_held || !intrinsic_replaceable(m, toks) {
+                if !m.unseen_builtin_writer() {
                     return (
                         vec![name],
                         false,
@@ -2835,7 +2835,7 @@ fn judge(
             TokKind::NativeProto(_, Some(crate::model::BuiltinNs::Array))
                 if !s.is_call
                     && !m.unit_mode
-                    && !m.realm_held
+                    && !m.unseen_builtin_writer()
                     && crate::builtins::native_described(
                         m,
                         crate::builtins::NativeFamily::Array,
@@ -3569,12 +3569,11 @@ fn prim_throw_arms(prim: u16) -> Vec<String> {
 /// property under `key` that the description does not list: no program
 /// write or definition reaches a builtin prototype under it
 /// (`builtin_protos_unwritten`, `object_proto_unwritten`), no unknown code
-/// holds the realm, no interpreted code runs; not `__proto__` (the
+/// beside an unseen module (`Model::unseen_builtin_writer`); not `__proto__` (the
 /// `Object.prototype` accessor, B.2.2.1) and not a private name.
 fn builtin_chain_plain(m: &Model, key: &str, a: Atom) -> bool {
     !m.unit_mode
-        && !m.realm_held
-        && !m.interp_runs
+        && !m.unseen_builtin_writer()
         && !m.is_private_atom(a)
         && key != "__proto__"
         && builtin_protos_unwritten(m, None, a).is_ok()
@@ -4050,7 +4049,7 @@ fn builtin_protos_unwritten(
     // a builtin prototype's member the runtime lets a store replace may be
     // replaced by a write the solve does not replay (`realm_hold_tok`). Only
     // a final read survives it, as for `Verdict::IntrinsicCall`.
-    if fam.is_some() && !locked && m.realm_held && (m.unit_mode || m.unseen_module_runs) {
+    if fam.is_some() && !locked && m.unseen_builtin_writer() {
         return Err(
             "native member: unknown code holds the realm and may replace the member".into(),
         );
@@ -4668,29 +4667,8 @@ fn object_proto_unwritten(m: &Model, a: Atom) -> bool {
 
 /// [`Verdict::IntrinsicCall`]: the callee set is one `BuiltinFn` token of a
 /// named native (closed markers stand for their callers' values beside
-/// them), no ⊤, no primitive. Its name. The caller adds `!realm_held`.
-/// May unknown code that holds the realm (`realm_held`) replace the
-/// intrinsic callee in `toks` (`intrinsic_callee`)? A built-in prototype's
-/// member, yes. A namespace member (`Math.max`), no: under the closed world
-/// (owner 2026-11-14) that code is the runtime's natives, which replace no
-/// member of a namespace (owner decision 2026-11-18, R-GLOBAL step 3); only
-/// interpreted code or an unseen module does.
-fn intrinsic_replaceable(m: &Model, toks: &[Tok]) -> bool {
-    if m.interp_runs || m.unseen_module_runs {
-        return true;
-    }
-    !toks.iter().all(|&t| {
-        m.closed_marker(t)
-            || matches!(
-                m.toks[t as usize],
-                TokKind::BuiltinFn(Native::Member { identity, .. })
-                    if identity
-                        .rsplit_once('.')
-                        .is_some_and(|(n, _)| crate::builtins::ns_by_name(n).is_some())
-            )
-    })
-}
-
+/// them), no ⊤, no primitive. Its name. The caller adds
+/// `!unseen_builtin_writer` (INTERP PREMISE, owner 2026-11-29).
 fn intrinsic_callee(m: &Model, toks: &[Tok], prim: u16) -> Option<String> {
     if prim != 0 {
         return None;
@@ -4802,7 +4780,7 @@ pub(crate) fn namespace_callee(
     // (owner decision 2026-11-18, R-GLOBAL step 3); nor does interpreted code
     // (INTERP PREMISE, owner 2026-11-29); an unseen module may.
     if m.realm_held && m.unseen_module_runs {
-        return no("interpreted code holds the realm and may replace the member");
+        return no("an unseen module holds the realm and may replace the member");
     }
     if !crate::builtins::members::ns_declares(ns, &member) {
         return no("not a member the realm declares on the namespace");
