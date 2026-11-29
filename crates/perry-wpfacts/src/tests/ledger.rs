@@ -176,6 +176,9 @@ const VERDICT_REASON_FILES: &[&str] = &[
     "src/derive/site/lengths.rs",
     "src/derive/site/judge.rs",
     "src/derive/site/accessor.rs",
+    "src/derive/store/judge.rs",
+    "src/derive/store/sets.rs",
+    "src/derive/store/targets.rs",
 ];
 
 /// Every legacy verdict reason of `derive.rs` names a cause.
