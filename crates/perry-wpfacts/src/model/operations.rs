@@ -392,7 +392,7 @@ impl Model {
     /// program reaches an intrinsic only by its name, by a declared builtin
     /// result or by modeled reflection).
     pub(crate) fn foreign_code(&self) -> bool {
-        self.unit_mode || self.unseen_module_runs || self.interp_linked
+        self.unit_mode || self.unseen_module_runs
     }
 
     /// INTERP PREMISE (owner 2026-11-29): may code the analysis does not see

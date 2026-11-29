@@ -209,8 +209,7 @@ pub enum Verdict {
     /// receiver holds the key as an own property and the program writes
     /// the key onto no builtin prototype, neither itself nor through ⊤
     /// (`native_member`): the read/call names that intrinsic member.
-    /// Interpreted code is the guard word's (`ProgramFacts::interp_guard`),
-    /// as for T0.
+    /// Interpreted code writes no prototype member (owner rule 2026-11-29).
     NativeMember,
     T0Mono,
     T0Set,
@@ -542,8 +541,7 @@ pub fn derive(g: &mut Gen) -> (Vec<TemplateFacts>, Vec<SiteFacts>) {
     // A program-wide kill only for what the compiled program itself does:
     // an accessor it installs on `Object.prototype` (E23, any key). Dynamic
     // code is not a kill (decision 150): its data flow is ⊤, and what it can
-    // do to the intrinsic prototypes is the runtime's guard word
-    // (`ProgramFacts::interp_guard`).
+    // it writes no prototype member (owner rule 2026-11-29).
     let global = m
         .objproto_accessor
         .then(|| "E23 accessor installed on Object.prototype".to_string());

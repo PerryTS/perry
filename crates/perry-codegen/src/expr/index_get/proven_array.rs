@@ -161,7 +161,7 @@ impl RepRead {
 /// rep `rep` (`RepRead::kept`). Not with interpreted code in the program:
 /// the facts do not see its writes.
 fn kept(ctx: &FnCtx<'_>, rep: FactsArrRep, element_offset: u32) -> Option<bool> {
-    if element_offset == 0 || rep.at_rest || ctx.wpfacts.interp_guard {
+    if element_offset == 0 || rep.at_rest {
         return None;
     }
     ctx.wpfacts.inbounds_reads.get(&element_offset).copied()

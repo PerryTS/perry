@@ -43,7 +43,8 @@
 //!
 //! No fact for a site means its receiver may be anything, and the site is
 //! the ordinary method call (a real `Get` and `Call`). There is no fact at
-//! all in an aborted or per-unit solve or when interpreted code can run.
+//! all in an aborted or per-unit solve. Interpreted code is no gate (owner
+//! rule 2026-11-29).
 //!
 //! `PERRY_FACTS_TYPED_ARRAY_SITES=0` exports no typed-array fact (codegen
 //! then trusts the annotation, as before); `PERRY_FACTS_ARRAY_METHOD_SITES=0`
@@ -193,12 +194,10 @@ fn site_text(site: Site) -> String {
     }
 }
 
-/// Fill the method-site list of every module (module docs). `interpreted`:
-/// interpreted code can run (`ProgramFacts::interp_guard`).
+/// Fill the method-site list of every module (module docs).
 pub(crate) fn collect(
     g: &Gen<'_>,
     bindings: &mut [ModuleBindings],
-    interpreted: bool,
     sabotage: Option<&str>,
     mut probe: Option<&mut Vec<String>>,
 ) {
@@ -208,7 +207,7 @@ pub(crate) fn collect(
     let sabotage_typed_array = sabotage == Some("tasite");
     let sabotage_array_member = sabotage == Some("arraysite");
     let sabotage_collection = sabotage == Some("collsite");
-    if !(typed || array || collection) || m.aborted || m.unit_mode || interpreted {
+    if !(typed || array || collection) || m.aborted || m.unit_mode {
         return;
     }
     // A summarized body's node has one copy per instance (`Inst::fresh`):

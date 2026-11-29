@@ -75,7 +75,6 @@ pub(crate) struct Names {
 /// Local `id` has a named length by the facts.
 fn named(ctx: &FnCtx<'_>, id: u32) -> bool {
     !ctx.wpfacts_off
-        && !ctx.wpfacts.interp_guard
         && !crate::expr::typed_feedback_emission_enabled()
         && ctx.wpfacts.named_length_locals.contains(&id)
 }

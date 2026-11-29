@@ -86,7 +86,7 @@ fn interpreted_code_is_the_guard_not_a_kill() {
         console.log(d.y);
     "#;
     let pf = facts_with(src, interp_cfg());
-    assert!(pf.interp_guard.is_some());
+    assert!(pf.interp.is_some());
     assert_eq!(tmpl(&pf, "D").escape, None);
 }
 
@@ -100,6 +100,6 @@ fn interpreted_code_replaces_a_named_import_parent() {
     // prototype write.
     let src = format!("{PRELUDE}c.absent?.(d); new Function(k)();\nconsole.log(d.y);");
     let pf = facts_with(&src, interp_cfg());
-    assert!(pf.interp_guard.is_some());
+    assert!(pf.interp.is_some());
     assert!(tmpl(&pf, "C").escape.is_some());
 }

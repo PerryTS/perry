@@ -613,7 +613,7 @@ fn dynamic_code_reach_guards_instead_of_killing() {
     assert!(pf.dynamic_code_reach.disables_builtin_constants());
     assert!(pf.relations_text().unwrap().contains("dynamicreach 1"));
     assert!(pf
-        .interp_guard
+        .interp
         .as_deref()
         .unwrap()
         .contains("dynamic_code_reach"));
@@ -648,7 +648,7 @@ fn interpreted_function_is_a_summary_node() {
         "#,
         interp_cfg(),
     );
-    assert!(pf.interp_guard.is_some(), "{}", pf.dump_text());
+    assert!(pf.interp.is_some(), "{}", pf.dump_text());
     let kept = tmpl(&pf, "Kept");
     assert!(
         kept.prefix_stable && kept.fixed_layout,
@@ -689,7 +689,7 @@ fn top_call_connects_only_top_values() {
         interp_cfg(),
     );
     assert!(pf.stats.top_calls > 0);
-    assert!(pf.interp_guard.is_some());
+    assert!(pf.interp.is_some());
     let kept = tmpl(&pf, "Kept");
     assert!(kept.prefix_stable, "{}", pf.dump_text());
     assert!(field(kept, "x").readonly);

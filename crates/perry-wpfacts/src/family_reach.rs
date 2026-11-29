@@ -873,10 +873,6 @@ fn unknown_world(m: &Model, unit: bool) -> Option<String> {
         Some("L0:solve aborted".into())
     } else if m.widened {
         Some("L0:solve widened".into())
-    } else if m.interp_runs {
-        Some("L1:interpreted code may run".into())
-    } else if let Some(why) = &m.dyn_eval {
-        Some(format!("L1:dynamic code ({why})"))
     } else if m.top_calls > 0 {
         Some(format!(
             "L1:{} calls of unknown function values",

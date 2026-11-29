@@ -650,7 +650,7 @@ pub fn note_global_holder(m: &mut Model, t: Tok) {
 /// member, the module's own `require` and the global object are not members
 /// it replaces (owner decisions 2026-11-18, closed world 11-14).
 fn realm_replaced(m: &Model, np: Tok, a: Atom) -> bool {
-    if !m.realm_held {
+    if !m.unseen_builtin_writer() {
         return false;
     }
     // A built-in family's own prototype (`Buffer.prototype`,
@@ -2361,7 +2361,7 @@ fn chain_writes(
     holder: &dyn Fn(Tok) -> bool,
     keyed: &dyn Fn(Option<Atom>) -> bool,
 ) -> Option<String> {
-    if m.realm_held {
+    if m.unseen_builtin_writer() {
         return Some("unknown code holds the realm".to_string());
     }
     // An `ObjectProto` entry counts only where the write may land on

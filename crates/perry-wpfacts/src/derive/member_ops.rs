@@ -24,13 +24,11 @@ impl crate::MemberOpFacts {
 pub(crate) fn member_op_facts(
     g: &crate::gen::Gen,
     bindings: &[crate::bindings::ModuleBindings],
-    interpreted: bool,
 ) -> Vec<crate::MemberOpFacts> {
     let m = &g.m;
     let copies = element::run_copies(m);
     let elisions = !m.aborted
         && !m.unit_mode
-        && !interpreted
         && !matches!(
             std::env::var("PERRY_FACTS_ELIDE").as_deref(),
             Ok("0" | "off" | "false")

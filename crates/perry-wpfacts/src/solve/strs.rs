@@ -795,7 +795,7 @@ impl Model {
     /// `valueOf` on `Object.prototype` either (the `valueOf` that hint
     /// tries first is inherited from there and returns the function).
     pub(crate) fn native_fn_text(&mut self, t: Tok, number: bool) -> bool {
-        if self.realm_held || t == TOP || self.is_marker(t) {
+        if self.unseen_builtin_writer() || t == TOP || self.is_marker(t) {
             return false;
         }
         let callable = match self.toks[t as usize] {
@@ -1049,7 +1049,7 @@ impl Model {
                     }
                 }
                 plain = true;
-            } else if !self.realm_held && self.native_fn_text(t, false) {
+            } else if self.native_fn_text(t, false) {
                 native = true;
             } else {
                 return None;
@@ -1196,7 +1196,7 @@ impl Model {
         if empty(self, repl) {
             return None;
         }
-        if self.realm_held {
+        if self.unseen_builtin_writer() {
             return Some(STRS_TOP);
         }
         let lit = match self.toks[t as usize] {

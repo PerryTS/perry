@@ -200,13 +200,12 @@ pub(crate) fn certify(pf: &mut ProgramFacts, g: &Gen<'_>, cfg: &crate::FactsConf
     if cfg.unit
         || pf.stats.aborted
         || !elide_enabled()
-        || (pf.interp_guard.is_some() && pf.sabotage.as_deref() != Some("unchecked"))
     {
         return;
     }
     // Witness routes and sabotage can still use lookup elisions, but cannot
     // certify the audited, unguarded route into the exact method body.
-    let direct = !cfg.verify_facts && pf.interp_guard.is_none() && pf.sabotage.is_none();
+    let direct = !cfg.verify_facts && pf.sabotage.is_none();
     for s in &mut pf.sites {
         if !s.is_call
             || s.top
