@@ -394,9 +394,14 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
         {
             crate::array::note_realm_intrinsic(declaration.identity, 0, closure_ptr as usize);
             // Its declared statics are own keys its base Function shape does
-            // not list: FunctionDictionary, so no read site proves one absent
-            // (the read reaches the bag and births the family).
-            if !declaration.statics.is_empty() {
+            // not list, and an interface child's parent constructor is linked
+            // only in its birth: FunctionDictionary, so no read site proves
+            // one of those keys absent (the read reaches the bag and births
+            // the family).
+            let inherits_constructor = INTERFACE_PARENTS
+                .iter()
+                .any(|&(child, _, inherits)| inherits && child == name);
+            if !declaration.statics.is_empty() || inherits_constructor {
                 unsafe { crate::closure::shape::closure_become_dictionary(closure_ptr.cast()) };
             }
             crate::value::js_nanbox_pointer(closure_ptr as i64)

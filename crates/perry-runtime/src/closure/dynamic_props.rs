@@ -319,8 +319,16 @@ pub(crate) fn closure_get_dynamic_prop_keyed(
     // #36 / #321: own prop miss on a closure with a recorded [[Prototype]]
     // (`Object.setPrototypeOf(closure, protoObj)`): that chain's [[Get]], out
     // of line ([`closure_proto_chain_get`]), so this read's common path does
-    // not carry the walk.
+    // not carry the walk. An unborn lazy builtin constructor links to its
+    // parent in its birth.
+    // SAFETY: `ptr` is a proven, live closure cell.
+    unsafe { crate::object::birth_unborn_family_of(ptr) };
     if let Some(proto_bits) = closure_static_prototype(ptr) {
+        // `__proto__` is `Object.prototype`'s accessor over the receiver's own
+        // link, never a read of the key on the parent.
+        if prop == "__proto__" {
+            return f64::from_bits(proto_bits);
+        }
         if let Some(v) = closure_proto_chain_get(ptr, proto_bits, prop, key) {
             return v;
         }
