@@ -9,14 +9,11 @@ open app.html
 
 See **[WebAssembly / Web](wasm.md)** for the full documentation: how it works, supported features, UI mapping, FFI, threading, limitations, and examples.
 
-## Why one target instead of two?
+## One target, two names
 
-Perry used to have two browser backends:
+`--target web` is parsed as `--target wasm`: both are routed to `compile_for_wasm`, which runs the `perry-codegen-wasm` backend. The CLI has no JavaScript-emitting browser backend, so `--target web` never produces a transpiled `.js` application; the output is the same HTML + WASM bundle as `--target wasm`.
 
-- `--target web` (`perry-codegen-js`) — transpiled HIR to JavaScript
-- `--target wasm` (`perry-codegen-wasm`) — compiled HIR to WebAssembly
-
-These were consolidated into the WASM target so browser apps get near-native performance, FFI imports, and Web Worker threading without needing a separate JS-emit pipeline. The DOM widget runtime that the old `--target web` provided is now embedded in `wasm_runtime.js`. Both flags route through `perry-codegen-wasm` and produce identical HTML output.
+Browser apps therefore get near-native performance, FFI imports, and Web Worker threading. The DOM widget runtime is embedded in `wasm_runtime.js`.
 
 ## Next Steps
 

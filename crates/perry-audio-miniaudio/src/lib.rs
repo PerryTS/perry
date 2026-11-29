@@ -42,18 +42,9 @@ type MaResult = c_int;
 const MA_SUCCESS: MaResult = 0;
 
 const MA_SOUND_FLAG_STREAM: c_uint = 0x00000001;
-#[allow(dead_code)] // miniaudio ma_sound_flags bit; only MA_SOUND_FLAG_STREAM is ever passed
-const MA_SOUND_FLAG_DECODE: c_uint = 0x00000002;
-#[allow(dead_code)] // miniaudio ma_sound_flags bit; only MA_SOUND_FLAG_STREAM is ever passed
-const MA_SOUND_FLAG_ASYNC: c_uint = 0x00000004;
-#[allow(dead_code)] // miniaudio ma_sound_flags bit; only MA_SOUND_FLAG_STREAM is ever passed
-const MA_SOUND_FLAG_NO_DEFAULT_ATTACHMENT: c_uint = 0x00000010;
 
 extern "C" {
     fn ma_engine_init(config: *const c_void, engine: *mut c_void) -> MaResult;
-    // miniaudio engine teardown; the engine lives for the whole process, so nothing calls it
-    #[allow(dead_code)]
-    fn ma_engine_uninit(engine: *mut c_void);
     fn ma_engine_set_volume(engine: *mut c_void, volume: c_float) -> MaResult;
     fn ma_engine_start(engine: *mut c_void) -> MaResult;
     fn ma_engine_stop(engine: *mut c_void) -> MaResult;
@@ -197,8 +188,6 @@ struct SoundEntry {
 struct VoiceEntry {
     sound: MaBox<MA_SOUND_SIZE>,
     sound_idx: usize,
-    #[allow(dead_code)] // copied from the sound entry when the voice starts; nothing reads it back
-    bus_handle: f64,
     is_playing: bool,
     is_paused: bool,
     looping: bool,
@@ -611,7 +600,6 @@ pub extern "C" fn perry_audio_play(
     let entry = VoiceEntry {
         sound: voice_sound,
         sound_idx,
-        bus_handle: bus_h,
         is_playing: true,
         is_paused: false,
         looping,

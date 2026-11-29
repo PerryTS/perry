@@ -1659,11 +1659,6 @@ pub struct NativeAddonModule {
 pub struct NativeLibraryManifest {
     /// Package module name (e.g., "@honeide/editor")
     pub module: String,
-    /// Resolved package directory path
-    // #854: set when parsing a native-library manifest; not read back yet
-    // but part of the NativeLibraryManifest record.
-    #[allow(dead_code)]
-    pub package_dir: PathBuf,
     /// `perry.nativeLibrary.abiVersion` — semver range the wrapper
     /// declares it was built against. Validated against the bundled
     /// `perry-ffi`'s version (#466 Phase 2). `None` is permitted
