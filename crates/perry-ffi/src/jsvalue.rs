@@ -520,8 +520,11 @@ pub fn object_record_field(value: JsValue, key: &str) -> JsValue {
 /// # Safety
 /// record is a rooted, mutable opaque binding record inaccessible to JS.
 pub unsafe fn object_record_set(record: JsValue, key: &str, value: JsValue) -> bool {
-    record.is_pointer()
-        && js_object_record_set_by_bytes(record.as_pointer(), key.as_ptr(), key.len(), value) != 0
+    unsafe {
+        record.is_pointer()
+            && js_object_record_set_by_bytes(record.as_pointer(), key.as_ptr(), key.len(), value)
+                != 0
+    }
 }
 
 /// Compute `(packed_keys_bytes, shape_id)` for use with

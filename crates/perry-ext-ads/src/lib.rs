@@ -88,6 +88,7 @@
 //! one `await` site without juggling `try`/`catch` and
 //! `.then(onFulfilled, onRejected)` branches. The bcrypt / argon2
 //! / google-auth wrappers follow the same convention.
+#![deny(unsafe_op_in_unsafe_fn)]
 
 use perry_ffi::{read_string, spawn_blocking, JsPromise, JsString, StringHeader};
 
@@ -377,8 +378,10 @@ mod platform {
 /// `StringHeader`. The runtime guarantees this when it dispatches
 /// `NA_STR` args.
 unsafe fn str_arg_to_owned(ptr: *const StringHeader) -> String {
-    let handle = JsString::from_raw(ptr as *mut StringHeader);
-    read_string(handle).map(str::to_owned).unwrap_or_default()
+    unsafe {
+        let handle = JsString::from_raw(ptr as *mut StringHeader);
+        read_string(handle).map(str::to_owned).unwrap_or_default()
+    }
 }
 
 /// `js_ads_interstitial_load(unitId)` — preload an interstitial
@@ -388,11 +391,13 @@ unsafe fn str_arg_to_owned(ptr: *const StringHeader) -> String {
 pub unsafe extern "C" fn js_ads_interstitial_load(
     unit_id: *const StringHeader,
 ) -> *mut perry_ffi::Promise {
-    let unit_id = str_arg_to_owned(unit_id);
-    let promise = JsPromise::new();
-    let raw = promise.as_raw();
-    platform::interstitial_load(promise, unit_id);
-    raw
+    unsafe {
+        let unit_id = str_arg_to_owned(unit_id);
+        let promise = JsPromise::new();
+        let raw = promise.as_raw();
+        platform::interstitial_load(promise, unit_id);
+        raw
+    }
 }
 
 /// `js_ads_interstitial_show()` — present the previously-loaded
@@ -411,11 +416,13 @@ pub extern "C" fn js_ads_interstitial_show() -> *mut perry_ffi::Promise {
 pub unsafe extern "C" fn js_ads_rewarded_load(
     unit_id: *const StringHeader,
 ) -> *mut perry_ffi::Promise {
-    let unit_id = str_arg_to_owned(unit_id);
-    let promise = JsPromise::new();
-    let raw = promise.as_raw();
-    platform::rewarded_load(promise, unit_id);
-    raw
+    unsafe {
+        let unit_id = str_arg_to_owned(unit_id);
+        let promise = JsPromise::new();
+        let raw = promise.as_raw();
+        platform::rewarded_load(promise, unit_id);
+        raw
+    }
 }
 
 /// `js_ads_rewarded_show()` — present the previously-loaded
@@ -450,9 +457,11 @@ pub unsafe extern "C" fn js_ads_banner_create(
     unit_id: *const StringHeader,
     size_key: *const StringHeader,
 ) -> f64 {
-    let unit_id = str_arg_to_owned(unit_id);
-    let size_key = str_arg_to_owned(size_key);
-    platform::banner_create(unit_id, size_key) as f64
+    unsafe {
+        let unit_id = str_arg_to_owned(unit_id);
+        let size_key = str_arg_to_owned(size_key);
+        platform::banner_create(unit_id, size_key) as f64
+    }
 }
 
 /// `js_ads_banner_destroy(handle)` — release the banner.
