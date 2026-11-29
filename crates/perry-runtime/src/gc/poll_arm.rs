@@ -37,7 +37,7 @@
 //! more than return. **Zero is a proof that the poll is a no-op**, which is what
 //! lets both ends skip the work on a single ordinary load: codegen emits the
 //! load inline and branches around the call entirely
-//! (`perry-codegen/src/stmt/loops.rs::emit_gc_loop_safepoint`), and the runtime
+//! (`perry-codegen/src/stmt/loops/safepoint.rs::emit_gc_loop_safepoint`), and the runtime
 //! entry point re-checks it so a module compiled by any other path still gets
 //! the cheap answer.
 //!
