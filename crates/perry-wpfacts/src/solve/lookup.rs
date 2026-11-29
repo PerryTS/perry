@@ -2433,6 +2433,7 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Node(recv),
             args,
             spread: vec![],

@@ -489,6 +489,7 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Tok(t),
             args,
             spread: vec![],

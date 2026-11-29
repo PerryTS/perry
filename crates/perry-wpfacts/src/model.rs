@@ -833,12 +833,32 @@ pub enum ThisArg {
     Tok(Tok),
 }
 
+/// Rule SPREAD-POS (ECMA-262 13.3.8.1 ArgumentListEvaluation, 23.1.5.1):
+/// a call whose one spread is its last argument, after `fixed` plain ones.
+/// The call itself carries what it reads by position (`Gen::call_args`):
+/// `src` holds the tokens of the spread value whose iteration is read by
+/// index (`Cons::SpreadPosSrc`), `joined` what iterating every other value
+/// yields (`Cons::SpreadOther`). Nodes of the caller's body, mapped like the
+/// arguments: no heap location holds the spread value for the call, so a
+/// rest array spread on stays the body's own per-run birth.
+/// `tm`: the template of the call's own `spread-args` List; a token of any
+/// other template on the spread node binds the join (`Cons::SpreadForeign`).
+#[derive(Clone, Copy, Debug)]
+pub struct SpreadPosArgs {
+    pub fixed: u32,
+    pub tm: TmplId,
+    pub src: NodeId,
+    pub joined: NodeId,
+}
+
 #[derive(Clone, Debug)]
 pub struct CallSite {
     pub this: ThisArg,
     pub args: Vec<NodeId>,
     /// Spread argument arrays: their elements may land in any parameter.
     pub spread: Vec<NodeId>,
+    /// Rule SPREAD-POS: the positional reads of the call's one last spread.
+    pub spread_pos: Option<SpreadPosArgs>,
     /// No spread precedes `args[0]`: it is the call's first argument
     /// (`f(x, ...s)`). False where generation did not see the argument
     /// list; a call without a spread has its first argument fixed anyway.
@@ -2164,6 +2184,16 @@ pub struct Model {
     /// Rest parameter arrays (`Model::is_rest_arr`): index-exact
     /// (`Model::index_slot`) from their birth.
     pub rest_param_tmpls: crate::pts::FxHashSet<TmplId>,
+    /// Rule ARGS-POS: `arguments` templates whose objects are index-exact
+    /// (`Model::is_index_exact`) from their birth: an unmapped object
+    /// (strict code, ECMA-262 10.4.4.6) or a mapped one of a function with no
+    /// formal parameter (10.4.4.7 maps no index). A call without a spread
+    /// argument stores argument `i` at index `i` only (CreateDataProperty).
+    pub args_exact_tmpls: crate::pts::FxHashSet<TmplId>,
+    /// Rule SPREAD-POS: (token, dst) of each `Cons::SpreadOther` that held a
+    /// positional token back (`spread_positional`), looked at again in
+    /// `settle_spread_other`.
+    pub spread_other_held: Vec<(Tok, NodeId)>,
     /// DEADFN15: the function whose rest parameter makes template `tm`.
     pub rest_owner: std::collections::HashMap<TmplId, FnIdx>,
     /// DEADFN15: the function and loop depth of each source call site.
@@ -2380,9 +2410,10 @@ pub struct Model {
     /// (`CtorPhase::birth_defines`), on the defining class's template.
     pub birth_attrs: FxHashMap<(TmplId, Atom), u8>,
     pub hard: FxHashMap<Tok, (Hard, u32)>,
-    /// Tokens HARD only through named data definitions (rule D1): their
-    /// any-key field has no "written by unknown code" seed yet; the first
-    /// HARD mark of another kind gives it (`mark_hard_as`).
+    /// Tokens HARD only through named data definitions (rule D1) and
+    /// deletes (DELSEED1: a delete stores no value): their any-key field has
+    /// no "written by unknown code" seed yet; the first HARD mark of another
+    /// kind gives it (`mark_hard_as`).
     pub hard_unseeded: crate::pts::FxHashSet<Tok>,
     pub escaped: FxHashMap<Tok, u32>,
     /// `escaped` as a bitset by token (the hot membership test).

@@ -673,6 +673,40 @@ impl Model {
             }
             // Rule RP2-false: the array arm sees only a value the runtime
             // may take it for (`solve/record_entry.rs`); a primitive never.
+            // Rule SPREAD-POS: a token the call binds by position is held
+            // back from the join (`solve/record_entry.rs`).
+            Cons::SpreadOther { dst } => {
+                for &t in toks {
+                    if self.spread_positional(t) {
+                        if !self.spread_other_held.contains(&(t, dst)) {
+                            self.spread_other_held.push((t, dst));
+                        }
+                    } else {
+                        self.add_tok(dst, t);
+                    }
+                }
+                if prim != 0 {
+                    let strs = self.nodes[n as usize].strs;
+                    let saved = self.cur_range.replace(self.rg(n));
+                    self.add_s(dst, &[], prim, strs);
+                    self.cur_range = saved;
+                }
+            }
+            Cons::SpreadForeign { tm, dst } => {
+                for &t in toks {
+                    let own = t != TOP && matches!(self.toks[t as usize], TokKind::Obj(x, _) if x == tm);
+                    if !own {
+                        self.add_tok(dst, t);
+                    }
+                }
+            }
+            Cons::SpreadPosSrc { dst } => {
+                for &t in toks {
+                    if self.spread_pos_kind(t) {
+                        self.add_tok(dst, t);
+                    }
+                }
+            }
             Cons::ArrayRecordEntry { dst } => {
                 for &t in toks {
                     if self.array_arm_may_see(t) {

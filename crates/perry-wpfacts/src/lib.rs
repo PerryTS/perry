@@ -72,6 +72,7 @@ mod summary;
 #[cfg(test)]
 mod tests;
 pub mod topstop;
+mod trunc_locals;
 mod units;
 mod unksrc;
 mod zero_sign;
@@ -1236,6 +1237,17 @@ fn compute_act<'a>(
         rest_elems::mark_fields(&g.m, &mut templates);
     }
     let mut bindings = bindings::collect(&g);
+    // NXETAG1: TRUNC-ONLY locals take the facts of the program whose
+    // writes of them are `| 0` (`trunc_locals`); before every pass that
+    // reads a binding's representation.
+    let mut trunc_probe = Vec::new();
+    if !g.m.aborted && g.int_ranges {
+        trunc_locals::collect(
+            &g.modules,
+            &mut bindings,
+            cfg.diagnostics.then_some(&mut trunc_probe),
+        );
+    }
     rest_elems::export(&g, &mut bindings);
     records::export(&g, &mut bindings);
     fill_births::export(&g.m, &mut bindings);
@@ -1250,6 +1262,7 @@ fn compute_act<'a>(
     let mut rep_probe = if cfg.diagnostics && !g.m.aborted {
         let mut p = bindings::rep_probe(&g);
         p.extend(rest_lanes);
+        p.extend(std::mem::take(&mut trunc_probe));
         p.extend(literal_strings::probe(&g, &templates));
         p.extend(booleans::probe(&g, &templates));
         if g.m.zero_sign {

@@ -28,7 +28,8 @@ fn reads(pf: &crate::ProgramFacts, key: &str) -> Vec<crate::Verdict> {
 // `this.k` in C.m runs on c, c2 and d; d is hard (a delete), so the site is
 // refused and judged again behind the guard. c2, an instance of exactly C,
 // lost `k`: the guard admits it, so the read is no T0 over the layout of C.
-// node prints `1 undefined 1`.
+// It is own data or absent on every receiver (a delete stores nothing,
+// OWNABS1): that claim names no slot. node prints `1 undefined 1`.
 const HARD_INSTANCE: &str = r#"
 class C { k = 1; m(): any { return this.k; } }
 class D extends C { y = 2; }
@@ -46,7 +47,10 @@ fn guardsound1_hard_instance_of_exactly_c() {
     let v = reads(&pf, "k");
     assert!(!v.is_empty(), "{}", pf.dump_text());
     assert!(
-        v.iter().all(|x| matches!(x, crate::Verdict::No(_))),
+        v.iter().all(|x| matches!(
+            x,
+            crate::Verdict::No(_) | crate::Verdict::OwnDataOrAbsent
+        )),
         "{v:?}"
     );
 }

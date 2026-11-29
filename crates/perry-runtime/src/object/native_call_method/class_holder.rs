@@ -23,16 +23,46 @@
 
 use super::*;
 
-/// The name being called.
+/// The name being called, with what its call site already proved about it.
+///
+/// A compiled call site names its method by an immutable codegen descriptor
+/// (`string::StaticDispatchString`): the bytes of an image string, their
+/// FNV-1a hash (`key_bytes_hash`) and whether they are WTF-8. The descriptor
+/// is the proof, so nothing here re-derives it: `text` is the name as a
+/// `&str` when the bytes are known valid UTF-8, `atom` is the image atom the
+/// bytes live in (a canonical key list holds its text's atom, so the key
+/// compare accepts it by identity), and `hash` is the precomputed hash every
+/// hashed key index takes. A name built from bare bytes carries none of
+/// these and every consumer derives them as before.
 #[derive(Clone, Copy)]
 pub(crate) struct MethodKey<'a> {
     pub(crate) bytes: &'a [u8],
+    /// `bytes` as text, when the call site proved them valid UTF-8.
+    pub(crate) text: Option<&'a str>,
+    /// The property atom holding `bytes`, or null.
+    pub(crate) atom: *const crate::StringHeader,
+    /// `key_bytes_hash(bytes)`, when the call site carries it.
+    pub(crate) hash: Option<u64>,
 }
 
 impl<'a> MethodKey<'a> {
     #[inline]
     pub(crate) fn bytes(bytes: &'a [u8]) -> Self {
-        MethodKey { bytes }
+        MethodKey {
+            bytes,
+            text: None,
+            atom: std::ptr::null(),
+            hash: None,
+        }
+    }
+
+    /// The name as text: the proven `text`, else the bytes validated.
+    #[inline]
+    pub(crate) fn text(&self) -> Option<&'a str> {
+        match self.text {
+            Some(text) => Some(text),
+            None => std::str::from_utf8(self.bytes).ok(),
+        }
     }
 }
 
@@ -68,7 +98,9 @@ const INDEXED_SCAN_MIN_KEYS: u32 = 24;
 
 /// The position of `key` among the first `count` keys of `keys`, scanned back
 /// to front (#10595: the most-derived duplicate wins): atom identity, then
-/// bytes. Allocation-free.
+/// bytes. An entry that IS the call site's atom has its bytes by identity, so
+/// only the other entries of the same length are compared byte by byte.
+/// Allocation-free.
 ///
 /// # Safety
 /// `keys` is null or a live key list.
@@ -83,7 +115,7 @@ pub(crate) unsafe fn key_position(
         return None;
     }
     if count >= INDEXED_SCAN_MIN_KEYS {
-        return own_slot::find_method_slot(keys_view, count, key.bytes);
+        return own_slot::find_method_slot_hashed(keys_view, count, key.bytes, key.hash);
     }
     let (slots, len) = crate::object::keys_array_dense_slots_resolved(keys);
     if slots.is_null() {
@@ -91,12 +123,16 @@ pub(crate) unsafe fn key_position(
     }
     let n = (count as usize).min(len);
     let want = key.bytes;
+    let atom = key.atom as u64;
     let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     for i in (0..n).rev() {
         let bits = (*slots.add(i)).to_bits();
         match bits >> 48 {
             0x7FFF => {
                 let sp = (bits & crate::value::POINTER_MASK) as *const crate::StringHeader;
+                if sp as u64 == atom && atom != 0 {
+                    return Some(i as u32);
+                }
                 if !sp.is_null()
                     && (*sp).byte_len as usize == want.len()
                     && std::slice::from_raw_parts(crate::string::string_data(sp), want.len())
@@ -234,7 +270,7 @@ unsafe fn chain_method_admitting(
         let word = (*holder).parent_class_id;
         let static_family = crate::object::layout_desc::word_in_layout_index(word);
         let mut family = if static_family {
-            crate::object::layout_desc::family_own_key(holder, key.bytes)
+            crate::object::layout_desc::family_own_key_hashed(holder, key.bytes, key.hash)
         } else {
             None
         };
@@ -250,7 +286,7 @@ unsafe fn chain_method_admitting(
             if let Some(d) = crate::object::layout_desc::evaluation_layout_desc(
                 record.family_desc_index_plus_one(),
             ) {
-                family = crate::object::layout_desc::desc_own_key(d, key.bytes, None);
+                family = crate::object::layout_desc::desc_own_key(d, key.bytes, key.hash);
                 if let Some(data) = family_data(family) {
                     return data;
                 }
@@ -638,12 +674,18 @@ pub(crate) fn name_is_not_a_prototype_method(name: &[u8]) -> bool {
     name.is_empty() || is_non_property_member_name(name)
 }
 
-/// The fast form of a class instance's method call at the top of the tower:
-/// an ordinary class instance (the receiver predicate the tower's per-receiver
-/// probes reduce to, [`class_receiver_fast_guard`]) whose prototype exists, a
-/// chain whose shapes name a DATA property for the name, holding a compiled
-/// user function that takes the call's arguments as they are. Anything else
-/// returns `None` and the tower runs.
+/// The fast form of an ordinary receiver's method call at the top of the
+/// tower: `[[Get]](recv, name)` (10.1.8.1) read as ONE walk of shapes, then
+/// Call (13.3.6.2) with `recv` as `this`, when the walk names a DATA property
+/// holding a compiled user function that takes the call's arguments as they
+/// are. Anything else returns `None` and the tower runs.
+///
+/// The receiver passes the predicate the tower's per-receiver probes reduce
+/// to: an ordinary class instance ([`class_receiver_fast_guard`]: its own keys
+/// lack the name, the walk starts at the prototype its ShapeId names), or an
+/// ordinary object of no class ([`ordinary_receiver_fast_guard`]: the walk
+/// starts at the receiver itself, whose shape lists its own keys, and follows
+/// the links each holder's shape or own link word names, [`next_holder`]).
 ///
 /// # Safety
 /// `args_ptr` holds `args_len` values.
@@ -655,8 +697,6 @@ pub(super) unsafe fn try_class_holder_fast_dispatch(
     args_len: usize,
 ) -> Option<f64> {
     let name = key.bytes;
-    let recv = class_receiver_guard(object, key)?;
-    let obj_addr = recv.addr;
     // `constructor` is the class itself, which the tower's call path
     // reports as not callable without `new`.
     if name_is_not_a_prototype_method(name) || name == b"constructor" {
@@ -665,10 +705,12 @@ pub(super) unsafe fn try_class_holder_fast_dispatch(
     if is_iterator_helper_name(name) {
         return None;
     }
-    let start = if recv.recorded_prototype.is_null() {
-        guarded_class_instance_prototype(obj_addr as *const ObjectHeader)
-    } else {
-        recv.recorded_prototype
+    let start = match class_receiver_guard(object, key) {
+        Some(recv) if recv.recorded_prototype.is_null() => {
+            guarded_class_instance_prototype(recv.addr as *const ObjectHeader)
+        }
+        Some(recv) => recv.recorded_prototype,
+        None => super::ordinary_receiver_fast_guard(object)?,
     };
     if start.is_null() {
         return None;
@@ -737,7 +779,7 @@ unsafe fn compiled_user_method(
 /// the tower keeps)? A compiled body is user code by construction; anything
 /// else asks the borrowed-builtin classifier.
 #[inline]
-fn is_user_function_value(value: u64, name: &[u8]) -> bool {
+fn is_user_function_value(value: u64, key: &MethodKey<'_>) -> bool {
     if value & !crate::value::POINTER_MASK == crate::value::POINTER_TAG {
         let addr = (value & crate::value::POINTER_MASK) as usize;
         if crate::closure::is_closure_ptr(addr) {
@@ -753,15 +795,15 @@ fn is_user_function_value(value: u64, name: &[u8]) -> bool {
             }
         }
     }
-    std::str::from_utf8(name)
-        .is_ok_and(|name| crate::array::value_is_own_user_method(f64::from_bits(value), name))
+    key.text()
+        .is_some_and(|name| crate::array::value_is_own_user_method(f64::from_bits(value), name))
 }
 
 /// The receiver predicate of the fast call (see [`class_receiver_fast_guard`]),
 /// with the own-key absence decided by the receiver's key list.
 #[inline]
 unsafe fn class_receiver_guard(object: f64, key: &MethodKey<'_>) -> Option<super::ClassReceiver> {
-    super::class_receiver_fast_guard(object, key.bytes)
+    super::class_receiver_fast_guard_keyed(object, key)
 }
 
 /// Call `value` (a property value the chain answered) as `recv`'s method,
@@ -841,11 +883,11 @@ pub(crate) unsafe fn class_instance_method_value(
     key: &MethodKey<'_>,
 ) -> Option<u64> {
     let value = class_instance_property_value(recv, key)?;
-    let name = std::str::from_utf8(key.bytes).ok()?;
+    let name = key.text()?;
     if super::is_self_redispatching_proto_method(f64::from_bits(value), name) {
         return None;
     }
-    is_user_function_value(value, key.bytes).then_some(value)
+    is_user_function_value(value, key).then_some(value)
 }
 
 /// A class member that is not a string-keyed property of its prototype: a
@@ -903,12 +945,16 @@ pub(crate) unsafe fn call_class_instance_member(
     recv: &crate::gc::RuntimeHandle,
     arg_handles: &[crate::gc::RuntimeHandle],
     class_id: u32,
+    key: &MethodKey<'_>,
     method_name: &str,
     args_ptr: *const f64,
     args_len: usize,
 ) -> Option<f64> {
     if class_id != 0 && !name_is_not_a_prototype_method(method_name.as_bytes()) {
-        let key = MethodKey::bytes(method_name.as_bytes());
+        let key = MethodKey {
+            text: Some(method_name),
+            ..*key
+        };
         let value = class_instance_method_value(recv, &key)?;
         let args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(arg_handles);
         return Some(call_chain_value(value, recv, args.as_ptr(), args.len()));

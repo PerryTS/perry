@@ -277,6 +277,9 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::NotNull { .. }
  | Cons::RecordEntry { .. }
  | Cons::ArrayRecordEntry { .. }
+ | Cons::SpreadOther { .. }
+ | Cons::SpreadPosSrc { .. }
+ | Cons::SpreadForeign { .. }
         | Cons::TypeIs { .. }
         | Cons::NotUndefined { .. }
         | Cons::Guard { .. }
@@ -439,6 +442,9 @@ fn array_use(c: &Cons, m: &Model) -> Use {
         | Cons::NotNull { .. }
         | Cons::RecordEntry { .. }
         | Cons::ArrayRecordEntry { .. }
+        | Cons::SpreadOther { .. }
+        | Cons::SpreadPosSrc { .. }
+        | Cons::SpreadForeign { .. }
         | Cons::TypeIs { .. }
         | Cons::NotUndefined { .. }
         | Cons::Guard { .. }
@@ -1381,6 +1387,9 @@ impl<'a, 'g> Scan<'a, 'g> {
                                     | Cons::NotNull { .. }
                                     | Cons::RecordEntry { .. }
                                     | Cons::ArrayRecordEntry { .. }
+                                    | Cons::SpreadOther { .. }
+                                    | Cons::SpreadPosSrc { .. }
+                                    | Cons::SpreadForeign { .. }
                                     | Cons::TypeIs { .. }
                                     | Cons::NotUndefined { .. }
                                     | Cons::Guard { .. }
@@ -1952,6 +1961,9 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::NotNull { .. }
                 | Cons::RecordEntry { .. }
                 | Cons::ArrayRecordEntry { .. }
+                | Cons::SpreadOther { .. }
+                | Cons::SpreadPosSrc { .. }
+                | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
                 | Cons::NotUndefined { .. }
                 | Cons::Guard { .. }
