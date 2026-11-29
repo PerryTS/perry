@@ -20,7 +20,7 @@ fn receiver(this: JsThis) -> *mut ObjectHeader {
     crate::fs::validate::throw_type_error_with_code("Illegal invocation", "ERR_INVALID_THIS")
 }
 
-fn option(value: f64, name: &[u8]) -> f64 {
+pub(super) fn option(value: f64, name: &[u8]) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
     let name = key(name);

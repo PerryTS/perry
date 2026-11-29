@@ -34,6 +34,21 @@ pub(crate) fn construct_message_event(args: &[f64]) -> f64 {
         |run| run(args),
     )
 }
+static CONSTRUCT_CLOSE_EVENT: Hook<fn(&[f64]) -> f64> = Hook::empty();
+pub(crate) fn construct_close_event(args: &[f64]) -> f64 {
+    CONSTRUCT_CLOSE_EVENT.get().map_or_else(
+        || f64::from_bits(crate::value::TAG_UNDEFINED),
+        |run| run(args),
+    )
+}
+static CLOSE_EVENT: Hook<fn(bool, u16, f64) -> f64> = Hook::empty();
+/// The `close` event a WebSocket dispatches.
+pub fn close_event(was_clean: bool, code: u16, reason: f64) -> f64 {
+    CLOSE_EVENT.get().map_or_else(
+        || f64::from_bits(crate::value::TAG_UNDEFINED),
+        |run| run(was_clean, code, reason),
+    )
+}
 static MESSAGE_EVENT: Hook<fn(f64) -> f64> = Hook::empty();
 pub fn message_event(data: f64) -> f64 {
     MESSAGE_EVENT.get().map_or_else(
@@ -370,6 +385,8 @@ fn register_roots() {
 pub(crate) fn install() {
     crate::perry_install_once!({
         CONSTRUCT_MESSAGE_EVENT.set(crate::event_target::message_event::construct);
+        CONSTRUCT_CLOSE_EVENT.set(crate::event_target::close_event::construct);
+        CLOSE_EVENT.set(crate::event_target::close_event::delivery);
         MESSAGE_EVENT.set(crate::event_target::message_event::delivery);
         MESSAGE_EVENT_WITH_PORTS.set(crate::event_target::message_event::delivery_with_ports);
         NODE_MESSAGE_EVENT.set(crate::event_target::message_event::node_delivery);

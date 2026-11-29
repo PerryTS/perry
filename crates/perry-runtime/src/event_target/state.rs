@@ -30,6 +30,9 @@ pub(crate) const MESSAGE_ORIGIN: u32 = 27;
 pub(crate) const MESSAGE_ID: u32 = 28;
 pub(crate) const MESSAGE_SOURCE: u32 = 29;
 pub(crate) const MESSAGE_PORTS: u32 = 30;
+pub(crate) const CLOSE_WAS_CLEAN: u32 = 31;
+pub(crate) const CLOSE_CODE: u32 = 32;
+pub(crate) const CLOSE_REASON: u32 = 33;
 const KEYS: &[(&str, bool)] = &[
     ("type", false),
     ("kTarget", false),
@@ -62,6 +65,9 @@ const KEYS: &[(&str, bool)] = &[
     ("lastEventId", true),
     ("source", true),
     ("ports", true),
+    ("wasClean", true),
+    ("code", true),
+    ("reason", true),
 ];
 crate::perry_thread_local! {
     static SYMBOLS: RefCell<[u64; KEYS.len()]> = const { RefCell::new([0; KEYS.len()]) };

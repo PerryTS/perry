@@ -102,6 +102,12 @@ accessor	Buffer	arguments	Function.prototype.arguments.<get>	Function.prototype.
 accessor	Buffer	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
 accessor	Buffer.prototype	offset	Buffer.prototype.offset.<get>
 accessor	Buffer.prototype	parent	Buffer.prototype.parent.<get>
+accessor	CloseEvent	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	CloseEvent	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
+accessor	CloseEvent	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	CloseEvent.prototype	code	CloseEvent.prototype.code.<get>
+accessor	CloseEvent.prototype	reason	CloseEvent.prototype.reason.<get>
+accessor	CloseEvent.prototype	wasClean	CloseEvent.prototype.wasClean.<get>
 accessor	CompressionStream	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	CompressionStream	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	CompressionStream	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
@@ -929,6 +935,7 @@ global	%Global%	Blob
 global	%Global%	Boolean
 global	%Global%	BroadcastChannel
 global	%Global%	Buffer
+global	%Global%	CloseEvent
 global	%Global%	CompressionStream
 global	%Global%	Crypto
 global	%Global%	CryptoKey
@@ -1144,6 +1151,7 @@ native	%Global%	Blob	Blob
 native	%Global%	Boolean	Boolean
 native	%Global%	BroadcastChannel	BroadcastChannel
 native	%Global%	Buffer	Buffer
+native	%Global%	CloseEvent	CloseEvent
 native	%Global%	CompressionStream	CompressionStream
 native	%Global%	Crypto	Crypto
 native	%Global%	CryptoKey	CryptoKey
@@ -1729,6 +1737,22 @@ native	Buffer.prototype	writeUint32LE	Buffer.prototype.writeUint32LE
 native	Buffer.prototype	writeUint8	Buffer.prototype.writeUint8
 native	Buffer.prototype	writeUintBE	Buffer.prototype.writeUintBE
 native	Buffer.prototype	writeUintLE	Buffer.prototype.writeUintLE
+native	CloseEvent	@@hasInstance	Function.prototype["@@hasInstance"]
+native	CloseEvent	__defineGetter__	Object.prototype.__defineGetter__
+native	CloseEvent	__defineSetter__	Object.prototype.__defineSetter__
+native	CloseEvent	__lookupGetter__	Object.prototype.__lookupGetter__
+native	CloseEvent	__lookupSetter__	Object.prototype.__lookupSetter__
+native	CloseEvent	apply	Function.prototype.apply
+native	CloseEvent	bind	Function.prototype.bind
+native	CloseEvent	call	Function.prototype.call
+native	CloseEvent	constructor	Function
+native	CloseEvent	hasOwnProperty	Object.prototype.hasOwnProperty
+native	CloseEvent	isPrototypeOf	Object.prototype.isPrototypeOf
+native	CloseEvent	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	CloseEvent	toLocaleString	Object.prototype.toLocaleString
+native	CloseEvent	toString	Function.prototype.toString
+native	CloseEvent	valueOf	Object.prototype.valueOf
+native	CloseEvent.prototype	constructor	CloseEvent
 native	CompressionStream	@@hasInstance	Function.prototype["@@hasInstance"]
 native	CompressionStream	__defineGetter__	Object.prototype.__defineGetter__
 native	CompressionStream	__defineSetter__	Object.prototype.__defineSetter__
@@ -10370,6 +10394,9 @@ ns	Buffer	name
 ns	Buffer	of
 ns	Buffer	poolSize
 ns	Buffer	prototype
+ns	CloseEvent	length
+ns	CloseEvent	name
+ns	CloseEvent	prototype
 ns	CompressionStream	length
 ns	CompressionStream	name
 ns	CompressionStream	prototype
