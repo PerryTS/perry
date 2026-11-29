@@ -32,7 +32,6 @@ mod this_bind;
 use crate::delta::Tokens;
 use crate::model::*;
 
-#[path = "solve/apply.rs"]
 mod apply;
 mod arr_len;
 mod builtin_fields;

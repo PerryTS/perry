@@ -840,7 +840,7 @@ fn plan(
                     // A hole mark the body's own computed store derived on
                     // its object: each run's copy of that store derives it
                     // on the run's copy of the object from the run's own key
-                    // (`Cons::StoreIndexed` in `solve/apply.rs`).
+                    // (`Cons::StoreIndexed` in `solve/apply/keyed/indexed.rs`).
                     Ok(true)
                         if matches!(
                             c,
