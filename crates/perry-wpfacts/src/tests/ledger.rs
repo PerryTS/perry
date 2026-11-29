@@ -163,7 +163,11 @@ fn every_seed_text_has_a_cause() {
 
 /// The files that hold the legacy verdict reasons: `derive.rs` and the
 /// modules split out of it.
-const VERDICT_REASON_FILES: &[&str] = &["src/derive.rs", "src/derive/lookup.rs"];
+const VERDICT_REASON_FILES: &[&str] = &[
+    "src/derive.rs",
+    "src/derive/lookup.rs",
+    "src/derive/callee.rs",
+];
 
 /// Every legacy verdict reason of `derive.rs` names a cause.
 #[test]
