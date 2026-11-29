@@ -1,0 +1,1 @@
+`ServerResponse` and `OutgoingMessage` match node 26.12: their constructor presets `_events`, so `EventEmitter.init` leaves `_eventsCount` to the first listener, which appends it after every constructor field. `Object.keys` of a fresh response no longer lists `_eventsCount`.
