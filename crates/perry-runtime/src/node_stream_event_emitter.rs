@@ -647,6 +647,41 @@ pub(crate) fn new_events_object() -> f64 {
     crate::value::js_nanbox_pointer(crate::object::js_object_alloc_null_proto(0, 2) as i64)
 }
 
+/// node's `OutgoingMessage` listener table: its commonly listened events
+/// preset to `undefined` on an ordinary object.
+pub(crate) fn new_outgoing_message_events_object() -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let events = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+        crate::object::js_object_alloc(0, 5) as i64,
+    ));
+    for name in [&b"close"[..], b"error", b"finish", b"prefinish", b"drain"] {
+        set_key(events.get_nanbox_f64(), name_key(name), undefined_value());
+    }
+    events.get_nanbox_f64()
+}
+
+/// A layout-born response's `EventEmitter.init` found its preset `_events`:
+/// shape mode, set once its native payload is attached (the payload cell
+/// holds the response's state record).
+#[unsafe(no_mangle)]
+pub extern "C" fn js_node_http_response_enter_shape_mode(response: f64) {
+    set_shape_mode(response, true);
+}
+
+/// Whether `target` is in node's shape mode (`Slot::ShapeMode`).
+pub(super) fn keeps_removed_keys(target: f64) -> bool {
+    super::get_hidden_value(target, super::Slot::ShapeMode)
+        .is_some_and(|mode| mode.to_bits() == super::TAG_TRUE)
+}
+
+/// `this[kShapeMode] = on`. Clearing writes only an emitter that has it, so
+/// an emitter that never preset its table gets no state for it.
+pub(crate) fn set_shape_mode(target: f64, on: bool) {
+    if on || keeps_removed_keys(target) {
+        super::set_hidden_value(target, super::Slot::ShapeMode, bool_value(on));
+    }
+}
+
 fn reset_events(target: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
@@ -732,8 +767,24 @@ pub(crate) fn init_event_emitter_state_with_presence(
     target: f64,
     birth: Option<super::constructors::birth_memo::Input>,
 ) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target = scope.root_nanbox_f64(target);
+    if let Some(reset) = init_event_emitter_fields(target.get_nanbox_f64(), birth) {
+        // node: a `_events` already present before init puts it in shape mode.
+        set_shape_mode(target.get_nanbox_f64(), !reset);
+    }
+}
+
+/// [`init_event_emitter_state_with_presence`] without the shape-mode bit, for
+/// a birth whose state record comes with a native payload attached later
+/// (the caller sets the bit then). `Some(reset)`: init ran, and whether it
+/// reset `_events`.
+pub(crate) fn init_event_emitter_fields(
+    target: f64,
+    birth: Option<super::constructors::birth_memo::Input>,
+) -> Option<bool> {
     if !is_object_value(target) {
-        return;
+        return None;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
@@ -790,6 +841,7 @@ pub(crate) fn init_event_emitter_state_with_presence(
             undefined_value(),
         );
     }
+    Some(reset)
 }
 
 /// The data properties node's `EventEmitter.prototype` carries ahead of its
@@ -1310,13 +1362,23 @@ pub(super) fn remove_stream_listener_for_event(stream: f64, event: f64, cb: f64)
         {
             return false;
         }
-        if adjust_events_count(target.get_nanbox_f64(), -1.0) == 0.0 {
+        let remaining = adjust_events_count(target.get_nanbox_f64(), -1.0);
+        let shape_mode = keeps_removed_keys(target.get_nanbox_f64());
+        if shape_mode {
+            set_key(
+                events.get_nanbox_f64(),
+                event.get_nanbox_f64(),
+                undefined_value(),
+            );
+        } else if remaining == 0.0 {
             reset_events(target.get_nanbox_f64());
         } else {
             let _ = crate::object::delete_dynamic_value(
                 events.get_nanbox_f64(),
                 event.get_nanbox_f64(),
             );
+        }
+        if remaining != 0.0 || shape_mode {
             // node announces `list.listener || listener`.
             if !is_undefined(get_event_named(
                 events.get_nanbox_f64(),
@@ -1407,6 +1469,7 @@ pub(super) fn remove_all_stream_listeners(stream: f64, event: f64, all: bool) {
                 );
             }
         }
+        set_shape_mode(target.get_nanbox_f64(), false);
         return;
     }
     if all {
@@ -1427,6 +1490,7 @@ pub(super) fn remove_all_stream_listeners(stream: f64, event: f64, all: bool) {
         let meta = name_key(b"removeListener");
         remove_all_via_method(target.get_nanbox_f64(), meta);
         reset_events(target.get_nanbox_f64());
+        set_shape_mode(target.get_nanbox_f64(), false);
         return;
     }
     let listeners = scope.root_nanbox_f64(get_key(events.get_nanbox_f64(), event.get_nanbox_f64()));
@@ -1535,8 +1599,27 @@ fn stream_event_names_array(stream: f64) -> *mut crate::array::ArrayHeader {
     ));
     match events_of(target.get_nanbox_f64()) {
         Some(events) if count > 0.0 => {
-            let keys = crate::proxy::js_reflect_own_keys(events);
-            super::raw_ptr_from_value(keys) as *mut crate::array::ArrayHeader
+            let events = scope.root_nanbox_f64(events);
+            let keys =
+                scope.root_nanbox_f64(crate::proxy::js_reflect_own_keys(events.get_nanbox_f64()));
+            // A removed listener leaves its key, `undefined`; it names no event.
+            let keys_at = || super::raw_ptr_from_value(keys.get_nanbox_f64()) as *const _;
+            let len = crate::array::js_array_length(keys_at());
+            let names = scope.root_nanbox_f64(super::box_pointer(
+                crate::array::js_array_alloc(len) as *const u8,
+            ));
+            for i in 0..len {
+                let key = crate::array::js_array_get_f64(keys_at(), i);
+                if !is_undefined(get_key(events.get_nanbox_f64(), key)) {
+                    // `get_key` can run a getter whose allocation moves the key.
+                    let key = crate::array::js_array_get_f64(keys_at(), i);
+                    let names_ptr = super::raw_ptr_from_value(names.get_nanbox_f64())
+                        as *mut crate::array::ArrayHeader;
+                    // The allocation reserved `len` slots, so the push never moves it.
+                    crate::array::js_array_push_f64(names_ptr, key);
+                }
+            }
+            super::raw_ptr_from_value(names.get_nanbox_f64()) as *mut crate::array::ArrayHeader
         }
         _ => crate::array::js_array_alloc(0),
     }
