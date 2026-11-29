@@ -1,0 +1,220 @@
+//! `Stmt::While` and `Stmt::DoWhile` lowering.
+
+use super::*;
+
+/// `while (cond) { body }` — classic 3-block CFG (cond / body / exit).
+///
+/// ```text
+///   <current>:
+///     br cond
+///   while.cond:
+///     <condition>
+///     truthy → body, falsey → exit
+///   while.body:
+///     <body>
+///     br cond                 ; if not already terminated
+///   while.exit:
+///     <continues here>
+/// ```
+///
+/// No break/continue support yet — body must fall through to the next
+/// loop iteration. Same limitation as `for`.
+pub(crate) fn lower_while(
+    ctx: &mut FnCtx<'_>,
+    condition: &perry_hir::Expr,
+    body: &[Stmt],
+) -> Result<()> {
+    let based = super::field_base::begin(ctx, Some(condition), &[condition], body)?;
+    let lowered = lower_while_after_bases(ctx, condition, body);
+    super::field_base::end(ctx, based);
+    lowered
+}
+
+fn lower_while_after_bases(
+    ctx: &mut FnCtx<'_>,
+    condition: &perry_hir::Expr,
+    body: &[Stmt],
+) -> Result<()> {
+    if crate::expr::rest_elems::in_loop(ctx, &[condition], body) {
+        return super::cold_scoped(ctx, body, &[condition], |c| {
+            lower_while_impl(c, condition, body)
+        });
+    }
+    // A while loop is the same Number induction with no init/update clause.
+    if super::number_local_loop::lower(ctx, None, Some(condition), None, body)? {
+        return Ok(());
+    }
+    let region = super::region_loop::begin(ctx, Some(condition), body, None)?;
+    let lowered = super::region_loop::lower_loop(ctx, region, &mut |ctx| {
+        super::cold_scoped(ctx, body, &[condition], |c| {
+            lower_while_impl(c, condition, body)
+        })
+    });
+    super::region_loop::end(ctx, region);
+    lowered
+}
+
+fn lower_while_impl(ctx: &mut FnCtx<'_>, condition: &perry_hir::Expr, body: &[Stmt]) -> Result<()> {
+    let cond_idx = ctx.new_block("while.cond");
+    let body_idx = ctx.new_block("while.body");
+    let exit_idx = ctx.new_block("while.exit");
+
+    let cond_label = ctx.block_label(cond_idx);
+    let body_label = ctx.block_label(body_idx);
+    let exit_label = ctx.block_label(exit_idx);
+
+    ctx.block().br(&cond_label);
+
+    ctx.current_block = cond_idx;
+    let i1 = lower_test(ctx, condition)?;
+    let condition_polled = emit_gc_loop_safepoint(ctx, &[], &[condition]);
+    ctx.block().cond_br(&i1, &body_label, &exit_label);
+
+    // For while-loops, continue jumps back to the cond block.
+    ctx.loop_targets
+        .push((cond_label.clone(), exit_label.clone(), ctx.try_depth));
+    let loop_proof_scope_id = ctx.next_loop_proof_scope_id();
+
+    // Consume pending label (from enclosing Stmt::Labeled).
+    let consumed_labels = super::take_loop_labels(ctx, body);
+    let previous_region_id = ctx.active_region_id.clone();
+    for lbl in &consumed_labels {
+        ctx.label_targets.insert(
+            lbl.clone(),
+            (cond_label.clone(), exit_label.clone(), ctx.try_depth),
+        );
+    }
+    if let Some(lbl) = consumed_labels.last() {
+        ctx.active_region_id = Some(ctx.region_id_for_label(lbl));
+    }
+
+    if let Some(fact) = crate::expr::while_condition_range_fact(ctx, condition, loop_proof_scope_id)
+    {
+        ctx.int_range_facts.push(fact);
+    }
+    let mut guarded =
+        crate::expr::guarded_buffer_indices_for_condition(ctx, condition, loop_proof_scope_id);
+    guarded.retain(|fact| !stmts_mutate_local(body, fact.index_local_id));
+    ctx.guarded_buffer_index_pairs.extend(guarded);
+
+    ctx.current_block = body_idx;
+    lower_stmts(ctx, body)?;
+    clear_loop_body_shadow_slots(ctx, body);
+    // Issue #74: see lower_for for rationale.
+    if !ctx.block().is_terminated() && body_needs_asm_barrier(body) {
+        ctx.block().asm_sideeffect_barrier();
+    }
+    if !ctx.block().is_terminated() {
+        emit_gc_loop_body_end_safepoint(ctx, body, condition_polled);
+        let latch_tag = crate::inst::LoopTag::for_loop(
+            consumed_labels
+                .last()
+                .map(|lbl| ctx.region_id_for_label(lbl)),
+            false,
+        );
+        ctx.block().br_latch(&cond_label, latch_tag);
+    }
+    ctx.active_region_id = previous_region_id;
+
+    ctx.loop_targets.pop();
+    ctx.guarded_buffer_index_pairs
+        .retain(|fact| fact.scope_id != loop_proof_scope_id);
+    ctx.int_range_facts
+        .retain(|fact| fact.scope_id != loop_proof_scope_id);
+
+    ctx.current_block = exit_idx;
+    Ok(())
+}
+
+/// `do { body } while (cond)` — body runs at least once. Same blocks as
+/// `while`, but the initial branch goes to body, not cond.
+pub(crate) fn lower_do_while(
+    ctx: &mut FnCtx<'_>,
+    body: &[Stmt],
+    condition: &perry_hir::Expr,
+) -> Result<()> {
+    let based = super::field_base::begin(ctx, None, &[condition], body)?;
+    if crate::expr::rest_elems::in_loop(ctx, &[condition], body) {
+        let lowered = super::cold_scoped(ctx, body, &[condition], |c| {
+            lower_do_while_impl(c, body, condition)
+        });
+        super::field_base::end(ctx, based);
+        return lowered;
+    }
+    let region = super::region_loop::begin(ctx, Some(condition), body, None);
+    let lowered = region.and_then(|region| {
+        let lowered = super::region_loop::lower_loop(ctx, region, &mut |ctx| {
+            super::cold_scoped(ctx, body, &[condition], |c| {
+                lower_do_while_impl(c, body, condition)
+            })
+        });
+        super::region_loop::end(ctx, region);
+        lowered
+    });
+    super::field_base::end(ctx, based);
+    lowered
+}
+
+fn lower_do_while_impl(
+    ctx: &mut FnCtx<'_>,
+    body: &[Stmt],
+    condition: &perry_hir::Expr,
+) -> Result<()> {
+    let body_idx = ctx.new_block("dowhile.body");
+    let cond_idx = ctx.new_block("dowhile.cond");
+    let exit_idx = ctx.new_block("dowhile.exit");
+
+    let body_label = ctx.block_label(body_idx);
+    let cond_label = ctx.block_label(cond_idx);
+    let exit_label = ctx.block_label(exit_idx);
+
+    ctx.block().br(&body_label);
+
+    // Push break/continue targets BEFORE compiling the body so nested
+    // break/continue see them.
+    ctx.loop_targets
+        .push((cond_label.clone(), exit_label.clone(), ctx.try_depth));
+
+    // Consume pending label (from enclosing Stmt::Labeled).
+    let consumed_labels = super::take_loop_labels(ctx, body);
+    let previous_region_id = ctx.active_region_id.clone();
+    for lbl in &consumed_labels {
+        ctx.label_targets.insert(
+            lbl.clone(),
+            (cond_label.clone(), exit_label.clone(), ctx.try_depth),
+        );
+    }
+    if let Some(lbl) = consumed_labels.last() {
+        ctx.active_region_id = Some(ctx.region_id_for_label(lbl));
+    }
+
+    ctx.current_block = body_idx;
+    lower_stmts(ctx, body)?;
+    clear_loop_body_shadow_slots(ctx, body);
+    // Issue #74: see lower_for for rationale.
+    if !ctx.block().is_terminated() && body_needs_asm_barrier(body) {
+        ctx.block().asm_sideeffect_barrier();
+    }
+    if !ctx.block().is_terminated() {
+        emit_gc_loop_safepoint(ctx, body, &[]);
+        ctx.block().br(&cond_label);
+    }
+
+    ctx.current_block = cond_idx;
+    let i1 = lower_test(ctx, condition)?;
+    emit_gc_loop_safepoint(ctx, &[], &[condition]);
+    let latch_tag = crate::inst::LoopTag::for_loop(
+        consumed_labels
+            .last()
+            .map(|lbl| ctx.region_id_for_label(lbl)),
+        false,
+    );
+    ctx.block()
+        .cond_br_latch(&i1, &body_label, &exit_label, latch_tag);
+    ctx.active_region_id = previous_region_id;
+
+    ctx.loop_targets.pop();
+
+    ctx.current_block = exit_idx;
+    Ok(())
+}
