@@ -461,6 +461,17 @@ pub(crate) fn run(
             .count();
         eprintln!("perry: wpfacts: {st_known} known-object stores");
         eprintln!("perry: wpfacts: {} runs of one Number literal", s.num_runs);
+        // NXINTERP1: what the driver publishes per module (every binding:
+        // no fact is withheld for interpreted code, owner rule 2026-11-29).
+        let (ms, qr, lr) = pf.bindings.iter().fold((0, 0, 0), |(a, b, c), mb| {
+            (a + mb.method_sites.len(), b + mb.quiet_reads.len(), c + mb.locals.len())
+        });
+        eprintln!(
+            "perry: wpfacts: published {ms} method sites, {qr} quiet reads, {lr} local records{}",
+            pf.interp
+                .as_deref()
+                .map_or(String::new(), |w| format!(" (interpreted code may run: {w})"))
+        );
         eprintln!(
             "perry: wpfacts: {} sites rest on the native-extern assumption",
             pf.native_extern_sites.len()
