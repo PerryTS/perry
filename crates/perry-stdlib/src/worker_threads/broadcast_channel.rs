@@ -59,7 +59,7 @@ pub(crate) unsafe extern "C" fn dispatch_broadcast_channel_operation(
 }
 
 /// new worker_threads.BroadcastChannel(name)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_broadcast_channel_new(name: f64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let name = scope.root_nanbox_f64(name);

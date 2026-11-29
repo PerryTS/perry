@@ -531,7 +531,7 @@ unsafe fn tee_readable_stream_ids(id: usize) -> (usize, usize) {
     (id_a, id_b)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_tee(stream_handle: f64) -> f64 {
     let (id_a, id_b) = tee_readable_stream_ids(stream_id(stream_handle));
     let arr = js_array_alloc(2);

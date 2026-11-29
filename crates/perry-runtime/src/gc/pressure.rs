@@ -56,7 +56,7 @@ use super::*;
 /// collection was deferred (unsafe point, or a generated frame is live above
 /// us and a precise safepoint is reachable — #7148), 2 = collected
 /// synchronously.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_memory_pressure(level: u32) -> u32 {
     if level == 0 {
         return 0;

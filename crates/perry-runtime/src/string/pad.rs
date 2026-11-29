@@ -4,7 +4,7 @@ use super::*;
 
 /// Allocate a string containing a single space character " "
 /// Used as default pad string for padStart/padEnd
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_alloc_space() -> *mut StringHeader {
     js_string_from_bytes(" ".as_ptr(), 1)
 }
@@ -15,7 +15,7 @@ pub extern "C" fn js_string_alloc_space() -> *mut StringHeader {
 /// `ToString`-coerced (a number/boolean/null/`{ toString }` object renders to
 /// its string form, may run user code and throw). A raw `unbox_str_handle` of
 /// such an arg bit-cast it as a string handle, dropping non-string fills.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_pad_fill(value: f64) -> *mut StringHeader {
     let jv = crate::value::JSValue::from_bits(value.to_bits());
     if jv.is_undefined() {
@@ -290,7 +290,7 @@ fn build_pad_result_surrogate_free(
 
 /// Pad the start of a string to reach target length (in UTF-16 code units).
 /// str.padStart(targetLength, padString)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_pad_start(
     s: *const StringHeader,
     target_length: f64,
@@ -338,7 +338,7 @@ pub extern "C" fn js_string_pad_start(
 
 /// Pad the end of a string to reach target length (in UTF-16 code units).
 /// str.padEnd(targetLength, padString) — see `to_length_clamped` above.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_pad_end(
     s: *const StringHeader,
     target_length: f64,
@@ -386,7 +386,7 @@ pub extern "C" fn js_string_pad_end(
 
 /// Repeat a string a specified number of times
 /// str.repeat(count)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_repeat(s: *const StringHeader, count_value: f64) -> *mut StringHeader {
     if !is_valid_string_ptr(s) {
         return js_string_from_bytes("".as_ptr(), 0);

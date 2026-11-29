@@ -895,7 +895,7 @@ mod tests {
         read_sources(&srcs)
     }
 
-    const READER: &str = "#[no_mangle] pub extern \"C\" fn js_get_global_this_builtin_value(ptr: *const u8, len: usize) -> f64 { builtin_value_core(ptr) }\nfn builtin_value_core(name: &str) -> f64 { 0.0 }\n";
+    const READER: &str = "#[unsafe(no_mangle)] pub extern \"C\" fn js_get_global_this_builtin_value(ptr: *const u8, len: usize) -> f64 { builtin_value_core(ptr) }\nfn builtin_value_core(name: &str) -> f64 { 0.0 }\n";
 
     #[test]
     fn literal_let_match_param_and_returns() {
@@ -918,9 +918,9 @@ mod tests {
         let src = format!(
             "{READER}fn heap(id: u32) -> Option<&'static str> {{ Some(match id {{ 1 => \"EventTarget\", _ => return None }}) }}\n\
              fn inst(id: u32) {{ if let Some(n) = heap(id) {{ builtin_value_core(n); }} }}\n\
-             #[no_mangle] pub extern \"C\" fn js_instanceof(v: f64, id: u32) -> f64 {{ inst(id); v }}\n\
+             #[unsafe(no_mangle)] pub extern \"C\" fn js_instanceof(v: f64, id: u32) -> f64 {{ inst(id); v }}\n\
              fn special(key: &str, name: &str) {{ if matches!(name, \"ReadableStream\" | \"Blob\") {{ builtin_value_core(name); }} }}\n\
-             #[no_mangle] pub extern \"C\" fn js_import(key: &str, name: &str) {{ special(key, name); }}\n\
+             #[unsafe(no_mangle)] pub extern \"C\" fn js_import(key: &str, name: &str) {{ special(key, name); }}\n\
              fn a() {{ builtin_value_core(\"MessagePort\"); special(\"k\", \"default\"); special(\"k\", \"Blob\"); }}\n"
         );
         let r = run(&[("x.rs", &src)]).unwrap();

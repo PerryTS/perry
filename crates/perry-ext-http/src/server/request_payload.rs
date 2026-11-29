@@ -16,7 +16,7 @@ static FAMILY: payload::PayloadFamily = payload::PayloadFamily::new::<IncomingMe
     false,
     &VTABLE,
 );
-extern "C" {
+unsafe extern "C" {
     fn js_node_http_incoming_message_create(proto: f64) -> f64;
     fn js_node_http_incoming_message_birth(
         this: f64,

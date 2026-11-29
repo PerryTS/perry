@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use super::scroll_mutation_gate::ScrollMutationGate;
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     static _dispatch_main_q: std::ffi::c_void;
@@ -103,7 +103,7 @@ pub fn create() -> i64 {
         install_scroll_delegate(handle);
         #[cfg(feature = "geisterhand")]
         {
-            extern "C" {
+            unsafe extern "C" {
                 fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
             }
             unsafe {
@@ -115,7 +115,7 @@ pub fn create() -> i64 {
 }
 
 /// Set both x and y scroll offsets. Used by geisterhand for programmatic scrolling.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scroll_set_offset(scroll_handle: i64, x: f64, y: f64) {
     if let Some(scroll_view) = super::get_widget(scroll_handle) {
         unsafe {

@@ -186,7 +186,7 @@ pub(crate) unsafe fn net_provider_call(name: &str, args: &[f64]) -> Option<f64> 
 /// Initialize a proven native net base on its existing derived receiver.
 /// Only constructor export metadata chooses the family; no receiver name or
 /// transport id participates in attachment.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_subclass_init(
     receiver: f64,
     options: f64,

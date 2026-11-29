@@ -34,7 +34,7 @@ use std::sync::Mutex;
 // `Promise` crosses this boundary by pointer only: both sides are this workspace's
 // Rust and never read its fields through the declaration.
 #[allow(improper_ctypes)]
-extern "C" {
+unsafe extern "C" {
     #[link_name = "js_array_alloc"]
     fn provider_js_array_alloc(capacity: u32) -> *mut ArrayHeader;
     #[link_name = "js_array_push"]
@@ -138,7 +138,7 @@ extern "C" {
 }
 
 macro_rules! provider_call {
-    ($name:ident ( $($argument:expr),* $(,)? )) => {
+    ($name:ident ( $($argument:expr_2021),* $(,)? )) => {
         unsafe { $name($($argument),*) }
     };
 }

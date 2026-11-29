@@ -39,7 +39,7 @@ pub(super) fn pipe_through_signal_error(signal: f64) -> Option<&'static str> {
     .then_some("The options.signal property must be an AbortSignal")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_pipe_through_validate(
     readable_handle: f64,
     transform_writable_handle: f64,
@@ -60,7 +60,7 @@ pub unsafe extern "C" fn js_readable_stream_pipe_through_validate(
 }
 
 /// Legacy three-argument ABI shared with the external streams library.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_pipe_through(
     readable_handle: f64,
     transform_writable_handle: f64,
@@ -84,7 +84,7 @@ pub unsafe extern "C" fn js_readable_stream_pipe_through(
 /// Resolve a WHATWG transform pair and start piping, keeping object-backed
 /// transforms and options live across arbitrary getter callbacks. Numeric
 /// TransformStream handles without options take no runtime handle slots.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_pipe_through_pair(
     readable_handle: f64,
     pair: f64,

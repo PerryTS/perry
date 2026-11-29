@@ -98,7 +98,7 @@ fn a_weight_filter(sample: f64, state: &mut AWeightState) -> f64 {
 // Public API
 // =============================================================================
 
-extern "C" {
+unsafe extern "C" {
     fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
     fn js_array_create() -> i64;
     fn js_array_push_f64(array_ptr: i64, value: f64);

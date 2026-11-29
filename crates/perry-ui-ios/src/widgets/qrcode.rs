@@ -141,7 +141,7 @@ unsafe fn generate_qr_image(text: &str, display_size: f64) -> Option<Retained<An
     ];
 
     // Release the CGImage (we own it from createCGImage:fromRect:)
-    extern "C" {
+    unsafe extern "C" {
         fn CGImageRelease(image: *mut AnyObject);
     }
     CGImageRelease(cg_image);

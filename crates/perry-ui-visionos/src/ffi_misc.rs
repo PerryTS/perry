@@ -17,27 +17,27 @@ use super::*;
 
 /// Issue #553 + #706 — visionOS BottomNavigation backed by UITabBar.
 /// visionOS uses UIKit too, so the same widget code as iOS works.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bottom_nav_create(on_select: f64) -> i64 {
     widgets::bottom_nav::create(on_select)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bottom_nav_add_item(handle: i64, icon_ptr: i64, label_ptr: i64) {
     widgets::bottom_nav::add_item(handle, icon_ptr as *const u8, label_ptr as *const u8);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bottom_nav_set_badge(handle: i64, index: i64, badge_ptr: i64) {
     widgets::bottom_nav::set_badge(handle, index, badge_ptr as *const u8);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bottom_nav_set_selected(handle: i64, index: i64) {
     widgets::bottom_nav::set_selected(handle, index);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bottom_nav_set_tint_color(h: i64, r: f64, g: f64, b: f64, a: f64) {
     widgets::bottom_nav::set_tint_color(h, r, g, b, a);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bottom_nav_set_unselected_tint_color(
     h: i64,
     r: f64,
@@ -48,18 +48,18 @@ pub extern "C" fn perry_ui_bottom_nav_set_unselected_tint_color(
     widgets::bottom_nav::set_unselected_tint_color(h, r, g, b, a);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_set_refresh_control(_handle: i64, _callback: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_end_refreshing(_handle: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_set_scroll_end_callback(
     _handle: i64,
     _callback: f64,
     _threshold_items: i64,
 ) {
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_set_scroll_end_callback(
     _handle: i64,
     _callback: f64,
@@ -67,21 +67,21 @@ pub extern "C" fn perry_ui_scrollview_set_scroll_end_callback(
 ) {
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_image_gallery_create(_on_index_change: f64) -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_image_gallery_add_image(_handle: i64, _url_ptr: i64, _alt_ptr: i64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_image_gallery_set_index(_handle: i64, _index: i64) {}
 
 // ---- perry/background (issue #538) — BGTaskScheduler on visionOS 1.0+ ----
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_background_register_task(identifier_ptr: i64, handler: f64) {
     background::register_task(identifier_ptr as *const u8, handler);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_background_schedule(
     identifier_ptr: i64,
     kind_ptr: i64,
@@ -97,17 +97,17 @@ pub extern "C" fn perry_background_schedule(
         requires_charging,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_background_cancel(identifier_ptr: i64) {
     background::cancel(identifier_ptr as *const u8);
 }
 
 // AttributedText (Issue #710) — visionOS UIKit-backed impl, mirrors iOS.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_attributed_text_create() -> i64 {
     widgets::attributed_text::create()
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_attributed_text_append(
     h: i64,
     t: i64,
@@ -133,7 +133,7 @@ pub extern "C" fn perry_ui_attributed_text_append(
         a,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_attributed_text_clear(h: i64) {
     widgets::attributed_text::clear(h);
 }
@@ -141,9 +141,9 @@ pub extern "C" fn perry_ui_attributed_text_clear(h: i64) {
 // ---- In-app screen capture (issue #918) ----
 /// Capture the key window as a PNG and return a base64-encoded string.
 /// Returns an empty string if no key window is available or capture fails.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_take_screenshot() -> i64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
     }
     use perry_base64::Engine as _;
@@ -163,9 +163,9 @@ pub extern "C" fn perry_system_take_screenshot() -> i64 {
 /// #1475 — safe-area insets. Not yet wired to visionOS ornaments/safe area;
 /// report all-zero so the symbol links. (Follow-up can read the volume's
 /// safe-area geometry.)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_safe_area_insets() -> f64 {
-    extern "C" {
+    unsafe extern "C" {
         fn perry_safe_area_insets_make(top: f64, right: f64, bottom: f64, left: f64) -> f64;
     }
     unsafe { perry_safe_area_insets_make(0.0, 0.0, 0.0, 0.0) }

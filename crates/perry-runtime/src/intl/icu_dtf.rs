@@ -126,7 +126,7 @@ pub(crate) fn format(req: &Req) -> Option<String> {
     // the entire `DateTimeMarkers` where-clause. Only one arm runs, so moving
     // `prefs` into each is fine.
     macro_rules! go {
-        ($fs:expr, $input:expr) => {{
+        ($fs:expr_2021, $input:expr_2021) => {{
             let dtf = DateTimeFormatter::try_new(prefs, $fs).ok()?;
             Some(normalize(&dtf.format($input).to_string()))
         }};

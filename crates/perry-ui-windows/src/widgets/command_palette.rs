@@ -29,7 +29,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 #[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
 }

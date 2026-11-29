@@ -901,7 +901,7 @@ unsafe fn property_key_string(key: f64) -> f64 {
     crate::value::js_nanbox_string(key_ptr as i64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_index_set_dynamic(
     ta: *mut TypedArrayHeader,
     key: f64,

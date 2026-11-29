@@ -2,7 +2,7 @@ use super::*;
 
 /// Create HMAC-SHA256
 /// crypto.createHmac('sha256', key).update(data).digest('hex') -> string
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_hmac_sha256(
     key_ptr: *const StringHeader,
     data_ptr: *const StringHeader,
@@ -36,7 +36,7 @@ pub unsafe extern "C" fn js_crypto_hmac_sha256(
 
 /// HMAC-SHA-256 over arbitrary bytes, returning a Buffer. Used by
 /// `.digest()` (no arg) for SCRAM-SHA-256 key derivation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_hmac_sha256_bytes(
     key_ptr: i64,
     data_ptr: i64,
@@ -60,7 +60,7 @@ pub unsafe extern "C" fn js_crypto_hmac_sha256_bytes(
 /// Covers Node's one-shot RSASSA-PKCS1-v1_5 SHA-256 signing path for PEM RSA
 /// private keys, a large asymmetric-crypto area exercised by Node/Bun parity
 /// suites and many real packages.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_sign_rsa_sha256(
     alg_ptr: i64,
     data_ptr: i64,
@@ -131,7 +131,7 @@ unsafe fn ml_dsa_context(key_bits: u64) -> Vec<u8> {
 /// Perry signs synchronously but, like Node's `SIGNREQUEST` job, delivers
 /// `(err, signature)` on a later turn and returns `undefined` — code after the
 /// call runs before the callback.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_sign_async(
     alg_ptr: i64,
     data_ptr: i64,
@@ -150,7 +150,7 @@ pub unsafe extern "C" fn js_crypto_sign_async(
 }
 
 /// crypto.verify("RSA-SHA256", data, publicOrPrivateKeyPem, signature) -> boolean.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_verify_rsa_sha256(
     alg_ptr: i64,
     data_ptr: i64,
@@ -213,7 +213,7 @@ pub unsafe extern "C" fn js_crypto_verify_rsa_sha256(
 
 /// `crypto.verify(algorithm, data, key, signature, callback)` callback form,
 /// delivered on a later turn like `crypto.sign`'s.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_verify_async(
     alg_ptr: i64,
     data_ptr: i64,
@@ -230,7 +230,7 @@ pub unsafe extern "C" fn js_crypto_verify_async(
 /// crypto.publicEncrypt(publicOrPrivateKeyPem, data) -> Buffer.
 ///
 /// Matches Node's default RSA_PKCS1_OAEP_PADDING with SHA-1 for PEM keys.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_public_encrypt(
     key_ptr: i64,
     data_ptr: i64,
@@ -255,7 +255,7 @@ pub unsafe extern "C" fn js_crypto_public_encrypt(
 /// crypto.privateDecrypt(privateKeyPem, ciphertext) -> Buffer.
 ///
 /// Matches Node's default RSA_PKCS1_OAEP_PADDING with SHA-1 for PEM keys.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_private_decrypt(
     key_ptr: i64,
     data_ptr: i64,
@@ -283,7 +283,7 @@ pub unsafe extern "C" fn js_crypto_private_decrypt(
 /// type-1 block shape as unprefixed RSA signatures. Paired with
 /// `publicDecrypt` below for the RSA public/private transform tests present
 /// in Node and Bun.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_private_encrypt(
     key_ptr: i64,
     data_ptr: i64,
@@ -305,7 +305,7 @@ pub unsafe extern "C" fn js_crypto_private_encrypt(
 }
 
 /// crypto.publicDecrypt(publicOrPrivateKeyPem, ciphertext) -> Buffer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_public_decrypt(
     key_ptr: i64,
     data_ptr: i64,
@@ -332,7 +332,7 @@ pub unsafe extern "C" fn js_crypto_public_decrypt(
 /// converts a public or private RSA PEM into the matching public PEM, so
 /// `createPublicKey(createPrivateKey(pem))` can be used as input to
 /// sign/verify/encrypt parity tests.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_create_public_key(
     key_ptr: i64,
 ) -> *mut perry_runtime::StringHeader {
@@ -357,7 +357,7 @@ pub unsafe extern "C" fn js_crypto_create_public_key(
     js_string_from_bytes(public_pem.as_ptr(), public_pem.len() as u32)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_create_private_key_value(key_bits: f64) -> *mut StringHeader {
     let pem = match crypto_key_input_to_private_pem(key_bits.to_bits()) {
         Some(pem) => pem,
@@ -390,7 +390,7 @@ pub unsafe extern "C" fn js_crypto_create_private_key_value(key_bits: f64) -> *m
     ptr
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_create_public_key_value(key_bits: f64) -> *mut StringHeader {
     let pem = match crypto_key_input_to_public_pem(key_bits.to_bits()) {
         Some(pem) => pem,
@@ -428,7 +428,7 @@ pub unsafe extern "C" fn js_crypto_create_public_key_value(key_bits: f64) -> *mu
 /// `privateKeyEncoding` request PEM output. Perry currently returns PEM
 /// strings unconditionally, which are accepted by the rest of the native RSA
 /// helpers as KeyObject surrogates.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_rsa(
     options_bits: f64,
 ) -> *mut ObjectHeader {
@@ -498,7 +498,7 @@ unsafe fn generate_rsa_key_pair(options: f64) -> Result<*mut ObjectHeader, RsaKe
 
 /// crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1", ...pem }) ->
 /// { publicKey, privateKey }.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_ec_p256(
     options_bits: f64,
 ) -> *mut ObjectHeader {
@@ -574,7 +574,7 @@ pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_ec_p256(
 /// Perry represents the keys as internal string surrogates that the native
 /// one-shot sign/verify path understands. This covers the Node/Bun Ed25519
 /// keygen + sign/verify compatibility shape without exposing real KeyObjects.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_ed25519(
     _options_bits: f64,
 ) -> *mut ObjectHeader {
@@ -598,7 +598,7 @@ pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_ed25519(
 }
 
 /// crypto.generateKeyPairSync("x25519") -> { publicKey, privateKey }.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_x25519(
     _options_bits: f64,
 ) -> *mut ObjectHeader {
@@ -628,7 +628,7 @@ pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_x25519(
 ///
 /// An ML-KEM / ML-DSA key is PEM text (SPKI / seed-only PKCS#8), tagged as a
 /// KeyObject.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_named(
     alg_ptr: i64,
     options_bits: f64,
@@ -684,7 +684,7 @@ fn throw_kem_failed(operation: &str) -> ! {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_diffie_hellman(
     options_val: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
@@ -733,7 +733,7 @@ unsafe fn nanbox_buffer_from_slice(bytes: &[u8]) -> f64 {
 /// Node returns `{ sharedKey, ciphertext }` where the ciphertext is the
 /// ephemeral public key. Decapsulation with the private key recomputes the
 /// same X25519 shared secret.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_encapsulate(key_val: f64) -> *mut ObjectHeader {
     let public_value = match crypto_key_input_to_public_pem(key_val.to_bits()) {
         Some(value) => value,
@@ -779,7 +779,7 @@ pub unsafe extern "C" fn js_crypto_encapsulate(key_val: f64) -> *mut ObjectHeade
     obj
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_encapsulate_async(key_val: f64, callback_bits: f64) -> f64 {
     let result = js_crypto_encapsulate(key_val);
     let value = if result.is_null() {
@@ -792,7 +792,7 @@ pub unsafe extern "C" fn js_crypto_encapsulate_async(key_val: f64, callback_bits
 }
 
 /// `crypto.decapsulate(privateKey, ciphertext)` for X25519 ciphertexts.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_decapsulate(
     key_val: f64,
     ciphertext_val: f64,
@@ -828,7 +828,7 @@ pub unsafe extern "C" fn js_crypto_decapsulate(
     alloc_buffer_from_slice(secret.as_bytes())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_decapsulate_async(
     key_val: f64,
     ciphertext_val: f64,

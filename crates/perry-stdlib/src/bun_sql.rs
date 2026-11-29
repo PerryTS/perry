@@ -451,7 +451,7 @@ fn normalize_sqlite_config(input: &str) -> (String, Option<BunSqliteOpenMode>) {
 }
 
 /// `new SQL(config?, options?)` / `SQL(config?, options?)` from `"bun"`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_sql_new(config_value: f64, options_value: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let config = scope.root_nanbox_f64(config_value);

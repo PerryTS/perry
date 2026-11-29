@@ -7,7 +7,7 @@ use super::*;
 use crate::array::ArrayHeader;
 
 /// Element count.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_length(ta: *const TypedArrayHeader) -> i32 {
     let ta = clean_ta_ptr(ta);
     if ta.is_null() {
@@ -34,7 +34,7 @@ pub extern "C" fn js_typed_array_length(ta: *const TypedArrayHeader) -> i32 {
 /// element came back `0`. Classify first, then dispatch: a non-typed-array
 /// receiver takes the ordinary `[[Get]]`, exactly as if the static hint had
 /// never existed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_get(ta: *const TypedArrayHeader, index: i32) -> f64 {
     let ta = match classify_element_read_receiver(ta as u64) {
         ElementReadReceiver::TypedArray(addr) => addr as *const TypedArrayHeader,
@@ -66,7 +66,7 @@ pub extern "C" fn js_typed_array_get(ta: *const TypedArrayHeader, index: i32) ->
 /// in-bounds index reads that element, every other Number reads `undefined`
 /// (its CanonicalNumericIndexString is no valid integer index). Any other key
 /// takes the complete `[[Get]]`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_typed_array_get_number_key(raw: i64, key: f64) -> f64 {
     let ta = raw as usize as *const TypedArrayHeader;
     if !crate::JSValue::from_bits(key.to_bits()).is_number() {
@@ -170,7 +170,7 @@ pub fn set_bigint_lane_bits(ta: *mut TypedArrayHeader, index: i32, bits: u64) ->
 /// applies `ToInt32` to the result (`undefined` / non-finite -> `0`). Because it
 /// is only ever consumed where the surrounding expression `ToInt32`s the value,
 /// returning the i32 directly is exact.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_read_int32(ta: *const TypedArrayHeader, index: i32) -> i32 {
     // Memory safety: this cold fallback is entered on a kind-cache miss / wrong
     // runtime kind, which INCLUDES a receiver that is not actually a typed array
@@ -246,7 +246,7 @@ static KEEP_JS_TYPED_ARRAY_READ_INT32: extern "C" fn(*const TypedArrayHeader, i3
 /// header deref. A registry miss recovers the element rather than inventing
 /// `undefined` (#9342/#8111): buffer receivers read the byte, everything else
 /// takes `js_typed_array_get`'s classifier dispatch.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_read_f64(ta: *const TypedArrayHeader, index: i32) -> f64 {
     let ta = clean_ta_ptr(ta);
     if ta.is_null() {
@@ -281,7 +281,7 @@ static KEEP_JS_TYPED_ARRAY_READ_F64: extern "C" fn(*const TypedArrayHeader, i32)
 
 /// Access uses the common cell header and current owner storage. Any derived
 /// data address is consumed without collection, or retained with its owner.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_u8_buffer_read_f64(target: *const TypedArrayHeader, index: i32) -> f64 {
     let addr = strip_nanbox(target as u64);
     js_uint8array_index_get_value(addr as *const TypedArrayHeader, index)
@@ -309,7 +309,7 @@ static KEEP_JS_U8_BUFFER_READ_F64: extern "C" fn(*const TypedArrayHeader, i32) -
 ///     undefined until then — never a stray element value),
 ///   * a numeric (non-string) key → integer-indexed element read only when it
 ///     is a valid integer index; fractional numeric keys read `undefined`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_index_get_dynamic(ta: *const TypedArrayHeader, key: f64) -> f64 {
     unsafe { crate::typedarray_props::typed_array_index_get_dynamic(ta as usize, key) }
 }
@@ -325,7 +325,7 @@ static KEEP_JS_TYPED_ARRAY_INDEX_GET_DYNAMIC: extern "C" fn(*const TypedArrayHea
     js_typed_array_index_get_dynamic;
 
 /// `ta.at(i)` with negative-index support.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_at(ta: *const TypedArrayHeader, index: f64) -> f64 {
     // 23.2.3.1 step 4: ToIntegerOrInfinity( index ) (an object operand runs its
     // `valueOf`) with the receiver rooted; one tag test for a plain number.
@@ -371,7 +371,7 @@ fn value_needs_coercion_side_effect(value: f64) -> bool {
 }
 
 /// `ta[i] = value`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_set(ta: *mut TypedArrayHeader, index: i32, value: f64) {
     // Mirror `js_typed_array_get`'s receiver validation. TypeScript's erased
     // declarations and the function-inlining pass can route a Buffer-backed
@@ -696,7 +696,7 @@ unsafe fn copy_typed_array(
 /// (throws `RangeError` when `offset + source.length > target.length`) and
 /// returns `undefined`. Source reads are buffered into a `Vec` first so an
 /// overlapping typed-array source copies correctly (#2879).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_set_from(
     ta: *mut TypedArrayHeader,
     source_value: f64,
@@ -787,7 +787,7 @@ pub extern "C" fn js_typed_array_set_from(
 /// block `[start, end)` to `target`, mutating the receiver in place and
 /// returning it. Uses per-kind `load_at`/`store_at` (NOT boxed Array slots)
 /// and buffers the read block so overlapping ranges copy correctly (#2879).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_copy_within(
     ta: *mut TypedArrayHeader,
     target_value: f64,
@@ -843,7 +843,7 @@ pub extern "C" fn js_typed_array_copy_within(
 /// `uint8array[i]` / `buffer[i]` read as a raw byte. See
 /// [`js_uint8array_index_get_value`] for the JS-value twin and for the #8111
 /// stale-static-hint dispatch both share.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_uint8array_get(target: *const TypedArrayHeader, index: i32) -> i32 {
     let addr = strip_nanbox(target as u64);
     if addr < 0x1000 || index < 0 {
@@ -897,7 +897,7 @@ pub extern "C" fn js_uint8array_get(target: *const TypedArrayHeader, index: i32)
 /// arms used to answer `undefined` for a receiver that is perfectly
 /// readable: a registered typed array of the WRONG kind, and anything the
 /// registry does not know at all. Both now dispatch.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_uint8array_index_get_value(
     target: *const TypedArrayHeader,
     index: i32,
@@ -937,7 +937,7 @@ static KEEP_JS_UINT8ARRAY_INDEX_GET_VALUE: extern "C" fn(*const TypedArrayHeader
 /// [`js_uint8array_index_get_value`] for the #8111 stale-static-hint dispatch
 /// this shares, and the trailing arm below for the one residual its i32 value
 /// ABI cannot close.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_uint8array_set(target: *mut TypedArrayHeader, index: i32, value: i32) {
     let addr = strip_nanbox(target as u64);
     if addr < 0x1000 || index < 0 {
@@ -991,7 +991,7 @@ pub extern "C" fn js_uint8array_set(target: *mut TypedArrayHeader, index: i32, v
 /// proof, not a cached data address: `.buffer` can move inline elements to an
 /// ArrayBuffer while the parameter remains live. Generated reads reload the
 /// storage byte/pointer and length. Native disposable arenas are excluded.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ta_read_receiver_is_kind(boxed: f64, kind: i32) -> i32 {
     let value = crate::value::JSValue::from_bits(boxed.to_bits());
     if !value.is_pointer() {

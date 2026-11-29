@@ -35,7 +35,7 @@ mod this_arg_tests;
 mod thread_exit_tests;
 mod transform;
 
-// `#[no_mangle] pub extern "C"` FFI entry points are compiled regardless (the
+// `#[unsafe(no_mangle)] pub extern "C"` FFI entry points are compiled regardless (the
 // `mod` declarations above pull them in), but Rust code in OTHER modules reaches
 // many of them through the `crate::typedarray::js_...` path, so re-export every
 // such item by name to keep those paths resolving. Inherent/no-path-referenced
@@ -105,7 +105,7 @@ pub type TypedArrayHeader = crate::buffer::BufferHeader;
 
 /// Access uses the common cell header and current owner storage. Any derived
 /// data address is consumed without collection, or retained with its owner.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_masked_window_data_ptr(receiver: f64) -> i64 {
     let addr = strip_nanbox(receiver.to_bits());
     if !crate::value::addr_class::is_plausible_heap_addr(addr)
@@ -437,7 +437,7 @@ pub fn typed_array_fast_index_set(ptr: usize, kind: u8, index: f64, value: f64) 
 
 // ---------- FFI ----------
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_memory_fill_u32(view_raw: u64, value: f64) {
     unsafe {
         let view = strict_typed_array_from_raw(
@@ -454,7 +454,7 @@ pub extern "C" fn js_native_memory_fill_u32(view_raw: u64, value: f64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_memory_copy(dst_raw: u64, src_raw: u64) {
     unsafe {
         let (dst_data, dst_len) = native_memory_copy_dst_bytes(dst_raw);

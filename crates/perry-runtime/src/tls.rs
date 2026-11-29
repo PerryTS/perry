@@ -60,7 +60,7 @@ pub type TlsConnectProviderFn = unsafe extern "C" fn(f64, f64, f64, f64) -> i64;
 static TLS_CONNECT_PROVIDER: std::sync::atomic::AtomicPtr<()> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_tls_connect_provider(f: TlsConnectProviderFn) {
     TLS_CONNECT_PROVIDER.store(f as *mut (), Ordering::Release);
 }
@@ -146,7 +146,7 @@ pub fn is_tls_client_handle(handle: i64) -> bool {
         JSValue::from_bits(state_field(state, "encrypted").to_bits()).to_bool()
     })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tls_client_is_connected(handle: i64) -> i32 {
     tls_client_metadata(handle)
         .is_some_and(|metadata| metadata.connected)
@@ -482,7 +482,7 @@ pub fn tls_shared_signature_algorithms() -> f64 {
 /// rooted Socket and `options` must be a valid JS value. A non-null
 /// `servername_ptr` must remain readable for `servername_len` bytes until
 /// this call returns.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_client_record_start(
     handle: i64,
     options: f64,
@@ -538,7 +538,7 @@ pub unsafe extern "C" fn js_tls_client_record_start(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_client_record_connected(
     handle: i64,
     authorized: i32,
@@ -601,7 +601,7 @@ pub unsafe extern "C" fn js_tls_client_record_connected(
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tls_client_record_closed(handle: i64) {
     let Some(state) = client_state(crate::object::handle_receiver_value(handle), false) else {
         return;
@@ -619,7 +619,7 @@ pub extern "C" fn js_tls_client_record_closed(handle: i64) {
 
 /// The Socket JS state owns and traces the callback. Root every operand before
 /// allocating the hostname or invoking user code; no payload borrow spans JS.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tls_client_check_identity(handle: i64, certificate: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let owner = scope.root_nanbox_f64(crate::object::handle_receiver_value(handle));
@@ -721,7 +721,7 @@ fn certificate_subject_alt_name(cert: &x509_cert::Certificate) -> Option<String>
 /// TLS stdlib) because the external net archive must also work in optimized
 /// programs whose direct `TLSSocket` use does not enable the stdlib TLS gate.
 /// Decode a Socket-owned DER snapshot without retaining a GC address.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_client_certificate(owner: i64, own: i32, detailed: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let owner_root = scope.root_nanbox_f64(crate::object::handle_receiver_value(owner));
@@ -742,7 +742,7 @@ pub unsafe extern "C" fn js_tls_client_certificate(owner: i64, own: i32, detaile
 
 /// TLS client transports use the Socket payload, with Node's ordinary
 /// TLSSocket prototype above Socket.prototype. No transport identity changes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tls_client_attach_socket_prototype(owner: i64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let owner = scope.root_nanbox_f64(crate::object::handle_receiver_value(owner));
@@ -801,7 +801,7 @@ pub unsafe fn tls_legacy_certificate_object(der: &[u8], detailed: bool) -> f64 {
 
 /// Run the custom identity callback using the certificate captured by the
 /// native client handshake, without requiring any symbol from perry-stdlib.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_client_check_identity_from_metadata(handle: i64) -> f64 {
     let Some(metadata) = tls_client_metadata(handle) else {
         return f64::from_bits(TAG_UNDEFINED);
@@ -826,12 +826,12 @@ pub fn js_tls_root_certificates() -> f64 {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tls_get_ciphers() -> f64 {
     string_array(TLS_CIPHERS)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tls_get_ca_certificates(ca_type: f64) -> f64 {
     let ca_type_js = JSValue::from_bits(ca_type.to_bits());
     let ca_type = if ca_type_js.is_undefined() {
@@ -899,7 +899,7 @@ fn throw_error_with_code(code: &'static str, message: &str) -> ! {
     crate::exception::throw_core(err)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tls_set_default_ca_certificates(certs: f64) -> f64 {
     let Some(arr) = array_ptr(certs) else {
         let message = format!(
@@ -950,7 +950,7 @@ pub extern "C" fn js_tls_set_default_ca_certificates(certs: f64) -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tls_default_ca_is_configured() -> i32 {
     DEFAULT_CA_CONFIGURED.load(Ordering::Acquire) as i32
 }
@@ -1170,7 +1170,7 @@ fn validate_secure_context_options(options: f64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tls_get_certificate_compression_algorithms() -> f64 {
     string_array(&["zlib", "brotli", "zstd"])
 }
@@ -1187,7 +1187,7 @@ pub fn tls_default_ciphers_value() -> f64 {
 /// overload. Node routes `tls.connect()` through the exported
 /// `createSecureContext`, so user monkey-patches observe the synthesized
 /// `ciphers` option even when argument validation later rejects the call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tls_prepare_connect() {
     let Some(create_context) =
         crate::object::native_namespace_prop_override_get("tls", "createSecureContext")
@@ -1300,12 +1300,12 @@ fn validate_connect_options(options: f64, require_endpoint: bool) {
     validate_alpn_option(get_field(obj, "ALPNProtocols"));
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tls_validate_connect_options(options: f64) {
     validate_connect_options(options, true);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tls_validate_positional_connect_options(options: f64) {
     validate_connect_options(options, false);
 }
@@ -1332,7 +1332,7 @@ fn explicit_tls_option(options: f64, name: &str) -> Option<f64> {
 /// Return a rustls-friendly protocol mask: bit 0 is TLS 1.2 and bit 1 is
 /// TLS 1.3. Per-call options (including a SecureContext) win over mutable
 /// module defaults.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tls_effective_version_mask(options: f64) -> i32 {
     let min = explicit_tls_option(options, "minVersion")
         .or_else(|| crate::object::native_namespace_prop_override_get("tls", "DEFAULT_MIN_VERSION"))
@@ -1386,12 +1386,12 @@ pub(crate) fn attach_secure_context_constructor_prototype(constructor_value: f64
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tls_create_secure_context(options: f64) -> f64 {
     js_tls_secure_context_new(options)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tls_secure_context_new(options: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
@@ -1632,7 +1632,7 @@ fn altname_error(host: &str, cert_value: f64, reason: String) -> f64 {
     error.with_mut_ptr(|error: *mut ObjectHeader| ptr_value(error))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tls_check_server_identity(hostname: f64, cert: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let hostname = scope.root_nanbox_f64(hostname);
@@ -1718,7 +1718,7 @@ pub extern "C" fn js_tls_check_server_identity(hostname: f64, cert: f64) -> f64 
 }
 
 // Keep-alive anchors so the auto-optimize bitcode rebuild does not dead-strip
-// these codegen-emitted `#[no_mangle]` runtime helpers (referenced from the
+// these codegen-emitted `#[unsafe(no_mangle)]` runtime helpers (referenced from the
 // native dispatch table in perry-codegen).
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]

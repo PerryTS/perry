@@ -58,7 +58,7 @@ impl HeaderFields {
         }
     }
 }
-extern "C" {
+unsafe extern "C" {
     fn js_object_alloc_null_proto_entries(
         keys: *const *const u8,
         lengths: *const usize,

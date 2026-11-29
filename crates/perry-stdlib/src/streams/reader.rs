@@ -109,7 +109,7 @@ pub(super) unsafe fn resolve_reader_read_value(promise: *mut Promise, value_bits
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_reader_read(reader_handle: f64) -> *mut Promise {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let promise = scope.root_raw_mut_ptr(js_promise_new());
@@ -334,12 +334,12 @@ pub(super) unsafe fn build_readable_stream_iterator(stream_handle: f64) -> f64 {
     iterator
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_values(stream_handle: f64) -> f64 {
     build_readable_stream_iterator(stream_handle)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_reader_release_lock(reader_handle: f64) -> f64 {
     let reader_id = stream_id(reader_handle);
     let stream_id = {
@@ -361,7 +361,7 @@ pub unsafe extern "C" fn js_reader_release_lock(reader_handle: f64) -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_reader_closed(reader_handle: f64) -> *mut Promise {
     let reader_id = stream_id(reader_handle);
     match reader_rec(ReaderRef(reader_id)).as_deref() {
@@ -374,7 +374,7 @@ pub unsafe extern "C" fn js_reader_closed(reader_handle: f64) -> *mut Promise {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_reader_cancel(reader_handle: f64, reason: f64) -> *mut Promise {
     let reader_id = stream_id(reader_handle);
     let stream_id = match reader_rec(ReaderRef(reader_id)).as_deref() {

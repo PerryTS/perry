@@ -658,7 +658,7 @@ pub(crate) fn flush_trace_events_output() {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_trace_events_flush_output() {
     flush_trace_events_output();
 }

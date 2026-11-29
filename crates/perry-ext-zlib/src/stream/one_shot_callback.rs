@@ -2,7 +2,7 @@
 //! separately queued empty final flush. Both completions belong to one ZLIB.
 use super::*;
 
-extern "C" {
+unsafe extern "C" {
     fn js_async_hooks_provider_init(name: *const u8, len: usize) -> u64;
     fn js_async_hooks_provider_defer_destroy(id: u64, turns: u32);
     fn js_async_hooks_provider_run_catching_deferred_destroy(

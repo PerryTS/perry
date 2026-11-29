@@ -28,7 +28,7 @@ fn fetch_prototype_getter(this: crate::closure::JsThis, name: &'static str) -> f
     }
 }
 macro_rules! fetch_getter_bodies {
-    ($($body:ident => $name:literal, $info:expr),+ $(,)?) => {
+    ($($body:ident => $name:literal, $info:expr_2021),+ $(,)?) => {
         $(extern "C" fn $body(
             _closure: *const crate::closure::ClosureHeader,
             this: crate::closure::JsThis,

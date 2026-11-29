@@ -517,7 +517,7 @@ fn scan_abort_key_roots_mut(visitor: &mut perry_runtime::gc::RuntimeRootVisitor<
 
 unsafe extern "C" {
     /// perry-runtime's `stdlib_pump::js_register_aux_has_active`. It is
-    /// `pub(crate)` there, so it is reached as a `#[no_mangle]` extern — the
+    /// `pub(crate)` there, so it is reached as a `#[unsafe(no_mangle)]` extern — the
     /// same route `perry-ext-net` takes.
     fn js_register_aux_has_active(f: extern "C" fn() -> i32);
 }

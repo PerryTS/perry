@@ -88,7 +88,7 @@ fn throw_if_bigint_digits(arg: f64) {
 
 /// Convert a number (f64) to a string
 /// Returns a new string representing the number
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_number_to_string(value: f64) -> *mut StringHeader {
     // Fast path: small non-negative integers use a cached string table.
     //
@@ -137,7 +137,7 @@ pub extern "C" fn js_number_to_string(value: f64) -> *mut StringHeader {
 /// string's UTF-16 length is read as its byte length. Longer results take the
 /// exact heap path `js_number_to_string` takes, so the text is identical on
 /// every input — both sides format through the same `format_number_into`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_number_to_string_box(value: f64) -> f64 {
     number_to_string_box(value)
 }
@@ -435,7 +435,7 @@ pub(crate) fn test_clear_small_int_cache_root(index: usize) {
 /// Falls back to `format!` for NaN/Infinity, large values that need
 /// general scientific-notation handling, or precision > 6 where i64
 /// overflow becomes a real risk.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_number_to_fixed(value: f64, decimals: f64) -> *mut StringHeader {
     let value = number_method_receiver(value);
     throw_if_bigint_digits(decimals);
@@ -702,7 +702,7 @@ fn fmt_fixed_int(value: f64, dp: usize) -> Option<*mut StringHeader> {
 
 /// Format a number with a precision (Number.prototype.toPrecision).
 /// JS spec: total significant digits, switches to exponential for very small/large.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_number_to_precision(value: f64, precision: f64) -> *mut StringHeader {
     let value = number_method_receiver(value);
     throw_if_bigint_digits(precision);
@@ -768,7 +768,7 @@ pub extern "C" fn js_number_to_precision(value: f64, precision: f64) -> *mut Str
 }
 
 /// Format a number in exponential notation (Number.prototype.toExponential).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_number_to_exponential(value: f64, decimals: f64) -> *mut StringHeader {
     let value = number_method_receiver(value);
     throw_if_bigint_digits(decimals);

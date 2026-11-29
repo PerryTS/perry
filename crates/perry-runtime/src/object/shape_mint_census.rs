@@ -462,7 +462,7 @@ pub(crate) fn classify_mint(
         let mut diffs = 0;
         let mut only = MintCause::Mixed;
         macro_rules! compare {
-            ($field:ident, $cause:expr) => {
+            ($field:ident, $cause:expr_2021) => {
                 if sibling.$field != facts.$field {
                     diffs += 1;
                     only = $cause;

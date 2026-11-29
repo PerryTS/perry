@@ -297,7 +297,7 @@ pub fn restore_context(mut snapshot: AsyncContextSnapshot) {
 // provider loaded by the host.
 
 /// Enter an `AsyncLocalStorage#run` scope and register its throw-safe restore.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_context_als_run_enter(token: i64, store: f64) {
     push_store(token, store);
     push_context_guard(ContextGuardAction::PopStore(AsyncLocalStoragePayload {
@@ -306,7 +306,7 @@ pub extern "C" fn js_async_context_als_run_enter(token: i64, store: f64) {
 }
 
 /// Enter an `AsyncLocalStorage#exit` scope and register its throw-safe restore.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_context_als_exit_enter(token: i64) {
     let lease = AsyncLocalStoragePayload {
         token: unsafe { clone_token(token) },
@@ -316,7 +316,7 @@ pub extern "C" fn js_async_context_als_exit_enter(token: i64) {
 }
 
 /// Leave the most recently entered ALS `run`/`exit` scope normally.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_context_als_scope_leave() {
     if let Some(action) = pop_context_guard() {
         apply_context_guard(action);
@@ -324,19 +324,19 @@ pub extern "C" fn js_async_context_als_scope_leave() {
 }
 
 /// Return the current store for one ALS instance, or JavaScript `undefined`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_context_als_get_store(token: i64) -> f64 {
     get_store(token).unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
 /// Implement `AsyncLocalStorage#enterWith` in the runtime-owned context.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_context_als_enter_with(token: i64, store: f64) {
     enter_with(token, store);
 }
 
 /// Remove one ALS instance from the runtime-owned active context.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_context_als_clear(token: i64) {
     clear_store(token);
 }

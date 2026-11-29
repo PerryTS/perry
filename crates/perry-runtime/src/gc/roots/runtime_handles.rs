@@ -714,21 +714,21 @@ pub(crate) fn scan_runtime_handle_roots_mut_step(
 // depth, `exit` truncates back to it. A throw that abandons the scope's frame
 // is restored by the catching landing pad (`runtime_handle_stack_restore_to`).
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ffi_root_scope_enter() -> usize {
     runtime_handle_stack().len()
 }
 
 /// Root a raw heap ADDRESS (e.g. an `i64` closure pointer from an ext
 /// listener table). Returns the slot index for [`js_ffi_root_get_heap_addr`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ffi_root_push_heap_addr(addr: u64) -> usize {
     let slot = RuntimeHandleSlot::RawPointer(addr as usize);
     runtime_handle_slot_write_barrier(slot);
     runtime_handle_stack().push(slot)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ffi_root_get_heap_addr(index: usize) -> u64 {
     match runtime_handle_stack().get(index) {
         Some(RuntimeHandleSlot::RawPointer(addr)) => addr as u64,
@@ -737,14 +737,14 @@ pub extern "C" fn js_ffi_root_get_heap_addr(index: usize) -> u64 {
 }
 
 /// Root a NaN-boxed VALUE (string/buffer/object handed to callbacks).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ffi_root_push_nanbox(bits: u64) -> usize {
     let slot = RuntimeHandleSlot::Nanbox(bits);
     runtime_handle_slot_write_barrier(slot);
     runtime_handle_stack().push(slot)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ffi_root_get_nanbox(index: usize) -> u64 {
     match runtime_handle_stack().get(index) {
         Some(RuntimeHandleSlot::Nanbox(bits)) => bits,
@@ -752,7 +752,7 @@ pub extern "C" fn js_ffi_root_get_nanbox(index: usize) -> u64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ffi_root_scope_exit(base: usize) {
     runtime_handle_stack().truncate(base);
 }

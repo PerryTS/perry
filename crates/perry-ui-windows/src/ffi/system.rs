@@ -3,7 +3,7 @@
 use crate::{keychain, system};
 
 /// Open a URL in the default browser.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_open_url(url_ptr: i64) {
     system::open_url(url_ptr as *const u8);
 }
@@ -11,7 +11,7 @@ pub extern "C" fn perry_system_open_url(url_ptr: i64) {
 /// #917 — system share sheet stub on Windows. A real impl will use
 /// the WinRT `DataTransferManager` (`ShowShareUI`) flow; landed
 /// as a #917 follow-up. MVP stub + first-call warning.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_share_text(_text_ptr: i64, _title_ptr: i64) {
     perry_runtime::stub_diag::perry_stub_warn(
         "perry_system_share_text",
@@ -19,7 +19,7 @@ pub extern "C" fn perry_system_share_text(_text_ptr: i64, _title_ptr: i64) {
         Some("#917"),
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_share_url(_url_ptr: i64, _title_ptr: i64) {
     perry_runtime::stub_diag::perry_stub_warn(
         "perry_system_share_url",
@@ -31,7 +31,7 @@ pub extern "C" fn perry_system_share_url(_url_ptr: i64, _title_ptr: i64) {
 // #675 — App Group stubs on Windows. Native impl will use
 // `%LOCALAPPDATA%\<bundle_id>\shared\` for the blob shape and a
 // JSON-backed kv store; tracked as #675 follow-up.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_group_set(_key_ptr: i64, _value_ptr: i64) {
     perry_runtime::stub_diag::perry_stub_warn(
         "perry_system_app_group_set",
@@ -39,19 +39,19 @@ pub extern "C" fn perry_system_app_group_set(_key_ptr: i64, _value_ptr: i64) {
         Some("#675"),
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_group_get(_key_ptr: i64) -> i64 {
     perry_runtime::stub_diag::perry_stub_warn(
         "perry_system_app_group_get",
         "Windows %LOCALAPPDATA%-backed App Group not implemented (#675 follow-up)",
         Some("#675"),
     );
-    extern "C" {
+    unsafe extern "C" {
         fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
     }
     unsafe { js_string_from_bytes(std::ptr::null(), 0) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_group_delete(_key_ptr: i64) {
     perry_runtime::stub_diag::perry_stub_warn(
         "perry_system_app_group_delete",
@@ -61,19 +61,19 @@ pub extern "C" fn perry_system_app_group_delete(_key_ptr: i64) {
 }
 
 /// Check if dark mode is enabled.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_is_dark_mode() -> i64 {
     system::is_dark_mode()
 }
 
 /// Set a preference value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_preferences_set(key_ptr: i64, value: f64) {
     system::preferences_set(key_ptr as *const u8, value);
 }
 
 /// Get a preference value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_preferences_get(key_ptr: i64) -> f64 {
     system::preferences_get(key_ptr as *const u8)
 }
@@ -81,29 +81,29 @@ pub extern "C" fn perry_system_preferences_get(key_ptr: i64) -> f64 {
 /// perry/system hapticPlay — documented no-op: desktop Windows has no
 /// haptic engine (the API contract is "no-op on platforms without
 /// one", so no stub warning).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_haptic_play(_type_ptr: i64) {}
 
 /// Save a value to the keychain.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_keychain_save(key_ptr: i64, value_ptr: i64) {
     keychain::save(key_ptr as *const u8, value_ptr as *const u8);
 }
 
 /// Get a value from the keychain.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_keychain_get(key_ptr: i64) -> f64 {
     keychain::get(key_ptr as *const u8)
 }
 
 /// Delete a value from the keychain.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_keychain_delete(key_ptr: i64) {
     keychain::delete(key_ptr as *const u8);
 }
 
 /// Send a desktop notification.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_send(title_ptr: i64, body_ptr: i64) {
     system::notification_send(title_ptr as *const u8, body_ptr as *const u8);
 }
@@ -111,21 +111,21 @@ pub extern "C" fn perry_system_notification_send(title_ptr: i64, body_ptr: i64) 
 /// Stub: WinRT push (PushNotificationTrigger) is a separate PR (#95
 /// follow-up). Symbol exists so TS code that calls
 /// `notificationRegisterRemote` links and runs without crashing.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_register_remote(_callback: f64) {}
 
 /// Stub: see `perry_system_notification_register_remote` above.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_on_receive(_callback: f64) {}
 
 /// Stub (#98): WNS background delivery isn't wired here yet (separate from
 /// the toast pipeline). Symbol exists so cross-platform user code linking
 /// against perry-ui-windows resolves cleanly. Callback is silently dropped.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_on_background_receive(_callback: f64) {}
 
 /// Stub: ToastNotifier.AddToSchedule wiring is a separate PR (#96 follow-up).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_schedule_interval(
     _id_ptr: i64,
     _title_ptr: i64,
@@ -135,7 +135,7 @@ pub extern "C" fn perry_system_notification_schedule_interval(
 ) {
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_schedule_calendar(
     _id_ptr: i64,
     _title_ptr: i64,
@@ -144,7 +144,7 @@ pub extern "C" fn perry_system_notification_schedule_calendar(
 ) {
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_schedule_location(
     _id_ptr: i64,
     _title_ptr: i64,
@@ -155,15 +155,15 @@ pub extern "C" fn perry_system_notification_schedule_location(
 ) {
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_cancel(_id_ptr: i64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_on_tap(_callback: f64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_locale() -> i64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
     }
     let lang = std::env::var("LANG")
@@ -177,9 +177,9 @@ pub extern "C" fn perry_system_get_locale() -> i64 {
 // ---- In-app screen capture (issue #918) ----
 /// Capture the active window as a PNG and return a base64-encoded string.
 /// Returns an empty string if no window is available or capture fails.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_take_screenshot() -> i64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
     }
     use perry_base64::Engine as _;
@@ -199,9 +199,9 @@ pub extern "C" fn perry_system_take_screenshot() -> i64 {
 /// #1475 — safe-area insets. Desktop Windows has no system safe area, so
 /// report all-zero insets. Keeps the symbol present so `getSafeAreaInsets()`
 /// links on Windows builds.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_safe_area_insets() -> f64 {
-    extern "C" {
+    unsafe extern "C" {
         fn perry_safe_area_insets_make(top: f64, right: f64, bottom: f64, left: f64) -> f64;
     }
     unsafe { perry_safe_area_insets_make(0.0, 0.0, 0.0, 0.0) }

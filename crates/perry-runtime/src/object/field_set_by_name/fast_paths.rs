@@ -282,7 +282,7 @@ unsafe fn existing_own_data_overwrite(
 /// objects, prototype overrides, closures, native handles, arrays, strings,
 /// and cache misses return 0 so callers preserve the full setter semantics by
 /// falling back to `js_object_set_field_by_name`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_set_field_by_name_transition_fast(
     obj: *mut ObjectHeader,
     key: *const crate::StringHeader,

@@ -12,7 +12,7 @@ use super::*;
 /// with `{ writable: true, enumerable: false, configurable: true }`, whereas an
 /// ordinary assignment would create an enumerable property. (Test262
 /// subclass/.../NativeError/*-message.)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_set_field_by_name_nonenum(
     obj: *mut ObjectHeader,
     key: *const crate::StringHeader,
@@ -56,7 +56,7 @@ pub extern "C" fn js_object_set_field_by_name_nonenum(
 /// statement runs, so there's no pre-existing descriptor to preserve or
 /// `CanDeclareGlobalFunction`/`CanDeclareGlobalVar` extensibility check to
 /// replicate here (test262 `language/global-code/decl-func.js`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_set_field_by_name_nonconfigurable(
     obj: *mut ObjectHeader,
     key: *const crate::StringHeader,

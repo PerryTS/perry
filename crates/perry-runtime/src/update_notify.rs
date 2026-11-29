@@ -150,7 +150,7 @@ fn parse_blob(text: &str) -> Option<EmbeddedUpdateConfig> {
 ///
 /// `ptr`/`len` name a string constant in the binary's own read-only data, so
 /// the bytes outlive the process and are never null for a positive length.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_update_notify_startup(ptr: *const u8, len: i32) {
     if ptr.is_null() || len <= 0 {
         return;
@@ -1637,7 +1637,7 @@ fn js_string_arg(value: f64) -> Option<String> {
 /// The blob rather than a parsed object: TS already has JSON, and handing over
 /// the exact bytes the compiler wrote means the two sides cannot disagree about
 /// a field name.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_get_config() -> *mut crate::StringHeader {
     let text = CONFIG
         .get()
@@ -1687,7 +1687,7 @@ fn config_to_json(config: &EmbeddedUpdateConfig) -> String {
 /// gh-registry-without-a-token rule on this side of the boundary: a TS caller
 /// that forgot the check would otherwise make the anonymous request whose 404
 /// reads as "up to date".
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_check_url(token: f64) -> *mut crate::StringHeader {
     let token = js_string_arg(token);
     let url = CONFIG
@@ -1703,7 +1703,7 @@ pub extern "C" fn perry_updater_check_url(token: f64) -> *mut crate::StringHeade
 ///
 /// One string rather than an object: the caller splits it, and a flat encoding
 /// cannot get the pairing wrong the way two parallel arrays can.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_check_headers(token: f64) -> *mut crate::StringHeader {
     let token = js_string_arg(token);
     let text = CONFIG
@@ -1726,7 +1726,7 @@ pub extern "C" fn perry_updater_check_headers(token: f64) -> *mut crate::StringH
 ///
 /// Parsing stays here so the four shapes agree with the compiler that emitted
 /// the blob, and so a caller cannot record a version the source never named.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_record_response(body: f64) -> i64 {
     let Some(body) = js_string_arg(body) else {
         return 0;
@@ -1750,7 +1750,7 @@ pub extern "C" fn perry_updater_record_response(body: f64) -> i64 {
 }
 
 /// Whether a refresh is due, so a caller does not fetch on every run.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_refresh_due() -> i64 {
     let Some(config) = CONFIG.get().and_then(|c| c.as_ref()) else {
         return 0;

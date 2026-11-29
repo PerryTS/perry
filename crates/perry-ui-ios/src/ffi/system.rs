@@ -14,11 +14,11 @@ use core::ffi::{c_char, CStr};
 // `perry_runtime::stub_diag::perry_stub_warn`. Under the `geisterhand`
 // feature this UI lib and the linked runtime can be built with different
 // Cargo feature sets, which makes Rust-mangled symbols unresolvable at link
-// time (#1311); a `#[no_mangle]` symbol resolves regardless. Mirrors how
+// time (#1311); a `#[unsafe(no_mangle)]` symbol resolves regardless. Mirrors how
 // perry-ui-macos reaches `perry_app_group_suite_name`. `name`/`reason`/`issue`
 // are `'static` C-string literals.
 fn stub_warn(name: &CStr, reason: &CStr, issue: Option<&CStr>) {
-    extern "C" {
+    unsafe extern "C" {
         fn perry_stub_warn_ffi(name: *const c_char, reason: *const c_char, issue: *const c_char);
     }
     unsafe {
@@ -31,14 +31,14 @@ fn stub_warn(name: &CStr, reason: &CStr, issue: Option<&CStr>) {
 }
 
 /// #917 — system share sheet (text): `UIActivityViewController`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_share_text(text_ptr: i64, _title_ptr: i64) {
     let text = unsafe { perry_ffi::copy_string_from_raw(text_ptr as *const u8) }.to_string();
     crate::share::share(text, false);
 }
 
 /// #917 — system share sheet (URL): `UIActivityViewController`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_share_url(url_ptr: i64, _title_ptr: i64) {
     let url = unsafe { perry_ffi::copy_string_from_raw(url_ptr as *const u8) }.to_string();
     crate::share::share(url, true);
@@ -64,7 +64,7 @@ fn app_group_suite_ios() -> Option<objc2::rc::Retained<objc2_foundation::NSStrin
     // accessor instead of the hash-mangled Rust `configured_suite_name()`, so
     // the symbol resolves even when this UI lib and the linked runtime were
     // built with different Cargo feature sets (#1311). Mirrors perry-ui-macos.
-    extern "C" {
+    unsafe extern "C" {
         fn perry_app_group_suite_name(out_len: *mut i32) -> *const u8;
     }
     unsafe {
@@ -98,7 +98,7 @@ unsafe fn app_group_defaults_ios() -> *mut objc2::runtime::AnyObject {
     defaults
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_group_set(key_ptr: i64, value_ptr: i64) {
     let key = unsafe { app_group_str_from_header_ios(key_ptr as *const u8) };
     let value = unsafe { app_group_str_from_header_ios(value_ptr as *const u8) };
@@ -117,9 +117,9 @@ pub extern "C" fn perry_system_app_group_set(key_ptr: i64, value_ptr: i64) {
         let _: () = objc2::msg_send![defaults, synchronize];
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_group_get(key_ptr: i64) -> i64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
     }
     let empty = || unsafe { js_string_from_bytes(std::ptr::null(), 0) };
@@ -151,7 +151,7 @@ pub extern "C" fn perry_system_app_group_get(key_ptr: i64) -> i64 {
         js_string_from_bytes(utf8_ptr, utf8_len as i32)
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_group_delete(key_ptr: i64) {
     let key = unsafe { app_group_str_from_header_ios(key_ptr as *const u8) };
     if key.is_empty() {
@@ -170,7 +170,7 @@ pub extern "C" fn perry_system_app_group_delete(key_ptr: i64) {
 }
 
 /// Open a URL in the default browser/app.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_open_url(url_ptr: i64) {
     use perry_ffi::copy_string_from_raw as str_from_header;
     let url_str = unsafe { str_from_header(url_ptr as *const u8) };
@@ -293,9 +293,9 @@ unsafe extern "C" fn haptic_trampoline(ctx: *mut std::ffi::c_void) {
 /// runs on the main thread already, so the direct path is the norm and
 /// the dispatch hop is a background-thread safety net (fire-and-forget
 /// is fine for a haptic).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_haptic_play(type_ptr: i64) {
-    extern "C" {
+    unsafe extern "C" {
         fn pthread_main_np() -> core::ffi::c_int;
         static _dispatch_main_q: std::ffi::c_void;
         fn dispatch_async_f(
@@ -320,29 +320,29 @@ pub extern "C" fn perry_system_haptic_play(type_ptr: i64) {
 }
 
 /// Request one-shot location. Callback receives (lat, lon) or (NaN, NaN) on error.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_request_location(callback: f64) {
     location::request_location(callback);
 }
 
 // ---- Geolocation + image picker (issue #552) ----
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_geolocation_get_current(on_success: f64, on_error: f64) {
     geolocation::get_current(on_success, on_error);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_geolocation_watch(callback: f64) -> f64 {
     geolocation::watch(callback)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_geolocation_stop_watch(id: f64) {
     geolocation::stop_watch(id);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_geolocation_request_permission(callback: f64) {
     geolocation::request_permission(callback);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_image_picker_pick(
     max_count: f64,
     allow_multiple: f64,
@@ -355,9 +355,9 @@ pub extern "C" fn perry_system_image_picker_pick(
 /// Capture the key window as a PNG and return a base64-encoded string.
 /// Returns an empty string if no key window is available (e.g. before the
 /// scene is attached, in tests, or in CLI builds) or capture fails.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_take_screenshot() -> i64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_string_from_bytes(ptr: *const u8, len: u32) -> *mut u8;
     }
     use perry_base64::Engine as _;
@@ -378,9 +378,9 @@ pub extern "C" fn perry_system_take_screenshot() -> i64 {
 /// window and returns `{ top, right, bottom, left }` (points). Falls back to
 /// all-zero when no key window is attached yet (e.g. before the scene
 /// connects, in tests, or in headless CLI builds).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_safe_area_insets() -> f64 {
-    extern "C" {
+    unsafe extern "C" {
         fn perry_safe_area_insets_make(top: f64, right: f64, bottom: f64, left: f64) -> f64;
     }
     let mut insets = crate::widgets::vstack::UIEdgeInsets {
@@ -404,40 +404,40 @@ pub extern "C" fn perry_system_get_safe_area_insets() -> f64 {
 }
 
 // ---- Network reachability (issue #582) ----
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_network_get_status(callback: f64) {
     network::get_status(callback);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_network_on_change(callback: f64) -> f64 {
     network::on_change(callback)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_network_stop_on_change(id: f64) {
     network::stop_on_change(id);
 }
 
 // ---- Deep links (issue #583) ----
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_on_open_url(callback: f64) {
     deeplinks::set_handler(callback);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_get_launch_url() -> i64 {
     let s = deeplinks::launch_url();
     let bytes = s.as_bytes();
-    extern "C" {
+    unsafe extern "C" {
         fn js_string_from_bytes(ptr: *const u8, len: u32) -> *mut u8;
     }
     unsafe { js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32) as i64 }
 }
 
 // ---- perry/background (issue #538) — BGTaskScheduler ----
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_background_register_task(identifier_ptr: i64, handler: f64) {
     background::register_task(identifier_ptr as *const u8, handler);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_background_schedule(
     identifier_ptr: i64,
     kind_ptr: i64,
@@ -453,7 +453,7 @@ pub extern "C" fn perry_background_schedule(
         requires_charging,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_background_cancel(identifier_ptr: i64) {
     background::cancel(identifier_ptr as *const u8);
 }
@@ -462,60 +462,60 @@ pub extern "C" fn perry_background_cancel(identifier_ptr: i64) {
 // Audio (perry/system) — AVAudioEngine-based microphone capture
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_start() -> i64 {
     audio::start()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_stop() {
     audio::stop()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_get_level() -> f64 {
     audio::get_level()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_get_peak() -> f64 {
     audio::get_peak()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_get_waveform(count: f64) -> f64 {
     audio::get_waveform(count)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_device_model() -> i64 {
     audio::get_device_model()
 }
 /// Bug-report-flow utility: stable OS-version string. MVP stub on
 /// iOS; native impl will use `[[UIDevice currentDevice] systemVersion]`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_os_version() -> i64 {
     stub_warn(
         c"perry_system_get_os_version",
         c"iOS getOSVersion not yet implemented (UIDevice.systemVersion follow-up)",
         Some(c"#918"),
     );
-    extern "C" {
+    unsafe extern "C" {
         fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
     }
     unsafe { js_string_from_bytes(std::ptr::null(), 0) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_set_output_filename(filename_ptr: i64) {
     use perry_ffi::copy_string_from_raw as str_from_header;
     let filename = unsafe { str_from_header(filename_ptr as *const u8) };
     audio::set_output_filename(&filename);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_start_recording() {
     audio::start_recording();
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_stop_recording() {
     audio::stop_recording();
 }

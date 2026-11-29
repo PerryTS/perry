@@ -214,7 +214,7 @@ fn inspect_format_arg(val: f64) -> String {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_format(arr_ptr: *const crate::array::ArrayHeader) -> f64 {
     use crate::value::JSValue;
     // Helper: produce a NaN-boxed string from a Rust `&str`.
@@ -453,7 +453,7 @@ pub extern "C" fn js_util_format(arr_ptr: *const crate::array::ArrayHeader) -> f
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_format_with_options(
     options: f64,
     arr_ptr: *const crate::array::ArrayHeader,
@@ -485,7 +485,7 @@ pub extern "C" fn js_util_format_with_options(
     js_util_format(arr_ptr)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
     let default_options = crate::object::util_inspect_default_options_value();
     let max_depth = unsafe { crate::builtins::console::decode_dir_depth_option(options) }

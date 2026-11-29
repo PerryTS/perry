@@ -4,7 +4,7 @@ use jni::{
     objects::{JClass, JObject, JString},
     Env, EnvUnowned, JValue,
 };
-extern "C" {
+unsafe extern "C" {
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, row: f64, col: f64) -> f64;
     fn js_string_from_bytes(bytes: *const u8, len: i64) -> *const u8;
@@ -59,7 +59,7 @@ pub fn create(rows: f64, columns: f64, render: f64) -> i64 {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_perry_app_PerryBridge_nativeTableRenderCell(
     mut raw: EnvUnowned,
     _: JClass,

@@ -51,7 +51,7 @@ fn calls_hook(expr: &str, sym: &str) {
 }
 
 macro_rules! op {
-    ($name:ident, $expr:expr, $sym:expr) => {
+    ($name:ident, $expr:expr_2021, $sym:expr_2021) => {
         mod $name {
             #[test]
             fn reads_only() {

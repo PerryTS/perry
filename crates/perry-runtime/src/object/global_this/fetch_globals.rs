@@ -73,7 +73,7 @@ crate::perry_thread_local! {
 /// compiled for two phases: the full entry, with its fast path here so that a
 /// call costs what a call of [`js_get_global_this`] costs. A two-phase
 /// program's definition is a jump to [`js_get_global_core`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[linkage = "weak"]
 #[inline(never)]
 pub extern "C" fn perry_realm_core_entry() -> f64 {
@@ -88,7 +88,7 @@ pub extern "C" fn perry_realm_core_entry() -> f64 {
 /// reached (only a two-phase program makes a core-only realm, and it defines
 /// this as a jump to [`js_realm_complete`]); it exists so that the one-pass
 /// link does not hold the phase-B driver.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[linkage = "weak"]
 #[inline(never)]
 pub extern "C" fn perry_realm_complete() -> f64 {
@@ -99,7 +99,7 @@ pub extern "C" fn perry_realm_complete() -> f64 {
 /// `BuiltinConstructorIdentity`) of a realm that is not complete. The
 /// default does nothing (a realm populated in one pass is never incomplete);
 /// a two-phase program defines it as a jump to [`js_realm_family_phase`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[linkage = "weak"]
 #[inline(never)]
 pub extern "C" fn perry_realm_family_phase(_identity: u32) {}
@@ -124,9 +124,9 @@ pub extern "C" fn perry_realm_family_phase(_identity: u32) {}
 // the link drops the section. Other object formats keep them in the text.
 #[cfg_attr(
     target_os = "linux",
-    link_section = ".perry_tail.js_realm_family_phase"
+    unsafe(link_section = ".perry_tail.js_realm_family_phase")
 )]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_realm_family_phase(identity: u32) {
     if identity == REALM_TYPED_ARRAY_BUILT_LATE {
         return super::typed_array::alias_to_string_late();
@@ -189,9 +189,9 @@ pub(crate) fn realm_core() -> f64 {
 /// holds `REALM_UNBOUND_POISON` until phase B binds it.
 #[cfg_attr(
     target_os = "linux",
-    link_section = ".perry_tail_head.js_realm_two_phase"
+    unsafe(link_section = ".perry_tail_head.js_realm_two_phase")
 )]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_realm_two_phase(poison: i32) {
     let mode = REALM_MODE_TWO_PHASE | if poison != 0 { REALM_MODE_POISON } else { 0 };
     REALM_MODE.store(mode, Ordering::Release);
@@ -202,7 +202,7 @@ pub extern "C" fn js_realm_two_phase(poison: i32) {
 /// means the site read a slot phase B had not bound: the compiler chose the
 /// core entry for a name the runtime binds in phase B. Check-mode builds only;
 /// a release build emits no call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_realm_check_global_read(value: f64) {
     if value.to_bits() == crate::codegen_abi::REALM_UNBOUND_POISON {
         realm_poison_seen("a compiled global read");
@@ -280,7 +280,7 @@ crate::perry_thread_local! {
 /// top-level `this` is `module.exports`: a fresh ordinary object, NOT the
 /// global. One object per thread (Perry links the whole program into one
 /// binary; the test corpus is single-module).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_top_this() -> f64 {
     let cached = THREAD_MODULE_TOP_THIS.with(|c| c.get());
     if cached != 0 {
@@ -346,7 +346,7 @@ pub(crate) fn is_thread_realm_global(obj: *mut ObjectHeader) -> bool {
 /// runs inside it and no collection moves anything (a no-move window, as for
 /// phase A), so no reference to a phase-B object exists before every one of
 /// them is born, linked and sealed.
-#[cfg_attr(target_os = "linux", link_section = ".perry_tail.complete_realm")]
+#[cfg_attr(target_os = "linux", unsafe(link_section = ".perry_tail.complete_realm"))]
 #[cold]
 #[inline(never)]
 fn complete_realm() {
@@ -372,8 +372,8 @@ fn complete_realm() {
 /// filling: it gets the realm as it is). Reached only through
 /// [`perry_realm_complete`], which a two-phase program defines as a jump
 /// here.
-#[cfg_attr(target_os = "linux", link_section = ".perry_tail.js_realm_complete")]
-#[no_mangle]
+#[cfg_attr(target_os = "linux", unsafe(link_section = ".perry_tail.js_realm_complete"))]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_realm_complete() -> f64 {
     if !THREAD_GLOBAL_THIS.with(|c| c.core_running.get()) {
         complete_realm();
@@ -390,7 +390,7 @@ pub extern "C" fn js_realm_complete() -> f64 {
 /// from here.
 // Never inlined into the runtime's own callers: one copy, as before (its body
 // used to be too large to inline; ~0.9 KB of copies otherwise).
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn js_get_global_this() -> f64 {
     let mine = THREAD_GLOBAL_THIS.with(|c| c.whole.get());
@@ -429,7 +429,7 @@ fn global_this_first_touch() -> f64 {
 ///
 /// Only a program compiled for a two-phase realm calls it; called in any
 /// other program, it is the full entry.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_get_global_core() -> f64 {
     let mine = THREAD_GLOBAL_THIS.with(|c| c.core.get());
     if mine > CORE_ONE_PASS {
@@ -444,7 +444,7 @@ pub extern "C" fn js_get_global_core() -> f64 {
 /// the head of the tail section: a program that starts one-pass runs it once.
 /// The other case, this thread's first touch of the realm, is
 /// [`realm_core_first_touch`].
-#[cfg_attr(target_os = "linux", link_section = ".perry_tail_head.realm_core_slow")]
+#[cfg_attr(target_os = "linux", unsafe(link_section = ".perry_tail_head.realm_core_slow"))]
 #[inline(never)]
 fn realm_core_slow() -> f64 {
     let whole = THREAD_GLOBAL_THIS.with(|c| c.whole.get());
@@ -481,7 +481,7 @@ fn realm_core_slow() -> f64 {
 /// starts one-pass maps.
 #[cfg_attr(
     target_os = "linux",
-    link_section = ".perry_tail.realm_core_first_touch"
+    unsafe(link_section = ".perry_tail.realm_core_first_touch")
 )]
 #[inline(never)]
 fn realm_core_first_touch(poison: bool) -> f64 {
@@ -617,7 +617,7 @@ fn realm_setup(phases: RealmPhases, poison: bool) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_global_or_console_property_by_name(
     key: *const crate::StringHeader,
 ) -> f64 {
@@ -663,7 +663,7 @@ pub unsafe extern "C" fn js_global_or_console_property_by_name(
 // linked runtime and stdlib archives. Thin LTO must not replace each copy with
 // a different unrelated undefined-returning thunk. Keep one external symbol
 // and a distinct body, even when changes elsewhere alter LTO partitioning.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub(crate) extern "C" fn global_this_builtin_noop_thunk(
     _closure: *const crate::closure::ClosureHeader,
@@ -928,7 +928,7 @@ pub(crate) unsafe fn temporal_subclass_super(
 /// native Request handle and stashes it on `this`; inherited body methods /
 /// property getters are forwarded to the handle at access time. Returns
 /// `undefined` (the super-call value).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_request_subclass_init(this_box: f64, input: f64, init: f64) -> f64 {
     unsafe { init_fetch_backed_receiver("Request", this_box, input, init) };
     f64::from_bits(crate::value::TAG_UNDEFINED)
@@ -936,7 +936,7 @@ pub extern "C" fn js_request_subclass_init(this_box: f64, input: f64, init: f64)
 
 /// `super(body, init)` for `class X extends Response`. Mirror of
 /// `js_request_subclass_init` for the Response handle.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_response_subclass_init(this_box: f64, body: f64, init: f64) -> f64 {
     unsafe { init_fetch_backed_receiver("Response", this_box, body, init) };
     f64::from_bits(crate::value::TAG_UNDEFINED)
@@ -1088,7 +1088,7 @@ fn is_uncallable_builtin_super_parent_class_id(class_id: u32) -> bool {
 /// otherwise we fall back to an ordinary value call with `this` passed,
 /// preserving the prior behavior for every other
 /// runtime-value parent (Effect's `Data.Class`, etc.).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
     parent_val: f64,
     this_box: f64,

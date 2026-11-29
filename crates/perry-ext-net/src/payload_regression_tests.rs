@@ -79,7 +79,7 @@ fn destroy_error_publishes_after_pending_callback_before_native_close() {
                 p::undefined(),
                 stream.into_raw_fd() as f64,
             ));
-            extern "C" {
+            unsafe extern "C" {
                 fn js_node_stream_method_on(owner: i64, event: f64, callback: f64) -> f64;
             }
             for (event, label) in [("error", 2.0), ("close", 3.0)] {

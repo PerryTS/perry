@@ -337,7 +337,7 @@ pub(crate) extern "C" fn webcrypto_illegal_constructor_thunk(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_webcrypto_illegal_constructor() -> f64 {
     crate::fs::validate::throw_type_error_with_code(
         "Illegal constructor",

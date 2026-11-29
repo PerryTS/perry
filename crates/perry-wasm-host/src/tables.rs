@@ -9,7 +9,7 @@ pub(crate) fn instance_table(inst: &WasmInstanceHandle, name: &str) -> Option<Ta
 
 /// Return the current length of an exported table, or `usize::MAX` when the
 /// export does not exist or cannot be represented on this platform.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_instance_table_len(
     inst: *mut WasmInstanceHandle,
     name: *const c_char,
@@ -33,7 +33,7 @@ pub extern "C" fn perry_wasm_host_instance_table_len(
 
 /// Read an `externref` table entry. Perry stores the nan-boxed JavaScript
 /// value bits inside wasmi's opaque `ExternRef`; null remains a real null ref.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_instance_table_get(
     inst: *mut WasmInstanceHandle,
     name: *const c_char,
@@ -121,7 +121,7 @@ pub(crate) fn table_value(
     crate::externals::table_value_for_store(inst.store_mut(), table, bits, is_null, external)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_instance_table_set(
     inst: *mut WasmInstanceHandle,
     name: *const c_char,
@@ -170,7 +170,7 @@ pub extern "C" fn perry_wasm_host_instance_table_set(
     table.set(inst.store_mut(), index as u64, value).is_ok() as i32
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_instance_table_grow(
     inst: *mut WasmInstanceHandle,
     name: *const c_char,
@@ -234,7 +234,7 @@ pub extern "C" fn perry_wasm_host_instance_table_grow(
 }
 
 /// Consume the status captured by WASI `proc_exit`, if that import ran.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_instance_take_exit_code(
     inst: *mut WasmInstanceHandle,
     out_code: *mut i32,
@@ -271,7 +271,7 @@ pub const WASM_VAL_KIND_NONE: u8 = 0xFF;
 /// by-name lookup and the `FuncType` clone (#9611). Returns 0 when the
 /// instance has no function export by that name; any other value is an opaque
 /// handle for [`perry_wasm_host_call_export_by_handle`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_instance_export_handle(
     inst: *mut WasmInstanceHandle,
     name: *const c_char,

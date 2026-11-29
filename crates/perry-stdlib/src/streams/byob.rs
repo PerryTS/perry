@@ -187,7 +187,7 @@ unsafe fn reject_with_type_error(promise: *mut Promise, message: &str) -> *mut P
 
 /// `getReader({ mode: "byob" })` routed through a direct
 /// `new ReadableStreamBYOBReader(stream)` construction (#4915).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_get_byob_reader(stream_handle: f64) -> f64 {
     let stream_handle = js_stream_unwrap_handle(stream_handle);
     let id = stream_id(stream_handle);
@@ -247,7 +247,7 @@ pub(super) unsafe fn get_reader_for_stream(stream_id: usize, is_byob: bool) -> u
 
 /// `reader.read(view)` — BYOB read into a caller-supplied buffer.
 /// Default readers ignore the argument and behave like `read()`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_reader_read_with_view(reader_handle: f64, view: f64) -> *mut Promise {
     let unwrapped = js_stream_unwrap_handle(reader_handle);
     let reader_id = stream_id(unwrapped);
@@ -357,7 +357,7 @@ pub unsafe extern "C" fn js_reader_read_with_view(reader_handle: f64, view: f64)
 
 /// Controller property `byobRequest` — non-null while a BYOB read is
 /// outstanding on this byte stream.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_controller_byob_request(stream_handle: f64) -> f64 {
     let id = controller_stream_id(stream_handle);
     if parked_view(id).is_none() {

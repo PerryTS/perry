@@ -17,7 +17,7 @@ use super::*;
 /// 3. `literalCount = ToLength(raw.length)`; return `""` when 0.
 /// 4. Walk segments, appending `ToString(raw[i])`, and between segments
 ///    `ToString(substitutions[i])` for as many substitutions as exist.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_raw(call_site: f64, substitutions: f64) -> *mut StringHeader {
     let call_jsval = crate::value::JSValue::from_bits(call_site.to_bits());
     if call_jsval.is_undefined() || call_jsval.is_null() {
@@ -112,7 +112,7 @@ fn throw_raw_type_error() -> ! {
 
 /// Keepalive anchor — `js_string_raw` is emitted only by generated code
 /// (the `String.raw(...)` call lowering), so the auto-optimize whole-program
-/// LLVM rebuild would otherwise dead-strip this `#[no_mangle]` symbol and
+/// LLVM rebuild would otherwise dead-strip this `#[unsafe(no_mangle)]` symbol and
 /// break linking (see PR #3320 / the `#[used]` keepalive pattern).
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]

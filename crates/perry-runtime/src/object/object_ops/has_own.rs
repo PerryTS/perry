@@ -4,7 +4,7 @@ use super::*;
 /// Object.is(a, b) — SameValue algorithm
 /// Like ===, except: NaN === NaN (true) and +0 !== -0 (false).
 /// Returns NaN-boxed boolean.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_is(a: f64, b: f64) -> f64 {
     const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
@@ -75,7 +75,7 @@ pub extern "C" fn js_object_is(a: f64, b: f64) -> f64 {
 /// compares both code identities on every call): that body with `this = o`.
 /// `o` is an object, a function, null or undefined; a primitive `o` takes the
 /// call body in full.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_prototype_has_own_property_call(this: f64, key: f64) -> f64 {
     object_prototype_has_own_property(this, key)
 }
@@ -99,7 +99,7 @@ pub(crate) fn object_prototype_has_own_property(this: f64, key: f64) -> f64 {
 }
 
 /// Object.hasOwn(obj, key) - check if obj has its own property `key`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_has_own(obj_value: f64, key_value: f64) -> f64 {
     const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
@@ -566,7 +566,7 @@ unsafe fn has_own_of_non_ordinary_kind(
 }
 
 /// `Object.prototype.propertyIsEnumerable.call(obj, key)` (#2891).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_property_is_enumerable(obj_value: f64, key_value: f64) -> f64 {
     // A Number has no own enumerable property, whichever Number it is: one
     // with clear top 16 bits must not reach the raw-pointer decodes below.

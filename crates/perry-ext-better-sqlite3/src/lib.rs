@@ -214,7 +214,7 @@ unsafe fn params_from_array(arr_ptr: *const ArrayHeader) -> Vec<Box<dyn rusqlite
 /// # Safety
 ///
 /// `filename_ptr` must be null or a Perry-runtime `StringHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_open(filename_ptr: *const StringHeader) -> Handle {
     let Some(filename) = read_str(filename_ptr) else {
         return -1;
@@ -248,7 +248,7 @@ pub unsafe extern "C" fn js_sqlite_open(filename_ptr: *const StringHeader) -> Ha
 /// # Safety
 ///
 /// `sql_ptr` must be null or a Perry-runtime `StringHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_exec(db_handle: Handle, sql_ptr: *const StringHeader) -> i32 {
     let Some(sql) = read_str(sql_ptr) else {
         return 0;
@@ -270,7 +270,7 @@ pub unsafe extern "C" fn js_sqlite_exec(db_handle: Handle, sql_ptr: *const Strin
 /// # Safety
 ///
 /// `sql_ptr` must be null or a Perry-runtime `StringHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_prepare(
     db_handle: Handle,
     sql_ptr: *const StringHeader,
@@ -319,7 +319,7 @@ pub unsafe extern "C" fn js_sqlite_prepare(
 /// exercised. Conservative behavior: always enable on call. If a
 /// downstream use needs explicit `.raw(false)`, extend the dispatch
 /// arg list and read the toggle here.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_stmt_raw(stmt_handle: Handle) -> Handle {
     perry_ffi::with_handle::<SqliteStmtHandle, _, _>(stmt_handle, |stmt| {
         stmt.raw_mode.store(true, Ordering::Relaxed);
@@ -333,7 +333,7 @@ pub unsafe extern "C" fn js_sqlite_stmt_raw(stmt_handle: Handle) -> Handle {
 /// # Safety
 ///
 /// `stmt_handle` must be a registry id; a foreign or dead one is ignored.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_stmt_safe_integers(stmt_handle: Handle, toggle: f64) -> Handle {
     // better-sqlite3 defaults the argument to true: `safeIntegers()` with no
     // argument turns the mode ON, so an absent argument is not "off".
@@ -358,7 +358,7 @@ pub unsafe extern "C" fn js_sqlite_stmt_safe_integers(stmt_handle: Handle, toggl
 ///
 /// `stmt_handle` must be a registry id; a foreign or dead one yields an
 /// empty array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_stmt_columns(stmt_handle: Handle) -> *mut ArrayHeader {
     require_statement_database_open(stmt_handle);
     let Some((sql, db_handle, _, _)) = statement_snapshot(stmt_handle) else {
@@ -527,7 +527,7 @@ unsafe fn run_result(changes: f64, last_id: i64) -> *mut ObjectHeader {
 /// # Safety
 ///
 /// `params_arr` must be null or a Perry-runtime `ArrayHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_stmt_run(
     stmt_handle: Handle,
     params_arr: *const ArrayHeader,
@@ -609,7 +609,7 @@ fn query_owned_rows(
 /// # Safety
 ///
 /// `params_arr` must be null or a Perry-runtime `ArrayHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_stmt_get(
     stmt_handle: Handle,
     params_arr: *const ArrayHeader,
@@ -633,7 +633,7 @@ pub unsafe extern "C" fn js_sqlite_stmt_get(
 /// # Safety
 ///
 /// `params_arr` must be null or a Perry-runtime `ArrayHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_stmt_all(
     stmt_handle: Handle,
     params_arr: *const ArrayHeader,
@@ -660,7 +660,7 @@ pub unsafe extern "C" fn js_sqlite_stmt_all(
 /// # Safety
 ///
 /// Both pointers must be null or Perry-runtime `StringHeader`s.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_pragma(
     db_handle: Handle,
     pragma_ptr: *const StringHeader,
@@ -691,7 +691,7 @@ pub unsafe extern "C" fn js_sqlite_pragma(
         .unwrap_or(std::ptr::null_mut())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sqlite_begin_transaction(db_handle: Handle) -> i32 {
     require_database_open(db_handle);
     perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| {
@@ -704,7 +704,7 @@ pub extern "C" fn js_sqlite_begin_transaction(db_handle: Handle) -> i32 {
     .unwrap_or(0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sqlite_commit(db_handle: Handle) -> i32 {
     require_database_open(db_handle);
     perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| {
@@ -717,7 +717,7 @@ pub extern "C" fn js_sqlite_commit(db_handle: Handle) -> i32 {
     .unwrap_or(0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sqlite_rollback(db_handle: Handle) -> i32 {
     require_database_open(db_handle);
     perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| {
@@ -733,7 +733,7 @@ pub extern "C" fn js_sqlite_rollback(db_handle: Handle) -> i32 {
 /// `db.close()` — drop the connection. Drops the handle from
 /// the registry; subsequent operations throw the same closed-connection
 /// TypeError as better-sqlite3.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sqlite_close(db_handle: Handle) -> i32 {
     if drop_handle(db_handle) {
         1
@@ -742,7 +742,7 @@ pub extern "C" fn js_sqlite_close(db_handle: Handle) -> i32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sqlite_in_transaction(db_handle: Handle) -> i32 {
     perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| {
         db.conn
@@ -762,7 +762,7 @@ pub extern "C" fn js_sqlite_in_transaction(db_handle: Handle) -> i32 {
 /// sqlite Database crosses the native→V8 boundary (drizzle's
 /// `BetterSQLiteSession` does `this.client.prepare(query.sql)` from
 /// session.js — refs #1022).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sqlite_is_db_handle(handle: Handle) -> i32 {
     if perry_ffi::with_handle::<SqliteDbHandle, _, _>(handle, |_| ()).is_some() {
         1
@@ -777,7 +777,7 @@ pub extern "C" fn js_sqlite_is_db_handle(handle: Handle) -> i32 {
 /// materialization — drizzle's PreparedQuery calls `stmt.run(...)` /
 /// `stmt.all(...)` / `stmt.get(...)` / `stmt.raw().all(...)` on the
 /// handle returned from `client.prepare(...)`. Refs #1022.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sqlite_is_stmt_handle(handle: Handle) -> i32 {
     if perry_ffi::with_handle::<SqliteStmtHandle, _, _>(handle, |_| ()).is_some() {
         1

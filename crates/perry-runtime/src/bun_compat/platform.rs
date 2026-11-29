@@ -6,7 +6,7 @@
 //! `globalThis.Bun` install), so the flag is set before any user code runs.
 //! It is process-global and only ever turns on.
 //!
-//! Both setter and getter are `#[no_mangle]` so perry-stdlib and the ext
+//! Both setter and getter are `#[unsafe(no_mangle)]` so perry-stdlib and the ext
 //! crates (which link the runtime by symbol, not by Rust path) all read the
 //! same flag.
 
@@ -20,14 +20,14 @@ per_test_global! {
 }
 
 /// Called from generated module init under `--platform bun`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_bun_platform() {
     BUN_PLATFORM.store(true, Ordering::Relaxed);
     super::self_global::install_once();
 }
 
 /// 1 when the program was compiled with `--platform bun`, else 0.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_platform_enabled() -> i32 {
     i32::from(BUN_PLATFORM.load(Ordering::Relaxed))
 }

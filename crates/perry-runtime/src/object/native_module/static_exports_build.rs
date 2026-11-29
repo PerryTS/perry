@@ -75,7 +75,7 @@ pub fn emit(out: &Path) {
             writeln!(
                 source,
                 r#"
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn {symbol}(observe_writes: i32) -> f64 {{
     {dependencies}
     unsafe extern "C" fn body(callee: *const crate::closure::ClosureHeader,
@@ -222,7 +222,7 @@ pub extern "C" fn {symbol}(observe_writes: i32) -> f64 {{
         writeln!(
             source,
             r#"
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn {symbol}(observe_writes: i32) -> f64 {{
     {install}
     selected_value({module:?}, {property:?}, observe_writes != 0, || unsafe {{

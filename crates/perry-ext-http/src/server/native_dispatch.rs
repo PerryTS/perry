@@ -28,14 +28,14 @@ const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 type HttpDispatchFn =
     unsafe extern "C" fn(*const u8, usize, *const u8, usize, *const f64, usize) -> f64;
 
-extern "C" {
+unsafe extern "C" {
     fn js_set_native_http_dispatch(f: HttpDispatchFn);
     fn js_nm_install_http();
 }
 
 /// Install the runtime's http dispatch bucket together with this crate's
 /// export dispatcher, so the first value-form call already has a provider.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_nm_install() {
     js_set_native_http_dispatch(js_ext_http_native_dispatch);
     js_nm_install_http();
@@ -129,7 +129,7 @@ unsafe fn create_server(module: &str, method: &str, args: Args) -> i64 {
 /// # Safety
 /// The name pointers must describe UTF-8 bytes; `args_ptr` must point to
 /// `args_len` NaN-boxed values (or be null when `args_len` is 0).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_native_dispatch(
     module_ptr: *const u8,
     module_len: usize,
@@ -174,7 +174,7 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
             super::response::outgoing_message_construct_this(arg(0))
         }
         ("http", "#IncomingMessage.call") => {
-            extern "C" {
+            unsafe extern "C" {
                 fn js_node_http_incoming_message_init(this: f64, socket: f64);
             }
             let scope = perry_ffi::TransientRootScope::enter();

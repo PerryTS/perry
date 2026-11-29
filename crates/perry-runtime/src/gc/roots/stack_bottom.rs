@@ -47,7 +47,7 @@
 #[inline(always)]
 #[cfg(target_os = "macos")]
 pub(crate) fn get_stack_bottom() -> usize {
-    extern "C" {
+    unsafe extern "C" {
         fn pthread_self() -> *mut std::ffi::c_void;
         fn pthread_get_stackaddr_np(thread: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
     }

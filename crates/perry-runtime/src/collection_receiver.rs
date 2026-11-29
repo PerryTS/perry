@@ -29,7 +29,7 @@ use crate::value::JSValue;
 ///
 /// `C-unwind` because generated code catches this through the same exception
 /// path as `js_throw_type_error_property_access`, which it delegates to.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_throw_collection_receiver_type_error(
     receiver: f64,
     method_ptr: *const u8,

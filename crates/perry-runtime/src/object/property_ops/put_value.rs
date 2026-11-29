@@ -33,7 +33,7 @@ unsafe fn write_fast_path_receiver_kind_ok(
 /// Assignment PutValue for a property reference. Returns the assigned RHS value
 /// on success or sloppy failure, and throws TypeError when strict code attempts
 /// a failed [[Set]].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_put_value_set(
     target: f64,
     key: f64,
@@ -446,7 +446,7 @@ pub(crate) const IC_SLOT_OVERFLOW_BIT: u32 = 1 << 30;
 ///
 /// # Safety
 /// `dir` is this agent's shape directory or `PERRY_EMPTY_SHAPE_DIR`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_put_value_set_dynamic(
     dir: *const u8,
     target: f64,
@@ -1226,7 +1226,7 @@ fn object_array_numeric_write_slots(
 /// `object_array_numeric_write_slots` — spill lanes included. On success,
 /// writes each resolved lane into `out_lanes` in the emitter's encoding
 /// (`(slot + 1) | spill_flag`) and returns 1.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_array_keytable_write_guard(
     array: f64,
     key_table: f64,
@@ -1299,7 +1299,7 @@ pub extern "C" fn js_object_array_keytable_write_guard(
 /// shapes after this function validates them. A finite double is a canonical
 /// value for an `F64` lane and an ordinary Number for an `Any` lane, so no
 /// lane of the receivers' shapes can reject these stores.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_array_numeric_write_guard(
     array: f64,
     key_1: f64,
@@ -1330,7 +1330,7 @@ pub extern "C" fn js_object_array_numeric_write_guard(
 /// same packed-lane ABI as [`js_object_array_numeric_write_guard`], but proves
 /// exactly `receiver_start..receiver_end`; generated code retains the array
 /// base pointer and uses the original absolute element index.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_array_numeric_write_range_guard(
     array: f64,
     key_1: f64,
@@ -1364,7 +1364,7 @@ pub extern "C" fn js_object_array_numeric_write_range_guard(
 /// Preserve the #6811 internal ABI for cached generated objects. New codegen
 /// uses [`js_object_array_numeric_write_guard`], but an object cache entry
 /// produced before the runtime rebuild may still reference this symbol.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_array_numeric_write2_guard(
     array: f64,
     key_1: f64,

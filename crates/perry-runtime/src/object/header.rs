@@ -155,7 +155,7 @@ pub const fn meta_form_slot_off(slot: u32) -> u32 {
 /// [`MetaObj::runtime_born`].
 #[macro_export]
 macro_rules! meta_obj_runtime_born {
-    ($obj:expr $(,)?) => {{
+    ($obj:expr_2021 $(,)?) => {{
         let obj: *mut $crate::object::ObjectHeader = $obj;
         #[cfg(debug_assertions)]
         {
@@ -171,7 +171,7 @@ macro_rules! meta_obj_runtime_born {
 /// [`MetaObj::from_type`].
 #[macro_export]
 macro_rules! meta_obj_from_type {
-    ($obj:expr, $t:expr $(,)?) => {{
+    ($obj:expr_2021, $t:expr_2021 $(,)?) => {{
         let obj: *mut $crate::object::ObjectHeader = $obj;
         #[cfg(debug_assertions)]
         {
@@ -193,7 +193,7 @@ macro_rules! meta_obj_from_type {
 /// [`MetaObj::from_storage`].
 #[macro_export]
 macro_rules! meta_obj_from_storage {
-    ($obj:expr, $entry:expr $(,)?) => {{
+    ($obj:expr_2021, $entry:expr_2021 $(,)?) => {{
         let obj: *mut $crate::object::ObjectHeader = $obj;
         let _ = &$entry;
         #[cfg(debug_assertions)]
@@ -210,7 +210,7 @@ macro_rules! meta_obj_from_storage {
 /// [`MetaObj::from_kind`].
 #[macro_export]
 macro_rules! meta_obj_from_kind {
-    ($obj:expr, $word:expr $(,)?) => {{
+    ($obj:expr_2021, $word:expr_2021 $(,)?) => {{
         let obj: *mut $crate::object::ObjectHeader = $obj;
         let _ = &$word;
         #[cfg(debug_assertions)]
@@ -227,7 +227,7 @@ macro_rules! meta_obj_from_kind {
 /// The meta word of a proven object: `(*obj).meta`, no call.
 #[macro_export]
 macro_rules! meta_read {
-    ($m:expr) => {{
+    ($m:expr_2021) => {{
         let m: $crate::object::header::MetaObj = $m;
         (*m.0).meta
     }};
@@ -236,7 +236,7 @@ macro_rules! meta_read {
 /// The address of the meta word of a proven object, no call.
 #[macro_export]
 macro_rules! meta_slot_of {
-    ($m:expr) => {{
+    ($m:expr_2021) => {{
         let m: $crate::object::header::MetaObj = $m;
         ::core::ptr::addr_of_mut!((*m.0).meta)
     }};
@@ -245,7 +245,7 @@ macro_rules! meta_slot_of {
 /// The first inline slot of a proven meta-form object, no call.
 #[macro_export]
 macro_rules! meta_slots_of {
-    ($m:expr) => {{
+    ($m:expr_2021) => {{
         let m: $crate::object::header::MetaObj = $m;
         m.0.add(1).cast::<u64>()
     }};

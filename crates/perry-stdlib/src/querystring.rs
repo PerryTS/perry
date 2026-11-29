@@ -184,14 +184,14 @@ unsafe fn querystring_public_arg_to_string(value: f64) -> String {
 }
 
 /// `querystring.escape(str)` → string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_querystring_escape(str_arg: f64) -> f64 {
     let s = querystring_public_arg_to_string(str_arg);
     nanbox_string(intern_string(&percent_encode(&s)))
 }
 
 /// `querystring.unescape(str)` → string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_querystring_unescape(str_arg: f64) -> f64 {
     let s = querystring_public_arg_to_string(str_arg);
     nanbox_string(intern_string(&percent_decode(&s, false)))
@@ -210,7 +210,7 @@ unsafe fn buffer_from_bytes(bytes: &[u8]) -> *mut BufferHeader {
 }
 
 /// `querystring.unescapeBuffer(str, decodeSpaces?)` -> Buffer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_querystring_unescape_buffer(
     str_arg: f64,
     decode_spaces_arg: f64,
@@ -237,7 +237,7 @@ pub unsafe extern "C" fn js_querystring_unescape_buffer(
 /// The `js_querystring_*` FFI entry points all existed already; only this
 /// bridge was missing, which is why the statically-dispatched
 /// `qs.escape("a b")` was always correct and every indirection was not.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_querystring_native_dispatch(
     method: *const u8,
     method_len: usize,
@@ -283,7 +283,7 @@ pub unsafe extern "C" fn js_querystring_native_dispatch(
 
 /// `querystring.parse(str, sep?, eq?, options?)` → object. Repeated keys produce
 /// array values. Empty input returns an empty object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_querystring_parse(
     str_arg: f64,
     sep_arg: f64,
@@ -503,7 +503,7 @@ unsafe fn push_parsed_pair(obj: *mut ObjectHeader, key: &str, value_f64: f64) {
 }
 
 /// `querystring.stringify(obj, sep?, eq?, options?)` → string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_querystring_stringify(
     obj_arg: f64,
     sep_arg: f64,

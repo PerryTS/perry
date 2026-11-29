@@ -368,7 +368,7 @@ extern "C" fn events_on_abort_listener(
 /// to shared state: emitted events are buffered as `[arg]` arrays, `next()`
 /// drains the buffer (or blocks on a Promise the listener resolves on the next
 /// event), and an `AbortSignal` makes a buffer-empty `next()` reject.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_events_on(
     target_value: f64,
     event_name_ptr: *const StringHeader,

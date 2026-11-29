@@ -567,7 +567,7 @@ pub(crate) fn get_rss_bytes() -> u64 {
     ))]
     {
         use std::mem;
-        extern "C" {
+        unsafe extern "C" {
             fn mach_task_self() -> u32;
             fn task_info(
                 target_task: u32,
@@ -640,7 +640,7 @@ pub(crate) fn get_rss_bytes() -> u64 {
             pagefile_usage: usize,
             peak_pagefile_usage: usize,
         }
-        extern "system" {
+        unsafe extern "system" {
             fn GetCurrentProcess() -> isize;
             fn K32GetProcessMemoryInfo(
                 process: isize,

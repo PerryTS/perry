@@ -14,7 +14,7 @@ use super::*;
 /// signalling backpressure so producer loops terminate.
 const DEFAULT_HIGH_WATER_MARK: usize = 16 * 1024;
 
-extern "C" {
+unsafe extern "C" {
     fn js_value_is_closure(value_bits: i64) -> i32;
     fn js_buffer_is_buffer(ptr: i64) -> i32;
 }
@@ -73,7 +73,7 @@ pub(crate) unsafe fn chunk_to_bytes(value: f64) -> Option<Vec<u8>> {
 /// # Safety
 ///
 /// FFI entry; `handle` must be a live `ClientRequestHandle` (or absent).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_client_request_write_full(
     handle: Handle,
     chunk: f64,
@@ -107,7 +107,7 @@ pub unsafe extern "C" fn js_http_client_request_write_full(
 /// # Safety
 ///
 /// FFI entry; `handle` must be a live `ClientRequestHandle` (or absent).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_client_request_end_full(
     handle: Handle,
     chunk: f64,
@@ -148,7 +148,7 @@ pub unsafe extern "C" fn js_http_client_request_end_full(
 /// # Safety
 ///
 /// FFI entry; `handle` must be a live `ClientRequestHandle` (or absent).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_set_timeout_full(
     handle: Handle,
     ms: f64,

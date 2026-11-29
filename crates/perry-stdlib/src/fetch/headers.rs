@@ -16,7 +16,7 @@ use super::*;
 use perry_runtime::closure::{ClosureHeader, JsFunctionInfo, JsThis};
 use perry_runtime::native_payload::{self, NativePayloadFamily, PayloadPrototype};
 
-extern "C" {
+unsafe extern "C" {
     fn js_symbol_well_known_iterator() -> f64;
     fn js_object_get_symbol_property(obj_f64: f64, sym_f64: f64) -> f64;
     fn js_fetch_headers_prototype() -> *mut perry_runtime::ObjectHeader;
@@ -91,7 +91,7 @@ fn restate_bytes(value: f64) {
 }
 
 /// new Headers() — a fresh, empty Headers object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_headers_new() -> f64 {
     headers_object(HeadersStore::default(), false)
 }
@@ -99,7 +99,7 @@ pub extern "C" fn js_headers_new() -> f64 {
 /// Normalize a runtime `HeadersInit` value to a Headers object: a Headers
 /// object is returned as is (the Request constructor copies its list);
 /// records, iterables and Proxies take the full constructor path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_headers_from_value(init: f64) -> f64 {
     if perry_runtime::proxy_hooks::proxy_is_proxy(init) == 0 && is_headers(init) {
         return init;
@@ -457,7 +457,7 @@ unsafe fn append_header_entries(target: f64, entries: Vec<(String, String)>) {
 /// `handle` may also be an ordinary object without a list: the receiver of
 /// `class X extends Headers`'s `super(init)`, which this attaches the list to,
 /// so the subclass instance is itself the Headers object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_headers_init_from_value(handle: f64, init: f64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(handle);
@@ -513,7 +513,7 @@ unsafe fn mutate(this: f64, f: impl FnOnce(&mut HeadersStore)) -> f64 {
 }
 
 /// `headers.set(name, value)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_headers_set(handle: f64, key: f64, value: f64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(handle);
@@ -526,7 +526,7 @@ pub unsafe extern "C" fn js_headers_set(handle: f64, key: f64, value: f64) -> f6
 
 /// `headers.append(name, value)` — combines with `", "` when the name
 /// already exists (Set-Cookie stays separate). (#1649)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_headers_append(handle: f64, key: f64, value: f64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(handle);
@@ -538,7 +538,7 @@ pub unsafe extern "C" fn js_headers_append(handle: f64, key: f64, value: f64) ->
 }
 
 /// `headers.get(name)` — the value, or `null` when absent.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_headers_get(handle: f64, key: f64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(handle);
@@ -553,7 +553,7 @@ pub unsafe extern "C" fn js_headers_get(handle: f64, key: f64) -> f64 {
 }
 
 /// `headers.has(name)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_headers_has(handle: f64, key: f64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(handle);
@@ -562,7 +562,7 @@ pub unsafe extern "C" fn js_headers_has(handle: f64, key: f64) -> f64 {
 }
 
 /// `headers.delete(name)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_headers_delete(handle: f64, key: f64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(handle);
@@ -586,7 +586,7 @@ fn string_array(values: Vec<String>) -> f64 {
 }
 
 /// `headers.getSetCookie()` — every preserved Set-Cookie value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_headers_get_set_cookie(handle: f64) -> f64 {
     let values = unsafe { headers_payload(handle).map(|p| p.store.set_cookie_values()) };
     string_array(values.unwrap_or_default())
@@ -596,7 +596,7 @@ pub extern "C" fn js_headers_get_set_cookie(handle: f64) -> f64 {
 /// sorted by name, Set-Cookie collapsed into one `["set-cookie", [..]]`
 /// entry. Null when `handle` is not a Headers object (the caller raises
 /// `ERR_INVALID_ARG_TYPE`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_headers_setheaders_entries_json(handle: f64) -> *mut StringHeader {
     let Some(store) = headers_store_of(handle) else {
         return std::ptr::null_mut();
@@ -631,7 +631,7 @@ pub extern "C" fn js_headers_setheaders_entries_json(handle: f64) -> *mut String
 /// `fetch(url, { headers })` request path (parsed as a
 /// `HashMap<String, String>`), repeated names combined as `get` does. Null
 /// when `handle` is not a Headers object (the caller falls back to `{}`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_headers_fetch_object_json(handle: f64) -> *mut StringHeader {
     let Some(store) = headers_store_of(handle) else {
         return std::ptr::null_mut();
@@ -698,7 +698,7 @@ unsafe fn headers_for_each_with(handle: f64, callback: f64, this_arg: f64) -> f6
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_headers_for_each(handle: f64, callback: f64) -> f64 {
     unsafe { headers_for_each_with(handle, callback, f64::from_bits(TAG_UNDEFINED)) }
 }
@@ -712,7 +712,7 @@ fn nanbox_array_pointer(arr: *mut perry_runtime::ArrayHeader) -> f64 {
 }
 
 /// `headers.keys()` — the sorted names, as an (iterable) array (refs #576).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_headers_keys(handle: f64) -> f64 {
     string_array(
         snapshot_sorted(handle)
@@ -723,7 +723,7 @@ pub extern "C" fn js_headers_keys(handle: f64) -> f64 {
 }
 
 /// `headers.values()` — the values in name order. See `js_headers_keys`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_headers_values(handle: f64) -> f64 {
     string_array(
         snapshot_sorted(handle)
@@ -735,7 +735,7 @@ pub extern "C" fn js_headers_values(handle: f64) -> f64 {
 
 /// `headers.entries()` / `headers[Symbol.iterator]()` — sorted `[name,
 /// value]` pairs, as an (iterable) array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_headers_entries(handle: f64) -> f64 {
     let entries = snapshot_sorted(handle);
     // #8163: `arr`, the strings and `pair` are raw heap addresses held across

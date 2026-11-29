@@ -49,7 +49,7 @@ const MA_SOUND_FLAG_ASYNC: c_uint = 0x00000004;
 #[allow(dead_code)]
 const MA_SOUND_FLAG_NO_DEFAULT_ATTACHMENT: c_uint = 0x00000010;
 
-extern "C" {
+unsafe extern "C" {
     fn ma_engine_init(config: *const c_void, engine: *mut c_void) -> MaResult;
     #[allow(dead_code)]
     fn ma_engine_uninit(engine: *mut c_void);
@@ -106,7 +106,7 @@ extern "C" {
 // `cargo check -p perry-audio-miniaudio` is happy without them.
 // =============================================================================
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_promise_run_microtasks() -> i32;
@@ -415,7 +415,7 @@ fn drain_pending_callbacks() {
 // loadSound / unload / onLoaded
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_load_sound(path_ptr: i64, bus: f64, stream: f64) -> i64 {
     if !ensure_engine() {
         return 0;
@@ -470,7 +470,7 @@ pub extern "C" fn perry_audio_load_sound(path_ptr: i64, bus: f64, stream: f64) -
     sound_handle_id(idx)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_unload(sound: f64) {
     let idx = match classify(sound) {
         HandleKind::Sound(i) => i,
@@ -486,7 +486,7 @@ pub extern "C" fn perry_audio_unload(sound: f64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_on_loaded(sound: f64, callback: f64) {
     ensure_gc_scanner_registered();
     let idx = match classify(sound) {
@@ -514,7 +514,7 @@ pub extern "C" fn perry_audio_on_loaded(sound: f64, callback: f64) {
 // play / stop / pause / resume
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_play(
     sound: f64,
     volume: f64,
@@ -704,7 +704,7 @@ fn stop_voice(voice_idx: usize, fade_out_ms: f64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_stop(handle: f64, fade_out_ms: f64) {
     match classify(handle) {
         HandleKind::Playback(idx) => stop_voice(idx, fade_out_ms),
@@ -714,7 +714,7 @@ pub extern "C" fn perry_audio_stop(handle: f64, fade_out_ms: f64) {
     drain_pending_callbacks();
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_pause(playback: f64) {
     let idx = match classify(playback) {
         HandleKind::Playback(i) => i,
@@ -736,7 +736,7 @@ pub extern "C" fn perry_audio_pause(playback: f64) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_resume(playback: f64) {
     let idx = match classify(playback) {
         HandleKind::Playback(i) => i,
@@ -821,7 +821,7 @@ fn current_volume(handle: f64) -> Option<f32> {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_set_volume(handle: f64, volume: f64, fade_ms: f64) {
     let target = (volume as f32).clamp(0.0, 1.0);
     if fade_ms <= 0.0 {
@@ -853,7 +853,7 @@ pub extern "C" fn perry_audio_set_volume(handle: f64, volume: f64, fade_ms: f64)
     schedule_fade(handle, start, target, fade_ms, false);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_set_rate(playback: f64, rate: f64) {
     let idx = match classify(playback) {
         HandleKind::Playback(i) => i,
@@ -868,7 +868,7 @@ pub extern "C" fn perry_audio_set_rate(playback: f64, rate: f64) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_set_pan(playback: f64, pan: f64) {
     let idx = match classify(playback) {
         HandleKind::Playback(i) => i,
@@ -887,7 +887,7 @@ pub extern "C" fn perry_audio_set_pan(playback: f64, pan: f64) {
 // fadeIn / fadeOut / crossfade
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_fade_in(playback: f64, duration_ms: f64, to_vol: f64) {
     let target = (to_vol as f32).clamp(0.0, 1.0);
     if duration_ms <= 0.0 {
@@ -915,7 +915,7 @@ pub extern "C" fn perry_audio_fade_in(playback: f64, duration_ms: f64, to_vol: f
     schedule_fade(playback, start, target, duration_ms, false);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_fade_out(playback: f64, duration_ms: f64) {
     if duration_ms <= 0.0 {
         match classify(playback) {
@@ -932,7 +932,7 @@ pub extern "C" fn perry_audio_fade_out(playback: f64, duration_ms: f64) {
     schedule_fade(playback, start, 0.0, duration_ms, false);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_crossfade(from: f64, to: f64, duration_ms: f64) {
     perry_audio_fade_out(from, duration_ms);
     perry_audio_fade_in(to, duration_ms, 1.0);
@@ -942,7 +942,7 @@ pub extern "C" fn perry_audio_crossfade(from: f64, to: f64, duration_ms: f64) {
 // Buses
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_create_bus(name_ptr: i64, parent: f64) -> i64 {
     if !ensure_engine() {
         return 0;
@@ -980,7 +980,7 @@ pub extern "C" fn perry_audio_create_bus(name_ptr: i64, parent: f64) -> i64 {
     bus_handle_id(idx)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_destroy_bus(bus: f64) {
     let idx = match classify(bus) {
         HandleKind::Bus(i) => i,
@@ -995,7 +995,7 @@ pub extern "C" fn perry_audio_destroy_bus(bus: f64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_mute_bus(bus: f64, muted: f64) {
     let idx = match classify(bus) {
         HandleKind::Bus(i) => i,
@@ -1017,7 +1017,7 @@ pub extern "C" fn perry_audio_mute_bus(bus: f64, muted: f64) {
     reapply_solo_state();
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_solo_bus(bus: f64, soloed: f64) {
     let idx = match classify(bus) {
         HandleKind::Bus(i) => i,
@@ -1094,7 +1094,7 @@ fn reapply_solo_state() {
 // Master / engine
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_set_master_volume(volume: f64, fade_ms: f64) {
     let target = (volume as f32).clamp(0.0, 1.0);
     if fade_ms <= 0.0 {
@@ -1105,12 +1105,12 @@ pub extern "C" fn perry_audio_set_master_volume(volume: f64, fade_ms: f64) {
     schedule_fade(0.0, start, target, fade_ms, false);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_suspend() {
     let _ = with_engine_ptr(|p| unsafe { ma_engine_stop(p) });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_resume_all() {
     let _ = with_engine_ptr(|p| unsafe { ma_engine_start(p) });
 }
@@ -1119,7 +1119,7 @@ pub extern "C" fn perry_audio_resume_all() {
 // Introspection
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_is_playing(handle: f64) -> f64 {
     match classify(handle) {
         HandleKind::Playback(idx) => VOICES.with(|v| {
@@ -1151,7 +1151,7 @@ pub extern "C" fn perry_audio_is_playing(handle: f64) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_get_duration(sound: f64) -> f64 {
     let idx = match classify(sound) {
         HandleKind::Sound(i) => i,
@@ -1176,7 +1176,7 @@ pub extern "C" fn perry_audio_get_duration(sound: f64) -> f64 {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_get_position(playback: f64) -> f64 {
     let idx = match classify(playback) {
         HandleKind::Playback(i) => i,
@@ -1201,7 +1201,7 @@ pub extern "C" fn perry_audio_get_position(playback: f64) -> f64 {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_on_ended(playback: f64, callback: f64) {
     ensure_gc_scanner_registered();
     let idx = match classify(playback) {
