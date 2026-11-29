@@ -1,0 +1,1 @@
+The ReadableStream-object exports in `native_payload_state_slots.rs` and the foreign block in `streams/objects.rs` use the edition-2024 `#[unsafe(no_mangle)]` / `unsafe extern` spelling, so the workspace compiles again.
