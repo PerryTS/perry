@@ -150,7 +150,7 @@ pub(crate) fn accept_let_value(
     // The HIR's release of an initialized const (`IteratorRecordPlan::release`
     // clears a destructuring temp with `x = undefined` after its last read)
     // is not a value of the binding: wpfacts skips exactly this write
-    // (`gen_expr.rs`, `LocalSet` of `Undefined` into an initialized const).
+    // (`gen_expr/bindings.rs`, `LocalSet` of `Undefined` into an initialized const).
     // Any other `undefined` write would have put UNDEF in the binding's node,
     // so a proven binding meets a literal `undefined` only here.
     if matches!(source, perry_hir::Expr::Undefined) {

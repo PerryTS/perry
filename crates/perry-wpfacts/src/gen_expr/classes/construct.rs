@@ -1,0 +1,99 @@
+//! `new` and the chunked literal births it carries.
+
+use crate::gen::{Fx, Gen};
+use crate::model::*;
+use perry_hir::Expr;
+
+impl<'a> Gen<'a> {
+    /// `new`, its literal chunks and `new.target`.
+    pub(in crate::gen_expr) fn expr_construct(&mut self, fx: &Fx, e: &Expr) -> NodeId {
+        match e {
+            Expr::New {
+                class_name,
+                args,
+                cap_args_appended,
+                ..
+            } => {
+                // A chunked literal birth: its chunk calls receive the object
+                // being born, whose chunked slots they initialize.
+                let chunked = args.iter().any(|a| matches!(a, Expr::LiteralChunks(_)));
+                if chunked {
+                    let x = self.tmp("literal chunk object");
+                    self.chunk_objects.push(x);
+                }
+                // The appended capture forwards are snapshot reads.
+                let caps = args.len().saturating_sub(*cap_args_appended as usize);
+                let a: Vec<NodeId> = args
+                    .iter()
+                    .enumerate()
+                    .map(|(i, e)| {
+                        if i >= caps {
+                            self.snapshot_read(fx, e)
+                        } else {
+                            self.expr_zs(fx, e)
+                        }
+                    })
+                    .collect();
+                let x = if chunked {
+                    self.chunk_objects.pop()
+                } else {
+                    None
+                };
+                let born = self.new_named(fx, class_name, a, vec![]);
+                if let Some(x) = x {
+                    self.m.edge(born, x);
+                }
+                born
+            }
+            // The chunked slots' values reach the object through the chunk
+            // functions' `LiteralSlotInit` stores, not through the argument.
+            Expr::LiteralChunks(calls) => {
+                for c in calls {
+                    self.expr(fx, c);
+                }
+                self.tmp("literal chunk slot")
+            }
+            Expr::LiteralChunkObject => match self.chunk_objects.last() {
+                Some(&x) => x,
+                None => self.m.top_val("literal chunk object outside its birth"),
+            },
+            // A define of a slot of an unpublished literal birth: a birth
+            // initializer, like the literal's own positional stores.
+            Expr::LiteralSlotInit {
+                object, key, value, ..
+            } => {
+                let o = self.expr(fx, object);
+                let v = self.expr(fx, value);
+                let a = self.m.atom(key);
+                self.store(
+                    fx,
+                    o,
+                    Key::Named(a),
+                    v,
+                    format!(".{key} (literal chunk)"),
+                    None,
+                    true,
+                );
+                self.prim_node(prim::UNDEF)
+            }
+            Expr::NewDynamic { callee, args, .. } => {
+                let c = self.expr(fx, callee);
+                let a = self.evaluate_all(fx, args);
+                let (call, ret) = self.new_call(ThisArg::Undef, a, vec![]);
+                self.m.cons(c, Cons::New { call });
+                ret
+            }
+            Expr::NewDynamicSpread { callee, args, .. } => {
+                let c = self.expr(fx, callee);
+                let (a, s) = self.call_args(fx, args);
+                let (call, ret) = self.new_call(ThisArg::Undef, a, s);
+                self.m.cons(c, Cons::New { call });
+                ret
+            }
+            Expr::NewTarget => self.new_target_value(fx),
+            _ => unreachable!(
+                "internal compiler error: expr_inner routed another variant to expr_construct"
+            ),
+        }
+    }
+}

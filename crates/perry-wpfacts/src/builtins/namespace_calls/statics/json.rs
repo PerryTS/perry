@@ -1,0 +1,83 @@
+//! The JSON namespace: `JSON.stringify` and `JSON.parse`.
+
+use crate::builtins::*;
+
+/// A call of `JSON.stringify`.
+pub(super) fn json_stringify(m: &mut Model, call: CallId) {
+    // The value is serialized; a replacer is called back.
+    let c = m.calls[call as usize].clone();
+    let r = m.reason("JSON.stringify value");
+    let rr = m.reason("JSON.stringify replacer");
+    for (i, &a) in c.args.iter().enumerate() {
+        let (reason, proto) = if i == 0 {
+            (r, Protocol::Json)
+        } else {
+            (rr, Protocol::Any)
+        };
+        m.cons(
+            a,
+            Cons::Implicit {
+                reason,
+                proto,
+                region: m.thrown,
+            },
+        );
+    }
+    for &a in &c.spread {
+        m.cons(
+            a,
+            Cons::Implicit {
+                reason: rr,
+                proto: Protocol::Any,
+                region: m.thrown,
+            },
+        );
+    }
+    // A replacer function is called back (`json_replacer_calls`).
+    if m.reach_json_replacer && (c.args.len() > 1 || !c.spread.is_empty()) {
+        let holder = site_tmpl(m, call, "json");
+        m.json_replacer_builtin_call(call, holder);
+    }
+    ret_prim(m, call, prim::STR | prim::UNDEF);
+}
+
+/// A call of `JSON.parse`.
+pub(super) fn json_parse(m: &mut Model, call: CallId) {
+    implicit_args(m, call, "JSON.parse text", Protocol::ToPrimitive);
+    let reviver = arg(m, call, 1).is_some();
+    let positions = !reviver && m.json_positions;
+    let (j, ja) = json_value(m, call, positions, reviver);
+    let fa = m.field_any(j);
+    ret_tok(m, call, j);
+    ret_tok(m, call, ja);
+    ret_prim(m, call, if reviver { prim::ALL } else { prim::JSON });
+    if let Some(rv) = arg(m, call, 1) {
+        // reviver(key, value) with `this` = the holder, an object
+        // or an array
+        let ret = m.calls[call as usize].ret;
+        let s = m.node_l("str");
+        m.add_prim(s, prim::STR);
+        for (hi, holder) in [j, ja].into_iter().enumerate() {
+            let call2 = m.calls.len() as CallId;
+            let _call2 = m.chain_call(
+                call,
+                hi as u32,
+                rv,
+                CallSite {
+                    first_arg_fixed: false,
+                    spread_pos: None,
+                    this: ThisArg::Tok(holder),
+                    args: vec![s, fa],
+                    spread: vec![],
+                    ret,
+                    site: call2,
+                    region: m.calls[call as usize].region,
+                },
+                move |m, tg, call2| m.cons(tg, Cons::Call { call: call2 }),
+            );
+        }
+        m.edge(ret, fa);
+        let fja = m.field_any(ja);
+        m.edge(ret, fja);
+    }
+}

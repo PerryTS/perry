@@ -445,7 +445,7 @@ pub(crate) fn collect_integer_locals_with_seeds(
 /// [`collect_integer_locals_with_seeds`] plus the int32 locals that are int32
 /// only through the overflow-exit lowering (`exact_i32_range::
 /// overflow_exit_counter`). Codegen must lower those counters' init and step
-/// with overflow checks (`stmt/loops.rs::lower_overflow_exit_for`); every
+/// with overflow checks (`stmt/loops/overflow_exit/lower.rs::lower_overflow_exit_for`); every
 /// other consumer may read them as ordinary int32 locals, because the loop
 /// they are scoped to only ever observes their exact value.
 pub(crate) fn collect_integer_locals_and_exits(

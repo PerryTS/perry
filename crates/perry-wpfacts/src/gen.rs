@@ -1089,8 +1089,13 @@ impl<'a> Gen<'a> {
                 // is another unit.
                 // A module the realm declares (`builtin_module_tok`: its
                 // namespace object) is no unseen code either.
+                // An unresolved import (UNRES-IMPORT) is no module at all: no
+                // file backs it, nothing loads one at run time, so it runs no
+                // code and writes no global; its binding is the value the
+                // compiled program binds (`unresolved_import_value`).
                 if target.is_none()
                     && !self.m.unit_mode
+                    && !self.unresolved_import(imp)
                     && !crate::builtins::is_builtin_module(&imp.source)
                     && crate::builtins::builtin_module_tok(&mut self.m, &imp.source).is_none()
                 {
@@ -1163,7 +1168,12 @@ impl<'a> Gen<'a> {
                             self.m.edge(v, n);
                             (local.clone(), n)
                         }
-                        // Native / unresolved modules: ⊤ values.
+                        (ImportSpecifier::Namespace { local }, None)
+                            if self.unresolved_import(imp) =>
+                        {
+                            (local.clone(), self.unresolved_import_value(local))
+                        }
+                        // Native modules and files outside the program: ⊤ values.
                         (ImportSpecifier::Namespace { local }, None) => {
                             let why =
                                 format!("import from native/unresolved module {}", imp.source);

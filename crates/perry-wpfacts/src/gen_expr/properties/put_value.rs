@@ -1,0 +1,189 @@
+//! PutValue of a computed reference (`o[k] = v` with a receiver).
+
+use crate::gen::{Fx, Gen, ReadSite};
+use crate::model::*;
+use perry_hir::Expr;
+
+impl<'a> Gen<'a> {
+    /// `Expr::PutValueSet`: ACCSITE1 store sites, for-in and constant keys.
+    pub(in crate::gen_expr) fn expr_put_value(&mut self, fx: &Fx, e: &Expr) -> NodeId {
+        let mi = fx.module;
+        match e {
+            Expr::PutValueSet {
+                target,
+                key,
+                value,
+                receiver,
+                ..
+            } => {
+                let t = self.expr(fx, target);
+                let k = self.expr_zs(fx, key);
+                self.to_property_key(k);
+                if let (
+                    Expr::Array(v, _),
+                    Expr::String(_),
+                    Expr::PutValueSet { element_offset, .. },
+                ) = (value.as_ref(), key.as_ref(), e)
+                {
+                    if *element_offset != 0 && v.is_empty() {
+                        self.direct_arr =
+                            Some(crate::records::ArrBirth::Store(mi, *element_offset));
+                    }
+                }
+                let v = self.expr_zs(fx, value);
+                self.direct_arr = None;
+                let rv = self.expr(fx, receiver);
+                // ACCSITE1 P1: a named store `o.k = v` (13.15.2 PutValue,
+                // 10.1.9 [[Set]]) is a site at the member's offset.
+                if let (
+                    Expr::String(s),
+                    Expr::PutValueSet {
+                        element_offset,
+                        strict,
+                        ..
+                    },
+                ) = (key.as_ref(), e)
+                {
+                    if *element_offset != 0 && !s.starts_with('#') {
+                        let a = self.m.atom(s);
+                        let uint_value = match value.as_ref() {
+                            Expr::Integer(n) => (0..=u32::MAX as i64).contains(n),
+                            Expr::Number(n) => {
+                                n.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(n)
+                            }
+                            _ => false,
+                        };
+                        self.store_sites.push(ReadSite {
+                            global_get: false,
+                            module: mi,
+                            byte_offset: *element_offset,
+                            key: a,
+                            recv: rv,
+                            is_call: false,
+                            value_call: false,
+                            func: fx.f,
+                            access: crate::derive::Access::Set {
+                                strict: *strict,
+                                uint_value,
+                            },
+                        });
+                    }
+                }
+                let owner = self.phase_owner(fx, e, target);
+                if let Some(kp) = self.for_in_key_of(fx.module, key) {
+                    // A for-in run's key decides the stored key (FVA 4.3b).
+                    let subj = self.enum_key_subject(fx, key);
+                    let named = self.same_key_proto_src(fx, key, value);
+                    for (o, what) in [(t, "putvalue"), (rv, "putvalue-receiver")] {
+                        let site = self.store_site(fx.module, fx.f, what.into(), owner, false);
+                        if let Some(nm) = named {
+                            self.m.stores[site as usize].proto_named = true;
+                            let ps = self.store_site(
+                                fx.module,
+                                fx.f,
+                                format!("{what}-proto"),
+                                owner,
+                                false,
+                            );
+                            self.m.stores[ps as usize].proto_of = Some(site);
+                            self.mark_fn_phase(fx, e, target, ps);
+                            let key = Key::Named(self.m.atom("__proto__"));
+                            self.m.cons(
+                                o,
+                                Cons::Store {
+                                    key,
+                                    src: nm,
+                                    site: ps,
+                                    region: self.region(),
+                                },
+                            );
+                        }
+                        self.mark_fn_phase(fx, e, target, site);
+                        self.m.cons(
+                            kp,
+                            Cons::StoreKeyed {
+                                o,
+                                src: v,
+                                site,
+                                subj,
+                                region: self.region(),
+                            },
+                        );
+                    }
+                } else if let Some(ks) = self.const_key_set(fx.module, key) {
+                    // One of a few constant keys: a named store under each.
+                    for s in ks {
+                        let key = Key::Named(self.m.atom(&s));
+                        for (o, what) in [(t, "putvalue"), (rv, "putvalue-receiver")] {
+                            self.store_phased(
+                                fx,
+                                e,
+                                target,
+                                o,
+                                key,
+                                v,
+                                what.into(),
+                                owner,
+                                Some(k),
+                            );
+                        }
+                    }
+                } else {
+                    // A key built from literal parts writes only names
+                    // matching them (`Model::key_shape`).
+                    let key = match self.key_of(fx.module, key) {
+                        Key::Any(_) => Key::Any(self.key_shape(fx.module, key)),
+                        k => k,
+                    };
+                    // A receiver other than the target gets the own data store.
+                    for (o, what) in [(t, "putvalue"), (rv, "putvalue-receiver")] {
+                        let site = self.store_site(fx.module, fx.f, what.into(), owner, false);
+                        self.mark_fn_phase(fx, e, target, site);
+                        self.mark_rooted(e, site);
+                        self.m.stores[site as usize].key_value = Some(k);
+                        self.in_bounds_site(fx, e, o, key, site);
+                        match key {
+                            Key::Named(_) => self.m.cons(
+                                o,
+                                Cons::Store {
+                                    key,
+                                    src: v,
+                                    site,
+                                    region: self.region(),
+                                },
+                            ),
+                            // The key's values decide: an index or any key.
+                            Key::Any(shape) => self.m.cons(
+                                k,
+                                Cons::StoreIndexed {
+                                    o,
+                                    src: v,
+                                    site,
+                                    shape,
+                                    region: self.region(),
+                                },
+                            ),
+                        }
+                    }
+                }
+                // Observing a key must not intern atoms or add solver work.
+                let atom = match key.as_ref() {
+                    Expr::String(s) => self.m.atom_index.get(s).copied(),
+                    Expr::WellKnownSymbol(name) => self
+                        .m
+                        .atom_index
+                        .get(&format!("{}{name}", crate::builtins::WK_PREFIX))
+                        .copied(),
+                    _ => None,
+                };
+                let element_key = atom.map_or(Key::any(), Key::Named);
+                let idx = self.for_in_key_of(fx.module, key).unwrap_or(k);
+                self.element_site(fx, e, rv, idx, element_key, crate::derive::ElementOp::Write);
+                v
+            }
+            _ => unreachable!(
+                "internal compiler error: expr_inner routed another variant to expr_put_value"
+            ),
+        }
+    }
+}
