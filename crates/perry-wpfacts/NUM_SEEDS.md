@@ -62,17 +62,17 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `solve/chain.rs:297` | seed | array `.length` through the chain: header length `uitofp` (array/indexing.rs js_array_length -> u32) |
 | `solve/fields.rs:40` | seed | RegExp `lastIndex` at birth: the Number 0 |
 | `solve/native_value.rs:171` | read/map | read: tests or masks the fact, seeds nothing |
-| `solve/apply.rs:1412` | read/map | read: tests or masks the fact, seeds nothing |
-| `solve/apply.rs:1440` | read/map | read: tests or masks the fact, seeds nothing |
-| `solve/apply.rs:1470` | read/map | read: an index store keeps no hole only when its key node is Number-only (`Cons::IndexKept` vs `Cons::IndexHole`), seeds nothing (#14504, in-bounds index stores) |
-| `solve/apply.rs:1604` | read/map | read: tests or masks the fact, seeds nothing |
-| `solve/apply.rs:1620` | read/map | read: tests or masks the fact, seeds nothing |
-| `solve/apply.rs:1621` | seed | numeric result of an arithmetic or `+` operator: codegen expr/binary.rs and expr/unary.rs lower it inline (fadd/fsub/fmul/fdiv, toint32 + sitofp), and the dynamic arm calls perry-runtime value/dynamic_arith.rs js_dynamic_string_or_number_add / dynamic_add_non_plain, which decodes an INT32 operand (`as_int32() as f64`) and returns `a_num + b_num` (f64) |
-| `solve/apply.rs:1634` | seed | numeric result of an arithmetic or `+` operator: codegen expr/binary.rs and expr/unary.rs lower it inline (fadd/fsub/fmul/fdiv, toint32 + sitofp), and the dynamic arm calls perry-runtime value/dynamic_arith.rs js_dynamic_string_or_number_add / dynamic_add_non_plain, which decodes an INT32 operand (`as_int32() as f64`) and returns `a_num + b_num` (f64) |
-| `solve/apply.rs:1640` | seed | numeric result of an arithmetic or `+` operator: codegen expr/binary.rs and expr/unary.rs lower it inline (fadd/fsub/fmul/fdiv, toint32 + sitofp), and the dynamic arm calls perry-runtime value/dynamic_arith.rs js_dynamic_string_or_number_add / dynamic_add_non_plain, which decodes an INT32 operand (`as_int32() as f64`) and returns `a_num + b_num` (f64) |
-| `solve/apply.rs:1650` | seed | numeric result of an arithmetic or `+` operator: codegen expr/binary.rs and expr/unary.rs lower it inline (fadd/fsub/fmul/fdiv, toint32 + sitofp), and the dynamic arm calls perry-runtime value/dynamic_arith.rs js_dynamic_string_or_number_add / dynamic_add_non_plain, which decodes an INT32 operand (`as_int32() as f64`) and returns `a_num + b_num` (f64) |
-| `solve/apply.rs:1651` | seed | numeric result of an arithmetic or `+` operator: codegen expr/binary.rs and expr/unary.rs lower it inline (fadd/fsub/fmul/fdiv, toint32 + sitofp), and the dynamic arm calls perry-runtime value/dynamic_arith.rs js_dynamic_string_or_number_add / dynamic_add_non_plain, which decodes an INT32 operand (`as_int32() as f64`) and returns `a_num + b_num` (f64) |
-| `solve/apply.rs:1661` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/apply/loads.rs:211` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/apply/loads.rs:224` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/apply/keyed/indexed.rs:30` | read/map | read: an index store keeps no hole only when its key node is Number-only (`Cons::IndexKept` vs `Cons::IndexHole`), seeds nothing (#14504, in-bounds index stores) |
+| `solve/apply/keyed/idx_key.rs:86` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/apply/ops.rs:50` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/apply/ops.rs:129` | seed | numeric result of an arithmetic or `+` operator: codegen expr/binary.rs and expr/unary.rs lower it inline (fadd/fsub/fmul/fdiv, toint32 + sitofp), and the dynamic arm calls perry-runtime value/dynamic_arith.rs js_dynamic_string_or_number_add / dynamic_add_non_plain, which decodes an INT32 operand (`as_int32() as f64`) and returns `a_num + b_num` (f64) |
+| `solve/apply/ops.rs:146` | seed | numeric result of an arithmetic or `+` operator: codegen expr/binary.rs and expr/unary.rs lower it inline (fadd/fsub/fmul/fdiv, toint32 + sitofp), and the dynamic arm calls perry-runtime value/dynamic_arith.rs js_dynamic_string_or_number_add / dynamic_add_non_plain, which decodes an INT32 operand (`as_int32() as f64`) and returns `a_num + b_num` (f64) |
+| `solve/apply/strings.rs:26` | seed | numeric result of an arithmetic or `+` operator: codegen expr/binary.rs and expr/unary.rs lower it inline (fadd/fsub/fmul/fdiv, toint32 + sitofp), and the dynamic arm calls perry-runtime value/dynamic_arith.rs js_dynamic_string_or_number_add / dynamic_add_non_plain, which decodes an INT32 operand (`as_int32() as f64`) and returns `a_num + b_num` (f64) |
+| `solve/apply/strings.rs:32` | seed | numeric result of an arithmetic or `+` operator: codegen expr/binary.rs and expr/unary.rs lower it inline (fadd/fsub/fmul/fdiv, toint32 + sitofp), and the dynamic arm calls perry-runtime value/dynamic_arith.rs js_dynamic_string_or_number_add / dynamic_add_non_plain, which decodes an INT32 operand (`as_int32() as f64`) and returns `a_num + b_num` (f64) |
+| `solve/apply/strings.rs:43` | seed | numeric result of an arithmetic or `+` operator: codegen expr/binary.rs and expr/unary.rs lower it inline (fadd/fsub/fmul/fdiv, toint32 + sitofp), and the dynamic arm calls perry-runtime value/dynamic_arith.rs js_dynamic_string_or_number_add / dynamic_add_non_plain, which decodes an INT32 operand (`as_int32() as f64`) and returns `a_num + b_num` (f64) |
+| `solve/apply/strings.rs:77` | read/map | read: tests or masks the fact, seeds nothing |
 | `quiet_sites.rs:136` | read/map | read: `number` tests that a key node holds Numbers and nothing else (`key:not-number`), seeds nothing (#14537, quiet sites) |
 | `family_reach.rs:517` | read/map | read: `primitive` tests whether a primitive load or call may see a Number to mark `Number.prototype` members live (family reach), seeds nothing (#14563, family_reach) |
 | `gen/primitives.rs:64` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
@@ -115,21 +115,22 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `builtins/string_methods.rs:359` | seed | match record `index`: regexp match index `as f64` |
 | `builtins/string_methods.rs:436` | seed | split lastIndex: a modeled internal value (spec step), integer |
 | `builtins/string_methods.rs:451` | seed | split capture index: modeled internal integer |
-| `builtins/collections.rs:182` | seed | generator resume op code: a small integer the codegen generator step passes `as f64` |
-| `builtins/collections.rs:574` | seed | entries() index field: the iteration index `as f64` |
-| `builtins/collections.rs:588` | seed | callback index: array/iter_methods.rs, `as f64` |
-| `builtins/collections.rs:700` | seed | constructed length: header length `uitofp` |
-| `builtins/collections.rs:719` | seed | species length argument: an integer `as f64` |
-| `builtins/collections.rs:885` | seed | push/pop/shift/unshift/splice new length on array-likes: array/push_pop.rs, array/splice_slice.rs; also above 2^32 a plain double (REVIEW-p3 p4) |
-| `builtins/collections.rs:1003` | seed | index argument/result of the index-walking methods: array/search.rs js_array_indexOf_f64 -> i32, then codegen sitofp |
-| `builtins/collections.rs:1050` | seed | push(spread) result: as collections.rs:885 |
-| `builtins/collections.rs:1177` | seed | index-returning array methods (indexOf/findIndex/...): array/search.rs, array/iter_methods.rs js_array_findIndex (i32 `as f64`) |
-| `builtins/collections.rs:1194` | seed | lastIndexOf/findIndexOf: NUM|BOOL, not NUM-only |
-| `builtins/collections.rs:1410` | seed | Date getters/valueOf: perry-runtime date.rs js_date_get_* (f64) |
-| `builtins/collections.rs:1438` | seed | Date setters' result: date.rs (f64 time value) |
-| `builtins/collections.rs:1536` | seed | TextEncoder.encode result elements: as gen_rest/web.rs:36 |
-| `builtins/collections.rs:1543` | seed | encodeInto read/written: as gen_rest/web.rs:51 |
-| `builtins/collections.rs:1561` | seed | Timer @@toPrimitive: the timer id `as f64` |
+| `builtins/collections/function_proto.rs:338` | seed | generator resume op code: a small integer the codegen generator step passes `as f64` |
+| `builtins/collections/iteration.rs:112` | seed | entries() index field: the iteration index `as f64` |
+| `builtins/collections/iteration.rs:133` | seed | callback index: array/iter_methods.rs, `as f64` |
+| `builtins/collections/species.rs:239` | seed | constructed length: header length `uitofp` |
+| `builtins/collections/species.rs:259` | seed | species length argument: an integer `as f64` |
+| `builtins/collections/arrays.rs:136` | seed | push/pop/shift/unshift/splice new length on array-likes: array/push_pop.rs, array/splice_slice.rs; also above 2^32 a plain double (REVIEW-p3 p4) |
+| `builtins/collections/arrays.rs:295` | seed | index argument/result of the index-walking methods: array/search.rs js_array_indexOf_f64 -> i32, then codegen sitofp |
+| `builtins/collections/arrays.rs:369` | seed | unshift result (with or without spread arguments): the new length, array/push_pop.rs |
+| `builtins/collections/arrays.rs:503` | seed | index-returning array methods (indexOf/findIndex/...): array/search.rs, array/iter_methods.rs js_array_findIndex (i32 `as f64`) |
+| `builtins/collections/arrays.rs:523` | seed | lastIndexOf/findIndexOf: NUM\|BOOL, not NUM-only |
+| `builtins/collections/builtin_objects.rs:255` | seed | Date getters/valueOf: perry-runtime date.rs js_date_get_* (f64) |
+| `builtins/collections/builtin_objects.rs:283` | seed | Date setters' result: date.rs (f64 time value) |
+| `builtins/collections/builtin_objects.rs:387` | seed | TextEncoder.encode result elements: as gen_rest/web.rs:36 |
+| `builtins/collections/builtin_objects.rs:394` | seed | encodeInto read/written: as gen_rest/web.rs:51 |
+| `builtins/collections/builtin_objects.rs:412` | seed | Timer @@toPrimitive: the timer id `as f64` |
+| `builtins/collections/builtin_objects.rs:530` | seed | DataView get of a non-BigInt kind: perry-runtime buffer/dataview.rs js_data_view_get (f64) |
 | `builtins/typed_array_methods.rs:69` | seed | buffer length: typedarray/access.rs, integer `as f64` |
 | `builtins/typed_array_methods.rs:76` | seed | fresh typed-array elements: NUM|BIGINT, not NUM-only |
 | `builtins/typed_array_methods.rs:91` | seed | typed-array callback index: typedarray/iterate.rs, `as f64` |

@@ -42,8 +42,9 @@ fn entries_array_of(slot_value: f64) -> *mut ArrayHeader {
 /// `keys` is a live eager keys array with at least one key.
 unsafe fn keys_lead_with_entries_slot(keys: *const ArrayHeader) -> bool {
     crate::object::key_attrs::keys_entry(keys, 0) & crate::object::key_attrs::ENTRY_PRIVATE != 0
-        && get_string_content(crate::array::js_array_get_f64(keys, 0))
-            == URL_SEARCH_PARAMS_ENTRIES_KEY
+        && crate::string::with_string_value_bytes(crate::array::js_array_get_f64(keys, 0), |b| {
+            b == URL_SEARCH_PARAMS_ENTRIES_KEY.as_bytes()
+        }) == Some(true)
 }
 
 /// Hidden field installed on a `class X extends URLSearchParams` instance by
@@ -59,30 +60,16 @@ pub(crate) const URL_SEARCH_PARAMS_BACKING_KEY: &[u8] = b"__perry_usp_backing__"
 /// that carries the native params under [`URL_SEARCH_PARAMS_BACKING_KEY`]; every
 /// read/write funnels through here so the inherited surface behaves correctly on
 /// the subclass (Next's `ReadonlyURLSearchParams` — a `class extends
-/// URLSearchParams` — is on the logout path). A native params object has no such
-/// field, so the lookup misses and the receiver is returned unchanged.
+/// URLSearchParams` — is on the logout path). A native params object is its
+/// own list holder and is returned unchanged; any other receiver yields the
+/// backing it carries as an OWN data property (the only place
+/// `js_url_search_params_subclass_init` stores it), read by its static bytes:
+/// no key string, no prototype-chain [[Get]].
 pub(crate) fn resolve_search_params_receiver(params: *mut ObjectHeader) -> *mut ObjectHeader {
-    if params.is_null() {
+    if params.is_null() || shape_is_url_search_params(params) {
         return params;
     }
-    // `URL_SEARCH_PARAMS_BACKING_KEY` is longer than a short string, so
-    // `js_string_from_bytes` heap-allocates and may GC-evacuate `params` before
-    // the field read dereferences it. Root it across the allocation and reload.
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let params_handle = scope.root_raw_mut_ptr(params);
-    let key = js_string_from_bytes(
-        URL_SEARCH_PARAMS_BACKING_KEY.as_ptr(),
-        URL_SEARCH_PARAMS_BACKING_KEY.len() as u32,
-    );
-    let params = params_handle.get_raw_mut_ptr::<ObjectHeader>();
-    let backing = crate::object::js_object_get_field_by_name(params, key);
-    if backing.is_pointer() {
-        let ptr = backing.as_pointer::<ObjectHeader>() as *mut ObjectHeader;
-        if !ptr.is_null() {
-            return ptr;
-        }
-    }
-    params
+    url_search_params_backing_of(crate::value::js_nanbox_pointer(params as i64)).unwrap_or(params)
 }
 
 /// The native backing params for a `class X extends URLSearchParams` instance,
