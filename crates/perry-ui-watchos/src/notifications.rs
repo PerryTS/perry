@@ -24,7 +24,7 @@ use objc2::{define_class, msg_send, AnyThread};
 use objc2_foundation::{NSObject, NSString};
 use std::cell::RefCell;
 
-extern "C" {
+unsafe extern "C" {
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_nanbox_string(ptr: i64) -> f64;
     // Matches the crate-wide declaration in audio.rs/media_playback.rs: the

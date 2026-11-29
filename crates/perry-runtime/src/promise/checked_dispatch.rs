@@ -24,7 +24,7 @@
 use super::*;
 use then::arg_to_closure;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_then_checked(
     promise_val: f64,
     on_fulfilled: f64,
@@ -84,7 +84,7 @@ pub extern "C" fn js_promise_then_checked(
     ))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_catch_checked(promise_val: f64, on_rejected: f64) -> f64 {
     let promise_addr = (promise_val.to_bits() & crate::value::POINTER_MASK) as usize;
     if promise_has_own_property(promise_addr, "then")
@@ -101,7 +101,7 @@ pub extern "C" fn js_promise_catch_checked(promise_val: f64, on_rejected: f64) -
     box_promise_ptr(js_promise_catch(promise, arg_to_closure(on_rejected)))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_finally_checked(promise_val: f64, on_finally: f64) -> f64 {
     let promise_addr = (promise_val.to_bits() & crate::value::POINTER_MASK) as usize;
     if promise_has_own_property(promise_addr, "then")
@@ -128,7 +128,7 @@ pub extern "C" fn js_promise_finally_checked(promise_val: f64, on_finally: f64) 
 /// `unbox_to_i64` codegen helper this replaces masked the low 48 bits
 /// unconditionally, turning e.g. `undefined`'s `0x7FFC_0000_0000_0001` into
 /// address `1`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_closure_arg(value: f64) -> i64 {
     arg_to_closure(value) as i64
 }

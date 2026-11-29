@@ -370,7 +370,7 @@ pub(crate) unsafe fn mark_wtf8_validated(s: *mut StringHeader) {
 
 /// A static empty string that can be used as a safe fallback for null pointers.
 /// Has utf16_len=0, byte_len=0, capacity=0, refcount=0, flags=WTF8_VALIDATED (shared).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static PERRY_EMPTY_STRING: StringHeader = StringHeader {
     utf16_len: 0,
     byte_len: 0,
@@ -380,7 +380,7 @@ pub static PERRY_EMPTY_STRING: StringHeader = StringHeader {
 };
 
 /// Get a pointer to the static empty string (for codegen null guards).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_get_empty_string() -> *const StringHeader {
     &PERRY_EMPTY_STRING as *const StringHeader
 }
@@ -595,7 +595,7 @@ const _: () = STRING_HEADER_ABI_MATCHES_CODEGEN;
 ///
 /// * 1 — `{utf16_len, byte_len, capacity, refcount, flags}`, 20 bytes; the
 ///   byte payload begins immediately after the header.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_string_header_abi_revision() -> u32 {
     1
 }

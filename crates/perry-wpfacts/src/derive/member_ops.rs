@@ -22,7 +22,7 @@ impl crate::MemberOpFacts {
 /// native receiver op, always, except native pushes whose published
 /// method-site or fill certificate matches the codegen route.
 pub(crate) fn member_op_facts(
-    g: &crate::gen::Gen,
+    g: &crate::r#gen::Gen,
     bindings: &[crate::bindings::ModuleBindings],
     interpreted: bool,
 ) -> Vec<crate::MemberOpFacts> {

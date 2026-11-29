@@ -129,7 +129,7 @@ impl<'a> Gen<'a> {
     /// initializer is a numeric literal, that literal's node
     /// (`Gen::num_literal`): the binding holds nothing else. A read before
     /// its initialization throws (TDZ) and keys no access at all.
-    pub(crate) fn index_key_node(&mut self, fx: &crate::gen::Fx, index: &Expr) -> NodeId {
+    pub(crate) fn index_key_node(&mut self, fx: &crate::r#gen::Fx, index: &Expr) -> NodeId {
         let i = self.expr_zs(fx, index);
         if !matches!(index, Expr::LocalGet(_) | Expr::GlobalGet(_)) {
             return i;
@@ -188,7 +188,7 @@ impl<'a> Gen<'a> {
     /// initialized by one (`const k = w ? "a" : "b"`). Each is a named store.
     pub(crate) fn const_key_set(&mut self, mi: u32, e: &Expr) -> Option<Vec<String>> {
         fn go(
-            g: &mut crate::gen::Gen,
+            g: &mut crate::r#gen::Gen,
             mi: u32,
             e: &Expr,
             depth: u32,

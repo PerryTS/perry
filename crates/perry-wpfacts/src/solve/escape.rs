@@ -235,7 +235,7 @@ impl Model {
             if fi.func_id == u32::MAX
                 && !self.broken_fns.is_empty()
                 && self.broken_fns.contains(&format!("fn:{}", fi.name))
-                && self.reasons[reason as usize] == crate::gen::UNDESCRIBED
+                && self.reasons[reason as usize] == crate::r#gen::UNDESCRIBED
             {
                 return;
             }
@@ -477,7 +477,7 @@ impl Model {
     /// unknown code then reads from it (DECISIONS 203, `UNDESCRIBED`).
     pub(crate) fn beyond_contract(&mut self, reason: u32) -> u32 {
         match self.pub_reason == Some(reason) || self.field_fn_reason == Some(reason) {
-            true => self.reason(crate::gen::UNDESCRIBED),
+            true => self.reason(crate::r#gen::UNDESCRIBED),
             false => reason,
         }
     }
@@ -915,7 +915,7 @@ impl Model {
         let mut named: Vec<(Atom, NodeId)> = self
             .fields
             .iter()
-            .filter(|(&(h, a), _)| h == cobj && a != pa && !self.is_private_atom(a))
+            .filter(|&(&(h, a), _)| h == cobj && a != pa && !self.is_private_atom(a))
             .map(|(&(_, a), &n)| (a, n))
             .collect();
         named.sort_unstable();
@@ -970,7 +970,7 @@ impl Model {
             members.extend(
                 self.fields
                     .iter()
-                    .filter(|(&(h, a), _)| h == proto && a != ca)
+                    .filter(|&(&(h, a), _)| h == proto && a != ca)
                     .map(|(_, &n)| n),
             );
             members.extend(self.field_any.get(&proto).copied());
@@ -1147,7 +1147,7 @@ impl Model {
         if self.props_escaped.insert(t, reason).is_some() {
             return;
         }
-        let published = self.unit_mode && self.reasons[reason as usize] == crate::gen::UNDESCRIBED;
+        let published = self.unit_mode && self.reasons[reason as usize] == crate::r#gen::UNDESCRIBED;
         let pa = self.atom("prototype");
         let keys: Vec<Atom> = self.field_keys.get(&t).cloned().unwrap_or_default();
         for a in keys {
@@ -1270,7 +1270,7 @@ impl Model {
                     .get(f)
                     .is_some_and(|rs| rs.contains(&recv))
             })
-            .filter(|(&f, _)| sealed || self.join_holds(f, t))
+            .filter(|&(&f, _)| sealed || self.join_holds(f, t))
             .flat_map(|(_, ds)| ds.iter().copied())
             .collect();
         for d in ds {

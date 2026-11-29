@@ -189,7 +189,7 @@ fn mark_resource_timing_ignores_its_receiver() {
 /// constructor's prototype carries the observer methods.
 #[test]
 fn a_constructor_minted_by_its_static_export_body_carries_its_prototype() {
-    extern "C" {
+    unsafe extern "C" {
         fn js_native_export_706572665f686f6f6b73_506572666f726d616e63654f62736572766572(
             observe_writes: i32,
         ) -> f64;

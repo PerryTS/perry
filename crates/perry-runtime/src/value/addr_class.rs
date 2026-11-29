@@ -991,7 +991,7 @@ pub(crate) fn image_string_for_tests() -> *const crate::string::StringHeader {
 mod linear_memory_layout_tests {
     use super::HANDLE_BAND_MAX;
 
-    extern "C" {
+    unsafe extern "C" {
         /// wasm-ld: the end of the stack, where static data begins.
         static __stack_high: u8;
     }

@@ -63,7 +63,7 @@ pub(crate) fn gc_heap_budget_bytes() -> Option<usize> {
             target_os = "visionos"
         ))]
         {
-            extern "C" {
+            unsafe extern "C" {
                 // libSystem, iOS 13+/watchOS 6+: bytes this process may
                 // still allocate before hitting its jetsam limit.
                 fn os_proc_available_memory() -> usize;
@@ -105,7 +105,7 @@ pub(super) fn budget_scaled_with(
 }
 
 macro_rules! budget_scaled_accessor {
-    ($(#[$doc:meta])* $name:ident, $default:expr, $num:expr, $den:expr, $floor:expr) => {
+    ($(#[$doc:meta])* $name:ident, $default:expr_2021, $num:expr_2021, $den:expr_2021, $floor:expr_2021) => {
         $(#[$doc])*
         pub(crate) fn $name() -> usize {
             static CACHED: OnceLock<usize> = OnceLock::new();

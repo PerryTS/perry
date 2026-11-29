@@ -96,11 +96,11 @@ pub(super) fn take_full_site() -> &'static str {
 }
 
 crate::perry_thread_local! {
-    #[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_gcdiag")]
+    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_gcdiag"))]
     static FULL_SITE_COUNTS: RefCell<Vec<(&'static str, u32)>> = const { RefCell::new(Vec::new()) };
-    #[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_gcdiag")]
+    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_gcdiag"))]
     static BUDGETED: RefCell<Option<BudgetedCycleDiag>> = const { RefCell::new(None) };
-    #[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_gcdiag")]
+    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_gcdiag"))]
     static CHARGES: RefCell<HashMap<[usize; CHARGE_DEPTH], Charge>> = RefCell::new(HashMap::new());
 }
 
@@ -393,7 +393,7 @@ pub(super) fn report_charges(label: &str) {
 
 crate::perry_thread_local! {
     /// `"<Builtin>.prototype.<method>" -> (calls, receiver_utf16_chars)`.
-    #[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_gcdiag")]
+    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_gcdiag"))]
     static PRIMITIVE_DISPATCH: RefCell<HashMap<String, (u64, u64)>> =
         RefCell::new(HashMap::new());
 }

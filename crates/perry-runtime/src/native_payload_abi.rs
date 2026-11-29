@@ -67,7 +67,7 @@ pub struct PerryPayloadOwnProp {
 
 /// Digest of [`PerryPayloadFamily`]'s layout plus the ABI revision. perry-ffi
 /// computes the same expression over its own copy of the struct.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_payload_abi_layout() -> u64 {
     payload_abi_layout()
 }
@@ -113,7 +113,7 @@ unsafe fn family_cell(
 /// resource stays with the caller.
 /// # Safety
 /// family and its vtable live forever; resource is a boxed payload of its type.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_alloc(
     family: *const PerryPayloadFamily,
     resource: *mut c_void,
@@ -151,7 +151,7 @@ pub unsafe extern "C" fn js_perry_payload_alloc(
 /// existing cell (in particular, a closed stream cannot reopen).
 /// # Safety
 /// As js_perry_payload_alloc.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_attach(
     value: f64,
     family: *const PerryPayloadFamily,
@@ -193,7 +193,7 @@ pub unsafe extern "C" fn js_perry_payload_attach(
 
 /// # Safety
 /// family is a static descriptor; the pointer is borrowed only until JS or GC.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_get(
     value: f64,
     family: *const PerryPayloadFamily,
@@ -209,7 +209,7 @@ pub unsafe extern "C" fn js_perry_payload_get(
 
 /// # Safety
 /// family is a static descriptor. Close preserves the cell and its vtable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_close(
     value: f64,
     family: *const PerryPayloadFamily,
@@ -249,7 +249,7 @@ pub const fn bytes_abi_layout() -> u64 {
         | (offset_of!(PerryBytes, pin) as u64) << 16
         | 1
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_bytes_abi_layout() -> u64 {
     bytes_abi_layout()
 }
@@ -269,7 +269,7 @@ fn bytes_undefined() -> f64 {
 
 /// # Safety
 /// out is writable; the returned span expires at the next safepoint.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_bytes_borrow(value: f64, out: *mut PerryBytes) -> i32 {
     if out.is_null() {
         return -1;
@@ -291,7 +291,7 @@ pub unsafe extern "C" fn js_perry_bytes_borrow(value: f64, out: *mut PerryBytes)
 }
 /// # Safety
 /// out is writable. Release its ticket exactly once, on this thread.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_bytes_pin(value: f64, out: *mut PerryBytes) -> i32 {
     if out.is_null() {
         return -1;
@@ -314,7 +314,7 @@ pub unsafe extern "C" fn js_perry_bytes_pin(value: f64, out: *mut PerryBytes) ->
 }
 /// # Safety
 /// ticket is zero or an unreleased pin ticket from this thread.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_bytes_unpin(ticket: u64) {
     if ticket != 0 {
         drop(Box::from_raw(ticket as *mut crate::buffer::bytes::Pinned));
@@ -322,7 +322,7 @@ pub unsafe extern "C" fn js_perry_bytes_unpin(ticket: u64) {
 }
 /// # Safety
 /// out is writable. ZERO=0, UNINIT=1. A successful result owns a pin ticket.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_bytes_new(
     brand: u32,
     len: usize,
@@ -353,7 +353,7 @@ pub unsafe extern "C" fn js_perry_bytes_new(
 }
 /// # Safety
 /// ptr is readable for len bytes (null is accepted only for an empty span).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_bytes_copy(brand: u32, ptr: *const u8, len: usize) -> f64 {
     let Some(brand) = byte_brand(brand) else {
         return bytes_undefined();
@@ -372,7 +372,7 @@ pub unsafe extern "C" fn js_perry_bytes_copy(brand: u32, ptr: *const u8, len: us
 /// copies then frees; B3 can adopt the allocation without changing consumers.
 /// # Safety
 /// ptr/len/cap belong to free, which must not call JS or allocate GC cells.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_bytes_adopt(
     brand: u32,
     ptr: *mut u8,
@@ -390,12 +390,12 @@ pub unsafe extern "C" fn js_perry_bytes_adopt(
 }
 
 /// Debug no_gc scope boundary for separately linked bindings.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_bytes_scope_enter() {
     crate::buffer::bytes::scope_enter();
 }
 /// Match a scope boundary on its creating thread.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_bytes_scope_leave() {
     crate::buffer::bytes::scope_leave();
 }
@@ -580,7 +580,7 @@ mod tests {
 /// payload prototype slots. The installer runs once, preserving user changes.
 /// # Safety
 /// descriptor and byte strings are valid; descriptor and installer are static.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_prototype(
     family: *const PerryPayloadFamily,
     module: *const u8,
@@ -630,7 +630,7 @@ pub unsafe extern "C" fn js_perry_payload_prototype(
 
 /// # Safety
 /// byte name is valid; info is a static, ABI-compatible function descriptor.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_proto_method(
     proto: *mut c_void,
     name: *const u8,
@@ -645,7 +645,7 @@ pub unsafe extern "C" fn js_perry_payload_proto_method(
 /// Write a normal enumerable own field in constructor order.
 /// # Safety
 /// key is a valid UTF-8 span; owner is an ordinary object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_own(
     owner: f64,
     key: *const u8,
@@ -674,7 +674,7 @@ unsafe fn attached_cell(
 }
 /// # Safety
 /// vtable describes the payload's Rust type and lives forever.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_get_attached(
     value: f64,
     vtable: *const crate::native_payload::PayloadVTable,
@@ -687,7 +687,7 @@ pub unsafe extern "C" fn js_perry_payload_get_attached(
 /// Does `value` carry a cell of `vtable`'s payload type, open or closed?
 /// # Safety
 /// As js_perry_payload_get_attached.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_has_attached(
     value: f64,
     vtable: *const crate::native_payload::PayloadVTable,
@@ -696,7 +696,7 @@ pub unsafe extern "C" fn js_perry_payload_has_attached(
 }
 /// # Safety
 /// As js_perry_payload_get_attached. Close never changes the vtable or reopens.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_close_attached(
     value: f64,
     vtable: *const crate::native_payload::PayloadVTable,
@@ -717,7 +717,7 @@ pub unsafe extern "C" fn js_perry_payload_close_attached(
 
 /// # Safety
 /// vtable is the static payload type; owner is rooted by the caller.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_external_bytes(
     value: f64,
     vtable: *const crate::native_payload::PayloadVTable,

@@ -1,5 +1,5 @@
 //! MATHB1: the intrinsic-callee verdict of a builtin namespace call
-//! (`IntrinsicCallee`, derive.rs `namespace_callee`). A call `N.m(…)`, the
+//! (`IntrinsicCallee`, derive/callee.rs `namespace_callee`). A call `N.m(…)`, the
 //! HIR pair `NamespacePatched(N) ? N.m(…) : <intrinsic>` (lowered for every
 //! direct namespace call under `namespace_pairs`), is one ordinary member
 //! call, and the alias `const c = N.m; c(…)` one value call: the verdict
@@ -405,7 +405,7 @@ fn mathb2_pair_args_by_position() {
     let hir = perry_hir::lower_module(ast, "t", "t.ts");
     perry_hir::clear_patched_builtins();
     let hir = Box::leak(Box::new(hir.expect("lowers")));
-    let mut g = crate::gen::Gen::new(vec![("t.ts", &*hir)], false, false);
+    let mut g = crate::r#gen::Gen::new(vec![("t.ts", &*hir)], false, false);
     g.m.ns_pairs = true;
     g.m.max_work = 50_000_000;
     g.register_all();
@@ -414,7 +414,7 @@ fn mathb2_pair_args_by_position() {
     let pair: Vec<crate::model::CallId> =
         g.m.ns_pair_calls
             .iter()
-            .filter(|(_, &(_, k))| g.m.atoms[k as usize] == "max")
+            .filter(|&(_, &(_, k))| g.m.atoms[k as usize] == "max")
             .map(|(&c, _)| c)
             .collect();
     assert!(!pair.is_empty());

@@ -184,7 +184,7 @@ impl<'a> Gen<'a> {
             let body: Vec<Stmt> = f
                 .body
                 .iter()
-                .filter(|s| !crate::gen::is_forward_of(s, rest))
+                .filter(|s| !crate::r#gen::is_forward_of(s, rest))
                 .cloned()
                 .collect();
             self.stmts(&fx, &body);

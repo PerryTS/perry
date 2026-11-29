@@ -141,7 +141,7 @@ pub(crate) fn emitter_new(
 }
 
 /// `new EventEmitter(opts)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_event_emitter_object_new(options: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
@@ -155,7 +155,7 @@ pub extern "C" fn js_event_emitter_object_new(options: f64) -> f64 {
     )
 }
 /// `new EventEmitterAsyncResource(opts)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_event_emitter_async_resource_object_new(options: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
@@ -189,7 +189,7 @@ fn validate_async_resource_name(options: f64) {
 }
 
 /// `EventEmitterAsyncResource(opts)` without `new`: a class constructor.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_event_emitter_async_resource_call(_options: f64) -> f64 {
     let message = b"Class constructor EventEmitterAsyncResource cannot be invoked without 'new'";
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);

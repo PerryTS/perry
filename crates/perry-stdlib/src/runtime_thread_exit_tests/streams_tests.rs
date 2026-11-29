@@ -262,7 +262,7 @@ mod zlib_payloads {
             drop: drop_watched,
             stream: None,
         };
-    extern "C" {
+    unsafe extern "C" {
         fn js_nm_install_zlib();
     }
     fn queued_codec(retire: bool) -> Arc<AtomicUsize> {

@@ -512,8 +512,8 @@ mod by_name_method_closure_tests {
     impl Drop for RoutingPin {
         fn drop(&mut self) {
             match self.prev.take() {
-                Some(v) => std::env::set_var("PERRY_OBJECT_LITERAL_SHAPE_METHODS", v),
-                None => std::env::remove_var("PERRY_OBJECT_LITERAL_SHAPE_METHODS"),
+                Some(v) => unsafe { std::env::set_var("PERRY_OBJECT_LITERAL_SHAPE_METHODS", v) },
+                None => unsafe { std::env::remove_var("PERRY_OBJECT_LITERAL_SHAPE_METHODS") },
             }
         }
     }
@@ -522,7 +522,7 @@ mod by_name_method_closure_tests {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let prev = std::env::var_os("PERRY_OBJECT_LITERAL_SHAPE_METHODS");
-        std::env::set_var("PERRY_OBJECT_LITERAL_SHAPE_METHODS", value);
+        unsafe { std::env::set_var("PERRY_OBJECT_LITERAL_SHAPE_METHODS", value) };
         RoutingPin {
             prev,
             _guard: guard,

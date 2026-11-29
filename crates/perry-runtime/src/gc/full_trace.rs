@@ -72,7 +72,7 @@ crate::perry_thread_local! {
 
 /// Install this thread's Fetch handle trace provider. The stdlib calls it
 /// once per mutator thread, before that thread's first handle exists.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_gc_register_fetch_trace(phase: extern "C" fn(u32), observe: Observe) {
     FETCH_TRACE.with(|hook| hook.set(Some(FetchTrace { phase, observe })));
 }
@@ -94,7 +94,7 @@ crate::perry_thread_local! {
 
 /// Install this thread's shared-pool handle trace provider (#11453). Called
 /// once per mutator thread before that thread parks its first reclaimable id.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_gc_register_pool_handle_trace(
     phase: extern "C" fn(u32) -> bool,
     observe: Observe,
@@ -112,7 +112,7 @@ crate::perry_thread_local! {
 
 /// Install this thread's shared-pool liveness predicate (see
 /// [`POOL_LIVENESS`]), beside its [`perry_ffi_gc_register_pool_handle_trace`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_gc_register_pool_handle_liveness(is_live: extern "C" fn(u64) -> bool) {
     POOL_LIVENESS.with(|hook| hook.set(Some(is_live)));
 }
@@ -138,7 +138,7 @@ pub(crate) fn pool_handle_key_is_dead(bits: u64) -> Option<bool> {
 
 /// Whether the calling thread is a mutator: it initialized its collector, so
 /// its full traces can decide the handle ids it parks.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_gc_thread_is_mutator() -> bool {
     super::thread_gc_initialized()
 }
@@ -276,14 +276,14 @@ pub(crate) fn abort_full_trace() {
 ///
 /// # Safety
 /// `ctx` must be the live visitor context passed to a mutable-root scanner.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_ffi_gc_root_visitor_is_full_mark(ctx: *mut c_void) -> bool {
     full_trace_active() && (&*(ctx as *const super::RuntimeRootVisitor<'_>)).is_mark_phase()
 }
 
 /// Native registry pressure requests a full trace at the next safe poll;
 /// allocating a numeric handle itself must never collect under table locks.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_gc_request_handle_collection() {
     super::policy::GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
     super::policy::set_safepoint_pending(true);

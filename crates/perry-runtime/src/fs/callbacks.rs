@@ -4,7 +4,7 @@ use crate::closure::ClosureHeader;
 
 use super::*;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_read_file_callback(path_value: f64, encoding: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
@@ -147,7 +147,7 @@ pub(crate) unsafe fn call_cb_err1(callback: *const ClosureHeader, err_val: f64) 
 
 /// `fs.writeFile(path, data, callback)` — the write is parked on a later
 /// event-loop turn (#9442), then the callback is delivered.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_write_file_callback(
     path_value: f64,
     content_value: f64,
@@ -176,7 +176,7 @@ pub extern "C" fn js_fs_write_file_callback(
 
 /// `fs.appendFile(path, data, callback)` — the append is parked on a later
 /// event-loop turn (#9442), then the callback is delivered.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_append_file_callback(
     path_value: f64,
     content_value: f64,
@@ -204,7 +204,7 @@ pub extern "C" fn js_fs_append_file_callback(
 }
 
 /// `fs.mkdir(path[, options], callback)` — sync mkdir + immediate callback.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_mkdir_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     let options = if extract_closure_ptr(arg1).is_null() {
@@ -235,7 +235,7 @@ pub extern "C" fn js_fs_mkdir_callback(path_value: f64, arg1: f64, arg2: f64) ->
 /// `fs.unlink(path, callback)` — normally sync unlink + immediate callback.
 /// If a write to the same path is parked, the unlink joins its timer queue so
 /// it cannot overtake that write (#9574).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_unlink_callback(path_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     let cb = required_callback(callback);
@@ -256,7 +256,7 @@ pub extern "C" fn js_fs_unlink_callback(path_value: f64, callback: f64) -> f64 {
 }
 
 /// `fs.rm(path[, options], callback)` — recursive sync removal + immediate callback.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_rm_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     let options = if extract_closure_ptr(arg1).is_null() {
@@ -275,7 +275,7 @@ pub extern "C" fn js_fs_rm_callback(path_value: f64, arg1: f64, arg2: f64) -> f6
 }
 
 /// `fs.access(path[, mode], callback)` — sync access + immediate callback.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_access_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     crate::fs::validate::validate_path("path", path_value);
@@ -297,7 +297,7 @@ pub extern "C" fn js_fs_access_callback(path_value: f64, arg1: f64, arg2: f64) -
 
 /// `fs.exists(path, callback)` — deprecated Node callback shape:
 /// invokes the callback with a single boolean, not `(err, value)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_exists_callback(path_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
@@ -316,7 +316,7 @@ pub extern "C" fn js_fs_exists_callback(path_value: f64, callback: f64) -> f64 {
 }
 
 /// `fs.readdir(path[, options], callback)` — sync readdir + immediate callback.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_readdir_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
@@ -359,7 +359,7 @@ pub extern "C" fn js_fs_readdir_callback(path_value: f64, arg1: f64, arg2: f64) 
 }
 
 /// `fs.stat(path[, options], callback)` — sync stat + immediate callback.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_stat_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
@@ -383,7 +383,7 @@ pub extern "C" fn js_fs_stat_callback(path_value: f64, arg1: f64, arg2: f64) -> 
 }
 
 /// `fs.lstat(path[, options], callback)` — sync lstat + immediate callback.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_lstat_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
@@ -407,7 +407,7 @@ pub extern "C" fn js_fs_lstat_callback(path_value: f64, arg1: f64, arg2: f64) ->
 }
 
 /// `fs.statfs(path[, options], callback)` — sync statfs + immediate callback.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_statfs_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
@@ -431,7 +431,7 @@ pub extern "C" fn js_fs_statfs_callback(path_value: f64, arg1: f64, arg2: f64) -
 }
 
 /// `fs.opendir(path[, options], callback)` — sync open + immediate callback.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_opendir_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
@@ -450,7 +450,7 @@ pub extern "C" fn js_fs_opendir_callback(path_value: f64, arg1: f64, arg2: f64) 
 }
 
 /// `fs.glob(pattern[, options], callback)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_glob_callback(pattern_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
@@ -475,7 +475,7 @@ pub extern "C" fn js_fs_glob_callback(pattern_value: f64, arg1: f64, arg2: f64) 
 }
 
 /// `fs.fstat(fd, callback)` — sync fstat + immediate callback.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fstat_callback(fd_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
@@ -501,7 +501,7 @@ pub extern "C" fn js_fs_fstat_callback(fd_value: f64, arg1: f64, arg2: f64) -> f
 }
 
 /// `fs.chmod(path, mode, callback)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_chmod_callback(path_value: f64, mode_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     let cb = required_callback(callback);
@@ -515,7 +515,7 @@ pub extern "C" fn js_fs_chmod_callback(path_value: f64, mode_value: f64, callbac
 }
 
 /// `fs.chown(path, uid, gid, callback)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_chown_callback(
     path_value: f64,
     uid_value: f64,
@@ -534,7 +534,7 @@ pub extern "C" fn js_fs_chown_callback(
 }
 
 /// `fs.lchown(path, uid, gid, callback)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_lchown_callback(
     path_value: f64,
     uid_value: f64,
@@ -558,7 +558,7 @@ pub extern "C" fn js_fs_lchown_callback(
 /// `fs.lchmod(path, mode, callback)`. macOS/BSD-only; on Linux Node exposes
 /// the property with value `undefined`, so any attempted call throws a plain
 /// TypeError before argument validation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_lchmod_callback(path_value: f64, mode_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     if !crate::fs::lchmod_is_callable_on_this_platform() {
@@ -579,7 +579,7 @@ pub extern "C" fn js_fs_lchmod_callback(path_value: f64, mode_value: f64, callba
 }
 
 /// `fs.truncate(path, len, callback)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_truncate_callback(path_value: f64, len_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     let len = if extract_closure_ptr(len_value).is_null() {
@@ -602,7 +602,7 @@ pub extern "C" fn js_fs_truncate_callback(path_value: f64, len_value: f64, callb
 }
 
 /// `fs.link(existingPath, newPath, callback)` — sync hard link + immediate callback.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_link_callback(from_value: f64, to_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     let cb = required_callback(callback);
@@ -616,7 +616,7 @@ pub extern "C" fn js_fs_link_callback(from_value: f64, to_value: f64, callback: 
 }
 
 /// `fs.symlink(target, path[, type], callback)` — sync symlink + immediate callback.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_symlink_callback(
     from_value: f64,
     to_value: f64,
@@ -635,7 +635,7 @@ pub extern "C" fn js_fs_symlink_callback(
 }
 
 /// `fs.readlink(path[, options], callback)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_readlink_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
@@ -659,7 +659,7 @@ pub extern "C" fn js_fs_readlink_callback(path_value: f64, arg1: f64, arg2: f64)
 }
 
 /// `fs.realpath(path[, options], callback)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_realpath_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
@@ -683,7 +683,7 @@ pub extern "C" fn js_fs_realpath_callback(path_value: f64, arg1: f64, arg2: f64)
 }
 
 /// `fs.mkdtemp(prefix[, options], callback)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_mkdtemp_callback(prefix_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
@@ -717,7 +717,7 @@ pub extern "C" fn js_fs_mkdtemp_callback(prefix_value: f64, arg1: f64, arg2: f64
 }
 
 /// `fs.open(path, flags, callback)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_open_callback(path_value: f64, arg1: f64, arg2: f64, arg3: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
@@ -776,7 +776,7 @@ pub(crate) unsafe fn decode_flags_string(value: f64) -> Option<String> {
 }
 
 /// `fs.close(fd, callback)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_close_callback(fd_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     crate::fs::validate::validate_fd(fd_value);
@@ -793,7 +793,7 @@ pub extern "C" fn js_fs_close_callback(fd_value: f64, callback: f64) -> f64 {
 }
 
 /// `fs.cp(src, dest, options, callback)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_cp_callback(from_value: f64, to_value: f64, arg2: f64, arg3: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     let options = if extract_closure_ptr(arg2).is_null() {
@@ -813,7 +813,7 @@ pub extern "C" fn js_fs_cp_callback(from_value: f64, to_value: f64, arg2: f64, a
 }
 
 /// `fs.rmdir(path[, options], callback)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_rmdir_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     let options = if extract_closure_ptr(arg1).is_null() {
@@ -835,7 +835,7 @@ pub extern "C" fn js_fs_rmdir_callback(path_value: f64, arg1: f64, arg2: f64) ->
 }
 
 /// `fs.ftruncate(fd, len, callback)` — sync ftruncate + immediate callback.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_ftruncate_callback(fd_value: f64, len_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     // Node's `validateInt32(fd)` throws synchronously on a non-numeric fd; the
@@ -853,7 +853,7 @@ pub extern "C" fn js_fs_ftruncate_callback(fd_value: f64, len_value: f64, callba
 }
 
 /// `fs.fsync(fd, callback)` — sync fsync + immediate callback.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fsync_callback(fd_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     crate::fs::validate::validate_fd(fd_value);
@@ -868,7 +868,7 @@ pub extern "C" fn js_fs_fsync_callback(fd_value: f64, callback: f64) -> f64 {
 }
 
 /// `fs.fdatasync(fd, callback)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fdatasync_callback(fd_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     crate::fs::validate::validate_fd(fd_value);
@@ -883,7 +883,7 @@ pub extern "C" fn js_fs_fdatasync_callback(fd_value: f64, callback: f64) -> f64 
 }
 
 /// `fs.fchmod(fd, mode, callback)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fchmod_callback(fd_value: f64, mode_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     crate::fs::validate::validate_fd(fd_value);
@@ -898,7 +898,7 @@ pub extern "C" fn js_fs_fchmod_callback(fd_value: f64, mode_value: f64, callback
 }
 
 /// `fs.fchown(fd, uid, gid, callback)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fchown_callback(
     fd_value: f64,
     uid_value: f64,
@@ -923,7 +923,7 @@ pub extern "C" fn js_fs_fchown_callback(
 }
 
 /// `fs.utimes(path, atime, mtime, callback)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_utimes_callback(
     path_value: f64,
     atime_value: f64,
@@ -942,7 +942,7 @@ pub extern "C" fn js_fs_utimes_callback(
 }
 
 /// `fs.lutimes(path, atime, mtime, callback)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_lutimes_callback(
     path_value: f64,
     atime_value: f64,
@@ -961,7 +961,7 @@ pub extern "C" fn js_fs_lutimes_callback(
 }
 
 /// `fs.futimes(fd, atime, mtime, callback)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_futimes_callback(
     fd_value: f64,
     atime_value: f64,
@@ -984,7 +984,7 @@ pub extern "C" fn js_fs_futimes_callback(
 }
 
 /// `fs.read(fd, buffer, offset, length, position, callback)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_read_callback(
     fd_value: f64,
     buffer_value: f64,
@@ -1023,7 +1023,7 @@ pub extern "C" fn js_fs_read_callback(
 }
 
 /// `fs.read(fd, buffer, options, callback)` object-options form.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_read_callback_options(
     fd_value: f64,
     buffer_value: f64,
@@ -1066,7 +1066,7 @@ pub extern "C" fn js_fs_read_callback_options(
 /// `fs.read(fd, callback)`, `fs.read(fd, options, callback)` and
 /// `fs.read(fd, buffer, callback)`: the buffer is `options.buffer` (or the
 /// buffer argument), else a fresh 16 KiB Buffer, as in Node.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_read_callback_short(fd_value: f64, second: f64, callback: f64) -> f64 {
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
     let is_buffer = |v: f64| crate::buffer::js_buffer_is_buffer(v.to_bits() as i64) != 0;
@@ -1086,7 +1086,7 @@ pub extern "C" fn js_fs_read_callback_short(fd_value: f64, second: f64, callback
 }
 
 /// `fs.write(fd, string, callback)` / deterministic string subset.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_write_callback(fd_value: f64, data_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
@@ -1115,7 +1115,7 @@ pub extern "C" fn js_fs_write_callback(fd_value: f64, data_value: f64, callback:
 }
 
 /// `fs.write(fd, buffer, options, callback)` object-options form.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_write_buffer_callback_options(
     fd_value: f64,
     buffer_value: f64,
@@ -1157,7 +1157,7 @@ pub extern "C" fn js_fs_write_buffer_callback_options(
 }
 
 /// `fs.write(fd, buffer, offset, length, position, callback)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_write_buffer_callback(
     fd_value: f64,
     buffer_value: f64,
@@ -1195,7 +1195,7 @@ pub extern "C" fn js_fs_write_buffer_callback(
 }
 
 /// `fs.readv(fd, buffers[, position], callback)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_readv_callback(
     fd_value: f64,
     buffers_value: f64,
@@ -1218,7 +1218,7 @@ pub extern "C" fn js_fs_readv_callback(
 }
 
 /// `fs.writev(fd, buffers[, position], callback)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_writev_callback(
     fd_value: f64,
     buffers_value: f64,
@@ -1241,7 +1241,7 @@ pub extern "C" fn js_fs_writev_callback(
 }
 
 /// `fs.rename(oldPath, newPath, callback)` — sync rename + immediate callback.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_rename_callback(from_value: f64, to_value: f64, callback: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     let cb = required_callback(callback);
@@ -1255,7 +1255,7 @@ pub extern "C" fn js_fs_rename_callback(from_value: f64, to_value: f64, callback
 }
 
 /// `fs.copyFile(src, dest, callback)` — sync copy + immediate callback.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_copy_file_callback(
     from_value: f64,
     to_value: f64,

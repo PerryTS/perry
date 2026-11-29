@@ -16,7 +16,7 @@
 use crate::{alloc_string, JsValue};
 use std::ffi::{c_char, CStr};
 
-extern "C" {
+unsafe extern "C" {
     /// Runtime entry: build an Error subclass with a `.code`.
     /// `kind`: 0 = Error, 1 = TypeError, 2 = RangeError.
     fn js_error_value_with_code(
@@ -52,7 +52,7 @@ extern "C" {
     fn perry_stub_warn_ffi(name: *const c_char, reason: *const c_char, issue: *const c_char);
 }
 
-extern "C-unwind" {
+unsafe extern "C-unwind" {
     /// Runtime entry: throw a value the program handed over, as is. Diverges.
     fn js_throw_program_value(value: f64) -> !;
 }

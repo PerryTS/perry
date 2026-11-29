@@ -642,7 +642,7 @@ fn flag_names(flags: u8) -> String {
 /// # Safety
 ///
 /// `user_ptr` must be a live allocation preceded by an 8-byte `GcHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_gc_pin_user_ptr(user_ptr: *mut u8) {
     if user_ptr.is_null() {
         return;

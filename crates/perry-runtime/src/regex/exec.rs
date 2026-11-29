@@ -1,7 +1,7 @@
 //! Public RegExpBuiltinExec entry point using the shared Perex host path.
 use super::*;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_regexp_exec(
     re: *mut RegExpHeader,
     s: *const StringHeader,
@@ -32,7 +32,7 @@ pub extern "C" fn js_regexp_exec(
 /// Internal result-use projection. `method` is Get(receiver, "exec") evaluated
 /// BEFORE `argument`, exactly as for the source method call. A failed brand or
 /// builtin proof invokes that same method; there is no second property Get.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_regexp_exec_projected(
     receiver: f64,
     method: f64,

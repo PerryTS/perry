@@ -60,7 +60,7 @@ pub(crate) unsafe fn define_static_private_field(
 }
 
 /// A compiled static PrivateGet, with its identity and initialization checks.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_private_static_field_get(
     receiver: f64,
     brand_owner: f64,
@@ -87,7 +87,7 @@ pub extern "C" fn js_private_static_field_get(
 }
 
 /// A compiled static PrivateSet: called after evaluating the right-hand side.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_private_static_field_set(
     receiver: f64,
     brand_owner: f64,

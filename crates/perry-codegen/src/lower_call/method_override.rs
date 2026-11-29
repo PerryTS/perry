@@ -1014,7 +1014,7 @@ pub(super) fn emit_guarded_direct_method_call(
                 } else {
                     ctx.class_ids
                         .iter()
-                        .filter(|(_, &c)| c == class_id)
+                        .filter(|&(_, &c)| c == class_id)
                         .map(|(n, _)| n.clone())
                         .min()
                 };

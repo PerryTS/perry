@@ -58,7 +58,7 @@ const POINTER_TAG_BITS: u64 = 0x7FFD_0000_0000_0000;
 // variadic args is well-defined under C99 — the variadic save area
 // stays untouched. We pre-format messages in Rust and pass them in
 // `fmt`; tag is a fixed string that surfaces in DevEco's hilog filter.
-extern "C" {
+unsafe extern "C" {
     fn OH_LOG_Print(
         log_type: c_int,
         level: c_int,
@@ -128,7 +128,7 @@ static CALLBACKS: Mutex<Vec<f64>> = Mutex::new(Vec::new());
 /// Register a Perry closure (NaN-boxed f64) at the given slot. Slots
 /// beyond the current Vec length are filled with TAG_UNDEFINED so the
 /// caller can register slots in any order.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_arkts_register_callback(idx: i64, closure_d: f64) {
     let mut cbs = crate::gc::lock_gc_root_registry(&CALLBACKS);
     let i = idx as usize;
@@ -146,7 +146,7 @@ pub extern "C" fn perry_arkts_register_callback(idx: i64, closure_d: f64) {
 /// Invoke a registered closure by slot. Returns NaN-boxed `undefined` if
 /// the slot is out of range, never registered, or holds a non-pointer
 /// value (defensive — should never happen with codegen-emitted shape).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_arkts_invoke_callback(idx: i64) -> f64 {
     arkts_log(&format!("invoke ENTER idx={}", idx));
     // Snapshot under lock then drop so the closure body can re-enter
@@ -184,7 +184,7 @@ pub extern "C" fn perry_arkts_invoke_callback(idx: i64) -> f64 {
 ///
 /// Mirrors `perry_arkts_invoke_callback` exactly, just with `js_closure_call1`
 /// instead of call0 and an extra arg passed through.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_arkts_invoke_callback1(idx: i64, arg_d: f64) -> f64 {
     arkts_log(&format!(
         "invoke1 ENTER idx={} arg_bits=0x{:016x}",
@@ -291,7 +291,7 @@ fn decode_jsvalue_string(handle: f64) -> String {
 /// `js_jsvalue_to_string` so SSO short strings + heap StringHeader both
 /// resolve correctly. Non-string args are coerced to their string form
 /// (matching JS semantics).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_arkts_show_toast(msg_handle: f64) {
     let s = decode_jsvalue_string(msg_handle);
     arkts_log(&format!("show_toast queued msg={:?}", s));
@@ -307,7 +307,7 @@ pub extern "C" fn perry_arkts_show_toast(msg_handle: f64) {
 /// Both args are NaN-boxed JS values; we coerce both to strings via
 /// `js_jsvalue_to_string`. JS-side `setText("counter", count)` works
 /// even when `count` is a number — it gets ToString'd at the boundary.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_arkts_set_text(id_handle: f64, val_handle: f64) {
     let id = decode_jsvalue_string(id_handle);
     let val = decode_jsvalue_string(val_handle);
@@ -346,7 +346,7 @@ pub(crate) fn pop_text_update() -> Option<(String, String)> {
 /// this entry verbatim. Non-boolean / non-truthy values fall back to the
 /// `js_is_truthy` runtime helper for the same coerce-to-bool semantics
 /// as `if (value)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_arkts_set_visibility(id_handle: f64, hidden_d: f64) {
     let id = decode_jsvalue_string(id_handle);
     let hidden = crate::value::js_is_truthy(hidden_d) != 0;
@@ -382,7 +382,7 @@ pub(crate) fn pop_visibility_update() -> Option<(String, bool)> {
 ///
 /// Both args are NaN-boxed JS strings; coerced to Rust Strings via
 /// `js_jsvalue_to_string`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_arkts_set_content_view(target_handle: f64, view_handle: f64) {
     let target = decode_jsvalue_string(target_handle);
     let view = decode_jsvalue_string(view_handle);
@@ -412,7 +412,7 @@ pub(crate) fn pop_content_view_update() -> Option<(String, String)> {
 /// StringHeader pointer (NaN-boxed with STRING_TAG). Returns
 /// TAG_UNDEFINED when the queue is empty so the .ets caller can stop
 /// looping. Called from NAPI's `drainToast` handler in `ohos_napi.rs`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_arkts_drain_toast() -> f64 {
     let msg = match PENDING_TOASTS.lock() {
         Ok(mut q) => q.pop_front(),

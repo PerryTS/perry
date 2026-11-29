@@ -10,7 +10,7 @@ use super::*;
 ///
 /// `extractable` and `keyUsages` are stored on the returned key and
 /// enforced by later WebCrypto operations.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_webcrypto_import_key(
     format_bits: f64,
     key_bits: f64,
@@ -424,7 +424,7 @@ pub unsafe extern "C" fn js_webcrypto_import_key(
 /// The exported representation is the key byte buffer Perry uses
 /// internally: raw secret bytes / SEC1 public points, SPKI public DER,
 /// or PKCS#8 private DER.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_webcrypto_export_key(format_bits: f64, key_bits: f64) -> *mut Promise {
     let format = match string_from_jsvalue(format_bits.to_bits()) {
         Some(s) => s,

@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-extern "C" {
+unsafe extern "C" {
     // Perry codegen expects Promise* (i64) return types
     fn js_promise_resolved(value: f64) -> i64;
     fn js_promise_rejected(value: f64) -> i64;
@@ -123,7 +123,7 @@ fn do_fetch(
 // ── FFI entry points ─────────────────────────────────────────
 // All signatures match Perry codegen ABI: i64 params, i64 returns for Promise
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_fetch_with_options(
     url_ptr: i64,
     method_ptr: i64,
@@ -178,12 +178,12 @@ pub unsafe extern "C" fn js_fetch_with_options(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fetch_response_status(handle: i64) -> f64 {
     with_response(handle, |r| r.status as f64).unwrap_or(0.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fetch_response_status_text(handle: i64) -> i64 {
     with_response(handle, |r| {
         let bytes = r.status_text.as_bytes();
@@ -192,7 +192,7 @@ pub extern "C" fn js_fetch_response_status_text(handle: i64) -> i64 {
     .unwrap_or(0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fetch_response_ok(handle: i64) -> f64 {
     with_response(handle, |r| {
         if r.status >= 200 && r.status < 300 {
@@ -204,7 +204,7 @@ pub extern "C" fn js_fetch_response_ok(handle: i64) -> f64 {
     .unwrap_or(0.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_fetch_response_text(handle: i64) -> i64 {
     __android_log_print(
         3,
@@ -247,23 +247,23 @@ pub unsafe extern "C" fn js_fetch_response_text(handle: i64) -> i64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_fetch_response_json(handle: i64) -> i64 {
     js_fetch_response_text(handle)
 }
 
 // Convenience aliases — match codegen signatures
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_fetch_get(url_ptr: i64) -> i64 {
     js_fetch_with_options(url_ptr, 0, 0, 0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_fetch_post(url_ptr: i64, body_ptr: i64, _content_type_ptr: i64) -> i64 {
     js_fetch_with_options(url_ptr, 0, body_ptr, 0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_fetch_text(url_ptr: i64) -> i64 {
     js_fetch_with_options(url_ptr, 0, 0, 0)
 }

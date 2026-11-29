@@ -156,7 +156,7 @@ extern "C" fn perf_timerify_wrapper(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_timerify(fn_value: f64, options: f64) -> f64 {
     unsafe {
         if !is_function_value(fn_value) {

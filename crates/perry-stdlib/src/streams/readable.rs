@@ -15,7 +15,7 @@ use super::{
 /// / `cancel_cb` are NaN-boxed `*ClosureHeader` bits (or undefined). The
 /// new stream's controller is the stream handle itself; user code calls
 /// `controller.enqueue(c)` etc. to drive it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_new(
     start_bits: f64,
     pull_bits: f64,
@@ -31,7 +31,7 @@ pub unsafe extern "C" fn js_readable_stream_new(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_new_with_source_type(
     start_bits: f64,
     pull_bits: f64,
@@ -58,7 +58,7 @@ pub unsafe extern "C" fn js_readable_stream_new_with_source_type(
 /// and `undefined` at EOF. Unlike the public constructor path, this does not
 /// run an eager initial pull, so file positions are not advanced at stream
 /// creation time.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_deferred_byte_source(
     pull_bits: f64,
     cancel_bits: f64,
@@ -78,7 +78,7 @@ pub unsafe extern "C" fn js_readable_stream_deferred_byte_source(
     stream_value(id)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_new_with_strategy_and_source_type(
     start_bits: f64,
     pull_bits: f64,
@@ -106,7 +106,7 @@ pub unsafe extern "C" fn js_readable_stream_new_with_strategy_and_source_type(
     stream_value(id)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_new_from_source_object(
     source: f64,
     strategy: f64,
@@ -151,12 +151,12 @@ pub(crate) fn alloc_readable_from_bytes(bytes: Vec<u8>) -> RsRef {
     RsRef(id)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_get_reader(stream_handle: f64) -> f64 {
     js_readable_stream_get_reader_with_options(stream_handle, f64::from_bits(TAG_UNDEFINED))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_get_reader_with_options(
     stream_handle: f64,
     options: f64,
@@ -238,14 +238,14 @@ pub(super) unsafe fn js_string_value_to_string(value: f64, coerce: bool) -> Opti
     Some(String::from_utf8_lossy(std::slice::from_raw_parts(data, len)).into_owned())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_locked(stream_handle: f64) -> f64 {
     let id = stream_id(stream_handle);
     let locked = with_rs(RsRef(id), |s| s.reader_handle.is_some()).unwrap_or(false);
     f64::from_bits(if locked { TAG_TRUE } else { TAG_FALSE })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_cancel(
     stream_handle: f64,
     reason: f64,

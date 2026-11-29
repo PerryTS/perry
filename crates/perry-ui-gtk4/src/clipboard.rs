@@ -3,7 +3,7 @@ use gtk4::prelude::*;
 
 use std::cell::RefCell;
 
-extern "C" {
+unsafe extern "C" {
     fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
     fn js_nanbox_string(ptr: i64) -> f64;
 }

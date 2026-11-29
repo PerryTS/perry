@@ -291,7 +291,7 @@ fn map_align_content(v: u32) -> Option<AlignContent> {
 // FFI: node lifecycle
 // ---------------------------------------------------------------------------
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_yoga_node_new() -> f64 {
     let id = {
         let mut n = YOGA_NEXT_ID.lock().unwrap();
@@ -305,7 +305,7 @@ pub extern "C" fn js_yoga_node_new() -> f64 {
     id as f64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_yoga_node_free(id: f64) -> f64 {
     let id = id as u32;
     with_nodes(|m| {
@@ -314,7 +314,7 @@ pub extern "C" fn js_yoga_node_free(id: f64) -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_yoga_insert_child(parent: f64, child: f64, index: f64) -> f64 {
     let (p, c, idx) = (parent as u32, child as u32, index as usize);
     with_nodes(|m| {
@@ -326,7 +326,7 @@ pub extern "C" fn js_yoga_insert_child(parent: f64, child: f64, index: f64) -> f
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_yoga_remove_child(parent: f64, child: f64) -> f64 {
     let (p, c) = (parent as u32, child as u32);
     with_nodes(|m| {
@@ -337,13 +337,13 @@ pub extern "C" fn js_yoga_remove_child(parent: f64, child: f64) -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_yoga_child_count(id: f64) -> f64 {
     let id = id as u32;
     with_nodes(|m| m.get(&id).map(|n| n.children.len()).unwrap_or(0) as f64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_yoga_set_measure_func(id: f64, cb: f64) -> f64 {
     let id = id as u32;
     with_nodes(|m| {
@@ -354,7 +354,7 @@ pub extern "C" fn js_yoga_set_measure_func(id: f64, cb: f64) -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_yoga_unset_measure_func(id: f64) -> f64 {
     let id = id as u32;
     with_nodes(|m| {
@@ -369,7 +369,7 @@ pub extern "C" fn js_yoga_unset_measure_func(id: f64) -> f64 {
 // FFI: style setters
 // ---------------------------------------------------------------------------
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_yoga_set_number(id: f64, prop: f64, value: f64, unit: f64) -> f64 {
     let (id, prop, unit, v) = (id as u32, prop as u32, unit as u32, value as f32);
     with_nodes(|m| {
@@ -399,7 +399,7 @@ pub extern "C" fn js_yoga_set_number(id: f64, prop: f64, value: f64, unit: f64) 
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_yoga_set_edge(id: f64, prop: f64, edge: f64, value: f64, unit: f64) -> f64 {
     let (id, prop, edge, unit, v) = (
         id as u32,
@@ -423,7 +423,7 @@ pub extern "C" fn js_yoga_set_edge(id: f64, prop: f64, edge: f64, value: f64, un
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_yoga_set_gap(id: f64, gutter: f64, value: f64, unit: f64) -> f64 {
     let (id, gutter, unit, v) = (id as u32, gutter as u32, unit as u32, value as f32);
     with_nodes(|m| {
@@ -443,7 +443,7 @@ pub extern "C" fn js_yoga_set_gap(id: f64, gutter: f64, value: f64, unit: f64) -
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_yoga_set_enum(id: f64, prop: f64, value: f64) -> f64 {
     let (id, prop, v) = (id as u32, prop as u32, value as u32);
     with_nodes(|m| {
@@ -499,7 +499,7 @@ const YG_MEASURE_UNDEFINED: f64 = 0.0;
 const YG_MEASURE_EXACTLY: f64 = 1.0;
 const YG_MEASURE_AT_MOST: f64 = 2.0;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_yoga_calculate_layout(
     id: f64,
     width: f64,
@@ -719,7 +719,7 @@ fn store_layout(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_yoga_get_computed(id: f64, field: f64) -> f64 {
     let (id, field) = (id as u32, field as u32);
     with_nodes(|m| {
@@ -740,7 +740,7 @@ pub extern "C" fn js_yoga_get_computed(id: f64, field: f64) -> f64 {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_yoga_get_computed_edge(id: f64, kind: f64, edge: f64) -> f64 {
     let (id, kind, edge) = (id as u32, kind as u32, edge as u32);
     with_nodes(|m| {
@@ -767,7 +767,7 @@ pub extern "C" fn js_yoga_get_computed_edge(id: f64, kind: f64, edge: f64) -> f6
     })
 }
 
-// Keep-alive anchors so whole-program LTO doesn't strip the #[no_mangle] FFI
+// Keep-alive anchors so whole-program LTO doesn't strip the #[unsafe(no_mangle)] FFI
 // symbols that are only referenced from generated `.o` (native-table dispatch).
 // Typed statics (coercion, not a const ptr→int cast).
 macro_rules! keep {

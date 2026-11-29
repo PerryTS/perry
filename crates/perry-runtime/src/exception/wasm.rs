@@ -2,7 +2,7 @@
 use perry_abi::WasmEhCheckpoint;
 
 /// Save into the caller's activation. Depths contain no managed pointers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_wasm_eh_checkpoint_save(out: *mut WasmEhCheckpoint) {
     let shadow = crate::gc::frame_root_savepoint();
     let stacks = super::marks::catch_stack_depths();
@@ -32,7 +32,7 @@ fn depth(value: u64) -> usize {
 
 /// Restore all managed stacks before any catch binding, allocation, or JS.
 /// Each subsystem performs the same effects as its native unwind operation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_wasm_eh_pad_enter(saved: *const WasmEhCheckpoint) {
     let s = &*saved;
     crate::closure::reset_throw_not_callable_counter();
@@ -67,13 +67,13 @@ pub unsafe extern "C" fn js_wasm_eh_pad_enter(saved: *const WasmEhCheckpoint) {
 
 /// Tag zero is shared with the standard C++ ABI. Only our header is accepted;
 /// a foreign header is forwarded without touching the pending JS payload.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_wasm_eh_is_perry(object: *const crate::eh::UnwindException) -> bool {
     !object.is_null() && (*object).class == crate::eh::PERRY_EXCEPTION_CLASS
 }
 
 /// Command entry's lexical outer boundary has already restored its checkpoint.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_wasm_eh_exit_uncaught() -> ! {
     super::exit_uncaught(super::js_get_exception())
 }

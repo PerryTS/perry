@@ -31,7 +31,7 @@ macro_rules! wrapper_symbols {
     ($(fn $name:ident($($arg:ident: $ty:ty),* $(,)?) $(-> $ret:ty)?;)*) => {
         $(
             #[allow(dead_code, unused_variables, clippy::too_many_arguments)]
-            #[no_mangle]
+            #[unsafe(no_mangle)]
             #[linkage = "weak"]
             pub(crate) unsafe extern "C" fn $name($($arg: $ty),*) $(-> $ret)? {
                 wrapper_not_linked(stringify!($name))

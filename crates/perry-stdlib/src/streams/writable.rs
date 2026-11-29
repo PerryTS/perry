@@ -4,7 +4,7 @@
 
 use super::*;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writable_stream_new(
     start_bits: f64,
     write_bits: f64,
@@ -22,7 +22,7 @@ pub unsafe extern "C" fn js_writable_stream_new(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writable_stream_new_with_sink_type(
     start_bits: f64,
     write_bits: f64,
@@ -62,7 +62,7 @@ pub unsafe extern "C" fn js_writable_stream_new_with_sink_type(
     stream_value(id)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writable_stream_new_from_sink_object(sink: f64, hwm: f64) -> f64 {
     ensure_gc_registered();
     let sink_type = stream_object_field(sink, b"type");
@@ -92,12 +92,12 @@ pub unsafe extern "C" fn js_writable_stream_new_from_sink_object(sink: f64, hwm:
     stream_value(id)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writable_stream_throw_invalid_sink() -> f64 {
     throw_invalid_arg_type("The \"sink\" argument must be of type object")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writable_stream_get_writer(stream_handle: f64) -> f64 {
     ensure_gc_registered();
     let id = stream_id(stream_handle);
@@ -127,14 +127,14 @@ pub(super) fn acquire_writer(w: WsRef) -> Result<WriterRef, AcquireError> {
     Ok(writer)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writable_stream_locked(stream_handle: f64) -> f64 {
     let id = stream_id(stream_handle);
     let locked = with_ws(WsRef(id), |s| s.writer_handle.is_some()).unwrap_or(false);
     f64::from_bits(if locked { TAG_TRUE } else { TAG_FALSE })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writable_stream_close(stream_handle: f64) -> *mut Promise {
     let promise = js_promise_new();
     let id = stream_id(stream_handle);
@@ -178,7 +178,7 @@ pub unsafe extern "C" fn js_writable_stream_close(stream_handle: f64) -> *mut Pr
     promise
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writable_stream_abort(stream_handle: f64, reason: f64) -> *mut Promise {
     js_writable_stream_abort_inner(stream_handle, reason, false)
 }
@@ -781,7 +781,7 @@ unsafe fn finish_writable_write_error(stream_id: usize, promise: *mut Promise, r
     super::idalloc::retire_writable_terminal(stream_id);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writer_write(writer_handle: f64, chunk: f64) -> *mut Promise {
     let writer_id = stream_id(writer_handle);
     let stream_id = match writer_rec(WriterRef(writer_id)).as_deref() {
@@ -795,7 +795,7 @@ pub unsafe extern "C" fn js_writer_write(writer_handle: f64, chunk: f64) -> *mut
     writable_stream_write(stream_id, writer_id, chunk)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writer_desired_size(writer_handle: f64) -> f64 {
     let writer_id = stream_id(writer_handle);
     let stream_id = match writer_rec(WriterRef(writer_id)).as_deref() {
@@ -809,7 +809,7 @@ pub unsafe extern "C" fn js_writer_desired_size(writer_handle: f64) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writer_close(writer_handle: f64) -> *mut Promise {
     let writer_id = stream_id(writer_handle);
     let stream_id = match writer_rec(WriterRef(writer_id)).as_deref() {
@@ -826,7 +826,7 @@ pub unsafe extern "C" fn js_writer_close(writer_handle: f64) -> *mut Promise {
     js_writable_stream_close(stream_value(stream_id))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writer_abort(writer_handle: f64, reason: f64) -> *mut Promise {
     let writer_id = stream_id(writer_handle);
     let stream_id = match writer_rec(WriterRef(writer_id)).as_deref() {
@@ -840,7 +840,7 @@ pub unsafe extern "C" fn js_writer_abort(writer_handle: f64, reason: f64) -> *mu
     js_writable_stream_abort_inner(stream_value(stream_id), reason, true)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writer_release_lock(writer_handle: f64) -> f64 {
     let writer_id = stream_id(writer_handle);
     let stream_id = {
@@ -862,7 +862,7 @@ pub unsafe extern "C" fn js_writer_release_lock(writer_handle: f64) -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writer_closed(writer_handle: f64) -> *mut Promise {
     let writer_id = stream_id(writer_handle);
     match writer_rec(WriterRef(writer_id)).as_deref() {
@@ -875,7 +875,7 @@ pub unsafe extern "C" fn js_writer_closed(writer_handle: f64) -> *mut Promise {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writer_ready(writer_handle: f64) -> *mut Promise {
     let writer_id = stream_id(writer_handle);
     match writer_rec(WriterRef(writer_id)).as_deref() {

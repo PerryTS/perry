@@ -28,7 +28,7 @@ use std::sync::OnceLock;
 /// `"unknown"` only when detection genuinely fails (no backend installed
 /// + non-interactive). Detection latency is bounded by the same 2-second
 /// per-candidate timeout as `detect_backend()`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_getBackend() -> *const StringHeader {
     if let Some(b) = BACKEND.get() {
         return string_to_js(b.backend_name());
@@ -48,7 +48,7 @@ pub unsafe extern "C" fn js_container_getBackend() -> *const StringHeader {
 
 /// Detect backend and return probed info
 /// FFI: js_container_detectBackend() -> *mut Promise
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_detectBackend() -> *mut Promise {
     let promise = js_promise_new_cross_thread();
     crate::container::executor::spawn_for_promise_deferred(
@@ -112,7 +112,7 @@ pub unsafe extern "C" fn js_container_detectBackend() -> *mut Promise {
 /// await setBackend(parsed);
 /// await up(spec);
 /// ```
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_selectBackendFor(
     spec_ptr: *const StringHeader,
     mode_ptr: *const StringHeader,
@@ -170,7 +170,7 @@ pub unsafe extern "C" fn js_container_selectBackendFor(
 ///   const ready = all.filter(b => b.available);
 ///   if (ready.length === 0) throw new Error('no container runtime installed');
 ///   await setBackends(ready.map(b => b.name));
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_getAvailableBackends() -> *mut Promise {
     let promise = js_promise_new_cross_thread();
     crate::container::executor::spawn_for_promise_deferred(
@@ -198,7 +198,7 @@ pub unsafe extern "C" fn js_container_getAvailableBackends() -> *mut Promise {
 /// Useful for diagnostics ("which backends will Perry try, in what
 /// order?") and for programmatic backend selection (`setBackend()` only
 /// accepts names in this list).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_getBackendPriority() -> *const StringHeader {
     let candidates = perry_container_compose::platform_candidates();
     let json = serde_json::to_string(candidates).unwrap_or_else(|_| "[]".to_string());
@@ -220,7 +220,7 @@ pub unsafe extern "C" fn js_container_getBackendPriority() -> *const StringHeade
 /// - `"backend already initialised; setBackend must be called before any other container op"`
 /// - `"unknown backend: '<name>'. Valid: [...]"`
 /// - `"backend probe failed: <reason>"`
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_setBackend(name_ptr: *const StringHeader) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
     let name = match string_from_header(name_ptr) {
@@ -297,7 +297,7 @@ pub unsafe extern "C" fn js_container_setBackend(name_ptr: *const StringHeader) 
 ///   // Try podman first (rootless, OCI-compatible); fall back to docker.
 ///   await setBackends(['podman', 'docker']);
 ///   await up({ services: { ... } });
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_setBackends(
     names_json_ptr: *const StringHeader,
 ) -> *mut Promise {

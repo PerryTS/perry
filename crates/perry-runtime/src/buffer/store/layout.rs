@@ -272,7 +272,7 @@ static CRYPTO_KEY_DEATH_HOOK: std::sync::atomic::AtomicPtr<()> =
 /// Install the dead-CryptoKey callback (called by perry-stdlib at startup —
 /// this crate can't call into perry-stdlib, which depends on it). Same
 /// contract as the `js_set_native_*_dispatch` family in `value::handle`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_crypto_key_death_hook(func: CryptoKeyDeathHookFn) {
     CRYPTO_KEY_DEATH_HOOK.store(func as *mut (), std::sync::atomic::Ordering::SeqCst);
 }
@@ -479,7 +479,7 @@ pub fn set_crypto_key_meta_with_flags(
 /// on another thread. The brand is already final; the metadata also goes to the
 /// process-global table because the creating thread's table is not the
 /// reader's.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_set_crypto_key_meta_external(
     addr: usize,
     algo: u8,

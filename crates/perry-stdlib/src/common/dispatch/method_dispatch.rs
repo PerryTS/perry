@@ -150,7 +150,7 @@ fn static_stream_method_name(handle: i64, name: &[u8]) -> Option<&'static str> {
 }
 
 /// Dispatch a method call on a handle-based object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_handle_method_dispatch(
     handle: i64,
     method_name_ptr: *const u8,
@@ -438,7 +438,7 @@ unsafe fn arm_sqlite(handle: i64, method_name: &str, args: &[f64]) -> Option<f64
     // fetch Response's `headers`, …) reaches this arm too. Claim only handles
     // the sqlite registry owns: since #11919 the sqlite entry points throw
     // "The database connection is not open" for a handle they do not know.
-    extern "C" {
+    unsafe extern "C" {
         fn js_sqlite_is_stmt_handle(handle: i64) -> i32;
         fn js_sqlite_is_db_handle(handle: i64) -> i32;
     }

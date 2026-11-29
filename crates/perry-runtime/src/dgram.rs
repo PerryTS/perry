@@ -32,7 +32,7 @@ mod thunks;
 
 pub(crate) use record::Slot;
 
-// `#[no_mangle]` FFI entry points. Re-exported so the `crate::dgram::js_dgram_*`
+// `#[unsafe(no_mangle)]` FFI entry points. Re-exported so the `crate::dgram::js_dgram_*`
 // path (used by `object::native_module_dispatch`) keeps resolving.
 pub use ffi::{
     js_dgram_create_socket, js_dgram_socket_add_membership, js_dgram_socket_add_source_membership,

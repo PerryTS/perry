@@ -1339,6 +1339,11 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 m.edge(u, dst);
                 m.add_prim(dst, prim::UNDEF | prim::NULL);
             }
+            // The loader's resolver, a function the realm does not declare.
+            Some("resolve") => {
+                let bf = builtin_fn(m, "require.resolve");
+                m.add_tok(dst, bf);
+            }
             _ if hostval_load(m, t, "require", key, name.as_deref(), dst) => {}
             _ if pn151_ruleb_load(m, t, key, name.as_deref(), dst) => {}
             // REALMVAL: every member the `require` declaration gives has a
@@ -1601,7 +1606,7 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 }
             }
             // An accessor the realm declares on `Function.prototype`
-            // (`caller`, `arguments`: %ThrowTypeError%, ECMA-262 10.2.4): no
+            // (`caller`, `arguments`: always throwing, ECMA-262 10.2.4): no
             // program function owns the key (17.1: a strict function never
             // gets one), so the read runs the declared getter on the
             // function.

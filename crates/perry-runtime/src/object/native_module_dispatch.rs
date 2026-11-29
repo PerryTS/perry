@@ -45,13 +45,13 @@ fn http_is_token_byte(b: u8) -> bool {
 /// `TypeError [ERR_INVALID_HTTP_TOKEN]` for a non-string / empty / non-token
 /// name; otherwise returns undefined.
 ///
-/// Exposed as a `#[no_mangle]` extern so codegen's static dispatch table can
+/// Exposed as a `#[unsafe(no_mangle)]` extern so codegen's static dispatch table can
 /// emit a direct call for `http.validateHeaderName(...)`; the bound-closure
 /// value form routes here too via `dispatch_native_module_method`.
 ///
 /// # Safety
 /// `name`/`label` are NaN-boxed `JSValue` bits.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_validate_header_name(name: f64, label: f64) -> f64 {
     let valid = match http_string_bytes(name) {
         Some(bytes) => !bytes.is_empty() && bytes.iter().all(|&b| http_is_token_byte(b)),
@@ -78,7 +78,7 @@ pub unsafe extern "C" fn js_http_validate_header_name(name: f64, label: f64) -> 
 ///
 /// # Safety
 /// `name`/`value` are NaN-boxed `JSValue` bits.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_validate_header_value(name: f64, value: f64) -> f64 {
     if value.to_bits() == crate::value::TAG_UNDEFINED {
         let name_disp = http_value_to_owned_string(name);
@@ -104,12 +104,12 @@ pub unsafe extern "C" fn js_http_validate_header_value(name: f64, value: f64) ->
 /// #3712: `http.setMaxIdleHTTPParsers(max)` / `http.setGlobalProxyFromEnv(...)`
 /// — deterministic no-ops returning undefined (Perry has no shared parser pool
 /// or env-driven proxy state). Exposed for the static dispatch table.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_setter_noop(_value: f64) -> f64 {
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_connection_listener_noop(_socket: f64) -> f64 {
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }

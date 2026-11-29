@@ -32,9 +32,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use perry_runtime::{js_string_from_bytes, StringHeader};
 
-extern "C" {
+unsafe extern "C" {
     /// perry-runtime's `stdlib_pump::js_run_stdlib_pump` — `pub(crate)` there,
-    /// exported under `#[no_mangle]`, so it is reached by symbol.
+    /// exported under `#[unsafe(no_mangle)]`, so it is reached by symbol.
     fn js_run_stdlib_pump();
 }
 
@@ -206,7 +206,7 @@ impl perry_http_server::Host for FrameworkHost {
 ///
 /// Returns a server handle that can accept connections, or -1 when the bind
 /// failed or this thread has no loop.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_server_create(port: f64) -> Handle {
     let port = port as u16;
     if !perry_http_server::available(SUBSYSTEM) {
@@ -306,7 +306,7 @@ fn register_request(pending: PendingRequest) -> Handle {
 /// Accept the next request (blocking).
 ///
 /// Returns a request handle, or -1 if the server is gone.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_server_accept(server_handle: Handle) -> Handle {
     match accept_blocking(server_handle) {
         Some(pending) => register_request(pending),
@@ -316,13 +316,13 @@ pub unsafe extern "C" fn js_http_server_accept(server_handle: Handle) -> Handle 
 
 /// Accept the next request (blocking). Identical to
 /// [`js_http_server_accept`]; both are kept because both are documented.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_server_accept_v2(server_handle: Handle) -> Handle {
     js_http_server_accept(server_handle)
 }
 
 /// Get request method.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_request_method(req_handle: Handle) -> *mut StringHeader {
     if let Some(req) = get_handle::<RequestHandle>(req_handle) {
         return js_string_from_bytes(req.method.as_ptr(), req.method.len() as u32);
@@ -331,7 +331,7 @@ pub unsafe extern "C" fn js_http_request_method(req_handle: Handle) -> *mut Stri
 }
 
 /// Get request path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_request_path(req_handle: Handle) -> *mut StringHeader {
     if let Some(req) = get_handle::<RequestHandle>(req_handle) {
         return js_string_from_bytes(req.path.as_ptr(), req.path.len() as u32);
@@ -340,7 +340,7 @@ pub unsafe extern "C" fn js_http_request_path(req_handle: Handle) -> *mut String
 }
 
 /// Get request query string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_request_query(req_handle: Handle) -> *mut StringHeader {
     if let Some(req) = get_handle::<RequestHandle>(req_handle) {
         return js_string_from_bytes(req.query.as_ptr(), req.query.len() as u32);
@@ -349,7 +349,7 @@ pub unsafe extern "C" fn js_http_request_query(req_handle: Handle) -> *mut Strin
 }
 
 /// Get request header by name.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_request_header(
     req_handle: Handle,
     name_ptr: *const StringHeader,
@@ -368,7 +368,7 @@ pub unsafe extern "C" fn js_http_request_header(
 }
 
 /// Get request body as string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_request_body(req_handle: Handle) -> *mut StringHeader {
     if let Some(req) = get_handle::<RequestHandle>(req_handle) {
         if let Some(ref body) = req.body {
@@ -379,7 +379,7 @@ pub unsafe extern "C" fn js_http_request_body(req_handle: Handle) -> *mut String
 }
 
 /// Send response to a request.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_respond(
     req_handle: Handle,
     status: f64,
@@ -422,7 +422,7 @@ pub static PENDING_RESPONSES: Lazy<DashMap<u64, ResponseSlot>> = Lazy::new(DashM
 /// Shutdown the server: stop accepting, and drop anything still queued.
 ///
 /// In-flight connections finish, which is Node's `server.close()` contract.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_server_close(server_handle: Handle) -> f64 {
     const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;

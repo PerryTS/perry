@@ -42,7 +42,7 @@ unsafe fn resolved_plain_array_flags(arr: *const ArrayHeader) -> Option<u16> {
 /// arguments.  ECMA-262 §23.1.3.21 always performs `Set(O,"length",…,true)`;
 /// `argc` is the call's static argument count, which decides whether the first
 /// failing `Set` is the element add or the `length` write ([`push_guard`]).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_push_guard(arr: *mut ArrayHeader, argc: u32) {
     let arr = clean_arr_ptr_mut(arr);
     if arr.is_null() {
@@ -51,7 +51,7 @@ pub extern "C" fn js_array_push_guard(arr: *mut ArrayHeader, argc: u32) {
     push_guard(arr, argc);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_grow(arr: *mut ArrayHeader, min_capacity: u32) -> *mut ArrayHeader {
     if arr.is_null() || (arr as usize) < 0x1000 {
         return js_array_alloc(min_capacity);
@@ -86,7 +86,7 @@ pub extern "C" fn js_array_grow(arr: *mut ArrayHeader, min_capacity: u32) -> *mu
 ///
 /// Never collects, never runs JavaScript, never throws: the caller's value and
 /// receiver registers stay valid across the call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_grow_for_push(arr: *mut ArrayHeader) -> *mut ArrayHeader {
     let Some(header) = (unsafe { value::addr_class::try_read_gc_header(arr as usize) }) else {
         return ptr::null_mut();
@@ -905,7 +905,7 @@ pub(super) fn proxy_array_fill(
 }
 
 /// Returns a pointer to the (possibly reallocated) array
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_push_f64(arr: *mut ArrayHeader, value: f64) -> *mut ArrayHeader {
     // A uniquely-owned (refcount==1) string pushed into the array aliases an
     // element slot — demote it to shared so a later `s += x` on the source local
@@ -976,7 +976,7 @@ pub extern "C" fn js_array_push_f64(arr: *mut ArrayHeader, value: f64) -> *mut A
 /// # Safety
 ///
 /// `arr` as above; `values` points at `n` readable `f64`s.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_array_fill_values(
     arr: *mut ArrayHeader,
     values: *const f64,
@@ -1089,7 +1089,7 @@ fn direct_plain_push_receiver(arr: *mut ArrayHeader) -> Option<*mut ArrayHeader>
 /// descriptors / prototype indices, Proxy traps, foreign families) — returns
 /// null so the generated caller performs the complete public push itself.
 /// That is what keeps this symbol allocate-but-never-reenter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_push_u31_with_length(
     arr: *mut ArrayHeader,
     value: u32,
@@ -1168,7 +1168,7 @@ static KEEP_JS_ARRAY_PUSH_U31_WITH_LENGTH: extern "C" fn(
 /// writes must ignore inherited indexed setters. JavaScript `push`, however,
 /// performs `Set` and therefore needs the descriptor-aware path whenever the
 /// receiver or its prototype chain is exotic.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_push_f64_spec(arr: *mut ArrayHeader, value: f64) -> *mut ArrayHeader {
     push_spec_if_plain(arr, value).unwrap_or_else(|| push_spec_declined(arr, value))
 }
@@ -1284,12 +1284,12 @@ fn push_array_spec_path(arr: *mut ArrayHeader, value: f64) -> *mut ArrayHeader {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_push_hole(arr: *mut ArrayHeader) -> *mut ArrayHeader {
     js_array_push_f64(arr, f64::from_bits(value::TAG_HOLE))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_numeric_push_f64_unboxed(
     arr: *mut ArrayHeader,
     value: f64,
@@ -1330,7 +1330,7 @@ pub extern "C" fn js_array_numeric_push_f64_unboxed(
 }
 
 // This raw numeric-array helper is called from generated code, so release/LTO
-// builds may otherwise internalize and strip the `#[no_mangle]` export.
+// builds may otherwise internalize and strip the `#[unsafe(no_mangle)]` export.
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_JS_ARRAY_NUMERIC_PUSH_F64_UNBOXED: extern "C" fn(
@@ -1350,7 +1350,7 @@ static KEEP_JS_ARRAY_NUMERIC_PUSH_F64_UNBOXED: extern "C" fn(
 /// nothing and SELECT returned `count=0`. This helper plus the
 /// matching codegen arm in `lower_native_method_call` does the actual
 /// push loop.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_push_spread_f64(
     target: *mut ArrayHeader,
     source: *const ArrayHeader,
@@ -1407,7 +1407,7 @@ pub extern "C" fn js_array_push_spread_f64(
 /// which compare `!== undefined`); callers like `@perryts/mysql`'s pool
 /// `acquire()` did `const entry = this.idle.shift(); if (entry !== undefined)`
 /// and took the wrong branch on an empty pool. Issue #536.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_pop_f64(arr: *mut ArrayHeader) -> f64 {
     const TAG_UNDEFINED_F64: f64 = f64::from_bits(0x7FFC_0000_0000_0001u64);
     // The common plain-Array case can be completed from one live header read.
@@ -1638,7 +1638,7 @@ fn try_truncate_plain_array_to_zero(arr: *mut ArrayHeader) -> bool {
     true
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_set_length_strict(arr: *mut ArrayHeader, new_length: f64) {
     // #9422: a rejected STRICT `Set(O, "length", n, true)` must throw, and this
     // entry recognised only ONE of the two ways `length` can be non-writable.
@@ -1689,7 +1689,7 @@ pub extern "C" fn js_array_set_length_strict(arr: *mut ArrayHeader, new_length: 
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_set_length(arr: *mut ArrayHeader, new_length: f64) {
     // The sloppy `Set(O, "length", n, false)`: a blocked truncation is silent.
     let _ = array_set_length(arr, new_length);
@@ -1914,7 +1914,7 @@ unsafe fn highest_present_index(arr: *mut ArrayHeader, from: u32, to: u32) -> Op
 /// Clears the element without changing the array length.
 /// Matches JavaScript `delete arr[index]` semantics.
 /// Returns 1 (true) on success, 0 (false) on failure.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_delete(arr: *mut ArrayHeader, index: u32) -> i32 {
     let obj = arr as *mut crate::object::ObjectHeader;
     if crate::object::is_arguments_object(obj) {
@@ -1956,7 +1956,7 @@ pub extern "C" fn js_array_delete(arr: *mut ArrayHeader, index: u32) -> i32 {
 /// returning bare `f64::NAN` here was a perry bug that broke the
 /// `entry !== undefined` check in connection-pool drivers like
 /// `@perryts/mysql`. Issue #536.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_shift_f64(arr: *mut ArrayHeader) -> f64 {
     const TAG_UNDEFINED_F64: f64 = f64::from_bits(0x7FFC_0000_0000_0001u64);
     // Borrowed array-like receiver — see `js_array_pop_f64`.
@@ -2073,7 +2073,7 @@ fn shift_array_spec_delete(arr_handle: &gc::RuntimeHandle<'_>, index: u32) {
 
 /// Unshift an element to the beginning of an array, growing if needed
 /// Returns a pointer to the (possibly reallocated) array
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_unshift_f64(arr: *mut ArrayHeader, value: f64) -> *mut ArrayHeader {
     // #5552: a uniquely-owned (refcount==1) string unshifted to the front aliases
     // the new slot — demote it to shared so a later `s += x` on the source local
@@ -2142,7 +2142,7 @@ pub extern "C" fn js_array_unshift_f64(arr: *mut ArrayHeader, value: f64) -> *mu
 
 /// Unshift an element as raw JSValue bits (u64), for object/pointer values
 /// Returns a pointer to the (possibly reallocated) array
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_unshift_jsvalue(arr: *mut ArrayHeader, value: u64) -> *mut ArrayHeader {
     let bits_as_f64 = f64::from_bits(value);
     js_array_unshift_f64(arr, bits_as_f64)
@@ -2152,7 +2152,7 @@ pub extern "C" fn js_array_unshift_jsvalue(arr: *mut ArrayHeader, value: u64) ->
 /// in source order, growing the array if needed. Returns the (possibly
 /// reallocated) array header so the caller can read the new length / write the
 /// new pointer back. With `count == 0` the array is returned unchanged.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_unshift_variadic(
     arr: *mut ArrayHeader,
     items: *const f64,

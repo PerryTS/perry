@@ -10,7 +10,7 @@ use super::*;
 /// `receiver` is the optional third argument; codegen passes `target` when the
 /// call site omits it (matching the spec default), and `undefined` is treated
 /// as "use target".
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_get(target: f64, key: f64, receiver: f64) -> f64 {
     js_reflect_get_impl(target, key, receiver, true)
 }
@@ -161,7 +161,7 @@ pub(crate) fn call_getter_with_receiver(
 /// proxy. An absent/`undefined` `receiver` defaults to `target`; a distinct
 /// receiver redirects the eventual data write per OrdinarySet (observable for
 /// Integer-Indexed exotic targets — test262 internals/Set/*-reflect-set).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_set(target: f64, key: f64, value: f64, receiver: f64) -> f64 {
     #[cfg(perry_contract_checks)]
     crate::contracts::runtime_write(target, key, value, "Reflect.set");
@@ -254,7 +254,7 @@ pub(crate) fn set_resolved(target: f64, property_key: f64, value: f64, receiver:
 /// - throws `TypeError` for a non-object target,
 /// - walks the recorded ordinary prototype chain (e.g. `Object.create(proto)`),
 /// - dispatches to a proxy `has` trap (with `ToBoolean` coercion).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_has(target: f64, key: f64) -> f64 {
     if !reflect_value_is_object(target) {
         return reflect_non_object_typeerror("has");
@@ -321,7 +321,7 @@ pub extern "C" fn js_reflect_has(target: f64, key: f64) -> f64 {
 /// `Reflect.deleteProperty(target, key)` - returns the boolean delete result
 /// (#2760): `false` for a non-configurable property, and the coerced trap
 /// result for a proxy.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_delete(target: f64, key: f64) -> f64 {
     // Reflect.deleteProperty on a non-object target must throw TypeError (spec
     // step 1). Pre-fix it silently returned true.
@@ -396,7 +396,7 @@ pub(crate) unsafe fn descriptor_bool_field(desc: f64, name: &[u8]) -> Option<boo
 /// `Reflect.getOwnPropertyDescriptor(target, key)` — Reflect-specific
 /// `[[GetOwnProperty]]` entry point: non-object targets throw, property keys
 /// are normalized before dispatch, and proxy traps are observed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_get_own_property_descriptor(target: f64, key: f64) -> f64 {
     if !reflect_value_is_object(target) {
         return reflect_non_object_typeerror("getOwnPropertyDescriptor");

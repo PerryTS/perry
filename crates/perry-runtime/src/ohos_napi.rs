@@ -49,7 +49,7 @@ pub struct NapiModule {
 // before any ArkTS thread can observe it. After that it's read-only.
 unsafe impl Sync for NapiModule {}
 
-extern "C" {
+unsafe extern "C" {
     pub fn napi_module_register(m: *mut NapiModule);
     pub fn napi_create_int32(
         env: *mut NapiEnv,
@@ -127,7 +127,7 @@ extern "C" {
 //
 // `-Wl,-Bsymbolic` on the link line ensures this resolves to our own
 // `main`, not the ArkTS host process's `main`.
-extern "C" {
+unsafe extern "C" {
     fn main() -> c_int;
 }
 
@@ -426,7 +426,7 @@ unsafe fn napi_set_string_prop(env: *mut NapiEnv, obj: *mut NapiValue, key: &[u8
 
 /// Helper: attach a `f64`-typed JS number property to `obj` under `key`.
 unsafe fn napi_set_number_prop(env: *mut NapiEnv, obj: *mut NapiValue, key: &[u8], value: f64) {
-    extern "C" {
+    unsafe extern "C" {
         fn napi_create_double(
             env: *mut NapiEnv,
             value: f64,
@@ -792,7 +792,7 @@ struct DlInfo {
     dli_saddr: *mut c_void,
 }
 
-extern "C" {
+unsafe extern "C" {
     fn dladdr(addr: *const c_void, info: *mut DlInfo) -> c_int;
     fn strlen(s: *const c_char) -> usize;
 }
@@ -895,5 +895,5 @@ extern "C" fn register_module() {
 // The ELF equivalent of `__attribute__((constructor))`. The linker walks
 // `.init_array` on `dlopen` and invokes every function pointer.
 #[used]
-#[link_section = ".init_array"]
+#[unsafe(link_section = ".init_array")]
 static INIT_ARRAY_ENTRY: extern "C" fn() = register_module;

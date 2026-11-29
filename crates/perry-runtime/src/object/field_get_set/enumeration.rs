@@ -133,7 +133,7 @@ pub(super) unsafe fn native_module_enum(
 /// Without this, the codegen unboxed the argument to a raw pointer and a string
 /// receiver (or an SSO inline value, which isn't a pointer at all) was
 /// dereferenced as an `ObjectHeader` → SIGSEGV.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_keys_value(value: f64) -> *mut ArrayHeader {
     // process.env is a plain object: its refresh runs first (one latch test
     // when no env object exists).
@@ -303,7 +303,7 @@ pub extern "C" fn js_object_keys_value(value: f64) -> *mut ArrayHeader {
 /// of the chain (language/statements/for-in/12.6.4-2). So at each level we mark
 /// ALL own property names (`js_object_get_own_property_names`, incl
 /// non-enumerable) as "seen" after emitting that level's enumerable subset.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_for_in_keys_value(value: f64) -> *mut ArrayHeader {
     // process.env is a plain object: its refresh runs first, as in
     // `js_object_keys_value` (one latch test when no env object exists).
@@ -323,7 +323,7 @@ pub extern "C" fn js_for_in_keys_value(value: f64) -> *mut ArrayHeader {
 /// they are a snapshot and the bound is its length. The structural path
 /// reads the fact off its copy; the generic walk takes it from the receiver,
 /// rooted across the walk's allocations.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_for_in_begin(
     value: f64,
     fact_out: *mut i64,
@@ -360,7 +360,7 @@ pub extern "C" fn js_for_in_begin(
 
 /// The for-in loop fact (DYNP E3c), taken once at loop start beside the
 /// snapshot `keys`: see [`ordinary_keys::for_in_loop_fact`]. 0 = none.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_for_in_loop_fact(obj: f64, keys: *const ArrayHeader) -> i64 {
     unsafe { ordinary_keys::for_in_loop_fact(obj.to_bits(), keys) as i64 }
 }
@@ -945,7 +945,7 @@ unsafe fn proxy_values_or_entries(value: f64, want_pairs: bool) -> *mut ArrayHea
 /// Tag-dispatching `Object.values(value)` — see [`js_object_keys_value`].
 /// A string yields its characters (`Object.values("hi") === ["h","i"]`);
 /// objects/arrays delegate to `js_object_values`; primitives yield `[]`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_values_value(value: f64) -> *mut ArrayHeader {
     // An ordinary object answers from its structure first (KEYSARR); every
     // other receiver declines. process.env refreshes before any read.
@@ -1066,7 +1066,7 @@ fn handle_own_entries(value: f64, what: HandleEnum) -> *mut ArrayHeader {
 /// A string yields `[[index, char], …]` (`Object.entries("hi") ===
 /// [["0","h"],["1","i"]]`); objects/arrays delegate to `js_object_entries`;
 /// primitives yield `[]`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_entries_value(value: f64) -> *mut ArrayHeader {
     // An ordinary object answers from its structure first (KEYSARR); every
     // other receiver declines. process.env refreshes before any read.
@@ -1283,7 +1283,7 @@ pub(crate) use buffers::registered_buffer_own_keys;
 /// Get the keys of an object as an array of strings.
 /// If any key has a per-property descriptor with `enumerable: false`, that key is filtered out.
 /// Ordinary shapes bulk-copy their bounded key list into a fresh result.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_keys(obj: *const ObjectHeader) -> *mut ArrayHeader {
     let obj = refresh_env_receiver(obj);
     if let Some(keys) = ordinary_keys::own_enumerable_keys(obj) {
@@ -1836,7 +1836,7 @@ pub(crate) unsafe fn descriptor_marks_non_enumerable(
 }
 
 /// Returns an array of the object's field values
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_values(obj: *const ObjectHeader) -> *mut ArrayHeader {
     let obj = refresh_env_receiver(obj);
     if let Some(out) = ordinary_keys::own_enumerable_values(obj, false) {
@@ -2005,7 +2005,7 @@ fn js_object_values_shape(obj: *const ObjectHeader) -> *mut ArrayHeader {
 
 /// Get the entries of an object as an array of [key, value] pairs
 /// Returns an array where each element is a 2-element array [key, value]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_entries(obj: *const ObjectHeader) -> *mut ArrayHeader {
     let obj = refresh_env_receiver(obj);
     if let Some(out) = ordinary_keys::own_enumerable_values(obj, true) {

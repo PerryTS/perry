@@ -96,7 +96,7 @@ pub(super) fn optimize_and_emit(
         .ok_or_else(|| anyhow!("failed to create TargetMachine for `{effective_target}`"))?;
     #[cfg(feature = "target-wasi")]
     if effective_target.starts_with("wasm32") {
-        extern "C" {
+        unsafe extern "C" {
             fn perry_llvm_enable_wasm_eh(machine: *mut core::ffi::c_void);
         }
         unsafe {
@@ -108,7 +108,7 @@ pub(super) fn optimize_and_emit(
     // layer 0). wasm-ld already links per function and keeps its own data
     // layout.
     if !effective_target.starts_with("wasm32") {
-        extern "C" {
+        unsafe extern "C" {
             fn perry_llvm_unique_sections(machine: *mut core::ffi::c_void);
         }
         unsafe {
@@ -116,7 +116,7 @@ pub(super) fn optimize_and_emit(
         }
     }
     if emulated_tls(effective_target) {
-        extern "C" {
+        unsafe extern "C" {
             fn perry_llvm_emulated_tls(machine: *mut core::ffi::c_void);
         }
         unsafe {

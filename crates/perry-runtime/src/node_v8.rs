@@ -31,7 +31,7 @@ use crate::object::ObjectHeader;
 use crate::string::js_string_from_bytes;
 use crate::value::JSValue;
 
-// Symbol retention: these `#[no_mangle]` entry points are emitted only by
+// Symbol retention: these `#[unsafe(no_mangle)]` entry points are emitted only by
 // codegen's `node:v8` dispatch — no Rust caller references them, so the
 // auto-optimize whole-program-LLVM build would dead-strip them without an
 // anchor (see node_stream_keepalive.rs). Pin each via a `#[used]` static.
@@ -185,7 +185,7 @@ fn string_value(value: &str) -> f64 {
 fn snapshot_readable_stream(json: &str) -> f64 {
     // This producer can create a Readable without a node:stream import; arm
     // its constructor attachment before the static constructor bag is sealed.
-    extern "C" {
+    unsafe extern "C" {
         fn js_nm_install_stream();
     }
     unsafe { js_nm_install_stream() };
@@ -218,14 +218,14 @@ fn snapshot_readable_stream(json: &str) -> f64 {
 }
 
 /// `v8.serialize(value)` → Node `Buffer` holding the structured-clone payload.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_serialize(value: f64) -> f64 {
     let bytes = crate::child_process::v8_serialize(value);
     crate::buffer::bytes::from_slice(crate::buffer::bytes::Brand::Buffer, &bytes)
 }
 
 /// `v8.deserialize(buffer)` → reconstructed JS value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_deserialize(value: f64) -> f64 {
     let bytes = unsafe { input_bytes(value) };
     match bytes {
@@ -238,7 +238,7 @@ pub extern "C" fn js_v8_deserialize(value: f64) -> f64 {
 }
 
 /// `v8.getHeapStatistics()` — Node-shaped heap stats with numeric values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_get_heap_statistics() -> f64 {
     let mut heap_used: u64 = 0;
     let mut heap_total: u64 = 0;
@@ -271,7 +271,7 @@ pub extern "C" fn js_v8_get_heap_statistics() -> f64 {
 }
 
 /// `v8.getHeapCodeStatistics()` — Node-shaped code stats (numeric values).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_get_heap_code_statistics() -> f64 {
     unsafe {
         build_object(&[
@@ -284,7 +284,7 @@ pub extern "C" fn js_v8_get_heap_code_statistics() -> f64 {
 }
 
 /// `v8.getHeapSpaceStatistics()` — array of space-stat objects.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_get_heap_space_statistics() -> f64 {
     let mut heap_used: u64 = 0;
     let mut heap_total: u64 = 0;
@@ -334,7 +334,7 @@ pub extern "C" fn js_v8_get_heap_space_statistics() -> f64 {
 }
 
 /// `v8.cachedDataVersionTag()` — a stable numeric tag for this build.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_cached_data_version_tag() -> f64 {
     // Node returns a uint32 derived from V8/flags; we return a stable
     // build-specific tag. The contract only requires a number. A plain
@@ -361,7 +361,7 @@ pub(crate) fn heap_snapshot_json() -> String {
 /// the collector itself traces. The JSON must be fully built BEFORE
 /// any JS-heap allocation (the stream below) happens — see the safety
 /// note in `gc/heap_snapshot.rs`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_get_heap_snapshot(options: f64) -> f64 {
     validate_heap_snapshot_options(options);
     let json = heap_snapshot_json();
@@ -369,7 +369,7 @@ pub extern "C" fn js_v8_get_heap_snapshot(options: f64) -> f64 {
 }
 
 /// `v8.writeHeapSnapshot([filename[, options]])` → written filename.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_write_heap_snapshot(filename: f64, options: f64) -> f64 {
     let filename_value = JSValue::from_bits(filename.to_bits());
     let path = if filename_value.is_undefined() {
@@ -469,7 +469,7 @@ pub(crate) fn v8_instance_id_from_value(val: f64) -> usize {
 /// `new v8.Serializer()` / `new v8.DefaultSerializer()` (the `flag` selects the
 /// module tag; both share the same backing codec — our writer already treats
 /// ArrayBufferViews as host objects, matching `DefaultSerializer`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_serializer_new(default_flag: f64) -> f64 {
     let id = crate::child_process::v8_class_serializer_new();
     let module = if default_flag.to_bits() == crate::value::TAG_TRUE {
@@ -481,7 +481,7 @@ pub extern "C" fn js_v8_serializer_new(default_flag: f64) -> f64 {
 }
 
 /// `new v8.Deserializer(buffer)` / `new v8.DefaultDeserializer(buffer)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_deserializer_new(buffer: f64, default_flag: f64) -> f64 {
     let bytes = unsafe { input_bytes(buffer) };
     let Some(bytes) = bytes else {
@@ -702,7 +702,7 @@ fn as_u32(value: f64) -> u32 {
 /// A callable that returns `undefined` (setFlagsFromString / takeCoverage /
 /// stopCoverage / promiseHooks.onInit&c. registration → returns a stop fn that
 /// is itself this no-op).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_noop_undefined() -> f64 {
     undefined()
 }
@@ -718,21 +718,21 @@ extern "C" fn v8_noop_undefined_body(
 
 /// `v8.startupSnapshot.isBuildingSnapshot()` — Node returns the *number* `0`
 /// (never building a snapshot under Perry), NOT a boolean.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_is_building_snapshot() -> f64 {
     0.0
 }
 
 /// Build a `v8.<sub>` native-module namespace object (startupSnapshot /
 /// promiseHooks). Method calls on it dispatch through the native-module table.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_namespace(name_ptr: *const u8, name_len: usize) -> f64 {
     crate::object::js_create_native_module_namespace(name_ptr, name_len)
 }
 
 /// `v8.startupSnapshot.addSerializeCallback()` &c. outside a snapshot-building
 /// context — Node throws `ERR_NOT_BUILDING_SNAPSHOT`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_throw_not_building_snapshot() -> f64 {
     // #3141: Node's `ERR_NOT_BUILDING_SNAPSHOT` is a plain `Error` (name
     // "Error"), not a `TypeError` — use the generic Error-with-code thrower.
@@ -745,7 +745,7 @@ pub extern "C" fn js_v8_throw_not_building_snapshot() -> f64 {
 /// `v8.promiseHooks.onInit(fn)` &c. — Node returns a callable that removes the
 /// hook. We have no real promise-lifecycle hooks, so return a no-op callable so
 /// `const stop = onInit(fn); stop()` round-trips.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_promise_hook_register() -> f64 {
     let c = crate::closure::js_closure_alloc_singleton(crate::fn_info!(v8_noop_undefined_body, 0));
     crate::value::js_nanbox_pointer(c as i64)
@@ -817,7 +817,7 @@ pub(crate) unsafe fn attach_v8_constructor(
 }
 
 /// `new v8.GCProfiler()` → fresh profiler object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_gc_profiler_new() -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let module = "v8.GCProfiler";
@@ -870,7 +870,7 @@ fn gc_profiler_object(recv: f64) -> Option<*mut ObjectHeader> {
 }
 
 /// `(new v8.GCProfiler()).start()` → `undefined`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_gc_profiler_start(recv: f64) -> f64 {
     if let Some(obj) = gc_profiler_object(recv) {
         crate::object::js_object_set_field(obj, 1, JSValue::bool(true));
@@ -879,7 +879,7 @@ pub extern "C" fn js_v8_gc_profiler_start(recv: f64) -> f64 {
 }
 
 /// `(new v8.GCProfiler()).stop()` → report after start, otherwise `undefined`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_gc_profiler_stop(recv: f64) -> f64 {
     let Some(obj) = gc_profiler_object(recv) else {
         return undefined();
@@ -893,7 +893,7 @@ pub extern "C" fn js_v8_gc_profiler_stop(recv: f64) -> f64 {
 }
 
 /// `(new v8.GCProfiler()).stop()` report object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_v8_gc_profiler_report() -> f64 {
     let now = crate::clock::wall_millis();
     let statistics = crate::array::js_array_alloc(0);

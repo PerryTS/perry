@@ -27,7 +27,7 @@ pub(crate) const fn const_key_hash(bytes: &[u8]) -> u64 {
 
 #[macro_export]
 macro_rules! runtime_state_key {
-    ($key:expr) => {{
+    ($key:expr_2021) => {{
         const KEY: &[u8] = $key;
         const HASH: u64 = $crate::runtime_state_key::const_key_hash(KEY);
         fn site_memo() -> *mut $crate::object::layout_probe::site_memo::ReadSiteMemo {
@@ -300,7 +300,7 @@ pub(crate) fn read_computed(value: f64, key: f64) -> f64 {
 /// # Safety
 /// `key` is the site's fixed name, readable for `len` bytes for the duration
 /// of this call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_runtime_state_key_get(
     value: f64,
     key: *const u8,
@@ -323,7 +323,7 @@ pub unsafe extern "C-unwind" fn js_runtime_state_key_get(
 /// ordinary interception walk honor inherited setters and read-only data.
 /// # Safety
 /// As js_runtime_state_key_get; `value` and `v` are live JavaScript values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub unsafe extern "C-unwind" fn js_runtime_state_key_set(
     value: f64,
@@ -363,7 +363,7 @@ pub unsafe extern "C-unwind" fn js_runtime_state_key_set(
 /// method receivers keep the existing dispatch.
 /// # Safety
 /// As js_runtime_state_key_get; args is readable for argc values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_runtime_state_key_call(
     value: f64,
     key: *const u8,

@@ -2,7 +2,7 @@
 
 use super::*;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_open_as_blob(path_value: f64, options_value: f64) -> f64 {
     unsafe {
         validate::validate_object_options("options", options_value);

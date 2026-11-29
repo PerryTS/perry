@@ -3,7 +3,7 @@ use super::*;
 
 /// `proxy[key]` uses the proxy itself as Receiver. Prototype and Reflect reads
 /// use the explicit-receiver entry below.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_proxy_get(proxy_boxed: f64, key: f64) -> f64 {
     proxy_get_with_receiver(proxy_boxed, key, proxy_boxed)
 }

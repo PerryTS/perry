@@ -41,7 +41,7 @@ pub(crate) unsafe fn object_key_field_at_with_keys(
 /// only needs to keep the small-handle range and null/guard pages
 /// out before unsafe deref. 64 KB matches the bar used elsewhere in
 /// this module (e.g. `js_object_get_field_ic_miss`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_field(obj: *const ObjectHeader, field_index: u32) -> JSValue {
     let obj = {
         let b = obj as u64;
@@ -148,7 +148,7 @@ pub(crate) unsafe fn own_data_field_by_name(
 ///
 /// # Safety
 /// obj and key must be readable. The caller retains the object during the read.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_record_get_by_bytes(
     obj: *const ObjectHeader,
     key: *const u8,
@@ -169,7 +169,7 @@ pub unsafe extern "C" fn js_object_record_get_by_bytes(
 /// # Safety
 /// obj is a rooted, mutable ordinary binding record, inaccessible to JS; key
 /// is readable for len bytes. This call neither allocates GC cells nor runs JS.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_record_set_by_bytes(
     obj: *mut ObjectHeader,
     key: *const u8,

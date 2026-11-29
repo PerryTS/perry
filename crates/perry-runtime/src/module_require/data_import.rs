@@ -90,7 +90,7 @@ pub(super) fn check_options(options: f64) -> Result<Vec<(String, String)>, f64> 
 /// Codegen entry for a statically resolved `import()` site: `0` when the
 /// options are valid, else the rejected promise (a raw pointer) the call
 /// evaluates to.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_dynamic_import_check_options(options: f64) -> i64 {
     match check_options(options) {
         Ok(_) => 0,

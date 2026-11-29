@@ -455,7 +455,7 @@ pub(crate) fn set_safepoint_pending(pending: bool) {
 /// bare call. Both must still work, which is why the check is repeated here
 /// rather than delegated to the compiler.
 #[cfg(not(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu")))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_loop_safepoint() {
     if !super::poll_armed() {
         return;
@@ -472,7 +472,7 @@ pub extern "C" fn js_gc_loop_safepoint() {
 /// paths leave through `ret` or `jmp` with the stack as the caller made it.
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
 #[unsafe(naked)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_loop_safepoint() {
     core::arch::naked_asm!(
         "mov rax, qword ptr [rip + {armed}@GOTPCREL]",

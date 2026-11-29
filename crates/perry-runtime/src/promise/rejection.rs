@@ -89,7 +89,7 @@ pub fn unhandled_rejection_count() -> usize {
 /// later rejection of it is never reported as unhandled. Used by the WHATWG
 /// stream implementation for the internal `closed` / `closeRequest` promises it
 /// settles on abort/error/cancel without a user-attached reaction (#1545).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_mark_internally_handled(promise: *mut Promise) {
     if promise.is_null() {
         return;
@@ -254,7 +254,7 @@ pub fn scan_unhandled_rejection_roots_mut(visitor: &mut crate::gc::RuntimeRootVi
 /// final microtask/timer drain). The same checkpoint, run one last time so a
 /// rejection raised by a `beforeExit` listener — or by the epilogue's final
 /// timer tick — still surfaces before the process returns 0.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_report_unhandled_rejections() {
     process_rejections();
 }

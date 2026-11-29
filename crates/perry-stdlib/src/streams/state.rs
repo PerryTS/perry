@@ -1011,7 +1011,7 @@ pub(super) fn with_props<R>(
     f: impl FnOnce(&mut perry_ffi::NativePropertyBag) -> R,
 ) -> Option<R> {
     macro_rules! try_table {
-        ($table:expr) => {
+        ($table:expr_2021) => {
             if let Some(record) = $table.lock().ok()?.get_mut(&id) {
                 return Some(f(&mut record.props));
             }
@@ -1028,7 +1028,7 @@ pub(super) fn with_props<R>(
 /// Drop descriptor-bag values that lie in an exited thread's heap.
 pub(super) fn clear_props_in_freed_ranges(freed: &FreedRanges) {
     macro_rules! clear {
-        ($table:expr) => {
+        ($table:expr_2021) => {
             if let Ok(mut table) = $table.lock() {
                 for record in table.values_mut() {
                     record.props.clear_if(|address| freed.contains(address));

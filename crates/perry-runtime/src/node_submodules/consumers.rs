@@ -116,7 +116,7 @@ type StreamReaderReadFn = unsafe extern "C" fn(f64) -> *mut crate::Promise;
 static STREAM_CONSUMER_GET_READER: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 static STREAM_CONSUMER_READER_READ: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_stream_consumer_callbacks(
     get_reader: StreamGetReaderFn,
     reader_read: StreamReaderReadFn,

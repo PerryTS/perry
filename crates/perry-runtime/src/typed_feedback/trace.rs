@@ -317,7 +317,7 @@ fn ensure_parent_dir(path: &Path) -> std::io::Result<()> {
 // behind `diagnostics`; with the feature off this is a no-op (the
 // `PERRY_TYPED_FEEDBACK` trace is a dev diagnostic, absent from size-optimized
 // binaries).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_maybe_dump_trace() {
     #[cfg(any(perry_diagnostics, test))]
     {
@@ -366,7 +366,7 @@ pub extern "C" fn js_typed_feedback_maybe_dump_trace() {
 // for sites it decides to profile. Nothing in the Rust crate graph references
 // them, so the default `.a` keeps them via staticlib-export semantics — but
 // the auto-optimize build round-trips the runtime through whole-program LLVM
-// bitcode and is free to internalize + dead-strip an unreferenced `#[no_mangle]`
+// bitcode and is free to internalize + dead-strip an unreferenced `#[unsafe(no_mangle)]`
 // symbol, leaving the codegen call dangling (`Undefined symbols:
 // _js_typed_feedback_native_call_method` etc. at final link — which is exactly
 // how an instrumented async program failed to link under auto-optimize). The

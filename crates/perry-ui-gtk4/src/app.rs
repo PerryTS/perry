@@ -76,7 +76,7 @@ struct AppEntry {
     frame_autosave_name: Option<String>,
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_run_stdlib_pump();
@@ -337,7 +337,7 @@ pub fn app_run(_app_handle: i64) {
                 js_run_stdlib_pump();
                 // Turn this thread's turnloop: fetch / node:http progress only on a turn.
                 {
-                    extern "C" {
+                    unsafe extern "C" {
                         fn js_loop_turn_nonblocking();
                     }
                     js_loop_turn_nonblocking();
@@ -402,7 +402,7 @@ pub fn app_run(_app_handle: i64) {
     // Register UI function pointers for geisterhand dispatch
     #[cfg(feature = "geisterhand")]
     {
-        extern "C" {
+        unsafe extern "C" {
             fn perry_geisterhand_register_state_set(f: extern "C" fn(i64, f64));
             fn perry_geisterhand_register_screenshot_capture(
                 f: extern "C" fn(*mut usize) -> *mut u8,
@@ -436,7 +436,7 @@ pub fn app_run(_app_handle: i64) {
 // `perry_arkts_set_text`, `perry_arkts_show_toast`) to GTK4 widget mutations.
 // =============================================================================
 
-extern "C" {
+unsafe extern "C" {
     fn js_register_show_toast_handler(f: extern "C" fn(msg_ptr: *const u8, msg_len: usize));
     fn js_register_set_text_handler(
         f: extern "C" fn(id_ptr: *const u8, id_len: usize, val_ptr: *const u8, val_len: usize),
@@ -731,7 +731,7 @@ fn install_timer(interval_ms: f64, callback: f64) {
         }
         #[cfg(feature = "geisterhand")]
         {
-            extern "C" {
+            unsafe extern "C" {
                 fn perry_geisterhand_pump();
             }
             unsafe {

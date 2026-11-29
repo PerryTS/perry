@@ -1,0 +1,379 @@
+//! Key definitions and deletions, HARD marks, and bound calls.
+
+use super::*;
+
+impl Model {
+    pub(super) fn apply_define(&mut self, n: NodeId, c: &Cons, toks: Tokens<'_>, prim: u16) {
+        match *c {
+            Cons::DeleteKey { key, reason } => {
+                for &t in toks {
+                    if t == TOP {
+                        // Deleting `key` of an unknown object changes that
+                        // key of whatever it is, a builtin prototype
+                        // included, and no other key.
+                        let k = Some(Key::Named(key));
+                        self.note_fnproto_write(TOP, k, Hard::E7Delete.code());
+                        builtins::note_native_data_write(
+                            self,
+                            TOP,
+                            k,
+                            "E7 delete",
+                            builtins::WriteValue::Absent,
+                        );
+                        self.top_reshape(Some(key));
+                        self.enum_top_lose();
+                        let k = self.atoms[key as usize].clone();
+                        self.note_shared(SharedWrite::Removed(Some(k)));
+                    } else if builtins::global_object(self, t) && !self.unit_mode {
+                        self.delete_global_key(t, key);
+                    } else {
+                        self.mark_hard(t, Hard::E7Delete, reason);
+                    }
+                }
+            }
+            Cons::Hard { kind, reason } => {
+                for &t in toks {
+                    if self.explain && t == TOP {
+                        eprintln!(
+                            "perry: wpfacts explain: {} on ⊤: {} (receiver: {})",
+                            kind.code(),
+                            self.reasons[reason as usize],
+                            self.top_origin(n)
+                        );
+                    }
+                    // DECISIONS 242 (contract half): a defineProperty under
+                    // a computed key on another unit's argument: the caller
+                    // runs it there (`FnContract::param_defines`).
+                    if kind == Hard::E5DefineProperty && self.is_marker(t) {
+                        self.note_marker_define(t, None, false);
+                    }
+                    self.mark_hard(t, kind, reason);
+                }
+            }
+            Cons::Miss { key } => {
+                for &t in toks {
+                    if t != TOP {
+                        self.note_chain_miss(t, key);
+                    }
+                }
+            }
+            Cons::DefineKey { key, data, reason } => {
+                for &t in toks {
+                    // Defining an index or `length` may leave a hole (`hole`).
+                    let k = &self.atoms[key as usize];
+                    if crate::solve::numeric_key(k) || k == "length" {
+                        self.mark_hole(t);
+                        self.len_event_through(t, u32::MAX, false, NO_NODE);
+                        self.arr_len_top(t);
+                    }
+                    if self.is_marker(t) {
+                        self.note_inst(t, true);
+                        self.note_marker_define(t, Some(key), data);
+                    }
+                    // A key the layout already holds as data may move into an
+                    // accessor pair in its slot, and a class instance's layout
+                    // is the class's: E5 HARD, as any defineProperty was. (On
+                    // another unit's layout the accessor is beyond its contract
+                    // in any case: the census breaks it.)
+                    match self.toks[t as usize] {
+                        //
+                        // Rule D2: a DATA descriptor under a named key the
+                        // template neither holds at birth nor has on its
+                        // prototype (ECMA-262 20.1.2.4 -> 7.3.8 -> 10.1.6.3
+                        // step 2: `current` undefined) creates that key
+                        // alone, with the descriptor's value (stored by
+                        // `define_by_data`) and attributes, on a class
+                        // instance or a literal: a key added after birth
+                        // (`adds_keys`: no exact key list, no fixed layout),
+                        // no other own key created, changed or removed, no
+                        // accessor installed. Reads and stores of the key
+                        // itself see an accessor atom (`add_accessor_atom`),
+                        // never a plain slot (`defined_keys`, key-scoped);
+                        // the key does not enter `accessor_keys`, which
+                        // would refuse every key. A
+                        // non-extensible target makes the define throw
+                        // (10.1.6.3 step 2.a) and creates nothing.
+                        TokKind::Obj(tm, _) => {
+                            let tpl = &self.tmpls[tm as usize];
+                            let birth = tpl.birth_keys.contains(&key);
+                            let new_key = !birth
+                                && if data {
+                                    matches!(
+                                        tpl.kind,
+                                        TmplKind::Lit { .. } | TmplKind::Class { .. }
+                                    ) && !tpl.proto_members.contains(&key)
+                                } else {
+                                    matches!(
+                                        tpl.kind,
+                                        TmplKind::Lit { .. }
+                                            | TmplKind::Class {
+                                                literal_shape: true,
+                                                ..
+                                            }
+                                    )
+                                };
+                            if new_key {
+                                *self.adds_keys.entry(tm).or_default() += 1;
+                                if data {
+                                    self.virt_revoke(t, Some(key));
+                                    let ks = self.defined_keys.entry(tm).or_default();
+                                    if !ks.contains(&key) {
+                                        ks.push(key);
+                                    }
+                                }
+                            } else if data {
+                                self.mark_hard_as(t, Hard::E5DefineProperty, reason, false);
+                            } else {
+                                self.mark_hard(t, Hard::E5DefineProperty, reason);
+                            }
+                        }
+                        // A prototype holds no instance's slots: a key it has
+                        // no method under is a key of the chain that is no
+                        // plain data slot (its getter, or its value under the
+                        // descriptor's attributes), as a class getter is: the
+                        // instances' layouts and lookups treat it as an
+                        // accessor key (derive), not the whole object as HARD.
+                        TokKind::Proto(tm)
+                            if !self.tmpls[tm as usize].proto_members.contains(&key) =>
+                        {
+                            self.virt_revoke(t, Some(key));
+                            let ks = self.accessor_keys.entry(t).or_default();
+                            if !ks.contains(&key) {
+                                ks.push(key);
+                            }
+                        }
+                        // Defining NAMED `key` on a realm prototype
+                        // (`builtins::realm_proto_value`) writes that key of
+                        // that one object and no other (rule D1): the
+                        // lookups passing it see the write under its
+                        // identity (`intrinsic_miss_on`); its get/set are
+                        // installed by `Cons::Accessor`.
+                        _ if builtins::realm_proto_of(self, t).is_some() => {
+                            let k = Some(Key::Named(key));
+                            builtins::note_native_data_write(
+                                self,
+                                t,
+                                k,
+                                "E5 Object.defineProperty",
+                                builtins::WriteValue::Opaque,
+                            );
+                            self.virt_revoke(t, Some(key));
+                            self.reshape(Some(key));
+                        }
+                        // Defining `key` on an unknown object writes that key
+                        // of whatever it is, a builtin prototype included,
+                        // and no other key.
+                        _ if t == TOP => {
+                            let k = Some(Key::Named(key));
+                            self.note_fnproto_write(TOP, k, Hard::E5DefineProperty.code());
+                            // The definition installs exactly what its
+                            // descriptor says (ECMA-262 6.2.6.5, 10.1.6.3):
+                            // its value as data here, its get/set functions
+                            // by the producer's `Cons::Accessor` (an unknown
+                            // one as an unknown accessor: `AccessorInstall`).
+                            builtins::note_native_data_write(
+                                self,
+                                TOP,
+                                k,
+                                "E5 Object.defineProperty",
+                                builtins::WriteValue::Opaque,
+                            );
+                            self.reshape(Some(key));
+                            // DECISIONS 234: in every unit, as an accessor
+                            // through ⊤ under the key (a superset: what a
+                            // descriptor installs, a getter included).
+                            self.top_reshape(Some(key));
+                            let k = self.atoms[key as usize].clone();
+                            self.note_shared(SharedWrite::Accessor(Shared::Top, k.clone()));
+                            self.note_shared(SharedWrite::Removed(Some(k)));
+                        }
+                        // A NAMED key on `Object.prototype` defines that key
+                        // there and no other (node: `Object.defineProperty(
+                        // Object.prototype, "k", d)`): an accessor key of
+                        // every chain through it, as on a class prototype.
+                        // DECISIONS 242(1) (an accessor under any key) is a
+                        // computed key: `Cons::Hard` E5 (`mark_hard`).
+                        TokKind::ObjectProto => {
+                            let k = Some(Key::Named(key));
+                            builtins::note_native_write(self, t, k, "E5 Object.defineProperty");
+                            self.virt_revoke(t, Some(key));
+                            self.reshape(Some(key));
+                            if let Some(s) = self.shared_of(t) {
+                                let name = self.atoms[key as usize].clone();
+                                self.note_shared(SharedWrite::Accessor(s, name));
+                            }
+                            let ks = self.accessor_keys.entry(t).or_default();
+                            if !ks.contains(&key) {
+                                ks.push(key);
+                            }
+                        }
+                        // A NAMED key on the global object (9.1.1.4: an
+                        // ordinary object whose own properties are the
+                        // global bindings) creates or replaces that one own
+                        // property (20.1.2.4 -> 10.1.6.3) and writes no other
+                        // key: a data descriptor's value is the named store
+                        // `define_by_data` emits (the binding's global field,
+                        // `global_field`), an accessor's get / set are
+                        // installed under that key by `Cons::Accessor`. No
+                        // any-key write of the global object.
+                        _ if builtins::global_object(self, t) && !self.unit_mode => {
+                            self.virt_revoke(t, Some(key));
+                        }
+                        // A data descriptor under this NAMED key writes that
+                        // key alone (rule D1): HARD, no unknown write of any
+                        // other field (`mark_hard_as`).
+                        _ => self.mark_hard_as(t, Hard::E5DefineProperty, reason, !data),
+                    }
+                }
+            }
+            Cons::DefineAll {
+                o,
+                descs,
+                value,
+                site,
+                reason,
+            } => {
+                // A string's own values are its characters.
+                if prim & prim::STR != 0 {
+                    self.add_prim(descs, prim::STR);
+                    self.define_any_on(o, descs, value, site, reason);
+                }
+                for &t in toks {
+                    self.define_all(t, o, descs, value, site, reason);
+                }
+            }
+            Cons::DefineDesc {
+                o,
+                key,
+                site,
+                reason,
+            } => {
+                for &d in toks {
+                    self.define_desc(d, o, key, site, reason);
+                }
+            }
+            Cons::AddsKeys => {
+                for &t in toks {
+                    let t = self
+                        .contract_recv
+                        .get(&t)
+                        .and_then(|v| v.first())
+                        .copied()
+                        .unwrap_or(t);
+                    if let Some(tm) = self.tmpl_of(t) {
+                        *self.adds_keys.entry(tm).or_default() += 1;
+                    }
+                }
+            }
+            Cons::Implicit {
+                reason,
+                proto,
+                region,
+            } => {
+                for &t in toks {
+                    // The uncaught report of a native Error (perry-runtime
+                    // exception.rs `print_uncaught`: `ptr_is_native_error`,
+                    // then `uncaught_native_error_report`) reads the stored
+                    // name, message and stack and returns: no property
+                    // lookup, no ToPrimitive, no program code. Every other
+                    // value and every other ToPrimitive keeps the request.
+                    if proto == Protocol::ToPrimitive
+                        && n == self.host_report
+                        && self.native_error_tok(t)
+                    {
+                        continue;
+                    }
+                    // JSON.stringify reads `toJSON` and the values itself
+                    // (json/stringify.rs: native_get, native_call_value_this):
+                    // the request is no route; each call it makes is bound
+                    // by `Model::implicit` and keeps its callee's.
+                    if proto != Protocol::Json {
+                        crate::family_reach::dispatch_route(self, |m| {
+                            format!("the runtime's {proto:?} protocol on {}", m.tok_name(t))
+                        });
+                    }
+                    match self.toks[t as usize] {
+                        // A function handed to a reflecting runtime helper:
+                        // it may be called back with anything.
+                        TokKind::Func(_, _) if proto == Protocol::Any => self.escape(t, reason),
+                        // A bound function: the call runs its target's
+                        // [[Call]] (`Cons::BoundCall` on the target node);
+                        // its other keys are the touch of the bound value.
+                        TokKind::Bound(b) if proto == Protocol::Any => {
+                            let target = self.bound[b as usize].0;
+                            self.bound_call(target, t, reason);
+                            self.implicit(t, reason, proto, region);
+                        }
+                        // `instanceof` a bound function runs its target's.
+                        TokKind::Bound(_) if proto == Protocol::HasInstance => {
+                            self.escape(t, reason)
+                        }
+                        _ => self.implicit(t, reason, proto, region),
+                    }
+                }
+            }
+            Cons::BoundCall { reason, bound } => {
+                for &t in toks {
+                    match self.toks[t as usize] {
+                        // 10.2.1 step 2: a class constructor called
+                        // without `new` throws before its body runs.
+                        TokKind::ClassObj(tm)
+                            if matches!(self.tmpls[tm as usize].kind, TmplKind::Class { .. }) => {}
+                        // 10.4.1.1: a bound target forwards the call.
+                        TokKind::Bound(b) => {
+                            let target = self.bound[b as usize].0;
+                            self.bound_call(target, bound, reason);
+                        }
+                        _ => self.escape(bound, reason),
+                    }
+                }
+            }
+            Cons::HasInstance { reason, arg } => {
+                for &t in toks {
+                    self.has_instance(t, reason, arg);
+                }
+            }
+            // Rule PXASSIGN: on a Proxy target the copy's [[Set]] of some
+            // key is the Proxy's (10.5.9, `store_into`), once a value of an
+            // unnamed key is there.
+            Cons::UnnamedSet { target, site }
+                if matches!(self.toks[target as usize], TokKind::Proxy(_)) =>
+            {
+                if !toks.is_empty() || prim != 0 {
+                    self.store_into(target, Key::any(), n, site);
+                }
+            }
+            Cons::UnnamedSet { target, .. } => {
+                let walked = self
+                    .walk_nodes
+                    .contains_key(&(target, target, Key::any(), 1));
+                if !walked && (!toks.is_empty() || prim != 0) {
+                    self.accessor_walk(target, target, Key::any(), ChainAct::Store(n, self.thrown));
+                    self.note_unnamed_set(target);
+                }
+            }
+            Cons::CreateProto { reason } => {
+                for &t in toks {
+                    // E10: every template whose prototype this is can now
+                    // have instances born without its constructor.
+                    if let TokKind::Proto(tm) = self.toks[t as usize] {
+                        let inst = self.tok(TokKind::Obj(tm, NO_CTX));
+                        self.mark_hard(inst, Hard::E10ObjectCreate, reason);
+                    }
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+    /// `bound` may be called with anything by the runtime: its target node
+    /// decides (`Cons::BoundCall`), once per bound value.
+    pub(crate) fn bound_call(&mut self, target: NodeId, bound: Tok, reason: u32) {
+        let seen = self.nodes[target as usize]
+            .cons
+            .iter()
+            .any(|c| matches!(c, Cons::BoundCall { bound: b, .. } if *b == bound));
+        if !seen {
+            self.cons(target, Cons::BoundCall { reason, bound });
+        }
+    }
+}

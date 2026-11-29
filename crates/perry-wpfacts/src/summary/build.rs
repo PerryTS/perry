@@ -312,7 +312,7 @@ fn literal_births(m: &Model, cand: &[bool]) -> FxHashMap<FnIdx, Vec<Birth>> {
         }
         let mut own: Vec<NodeId> = own_of
             .iter()
-            .filter(|(_, &x)| x == t)
+            .filter(|&(_, &x)| x == t)
             .map(|(&n, _)| n)
             .collect();
         own.sort_unstable();
@@ -840,7 +840,7 @@ fn plan(
                     // A hole mark the body's own computed store derived on
                     // its object: each run's copy of that store derives it
                     // on the run's copy of the object from the run's own key
-                    // (`Cons::StoreIndexed` in `solve/apply.rs`).
+                    // (`Cons::StoreIndexed` in `solve/apply/keyed/indexed.rs`).
                     Ok(true)
                         if matches!(
                             c,

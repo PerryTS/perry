@@ -250,7 +250,7 @@ mod tests {
         // Sandbox off → just `cargo`.
         let _env = crate::test_env_lock::env_lock();
         let ctx = CompilationContext::new(std::path::PathBuf::from("/tmp"));
-        std::env::remove_var("PERRY_SANDBOX_BUILDRS");
+        unsafe { std::env::remove_var("PERRY_SANDBOX_BUILDRS") };
         let cmd = wrap_cargo_command(&ctx, "demo");
         assert_eq!(cmd.get_program(), "cargo");
     }
@@ -260,9 +260,9 @@ mod tests {
         let mut ctx = CompilationContext::new(std::path::PathBuf::from("/tmp"));
         ctx.allow_unsandboxed_build.push("demo".to_string());
         let _env = crate::test_env_lock::env_lock();
-        std::env::set_var("PERRY_SANDBOX_BUILDRS", "1");
+        unsafe { std::env::set_var("PERRY_SANDBOX_BUILDRS", "1") };
         let cmd = wrap_cargo_command(&ctx, "demo");
-        std::env::remove_var("PERRY_SANDBOX_BUILDRS");
+        unsafe { std::env::remove_var("PERRY_SANDBOX_BUILDRS") };
         assert_eq!(cmd.get_program(), "cargo");
     }
 }

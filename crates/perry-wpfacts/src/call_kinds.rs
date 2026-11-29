@@ -22,8 +22,8 @@
 //! `PERRY_FACTS_CALL_KINDS=0` (also `off`, `false`) exports nothing.
 
 use crate::bindings::ModuleBindings;
-use crate::gen::Gen;
 use crate::model::prim;
+use crate::r#gen::Gen;
 
 /// `PERRY_FACTS_CALL_KINDS=0` exports no call kinds.
 pub fn enabled() -> bool {

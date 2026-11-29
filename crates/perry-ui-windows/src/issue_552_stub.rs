@@ -5,7 +5,7 @@
 //! permission-status callback with `"unsupported-platform"`; the image
 //! picker callback receives an empty array.
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_string_from_bytes(ptr: *const u8, len: u32) -> *mut u8;
@@ -22,7 +22,7 @@ unsafe fn unsupported_string() -> f64 {
     js_nanbox_string(s as i64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_geolocation_get_current(_on_success: f64, on_error: f64) {
     unsafe {
         if on_error.to_bits() == TAG_UNDEFINED {
@@ -34,15 +34,15 @@ pub extern "C" fn perry_system_geolocation_get_current(_on_success: f64, on_erro
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_geolocation_watch(_callback: f64) -> f64 {
     0.0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_geolocation_stop_watch(_id: f64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_geolocation_request_permission(callback: f64) {
     unsafe {
         let nb = unsupported_string();
@@ -51,7 +51,7 @@ pub extern "C" fn perry_system_geolocation_request_permission(callback: f64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_image_picker_pick(
     _max_count: f64,
     _allow_multiple: f64,
@@ -82,9 +82,9 @@ pub extern "C" fn perry_system_image_picker_pick(
 // running can use `setInterval()` — the OS-managed wake-up-while-
 // suspended contract is unavailable to plain Win32. `registerTask`
 // records nothing; `schedule` and `cancel` are silent no-ops.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_background_register_task(_identifier_ptr: i64, _handler: f64) {}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_background_schedule(
     _identifier_ptr: i64,
     _kind_ptr: i64,
@@ -93,5 +93,5 @@ pub extern "C" fn perry_background_schedule(
     _requires_charging: f64,
 ) {
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_background_cancel(_identifier_ptr: i64) {}

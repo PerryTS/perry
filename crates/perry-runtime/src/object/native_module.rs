@@ -333,12 +333,12 @@ fn bound_native_method_length(name: &str) -> Option<u32> {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_vm_create_context(sandbox: f64, options: f64) -> f64 {
     crate::node_vm::create_context(sandbox, options)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_vm_create_script_branded(code: f64, options: f64) -> f64 {
     crate::node_vm::dispatch_vm_method(
         "createScript",
@@ -564,7 +564,7 @@ pub(crate) static WORKER_THREADS_RESOURCE_LIMITS_GETTER: AtomicPtr<()> = AtomicP
 pub(crate) static WORKER_THREADS_THREAD_ID_GETTER: AtomicPtr<()> = AtomicPtr::new(null_mut());
 static WORKER_THREADS_WORKER_CONSTRUCTOR: AtomicPtr<()> = AtomicPtr::new(null_mut());
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_worker_threads_namespace_getters(
     worker_data: WorkerThreadsValueGetter,
     is_main_thread: WorkerThreadsValueGetter,
@@ -586,7 +586,7 @@ type WorkerThreadsWorkerConstructor = extern "C" fn(f64, f64) -> f64;
 /// perry-stdlib registers its `new Worker(filename, options)` here, so a
 /// `Worker` reached through a namespace value (`getBuiltinModule`, a
 /// `require` result, a stored reference) constructs a real Worker.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_worker_threads_worker_constructor(
     construct: WorkerThreadsWorkerConstructor,
 ) {
@@ -824,7 +824,7 @@ pub(crate) unsafe fn call_native_module_dispatch_hook(
 /// module_name_ptr: pointer to the module name string bytes
 /// module_name_len: length of the module name
 /// Returns the object as a NaN-boxed f64
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_create_native_module_namespace(
     module_name_ptr: *const u8,
     module_name_len: usize,
@@ -969,7 +969,7 @@ pub(crate) unsafe fn read_native_module_name(
 /// the chained case (`fs.constants.F_OK`) the inner call returns a
 /// sub-namespace ObjectHeader and the outer PropertyGet goes through
 /// `js_object_get_field_by_name`'s NATIVE_MODULE_CLASS_ID arm.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_native_module_property_by_name(
     module_name_ptr: *const u8,
     module_name_len: usize,
@@ -1257,14 +1257,14 @@ fn object_prototype_member(name: &str) -> f64 {
 
 /// Mutable property read used by native-module default and namespace objects.
 /// User writes to the CommonJS namespace are observable immediately here.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_module_esm_export_value(module: f64, property: f64) -> f64 {
     native_module_export_value(module, property, true)
 }
 
 /// Snapshot-backed value used for named ESM imports from builtins. CommonJS
 /// namespace writes stay isolated until `syncBuiltinESMExports()` copies them.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_module_named_esm_export_value(module: f64, property: f64) -> f64 {
     native_module_export_value(module, property, false)
 }
@@ -1309,7 +1309,7 @@ pub(crate) fn module_constructor_identity_value() -> f64 {
     bound_native_callable_export_value("module", "Module")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_sync_builtin_esm_exports() -> f64 {
     let keys =
         NATIVE_ESM_EXPORT_VALUES.with(|values| values.borrow().keys().cloned().collect::<Vec<_>>());
@@ -1334,7 +1334,7 @@ pub extern "C" fn js_module_sync_builtin_esm_exports() -> f64 {
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_run_main() -> f64 {
     // Perry's AOT entry point has already run before JavaScript can call this
     // compatibility export, so there is no unevaluated main module to dispatch.
@@ -1344,7 +1344,7 @@ pub extern "C" fn js_module_run_main() -> f64 {
 /// Access a property on a native module namespace object.
 /// For method references (e.g., `fs.existsSync`), creates a bound method closure.
 /// For constant properties (e.g., `path.sep`, `fs.constants`), returns the value directly.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_module_bind_method(
     namespace_obj: f64,
     property_name_ptr: *const u8,
