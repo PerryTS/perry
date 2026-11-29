@@ -305,7 +305,7 @@ pub extern "C" fn perry_system_haptic_play(type_ptr: i64) {
         );
     }
     use perry_ffi::copy_string_from_raw as str_from_header;
-    let haptic = parse_haptic(unsafe { &str_from_header(type_ptr as *const u8) });
+    let haptic = parse_haptic(&unsafe { str_from_header(type_ptr as *const u8) });
     unsafe {
         if pthread_main_np() != 0 {
             haptic_fire(haptic);

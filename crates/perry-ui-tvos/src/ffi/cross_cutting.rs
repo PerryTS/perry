@@ -29,7 +29,7 @@ pub extern "C" fn perry_ui_widget_set_rich_tooltip(
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_tooltip(handle: i64, text_ptr: i64) {
     use perry_ffi::copy_string_from_raw as str_from_header;
-    widgets::set_tooltip(handle, unsafe { &str_from_header(text_ptr as *const u8) });
+    widgets::set_tooltip(handle, &unsafe { str_from_header(text_ptr as *const u8) });
 }
 
 /// Set the control size of a widget. 0=regular, 1=small, 2=mini, 3=large.
