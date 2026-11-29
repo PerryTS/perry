@@ -3298,6 +3298,18 @@ fn judge_store(
                     continue;
                 }
                 if !tf.prefix_stable {
+                    // STORESTAB1 rule STORE-DEL: a layout that only
+                    // value-free marks (deletes, named data definitions)
+                    // took out of prefix stability claims no slot, but its
+                    // [[Set]] of a key no definition made runs no user code
+                    // (`value_free_sets`): rule A's arm, no slot.
+                    if value_free_layout(m, *tm, tf)
+                        && matches!(accessor_one(m, t, s.key, true), Ok(AccOne::Absent))
+                        && value_free_sets(m, *tm, t, key, s.key)
+                    {
+                        sets += 1;
+                        continue;
+                    }
                     why.get_or_insert("store: receiver layout is not prefix-stable".into());
                     continue;
                 }
@@ -3661,6 +3673,49 @@ fn instance_sets(m: &Model, t: Tok, key: &str, a: Atom) -> bool {
         && !m.is_private_atom(a)
         && !m.is_escaped(t)
         && !m.hard.contains_key(&t)
+        && !m.super_relink.contains(&t)
+        && !m.accessors.contains_key(&(t, a))
+        && m.accessor_keys.get(&t).is_none_or(|k| !k.contains(&a))
+        && chain_absent(m, t, key, a, false)
+}
+
+/// STORESTAB1 rule STORE-DEL: the template `tm` is out of prefix stability
+/// only through HARD marks that store no value (`Model::hard_unseeded`: a
+/// delete, ECMA-262 13.5.1.2 / 10.1.10 OrdinaryDelete, removes one own key
+/// or none; a named data definition, rule D1, defines its one key as data):
+/// no escape, no chain problem, no accessor defined on a layout key, and
+/// every HARD token of the template unseeded. Neither mark installs an
+/// accessor, writes the [[Prototype]] or makes the object non-extensible.
+fn value_free_layout(m: &Model, tm: TmplId, tf: &TemplateFacts) -> bool {
+    let ts = m.tmpl_toks(tm);
+    tf.escape.is_none()
+        && tf.chain.is_none()
+        && ts.iter().any(|t| m.hard.contains_key(t))
+        && ts
+            .iter()
+            .all(|t| !m.hard.contains_key(t) || m.hard_unseeded.contains(t))
+        && ts.iter().all(|&t| layout_exit(m, tm, t).is_none())
+}
+
+/// STORESTAB1 rule STORE-DEL: rule A ([`instance_sets`]) on a token of a
+/// `value_free_layout` template. After any number of deletes and named data
+/// definitions each key of `t` is an own data property or absent
+/// (OWNABS1); one no definition made (`defined_keys`, `birth_attrs`) is
+/// writable (only a definition makes it otherwise), so 10.1.9.2
+/// OrdinarySetWithOwnDescriptor sets it in place (step 2.c-d) or, the chain
+/// holding nothing under it (`chain_absent`), creates it on the extensible
+/// `t` (step 2.e). No user code runs; no slot is claimed (a delete moves
+/// later slots in the runtime's compacting lanes): codegen keeps the
+/// generic store (`Verdict::KnownObjectStore`).
+fn value_free_sets(m: &Model, tm: TmplId, t: Tok, key: &str, a: Atom) -> bool {
+    matches!(m.toks[t as usize], TokKind::Obj(..))
+        && !m.is_marker(t)
+        && !m.is_private_atom(a)
+        && !m.is_escaped(t)
+        && m.writer_escape_why(t).is_none()
+        && (!m.hard.contains_key(&t) || m.hard_unseeded.contains(&t))
+        && !m.birth_attrs.contains_key(&(tm, a))
+        && m.defined_keys.get(&tm).is_none_or(|ks| !ks.contains(&a))
         && !m.super_relink.contains(&t)
         && !m.accessors.contains_key(&(t, a))
         && m.accessor_keys.get(&t).is_none_or(|k| !k.contains(&a))
