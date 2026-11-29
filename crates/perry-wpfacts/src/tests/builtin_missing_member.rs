@@ -336,6 +336,19 @@ fn regexp_namespace_symbol_iterator_absent_runs_nothing() {
     );
 }
 
+/// The source paths of the builtin summaries `builtins.rs` declares, by
+/// which a birth injection is booked to an opaque builtin.
+const BUILTIN_SUMMARY_FILES: [&str; 8] = [
+    "src/builtins.rs",
+    "src/builtins/call_effects/",
+    "src/builtins/intrinsic/",
+    "src/builtins/namespace_calls/",
+    "src/builtins/namespace_lookup.rs",
+    "src/builtins/namespace_members/",
+    "src/builtins/promise_settle.rs",
+    "src/builtins/proto_chain/",
+];
+
 /// The callees of the iteration call of `for (const v of N)`, as the solve
 /// records them: an opaque builtin summary run for the call (the census'
 /// builtin injections at a call) and an unknown callee (`unknown-call`).
@@ -365,7 +378,9 @@ fn iteration_callees(iterated: &str) -> Vec<String> {
             if l.starts_with("{\"record\":\"unknown-call\"") {
                 Some(format!("unknown callee (call {})", field(l, "call")?))
             } else if l.starts_with("{\"record\":\"birth-injection\"")
-                && field(l, "injector")?.ends_with("src/builtins.rs")
+                && BUILTIN_SUMMARY_FILES
+                    .iter()
+                    .any(|f| field(l, "injector").is_some_and(|i| i.contains(f)))
                 && field(l, "call")? != u32::MAX.to_string()
             {
                 Some(format!("opaque builtin: {}", field(l, "why")?))
