@@ -1,0 +1,280 @@
+//! Objects a builtin call creates at its site: templates, views, arrays and
+//! ToObject wrappers.
+
+use crate::builtins::*;
+
+/// A per-call-site template (solve-time births: promises, arrays …).
+pub(in crate::builtins) fn site_tmpl(m: &mut Model, call: CallId, what: &'static str) -> Tok {
+    site_tmpl_in(m, call, what, None)
+}
+
+/// `site_tmpl` for the object `call` returns, and nothing else holds
+/// first, whose contents come from the call operands `need`: born in
+/// `Model::birth_ctx_result`'s context (rule SINKBIRTH).
+pub(crate) fn site_tmpl_result(m: &mut Model, call: CallId, what: &'static str, need: u32) -> Tok {
+    site_tmpl_in(m, call, what, Some(need))
+}
+
+fn site_tmpl_in(m: &mut Model, call: CallId, what: &'static str, result: Option<u32>) -> Tok {
+    let born = |m: &mut Model, what: &'static str| {
+        let site = m.calls[call as usize].site;
+        let tm = site_template(m, site, what, false, false);
+        let ctx = match result {
+            Some(need) => m.birth_ctx_result(call, need),
+            None => m.birth_ctx(call),
+        };
+        m.site_tok(tm, ctx)
+    };
+    let t = born(m, what);
+    // A view born without a buffer argument allocates its own
+    // (23.2.5.1.1 AllocateTypedArray, 23.2.5.1.6 AllocateTypedArrayBuffer):
+    // one ArrayBuffer per birth site.
+    if matches!(what, "TypedArray" | "Buffer" | "DataView") {
+        let ab = born(m, "ArrayBuffer");
+        let f = viewed_buffer(m, t);
+        m.add_tok(f, ab);
+    }
+    t
+}
+
+/// Rule PXDEFINE: the descriptor object a `defineProperty` trap call
+/// `call` is passed (10.5.6 step 6, 6.2.6.4 FromPropertyDescriptor of the
+/// data descriptor of an ordinary [[Set]], 10.1.9.2 steps 2.d / 2.e): a new
+/// ordinary object, one per trap call, with `value` ⊇ `value`, the Boolean
+/// `writable`, `enumerable`, `configurable` (step 2.e; 2.d passes `value`
+/// alone) and no `get` / `set`.
+pub(crate) fn trap_descriptor(m: &mut Model, call: CallId, value: NodeId) -> Tok {
+    let tm = site_template(m, call, "descriptor", false, false);
+    let ctx = m.birth_ctx(call);
+    let t = m.site_tok(tm, ctx);
+    let va = m.atom("value");
+    let fv = m.field(t, va);
+    m.edge(value, fv);
+    for name in ["writable", "enumerable", "configurable"] {
+        let a = m.atom(name);
+        let f = m.field(t, a);
+        m.add_prim(f, prim::BOOL | prim::UNDEF);
+    }
+    for name in ["get", "set"] {
+        let a = m.atom(name);
+        let f = m.field(t, a);
+        m.add_prim(f, prim::UNDEF);
+    }
+    t
+}
+
+/// Rule PXAPPLY: the argument list Array a Proxy trap is passed
+/// (CreateArrayFromList, 7.3.16), born at `call`.
+pub(crate) fn trap_args_array(m: &mut Model, call: CallId) -> Tok {
+    site_tmpl_born(m, call, "Array", false, false)
+}
+
+/// The view of `what` born at `call` whose [[ViewedArrayBuffer]] its
+/// birth writes itself (`Cons::ViewedBuffer`).
+pub(in crate::builtins) fn site_view(m: &mut Model, call: CallId, what: &'static str) -> Tok {
+    site_tmpl_born(m, call, what, false, false)
+}
+
+/// The view `t`'s [[ViewedArrayBuffer]] (`VIEWED_BUFFER`): the ArrayBuffer
+/// its birth made or was given, which `.buffer` returns (23.2.3.2,
+/// 25.3.4.1), never the view itself.
+pub(crate) fn viewed_buffer(m: &mut Model, t: Tok) -> NodeId {
+    let a = m.atom(VIEWED_BUFFER);
+    m.field(t, a)
+}
+
+/// The ArrayBuffer of Node's Buffer pool (lib/buffer.js `allocPool`):
+/// `Buffer.from(string | array | buffer)`, `Buffer.allocUnsafe`,
+/// `Buffer.concat` and `fs.readFileSync` may all view the same pool, so
+/// one token stands for it and for the buffer a larger such birth makes.
+pub(crate) fn buffer_pool(m: &mut Model) -> Tok {
+    let tm = site_template(m, CallId::MAX, "ArrayBuffer", false, false);
+    m.tok(TokKind::Obj(tm, NO_CTX))
+}
+
+/// A per-call-site Array born without holes: the builtin that makes it
+/// writes every index below its length, or exactly the indices of a source
+/// whose holes it carries over (`collections::array_method`). Later stores
+/// mark their own holes as on any array.
+pub(in crate::builtins) fn site_dense_arr(m: &mut Model, call: CallId) -> Tok {
+    site_tmpl_born(m, call, "DenseArray", true, false)
+}
+
+/// The Array `Array.prototype.slice` bears from an Array receiver, with
+/// `Model::array_reps` on a plain one (`TmplKind::Arr::plain`): the default
+/// species arm of `js_array_slice` (`array::species::
+/// array_species_create`) allocates a fresh `GC_TYPE_ARRAY` with its elements
+/// at the front (`js_array_alloc_with_length`), never a lazy header, never
+/// frozen, and copies the receiver's slots (its holes with them). A program
+/// species constructor's result is another value of the call
+/// (`species_from`), with its own token; a realm constructor other than
+/// `%Array%` makes this token's value itself, so `bindings::arr_rep` admits
+/// the token only while `derive::exact_array` holds. No birth length is
+/// recorded: the rep's floor is 0. `PERRY_FACTS_SLICE_BIRTHS=0` keeps the
+/// dense, not plain, birth.
+pub(in crate::builtins) fn site_slice_arr(m: &mut Model, call: CallId) -> Tok {
+    let reps = m.array_reps;
+    site_tmpl_born(m, call, "DenseArray", true, reps)
+}
+
+/// `PERRY_FACTS_SLICE_BIRTHS=0` (`off`, `false`): a `slice` result is no
+/// plain Array (`site_slice_arr`).
+pub(crate) fn slice_births_enabled() -> bool {
+    !matches!(
+        std::env::var("PERRY_FACTS_SLICE_BIRTHS").as_deref(),
+        Ok("0") | Ok("off") | Ok("false")
+    )
+}
+
+/// The Array `new Array(...)` or `Array(...)` births (`BuiltinNs::Array`):
+/// `js_array_constructor*` allocates a fresh `GC_TYPE_ARRAY` with its
+/// elements at the front, of at least its recorded birth length
+/// (`solve::arr_len`), so with `Model::array_reps` on it is plain
+/// (`TmplKind::Arr::plain`). The receiver of a fused fill
+/// (`SiteBirth::hole_free`, `Gen::call_with`) is born hole-free.
+pub(in crate::builtins) fn site_new_array(m: &mut Model, call: CallId) -> Tok {
+    let site = m.calls[call as usize].site;
+    let birth = m.arr_len_at_site.get(&site).copied().unwrap_or_default();
+    let reps = m.array_reps;
+    let hole_free = reps && (birth.hole_free || m.arr_dense_sabotage);
+    site_tmpl_born(m, call, "Array", hole_free, reps)
+}
+
+/// The template of `what` born at `call`'s source site. The key holds
+/// `plain` (REVIEW-p4l1 R1): a call whose callee holds two builtins
+/// (`const f = c ? Array : JSON.parse; f(s)`) births one template per
+/// kind, so a lazy JSON array never shares the plain `Array` birth's
+/// template, and only a plain birth ever makes or finds a plain template.
+pub(in crate::builtins) fn site_tmpl_born(
+    m: &mut Model,
+    call: CallId,
+    what: &'static str,
+    hole_free: bool,
+    plain: bool,
+) -> Tok {
+    // Keyed by the SOURCE call site: calls derived while solving (bindings
+    // through relays, protocol touches) share their origin's template.
+    let site = m.calls[call as usize].site;
+    let tm = site_template(m, site, what, hole_free, plain);
+    let ctx = m.birth_ctx(call);
+    m.site_tok(tm, ctx)
+}
+
+/// The template of `what` born at source site `site` (`site_tmpl_born`).
+fn site_template(
+    m: &mut Model,
+    site: CallId,
+    what: &'static str,
+    hole_free: bool,
+    plain: bool,
+) -> TmplId {
+    let key = (site, what, plain);
+    if let Some(&t) = m.site_tmpls.get(&key) {
+        return m.tmpl_of(t).expect("site template");
+    }
+    let tm = m.tmpls.len() as TmplId;
+    let kind = if what == "Array" || hole_free {
+        TmplKind::Arr {
+            module: u32::MAX,
+            site,
+            hole_free,
+            plain,
+        }
+    } else {
+        TmplKind::BObj {
+            module: u32::MAX,
+            site,
+            what,
+        }
+    };
+    m.tmpls.push(Template {
+        kind,
+        display: format!("{what}@call{site}"),
+        birth_keys: vec![],
+        definite: vec![],
+        declared: Vec::new(),
+        reserved: Vec::new(),
+        inert_definite: Vec::new(),
+        inert_reads: Vec::new(),
+        parent: None,
+        ctor: None,
+        native_parent: None,
+        accessor_keys: vec![],
+        has_computed_members: false,
+        field_init: None,
+        proto_members: vec![],
+        parent_value: None,
+        parent_links: Vec::new(),
+        null_proto: false,
+        chain_miss: false,
+        chain_miss_open: false,
+        species: None,
+        per_evaluation: false,
+        static_methods: Vec::new(),
+    });
+    // The birth length is the `new Array(k)` birth's: with array reps on,
+    // only the plain template's (`site_new_array`).
+    if what == "Array" && plain == m.array_reps {
+        if let Some(k) = m.arr_len_at_site.get(&site).and_then(|b| b.len) {
+            m.arr_birth_len.insert(tm, k);
+        }
+        // A push-filled `new Array()` is born with its final length.
+        if let Some(&fill) = m.push_fill_new_sites.get(&site) {
+            crate::push_fills::born(m, tm, fill);
+        }
+    }
+    let t = m.tok(TokKind::Obj(tm, NO_CTX));
+    m.site_tmpls.insert(key, t);
+    tm
+}
+
+/// ToObject(`v`) (ECMA-262 7.1.18) into a new node (`to_object_into`),
+/// its wrapper objects born at `call` (one per primitive kind, as
+/// `method_on_prim` names them).
+pub(crate) fn to_object(m: &mut Model, v: NodeId, call: CallId) -> NodeId {
+    let mut ws = [(0 as Tok, 0 as NodeId); 4];
+    for (i, what) in ["BoxedNumber", "BoxedString", "BoxedBoolean", "Object(prim)"]
+        .into_iter()
+        .enumerate()
+    {
+        let t = site_tmpl(m, call, what);
+        let w = m.node_l("to-object-wrapper");
+        m.add_tok(w, t);
+        ws[i] = (t, w);
+    }
+    let to = m.node_l("to-object");
+    to_object_into(m, v, ws, to);
+    to
+}
+
+/// `to` ⊇ ToObject(`v`) (ECMA-262 7.1.18): `v`'s objects as they are
+/// (`Cons::Objects`), and for each primitive kind `v` may hold the wrapper
+/// of that kind (`wrappers`: token and the node holding it, in the order
+/// Number, String, Boolean, BigInt-or-Symbol, the guards `BOXED_NUM`,
+/// `BOXED_STR`, `BOXED_BOOL`, `BOXED_OTHER`); `undefined` / `null` throw
+/// and add nothing. The primitive itself never reaches `to`. A String
+/// wrapper's own indices hold its characters (22.1.1.1 String exotic
+/// objects): the String wrapper's elements are strings.
+pub(crate) fn to_object_into(m: &mut Model, v: NodeId, wrappers: [(Tok, NodeId); 4], to: NodeId) {
+    let chars = m.num_fields(wrappers[1].0);
+    m.add_prim(chars, prim::STR);
+    m.cons(v, Cons::Objects { dst: to });
+    for (test, (_, from)) in [
+        guard::BOXED_NUM,
+        guard::BOXED_STR,
+        guard::BOXED_BOOL,
+        guard::BOXED_OTHER,
+    ]
+    .into_iter()
+    .zip(wrappers)
+    {
+        m.cons(
+            v,
+            Cons::Guard {
+                test,
+                from,
+                dst: to,
+            },
+        );
+    }
+}
