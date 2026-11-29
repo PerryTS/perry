@@ -1,0 +1,145 @@
+//! Prototype seeds: the intrinsic prototype a token's chain starts from.
+
+use crate::builtins::*;
+
+/// The intrinsic family whose chain `ObjectProto` stands for on the chain
+/// of `t`, when `t`'s kind puts it there (`proto_node` seeds it): a
+/// function's is `Function.prototype` (with the async/generator function
+/// prototypes above it), an array's `Array.prototype`, a site builtin
+/// object's its own builtin's, a namespace's its chain's, anything else's
+/// `Object.prototype`. `None`: the chain's prototypes are values (`new
+/// f()`, `extends <value>`, `Object.create(p)`, whose seed is no prototype
+/// it has) or a class's. A builtin prototype given as a value later adds ⊤
+/// to the chain (`Cons::ProtoGiven`).
+pub(in crate::builtins) fn seed_family(m: &Model, t: Tok) -> Option<Family> {
+    match &m.toks[t as usize] {
+        // A bound value's chain is its root target's (`bound_root`).
+        TokKind::Bound(b) => seed_family(m, m.bound_root[*b as usize]),
+        TokKind::Obj(tm, _) => match &m.tmpls[*tm as usize].kind {
+            TmplKind::Class { .. } | TmplKind::FnInst { .. } | TmplKind::ObjCreate { .. } => None,
+            _ if m.virt_protos.contains_key(&t) => None,
+            TmplKind::Arr { .. } => Some(Family::Array),
+            TmplKind::BObj { what, .. } => Some(members::bobj_family(what)),
+            TmplKind::Lit { .. } | TmplKind::Args { .. } => Some(Family::Object),
+        },
+        TokKind::Proto(tm) => {
+            let tm = &m.tmpls[*tm as usize];
+            (tm.parent.is_none() && tm.native_parent.is_none() && tm.parent_value.is_none())
+                .then_some(Family::Object)
+        }
+        TokKind::NativeProto(..) => Some(Family::Object),
+        TokKind::Func(_, _) | TokKind::BuiltinFn(_) => Some(Family::Function),
+        TokKind::ClassObj(tm) => {
+            let tm = &m.tmpls[*tm as usize];
+            (tm.parent.is_none() && tm.parent_value.is_none()).then_some(Family::Function)
+        }
+        TokKind::Builtin(ns) => Some(members::ns_chain(*ns)),
+        _ => None,
+    }
+}
+
+/// Is program function `f` born with `%Function.prototype%` as its
+/// `[[Prototype]]` (the prototype-kind predicate,
+/// `perry_hir::fn_proto::FnProtoKind::Function`)? Not an async, generator
+/// or async-generator function (`%AsyncFunction.prototype%` & co.), and not
+/// a generator's step closure, which stands for the generator object
+/// (`FuncInfo::gen_step`).
+/// Rule OPROTO: the realm-table name of the intrinsic prototype a builtin
+/// made object `t` is born with where its chain seed (`Model::proto_node`)
+/// holds `ObjectProto` in that prototype's place: an array, Map, Set or
+/// String iterator's (ECMA-262 23.1.5.1 CreateArrayIterator, 24.1.5.1,
+/// 24.2.6.1, 22.1.5.1), and the `prototype` object a generator function is
+/// created with (27.3.4.3, 27.4.4.3: `%GeneratorPrototype%`,
+/// `%AsyncGeneratorPrototype%`). `ObjectProto` is %Object.prototype% only,
+/// so its value is not this prototype's.
+fn born_realm_proto(m: &Model, t: Tok) -> Option<&'static str> {
+    use perry_hir::fn_proto::FnProtoKind as K;
+    match &m.toks[t as usize] {
+        TokKind::Obj(_, _) if m.virt_protos.contains_key(&t) => None,
+        TokKind::Obj(tm, _) => match &m.tmpls[*tm as usize].kind {
+            TmplKind::BObj { what, .. } if *what == members::ARRAY_ITERATOR => {
+                Some("%ArrayIteratorPrototype%")
+            }
+            TmplKind::BObj { what, .. } => members::image_locked_prototype(what)
+                .map(|(name, _)| name)
+                .filter(|name| name.starts_with('%')),
+            _ => None,
+        },
+        TokKind::Proto(tm) => match &m.tmpls[*tm as usize].kind {
+            TmplKind::FnInst { func } => match m.funcs[*func as usize].proto {
+                Some(K::Generator) => Some("%GeneratorPrototype%"),
+                Some(K::AsyncGenerator) => Some("%AsyncGeneratorPrototype%"),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+pub(crate) fn born_with_function_proto(m: &Model, f: FnIdx) -> bool {
+    let fi = &m.funcs[f as usize];
+    fi.proto == Some(perry_hir::fn_proto::FnProtoKind::Function) && !fi.gen_step()
+}
+
+/// Rule OPROTO (M1): the [[Prototype]] a builtin-made receiver `t` is born
+/// with, as the exact token of that prototype object (a function's
+/// `Function.prototype`, an array's `Array.prototype`, a builtin object's
+/// its builtin's or its realm declaration's), which `proto_node` seeds its
+/// chain with; that token's own chain is the realm's (`Object.prototype`).
+/// `None`: the receiver's chain starts at %Object.prototype% itself
+/// (`ObjectProto`), or at a prototype the model does not describe, which
+/// keeps the family read of its kind (`seed_family`).
+pub(crate) fn intrinsic_proto_seeds(m: &mut Model, t: Tok) -> Vec<Tok> {
+    if let Some(name) = born_realm_proto(m, t) {
+        return vec![loads::realm_proto_tok(m, name)];
+    }
+    if any_iterator(m, t) {
+        // An iterator of unknown kind is one of the realm's iterators: its
+        // prototype is one the realm declares to inherit %IteratorPrototype%
+        // (ECMA-262 27.1.2: every built-in iterator prototype does).
+        let names: Vec<&'static str> = crate::native_effects::realm()
+            .iter()
+            .filter(|e| {
+                e.kind == perry_hir::realm_manifest::RealmKind::Prototype
+                    && e.proto == Some("%IteratorPrototype%")
+            })
+            .map(|e| e.name)
+            .collect();
+        return names
+            .into_iter()
+            .map(|n| loads::realm_proto_tok(m, n))
+            .collect();
+    }
+    intrinsic_proto_seed(m, t).into_iter().collect()
+}
+
+/// Is `t` an iterator a builtin made whose kind the model does not know
+/// (`members::ANY_ITERATOR`)?
+fn any_iterator(m: &Model, t: Tok) -> bool {
+    match &m.toks[t as usize] {
+        TokKind::Obj(_, _) if m.virt_protos.contains_key(&t) => false,
+        TokKind::Obj(tm, _) => matches!(
+            &m.tmpls[*tm as usize].kind,
+            TmplKind::BObj { what, .. } if *what == members::ANY_ITERATOR
+        ),
+        _ => false,
+    }
+}
+
+/// Rule OPROTO (M1): the [[Prototype]] the realm declares for intrinsic
+/// prototype `p` (`NativeProto` with a realm `Prototype` declaration): its
+/// token, `Ok(None)` for null; `Err(())` where the realm declares none.
+pub(crate) fn declared_proto(m: &mut Model, p: Tok) -> Result<Option<Tok>, ()> {
+    let TokKind::NativeProto(n, _) = &m.toks[p as usize] else {
+        return Err(());
+    };
+    let e = match n.starts_with('%') {
+        true => members::realm_entry(n),
+        false => members::realm_entry(&format!("{n}.prototype")),
+    };
+    match e.filter(|e| e.kind == perry_hir::realm_manifest::RealmKind::Prototype) {
+        Some(e) => Ok(e.proto.map(|q| loads::realm_proto_tok(m, q))),
+        None => Err(()),
+    }
+}
