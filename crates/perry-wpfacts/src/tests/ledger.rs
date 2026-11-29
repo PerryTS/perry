@@ -397,7 +397,7 @@ verdict_test!(
     builtin_receiver,
     BuiltinReceiver,
     "q",
-    r#"function f() {} console.log((f as any).q);"#
+    r#"function* f() {} console.log((f as any).q);"#
 );
 verdict_test!(
     receiver_not_a_layout,

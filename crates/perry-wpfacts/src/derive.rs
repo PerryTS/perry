@@ -2898,6 +2898,28 @@ fn judge(
                 receivers.push(m.tok_name(t));
                 callee.extend(ns_call_binding(m, t, s.key));
             }
+            // FNPROTO1: a read or call on a program function value or a
+            // bound one (`builtins::program_fn_chain_member`) of a key its
+            // own keys lack: a method of %Function.prototype% (`f.bind(
+            // this )`, `f.call( x )`) is the realm's method, a key the
+            // chain lacks is `undefined` (10.1.8.1), with no write of the
+            // key onto a builtin prototype (where the model's builtin
+            // prototypes collapse) or through ⊤. A method read is a native
+            // arm (the site stays generic); an absent call is the
+            // TypeError arm (13.3.6.2 EvaluateCall, 7.3.14), as for a
+            // builtin function value (R9READ10).
+            TokKind::Func(..) | TokKind::Bound(_)
+                if crate::builtins::program_fn_chain_member(m, t, s.key).is_some()
+                    && object_proto_unwritten(m, s.key)
+                    && builtin_protos_unwritten(m, None, s.key).is_ok() =>
+            {
+                receivers.push(m.tok_name(t));
+                match crate::builtins::program_fn_chain_member(m, t, s.key) {
+                    Some(true) => native_arms += 1,
+                    _ if s.is_call => throw_arms += 1,
+                    _ => own_or_absent += 1,
+                }
+            }
             other => {
                 receivers.push(m.tok_name(t));
                 let _ = other;

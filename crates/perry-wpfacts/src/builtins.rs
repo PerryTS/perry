@@ -3864,6 +3864,52 @@ pub(crate) fn builtin_fn_proto_method(m: &Model, t: Tok, a: Atom) -> bool {
         && builtin_value_untouched(m, t, a)
 }
 
+/// FNPROTO1: the key `a` a program function value reads off its chain.
+/// A program function `t` (`Func`: a function declaration, expression,
+/// arrow or method body) born with %Function.prototype% as its
+/// [[Prototype]] (`born_with_function_proto`: no generator or async
+/// function, whose prototype is another intrinsic, 27.3.3, 27.7.3; 10.2.3
+/// OrdinaryFunctionCreate step 1) is an ordinary function object with own
+/// `length` and `name` (10.2.9,
+/// 10.2.8) and, for a constructor, `prototype` (10.2.5 MakeConstructor):
+/// every other own key is one the program stores, which the solve holds.
+/// A bound function `t` (`Bound`) has own `length` and `name` (20.2.3.2)
+/// and its root target's [[Prototype]] (10.4.1.3 BoundFunctionCreate step
+/// 2): the root must be a program function whose prototype no operation
+/// changed. `Some(true)`: `a` names a method of that chain (`call`,
+/// `apply`, `bind`, `toString`, ...: `members::member(Function, a)` a
+/// builtin function); `Some(false)`: the chain lacks `a` and so does `t`
+/// (10.1.8.1 OrdinaryGet: `undefined`). No store, accessor, escape or hard
+/// operation reached `a` on `t` (`builtin_value_untouched`). The caller
+/// adds that no builtin prototype is written under `a`. `None`: undecided
+/// (an own key, a touched value, unknown code holding the realm,
+/// interpreted code).
+pub(crate) fn program_fn_chain_member(m: &Model, t: Tok, a: Atom) -> Option<bool> {
+    if m.unit_mode || m.realm_held || m.interp_runs || m.is_private_atom(a) {
+        return None;
+    }
+    let root = bound_root(m, t);
+    if !matches!(m.toks[root as usize], TokKind::Func(f, _) if born_with_function_proto(m, f))
+        || !matches!(m.toks[t as usize], TokKind::Func(..) | TokKind::Bound(_))
+    {
+        return None;
+    }
+    let name = m.atoms[a as usize].as_str();
+    if matches!(name, "length" | "name" | "prototype") {
+        return None;
+    }
+    let root_chain_kept = root == t
+        || (!m.super_relink.contains(&root) && !m.is_escaped(root) && !m.hard.contains_key(&root));
+    if !root_chain_kept || !builtin_value_untouched(m, t, a) {
+        return None;
+    }
+    match members::member(Family::Function, name) {
+        Some(Mem::Fn) => Some(true),
+        None => Some(false),
+        Some(_) => None,
+    }
+}
+
 /// No store, accessor, `__proto__` store, escape or hard operation reaches
 /// key `a` on the builtin function value `t` in the solve.
 fn builtin_value_untouched(m: &Model, t: Tok, a: Atom) -> bool {
