@@ -26,7 +26,7 @@ use crate::array::ArrayHeader;
 ///
 /// # Safety
 /// `name_ptr..name_ptr + name_len` is readable UTF-8.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_intrinsic_prototype(name_ptr: *const u8, name_len: usize) -> f64 {
     match std::str::from_utf8(std::slice::from_raw_parts(name_ptr, name_len)) {
         Ok(name) => crate::object::builtin_prototype_value(name),
@@ -61,7 +61,7 @@ fn init_slots(
 ///
 /// # Safety
 /// `proto` is a live value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_slots_object_alloc(class_id: u32, proto: f64, slots: u32) -> f64 {
     let Some(proto) = any_object(proto) else {
         return undefined();
@@ -82,7 +82,7 @@ pub unsafe extern "C" fn js_perry_slots_object_alloc(class_id: u32, proto: f64, 
 ///
 /// # Safety
 /// `value` is a live value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_slots_init(value: f64, slots: u32) -> i32 {
     let Some(obj) = any_object(value) else {
         return 1;
@@ -109,7 +109,7 @@ pub unsafe extern "C" fn js_perry_slots_init(value: f64, slots: u32) -> i32 {
 ///
 /// # Safety
 /// `value` is a live value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_slots(value: f64) -> *mut ArrayHeader {
     let Some(obj) = any_object(value) else {
         return std::ptr::null_mut();
@@ -146,7 +146,7 @@ pub unsafe extern "C" fn js_perry_slots(value: f64) -> *mut ArrayHeader {
 ///
 /// # Safety
 /// `value` is a live value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_object_class_id(value: f64) -> u32 {
     any_object(value).map_or(0, |obj| (*obj).class_id)
 }

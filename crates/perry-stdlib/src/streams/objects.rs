@@ -22,7 +22,7 @@ use perry_runtime::native_class_ids as ids;
 use perry_runtime::native_payload::{self, NativePayloadFamily, PayloadPrototype};
 
 #[allow(improper_ctypes)]
-extern "C" {
+unsafe extern "C" {
     #[link_name = "js_perry_intrinsic_prototype"]
     fn provider_intrinsic_prototype(name_ptr: *const u8, name_len: usize) -> f64;
     #[link_name = "js_perry_slots_object_alloc"]
