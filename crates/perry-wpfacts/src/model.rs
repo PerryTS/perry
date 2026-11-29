@@ -2143,6 +2143,15 @@ pub struct Model {
     /// the class that declares that setter (`None`: not resolved: a problem);
     /// checked against the solved prototypes (`derive::rule_m_problem`).
     pub rule_s: FxHashMap<TmplId, Vec<(Atom, Option<TmplId>)>>,
+    /// RULEM2: the classes `Q` with followed calls (`rule_m`) that a class
+    /// below overrides (`Gen::settle_rule_m`): their birth is the birth with
+    /// every followed call taken as a leak (`CtorPhase::same_birth`, or that
+    /// phase itself), the same whichever method the call runs.
+    pub rule_m_free: crate::pts::FxHashSet<TmplId>,
+    /// RULEM2: the classes whose own birth keys were taken with the parent
+    /// chain leaking `this` (`Gen::compute_birth_keys`, `parent_chain_leaks`):
+    /// none of them is definite or an inert key.
+    pub birth_parent_leaks: crate::pts::FxHashSet<TmplId>,
     pub field_any: FxHashMap<Tok, NodeId>,
     /// JSON tree positions (`solve::json_pos`): the position class each
     /// JSON token stands for. A fact of the token, keyed by the token.

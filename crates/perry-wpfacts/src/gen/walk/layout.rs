@@ -67,6 +67,11 @@ impl<'a> Gen<'a> {
         // before the solve, when a parent value not yet settled counts as a
         // leak; `settle_parent_layouts` recomputes these keys once it is.
         let parent_leaks = !self.parent_pending(tm) && self.parent_chain_leaks(tm);
+        if parent_leaks {
+            self.m.birth_parent_leaks.insert(tm);
+        } else {
+            self.m.birth_parent_leaks.remove(&tm);
+        }
         // A parent constructor that may add a key out of the layout's order
         // leaves the instance ordered by an overflow: every key this class
         // adds then gets an entry there, so none is created by a bare store
@@ -545,8 +550,10 @@ impl<'a> Gen<'a> {
                     })
             });
             if !overridden {
+                self.m.rule_m_free.remove(&tm);
                 continue;
             }
+            self.m.rule_m_free.insert(tm);
             let (mi, c) = by_tm[&tm];
             let shapes = crate::ctor_phase::plain_shapes(&modules[mi].1.classes);
             let off = crate::ctor_phase::analyze_in_present_m(
