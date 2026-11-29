@@ -7,8 +7,8 @@ use crate::lower_decl::body_stmt::detect::{
 ///
 /// Lower to a getReader/read loop so the body sees Uint8Array
 /// chunks. Detect by checking the iterable's registered native
-/// instance type. `None` falls through to the generic async-iterator
-/// path if not a ReadableStream.
+/// instance type. `None` declines the ReadableStream path and lets the
+/// caller continue dispatch (iterator protocol, then the generic async path).
 pub(super) fn lower_web_stream_for_await(
     ctx: &mut LoweringContext,
     stmt: &ast::Stmt,

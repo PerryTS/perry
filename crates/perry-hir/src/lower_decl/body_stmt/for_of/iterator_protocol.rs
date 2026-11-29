@@ -13,7 +13,7 @@ use crate::lower_decl::helpers::{
 /// function* / async function*. Without this path the for-of falls
 /// through to the array-index desugar which segfaults on a real
 /// iterator object. Mirrors `lower::lower_stmt`'s ForOf branch.
-/// `None` when the iterable takes the array-index desugar instead.
+/// `None` declines this path and leaves driver selection to `lower_for_of_stmt`.
 pub(super) fn lower_iterator_protocol_for_of(
     ctx: &mut LoweringContext,
     stmt: &ast::Stmt,
