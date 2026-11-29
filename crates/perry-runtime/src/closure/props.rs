@@ -531,8 +531,10 @@ pub(crate) unsafe fn prototype_slot_take(ptr: usize) -> Option<f64> {
 }
 
 /// Store `prototype` in the function's slot: false (nothing stored) when it
-/// has no slot or its bag holds the key (a redefinition with other
-/// attributes moved it there).
+/// has no slot, its bag holds the key (a redefinition with other attributes
+/// moved it there), or it is a generator whose original prototype is not
+/// born yet: the caller's bag birth keeps that original for the instances
+/// born before this store.
 ///
 /// # Safety
 /// `ptr` is a proven, live closure cell.
@@ -541,17 +543,11 @@ pub(crate) unsafe fn prototype_slot_store(ptr: usize, value: f64) -> bool {
     if slot.is_null() {
         return false;
     }
-    if *slot == crate::value::TAG_HOLE {
-        if bag_holds_prototype(ptr) {
-            return false;
-        }
-        // An unmade generator original is first born with the bag, which
-        // keeps it for the instances born before this store.
-        if closure_has_generator_body(ptr as *const ClosureHeader) && !has_store(ptr) {
-            let _no_move = crate::gc::GcSuppressScope::new();
-            let _ = crate::object::generator_function_prototype_of(ptr);
-            return has_store(ptr) && prototype_slot_store(ptr, value);
-        }
+    if *slot == crate::value::TAG_HOLE
+        && (bag_holds_prototype(ptr)
+            || closure_has_generator_body(ptr as *const ClosureHeader) && !has_store(ptr))
+    {
+        return false;
     }
     let c = ptr as *mut super::ClosureHeader;
     *slot = value.to_bits();
