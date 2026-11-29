@@ -322,6 +322,7 @@ impl Parser {
 
 /// The derived part of an analysable regex literal (rule RT).
 #[derive(Clone, Debug)]
+// fields describe the regex tail analysis and are read by only some of its consumers
 #[allow(dead_code)]
 pub(crate) struct Tail {
     /// The characters what precedes group k may end with (none in C), C,

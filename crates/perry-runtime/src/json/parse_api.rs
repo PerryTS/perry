@@ -813,7 +813,7 @@ pub(crate) enum TapeMode {
 /// exercise every stringify / equality / compare consumer arm
 /// across both representations. Cached so the per-parse-call cost
 /// is one relaxed atomic load.
-// #854: SSO-emission gate retained for the JSON parse fast path
+// #854: no caller since the SSO default flip; PERRY_SSO_FORCE no longer gates emission
 #[allow(dead_code)]
 pub(crate) fn sso_emit_enabled() -> bool {
     use std::sync::OnceLock;

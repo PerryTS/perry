@@ -1926,7 +1926,7 @@ pub(super) fn mark_mutable_registered_roots_with_sources(
 /// Run legacy copy-only root scanners. When evacuation is enabled,
 /// every discovered root is pinned because the scanner API gives us no
 /// slot to rewrite after forwarding.
-#[allow(dead_code)]
+#[allow(dead_code)] // runs the legacy copy-only root scanners; no collector path calls it
 pub(super) fn mark_registered_roots(
     valid_ptrs: &ValidPointerSet,
     pin_discoveries: bool,

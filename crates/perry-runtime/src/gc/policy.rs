@@ -486,6 +486,7 @@ impl DeferredGcRequest {
 }
 
 #[derive(Clone, Copy)]
+// diagnostics: built and read only under perry_diagnostics (the GC cycle-JSON trace)
 #[cfg_attr(not(perry_diagnostics), allow(dead_code))]
 pub(super) struct GcStepSnapshot {
     pub(super) arena_step_bytes: usize,

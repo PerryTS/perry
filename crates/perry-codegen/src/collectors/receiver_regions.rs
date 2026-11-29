@@ -170,6 +170,7 @@ pub(crate) enum FactBoundary {
     ColdArmRefresh,
     /// Nothing removes or downgrades it.
     #[allow(dead_code)]
+    // claim kind of the receiver-region model (#9254); no table constructs it
     Never,
 }
 
@@ -1259,6 +1260,7 @@ impl ReceiverDescriptorTable {
     }
 
     /// Whether any cold-arm entry is active (the call-emission backstop).
+    // cold-arm entry query from the descriptor-read work; no call-emission site uses it
     #[allow(dead_code)]
     pub(crate) fn has_cold_arm_entries(&self) -> bool {
         self.entries.iter().any(|entry| {
@@ -1267,6 +1269,7 @@ impl ReceiverDescriptorTable {
     }
 
     /// The `valid` slots of every active cold-arm entry.
+    // cold-arm entry query from the descriptor-read work; no call-emission site uses it
     #[allow(dead_code)]
     pub(crate) fn cold_arm_valid_slots(&self) -> Vec<String> {
         self.entries
@@ -1408,6 +1411,8 @@ pub(crate) fn violations_for(
 ///
 /// Returns the *first* reason found; an expression can qualify several ways
 /// and the caller only needs to know the region ends.
+// wrapper without a trusted-operation callback; callers use
+// expr_region_ender_with_trusted_operation
 #[allow(dead_code)]
 pub(crate) fn expr_region_ender(e: &Expr, is_inert: &dyn Fn(&Expr) -> bool) -> Option<RegionEnder> {
     expr_region_ender_with_trusted_operation(e, is_inert, &|_| None)

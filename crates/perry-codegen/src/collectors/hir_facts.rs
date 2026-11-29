@@ -251,7 +251,7 @@ pub(crate) struct MaterializationHazardFacts {
     pub initially_known_hazard_locals: HashSet<u32>,
 }
 
-#[allow(dead_code)]
+#[allow(dead_code)] // accessor set over TypeFacts; each codegen pass reads a subset
 impl TypeFacts {
     pub(crate) fn integer_locals(&self) -> &HashSet<u32> {
         &self.representation.integer_locals

@@ -126,7 +126,7 @@ pub(crate) extern "C" fn thunk_hono_render_to_readable_stream(
 }
 
 /// `undefined` helper for any export we deliberately don't back.
-#[allow(dead_code)]
+#[allow(dead_code)] // spare thunk for hono exports we do not back; none maps to it
 pub(crate) extern "C" fn thunk_hono_undefined(
     _closure: *const ClosureHeader,
     _this: crate::closure::JsThis,

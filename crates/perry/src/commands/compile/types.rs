@@ -39,11 +39,11 @@ pub struct CompileResult {
     /// Native executable link-cache status for this build. `None` for
     /// non-executable outputs and non-native targets that do not use the
     /// executable linker path.
-    #[allow(dead_code)]
+    #[allow(dead_code)] // filled by build_cache.rs for the build report; no reader in the CLI
     pub link_cache_stats: Option<LinkCacheStats>,
     /// Native executable build-level no-op status. `Some` for native executable
     /// compile attempts; `None` for targets that bypass the native linker path.
-    #[allow(dead_code)]
+    #[allow(dead_code)] // filled by build_cache.rs for the build report; no reader in the CLI
     pub build_cache_stats: Option<BuildCacheStats>,
 }
 

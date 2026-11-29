@@ -407,11 +407,13 @@ pub fn set_unselected_tint_color(bar_handle: i64, r: f64, g: f64, b: f64, a: f64
     apply_styling(bar_handle);
 }
 
+// references BottomNavState.bar_view so the field is not reported unread; nothing calls it
 #[allow(dead_code)]
 fn _touch(state: &BottomNavState) -> *const AnyObject {
     Retained::as_ptr(&state.bar_view) as *const AnyObject
 }
 
+// references ItemViews.container so the field is not reported unread; nothing calls it
 #[allow(dead_code)]
 fn _touch_item(item: &ItemViews) -> *const AnyObject {
     Retained::as_ptr(&item.container) as *const AnyObject

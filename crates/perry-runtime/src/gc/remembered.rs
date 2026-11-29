@@ -551,12 +551,12 @@ impl OldToYoungRememberedRebuildState {
     }
 }
 
-#[allow(dead_code)]
+#[allow(dead_code)] // unbounded rebuild; the incremental rebuild state replaced it
 fn rebuild_retained_old_to_young_remembered_set(require_marked: bool) -> StickyRememberedSet {
     OldToYoungRememberedRebuildState::new(require_marked).finish_unbounded()
 }
 
-#[allow(dead_code)]
+#[allow(dead_code)] // unbounded rebuild; the incremental rebuild state replaced it
 pub(super) fn rebuild_live_old_to_young_remembered_set() -> StickyRememberedSet {
     rebuild_retained_old_to_young_remembered_set(true)
 }

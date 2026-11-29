@@ -15,7 +15,7 @@ pub(crate) enum Prototype {
     Object,
     Null,
     Serial(u64),
-    #[allow(dead_code)]
+    #[allow(dead_code)] // image-resident prototype case of the layout model; never constructed
     Image {
         serial: u64,
         cell: String,
@@ -41,7 +41,7 @@ pub(crate) struct LayoutFacts {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SymbolKeys {
     /// The realm's image symbol cells (the realm owns the symbols).
-    #[allow(dead_code)]
+    #[allow(dead_code)] // realm-owned symbol cells case of the key model; never constructed
     Realm,
     /// The runtime's own symbol atoms: the well-known atoms by index and
     /// node's library symbols by number. The image list holds `undefined` in

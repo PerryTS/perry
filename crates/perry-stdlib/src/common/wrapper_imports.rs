@@ -31,6 +31,7 @@ macro_rules! wrapper_symbols {
 macro_rules! wrapper_symbols {
     ($(fn $name:ident($($arg:ident: $ty:ty),* $(,)?) $(-> $ret:ty)?;)*) => {
         $(
+            // macro-emitted weak stub; each build calls the subset its modules use
             #[allow(dead_code, unused_variables, clippy::too_many_arguments)]
             #[no_mangle]
             #[linkage = "weak"]

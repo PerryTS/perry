@@ -38,7 +38,7 @@ fn run(h: &[(String, Module)], unit: bool) -> ProgramFacts {
     }
 }
 
-#[allow(dead_code)]
+#[allow(dead_code)] // test helper reading a `this.<key>` site; no dead_fn test calls it
 /// The read `this.<key>` in module `a.ts`.
 fn read_site<'a>(pf: &'a ProgramFacts, key: &str) -> &'a crate::SiteFacts {
     let mi = pf

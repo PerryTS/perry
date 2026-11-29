@@ -26,13 +26,17 @@ pub(crate) mod act {
     /// Data in an inline list slot: `loc` = list position.
     pub(crate) const DATA_INLINE: u8 = 1;
     /// Data in a lane slot of the given representation (I32/F64/Any): `loc` = list position.
+    // entry kind of the chain layout; the builder emits only DATA_INLINE and ACCESSOR
     #[allow(dead_code)]
     pub(crate) const DATA_LANE_I32: u8 = 2;
+    // entry kind of the chain layout; the builder emits only DATA_INLINE and ACCESSOR
     #[allow(dead_code)]
     pub(crate) const DATA_LANE_F64: u8 = 3;
+    // entry kind of the chain layout; the builder emits only DATA_INLINE and ACCESSOR
     #[allow(dead_code)]
     pub(crate) const DATA_LANE_ANY: u8 = 4;
     /// Data in an overflow entry: `loc` = entry number.
+    // entry kind of the chain layout; the builder emits only DATA_INLINE and ACCESSOR
     #[allow(dead_code)]
     pub(crate) const DATA_OVF: u8 = 5;
     /// Accessor pair: the getter runs with the ORIGINAL receiver.
@@ -43,7 +47,7 @@ pub(crate) mod act {
 }
 
 /// Overflow-location bit in `ChainEntry::loc`.
-#[allow(dead_code)]
+#[allow(dead_code)] // overflow-location bit of ChainEntry::loc; no builder sets it
 pub(crate) const LOC_OVF: u32 = 1 << 31;
 /// The empty bucket's key word: no property key has all-zero bits.
 pub(crate) const EMPTY_KEY: u64 = 0;
@@ -67,7 +71,7 @@ pub(crate) struct ChainEntry {
     pub(crate) enumerable: bool,
 }
 
-#[allow(dead_code)]
+#[allow(dead_code)] // empty bucket value; the table fills buckets through EMPTY_KEY instead
 const EMPTY_ENTRY: ChainEntry = ChainEntry {
     key_bits: EMPTY_KEY,
     holder: ptr::null_mut(),
@@ -143,7 +147,7 @@ pub(crate) enum Found {
     /// Nearest holder of the key.
     Hit(ChainEntry),
     /// A TEXT entry with the same hash: the exact compare decides (cold).
-    #[allow(dead_code)]
+    #[allow(dead_code)] // text-key lookup result; the lookup builds it only for non-atom keys
     Text(ChainEntry),
     /// Not on the chain below `boundary`; null boundary = proven absent.
     Miss(*mut ChainNode),

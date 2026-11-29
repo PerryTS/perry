@@ -284,6 +284,8 @@ struct EhFrameImage {
     fde_index: Vec<(u64, u64, gimli::EhFrameOffset)>,
     /// Image load address (mach header) — compact-unwind offsets are
     /// relative to it.
+    // the stored function addresses already include it after parse_unwind_info; nothing reads the
+    // field
     #[allow(dead_code)]
     image_base: u64,
     /// Sorted (function_addr, compact encoding) — one entry per function,
@@ -305,6 +307,7 @@ struct EhFrameImage {
     hdr_addr: u64,
     /// The `.eh_frame_hdr` segment's bytes (empty without one), for the
     /// `Error.stack` capture's direct table search (`eh_walker_trace.rs`).
+    // meant for the Error.stack table search; eh_walker_trace.rs does not read it
     #[allow(dead_code)]
     hdr_bytes: &'static [u8],
 }

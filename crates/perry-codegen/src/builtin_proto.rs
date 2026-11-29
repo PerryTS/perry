@@ -361,13 +361,14 @@ pub(crate) fn lower_namespace_guard(
 /// fold, type, NaN-box tag, header type byte), so its methods are `family`'s
 /// builtins while `Pristine(family)` holds. The check is one load and one
 /// loads and one compare: Leaf, NoCollect, NoThrow.
-#[allow(dead_code)]
+#[allow(dead_code)] // its only emitter is emit_pristine_receiver, which has no caller
 pub(crate) enum PristineReceiverFact {
     Intrinsic(BuiltinProto),
 }
 
 /// `i1`: true when the fact HOLDS (the direct body is admitted). Emits no
 /// call besides the `llvm.expect` hint on the intrinsic test.
+// guard emitter whose call sites went with the pristine-proto bytes (object model step 3)
 #[allow(dead_code)]
 pub(crate) fn emit_pristine_receiver(
     ctx: &mut crate::expr::FnCtx<'_>,

@@ -7,6 +7,7 @@
 
 #![cfg_attr(
     not(any(feature = "intl-namespace", feature = "intl-datetime")),
+    // without intl-namespace/intl-datetime no Intl constructor reaches these helpers
     allow(dead_code, unused_imports)
 )]
 

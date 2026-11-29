@@ -28,6 +28,7 @@ type RegisterFn = unsafe extern "C" fn(NapiEnv, NapiValue) -> NapiValue;
 /// The program's addon manifest and, for sidecar payloads, their root.
 struct ProgramManifest {
     #[cfg_attr(target_os = "wasi", allow(dead_code))]
+    // wasi has no sidecar root to resolve against
     root: PathBuf,
     data: SidecarManifest,
 }

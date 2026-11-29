@@ -251,6 +251,7 @@ fn register_exit_dump() {
 /// `TRANSITION_CACHE_SIZE = 16384` entries, one edge per slot, so a working
 /// set wider than that evicts live edges and every eviction costs a fresh
 /// keys array and a fresh ShapeId.
+// built only by the shape-mint-diag census
 #[cfg_attr(not(feature = "shape-mint-diag"), allow(dead_code))]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum TcMiss {

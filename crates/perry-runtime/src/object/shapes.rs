@@ -7334,12 +7334,12 @@ pub(crate) struct SnapShapeState {
     /// Only the image capture reads them.
     #[cfg_attr(
         not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")),
-        allow(dead_code)
+        allow(dead_code) // read only by the linux x86_64 gnu image capture
     )]
     unique: u64,
     #[cfg_attr(
         not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")),
-        allow(dead_code)
+        allow(dead_code) // read only by the linux x86_64 gnu image capture
     )]
     serial: u64,
 }

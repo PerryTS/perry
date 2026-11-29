@@ -383,6 +383,7 @@ pub(crate) fn read_string_header_bytes(ptr: *mut StringHeader) -> Option<Vec<u8>
     read_bytes(handle).map(<[u8]>::to_vec)
 }
 
+// _force_*_link: references js_promise_reason to force its link; nothing calls it
 #[allow(dead_code)]
 pub(crate) unsafe fn _force_promise_reason_link(p: *mut Promise) -> f64 {
     js_promise_reason(p)

@@ -140,6 +140,7 @@ pub(crate) fn gc_verify_mark_enabled() -> bool {
 }
 
 #[derive(Clone, Copy, Default)]
+// diagnostics: built and read only under perry_diagnostics (the GC cycle-JSON trace)
 #[cfg_attr(not(perry_diagnostics), allow(dead_code))]
 pub(super) struct RememberedSetTraceStats {
     pub(super) entries_scanned: usize,
@@ -466,6 +467,7 @@ impl RootSourceSlotTraceStats {
 }
 
 #[derive(Clone, Copy, Default)]
+// diagnostics: built and read only under perry_diagnostics (the GC cycle-JSON trace)
 #[cfg_attr(not(perry_diagnostics), allow(dead_code))]
 pub(super) struct NativeStackFallbackTraceStats {
     pub(super) decision: ConservativeStackScanDecision,
@@ -813,6 +815,7 @@ pub(super) struct GcPauseStepTrace {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+// diagnostics: built and read only under perry_diagnostics (the GC cycle-JSON trace)
 #[cfg_attr(not(perry_diagnostics), allow(dead_code))]
 pub(super) enum AllocatorMaintenanceStatus {
     Skipped,
@@ -833,6 +836,7 @@ impl AllocatorMaintenanceStatus {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+// diagnostics: built and read only under perry_diagnostics (the GC cycle-JSON trace)
 #[cfg_attr(not(perry_diagnostics), allow(dead_code))]
 pub(super) enum AllocatorMaintenanceReason {
     OrdinaryBudgeted,
@@ -859,6 +863,7 @@ impl AllocatorMaintenanceReason {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+// diagnostics: built and read only under perry_diagnostics (the GC cycle-JSON trace)
 #[cfg_attr(not(perry_diagnostics), allow(dead_code))]
 pub(super) struct AllocatorMaintenanceEvent {
     pub(super) status: AllocatorMaintenanceStatus,
@@ -867,6 +872,7 @@ pub(super) struct AllocatorMaintenanceEvent {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+// diagnostics: built and read only under perry_diagnostics (the GC cycle-JSON trace)
 #[cfg_attr(not(perry_diagnostics), allow(dead_code))]
 pub(super) struct AllocatorMaintenanceTrace {
     pub(super) malloc_trim: Option<AllocatorMaintenanceEvent>,
@@ -876,6 +882,7 @@ pub(super) struct AllocatorMaintenanceTrace {
     pub(super) allocator_purge: Option<AllocatorMaintenanceEvent>,
 }
 
+// diagnostics: built and read only under perry_diagnostics (the GC cycle-JSON trace)
 #[cfg_attr(not(perry_diagnostics), allow(dead_code))]
 pub(super) struct GcCycleTrace {
     pub(super) collection_kind: GcCollectionKind,

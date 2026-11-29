@@ -705,7 +705,7 @@ pub(crate) fn catch_js<F: FnOnce() -> f64>(f: F) -> Result<f64, crate::exception
     crate::exception::catch_thrown(f)
 }
 
-// #854: diagnostics_channel captured-error helper retained for the subsystem
+// #854: no caller; the captured-error thunk was added with diagnostics_channel and never wired
 #[allow(dead_code)]
 pub(crate) extern "C" fn throw_captured_error(
     closure: *const ClosureHeader,
@@ -1578,7 +1578,7 @@ thread_local! {
     pub(crate) static DIAG_NOOP_CLOSURE: RefCell<Option<*mut ClosureHeader>> = const { RefCell::new(None) };
 }
 
-// #854: diagnostics_channel noop-closure helper retained for the subsystem
+// #854: no caller; the slot stays None and only the GC visitor in node_submodules/mod.rs reads it
 #[allow(dead_code)]
 pub(crate) fn ensure_diag_noop_closure() -> *mut ClosureHeader {
     DIAG_NOOP_CLOSURE.with(|slot| {

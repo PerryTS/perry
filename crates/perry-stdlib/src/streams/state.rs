@@ -35,14 +35,14 @@ macro_rules! stream_ref {
             /// The ref a JS value names (a ref that matches no record when the
             /// value is no stream-family handle).
             #[inline]
-            #[allow(dead_code)]
+            #[allow(dead_code)] // emitted for every stream table; each table uses a subset
             pub(crate) fn from_value(value: f64) -> Self {
                 Self(stream_id(value))
             }
 
             /// The JS value of this ref.
             #[inline]
-            #[allow(dead_code)]
+            #[allow(dead_code)] // emitted for every stream table; each table uses a subset
             pub(crate) fn value(self) -> f64 {
                 stream_value(self.0)
             }
@@ -626,7 +626,7 @@ macro_rules! accessors {
 
         /// True while `r` names a record.
         #[inline]
-        #[allow(dead_code)]
+        #[allow(dead_code)] // emitted for every stream table; each table uses a subset
         pub(super) fn $exists(r: $ref) -> bool {
             $table.lock().unwrap().contains_key(&r.0)
         }

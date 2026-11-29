@@ -133,6 +133,7 @@ impl Default for EvacuationPolicyDecision {
 }
 
 #[derive(Clone, Copy, Default)]
+// diagnostics: built and read only under perry_diagnostics (the GC cycle-JSON trace)
 #[cfg_attr(not(perry_diagnostics), allow(dead_code))]
 pub(super) struct SweepTraceStats {
     pub(super) dead_bytes: u64,
@@ -753,6 +754,7 @@ pub(super) fn sweep_with_age_bump(do_age_bump: bool) -> SweepTraceStats {
     sweep_with_age_bump_and_old_reclaim_targets(do_age_bump, false, None, true)
 }
 
+// unbounded sweep with a malloc toggle; the stepped sweep state machine replaced it
 #[allow(dead_code)]
 pub(super) fn sweep_with_age_bump_and_malloc(
     do_age_bump: bool,
@@ -822,6 +824,7 @@ fn sweep_with_age_bump_and_old_reclaim_targets(
     state.finish_unbounded()
 }
 
+// unbounded sweep from before sweeping was sliced into steps; kept as the legacy reference
 #[allow(dead_code)]
 fn legacy_sweep_with_age_bump_and_old_reclaim_targets(
     do_age_bump: bool,
