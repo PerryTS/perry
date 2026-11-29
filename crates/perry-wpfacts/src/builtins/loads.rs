@@ -1443,8 +1443,27 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 if opaque_written(m, t, a, NativeMiss::Load(dst)) {
                     return opaque_member(m, dst);
                 }
-                let o = m.tok(TokKind::Builtin(ns));
-                m.add_tok(dst, o);
+                // `Module._cache` / `Module._extensions` are the objects
+                // `require.cache` / `require.extensions` are (runtime
+                // `module_cjs_cache_value`, `module_cjs_extensions_value`,
+                // which the CommonJS support module's install replaces):
+                // what the program's require reaches there.
+                match ns {
+                    BuiltinNs::Module("node:module._cache") => {
+                        let _ = require_parts(m);
+                        let cache = m.cjs_cache;
+                        m.edge(cache, dst);
+                    }
+                    BuiltinNs::Module("node:module._extensions") => {
+                        let _ = require_parts(m);
+                        let ext = m.cjs_ext;
+                        m.edge(ext, dst);
+                    }
+                    _ => {
+                        let o = m.tok(TokKind::Builtin(ns));
+                        m.add_tok(dst, o);
+                    }
+                }
             }
             // An accessor the object holds or inherits (`performance
             // .timeOrigin`, on `Performance.prototype`) with a declared

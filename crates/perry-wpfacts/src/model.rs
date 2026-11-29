@@ -1842,6 +1842,9 @@ pub struct Model {
     /// `FactsConfig::json_positions`: `JSON.parse` results are position
     /// classes (`solve::json_pos`); off, one token per parse.
     pub json_positions: bool,
+    /// `FactsConfig::node_addons`: a computed `require` may load a `.node`
+    /// addon.
+    pub node_addons: bool,
     /// Diagnostic of the optimistic JSON-key rule: the read results and
     /// store sources it applied to (`true`: a store), reported with the
     /// solve profile.
