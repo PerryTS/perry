@@ -173,6 +173,7 @@ pub(crate) enum Found {
     /// Nearest holder of the key.
     Hit(*const ChainEntry),
     /// A TEXT entry with the same hash: the exact compare decides (cold).
+    #[allow(dead_code)] // callers match on the variant alone; the entry pointer is never read
     Text(*const ChainEntry),
     /// Not on the chain below `boundary`; null boundary = proven absent.
     Miss(*mut ChainNode),
