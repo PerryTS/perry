@@ -685,6 +685,98 @@ fn module_object(m: &Model, t: Tok, key: &str) -> Option<BuiltinNs> {
         .and_then(super::node_module)
 }
 
+/// The value of a realm reference to node module object `ns` (a member a
+/// declaration gives as `ref(...)` of a namespace: `node:module._cache`,
+/// `node:inspector.default`): that object. `Module._cache` /
+/// `Module._extensions` (the node:module namespace's and the Module
+/// function's own members alike) are the objects `require.cache` /
+/// `require.extensions` are (runtime `module_cjs_cache_value`,
+/// `module_cjs_extensions_value`, which the CommonJS support module's
+/// install replaces): what the program's require reaches there.
+pub(crate) fn module_object_value(m: &mut Model, ns: BuiltinNs, dst: NodeId) {
+    match ns {
+        BuiltinNs::Module("node:module._cache") => {
+            let _ = require_parts(m);
+            let cache = m.cjs_cache;
+            m.edge(cache, dst);
+        }
+        BuiltinNs::Module("node:module._extensions") => {
+            let _ = require_parts(m);
+            let ext = m.cjs_ext;
+            m.edge(ext, dst);
+        }
+        _ => {
+            let o = m.tok(TokKind::Builtin(ns));
+            m.add_tok(dst, o);
+        }
+    }
+}
+
+/// The declared own keys of the realm declaration `e`, as model keys (a
+/// symbol key `@@x` spelled `WK_PREFIX x`), that `key` may name.
+pub(crate) fn declared_own_keys(
+    m: &Model,
+    e: &'static perry_hir::realm_manifest::RealmEntry,
+    key: Key,
+) -> Vec<String> {
+    e.own
+        .iter()
+        .map(|o| match o.key.strip_prefix("@@") {
+            Some(wk) if o.symbol => format!("{WK_PREFIX}{wk}"),
+            _ => o.key.to_string(),
+        })
+        .filter(|n| !Model::proto_link(n) && m.key_may_name_str(key, n))
+        .collect()
+}
+
+/// The realm declaration of a host object or builtin function token whose
+/// own properties the model does not list as fields (a node module object,
+/// a function the realm declares with enumerable own members: the Module
+/// function's statics).
+pub(crate) fn declared_entry(
+    m: &Model,
+    t: Tok,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    if m.unit_mode {
+        return None;
+    }
+    match m.toks[t as usize] {
+        TokKind::Builtin(BuiltinNs::Module(name)) => members::realm_entry(name),
+        TokKind::BuiltinFn(Native::Member { identity, .. }) => members::realm_entry(identity),
+        _ => None,
+    }
+}
+
+/// dst ⊇ the node module objects `t`'s declaration gives as own members
+/// (`declared_entry`; `module_object_value`: `Object.values(Module)` holds
+/// the program's `require.cache`, `Module._cache`). The other own values of
+/// such an object stay what `own_values_of` gives them.
+pub(crate) fn declared_own_module_objects(m: &mut Model, t: Tok, dst: NodeId) {
+    for (_, ns, _) in declared_own_module_members(m, t) {
+        module_object_value(m, ns, dst);
+    }
+}
+
+/// The own members of `t`'s declaration (`declared_entry`) that reference a
+/// node module object: key, that object, and whether the key is enumerable.
+pub(crate) fn declared_own_module_members(
+    m: &Model,
+    t: Tok,
+) -> Vec<(&'static str, BuiltinNs, bool)> {
+    use perry_hir::realm_manifest::RealmOwnValue as V;
+    let Some(e) = declared_entry(m, t) else {
+        return Vec::new();
+    };
+    e.own
+        .iter()
+        .filter(|o| !o.symbol)
+        .filter_map(|o| match o.value {
+            V::Reference(r) => super::node_module(r).map(|ns| (o.key, ns, o.enumerable)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The declared getter (`declared_getter`) of the accessor host object token
 /// `t` holds or inherits under `key` (the realm's `accessor` rows: ordinary
 /// lookup on the object's chain).
@@ -1443,27 +1535,7 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 if opaque_written(m, t, a, NativeMiss::Load(dst)) {
                     return opaque_member(m, dst);
                 }
-                // `Module._cache` / `Module._extensions` are the objects
-                // `require.cache` / `require.extensions` are (runtime
-                // `module_cjs_cache_value`, `module_cjs_extensions_value`,
-                // which the CommonJS support module's install replaces):
-                // what the program's require reaches there.
-                match ns {
-                    BuiltinNs::Module("node:module._cache") => {
-                        let _ = require_parts(m);
-                        let cache = m.cjs_cache;
-                        m.edge(cache, dst);
-                    }
-                    BuiltinNs::Module("node:module._extensions") => {
-                        let _ = require_parts(m);
-                        let ext = m.cjs_ext;
-                        m.edge(ext, dst);
-                    }
-                    _ => {
-                        let o = m.tok(TokKind::Builtin(ns));
-                        m.add_tok(dst, o);
-                    }
-                }
+                module_object_value(m, ns, dst);
             }
             // An accessor the object holds or inherits (`performance
             // .timeOrigin`, on `Performance.prototype`) with a declared
@@ -1950,6 +2022,15 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
         TokKind::BuiltinFn(_) | TokKind::Bound(_) => {
             m.add_prim(dst, prim::ALL);
             family_any(m, Some(t), Family::Function, None, key, dst);
+            // Its own members the realm declares (the Module function's
+            // statics: `_cache`, `createRequire` …), each under a name the
+            // key may spell.
+            if let Some(e) = declared_entry(m, t) {
+                for n in declared_own_keys(m, e, key) {
+                    let a = m.atom(&n);
+                    tok_load(m, t, Key::Named(a), dst);
+                }
+            }
         }
         TokKind::NativeProto(..) => {
             let bf = builtin_fn(m, "native proto / builtin fn computed key");
@@ -2313,7 +2394,10 @@ fn hostval_member(
     pn151_note("hostval", n);
     match (o, model) {
         (None, _) => m.add_prim(dst, prim::UNDEF),
-        (Some(_), Some(tok)) => m.add_tok(dst, tok),
+        (Some(_), Some(tok)) => match m.toks[tok as usize] {
+            TokKind::Builtin(ns @ BuiltinNs::Module(_)) => module_object_value(m, ns, dst),
+            _ => m.add_tok(dst, tok),
+        },
         (Some(o), None) => m.add_prim(dst, realm_prim(o).expect("prim")),
     }
     true
