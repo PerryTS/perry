@@ -1800,19 +1800,84 @@ pub(super) fn web_webcrypto_proto_methods(builtin_name: &str, proto_obj: *mut Ob
         "SubtleCrypto" => {
             for (name, func_ptr, length) in [
                 (
+                    "encrypt",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.encrypt, spec = {length = 3}, emit = metadata(realm_subtlecrypto_prototype_encrypt_metadata))] export crate::object::global_this::install_static::subtle_crypto_encrypt_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_encrypt_metadata!(length),
+                ),
+                (
+                    "decrypt",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.decrypt, spec = {length = 3}, emit = metadata(realm_subtlecrypto_prototype_decrypt_metadata))] export crate::object::global_this::install_static::subtle_crypto_decrypt_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_decrypt_metadata!(length),
+                ),
+                (
+                    "sign",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.sign, spec = {length = 3}, emit = metadata(realm_subtlecrypto_prototype_sign_metadata))] export crate::object::global_this::install_static::subtle_crypto_sign_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_sign_metadata!(length),
+                ),
+                (
+                    "verify",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.verify, spec = {length = 4}, emit = metadata(realm_subtlecrypto_prototype_verify_metadata))] export crate::object::global_this::install_static::subtle_crypto_verify_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_verify_metadata!(length),
+                ),
+                (
+                    "digest",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.digest, spec = {length = 2}, emit = metadata(realm_subtlecrypto_prototype_digest_metadata))] export crate::object::global_this::install_static::subtle_crypto_digest_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_digest_metadata!(length),
+                ),
+                (
+                    "generateKey",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.generateKey, spec = {length = 3}, emit = metadata(realm_subtlecrypto_prototype_generatekey_metadata))] export crate::object::global_this::install_static::subtle_crypto_generate_key_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_generatekey_metadata!(length),
+                ),
+                (
+                    "deriveKey",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.deriveKey, spec = {length = 5}, emit = metadata(realm_subtlecrypto_prototype_derivekey_metadata))] export crate::object::global_this::install_static::subtle_crypto_derive_key_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_derivekey_metadata!(length),
+                ),
+                (
+                    "deriveBits",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.deriveBits, spec = {length = 2}, emit = metadata(realm_subtlecrypto_prototype_derivebits_metadata))] export crate::object::global_this::install_static::subtle_crypto_derive_bits_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_derivebits_metadata!(length),
+                ),
+                (
+                    "importKey",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.importKey, spec = {length = 5}, emit = metadata(realm_subtlecrypto_prototype_importkey_metadata))] export crate::object::global_this::install_static::subtle_crypto_import_key_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_importkey_metadata!(length),
+                ),
+                (
+                    "exportKey",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.exportKey, spec = {length = 2}, emit = metadata(realm_subtlecrypto_prototype_exportkey_metadata))] export crate::object::global_this::install_static::subtle_crypto_export_key_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_exportkey_metadata!(length),
+                ),
+                (
+                    "wrapKey",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.wrapKey, spec = {length = 4}, emit = metadata(realm_subtlecrypto_prototype_wrapkey_metadata))] export crate::object::global_this::install_static::subtle_crypto_wrap_key_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_wrapkey_metadata!(length),
+                ),
+                (
+                    "unwrapKey",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.unwrapKey, spec = {length = 7}, emit = metadata(realm_subtlecrypto_prototype_unwrapkey_metadata))] export crate::object::global_this::install_static::subtle_crypto_unwrap_key_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_unwrapkey_metadata!(length),
+                ),
+                (
+                    "getPublicKey",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.getPublicKey, spec = {length = 2}, emit = metadata(realm_subtlecrypto_prototype_getpublickey_metadata))] export crate::object::global_this::install_static::subtle_crypto_get_public_key_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_getpublickey_metadata!(length),
+                ),
+                (
                     "encapsulateBits",
                     crate::fn_info!(#[realm(SubtleCrypto.prototype.encapsulateBits, spec = {length = 2}, emit = metadata(realm_subtlecrypto_prototype_encapsulatebits_metadata))] export crate::object::global_this::install_static::subtle_crypto_encapsulate_bits_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                     realm_subtlecrypto_prototype_encapsulatebits_metadata!(length),
                 ),
                 (
-                    "decapsulateBits",
-                    crate::fn_info!(#[realm(SubtleCrypto.prototype.decapsulateBits, spec = {length = 3}, emit = metadata(realm_subtlecrypto_prototype_decapsulatebits_metadata))] export crate::object::global_this::install_static::subtle_crypto_decapsulate_bits_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                    realm_subtlecrypto_prototype_decapsulatebits_metadata!(length),
-                ),
-                (
                     "encapsulateKey",
                     crate::fn_info!(#[realm(SubtleCrypto.prototype.encapsulateKey, spec = {length = 5}, emit = metadata(realm_subtlecrypto_prototype_encapsulatekey_metadata))] export crate::object::global_this::install_static::subtle_crypto_encapsulate_key_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                     realm_subtlecrypto_prototype_encapsulatekey_metadata!(length),
+                ),
+                (
+                    "decapsulateBits",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.decapsulateBits, spec = {length = 3}, emit = metadata(realm_subtlecrypto_prototype_decapsulatebits_metadata))] export crate::object::global_this::install_static::subtle_crypto_decapsulate_bits_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_decapsulatebits_metadata!(length),
                 ),
                 (
                     "decapsulateKey",
