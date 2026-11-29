@@ -712,23 +712,6 @@ pub(crate) fn module_object_value(m: &mut Model, ns: BuiltinNs, dst: NodeId) {
     }
 }
 
-/// The declared own keys of the realm declaration `e`, as model keys (a
-/// symbol key `@@x` spelled `WK_PREFIX x`), that `key` may name.
-pub(crate) fn declared_own_keys(
-    m: &Model,
-    e: &'static perry_hir::realm_manifest::RealmEntry,
-    key: Key,
-) -> Vec<String> {
-    e.own
-        .iter()
-        .map(|o| match o.key.strip_prefix("@@") {
-            Some(wk) if o.symbol => format!("{WK_PREFIX}{wk}"),
-            _ => o.key.to_string(),
-        })
-        .filter(|n| !Model::proto_link(n) && m.key_may_name_str(key, n))
-        .collect()
-}
-
 /// The realm declaration of a host object or builtin function token whose
 /// own properties the model does not list as fields (a node module object,
 /// a function the realm declares with enumerable own members: the Module
@@ -2022,13 +2005,12 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
         TokKind::BuiltinFn(_) | TokKind::Bound(_) => {
             m.add_prim(dst, prim::ALL);
             family_any(m, Some(t), Family::Function, None, key, dst);
-            // Its own members the realm declares (the Module function's
-            // statics: `_cache`, `createRequire` …), each under a name the
-            // key may spell.
-            if let Some(e) = declared_entry(m, t) {
-                for n in declared_own_keys(m, e, key) {
-                    let a = m.atom(&n);
-                    tok_load(m, t, Key::Named(a), dst);
+            // A node module object its declaration gives as an own member
+            // under a name the key may spell (the Module function's static
+            // `_cache`: the program's require cache).
+            for (k, ns, _) in declared_own_module_members(m, t) {
+                if m.key_may_name_str(key, k) {
+                    module_object_value(m, ns, dst);
                 }
             }
         }
