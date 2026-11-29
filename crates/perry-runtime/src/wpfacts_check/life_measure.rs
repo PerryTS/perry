@@ -747,7 +747,7 @@ pub(super) fn full_marked() {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn perry_life_birth(bits: i64, site: i64, loop_id: i64) {
     let fp = caller_fp();
@@ -882,7 +882,7 @@ pub extern "C" fn perry_life_birth(bits: i64, site: i64, loop_id: i64) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn perry_life_enter(body: i64) {
     let fp = caller_fp();
@@ -903,7 +903,7 @@ pub extern "C" fn perry_life_enter(body: i64) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn perry_life_return() {
     let fp = caller_fp();
@@ -919,7 +919,7 @@ pub extern "C" fn perry_life_return() {
 }
 
 /// A `try` is entered: the activation depth its handler restores.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn perry_life_depth() -> i64 {
     table(|t| (t.measure.acts.len() as u64 | (t.measure.loops.len() as u64) << 32) as i64)
@@ -928,7 +928,7 @@ pub extern "C" fn perry_life_depth() -> i64 {
 
 /// An iteration of the loop `id` begins (its body's statement list starts).
 /// Never collects.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn perry_life_loop(id: i64) {
     let fp = caller_fp();
@@ -951,7 +951,7 @@ pub extern "C" fn perry_life_loop(id: i64) {
 /// deeper than it left on the throw without its return hook. Their
 /// boundaries are decided now, `late` (an inlined body shares its caller's
 /// frame, so the frame pointer alone cannot tell these apart).
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn perry_life_catch(depth: i64) {
     let loops = (depth as u64 >> 32) as usize;
@@ -967,7 +967,7 @@ pub extern "C" fn perry_life_catch(depth: i64) {
     end_loops(loops);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn perry_life_iter(loop_id: i64) {
     let fp = caller_fp();
@@ -1041,7 +1041,7 @@ pub extern "C" fn perry_life_iter(loop_id: i64) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn perry_life_turn() {
     if super::life_regions::on() {

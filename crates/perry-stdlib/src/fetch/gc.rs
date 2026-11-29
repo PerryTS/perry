@@ -48,7 +48,7 @@ type FfiMutableRootVisitor = extern "C" fn(kind: u32, slot: *mut c_void, ctx: *m
 type FfiNamedMutableRootScanner =
     extern "C" fn(scanner_id: usize, visit: FfiMutableRootVisitor, ctx: *mut c_void);
 
-extern "C" {
+unsafe extern "C" {
     fn perry_ffi_gc_root_visitor_is_full_mark(ctx: *mut c_void) -> bool;
     fn perry_ffi_gc_register_mutable_root_scanner_named(
         source_ptr: *const u8,

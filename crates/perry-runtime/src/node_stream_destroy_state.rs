@@ -127,13 +127,13 @@ pub(super) extern "C" fn ns_destroy1(
 }
 
 /// `stream.destroyed` property getter on typed stream instances.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_destroyed(stream_handle: i64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     get_hidden_value(stream, Slot::Destroyed).unwrap_or(f64::from_bits(TAG_FALSE))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_destroy(stream_handle: i64, err: f64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     if let Some(result) = crate::fs_hook_slots::utf8_stream_destroy_value(stream) {

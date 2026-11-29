@@ -103,7 +103,7 @@ pub(crate) unsafe fn class_closure_id_unchecked(closure: *const ClosureHeader) -
 /// called without `new` throws a TypeError. It is the code pointer of every
 /// class function object (and how one is recognized); [[Construct]] never
 /// reaches it — `new` decodes the class id and runs the class's constructor.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_class_constructor_called(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -737,7 +737,7 @@ pub(crate) unsafe fn holds_declared_static_method_bytes(ptr: usize, key: &[u8]) 
 ///
 /// # Safety
 /// As [`js_class_static_call_guard`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_class_static_value_call_guard(
     receiver: f64,
     owner_id: i32,
@@ -784,7 +784,7 @@ fn static_call_shape_code(class_id: u32) -> u32 {
 /// `name_ptr` points at `name_len` bytes; `memo` is null or the site's
 /// [`StaticCallMemo`] (thread-local when the program starts workers, so the
 /// function objects it names are this agent's).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_class_static_call_guard(
     class_id: i32,
     owner_id: i32,
@@ -828,7 +828,7 @@ pub unsafe extern "C" fn js_class_static_call_guard(
 ///
 /// # Safety
 /// As [`js_class_static_call_guard`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_class_static_super_call_guard(
     home_id: i32,
     owner_id: i32,
@@ -1119,7 +1119,7 @@ pub(crate) fn class_value(class_id: u32) -> f64 {
 /// class as a value (static `this`, `new.target`, `ns.C`): the class's
 /// function object. A per-agent indexed load; never allocates after the
 /// first use and never collects.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_value(class_id: i32) -> f64 {
     class_value(class_id as u32)
 }
@@ -1190,7 +1190,7 @@ pub(crate) fn class_static_read(ptr: usize, prop: &str, key: *const crate::Strin
 ///
 /// # Safety
 /// `name_ptr` points at `name_len` bytes of UTF-8 (codegen rodata).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_class_static_field_get(
     class_id: i32,
     name_ptr: *const u8,
@@ -1207,7 +1207,7 @@ pub unsafe extern "C" fn js_class_static_field_get(
 ///
 /// # Safety
 /// As [`js_class_static_field_get`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_class_static_field_put(
     class_id: i32,
     name_ptr: *const u8,
@@ -1735,7 +1735,7 @@ pub(crate) fn class_static_entries(class_id: u32) -> Vec<(String, f64)> {
 mod tests;
 
 /// Expose the existing class function-object directory, without another registry.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_class_value_dir_cell() -> *const u8 {
     CLASS_VALUES.with(|bands| {
         let p = bands[0].as_ptr() as *const u8;

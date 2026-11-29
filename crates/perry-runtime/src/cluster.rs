@@ -85,7 +85,7 @@ pub fn is_cluster_worker() -> bool {
 /// Stable cross-crate worker check for the separately linked HTTP/Fastify
 /// adapters. The runtime consumes `NODE_UNIQUE_ID` during cluster bootstrap,
 /// so adapters must query this cached state instead of rereading the env var.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_cluster_is_worker() -> i32 {
     is_cluster_worker() as i32
 }
@@ -136,10 +136,10 @@ pub fn worker_shared_reuseport_bind(
 /// Worker-side: report a successful `server.listen()` bind to the primary
 /// over the fork IPC channel so it can emit `cluster.on('listening')`
 /// (#4914). No-op outside cluster workers or when the channel is gone.
-/// `#[no_mangle]` because the HTTP/HTTPS/HTTP2 listen sites live in
+/// `#[unsafe(no_mangle)]` because the HTTP/HTTPS/HTTP2 listen sites live in
 /// `perry-ext-http`. The C ABI remains the stable interface used by the
 /// HTTP listen sites and perry-ffi helpers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_cluster_worker_listening(
     addr_ptr: *const u8,
     addr_len: u32,
@@ -386,31 +386,31 @@ fn cluster_emitter_scan(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cluster_on(event: f64, listener: f64) -> f64 {
     ensure_cluster_runtime();
     cluster_register_listener(event, listener, false, false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cluster_once(event: f64, listener: f64) -> f64 {
     ensure_cluster_runtime();
     cluster_register_listener(event, listener, true, false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cluster_prepend_listener(event: f64, listener: f64) -> f64 {
     ensure_cluster_runtime();
     cluster_register_listener(event, listener, false, true)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cluster_prepend_once_listener(event: f64, listener: f64) -> f64 {
     ensure_cluster_runtime();
     cluster_register_listener(event, listener, true, true)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cluster_emit(event: f64, args: *const ArrayHeader) -> f64 {
     ensure_cluster_runtime();
     let Some(name) = cluster_emitter_event_name(event) else {
@@ -433,7 +433,7 @@ pub extern "C" fn js_cluster_emit(event: f64, args: *const ArrayHeader) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cluster_event_names() -> f64 {
     ensure_cluster_runtime();
     let names = CLUSTER_EMITTER.with(|emitter| {
@@ -452,7 +452,7 @@ pub extern "C" fn js_cluster_event_names() -> f64 {
     box_ptr(arr as *const u8)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cluster_listeners(event: f64) -> f64 {
     ensure_cluster_runtime();
     let Some(name) = cluster_emitter_event_name(event) else {
@@ -478,14 +478,14 @@ pub extern "C" fn js_cluster_listeners(event: f64) -> f64 {
     box_ptr(arr as *const u8)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cluster_raw_listeners(event: f64) -> f64 {
     // Perry stores once listeners directly and removes them before dispatch,
     // so the raw and unwrapped listener arrays carry the same callable values.
     js_cluster_listeners(event)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cluster_set_max_listeners(value: f64) -> f64 {
     ensure_cluster_runtime();
     let validated = crate::node_stream::validate_max_listeners(value);
@@ -493,13 +493,13 @@ pub extern "C" fn js_cluster_set_max_listeners(value: f64) -> f64 {
     cluster_default_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cluster_get_max_listeners() -> f64 {
     ensure_cluster_runtime();
     CLUSTER_EMITTER.with(|emitter| emitter.borrow().max_listeners)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cluster_listener_count(event: f64, listener: f64) -> f64 {
     ensure_cluster_runtime();
     let Some(name) = cluster_emitter_event_name(event) else {
@@ -527,7 +527,7 @@ pub extern "C" fn js_cluster_listener_count(event: f64, listener: f64) -> f64 {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cluster_remove_listener(event: f64, listener: f64) -> f64 {
     ensure_cluster_runtime();
     crate::validators::validate_function(listener, "listener");
@@ -549,7 +549,7 @@ pub extern "C" fn js_cluster_remove_listener(event: f64, listener: f64) -> f64 {
     cluster_default_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cluster_remove_all_listeners(event: f64, has_event: i32) -> f64 {
     ensure_cluster_runtime();
     let target = if has_event != 0 {
@@ -573,7 +573,7 @@ pub extern "C" fn js_cluster_remove_all_listeners(event: f64, has_event: i32) ->
     cluster_default_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cluster_remove_all_listeners_args(args: *const ArrayHeader) -> f64 {
     let has_event = !args.is_null() && crate::array::js_array_length(args) > 0;
     let event = if has_event {
@@ -584,14 +584,14 @@ pub extern "C" fn js_cluster_remove_all_listeners_args(args: *const ArrayHeader)
     js_cluster_remove_all_listeners(event, has_event as i32)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cluster_setup_primary(settings: f64) -> f64 {
     ensure_cluster_runtime();
     apply_setup_primary(settings);
     TAG_UNDEFINED_F64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cluster_fork(env: f64) -> f64 {
     ensure_cluster_runtime();
 
@@ -638,7 +638,7 @@ pub extern "C" fn js_cluster_fork(env: f64) -> f64 {
     worker
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cluster_disconnect(callback: f64) -> f64 {
     ensure_cluster_runtime();
 

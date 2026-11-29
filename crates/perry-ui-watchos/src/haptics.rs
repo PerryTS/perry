@@ -23,7 +23,7 @@
 use objc2::msg_send;
 use objc2::runtime::{AnyClass, AnyObject};
 
-extern "C" {
+unsafe extern "C" {
     // Returns non-zero when called on the process's main thread.
     fn pthread_main_np() -> std::ffi::c_int;
     // dispatch_get_main_queue() is a macro; the actual symbol is
@@ -76,7 +76,7 @@ unsafe extern "C" fn play_trampoline(ctx: *mut std::ffi::c_void) {
 /// path is the norm; the `dispatch_async` hop is a safety net for
 /// calls arriving from a background thread (fire-and-forget is fine
 /// for a haptic).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_haptic_play(type_ptr: i64) {
     let kind = wk_haptic_type(unsafe { &crate::str_from_header(type_ptr as *const u8) });
     unsafe {

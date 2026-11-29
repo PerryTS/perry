@@ -484,7 +484,7 @@ unsafe fn miss_hole_matched<const ABSENT_OK: bool, const LAZY_HASH: bool>(
 /// lists need no hash. Other data reads retain the stateless probe behavior.
 /// # Safety
 /// As perry_probe_get_site, but key_bits must be a property STRING atom.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_probe_get_memo(
     dir: *const u8,
     obj_biased: i64,
@@ -497,7 +497,7 @@ pub unsafe extern "C" fn perry_probe_get_memo(
 /// Boxed four-argument fixed-name memo front.
 /// # Safety
 /// As perry_probe_get_value_site, but the key must be a property STRING atom.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_probe_get_value_memo(
     dir: *const u8,
     obj_bits: u64,
@@ -523,7 +523,7 @@ pub unsafe extern "C" fn perry_probe_get_value_memo(
 /// the memo asked after an own miss. A GC leaf; it never writes the memo.
 /// # Safety
 /// As [`perry_probe_get`]; `memo` is this site's shared atomic storage.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_probe_get_site(
     dir: *const u8,
     obj_biased: i64,
@@ -538,7 +538,7 @@ pub unsafe extern "C" fn perry_probe_get_site(
 /// memo.
 /// # Safety
 /// As [`perry_probe_get_value`]; `memo` is this site's shared atomic storage.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_probe_get_value_site(
     dir: *const u8,
     obj_bits: u64,

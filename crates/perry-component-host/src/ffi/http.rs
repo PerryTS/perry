@@ -75,7 +75,7 @@ unsafe fn operation<'a>(pointer: *mut c_void) -> Result<&'a Operation> {
 /// # Safety
 /// Live owner-thread handles and readable interface bytes; writable output
 /// freed with buffer_drop. Drop the accept exactly once after submission.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_driver_http_submit(
     handle: *mut c_void,
     op: *mut c_void,
@@ -118,7 +118,7 @@ pub unsafe extern "C" fn perry_component_driver_http_submit(
 /// Options must be a readable byte span; output must be writable Buffer storage
 /// or null. Use the returned handle on its owning thread and drop it once.
 /// Free every returned buffer with this engine's buffer-drop entry.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_http_server_new(
     options: *const u8,
     options_len: usize,
@@ -156,7 +156,7 @@ pub unsafe extern "C" fn perry_component_http_server_new(
 /// # Safety
 /// Server must be null or an exclusively owned live handle from server_new;
 /// call once on its owner thread. No simultaneous operation may borrow it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_http_server_drop(server: *mut c_void) {
     if !server.is_null() {
         drop(Box::from_raw(server.cast::<Listener>()));
@@ -166,7 +166,7 @@ pub unsafe extern "C" fn perry_component_http_server_drop(server: *mut c_void) {
 /// # Safety
 /// Server must be a live handle on its owning thread; output must be writable
 /// Buffer storage or null. Free returned errors with the engine allocator.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_http_accept(
     server: *mut c_void,
     out: *mut Buffer,
@@ -201,7 +201,7 @@ pub unsafe extern "C" fn perry_component_http_accept(
 /// Wake must remain callable for the process lifetime and may only notify the
 /// owning agent; it must never execute JS or touch a heap. Agent is native data.
 /// Output must be writable Buffer storage or null, freed by this engine.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_http_poll(
     op: *mut c_void,
     wake: Option<WakeCallback>,
@@ -265,7 +265,7 @@ pub unsafe extern "C" fn perry_component_http_poll(
 /// contexts must remain live throughout this call and catch JS exceptions.
 /// Cleanup has a separate exception slot so it cannot overwrite a primary trap. Output is caller-owned
 /// Buffer storage or null; returned bytes are freed by the engine allocator.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_http_handle(
     handle: *mut c_void,
     op: *mut c_void,
@@ -320,7 +320,7 @@ pub unsafe extern "C" fn perry_component_http_handle(
 /// # Safety
 /// Operation must be null or an exclusively owned live handle. Drop exactly once
 /// on its owner thread, outside any active poll/handle call using this operation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_http_drop(op: *mut c_void) {
     if !op.is_null() {
         let operation = Box::from_raw(op.cast::<Operation>());
@@ -340,7 +340,7 @@ pub unsafe extern "C" fn perry_component_http_drop(op: *mut c_void) {
 /// Handles and interface bytes must be live on their owner thread. Both frame
 /// tokens are valid only for this poll; wake must be process-lifetime and only
 /// notify the agent. Free output with buffer_drop, and drop the accept once.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_http_handle_async_start(
     handle: *mut c_void,
     op: *mut c_void,

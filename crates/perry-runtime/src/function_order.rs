@@ -34,7 +34,7 @@ fn open_output() -> Option<File> {
 /// # Safety
 /// `record` points at a generated record: a writable flag byte followed by a
 /// NUL-terminated name.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_function_order_first_call(record: *mut u8) {
     let flag = &*(record as *const AtomicU8);
     if flag.load(Ordering::Relaxed) != 0 || flag.swap(1, Ordering::Relaxed) != 0 {

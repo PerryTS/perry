@@ -2,14 +2,14 @@
 use crate::{app, state, widgets};
 
 /// Add a child widget to a parent.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_add_child(parent_handle: i64, child_handle: i64) {
     widgets::add_child(parent_handle, child_handle);
     app::request_layout();
 }
 
 /// Remove a child widget from a parent.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_remove_child(parent_handle: i64, child_handle: i64) {
     widgets::remove_child(parent_handle, child_handle);
     app::request_layout();
@@ -20,25 +20,25 @@ pub extern "C" fn perry_ui_widget_remove_child(parent_handle: i64, child_handle:
 // =============================================================================
 
 /// Create a reactive state cell.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_create(initial: f64) -> i64 {
     state::state_create(initial)
 }
 
 /// Get the current value of a state cell.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_get(state_handle: i64) -> f64 {
     state::state_get(state_handle)
 }
 
 /// Set a new value on a state cell.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_set(state_handle: i64, value: f64) {
     state::state_set(state_handle, value);
 }
 
 /// Register an onChange callback for a state cell.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_on_change(state_handle: i64, callback: f64) {
     state::on_change(state_handle, callback);
 }
@@ -48,7 +48,7 @@ pub extern "C" fn perry_ui_state_on_change(state_handle: i64, callback: f64) {
 // =============================================================================
 
 /// Bind a text widget to a state cell with prefix/suffix.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_bind_text_numeric(
     state_handle: i64,
     text_handle: i64,
@@ -64,20 +64,20 @@ pub extern "C" fn perry_ui_state_bind_text_numeric(
 }
 
 /// Bind a slider to a state cell (two-way).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_bind_slider(state_handle: i64, slider_handle: i64) {
     state::bind_slider(state_handle, slider_handle);
 }
 
 /// Bind a toggle to a state cell (two-way).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_bind_toggle(state_handle: i64, toggle_handle: i64) {
     state::bind_toggle(state_handle, toggle_handle);
 }
 
 /// Set an existing Toggle's on/off state (issue #5076). `on` is 0 for
 /// off, non-zero for on.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_toggle_set_state(handle: i64, on: i64) {
     // Normalize to 0/1 before narrowing: a plain `on as i32` truncates,
     // so a non-zero i64 like 0x1_0000_0000 would wrap to 0 and read as
@@ -86,7 +86,7 @@ pub extern "C" fn perry_ui_toggle_set_state(handle: i64, on: i64) {
 }
 
 /// Bind a text widget to multiple states with a template.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_bind_text_template(
     text_handle: i64,
     num_parts: i32,
@@ -102,7 +102,7 @@ pub extern "C" fn perry_ui_state_bind_text_template(
 }
 
 /// Bind visibility of widgets to a state cell.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_bind_visibility(
     state_handle: i64,
     show_handle: i64,
@@ -112,13 +112,13 @@ pub extern "C" fn perry_ui_state_bind_visibility(
 }
 
 /// Bind a textfield to a state cell (two-way).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_bind_textfield(state_handle: i64, textfield_handle: i64) {
     state::bind_textfield(state_handle, textfield_handle);
 }
 
 /// Initialize a ForEach dynamic list binding.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_for_each_init(
     container_handle: i64,
     state_handle: i64,
@@ -128,7 +128,7 @@ pub extern "C" fn perry_ui_for_each_init(
 }
 
 /// Remove all children from a container widget.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_clear_children(handle: i64) {
     widgets::clear_children(handle);
     app::request_layout();

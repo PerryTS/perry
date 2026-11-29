@@ -24,15 +24,15 @@ fn swap_words(value: f64, width: usize) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_swap16(value: f64) {
     swap_words(value, 2);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_swap32(value: f64) {
     swap_words(value, 4);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_swap64(value: f64) {
     swap_words(value, 8);
 }

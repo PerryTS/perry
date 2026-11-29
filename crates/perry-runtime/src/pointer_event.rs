@@ -51,7 +51,7 @@ fn intern_pointer_type_strings() -> &'static InternedPointerTypes {
 /// - `pointer_type`: see `POINTER_TYPE_*` constants above.
 ///
 /// Pass the returned f64 directly to `js_closure_call1`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_pointer_event_new(x: f64, y: f64, button: u32, pointer_type: u32) -> f64 {
     crate::object::runtime_layouts::runtime_record!(obj, RECORD_F434_0);
 

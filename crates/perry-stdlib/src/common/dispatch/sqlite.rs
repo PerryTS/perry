@@ -42,7 +42,7 @@ pub(crate) unsafe fn dispatch_sqlite_stmt(handle: i64, method: &str, args: &[f64
     // perry-stdlib's get_handle. The extern path delegates to whichever
     // crate's `js_sqlite_prepare` actually ran, keeping handle and
     // lookup TypeIds consistent. Refs #643.
-    extern "C" {
+    unsafe extern "C" {
         fn js_sqlite_stmt_raw(stmt_handle: i64) -> i64;
         fn js_sqlite_stmt_all(
             stmt_handle: i64,
@@ -103,7 +103,7 @@ pub(crate) unsafe fn dispatch_sqlite_stmt(handle: i64, method: &str, args: &[f64
 /// crate registered the Database handle.
 #[cfg(feature = "database-sqlite")]
 pub(crate) unsafe fn dispatch_sqlite_db(handle: i64, method: &str, args: &[f64]) -> f64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_sqlite_prepare(db_handle: i64, sql_ptr: *const perry_runtime::StringHeader) -> i64;
         fn js_sqlite_exec(db_handle: i64, sql_ptr: *const perry_runtime::StringHeader) -> i32;
         fn js_sqlite_close(db_handle: i64) -> i32;
@@ -174,7 +174,7 @@ mod tests {
 
     #[test]
     fn dynamic_sqlite_dispatch_accepts_sso_begin_end_and_prepare_sql() {
-        extern "C" {
+        unsafe extern "C" {
             fn js_sqlite_open(filename: *const perry_runtime::StringHeader) -> i64;
             fn js_sqlite_exec(db: i64, sql: *const perry_runtime::StringHeader) -> i32;
             fn js_sqlite_close(db: i64) -> i32;

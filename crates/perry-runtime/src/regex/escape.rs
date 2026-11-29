@@ -43,7 +43,7 @@ fn regexp_escape_unicode(out: &mut String, unit: u16) {
 /// regular expression pattern without changing match semantics. Operates on
 /// UTF-16 code units to match JS string semantics. The argument MUST be a
 /// string (TypeError otherwise). Returns a NaN-boxed string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_regexp_escape(input: f64) -> f64 {
     let jsv = crate::value::JSValue::from_bits(input.to_bits());
     if !jsv.is_any_string() {

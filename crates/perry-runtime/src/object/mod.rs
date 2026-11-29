@@ -1028,11 +1028,11 @@ pub const TRANSITION_ENTRY_SIZE: usize = 32;
 /// `PERRY_TRANSITION_IC_PROBE=1`. A broken inline hit falls through to the
 /// miss handler and is CORRECT, only slow -- invisible to any output diff --
 /// so the fails-on-baseline proof asserts this COUNT, not program output.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static PERRY_TRANSITION_IC_HITS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_transition_ic_probe_report() {
     let hits = PERRY_TRANSITION_IC_HITS.load(std::sync::atomic::Ordering::Relaxed);
     eprintln!("[transition-ic] hits: {hits}");
@@ -1062,7 +1062,7 @@ fn transition_entry_is_minor_relevant(entry: &TransitionEntry) -> bool {
 // process-wide `static mut`, but with `perry/thread` user code allocating
 // objects on worker threads each thread has its own arena — cached
 // `next_keys` / interned key pointers from another thread are use-after-free
-// in our address space. The one-time `#[no_mangle]` exposed the symbol for
+// in our address space. The one-time `#[unsafe(no_mangle)]` exposed the symbol for
 // inline LLVM lookups but a grep across crates/perry-codegen confirms no
 // codegen path ever resolved against it, so the export was dead.
 //
@@ -1096,7 +1096,7 @@ fn with_used_transition_cache<R>(
 /// FNV-1a content hash for a property-name string.
 /// Exported as `perry_key_content_hash` for the codegen write-PIC to
 /// call without going through the full `js_object_set_field_by_name`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_key_content_hash(key: *const crate::StringHeader) -> u64 {
     key_content_hash_impl(key)
 }

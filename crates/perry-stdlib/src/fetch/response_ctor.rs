@@ -84,7 +84,7 @@ pub(super) unsafe fn response_init(
 /// - status: f64 (200 default)
 /// - status_text_ptr: StringHeader for statusText, or null for ""
 /// - headers_handle: f64 numeric handle from js_headers_new, or 0
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_response_new(
     body_ptr: *const StringHeader,
     status: f64,
@@ -137,7 +137,7 @@ pub unsafe extern "C" fn js_response_new(
 
 /// response.headers — returns a Headers handle (f64). Lazily allocates a Headers entry
 /// from the response's stored header HashMap if one doesn't exist yet.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_response_get_headers(handle: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     let id = handle_id(handle);
@@ -145,7 +145,7 @@ pub extern "C" fn js_response_get_headers(handle: f64) -> f64 {
 }
 
 /// response.clone() — duplicates the response (deep copy of body + headers)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_response_clone(handle: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     let id = handle_id(handle);

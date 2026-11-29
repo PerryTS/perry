@@ -699,7 +699,7 @@ pub(crate) fn test_current_microtask_value() -> f64 {
 
 /// Promise.withResolvers<T>() — returns an object with { promise, resolve, reject }.
 /// The resolve/reject are closures that settle the promise when called.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_with_resolvers() -> *mut crate::object::ObjectHeader {
     use crate::closure::js_closure_alloc;
     crate::object::runtime_layouts::runtime_record!(obj, RECORD_F473_0);

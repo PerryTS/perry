@@ -320,7 +320,7 @@ pub(crate) unsafe fn typed_array_constructor_has_instance(
 ///
 /// # Safety
 /// `recv`, `source` and `offset` are NaN-boxed values; `argc` is 0, 1 or 2.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_typed_array_set_call(
     recv: f64,
     source: f64,

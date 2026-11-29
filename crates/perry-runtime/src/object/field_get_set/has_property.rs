@@ -213,7 +213,7 @@ unsafe fn class_ref_has_inherited_static_data(
 /// test262: `language/expressions/in/*` primitive-RHS cases (`"x" in 5`,
 /// `... in null`, `... in Symbol()`, `... in ""`, `... in true`, `... in 1n`
 /// ⇒ TypeError).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_in_operator(obj: f64, key: f64) -> f64 {
     // The probe's own-slot answer is a leaf (no frame); everything else is
     // one tail call.
@@ -253,7 +253,7 @@ pub(crate) fn in_operator_generic(obj: f64, key: f64) -> f64 {
 /// Check if a property exists in an object by its string key name
 /// Returns NaN-boxed true if the property exists, NaN-boxed false otherwise
 /// This implements the JavaScript 'in' operator: "key" in obj
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_has_property(obj: f64, key: f64) -> f64 {
     if let Some(result) =
         super::super::deferred_namespace::with_key_target(obj, key, object_has_property_generic)

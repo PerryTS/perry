@@ -47,7 +47,7 @@ impl ArgValue {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_parse_args(config_value: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let config_handle = scope.root_nanbox_f64(config_value);

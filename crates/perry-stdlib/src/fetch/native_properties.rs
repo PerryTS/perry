@@ -6,7 +6,7 @@ pub(crate) fn native_property_bag(id: usize) -> Option<u64> {
         return None;
     }
     macro_rules! read {
-        ($table:expr) => {
+        ($table:expr_2021) => {
             if let Some(record) = $table.lock().ok()?.get(&id) {
                 return Some(record.props);
             }
@@ -23,7 +23,7 @@ pub(crate) fn set_native_property_bag(id: usize, bits: u64) -> bool {
         return false;
     }
     macro_rules! write {
-        ($table:expr) => {
+        ($table:expr_2021) => {
             if let Ok(mut table) = $table.lock() {
                 if let Some(record) = table.get_mut(&id) {
                     record.props = bits;

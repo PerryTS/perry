@@ -1018,7 +1018,7 @@ pub(super) fn cp_ipc_disconnect(handle: u64) -> bool {
 /// object SHAPE matches the former buffered implementation (`pid`, `exitCode`,
 /// `signalCode`, `killed`, `connected`, `spawnargs`, `spawnfile`, `stdout`,
 /// `stderr`, `stdin`, `stdio`) plus the hidden `__cpHandle` registry key.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_spawn_streams(
     cmd_ptr: i64,
     args_ptr: i64,

@@ -142,7 +142,7 @@ fn warn_stale_handle_once(handle: i64) {
 /// `POINTER_TAG` by the `NR_PTR` codegen path). Returns 0 on bad input
 /// — codegen NaN-boxes 0 as a small pointer, which the JS side sees as
 /// a number that subsequent ops will treat as a stale handle and skip.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_pdf_create_pdf(opts_f64: f64) -> i64 {
     let opts_value = perry_ffi::JsValue::from_bits(opts_f64.to_bits());
     let json = match perry_ffi::json_stringify(opts_value) {
@@ -207,7 +207,7 @@ pub unsafe extern "C" fn js_pdf_create_pdf(opts_f64: f64) -> i64 {
 /// negative.
 ///
 /// Coordinates: bottom-left origin, PDF points.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_pdf_add_text(
     handle: i64,
     text_ptr: *const StringHeader,
@@ -276,7 +276,7 @@ pub unsafe extern "C" fn js_pdf_add_text(
 ///
 /// Draws a single straight line in black with the default 1pt stroke
 /// width. Coordinates: bottom-left origin, PDF points.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_pdf_add_line(handle: i64, x1: f64, y1: f64, x2: f64, y2: f64) {
     let mut guard = match state().lock() {
         Ok(g) => g,
@@ -328,7 +328,7 @@ pub unsafe extern "C" fn js_pdf_add_line(handle: i64, x1: f64, y1: f64, x2: f64,
 /// with the same dimensions. No-op when the current page has no ops
 /// yet (so calling `createPdf` immediately followed by `pdfNewPage`
 /// doesn't emit a blank page).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_pdf_new_page(handle: i64) {
     let mut guard = match state().lock() {
         Ok(g) => g,
@@ -351,7 +351,7 @@ pub unsafe extern "C" fn js_pdf_new_page(handle: i64) {
 /// serialize warnings) are logged but not raised — the v1 surface
 /// returns `void`, so failure modes are best-effort observable via
 /// stderr.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_pdf_save(handle: i64) {
     let mut doc = {
         let mut guard = match state().lock() {

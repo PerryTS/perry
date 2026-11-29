@@ -9,28 +9,28 @@
 /// "Is an ordinary object", either header form. S0f meaning (A): `t >= 0xFE`.
 #[macro_export]
 macro_rules! gc_type_is_object {
-    ($t:expr) => {
+    ($t:expr_2021) => {
         ($t) == $crate::GC_TYPE_OBJECT
     };
 }
 /// "Might carry the meta word". S0f meaning (B): `t == 0xFF`.
 #[macro_export]
 macro_rules! object_has_meta_word {
-    ($t:expr) => {
+    ($t:expr_2021) => {
         ($t) == $crate::GC_TYPE_OBJECT
     };
 }
 /// The negation of [`object_has_meta_word!`]. S0f meaning (B): `t != 0xFF`.
 #[macro_export]
 macro_rules! object_lacks_meta_word {
-    ($t:expr) => {
+    ($t:expr_2021) => {
         ($t) != $crate::GC_TYPE_OBJECT
     };
 }
 /// The negation of [`gc_type_is_object!`] for a site that compared with `!=`.
 #[macro_export]
 macro_rules! gc_type_is_not_object {
-    ($t:expr) => {
+    ($t:expr_2021) => {
         ($t) != $crate::GC_TYPE_OBJECT
     };
 }

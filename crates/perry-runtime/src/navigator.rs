@@ -114,7 +114,7 @@ fn navigator_language() -> String {
 /// values are computed by the getter on first access and kept in the
 /// instance's private fields, as Node's `#languages` / `#availableParallelism`
 /// / `#locks` (`lib/internal/navigator.js`). Nothing is read from the host here.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_navigator_object() -> f64 {
     let ctor = crate::object::builtin_value_core("Navigator");
     navigator_object_with_constructor(ctor)

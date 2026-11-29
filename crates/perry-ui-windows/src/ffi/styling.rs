@@ -3,7 +3,7 @@
 use crate::{app, menu, widgets};
 
 /// Set background color.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_background_color(
     handle: i64,
     r: f64,
@@ -15,7 +15,7 @@ pub extern "C" fn perry_ui_widget_set_background_color(
 }
 
 /// Set background gradient.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_background_gradient(
     handle: i64,
     r1: f64,
@@ -32,7 +32,7 @@ pub extern "C" fn perry_ui_widget_set_background_gradient(
 }
 
 /// Set corner radius.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_corner_radius(handle: i64, radius: f64) {
     widgets::set_corner_radius(handle, radius);
 }
@@ -43,7 +43,7 @@ pub extern "C" fn perry_ui_widget_set_corner_radius(handle: i64, radius: f64) {
 /// onto the parent's surface using `AlphaBlend` against a 32bpp DIB
 /// section. Per-pixel falloff is a quadratic Gaussian approximation —
 /// see `widgets::paint_shadow_for_child` for the rendering math.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_shadow(
     handle: i64,
     r: f64,
@@ -61,43 +61,43 @@ pub extern "C" fn perry_ui_widget_set_shadow(
 ///
 /// Windows renders this through `WS_EX_LAYERED` and
 /// `SetLayeredWindowAttributes`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_opacity(handle: i64, opacity: f64) {
     widgets::set_opacity(handle, opacity);
 }
 
 /// Set the color used by the widget's border-paint subclass.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_border_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     widgets::set_border_color(handle, r, g, b, a);
 }
 
 /// Set the width used by the widget's border-paint subclass.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_border_width(handle: i64, width: f64) {
     widgets::set_border_width(handle, width);
 }
 
 /// Set context menu on a widget.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_context_menu(widget_handle: i64, menu_handle: i64) {
     menu::set_context_menu(widget_handle, menu_handle);
 }
 
 /// Set control size.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_control_size(handle: i64, size: i64) {
     widgets::set_control_size(handle, size);
 }
 
 /// Set enabled/disabled.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_enabled(handle: i64, enabled: i64) {
     widgets::set_enabled(handle, enabled != 0);
 }
 
 /// Set tooltip.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_tooltip(handle: i64, text_ptr: i64) {
     widgets::set_tooltip(handle, text_ptr as *const u8);
 }
@@ -106,7 +106,7 @@ pub extern "C" fn perry_ui_widget_set_tooltip(handle: i64, text_ptr: i64) {
 /// after the configured hover delay. Win32 ToolTip class is text-only,
 /// so we roll our own popup that re-parents the content widget on show
 /// and detaches it on hide. See `widgets::rich_tooltip` (#479 / #11).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_rich_tooltip(
     handle: i64,
     content_handle: i64,
@@ -116,7 +116,7 @@ pub extern "C" fn perry_ui_widget_set_rich_tooltip(
 }
 
 /// Set hidden state. Triggers a layout pass so newly visible widgets get sized.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_set_widget_hidden(handle: i64, hidden: i64) {
     widgets::set_hidden(handle, hidden != 0);
     app::request_layout();

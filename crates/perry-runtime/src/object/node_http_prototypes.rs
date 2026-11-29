@@ -419,7 +419,7 @@ fn native_receiver(receiver: f64) -> Option<f64> {
 /// checks the exact payload vtable before dereferencing Rust response data.
 /// Method lookup already chose the body, and the operation keeps its normal
 /// observable reads. No prototype chain or key list is searched here.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_response_layout_receiver(receiver: f64) -> i32 {
     let Some(obj) = crate::object::field_get_set::runtime_read_site::object_receiver(receiver)
     else {
@@ -450,7 +450,7 @@ unsafe fn captured_name(closure: *const ClosureHeader) -> (*const u8, usize) {
 /// Complete fallback for HTTP methods whose receiver is outside the direct
 /// response layout: dispatch by name to the native object `this` carries. Chainable methods return the receiver, as
 /// node returns `this`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_method_fallback(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -502,7 +502,7 @@ pub extern "C" fn js_node_http_method_fallback(
 /// Calling it runs the native method on its `this`
 /// ([`js_node_http_method_fallback`] for a handle), never the receiver's own
 /// replacement. `undefined` when neither prototype defines `name` as a method.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_response_prototype_method(
     outgoing_only: i32,
     name_ptr: *const u8,
@@ -901,7 +901,7 @@ extern "C" fn http_setter_thunk(
 ///
 /// # Safety
 /// FFI entry: `this` and `req` are live JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_response_init(this: f64, req: f64) {
     message_init(this, Some(req));
 }
@@ -913,7 +913,7 @@ pub unsafe extern "C" fn js_node_http_server_response_init(this: f64, req: f64) 
 ///
 /// # Safety
 /// FFI entry: `this` is a live JS value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_outgoing_message_init(this: f64) {
     message_init(this, None);
 }
@@ -926,7 +926,7 @@ pub unsafe extern "C" fn js_node_http_outgoing_message_init(this: f64) {
 ///
 /// # Safety
 /// `this` and `socket` are live JavaScript values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_incoming_message_init(this: f64, socket: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(this);
@@ -1420,7 +1420,7 @@ fn string_text(value: f64) -> Option<String> {
 ///
 /// # Safety
 /// FFI entry: `proto` and `req` are live JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_response_birth(proto: f64, req: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let req = scope.root_nanbox_f64(req);
@@ -1451,7 +1451,7 @@ pub unsafe extern "C" fn js_node_http_server_response_birth(proto: f64, req: f64
 ///
 /// # Safety
 /// FFI entry: every argument is a live JS value; `raw_headers` is an array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_incoming_message_create(proto: f64) -> f64 {
     let proto = if JSValue::from_bits(proto.to_bits()).is_pointer() {
         proto
@@ -1475,7 +1475,7 @@ pub unsafe extern "C" fn js_node_http_incoming_message_create(proto: f64) -> f64
 ///
 /// # Safety
 /// FFI entry: every argument is a live JS value; `raw_headers` is an array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_incoming_message_birth(
     this: f64,
     socket: f64,
@@ -1535,7 +1535,7 @@ pub unsafe extern "C" fn js_node_http_incoming_message_birth(
 /// node's `IncomingMessage.prototype.signal` getter: `this[kAbortController]`,
 /// created on first read, and its signal.
 fn message_signal(receiver: f64) -> f64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_abort_controller_new() -> *mut ObjectHeader;
         fn js_abort_controller_signal(controller: *mut ObjectHeader) -> *mut ObjectHeader;
     }
@@ -1578,9 +1578,9 @@ fn message_signal(receiver: f64) -> f64 {
 ///
 /// # Safety
 /// FFI entry: `this` is a live JS value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_incoming_message_abort_signal(this: f64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_abort_controller_abort(controller: *mut ObjectHeader);
     }
     if crate::object::field_get_set::runtime_read_site::object_receiver(this).is_none() {

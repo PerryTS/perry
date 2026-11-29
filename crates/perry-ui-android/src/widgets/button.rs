@@ -3,7 +3,7 @@ use crate::callback;
 use crate::jni_bridge;
 use jni::JValue;
 
-extern "C" {
+unsafe extern "C" {
     fn __android_log_print(prio: i32, tag: *const u8, fmt: *const u8, ...) -> i32;
 }
 
@@ -122,7 +122,7 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
         let handle = super::register_widget(global);
         #[cfg(feature = "geisterhand")]
         {
-            extern "C" {
+            unsafe extern "C" {
                 fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
             }
             unsafe {

@@ -165,7 +165,7 @@ mod tests {
 }
 
 /// Selected when compiled code exposes a loader capability to computed reads.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_all_constants() {
     install_all();
 }

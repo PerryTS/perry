@@ -82,7 +82,7 @@ impl InstanceofRhs {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
     // A typed array against the realm's typed-array constructor, answered from

@@ -51,7 +51,7 @@ pub(crate) unsafe fn scope_slot_count(header: *const GcHeader) -> usize {
 
 /// Allocate a scope object with `nslots` slots, each seeded with `seed`.
 /// Returns the object's user pointer (raw, not NaN-boxed).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_scope_alloc(nslots: i32, seed: i64) -> i64 {
     let n = (nslots.max(1) as usize).min(SCOPE_MAX_SLOTS);
     // `n * 8` is already 8-aligned, so the header's size is exactly
@@ -73,7 +73,7 @@ pub extern "C" fn js_scope_alloc(nslots: i32, seed: i64) -> i64 {
 /// # Safety
 /// `base` must be a live scope object with more than `index` slots, or an
 /// unallocated root's NaN-boxed sentinel (the store is then dropped).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_scope_set(base: i64, index: i32, bits: i64) {
     if is_unallocated_base(base) {
         return;

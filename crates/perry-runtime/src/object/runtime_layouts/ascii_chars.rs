@@ -11,12 +11,12 @@ mod ascii_char_images {
         ($name:ident, $bytes:literal, $symbol:literal) => {
             #[used(linker)]
             #[linkage = "weak_odr"]
-            #[export_name = concat!("perry_image_literal_0_", $symbol)]
-            #[cfg_attr(target_vendor = "apple", link_section = "__TEXT,__perry_strings")]
-            #[cfg_attr(target_os = "windows", link_section = ".perrystr$m")]
+            #[unsafe(export_name = concat!("perry_image_literal_0_", $symbol))]
+            #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+            #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
             #[cfg_attr(
                 not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
-                link_section = "perry_strings"
+                unsafe(link_section = "perry_strings")
             )]
             static $name: ImageString<2> = image_bytes(concat!($bytes, "\0").as_bytes());
             wasm_string_image!($name);
@@ -424,7 +424,7 @@ unsafe impl Sync for AsciiChars {}
 
 /// Emitted `charAt` loads its result from here (`perry-codegen`
 /// `lower_string_method/char_code_at.rs`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static PERRY_ASCII_CHARS: AsciiChars = AsciiChars([
     &raw const ASCII_IMAGE_00.string,
     &raw const ASCII_IMAGE_01.string,

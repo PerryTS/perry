@@ -68,7 +68,7 @@ pub(crate) struct BuiltinConstructorDeclaration {
 }
 
 macro_rules! builtin_constructors {
-    ($($name:ident => $info:expr $(; class $class:expr)? $(; serial $serial:expr)? $(; sealed $sealed:expr)? $(; instance $instance:expr)? $(; prototype_callable $callable:expr)? $(; named_serial $named:expr)? $(; lazy $lazy:expr)? $(; external $external:expr)? $(; no_prototype $no_proto:expr)? $(; statics [$($static:literal),* $(,)?])?),* $(,)?) => {
+    ($($name:ident => $info:expr_2021 $(; class $class:expr_2021)? $(; serial $serial:expr_2021)? $(; sealed $sealed:expr_2021)? $(; instance $instance:expr_2021)? $(; prototype_callable $callable:expr_2021)? $(; named_serial $named:expr_2021)? $(; lazy $lazy:expr_2021)? $(; external $external:expr_2021)? $(; no_prototype $no_proto:expr_2021)? $(; statics [$($static:literal),* $(,)?])?),* $(,)?) => {
         /// Immutable [[Construct]] identity in bits 23..29 of the function header.
         /// Zero belongs to every ordinary, wrapper and bound function.
         #[repr(u8)]
@@ -120,9 +120,9 @@ macro_rules! builtin_constructors {
             },)*
         ];
     };
-    (@callable $callable:expr) => { $callable };
+    (@callable $callable:expr_2021) => { $callable };
     (@callable) => { false };
-    (@optional $class:expr) => { Some($class) };
+    (@optional $class:expr_2021) => { Some($class) };
     (@optional) => { None };
 }
 

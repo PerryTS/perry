@@ -747,7 +747,7 @@ fn pipe_closure_with_extra(
 /// writable on the next microtask. Deferring the drain keeps `.locked`
 /// observable until the returned Promise settles, matching Web Streams'
 /// in-flight pipe contract while preserving Perry's buffered model.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_pipe_to(
     readable_handle: f64,
     writable_handle: f64,

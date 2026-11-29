@@ -9,7 +9,7 @@ pub use symlink_junction::*;
 
 #[allow(unused)]
 macro_rules! check {
-    ($e:expr) => {
+    ($e:expr_2021) => {
         match $e {
             Ok(t) => t,
             Err(e) => panic!("{} failed with: {}", stringify!($e), e),
@@ -20,7 +20,7 @@ macro_rules! check {
 #[cfg(windows)]
 #[allow(unused)]
 macro_rules! error {
-    ($e:expr, $s:expr) => {
+    ($e:expr_2021, $s:expr_2021) => {
         match $e {
             Ok(_) => panic!("Unexpected success. Should've been: {:?}", $s),
             Err(ref err) => {
@@ -38,14 +38,14 @@ macro_rules! error {
 #[cfg(any(unix, target_os = "wasi"))]
 #[allow(unused)]
 macro_rules! error {
-    ($e:expr, $s:expr) => {
+    ($e:expr_2021, $s:expr_2021) => {
         error_contains!($e, $s)
     };
 }
 
 #[allow(unused)]
 macro_rules! error_contains {
-    ($e:expr, $s:expr) => {
+    ($e:expr_2021, $s:expr_2021) => {
         match $e {
             Ok(_) => panic!("Unexpected success. Should've been: {:?}", $s),
             Err(ref err) => {

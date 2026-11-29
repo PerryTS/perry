@@ -22,11 +22,11 @@ use std::io::Cursor;
 #[cfg(test)]
 mod test_async_shims;
 
-// perry-runtime `#[no_mangle]` symbols (always linked) used to inspect raw
+// perry-runtime `#[unsafe(no_mangle)]` symbols (always linked) used to inspect raw
 // NaN-boxed JS values at the ext-crate boundary: the unified pointer mask
 // (works for strings AND buffers/objects), the Buffer-registry probe, and
 // the by-name numeric field reader for `.extract({...})` options objects.
-extern "C" {
+unsafe extern "C" {
     fn js_get_string_pointer_unified(value: f64) -> i64;
     fn js_buffer_is_buffer(ptr: i64) -> i32;
     fn js_object_get_field_by_name_boxed(receiver: f64, key: *const StringHeader) -> f64;
@@ -181,7 +181,7 @@ fn fmt_name(format: ImageFormat) -> &'static str {
 
 /// # Safety
 /// `path_ptr` must be null or a Perry-runtime `StringHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_from_file(path_ptr: *const StringHeader) -> Handle {
     match read_str(path_ptr) {
         Some(path) => open_image_path(&path),
@@ -192,7 +192,7 @@ pub unsafe extern "C" fn js_sharp_from_file(path_ptr: *const StringHeader) -> Ha
 /// # Safety
 /// `buffer_ptr` must be null or a Perry-runtime `StringHeader`
 /// (binary bytes — UTF-8 not required).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_from_buffer(buffer_ptr: *const StringHeader) -> Handle {
     match read_buf(buffer_ptr) {
         Some(buffer) => decode_image_bytes(&buffer),
@@ -303,7 +303,7 @@ unsafe fn create_image_from_input(input: f64) -> Option<DynamicImage> {
 ///
 /// # Safety
 /// `input_bits` must be the raw NaN-box bits of a supported JS input value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_from_input(input_bits: i64) -> Handle {
     let ptr = js_get_string_pointer_unified(f64::from_bits(input_bits as u64));
     if ptr == 0 {
@@ -383,7 +383,7 @@ fn fast_resize(img: &DynamicImage, dw: u32, dh: u32) -> DynamicImage {
     resized.unwrap_or_else(|| img.resize_exact(dw, dh, image::imageops::FilterType::Lanczos3))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_resize(handle: Handle, width: f64, height: f64) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         let new_width = width as u32;
@@ -408,7 +408,7 @@ pub extern "C" fn js_sharp_resize(handle: Handle, width: f64, height: f64) -> Ha
     -1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_rotate(handle: Handle, angle: f64) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         // sharp's `.rotate()` with no angle auto-orients from EXIF. A missing
@@ -433,7 +433,7 @@ pub extern "C" fn js_sharp_rotate(handle: Handle, angle: f64) -> Handle {
 
 /// `.autoOrient()` — rotate/flip the pixels per the EXIF orientation read at
 /// load, then clear the orientation (it's been consumed).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_auto_orient(handle: Handle) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         let img = apply_orientation(sharp.image.clone(), sharp.orientation);
@@ -445,7 +445,7 @@ pub extern "C" fn js_sharp_auto_orient(handle: Handle) -> Handle {
     -1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_flip(handle: Handle) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         return register_handle(SharpHandle {
@@ -458,7 +458,7 @@ pub extern "C" fn js_sharp_flip(handle: Handle) -> Handle {
     -1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_flop(handle: Handle) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         return register_handle(SharpHandle {
@@ -471,7 +471,7 @@ pub extern "C" fn js_sharp_flop(handle: Handle) -> Handle {
     -1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_grayscale(handle: Handle) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         return register_handle(SharpHandle {
@@ -484,7 +484,7 @@ pub extern "C" fn js_sharp_grayscale(handle: Handle) -> Handle {
     -1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_blur(handle: Handle, sigma: f64) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         return register_handle(SharpHandle {
@@ -497,7 +497,7 @@ pub extern "C" fn js_sharp_blur(handle: Handle, sigma: f64) -> Handle {
     -1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_sharpen(handle: Handle) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         return register_handle(SharpHandle {
@@ -510,7 +510,7 @@ pub extern "C" fn js_sharp_sharpen(handle: Handle) -> Handle {
     -1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_crop(
     handle: Handle,
     left: f64,
@@ -537,7 +537,7 @@ pub extern "C" fn js_sharp_crop(
 ///
 /// # Safety
 /// `opts` carries the raw NaN-boxed bits of a JS object (passed as f64).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_extract(handle: Handle, opts: f64) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         let field = |name: &str| opts_number_field(opts, name).unwrap_or(0.0).max(0.0) as u32;
@@ -561,7 +561,7 @@ pub unsafe extern "C" fn js_sharp_extract(handle: Handle, opts: f64) -> Handle {
 ///
 /// # Safety
 /// `opts` carries the raw NaN-boxed bits of a JS object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_extend(handle: Handle, opts: f64) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         let f = |name: &str| opts_number_field(opts, name).unwrap_or(0.0).max(0.0) as u32;
@@ -578,7 +578,7 @@ pub unsafe extern "C" fn js_sharp_extend(handle: Handle, opts: f64) -> Handle {
 
 /// `.trim()` — auto-crop a uniform border, detected from the top-left pixel
 /// with a small colour tolerance (matching sharp's default threshold of 10).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_trim(handle: Handle) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         let rgba = sharp.image.to_rgba8();
@@ -620,7 +620,7 @@ pub extern "C" fn js_sharp_trim(handle: Handle) -> Handle {
 ///
 /// # Safety
 /// `layers` carries the raw NaN-boxed bits of a JS array of objects.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_composite(handle: Handle, layers: f64) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         let mut canvas = sharp.image.to_rgba8();
@@ -654,7 +654,7 @@ pub unsafe extern "C" fn js_sharp_composite(handle: Handle, layers: f64) -> Hand
     -1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_jpeg(handle: Handle, quality: f64) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         return register_handle(SharpHandle {
@@ -667,7 +667,7 @@ pub extern "C" fn js_sharp_jpeg(handle: Handle, quality: f64) -> Handle {
     -1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_png(handle: Handle) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         return register_handle(SharpHandle {
@@ -680,7 +680,7 @@ pub extern "C" fn js_sharp_png(handle: Handle) -> Handle {
     -1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_webp(handle: Handle, quality: f64) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         return register_handle(SharpHandle {
@@ -693,7 +693,7 @@ pub extern "C" fn js_sharp_webp(handle: Handle, quality: f64) -> Handle {
     -1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_avif(handle: Handle, quality: f64) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         return register_handle(SharpHandle {
@@ -734,7 +734,7 @@ fn encode_to_vec(
 
 /// # Safety
 /// `path_ptr` must be null or a Perry-runtime `StringHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_to_file(
     handle: Handle,
     path_ptr: *const StringHeader,
@@ -823,7 +823,7 @@ pub unsafe extern "C" fn js_sharp_to_file(
     raw
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_to_buffer(handle: Handle) -> *mut Promise {
     let promise = JsPromise::new();
     let raw = promise.as_raw();
@@ -855,7 +855,7 @@ pub extern "C" fn js_sharp_to_buffer(handle: Handle) -> *mut Promise {
     raw
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_metadata(handle: Handle) -> *mut Promise {
     let promise = JsPromise::new();
     let raw = promise.as_raw();
@@ -922,14 +922,14 @@ pub extern "C" fn js_sharp_metadata(handle: Handle) -> *mut Promise {
     raw
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_width(handle: Handle) -> f64 {
     get_handle::<SharpHandle>(handle)
         .map(|s| s.image.width() as f64)
         .unwrap_or(0.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_height(handle: Handle) -> f64 {
     get_handle::<SharpHandle>(handle)
         .map(|s| s.image.height() as f64)

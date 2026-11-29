@@ -20,7 +20,7 @@ pub(crate) fn test_collect_after_splice_roots_once() {
 /// Returns a new array containing the deleted elements
 /// ALSO modifies arr in place, returns the modified array pointer (may have reallocated)
 /// The return is packed: lower 48 bits = deleted array ptr, we return via out param
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_splice(
     arr: *mut ArrayHeader,
     start: i32,
@@ -417,7 +417,7 @@ pub(crate) fn array_slice_value_to_index(value: f64) -> i32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_splice_delete_count(value: f64) -> i32 {
     array_slice_value_to_index(value)
 }
@@ -434,7 +434,7 @@ fn array_slice_end_index(value: f64) -> i32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_slice_values(
     arr: *const ArrayHeader,
     start_value: f64,
@@ -448,7 +448,7 @@ pub extern "C" fn js_array_slice_values(
 /// Slice an array, returning a new array with elements from start to end (exclusive).
 /// Handles negative indices (from end of array).
 /// If end is i32::MAX, slices to end of array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_slice(
     arr: *const ArrayHeader,
     start: i32,

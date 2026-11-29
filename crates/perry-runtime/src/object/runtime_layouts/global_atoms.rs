@@ -11,13 +11,13 @@ use super::*;
 macro_rules! global_atom {
     ($string:ident, $atom:ident, $name:literal, $image_export:literal, $atom_export:literal) => {
         #[used(linker)]
-        #[cfg_attr(target_vendor = "apple", link_section = "__TEXT,__perry_strings")]
-        #[cfg_attr(target_os = "windows", link_section = ".perrystr$m")]
+        #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__perry_strings"))]
+        #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
         #[cfg_attr(
             not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
-            link_section = "perry_strings"
+            unsafe(link_section = "perry_strings")
         )]
-        #[export_name = $image_export]
+        #[unsafe(export_name = $image_export)]
         static $string: ImageString<{ $name.len() + 1 }> =
             image_bytes(concat!($name, "\0").as_bytes());
         wasm_string_image!($string);
@@ -25,7 +25,7 @@ macro_rules! global_atom {
         // GLOBAL_OBJECT layout index (compile-time placed) is where the
         // agent's atom table finds it (`builtin_global_atom` at a miss).
         #[used(linker)]
-        #[export_name = $atom_export]
+        #[unsafe(export_name = $atom_export)]
         pub(crate) static $atom: StaticAtom = StaticAtom {
             hash: atom_hash($name.as_bytes()),
             string: std::ptr::addr_of!($string.string),

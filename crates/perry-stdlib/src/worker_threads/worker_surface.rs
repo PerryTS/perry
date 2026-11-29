@@ -68,7 +68,7 @@ pub(super) fn worker_id_from_receiver(receiver: i64) -> Option<u64> {
     perry_runtime::messaging::worker_id(perry_runtime::value::js_nanbox_pointer(receiver))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_worker_post_message(
     receiver: i64,
     value: f64,
@@ -80,7 +80,7 @@ pub extern "C" fn js_worker_threads_worker_post_message(
     worker_post_message_by_id(worker_id, value, transfer)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_worker_on(receiver: i64, event: f64, callback: i64) -> f64 {
     let Some(worker_id) = worker_id_from_receiver(receiver) else {
         return js_undefined();
@@ -89,7 +89,7 @@ pub extern "C" fn js_worker_threads_worker_on(receiver: i64, event: f64, callbac
     worker_add_listener(worker_id, event, callback_value, false, false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_worker_once(receiver: i64, event: f64, callback: i64) -> f64 {
     let Some(worker_id) = worker_id_from_receiver(receiver) else {
         return js_undefined();
@@ -100,7 +100,7 @@ pub extern "C" fn js_worker_threads_worker_once(receiver: i64, event: f64, callb
 
 /// `worker.addEventListener(type, listener)` on the main-thread Worker handle.
 /// Web-style: the listener receives a `MessageEvent` for "message".
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_worker_add_event_listener(
     receiver: i64,
     event: f64,
@@ -114,7 +114,7 @@ pub extern "C" fn js_worker_threads_worker_add_event_listener(
 }
 
 /// `worker.removeEventListener(type, listener)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_worker_remove_event_listener(
     receiver: i64,
     event: f64,
@@ -126,7 +126,7 @@ pub extern "C" fn js_worker_threads_worker_remove_event_listener(
     worker_remove_listener(worker_id, event, f64::from_bits(callback as u64), true)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_worker_off(receiver: i64, event: f64, callback: i64) -> f64 {
     let Some(worker_id) = worker_id_from_receiver(receiver) else {
         return js_undefined();
@@ -134,7 +134,7 @@ pub extern "C" fn js_worker_threads_worker_off(receiver: i64, event: f64, callba
     worker_remove_listener(worker_id, event, f64::from_bits(callback as u64), false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_worker_terminate(receiver: i64) -> f64 {
     let Some(worker_id) = worker_id_from_receiver(receiver) else {
         let promise = perry_runtime::js_promise_resolved(1.0);
@@ -143,7 +143,7 @@ pub extern "C" fn js_worker_threads_worker_terminate(receiver: i64) -> f64 {
     worker_terminate_by_id(worker_id)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_worker_reload(receiver: i64) -> f64 {
     let Some(worker_id) = worker_id_from_receiver(receiver) else {
         return js_undefined();
@@ -151,7 +151,7 @@ pub extern "C" fn js_worker_threads_worker_reload(receiver: i64) -> f64 {
     worker_reload_by_id(worker_id)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_worker_ref(receiver: i64) -> f64 {
     let Some(worker_id) = worker_id_from_receiver(receiver) else {
         return js_undefined();
@@ -159,7 +159,7 @@ pub extern "C" fn js_worker_threads_worker_ref(receiver: i64) -> f64 {
     worker_ref_by_id(worker_id)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_worker_unref(receiver: i64) -> f64 {
     let Some(worker_id) = worker_id_from_receiver(receiver) else {
         return js_undefined();

@@ -44,7 +44,7 @@ pub(super) fn heap_builtin_name(class_id: u32) -> Option<&'static str> {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_instanceof(value: f64, class_id: u32) -> f64 {
     instanceof_dispatch(
         value,

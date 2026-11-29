@@ -1,5 +1,5 @@
 // FFI exports — these are the functions called from codegen-generated code.
-// Split topically across sub-modules; every `#[no_mangle] pub extern "C" fn
+// Split topically across sub-modules; every `#[unsafe(no_mangle)] pub extern "C" fn
 // perry_ui_<...>` / `perry_system_<...>` / `perry_media_<...>` /
 // `__wrapper_perry_<...>` symbol below is preserved exactly so the linker
 // resolves callsites uniformly.

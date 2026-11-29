@@ -19,7 +19,7 @@ pub(crate) mod read_holder;
 
 /// Sticky process-wide gate: set before the first worker agent runs any
 /// code. Code that may hand a primary-heap object to another agent reads it.
-#[cfg_attr(not(test), export_name = "PERRY_METHOD_SITE_WORKERS_PRESENT")]
+#[cfg_attr(not(test), unsafe(export_name = "PERRY_METHOD_SITE_WORKERS_PRESENT"))]
 pub(crate) static WORKER_AGENTS_EXIST: std::sync::atomic::AtomicU8 =
     std::sync::atomic::AtomicU8::new(0);
 

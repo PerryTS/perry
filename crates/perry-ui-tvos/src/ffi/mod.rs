@@ -1,6 +1,6 @@
 //! FFI thunks for perry-ui-tvos.
 //!
-//! These submodules contain `#[no_mangle] pub extern "C" fn perry_ui_*` /
+//! These submodules contain `#[unsafe(no_mangle)] pub extern "C" fn perry_ui_*` /
 //! `perry_system_*` / `perry_media_*` / `hone_*` / `perry_background_*` /
 //! `perry_get_*` thunks that the Perry codegen emits extern declarations
 //! for. Each file is a topical slice of what was previously a single

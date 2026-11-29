@@ -170,7 +170,7 @@ fn registration(owner: &FunctionMetadataOwner) -> u32 {
 /// `owner` must be valid for this call. A nonzero `permanent` promises
 /// process lifetime; otherwise the image's metadata bytes are copied here,
 /// before the image can unload.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_function_metadata(
     owner: *const FunctionMetadataOwner,
     permanent: i32,

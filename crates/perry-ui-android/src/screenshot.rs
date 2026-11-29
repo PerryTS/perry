@@ -10,7 +10,7 @@ use jni::JValue;
 use crate::jni_bridge;
 use crate::widgets;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_screenshot_capture(out_len: *mut usize) -> *mut u8 {
     unsafe {
         *out_len = 0;

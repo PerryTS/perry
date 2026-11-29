@@ -202,14 +202,14 @@ fn birth_width(count: u32, tail: u32) -> usize {
 
 /// The shared prefixed entry retains the complete source-ordered path.
 /// `tail` is the number of literal keys after this spread part.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_spread_fresh(prefix: f64, source: f64, tail: u32) -> f64 {
     spread_general(prefix, source, tail)
 }
 
 /// One shared leading-spread entry. Its ignored prefix is the compiler
 /// accumulator (undefined). `tail` is the number of literal keys after the spread.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_spread_fresh_leading(
     _prefix: f64,
     source: f64,

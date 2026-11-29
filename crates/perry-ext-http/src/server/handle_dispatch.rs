@@ -39,7 +39,7 @@ struct ErrorHeader {
     _opaque: [u8; 0],
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_node_http_server_close(server_handle: i64, callback: i64);
     fn js_node_http_server_close_all_connections(handle: i64);
     fn js_node_http_server_close_idle_connections(handle: i64);
@@ -179,7 +179,7 @@ extern "C" {
 /// Stdlib uses this together with the method-name vocabulary below to gate
 /// the dispatch arm so a handle id reused across another registry doesn't
 /// misroute.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ext_http_server_is_handle(handle: i64) -> i32 {
     // These three server families still own numeric FFI ids. A heap receiver
     // cannot be one of them; reject it from the value's encoding before any
@@ -205,7 +205,7 @@ pub extern "C" fn js_ext_http_server_is_handle(handle: i64) -> i32 {
 }
 
 /// Probe: is `handle` a live server-side `IncomingMessage`?
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ext_http_incoming_message_is_handle(handle: i64) -> i32 {
     if super::request::message(handle).is_some() {
         1
@@ -215,7 +215,7 @@ pub extern "C" fn js_ext_http_incoming_message_is_handle(handle: i64) -> i32 {
 }
 
 /// Probe: is `handle` a live server-side `ServerResponse`?
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ext_http_server_response_is_handle(handle: i64) -> i32 {
     if super::response::response_state(handle).is_some()
         || super::response_payload::is_response(handle)
@@ -337,7 +337,7 @@ fn http_server_method_bytes(name: &str) -> Option<&'static [u8]> {
 ///
 /// # Safety
 /// FFI entry; pointers must be valid for their stated lengths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
     handle: i64,
     method_ptr: *const u8,
@@ -708,7 +708,7 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
 
 /// Dispatch a property read on a registered `HttpServer` / `HttpsServer`
 /// handle. Bare method-value reads bind to a callable closure.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_server_dispatch_property(
     handle: i64,
     property_ptr: *const u8,
@@ -813,7 +813,7 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_property(
 ///
 /// # Safety
 /// FFI entry; pointers must be valid for their stated lengths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_method(
     handle: i64,
     method_ptr: *const u8,
@@ -953,7 +953,7 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_method(
 ///
 /// # Safety
 /// FFI entry; pointers must be valid for their stated lengths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_server_response_dispatch_method(
     handle: i64,
     method_ptr: *const u8,
@@ -1151,7 +1151,7 @@ pub unsafe extern "C" fn js_ext_http_server_response_dispatch_method(
 ///
 /// # Safety
 /// FFI entry; pointers must be valid for their stated lengths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_property(
     handle: i64,
     property_ptr: *const u8,
@@ -1233,7 +1233,7 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_property(
 ///
 /// # Safety
 /// FFI entry; pointers must be valid for their stated lengths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_server_response_dispatch_property(
     handle: i64,
     property_ptr: *const u8,
@@ -1303,7 +1303,7 @@ pub unsafe extern "C" fn js_ext_http_server_response_dispatch_property(
 /// (`Http2ServerResponse` for an HTTP/2 compat response, #13802), else the
 /// `{ name }` stand-in below.
 fn handle_constructor(handle: i64, fallback_name: &str) -> f64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_http_server_handle_constructor(kind: u8) -> f64;
     }
     let kind = http_server_handle_kind(handle);
@@ -1346,7 +1346,7 @@ fn constructor_object(name: &str) -> f64 {
 ///
 /// # Safety
 /// FFI entry; pointers must be valid for their stated lengths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_server_response_dispatch_property_set(
     handle: i64,
     property_ptr: *const u8,
@@ -1397,7 +1397,7 @@ pub unsafe extern "C" fn js_ext_http_server_response_dispatch_property_set(
 ///
 /// # Safety
 /// FFI entry; pointers must be valid for their stated lengths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_property_set(
     handle: i64,
     property_ptr: *const u8,

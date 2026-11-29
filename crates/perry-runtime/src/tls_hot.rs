@@ -353,7 +353,7 @@ pub(crate) mod darwin_tsd {
     /// cache — falling back to the runtime accessor when the key is
     /// [`NO_KEY`] or the slot is still null. The value is only ever written
     /// by [`ensure_key`] / [`disable`], exactly as before.
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub static PERRY_HOT_TSD_KEY: AtomicUsize = AtomicUsize::new(NO_KEY);
     pub(super) use PERRY_HOT_TSD_KEY as KEY;
 
@@ -673,7 +673,7 @@ static CLAIM_LOCK: std::sync::Mutex<std::collections::BTreeMap<Vec<u8>, u32>> =
 /// For a nonempty name, `name` must point to `len` readable bytes. A name must
 /// identify the same thread-local declaration (and value type) in every image.
 /// For an anonymous declaration, `anonymous` must be its unique static address.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)] // Calls must remain interposable across provider images.
 pub unsafe extern "C" fn js_tls_hot_claim_slot(
     name: *const u8,
@@ -697,7 +697,7 @@ pub unsafe extern "C" fn js_tls_hot_claim_slot(
     idx
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn js_tls_hot_claimed_slots() -> u32 {
     CLAIM_LOCK.lock().unwrap_or_else(|p| p.into_inner()).len() as u32
@@ -1030,7 +1030,7 @@ macro_rules! perry_thread_local {
     };
 
     // `= expr`
-    ($(#[$attr:meta])* $vis:vis static $name:ident: $t:ty = $init:expr; $($rest:tt)*) => {
+    ($(#[$attr:meta])* $vis:vis static $name:ident: $t:ty = $init:expr_2021; $($rest:tt)*) => {
         $crate::__perry_thread_local_one! { $(#[$attr])* $vis $name, $t, expr ($init) }
         $crate::perry_thread_local!($($rest)*);
     };
@@ -1080,7 +1080,7 @@ macro_rules! __perry_thread_local_storage {
         static STORAGE: $crate::tls_os_pool::LocalKey<$storage> =
             $crate::tls_os_pool::LocalKey::new(|| <$storage>::new($init));
     };
-    ($storage:ty, expr ($init:expr)) => {
+    ($storage:ty, expr ($init:expr_2021)) => {
         #[cfg(not(target_os = "android"))]
         ::std::thread_local! {
             static STORAGE: $storage = <$storage>::new($init);

@@ -1422,7 +1422,7 @@ static AGENT_COMMIT: (
 /// (`perry-codegen` `generic_dispatch.rs`). Every id indexes past its length
 /// and reads the shared empty record, so a reader never needs a null test for
 /// the directory itself.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static PERRY_EMPTY_SHAPE_DIR: SharedEmpty<BandDir> = SharedEmpty(BandDir::empty(0));
 
 /// The by-id descriptor store. See the module docs.

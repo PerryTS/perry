@@ -508,7 +508,7 @@ pub(super) const PERRY_FFI_ROOT_SLOT_NANBOX_U64: u32 = 5;
 /// copy-only storage from the GC's perspective. Registration keeps the
 /// fallback/full-GC path compatible, but makes low-pause copied-minor
 /// collection ineligible because native-owned slots cannot be rewritten.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_gc_register_root_scanner(scanner: PerryFfiRootScanner) {
     FFI_ROOT_SCANNERS.with(|scanners| {
         scanners.borrow_mut().push(scanner);
@@ -522,7 +522,7 @@ pub extern "C" fn perry_ffi_gc_register_root_scanner(scanner: PerryFfiRootScanne
 /// revisited after copied-minor evacuation so native-owned slots are
 /// rewritten to forwarded addresses instead of forcing copy-only
 /// pinning/fallback behavior.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_gc_register_mutable_root_scanner(scanner: PerryFfiMutableRootScanner) {
     FFI_MUTABLE_ROOT_SCANNERS.with(|scanners| {
         scanners.borrow_mut().push(scanner);
@@ -533,7 +533,7 @@ pub extern "C" fn perry_ffi_gc_register_mutable_root_scanner(scanner: PerryFfiMu
 ///
 /// The `source` bytes are accepted for ABI compatibility with `perry-ffi`;
 /// current root-source telemetry groups these with other FFI mutable scanners.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_gc_register_mutable_root_scanner_named(
     _source_ptr: *const u8,
     _source_len: usize,
@@ -550,7 +550,7 @@ pub extern "C" fn perry_ffi_gc_register_mutable_root_scanner_named(
 /// word before registration and preserves its JSValue encoding on every write;
 /// a bare address bit pattern is a number, not a pointer root. Native owners
 /// with raw GC pointer fields expose those through RuntimeRootVisitor instead.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_register_global_root(ptr: i64) {
     register_global_root(ptr as *mut u64);
 }

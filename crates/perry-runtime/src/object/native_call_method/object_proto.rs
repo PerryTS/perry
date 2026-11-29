@@ -419,7 +419,7 @@ pub(crate) unsafe fn js_object_default_to_locale_string(receiver: f64) -> f64 {
 /// "Invalid Date" string. Dispatches on the runtime tag (number → grouping,
 /// Date → date string, object → custom/`[object Object]`). Returns an
 /// already-NaN-boxed value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_value_to_locale_string(receiver: f64) -> f64 {
     unsafe { js_object_default_to_locale_string(receiver) }
 }

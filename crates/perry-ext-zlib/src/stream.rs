@@ -8,7 +8,7 @@ use perry_ffi::{
 use std::ffi::c_void;
 use std::io::Read;
 const UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
-extern "C" {
+unsafe extern "C" {
     fn js_nm_install_zlib();
     fn js_object_set_property_key(owner: f64, key: f64, value: f64) -> f64;
     fn js_zlib_stream_error(message: *const u8, len: usize, truncated: i32) -> f64;
@@ -236,7 +236,7 @@ fn brotli_decompress_bytes(data: &[u8]) -> std::io::Result<Vec<u8>> {
 ///
 /// # Safety
 /// Arguments must be raw NaN-boxed JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_brotli_compress_sync(data_bits: i64, options: f64) -> f64 {
     let roots = TransientRootScope::enter();
     let data = roots.root_nanbox(f64::from_bits(data_bits as u64));
@@ -262,7 +262,7 @@ pub unsafe extern "C" fn js_zlib_brotli_compress_sync(data_bits: i64, options: f
 ///
 /// # Safety
 /// Arguments must be raw NaN-boxed JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_brotli_decompress_sync(data_bits: i64, options: f64) -> f64 {
     let roots = TransientRootScope::enter();
     let data = roots.root_nanbox(f64::from_bits(data_bits as u64));
@@ -291,7 +291,7 @@ pub unsafe extern "C" fn js_zlib_brotli_decompress_sync(data_bits: i64, options:
 ///
 /// # Safety
 /// `data_value` and `callback_value` are raw NaN-boxed JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_brotli_compress(
     data_value: f64,
     options: f64,
@@ -304,7 +304,7 @@ pub unsafe extern "C" fn js_zlib_brotli_compress(
 ///
 /// # Safety
 /// `data_value` and `callback_value` are raw NaN-boxed JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_brotli_decompress(
     data_value: f64,
     options: f64,
@@ -342,7 +342,7 @@ fn zstd_compress_bytes(data: &[u8], dictionary: Option<&[u8]>) -> std::io::Resul
 ///
 /// # Safety
 /// `data_value` is the raw NaN-boxed data argument (string or Buffer).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_zstd_compress_sync(data_value: f64, opts: f64) -> f64 {
     let roots = TransientRootScope::enter();
     let data = roots.root_nanbox(data_value);
@@ -360,7 +360,7 @@ pub unsafe extern "C" fn js_zlib_zstd_compress_sync(data_value: f64, opts: f64) 
 ///
 /// # Safety
 /// `data_value` is the raw NaN-boxed data argument (string or Buffer).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_zstd_decompress_sync(data_value: f64, opts: f64) -> f64 {
     let roots = TransientRootScope::enter();
     let data = roots.root_nanbox(data_value);
@@ -387,7 +387,7 @@ pub unsafe extern "C" fn js_zlib_zstd_decompress_sync(data_value: f64, opts: f64
 ///
 /// # Safety
 /// `data_value` and `callback_value` are raw NaN-boxed JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_zstd_compress(data_value: f64, options: f64, callback_value: f64) {
     queue_one_shot_callback(data_value, options, callback_value, Codec::ZstdCompress);
 }
@@ -396,7 +396,7 @@ pub unsafe extern "C" fn js_zlib_zstd_compress(data_value: f64, options: f64, ca
 ///
 /// # Safety
 /// `data_value` and `callback_value` are raw NaN-boxed JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_zstd_decompress(
     data_value: f64,
     options: f64,
@@ -508,11 +508,11 @@ static GZIP: np::PayloadFamily = np::PayloadFamily::new::<driver::Payload>(
     false,
     &CODEC_VTABLE,
 );
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_create_gzip(opts: f64) -> f64 {
     create_stream(Codec::Gzip, &GZIP, opts, None)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_gzip_init(owner: f64, opts: f64) -> f64 {
     create_stream(Codec::Gzip, &GZIP, opts, Some(owner))
 }
@@ -523,11 +523,11 @@ static GUNZIP: np::PayloadFamily = np::PayloadFamily::new::<driver::Payload>(
     false,
     &CODEC_VTABLE,
 );
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_create_gunzip(opts: f64) -> f64 {
     create_stream(Codec::Gunzip, &GUNZIP, opts, None)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_gunzip_init(owner: f64, opts: f64) -> f64 {
     create_stream(Codec::Gunzip, &GUNZIP, opts, Some(owner))
 }
@@ -538,11 +538,11 @@ static DEFLATE: np::PayloadFamily = np::PayloadFamily::new::<driver::Payload>(
     false,
     &CODEC_VTABLE,
 );
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_create_deflate(opts: f64) -> f64 {
     create_stream(Codec::Deflate, &DEFLATE, opts, None)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_deflate_init(owner: f64, opts: f64) -> f64 {
     create_stream(Codec::Deflate, &DEFLATE, opts, Some(owner))
 }
@@ -553,11 +553,11 @@ static INFLATE: np::PayloadFamily = np::PayloadFamily::new::<driver::Payload>(
     false,
     &CODEC_VTABLE,
 );
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_create_inflate(opts: f64) -> f64 {
     create_stream(Codec::Inflate, &INFLATE, opts, None)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_inflate_init(owner: f64, opts: f64) -> f64 {
     create_stream(Codec::Inflate, &INFLATE, opts, Some(owner))
 }
@@ -568,11 +568,11 @@ static DEFLATE_RAW: np::PayloadFamily = np::PayloadFamily::new::<driver::Payload
     false,
     &CODEC_VTABLE,
 );
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_create_deflate_raw(opts: f64) -> f64 {
     create_stream(Codec::DeflateRaw, &DEFLATE_RAW, opts, None)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_deflate_raw_init(owner: f64, opts: f64) -> f64 {
     create_stream(Codec::DeflateRaw, &DEFLATE_RAW, opts, Some(owner))
 }
@@ -583,11 +583,11 @@ static INFLATE_RAW: np::PayloadFamily = np::PayloadFamily::new::<driver::Payload
     false,
     &CODEC_VTABLE,
 );
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_create_inflate_raw(opts: f64) -> f64 {
     create_stream(Codec::InflateRaw, &INFLATE_RAW, opts, None)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_inflate_raw_init(owner: f64, opts: f64) -> f64 {
     create_stream(Codec::InflateRaw, &INFLATE_RAW, opts, Some(owner))
 }
@@ -598,11 +598,11 @@ static UNZIP: np::PayloadFamily = np::PayloadFamily::new::<driver::Payload>(
     false,
     &CODEC_VTABLE,
 );
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_create_unzip(opts: f64) -> f64 {
     create_stream(Codec::Unzip, &UNZIP, opts, None)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_unzip_init(owner: f64, opts: f64) -> f64 {
     create_stream(Codec::Unzip, &UNZIP, opts, Some(owner))
 }
@@ -613,11 +613,11 @@ static BROTLI_COMPRESS: np::PayloadFamily = np::PayloadFamily::new::<driver::Pay
     false,
     &CODEC_VTABLE,
 );
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_create_brotli_compress(opts: f64) -> f64 {
     create_stream(Codec::BrotliCompress, &BROTLI_COMPRESS, opts, None)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_brotli_compress_init(owner: f64, opts: f64) -> f64 {
     create_stream(Codec::BrotliCompress, &BROTLI_COMPRESS, opts, Some(owner))
 }
@@ -628,11 +628,11 @@ static BROTLI_DECOMPRESS: np::PayloadFamily = np::PayloadFamily::new::<driver::P
     false,
     &CODEC_VTABLE,
 );
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_create_brotli_decompress(opts: f64) -> f64 {
     create_stream(Codec::BrotliDecompress, &BROTLI_DECOMPRESS, opts, None)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_brotli_decompress_init(owner: f64, opts: f64) -> f64 {
     create_stream(
         Codec::BrotliDecompress,
@@ -648,11 +648,11 @@ static ZSTD_COMPRESS: np::PayloadFamily = np::PayloadFamily::new::<driver::Paylo
     false,
     &CODEC_VTABLE,
 );
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_create_zstd_compress(opts: f64) -> f64 {
     create_stream(Codec::ZstdCompress, &ZSTD_COMPRESS, opts, None)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_zstd_compress_init(owner: f64, opts: f64) -> f64 {
     create_stream(Codec::ZstdCompress, &ZSTD_COMPRESS, opts, Some(owner))
 }
@@ -663,11 +663,11 @@ static ZSTD_DECOMPRESS: np::PayloadFamily = np::PayloadFamily::new::<driver::Pay
     false,
     &CODEC_VTABLE,
 );
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_create_zstd_decompress(opts: f64) -> f64 {
     create_stream(Codec::ZstdDecompress, &ZSTD_DECOMPRESS, opts, None)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_zstd_decompress_init(owner: f64, opts: f64) -> f64 {
     create_stream(Codec::ZstdDecompress, &ZSTD_DECOMPRESS, opts, Some(owner))
 }
@@ -742,7 +742,7 @@ unsafe fn method(owner: f64, name: &str, args: &[f64]) -> f64 {
 }
 /// Provider imports install constructor metadata before module initialization,
 /// including prototype reads that precede the first factory call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_zlib_nm_install() {
     js_nm_install_zlib();
 }
@@ -826,7 +826,7 @@ unsafe fn create_stream(
         roots.root_nanbox(np::alloc(family, codec_payload, proto.get(), native_bytes))
     };
     macro_rules! own_new {
-        ($key:literal,$value:expr) => {{
+        ($key:literal,$value:expr_2021) => {{
             let value = roots.root_nanbox($value);
             np::own(owner.get(), $key, value.get());
         }};

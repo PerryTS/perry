@@ -334,7 +334,7 @@ pub(crate) fn text_encoder_string_ptr(value: f64) -> *const StringHeader {
 /// it is still one object per construction: every encoder used to share one
 /// sentinel id, which made `new TextEncoder() === new TextEncoder()` true and
 /// collapsed two encoders into one `Map` key (#10821).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_text_encoder_new() -> i64 {
     if crate::hot_diag::receiver_repr_on() {
         crate::hot_diag::receiver_repr_note_constructed(crate::hot_diag::ReceiverReprFamily::Text);
@@ -349,7 +349,7 @@ pub extern "C" fn js_text_encoder_new() -> i64 {
 ///
 /// `label` arrives as a NaN-boxed f64 (`undefined` for the no-arg form);
 /// `fatal` / `ignore_bom` arrive as NaN-boxed booleans (truthy → on).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_text_decoder_new(label: f64, fatal: f64, ignore_bom: f64) -> i64 {
     let label_jsval = crate::value::JSValue::from_bits(label.to_bits());
     // An OMITTED label defaults to utf-8; an EXPLICIT "" (or all-whitespace) is
@@ -401,14 +401,14 @@ fn register_decoder(
 }
 
 /// `decoder.encoding` — WHATWG-canonical label.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_text_decoder_encoding(handle: f64) -> *mut StringHeader {
     let label = decoder_state_of(handle).label;
     js_string_from_bytes(label.as_ptr(), label.len() as u32)
 }
 
 /// `decoder.fatal` — boolean (NaN-boxed by codegen).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_text_decoder_fatal(handle: f64) -> f64 {
     let fatal = decoder_state_of(handle).fatal;
     if fatal {
@@ -419,7 +419,7 @@ pub extern "C" fn js_text_decoder_fatal(handle: f64) -> f64 {
 }
 
 /// `decoder.ignoreBOM` — boolean (NaN-boxed by codegen).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_text_decoder_ignore_bom(handle: f64) -> f64 {
     let ignore = decoder_state_of(handle).ignore_bom;
     if ignore {
@@ -439,7 +439,7 @@ pub extern "C" fn js_text_decoder_ignore_bom(handle: f64) -> f64 {
 ///
 /// The returned i64 is the raw `BufferHeader*` — the codegen NaN-boxes it
 /// with `POINTER_TAG` before handing it to user code.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_text_encoder_encode_llvm(value: f64) -> i64 {
     let str_ptr = text_encoder_string_ptr(value);
     // #7341: `data_ptr` points into the StringHeader's payload and is read by
@@ -613,7 +613,7 @@ fn text_encoder_prefix_len(src: &[u8], dest_len: usize) -> (usize, usize) {
 /// Returns an object with Node's `{ read, written }` shape. `read` counts UTF-16
 /// code units consumed from the source string; `written` counts bytes copied to
 /// the destination and never splits a UTF-8 sequence.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_text_encoder_encode_into_llvm(source: f64, dest: f64) -> i64 {
     let str_ptr = text_encoder_encode_into_source(source);
     let dest = text_encoder_encode_into_dest(dest);
@@ -799,7 +799,7 @@ fn decode_stream_option(options: f64) -> bool {
 /// Returns a `*const StringHeader` as i64 — the codegen NaN-boxes with
 /// `STRING_TAG`. Both TextEncoder output and `new Uint8Array([...])` share
 /// the same packed-u8 BufferHeader layout, so a single read path covers both.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_text_decoder_decode_llvm(handle: f64, value: f64) -> i64 {
     text_decoder_decode(handle, value, false)
 }
@@ -965,7 +965,7 @@ fn throw_invalid_encoded_data(encoding: &str) -> ! {
     crate::fs::validate::throw_type_error_with_code(&message, "ERR_ENCODING_INVALID_ENCODED_DATA")
 }
 
-/// Keepalive anchors — these `#[no_mangle]` fns are only called from
+/// Keepalive anchors — these `#[unsafe(no_mangle)]` fns are only called from
 /// generated `.o`, so the auto-optimize whole-program bitcode rebuild
 /// would dead-strip them without `#[used]` retention (see
 /// [[project_auto_optimize_keepalive_3320]]).

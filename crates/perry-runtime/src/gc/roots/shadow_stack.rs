@@ -169,7 +169,7 @@ unsafe impl Sync for ShadowStateCell {}
 /// single-threaded wasm. Part of the codegen contract: its layout is
 /// [`ShadowStackState`]'s.
 #[cfg(all(target_family = "wasm", not(target_feature = "atomics")))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static PERRY_SHADOW_STATE: ShadowStateCell =
     ShadowStateCell(UnsafeCell::new(ShadowStackState {
         ptr: std::ptr::null_mut(),
@@ -409,7 +409,7 @@ fn shade_root_slot_value(value_bits: u64) {
 /// inherited them would report dead slot values — stale addresses of
 /// already-freed objects, or live bindings into a stack frame that has since
 /// returned — as roots.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_shadow_frame_push(slot_count: u32) -> u64 {
     SHADOW.with(|cell| unsafe {
         let s = &mut *cell.get();
@@ -469,7 +469,7 @@ unsafe fn push_frame(s: &mut ShadowStackState, slot_count: u32) -> u64 {
 /// executing thread can have changed.
 ///
 /// Returns a non-null pointer; the declaration codegen emits marks it as such.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_shadow_frame_enter(slot_count: u32) -> *mut ShadowStackState {
     SHADOW.with(|cell| unsafe {
         let s = &mut *cell.get();
@@ -483,7 +483,7 @@ pub extern "C" fn js_shadow_frame_enter(slot_count: u32) -> *mut ShadowStackStat
 /// Used by generated code for functions that need inline slot access but whose
 /// frame was pushed elsewhere, and by tests that exercise the inline addressing
 /// contract from Rust.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_shadow_state_addr() -> *mut ShadowStackState {
     SHADOW.with(|cell| cell.get())
 }
@@ -503,7 +503,7 @@ pub extern "C" fn js_shadow_state_addr() -> *mut ShadowStackState {
 /// hard crash a few seconds into startup. Skipping a malformed pop is
 /// memory-safe and GC-correctness-neutral (it leaves the frame installed,
 /// which over-approximates the root set); aborting the host program is not.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_shadow_frame_pop(frame_handle: u64) {
     SHADOW.with(|cell| unsafe {
         let s = &mut *cell.get();
@@ -586,7 +586,7 @@ instead of the index js_shadow_frame_push returned. Reported once per process."
 /// object starts, so a derived address (typed-array data pointer, `arr + 8`)
 /// is only safe region-locally between safepoints and must be recomputed
 /// from the rewritten header after each one.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_shadow_slot_set(idx: u32, value: u64) {
     SHADOW.with(|cell| unsafe {
         let s = &mut *cell.get();
@@ -620,7 +620,7 @@ pub extern "C" fn js_shadow_slot_set(idx: u32, value: u64) {
 /// Bind shadow slot `idx` to the actual compiled local slot that generated code
 /// will read after safepoints. Copied-minor GC can then rewrite the real local
 /// alloca instead of only updating the shadow mirror.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_shadow_slot_bind(idx: u32, value_slot: *mut u64) {
     if value_slot.is_null() {
         return;
@@ -658,7 +658,7 @@ pub extern "C" fn js_shadow_slot_bind(idx: u32, value_slot: *mut u64) {
 
 /// Read the current frame's slot `idx` — test-only; the GC tracer walks the
 /// raw buffer directly instead of going through a function call per slot.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_shadow_slot_get(idx: u32) -> u64 {
     SHADOW.with(|cell| unsafe {
         let s = &*cell.get();
@@ -759,7 +759,7 @@ pub(crate) fn frame_root_restore(sp: FrameRootSavepoint) {
 /// `js_shadow_frame_push` returned) is `frame_handle` the top frame again,
 /// dropping every frame its abandoned callees pushed. Idempotent. A
 /// malformed handle is skipped, like [`js_shadow_frame_pop`] skips one.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_shadow_frame_restore_to(frame_handle: u64) {
     SHADOW.with(|cell| unsafe {
         let s = &mut *cell.get();

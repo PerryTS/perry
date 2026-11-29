@@ -401,7 +401,7 @@ pub(crate) unsafe fn static_method_value_runs(
 /// that take over an intrinsic key.
 /// `cell` is the template's cell (`@perry_ctpl.<cid>`); null takes the
 /// ordinary path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_evaluation_object(
     template_class_id: u32,
     field_count: u32,
@@ -446,7 +446,7 @@ pub extern "C" fn js_class_evaluation_object(
 /// definition names the computed members on it (or, for a declaration, on
 /// the class holder) and [`js_class_evaluation_finish_prototype`] then builds
 /// the prototype in ClassBody order.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_evaluation_object_with_parent(
     template_class_id: u32,
     field_count: u32,
@@ -471,7 +471,7 @@ pub extern "C" fn js_class_evaluation_object_with_parent(
 /// links to `parent_proto`, the value read and validated before the names,
 /// exactly as [`js_class_evaluation_object_with_prototype`] links it;
 /// otherwise it is built as a first read builds it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_evaluation_finish_prototype(
     obj: i64,
     has_parent: i32,
@@ -498,7 +498,7 @@ pub extern "C" fn js_class_evaluation_finish_prototype(
 
 /// One evaluation, carrying the prototype value already read and validated
 /// before computed member names. Its own prototype fixes that edge now.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_evaluation_object_with_prototype(
     template_class_id: u32,
     field_count: u32,
@@ -893,7 +893,7 @@ pub(crate) unsafe fn class_object_add_internal(
 /// `__perry_ctor_caps` of a per-evaluation class object (`ClassExprFresh`):
 /// the captured environment its constructor replays with. `cell` is the
 /// template's cell.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_object_set_ctor_caps(obj: i64, caps: f64, cell: *const u64) {
     if obj == 0 {
         return;

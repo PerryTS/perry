@@ -6,7 +6,7 @@ use crate::codegen_abi::LayoutWord;
 
 /// Allocate a new object with the given class ID and field count
 /// Returns a pointer to the object header
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_alloc(class_id: u32, field_count: u32) -> *mut ObjectHeader {
     js_object_alloc_with_parent(class_id, 0, field_count)
 }
@@ -24,7 +24,7 @@ pub extern "C" fn js_object_alloc(class_id: u32, field_count: u32) -> *mut Objec
 /// `js_new_function_construct`'s `"Object"` arm; this is only the bare-call
 /// path that previously fell through to the generic dispatcher and returned
 /// `undefined`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_coerce(value: f64) -> f64 {
     let jsval = crate::value::JSValue::from_bits(value.to_bits());
     if jsval.is_undefined() || jsval.is_null() {
@@ -58,7 +58,7 @@ pub extern "C" fn js_object_coerce(value: f64) -> f64 {
 /// Allocate a new object with class ID, parent class ID, and field count
 /// The parent_class_id is used for instanceof inheritance checks
 /// Returns a pointer to the object header
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_alloc_with_parent(
     class_id: u32,
     parent_class_id: u32,
@@ -76,7 +76,7 @@ pub(crate) fn object_alloc_plain(field_count: u32) -> *mut ObjectHeader {
 
 /// Literal builders have ordinary [[Set]] from birth, including before their
 /// source-ordered descriptor definitions. Reuse the plain-record birth funnel.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_alloc_plain(field_count: u32) -> *mut ObjectHeader {
     object_alloc_plain(field_count)
 }
@@ -85,7 +85,7 @@ pub extern "C" fn js_object_alloc_plain(field_count: u32) -> *mut ObjectHeader {
 /// uses the same ordinary birth mint and barriered construction as a young
 /// literal; only its allocation generation differs. Its ShapeId remains the
 /// authority for reads, writes and weak holder-memo reachability.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_literal_prototype_birth() -> f64 {
     let object = object_alloc_with_parent_impl::<true, false, true>(0, 0, 0);
     crate::value::js_nanbox_pointer(object as i64)
@@ -495,7 +495,7 @@ pub(super) unsafe fn init_unpublished(
 /// Fast object allocation using bump allocator - NO field initialization
 /// This is significantly faster for hot paths where constructor immediately sets all fields
 /// Returns a pointer to the object header with UNINITIALIZED fields
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_alloc_fast(class_id: u32, field_count: u32) -> *mut ObjectHeader {
     let alloc_field_count = std::cmp::max(field_count as usize, crate::object::INLINE_SLOT_FLOOR);
     let total_size = meta_form_alloc_bytes(alloc_field_count);
@@ -517,7 +517,7 @@ pub extern "C" fn js_object_alloc_fast(class_id: u32, field_count: u32) -> *mut 
 }
 
 /// Fast object allocation with parent class ID - NO field initialization
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_alloc_fast_with_parent(
     class_id: u32,
     parent_class_id: u32,

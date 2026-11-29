@@ -203,7 +203,7 @@ unsafe fn seal_namespace(i: usize, bits: u64) {
 /// two-phase realm, whose namespaces the realm seal (phase A) did not see.
 /// No-op for a name that is no builtin namespace. The caller is the
 /// population (a builtin definition, in its no-move window).
-#[cfg_attr(target_os = "linux", link_section = ".perry_tail.seal_namespace_value")]
+#[cfg_attr(target_os = "linux", unsafe(link_section = ".perry_tail.seal_namespace_value"))]
 #[cold]
 #[inline(never)]
 pub(crate) fn seal_namespace_value(name: &str, bits: u64) {
@@ -352,7 +352,7 @@ fn trace(name: &str, what: &str, word: u32) {
 
 /// A guarded namespace site's generic arm, where the callee is read (before
 /// the arguments): `globalThis[name]`, the call's `this`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_builtin_namespace_value(family: u64) -> f64 {
     let family = family as usize;
     let name = match family.checked_sub(FIRST) {
@@ -370,7 +370,7 @@ pub extern "C-unwind" fn js_builtin_namespace_value(family: u64) -> f64 {
 ///
 /// # Safety
 /// `member_ptr` holds `member_len` bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_builtin_namespace_member(
     ns: f64,
     member_ptr: *const u8,
@@ -385,7 +385,7 @@ pub unsafe extern "C-unwind" fn js_builtin_namespace_member(
 /// namespace and `member` is the function the realm sealed (contract runs
 /// record it, [`snapshot_members`]) and not an accessor; a member the runtime
 /// answers by native dispatch, as on `console`, is absent.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_builtin_namespace_contract_check(
     family: u64,
     member_ptr: *const u8,

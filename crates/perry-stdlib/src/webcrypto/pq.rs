@@ -37,7 +37,7 @@ pub(super) fn ml_dsa_algorithm_name(algo: KeyAlgo) -> Option<&'static str> {
 
 /// Run `$body` with `$P` bound to the parameter set of `$algo`.
 macro_rules! with_ml_dsa_params {
-    ($algo:expr, $P:ident => $body:expr) => {
+    ($algo:expr_2021, $P:ident => $body:expr_2021) => {
         match $algo {
             KeyAlgo::MlDsa44 => {
                 type $P = ml_dsa::MlDsa44;

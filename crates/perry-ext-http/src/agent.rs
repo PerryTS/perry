@@ -58,7 +58,7 @@ use tls_compat::{emit_default_https_agent, sync_default_https_agent};
 const PTR_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 
-extern "C" {
+unsafe extern "C" {
     fn js_class_method_bind(
         instance: f64,
         method_name_ptr: *const u8,
@@ -309,7 +309,7 @@ extern "C" fn agent_connection_abort_listener(
     let socket = scope.root_nanbox(unsafe { perry_ffi::closure_capture_f64(closure, 0) });
     let signal_value = unsafe { perry_ffi::closure_capture_f64(closure, 1) };
     unsafe {
-        extern "C" {
+        unsafe extern "C" {
             fn js_abort_signal_resolve_ptr(value: f64) -> *mut ObjectHeader;
             fn js_abort_signal_remove_listener(
                 signal: *mut ObjectHeader,
@@ -343,7 +343,7 @@ unsafe fn install_connection_abort_signal(options: f64, socket: Handle) {
         return;
     };
     let signal_value = f64::from_bits(signal_bits);
-    extern "C" {
+    unsafe extern "C" {
         fn js_abort_signal_resolve_ptr(value: f64) -> *mut ObjectHeader;
         fn js_abort_signal_is_aborted(signal: *mut ObjectHeader) -> i32;
         fn js_abort_signal_add_listener(signal: *mut ObjectHeader, event_type: f64, listener: f64);
@@ -852,7 +852,7 @@ pub(crate) fn retire_agent_roots(owner: u64) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ext_http_agent_is_handle(handle: Handle) -> i32 {
     if get_handle::<AgentHandle>(handle).is_some() {
         1
@@ -861,7 +861,7 @@ pub extern "C" fn js_ext_http_agent_is_handle(handle: Handle) -> i32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_agent_dispatch_property(
     handle: Handle,
     property_ptr: *const u8,
@@ -931,7 +931,7 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_property(
 /// #4904: property writes on a dynamically-dispatched Agent —
 /// `agent.maxSockets = 4` and the `agent.createConnection = fn`
 /// monkeypatch pattern Node's own tests use. Returns 1 when claimed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_agent_dispatch_property_set(
     handle: Handle,
     property_ptr: *const u8,
@@ -967,7 +967,7 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_property_set(
     1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_agent_dispatch_method(
     handle: Handle,
     method_ptr: *const u8,
@@ -1111,12 +1111,12 @@ unsafe fn agent_new_with_protocol(options_f64: f64, default_protocol: &str) -> H
     register_handle(agent)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_agent_new(options_f64: f64) -> Handle {
     agent_new_with_protocol(options_f64, "http:")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_agent_new(options_f64: f64) -> Handle {
     agent_new_with_protocol(options_f64, "https:")
 }
@@ -1132,7 +1132,7 @@ pub unsafe extern "C" fn js_https_agent_new(options_f64: f64) -> Handle {
 // `lib/https.js` byte-for-byte (the `test-https-agent-getname.js`
 // 20-colon empty-options string is the load-bearing fixture).
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_agent_get_name(
     handle: Handle,
     options_f64: f64,
@@ -1324,7 +1324,7 @@ fn json_value_to_string(v: &serde_json::Value) -> String {
 // destroy is real (closes the agent's idle connections below).
 // ------------------------------------------------------------------
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_noop_self(handle: Handle) -> Handle {
     unsafe {
         perry_ffi::warn_stub(
@@ -1339,7 +1339,7 @@ pub extern "C" fn js_http_agent_noop_self(handle: Handle) -> Handle {
 /// `agent.destroy()` — flag the agent as destroyed (so the `destroyed`
 /// getter returns true) and close its idle physical connections. Returns
 /// the handle for chainability.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_destroy(handle: Handle) -> Handle {
     let sockets = get_handle_mut::<AgentHandle>(handle)
         .map(|agent| {
@@ -1377,22 +1377,22 @@ where
         .unwrap_or(default)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_max_sockets(handle: Handle) -> f64 {
     agent_field(handle, f64::INFINITY, |a| a.max_sockets)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_max_free_sockets(handle: Handle) -> f64 {
     agent_field(handle, 256.0, |a| a.max_free_sockets)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_max_total_sockets(handle: Handle) -> f64 {
     agent_field(handle, f64::INFINITY, |a| a.max_total_sockets)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_total_socket_count(handle: Handle) -> f64 {
     agent_field(handle, 0usize, |agent| {
         agent
@@ -1408,22 +1408,22 @@ pub extern "C" fn js_http_agent_total_socket_count(handle: Handle) -> f64 {
     }) as f64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_keep_alive_msecs(handle: Handle) -> f64 {
     agent_field(handle, 1000.0, |a| a.keep_alive_msecs)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_keep_alive_timeout_buffer(handle: Handle) -> f64 {
     agent_field(handle, 1000.0, |a| a.agent_keep_alive_timeout_buffer)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_keep_alive(handle: Handle) -> f64 {
     bool_f64(agent_field(handle, false, |a| a.keep_alive))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_protocol(handle: Handle) -> *mut StringHeader {
     let s = get_handle_mut::<AgentHandle>(handle)
         .and_then(|a| a.protocol.clone())
@@ -1431,12 +1431,12 @@ pub extern "C" fn js_http_agent_protocol(handle: Handle) -> *mut StringHeader {
     alloc_string(&s).as_raw()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_destroyed(handle: Handle) -> f64 {
     bool_f64(agent_field(handle, false, |a| a.destroyed))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_default_port(handle: Handle) -> f64 {
     match agent_field(handle, Some("http:".to_string()), |a| a.protocol.clone()).as_deref() {
         Some("https:") => 443.0,
@@ -1447,7 +1447,7 @@ pub extern "C" fn js_http_agent_default_port(handle: Handle) -> f64 {
 
 /// `agent.sockets` — per-origin arrays sized to the active connection count.
 /// Returns a NaN-boxed object pointer (bits as f64). #2154 / #4975.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_sockets(handle: Handle) -> f64 {
     let sockets = agent_field(handle, HashMap::new(), |agent| {
         agent.active_socket_handles.clone()
@@ -1455,7 +1455,7 @@ pub extern "C" fn js_http_agent_sockets(handle: Handle) -> f64 {
     handle_map_object_f64(&sockets)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_free_sockets(handle: Handle) -> f64 {
     let sockets = agent_field(handle, HashMap::new(), |agent| {
         agent.free_socket_handles.clone()
@@ -1463,7 +1463,7 @@ pub extern "C" fn js_http_agent_free_sockets(handle: Handle) -> f64 {
     handle_map_object_f64(&sockets)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_requests(handle: Handle) -> f64 {
     let requests = agent_field(handle, HashMap::new(), |agent| {
         agent.queued_requests.clone()
@@ -1475,7 +1475,7 @@ pub extern "C" fn js_http_agent_requests(handle: Handle) -> f64 {
 // Property setters
 // ------------------------------------------------------------------
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_agent_set_protocol(
     handle: Handle,
     value_ptr: *const StringHeader,
@@ -1492,7 +1492,7 @@ pub unsafe extern "C" fn js_http_agent_set_protocol(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_set_max_sockets(handle: Handle, value: f64) {
     if !(value.is_infinite() && value.is_sign_positive()) {
         validate_positive("maxSockets", value);
@@ -1502,7 +1502,7 @@ pub extern "C" fn js_http_agent_set_max_sockets(handle: Handle, value: f64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_set_max_free_sockets(handle: Handle, value: f64) {
     if !(value.is_infinite() && value.is_sign_positive()) {
         validate_positive("maxFreeSockets", value);
@@ -1513,7 +1513,7 @@ pub extern "C" fn js_http_agent_set_max_free_sockets(handle: Handle, value: f64)
     invalidate_agent_client(handle);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_set_max_total_sockets(handle: Handle, value: f64) {
     if !(value.is_infinite() && value.is_sign_positive()) {
         validate_positive("maxTotalSockets", value);
@@ -1523,7 +1523,7 @@ pub extern "C" fn js_http_agent_set_max_total_sockets(handle: Handle, value: f64
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_set_keep_alive_msecs(handle: Handle, value: f64) {
     if value.is_nan() || value < 0.0 {
         throw_out_of_range("keepAliveMsecs", ">= 0", value);
@@ -1537,14 +1537,14 @@ pub extern "C" fn js_http_agent_set_keep_alive_msecs(handle: Handle, value: f64)
 /// `agentKeepAliveTimeoutBuffer` is an ordinary writable data property after
 /// construction. Constructor validation/defaulting therefore does not apply to
 /// later assignments; preserve the incoming JS value's raw NaN-boxed bits.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_set_keep_alive_timeout_buffer(handle: Handle, value: f64) {
     if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
         agent.agent_keep_alive_timeout_buffer = value;
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_set_keep_alive(handle: Handle, value: f64) {
     let on = value != 0.0 && !value.is_nan();
     if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
@@ -1565,7 +1565,7 @@ pub extern "C" fn js_http_agent_set_keep_alive(handle: Handle, value: f64) {
 // reading `agent.createConnection` round-trips to the same function
 // (closes the `===` checks several Node tests do).
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_set_create_connection(handle: Handle, closure_ptr: i64) {
     ensure_gc_scanner_registered();
     if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
@@ -1573,7 +1573,7 @@ pub extern "C" fn js_http_agent_set_create_connection(handle: Handle, closure_pt
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_set_create_socket(handle: Handle, closure_ptr: i64) {
     ensure_gc_scanner_registered();
     if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
@@ -1581,7 +1581,7 @@ pub extern "C" fn js_http_agent_set_create_socket(handle: Handle, closure_ptr: i
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_create_connection(handle: Handle) -> i64 {
     let stored = agent_field(handle, 0i64, |a| a.create_connection);
     if stored != 0 {
@@ -1591,7 +1591,7 @@ pub extern "C" fn js_http_agent_create_connection(handle: Handle) -> i64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_create_socket(handle: Handle) -> i64 {
     let stored = agent_field(handle, 0i64, |a| a.create_socket);
     if stored != 0 {

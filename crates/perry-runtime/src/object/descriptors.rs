@@ -188,7 +188,7 @@ unsafe fn boxed_string_own_property_names(obj_value: f64, str_value: f64) -> f64
 /// accessor descriptor `{ get, set, enumerable, configurable }` for properties
 /// installed via `Object.defineProperty(obj, key, { get, set })`. Returns
 /// TAG_UNDEFINED if the property doesn't exist.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_own_property_descriptor(obj_value: f64, key_value: f64) -> f64 {
     // A Number has no own property, whichever Number it is. The decodes
     // below read the low 48 bits of some Numbers as an address (clear top 16
@@ -1126,7 +1126,7 @@ pub(crate) use builders::{
 
 /// Object.getOwnPropertyNames(obj) — returns all own property names (including non-enumerable).
 /// Takes a NaN-boxed f64 object pointer, returns a NaN-boxed f64 array pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_own_property_names(obj_value: f64) -> f64 {
     let obj_value = crate::process::refresh_process_env(obj_value);
     if let Some(result) = super::deferred_namespace::with_keys_target(obj_value, |target| {
@@ -1762,7 +1762,7 @@ unsafe fn proxy_get_own_property_descriptors(obj_value: f64) -> f64 {
 /// `Object.create(Object.getPrototypeOf(ast), Object.getOwnPropertyDescriptors(ast))`,
 /// so without this the plural call lowered to a null callee and Schema.ts
 /// module init threw `TypeError: value is not a function` (#1791/#1758).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_own_property_descriptors(obj_value: f64) -> f64 {
     const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
     unsafe {
@@ -1876,7 +1876,7 @@ pub extern "C" fn js_object_get_own_property_descriptors(obj_value: f64) -> f64 
 /// caller passed only one argument. #2816: the prototype argument must be an
 /// object or `null`; primitives / `undefined` throw
 /// `TypeError: Object prototype may only be an Object or null`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_create_with_props(proto_value: f64, props_value: f64) -> f64 {
     #[cfg(perry_contract_checks)]
     crate::contracts::object_create(proto_value);

@@ -474,7 +474,7 @@ fn adversarial_subjects() -> Vec<(String, String)> {
             "if (process.platform === 'darwin') {\n  a()\n} else {\n  b()\n}\n",
             "`@parcel/watcher-${process.platform}-${process.arch}${process.platform === 'linux' ? `-${libc || 'glibc'}` : ''}`\n",
             "const p = \"/$bunfs/root/app.js\"; const q = '/$bunfs/root/b.js'; const t = `/$bunfs/root/c.js`;\n",
-            "#[no_mangle]\npub unsafe extern \"C\" fn napi_register_module_v1() {}\n",
+            "#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn napi_register_module_v1() {}\n",
             "error at (12..34, something)\n",
         )
         .into(),

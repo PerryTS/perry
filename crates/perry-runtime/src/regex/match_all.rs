@@ -206,11 +206,11 @@ fn string(receiver: f64, pattern: f64) -> Result<f64, EngineError> {
     dispatch::call_one(&method, &re, &argument)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_match_all_js(receiver: f64, pattern: f64) -> f64 {
     api::finish(string(receiver, pattern))
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_match_all_value(s: *const StringHeader, pattern: f64) -> f64 {
     js_string_match_all_js(js_nanbox_string(s as i64), pattern)
 }

@@ -73,7 +73,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 /// FIRST poll to get through resolves the seed once (see
 /// [`resolve_poll_seed`]). A resolved `PERRY_GC_SCHEDULE_SEED` keeps it; every
 /// other configuration releases it and the poll goes quiet.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static PERRY_GC_POLL_ARMED: AtomicU32 = AtomicU32::new(1);
 
 /// The whole fast path: one relaxed load of an ordinary global. No TLS, no
@@ -98,7 +98,7 @@ pub(crate) fn arm_poll() {
 /// The arm/disarm algebra, over the pair of counters it maintains rather than
 /// over the two `static`s (#7946).
 ///
-/// [`PERRY_GC_POLL_ARMED`] is `#[no_mangle]` ABI and [`ARM_EVENTS`] is a
+/// [`PERRY_GC_POLL_ARMED`] is `#[unsafe(no_mangle)]` ABI and [`ARM_EVENTS`] is a
 /// process-global census, so a test that asserts EXACT values of either is
 /// asserting about the whole test binary — and `ScheduleGuard::set` calls
 /// [`arm_poll`] from any thread that pins a schedule. Both `poll_arm::tests`
