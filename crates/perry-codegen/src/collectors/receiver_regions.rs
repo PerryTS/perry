@@ -1259,31 +1259,6 @@ impl ReceiverDescriptorTable {
         })
     }
 
-    /// Whether any cold-arm entry is active (the call-emission backstop).
-    // cold-arm entry query from the descriptor-read work; no call-emission site uses it
-    #[allow(dead_code)]
-    pub(crate) fn has_cold_arm_entries(&self) -> bool {
-        self.entries.iter().any(|entry| {
-            matches!(&entry.data, ActiveReceiverData::Address { array_validation: Some(v), .. } if v.cold_arm.is_some())
-        })
-    }
-
-    /// The `valid` slots of every active cold-arm entry.
-    // cold-arm entry query from the descriptor-read work; no call-emission site uses it
-    #[allow(dead_code)]
-    pub(crate) fn cold_arm_valid_slots(&self) -> Vec<String> {
-        self.entries
-            .iter()
-            .filter_map(|entry| match &entry.data {
-                ActiveReceiverData::Address {
-                    array_validation: Some(v),
-                    ..
-                } if v.cold_arm.is_some() => Some(v.valid_i1.clone()),
-                _ => None,
-            })
-            .collect()
-    }
-
     /// The reload recipes of every active cold-arm entry, whatever else is
     /// active (an inner loop's fact): the slow arm always re-reads their
     /// bindings.
@@ -1401,21 +1376,6 @@ pub(crate) fn violations_for(
         .iter()
         .filter_map(|&e| boundary_admits(desc, e).err())
         .collect()
-}
-
-/// Classify a single expression as a region ender.
-///
-/// `is_inert` proves an operand is a non-pointer primitive — the same
-/// injected predicate `loop_purity::loop_may_allocate` takes, so that the two
-/// can be held to the same answer (see the phase-1 equivalence test).
-///
-/// Returns the *first* reason found; an expression can qualify several ways
-/// and the caller only needs to know the region ends.
-// wrapper without a trusted-operation callback; callers use
-// expr_region_ender_with_trusted_operation
-#[allow(dead_code)]
-pub(crate) fn expr_region_ender(e: &Expr, is_inert: &dyn Fn(&Expr) -> bool) -> Option<RegionEnder> {
-    expr_region_ender_with_trusted_operation(e, is_inert, &|_| None)
 }
 
 fn expr_region_ender_with_trusted_operation(
