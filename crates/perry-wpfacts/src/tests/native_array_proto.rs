@@ -132,7 +132,7 @@ fn inherited_index_of_a_non_array_receiver_is_an_element() {
 /// The marker functions of `markers` whose bodies may run in `src`.
 fn runs(src: &str, markers: &[&str]) -> Vec<String> {
     let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
-    let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+    let hir = super::foreign_code(perry_hir::lower_module(&module, "t", "t.ts").expect("lowers"));
     let list = [("t.ts".to_string(), &hir)];
     let pf = crate::compute(&list, &FactsConfig::default());
     assert!(pf.body_reach.complete, "activated");
