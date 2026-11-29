@@ -763,25 +763,28 @@ fn elision_for(
     out.array_iterator_close_unwritten = iteration_sabotage
         || (pf.interp_guard.is_none() && pf.array_iterator_close_written.is_none());
     out.fnproto_borrow_unwritten = pf.fnproto_borrow_written.is_none() || unchecked;
-    // The method calls proven to read their intrinsic member. Interpreted
-    // code may store into any member it can name: then no site is proven and
-    // each reads its property (a guarded namespace call has tested the
-    // namespace shadow bit instead).
+    // The method calls proven to read their intrinsic member.
+    // INTERP PREMISE (owner 2026-11-29): interpreted code writes no builtin
+    // prototype or namespace member, so a NativeMember verdict (which the
+    // facts give only while no PROGRAM store reaches the member) holds with
+    // interpreted code running too.
+    if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
+        out.native_member_calls =
+            perry_wpfacts::native_member_calls_of(pf, module, namespace_pairs_on());
+        debug_assert!(
+            pf.sites
+                .iter()
+                .filter(|s| s.module as usize == module)
+                .all(|s| !s.builtin_dispatch_certified()
+                    || perry_hir::namespace_pairs::intrinsic_selected(
+                        s.byte_offset,
+                        &out.native_member_calls
+                    )),
+            "builtin dispatch certificate requires the emitted intrinsic arm"
+        );
+    }
     if !out.interp_guard {
         if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
-            out.native_member_calls =
-                perry_wpfacts::native_member_calls_of(pf, module, namespace_pairs_on());
-            debug_assert!(
-                pf.sites
-                    .iter()
-                    .filter(|s| s.module as usize == module)
-                    .all(|s| !s.builtin_dispatch_certified()
-                        || perry_hir::namespace_pairs::intrinsic_selected(
-                            s.byte_offset,
-                            &out.native_member_calls
-                        )),
-                "builtin dispatch certificate requires the emitted intrinsic arm"
-            );
             // ACCBUILD2 P3: the named sites proven to call one accessor.
             // Every record at an offset must agree, or the offset is left out.
             let mut refused: std::collections::BTreeSet<(
