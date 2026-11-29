@@ -71,6 +71,14 @@ pub(crate) fn reaches_tls(ctx: &CompilationContext) -> bool {
         })
 }
 
+/// Whether the program installs the `dyn-eval` interpreter, whose source can
+/// name anything the feature scan never saw.
+pub(crate) fn installs_dyn_eval(ctx: &CompilationContext) -> bool {
+    perry_hir::has_deferred_dynamic_code_sites()
+        || ctx.native_module_imports.contains("vm")
+        || ctx.uses_data_url_dynamic_import
+}
+
 /// The modules whose wrapper install hooks the entry prologue calls: the
 /// program's own imports, plus `net` for a `tls` import.
 pub(crate) fn program_module_set(ctx: &CompilationContext) -> BTreeSet<String> {

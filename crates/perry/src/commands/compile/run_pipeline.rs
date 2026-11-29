@@ -1488,14 +1488,17 @@ pub fn run_with_parse_cache(
     // devirt entry that arms the install-all hooks. Reached any other way — a
     // `const proc = process` alias, `process?.getBuiltinModule?.(id)` — the
     // returned module's methods had no dispatch and all returned undefined.
-    // The feature scan sees every spelling, so arm the hooks up front.
-    if !ctx.uses_get_builtin_module
+    // The feature scan sees every spelling, so arm the hooks up front; it never
+    // sees interpreted source, so the interpreter arms them too.
+    let resolves_builtins_at_run_time =
+        ctx.uses_get_builtin_module || optimized_libs::installs_dyn_eval(&ctx);
+    if !resolves_builtins_at_run_time
         && (ctx.uses_dynamic_native_constants
             || ctx.native_addons_reach(perry_runtime_manifest::NodeApiReach::World))
     {
         native_provider_installs.push("js_nm_install_all_constants".to_string());
     }
-    if ctx.uses_get_builtin_module {
+    if resolves_builtins_at_run_time {
         native_provider_installs.push("js_nm_enable_install_all".to_string());
         native_provider_installs.push("js_node_submod_enable_install_all".to_string());
     }
@@ -1930,9 +1933,7 @@ pub fn run_with_parse_cache(
         super::program_facts::export_sources(&ctx),
         // The dyn-eval interpreter is installed (E14 possible): the same
         // condition that selects `perry-runtime/dyn-eval` for the installer.
-        perry_hir::has_deferred_dynamic_code_sites()
-            || ctx.native_module_imports.contains("vm")
-            || ctx.uses_data_url_dynamic_import,
+        optimized_libs::installs_dyn_eval(&ctx),
         // A computed data-URL import (interpreted at no site of the model;
         // every other source site runs where its body runs, DECISIONS 235).
         ctx.uses_data_url_dynamic_import,

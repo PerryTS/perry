@@ -238,9 +238,7 @@ pub(crate) fn auto_optimized_cross_features(
     {
         cross_features.push("perry-runtime/regex-engine".to_string());
     }
-    let needs_dyn_eval = perry_hir::has_deferred_dynamic_code_sites()
-        || ctx.native_module_imports.contains("vm")
-        || ctx.uses_data_url_dynamic_import;
+    let needs_dyn_eval = super::installs_dyn_eval(ctx);
     // Native producers can compile patterns or deserialize programs without a
     // RegExp HIR node. Their inputs are open unless the whole source is owned.
     if ctx.uses_regex_unicode
