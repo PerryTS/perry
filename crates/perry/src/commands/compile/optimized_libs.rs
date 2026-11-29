@@ -61,8 +61,7 @@ impl OptimizedLibs {
 /// `js_ext_net_tls_install`; a `net` or `child_process` program links no TLS.
 pub(crate) fn reaches_tls(ctx: &CompilationContext) -> bool {
     ctx.uses_upgrade_to_tls
-        || ctx.uses_get_builtin_module
-        || perry_hir::has_deferred_dynamic_code_sites()
+        || resolves_builtins_at_run_time(ctx)
         || ctx.native_module_imports.iter().any(|module| {
             matches!(
                 module.strip_prefix("node:").unwrap_or(module),
@@ -77,6 +76,13 @@ pub(crate) fn installs_dyn_eval(ctx: &CompilationContext) -> bool {
     perry_hir::has_deferred_dynamic_code_sites()
         || ctx.native_module_imports.contains("vm")
         || ctx.uses_data_url_dynamic_import
+}
+
+/// Whether the program can name a builtin module by a run-time string: a
+/// `process.getBuiltinModule` call the feature scan saw, or interpreted source
+/// it cannot see.
+pub(crate) fn resolves_builtins_at_run_time(ctx: &CompilationContext) -> bool {
+    ctx.uses_get_builtin_module || installs_dyn_eval(ctx)
 }
 
 /// The modules whose wrapper install hooks the entry prologue calls: the

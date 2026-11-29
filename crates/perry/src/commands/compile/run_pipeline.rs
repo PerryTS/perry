@@ -1488,10 +1488,9 @@ pub fn run_with_parse_cache(
     // devirt entry that arms the install-all hooks. Reached any other way — a
     // `const proc = process` alias, `process?.getBuiltinModule?.(id)` — the
     // returned module's methods had no dispatch and all returned undefined.
-    // The feature scan sees every spelling, so arm the hooks up front; it never
-    // sees interpreted source, so the interpreter arms them too.
-    let resolves_builtins_at_run_time =
-        ctx.uses_get_builtin_module || optimized_libs::installs_dyn_eval(&ctx);
+    // The feature scan sees every spelling, and interpreted source may hold any,
+    // so arm the hooks up front.
+    let resolves_builtins_at_run_time = optimized_libs::resolves_builtins_at_run_time(&ctx);
     if !resolves_builtins_at_run_time
         && (ctx.uses_dynamic_native_constants
             || ctx.native_addons_reach(perry_runtime_manifest::NodeApiReach::World))

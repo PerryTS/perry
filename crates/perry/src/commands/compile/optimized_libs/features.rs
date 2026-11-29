@@ -7,15 +7,14 @@ use std::collections::BTreeSet;
 use super::super::CompilationContext;
 
 fn needs_http2_constants(ctx: &CompilationContext) -> bool {
-    ctx.native_module_imports.contains("http2") || ctx.uses_get_builtin_module
+    ctx.native_module_imports.contains("http2") || super::resolves_builtins_at_run_time(ctx)
 }
 
 /// `node:test` drags in the whole runner, and with it the JSON serializer its
 /// snapshot assertions call. Keep it for a program that imports either entry
-/// point, or that can reach any builtin by runtime string via
-/// `process.getBuiltinModule`.
+/// point, or that can reach any builtin by a run-time string.
 fn needs_node_test(ctx: &CompilationContext) -> bool {
-    ctx.uses_node_test || ctx.uses_get_builtin_module
+    ctx.uses_node_test || super::resolves_builtins_at_run_time(ctx)
 }
 
 /// Cache key for the auto-optimize target dir + build stamp. Hashed into the
@@ -232,7 +231,7 @@ pub(crate) fn auto_optimized_cross_features(
     // another program, even when this program has no RegExp literal.
     if ctx.uses_regex
         || ctx.uses_proc_ipc
-        || ctx.uses_get_builtin_module
+        || super::resolves_builtins_at_run_time(ctx)
         || ctx.native_module_imports.contains("v8")
         || ctx.native_module_imports.contains("worker_threads")
     {
@@ -243,13 +242,12 @@ pub(crate) fn auto_optimized_cross_features(
     // RegExp HIR node. Their inputs are open unless the whole source is owned.
     if ctx.uses_regex_unicode
         || ctx.uses_proc_ipc
-        || ctx.uses_get_builtin_module
+        || super::resolves_builtins_at_run_time(ctx)
         || ctx.uses_worker_threads
         || ctx.needs_ui
         || ctx.needs_plugins
         || !ctx.native_addons.is_empty()
         || !ctx.native_module_imports.is_empty()
-        || needs_dyn_eval
     {
         cross_features.push("perry-runtime/regex-unicode".to_string());
     }
@@ -258,11 +256,11 @@ pub(crate) fn auto_optimized_cross_features(
     // creates (`node_api_host_symbols.txt`). The Node-API host itself is
     // installed for any addon (above).
     let addon_world = ctx.native_addons_reach(NodeApiReach::World);
-    if ctx.uses_temporal || ctx.uses_get_builtin_module || needs_dyn_eval || addon_world {
+    if ctx.uses_temporal || super::resolves_builtins_at_run_time(ctx) || addon_world {
         cross_features.push("perry-runtime/temporal".to_string());
     }
     if ctx.uses_url
-        || ctx.uses_get_builtin_module
+        || super::resolves_builtins_at_run_time(ctx)
         || ctx
             .native_module_imports
             .iter()
@@ -312,11 +310,10 @@ pub(crate) fn auto_optimized_cross_features(
         || features.contains("database-sqlite")
         || ctx.uses_bigint
         || ctx.uses_proc_ipc
-        || ctx.uses_get_builtin_module
+        || super::resolves_builtins_at_run_time(ctx)
         || ctx.uses_temporal
         || ctx.needs_wasm_runtime
         || ctx.native_addons_reach(NodeApiReach::Bigint)
-        || needs_dyn_eval
         || ctx.native_module_imports.iter().any(|m| {
             matches!(
                 m.as_str(),
@@ -337,9 +334,8 @@ pub(crate) fn auto_optimized_cross_features(
         cross_features.push("perry-runtime/bigint".to_string());
     }
     if ctx.uses_date
-        || ctx.uses_get_builtin_module
+        || super::resolves_builtins_at_run_time(ctx)
         || ctx.uses_proc_ipc
-        || needs_dyn_eval
         || ctx.native_addons_reach(NodeApiReach::Date)
         || ctx.native_module_imports.iter().any(|m| {
             matches!(
@@ -357,17 +353,15 @@ pub(crate) fn auto_optimized_cross_features(
         cross_features.push("perry-runtime/date".to_string());
     }
     if ctx.uses_perf_hooks
-        || ctx.uses_get_builtin_module
-        || needs_dyn_eval
+        || super::resolves_builtins_at_run_time(ctx)
         || addon_world
         || ctx.native_module_imports.contains("perf_hooks")
     {
         cross_features.push("perry-runtime/perf-hooks".to_string());
     }
     if ctx.uses_os
-        || ctx.uses_get_builtin_module
+        || super::resolves_builtins_at_run_time(ctx)
         || ctx.uses_proc_ipc
-        || needs_dyn_eval
         || addon_world
         || ctx.native_module_imports.iter().any(|m| {
             matches!(
@@ -386,15 +380,14 @@ pub(crate) fn auto_optimized_cross_features(
         cross_features.push("perry-runtime/os".to_string());
     }
     if ctx.uses_messaging
-        || ctx.uses_get_builtin_module
-        || needs_dyn_eval
+        || super::resolves_builtins_at_run_time(ctx)
         || addon_world
         || ctx.native_module_imports.contains("worker_threads")
     {
         cross_features.push("perry-runtime/messaging".to_string());
     }
     if ctx.uses_event_target
-        || ctx.uses_get_builtin_module
+        || super::resolves_builtins_at_run_time(ctx)
         || ctx.uses_thread_codec
         || ctx.uses_perf_hooks
         || ctx.uses_messaging
@@ -402,7 +395,6 @@ pub(crate) fn auto_optimized_cross_features(
         || ctx.uses_global_webfetch
         || ctx.uses_global_webcrypto
         || ctx.uses_global_websocket
-        || needs_dyn_eval
         || addon_world
         || ctx.native_module_imports.iter().any(|m| {
             matches!(
@@ -413,18 +405,17 @@ pub(crate) fn auto_optimized_cross_features(
     {
         cross_features.push("perry-runtime/event-target".to_string());
     }
-    if ctx.uses_navigator || ctx.uses_get_builtin_module || needs_dyn_eval || addon_world {
+    if ctx.uses_navigator || super::resolves_builtins_at_run_time(ctx) || addon_world {
         cross_features.push("perry-runtime/navigator".to_string());
     }
     if ctx.uses_typedarray
         || ctx.uses_proc_ipc
-        || ctx.uses_get_builtin_module
+        || super::resolves_builtins_at_run_time(ctx)
         || ctx.uses_thread_codec
         || ctx.uses_fetch
         || ctx.uses_global_webfetch
         || ctx.uses_global_webcrypto
         || ctx.uses_global_websocket
-        || needs_dyn_eval
         || ctx.native_addons_reach(NodeApiReach::Typedarray)
         || ctx.native_module_imports.iter().any(|m| {
             matches!(
@@ -459,8 +450,7 @@ pub(crate) fn auto_optimized_cross_features(
         || ctx.uses_worker_threads
         || ctx.uses_proc_ipc
         || ctx.uses_global_atomics
-        || ctx.uses_get_builtin_module
-        || needs_dyn_eval
+        || super::resolves_builtins_at_run_time(ctx)
         || addon_world
         || ctx.native_module_imports.iter().any(|m| {
             matches!(
@@ -482,22 +472,20 @@ pub(crate) fn auto_optimized_cross_features(
         .native_module_imports
         .iter()
         .any(|m| matches!(m.as_str(), "async_hooks" | "events"))
-        || ctx.uses_get_builtin_module
-        || needs_dyn_eval
+        || super::resolves_builtins_at_run_time(ctx)
         || addon_world
     {
         cross_features.push("perry-runtime/async-hooks".to_string());
     }
-    if ctx.uses_proxy || ctx.uses_get_builtin_module || needs_dyn_eval || addon_world {
+    if ctx.uses_proxy || super::resolves_builtins_at_run_time(ctx) || addon_world {
         cross_features.push("perry-runtime/proxy".to_string());
     }
     if ctx.uses_turnloop
         || io_module
         || ctx.uses_fetch
         || ctx.uses_proc_ipc
-        || ctx.uses_get_builtin_module
+        || super::resolves_builtins_at_run_time(ctx)
         || features.contains("async-runtime")
-        || needs_dyn_eval
     {
         cross_features.push("perry-runtime/turnloop".to_string());
     }
@@ -510,7 +498,7 @@ pub(crate) fn auto_optimized_cross_features(
         || ctx.needs_plugins
         || ctx.uses_worker_threads
         || ctx.uses_dynamic_import_options
-        || ctx.uses_get_builtin_module;
+        || super::resolves_builtins_at_run_time(ctx);
     let json_namespace = ctx.uses_global_json || addon_world;
     if json_engine && !json_namespace && !needs_dyn_eval {
         cross_features.push("perry-runtime/json-engine".to_string());
@@ -534,9 +522,8 @@ pub(crate) fn auto_optimized_cross_features(
         (ctx.uses_global_webfetch, "global-webfetch"),
         (
             ctx.uses_proc_ipc
-                || ctx.uses_get_builtin_module
+                || super::resolves_builtins_at_run_time(ctx)
                 || ctx.native_module_imports.contains("cluster")
-                || needs_dyn_eval
                 || addon_world,
             "proc-ipc",
         ),
@@ -560,8 +547,7 @@ pub(crate) fn auto_optimized_cross_features(
     // the instrumented archives (`instrumented_variant_requested`).
     if ctx.uses_diagnostics
         || gc_diagnostics_requested()
-        || ctx.uses_get_builtin_module
-        || needs_dyn_eval
+        || super::resolves_builtins_at_run_time(ctx)
         || addon_world
     {
         cross_features.push("perry-runtime/diagnostics".to_string());
