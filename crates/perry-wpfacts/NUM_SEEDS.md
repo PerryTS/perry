@@ -18,11 +18,11 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `gen_rest.rs:637` | seed | `math_range` result (ToNumber of a Math operand): codegen expr/dispatch.rs lower_math_operand / js_number_coerce (f64) |
 | `gen_rest.rs:644` | seed | ParseInt/ParseFloat/NumberCoerce: perry-runtime builtins/numbers.rs js_parse_int, js_parse_float, js_number_coerce (f64) |
 | `gen_rest.rs:660` | seed | `+x` / ToNumber helper result: codegen unary lowering (fadd 0 / js_number_coerce, f64) |
-| `builtins.rs:1000` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
-| `builtins.rs:1640` | seed | timers: ret_tok(timer) + NUM, so NUM|timer object, never NUM-only. The NUM bit is a spurious over-approximation (REVIEW-p3 D2.5) |
-| `builtins.rs:1801` | seed | Array.from map-callback index: perry-runtime array iteration passes the index `as f64` |
-| `builtins.rs:1833` | seed | Array.from `this` length: NUM|UNDEF |
-| `builtins.rs:1917` | seed | Math namespace calls: codegen math_simple.rs intrinsics; perry-runtime math.rs js_math_round/js_math_trunc/js_math_sign/js_math_log1p/js_math_random (f64 arithmetic). Split per member at B1 |
+| `builtins/intrinsic/prototype_calls.rs:104` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
+| `builtins/namespace_calls/statics/timers.rs:55` | seed | timers: ret_tok(timer) + NUM, so NUM|timer object, never NUM-only. The NUM bit is a spurious over-approximation (REVIEW-p3 D2.5) |
+| `builtins/namespace_calls/statics/array_from.rs:25` | seed | Array.from map-callback index: perry-runtime array iteration passes the index `as f64` |
+| `builtins/namespace_calls/statics/array_from.rs:64` | seed | Array.from `this` length: NUM|UNDEF |
+| `builtins/namespace_calls/statics.rs:476` | seed | Math namespace calls: codegen math_simple.rs intrinsics; perry-runtime math.rs js_math_round/js_math_trunc/js_math_sign/js_math_log1p/js_math_random (f64 arithmetic). Split per member at B1 |
 | `gen.rs:531` | seed | the shared NUM constant node (prim_const[0]); values flowing into it are audited at their own seed rows |
 | `gen.rs:1286` | seed | `arguments.length`: codegen lowers the argument count `as f64` (sitofp) |
 | `gen_call.rs:1063` | seed | js_iterator_delegate_kind (perry-runtime array/iterator_close.rs): returns a small kind code `as f64` |
