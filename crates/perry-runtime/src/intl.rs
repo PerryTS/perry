@@ -82,9 +82,7 @@ pub(crate) use list_relative_plural::{
 };
 pub(crate) use number_format::{
     bigint_to_locale_string, captured_intl_object, nf_resolved_default,
-    number_format_bound_format_thunk, number_format_bound_resolved_options_thunk,
-    number_format_bound_to_parts_thunk, number_format_range_thunk,
-    number_format_range_to_parts_thunk, number_parts_from_resolved, number_to_locale_string,
+    number_format_bound_format_thunk, number_parts_from_resolved, number_to_locale_string,
     parts_to_js_array, this_intl_object,
 };
 pub(crate) use number_format_options::configure_number_format;
@@ -1017,10 +1015,11 @@ fn make_instance_this(
     let locale = locale_or_default(locales_handle.get_nanbox_f64());
     let obj = js_object_alloc(0, 8);
     let obj_handle = scope.root_raw_mut_ptr(obj);
-    // A Collator keeps every internal slot in its slot record (no own keys, as
-    // in node); the other services still keep them as hidden own fields.
+    // A Collator and a NumberFormat keep every internal slot in their slot
+    // record (no own keys, as in node); the other services still keep them as
+    // hidden own fields.
     let slots = scope.root_raw_mut_ptr(match kind {
-        KIND_COLLATOR => attach_slot_record(&obj_handle),
+        KIND_COLLATOR | KIND_NUMBER => attach_slot_record(&obj_handle),
         _ => obj_handle.with_mut_ptr(|obj| obj),
     });
     set_internal_field_from_raw_handle(&slots, KEY_KIND, string_value(kind));
@@ -1029,60 +1028,26 @@ fn make_instance_this(
 
     match kind {
         KIND_NUMBER => {
-            obj_handle
-                .with_mut_ptr(|obj| configure_number_format(obj, &locale, opts.get_nanbox_f64()));
-            // The bound format function is the [[BoundFormat]] slot: ECMA-402
-            // gives it an empty `name` ("") and length 1. It is installed as an
-            // own `format` property so `nf.format(x)` dispatches without the
-            // prototype accessor (native objects resolve methods from own
-            // props), and is also stashed in the hidden KEY_NF_BOUND_FORMAT slot
-            // that the prototype `format` getter reads — so mutating or deleting
-            // the public property can't corrupt what the accessor returns.
-            let format_fn = install_bound_instance_function_from_handle(
-                &obj_handle,
-                "format",
-                crate::fn_info!(number_format_bound_format_thunk, 1; with_declared(1)),
-                1,
-            );
+            slots.with_mut_ptr(|slots| {
+                configure_number_format(slots, &locale, opts.get_nanbox_f64())
+            });
+            // [[BoundFormat]]: read through the `Intl.NumberFormat.prototype.format`
+            // getter; ECMA-402 gives it an empty `name` and length 1.
+            let format_fn = obj_handle.with_mut_ptr(|obj| {
+                bound_instance_function(
+                    obj,
+                    "",
+                    crate::fn_info!(number_format_bound_format_thunk, 1; with_declared(1)),
+                    1,
+                )
+            });
             if !format_fn.is_null() {
-                object::set_bound_native_closure_name(format_fn, "");
                 set_internal_field_from_raw_handle(
-                    &obj_handle,
+                    &slots,
                     KEY_NF_BOUND_FORMAT,
                     js_nanbox_pointer(format_fn as i64),
                 );
             }
-            install_bound_instance_function_from_handle(
-                &obj_handle,
-                "formatToParts",
-                crate::fn_info!(number_format_bound_to_parts_thunk, 1; with_declared(1)),
-                1,
-            );
-            // `formatRange`/`formatRangeToParts` are installed as own instance
-            // properties (native Intl method dispatch resolves from own props,
-            // not the static prototype) but with a *this-based* closure rather
-            // than a bound one: a detached `nf.formatRange` reference therefore
-            // loses `this` and the `this_intl_object` guard throws a TypeError
-            // (formatRange/invoked-as-func.js), matching the non-bound prototype
-            // method these shadow.
-            install_function_from_handle(
-                &obj_handle,
-                "formatRange",
-                crate::fn_info!(#[realm(Intl.NumberFormat.prototype.formatRange)] export crate::intl::number_format::number_format_range_thunk, 2; with_declared(2)),
-                2,
-            );
-            install_function_from_handle(
-                &obj_handle,
-                "formatRangeToParts",
-                crate::fn_info!(#[realm(Intl.NumberFormat.prototype.formatRangeToParts)] export crate::intl::number_format::number_format_range_to_parts_thunk, 2; with_declared(2)),
-                2,
-            );
-            install_bound_instance_function_from_handle(
-                &obj_handle,
-                "resolvedOptions",
-                crate::fn_info!(number_format_bound_resolved_options_thunk, 0; with_declared(0)),
-                0,
-            );
         }
         KIND_DATE_TIME => {
             // CoerceOptionsToObject: `undefined` behaves as an empty (null-proto)
@@ -1771,12 +1736,12 @@ fn install_intl_namespace_members(ns_obj: *mut ObjectHeader) {
             // the prototype only — never as own bound instance functions.
             (
                 "formatRange",
-                crate::fn_info!(number_format_range_thunk, 2; with_declared(2)),
+                crate::fn_info!(#[realm(Intl.NumberFormat.prototype.formatRange)] export crate::intl::number_format::number_format_range_thunk, 2; with_declared(2)),
                 2,
             ),
             (
                 "formatRangeToParts",
-                crate::fn_info!(number_format_range_to_parts_thunk, 2; with_declared(2)),
+                crate::fn_info!(#[realm(Intl.NumberFormat.prototype.formatRangeToParts)] export crate::intl::number_format::number_format_range_to_parts_thunk, 2; with_declared(2)),
                 2,
             ),
             (

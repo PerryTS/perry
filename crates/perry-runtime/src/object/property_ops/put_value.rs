@@ -416,7 +416,9 @@ fn getter_only_accessor_owner_name(receiver: f64, key: &str) -> Option<String> {
             let class_id =
                 crate::object::js_object_get_class_id(recv.as_pointer::<crate::ObjectHeader>());
             return Some(
-                crate::object::class_name_for_id(class_id).unwrap_or_else(|| "Object".to_string()),
+                crate::object::class_name_for_id(class_id)
+                    .or_else(|| inherited_constructor_name(receiver))
+                    .unwrap_or_else(|| "Object".to_string()),
             );
         }
         if crate::object::get_property_attrs(addr, key).is_some() {
@@ -425,6 +427,43 @@ fn getter_only_accessor_owner_name(receiver: f64, key: &str) -> Option<String> {
         cur.set_nanbox_f64(crate::object::js_object_get_prototype_of(v));
     }
     None
+}
+
+/// The `name` of the function a receiver's chain holds as its data
+/// `constructor`, as node names a built-in instance (`#<Collator>`). Never runs
+/// an accessor.
+fn inherited_constructor_name(receiver: f64) -> Option<String> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_nanbox_f64(receiver);
+    let cur = scope.root_nanbox_f64(receiver.get_nanbox_f64());
+    for _ in 0..64 {
+        let v = cur.get_nanbox_f64();
+        let js = crate::JSValue::from_bits(v.to_bits());
+        if !js.is_pointer() {
+            break;
+        }
+        if crate::object::get_accessor_descriptor(js.as_pointer::<u8>() as usize, "constructor")
+            .is_some()
+        {
+            return None;
+        }
+        cur.set_nanbox_f64(crate::object::js_object_get_prototype_of(v));
+    }
+    let constructor = unsafe {
+        crate::value::js_get_property(
+            receiver.get_nanbox_f64(),
+            b"constructor".as_ptr() as i64,
+            11,
+        )
+    };
+    if !crate::JSValue::from_bits(constructor.to_bits()).is_pointer() {
+        return None;
+    }
+    let name = unsafe { crate::value::js_get_property(constructor, b"name".as_ptr() as i64, 4) };
+    if !crate::JSValue::from_bits(name.to_bits()).is_any_string() {
+        return None;
+    }
+    key_to_rust_string(name).filter(|name| !name.is_empty())
 }
 
 #[cfg(test)]
