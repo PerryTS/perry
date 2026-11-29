@@ -235,3 +235,79 @@ fn require_deleting_its_record_is_per_literal() {
     let got = per_read(&facts(&s));
     assert_eq!(got, vec![names(&["A"]), names(&["B"])], "{s}");
 }
+
+/// The semver ncc shape: module 1 (`Range`) exports its class first and
+/// requires the debug module 4 and module 2 (`Comparator`) after it; module
+/// 2 requires module 1 back (a require cycle, 2 -> 1 hits the cache) and
+/// module 4; an index module 5 requires every module. A method of module
+/// 1's class calls through its module-local `o = t(4)`: that is module 4's
+/// export only (the require of literal 4 returns `r[4].exports`, 10.2.1).
+/// `cycle` false: module 2 does not require module 1. `direct`: the
+/// factory is called as `e[t](...)` (semver's ncc bundle), not by `.call`.
+fn semver_like(cycle: bool, direct: bool) -> String {
+    let fac = if direct {
+        "e[t](a, a.exports, __nccwpck_require__);"
+    } else {
+        "e[t].call(a.exports, a, a.exports, __nccwpck_require__);"
+    };
+    let back = if cycle { "const q: any = t(1);" } else { "" };
+    format!(
+        "class D {{ p = 4; }}
+         class E {{ p = 3; }}
+         (() => {{
+           var e: any = {{
+             1: (e: any, r: any, t: any) => {{
+               class R {{ m(): any {{ return new o(); }} }}
+               e.exports = R;
+               const o: any = t(4);
+               const c: any = t(2);
+             }},
+             2: (e: any, r: any, t: any) => {{
+               class C {{ p = 2; }}
+               e.exports = C;
+               {back}
+               const o: any = t(4);
+             }},
+             3: (e: any, r: any, t: any) => {{ e.exports = E; }},
+             4: (e: any, r: any, t: any) => {{ e.exports = D; }},
+             5: (e: any, r: any, t: any) => {{
+               e.exports = {{ Range: t(1), Comparator: t(2), E: t(3), D: t(4) }};
+             }},
+           }};
+           var r: any = {{}};
+           function __nccwpck_require__(t: any): any {{
+             var n: any = r[t];
+             if (n !== undefined) {{ return n.exports; }}
+             var a: any = (r[t] = {{ id: t, loaded: false, exports: {{}} }});
+             var i: any = true;
+             try {{ {fac} i = false; }}
+             finally {{ if (i) delete r[t]; }}
+             return a.exports;
+           }}
+           const S: any = __nccwpck_require__(5);
+           const x: any = new S.Range().m();
+           console.log(x.p);
+         }})();"
+    )
+}
+
+#[test]
+fn bundle_module_local_require_is_its_literal() {
+    let s = semver_like(false, false);
+    let got = per_read(&facts(&s));
+    assert_eq!(got, vec![names(&["D"])], "{s}");
+}
+
+#[test]
+fn bundle_module_local_require_in_a_cycle_is_its_literal() {
+    let s = semver_like(true, false);
+    let got = per_read(&facts(&s));
+    assert_eq!(got, vec![names(&["D"])], "{s}");
+}
+
+#[test]
+fn bundle_direct_factory_call_is_its_literal() {
+    let s = semver_like(true, true);
+    let got = per_read(&facts(&s));
+    assert_eq!(got, vec![names(&["D"])], "{s}");
+}

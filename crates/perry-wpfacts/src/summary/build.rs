@@ -1344,6 +1344,11 @@ fn keyed_param(
                     Cons::IdxLoad { idx, dst, .. } if k.contains(idx) && !k.contains(dst) => {
                         keyed = true
                     }
+                    // `o[key](...)` (ncc's `e[t](o, o.exports, require)`, the
+                    // factory of module `t`): the call's callee is the read of
+                    // that one key, ToPropertyKey of the key's one value
+                    // (ECMA-262 13.3.2.1, 7.1.19), so it calls one method.
+                    Cons::IdxMCall { idx, .. } if k.contains(idx) => keyed = true,
                     // The same delete's Proxy side (rule PXINV): the trap
                     // gets the key by value.
                     Cons::DeleteIdx { idx, .. } if k.contains(idx) => {}
