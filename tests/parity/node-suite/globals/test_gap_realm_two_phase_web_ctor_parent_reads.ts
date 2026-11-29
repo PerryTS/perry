@@ -10,3 +10,11 @@ function A() {}
 function B() {}
 Object.setPrototypeOf(B, A);
 console.log((B as any).__proto__ === A, (Int8Array as any).__proto__ === Object.getPrototypeOf(Int8Array));
+// A parent's own `__proto__` shadows the accessor; a null link inherits none.
+function C() {}
+function D() {}
+Object.defineProperty(C, "__proto__", { value: 17 });
+Object.setPrototypeOf(D, C);
+function E() {}
+Object.setPrototypeOf(E, null);
+console.log((D as any).__proto__, (E as any).__proto__);
