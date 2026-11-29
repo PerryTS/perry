@@ -916,7 +916,7 @@ pub(crate) fn set_promise_context_snapshot(promise: *mut Promise, snapshot: Asyn
         (*promise)._shape_word_pad[0] = 1;
         if !snapshot.is_empty() {
             (*promise).callback_context = crate::async_context::alloc_snapshot_holder(snapshot);
-            crate::gc::runtime_write_barrier_gc_slot(
+            crate::gc::runtime_write_barrier_resolved_slot(
                 promise as usize,
                 std::ptr::addr_of_mut!((*promise).callback_context) as usize,
                 (*promise).callback_context as u64,

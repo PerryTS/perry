@@ -11,7 +11,12 @@ use super::*;
 
 #[inline]
 pub(super) unsafe fn store_promise_jsvalue_slot(promise: *mut Promise, slot: *mut f64, value: f64) {
-    crate::gc::runtime_store_gc_jsvalue_slot(promise as usize, slot as usize, value.to_bits());
+    // The caller holds the live promise: its header carries the generation proof.
+    crate::gc::runtime_store_resolved_gc_heap_word_slot(
+        promise as usize,
+        slot as usize,
+        value.to_bits(),
+    );
 }
 
 #[inline]
@@ -21,7 +26,11 @@ pub(super) unsafe fn store_promise_closure_slot(
     value: ClosurePtr,
 ) {
     // GC_STORE_AUDIT(BARRIERED): Promise raw closure fields are GC heap words.
-    crate::gc::runtime_store_gc_heap_word_slot(promise as usize, slot as usize, value as u64);
+    crate::gc::runtime_store_resolved_gc_heap_word_slot(
+        promise as usize,
+        slot as usize,
+        value as u64,
+    );
 }
 
 #[inline]
@@ -31,7 +40,11 @@ pub(super) unsafe fn store_promise_next_slot(
     value: *mut Promise,
 ) {
     // GC_STORE_AUDIT(BARRIERED): Promise raw next fields are GC heap words.
-    crate::gc::runtime_store_gc_heap_word_slot(promise as usize, slot as usize, value as u64);
+    crate::gc::runtime_store_resolved_gc_heap_word_slot(
+        promise as usize,
+        slot as usize,
+        value as u64,
+    );
 }
 
 // Unhandled-rejection tracking (HostPromiseRejectionTracker) lives in
