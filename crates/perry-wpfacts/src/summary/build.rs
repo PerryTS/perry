@@ -1023,8 +1023,12 @@ pub(super) fn build_summaries(m: &mut Model) {
         s.switch = switch_param(s, m.switch_runs.get(f));
         // Rule M3: a parameter used only as a computed key runs per string
         // value, as a switch parameter does, with no clauses to select.
+        let mut m3 = None;
         if s.switch.is_none() && s.called.is_none() {
-            s.switch = keyed_param(s, &param_nodes).map(|j| (j, Vec::new()));
+            if let Some((j, k, gated)) = keyed_param(s, &param_nodes) {
+                s.switch = Some((j, Vec::new()));
+                m3 = Some((k, gated));
+            }
         }
         // Rule REQLIT: a parameter used as a computed key runs per Number
         // literal (`Summary::numkey`).
@@ -1035,7 +1039,20 @@ pub(super) fn build_summaries(m: &mut Model) {
             Some((j, labels)) if labels.is_empty() && s.called.is_none() => Some(*j),
             _ => s.numkey,
         };
-        s.key_copies = keyed.map_or(Vec::new(), |j| param_copies(s, s.params[j as usize]));
+        match m3 {
+            // Rule M3's copies (`keyed_param`), the gated ones apart.
+            Some((k, gated)) => {
+                for (x, g) in k.into_iter().zip(gated) {
+                    match g {
+                        true => s.key_gated.push(x),
+                        false => s.key_copies.push(x),
+                    }
+                }
+            }
+            None => {
+                s.key_copies = keyed.map_or(Vec::new(), |j| param_copies(s, s.params[j as usize]))
+            }
+        }
         if s.switch.is_none() {
             s.edge_reach = Default::default();
             s.cons_reach = Vec::new();
@@ -1217,14 +1234,20 @@ fn param_copies(s: &Summary, p: NodeId) -> Vec<NodeId> {
     k
 }
 
-fn keyed_param(s: &Summary, param_nodes: &FxHashSet<NodeId>) -> Option<u32> {
+fn keyed_param(
+    s: &Summary,
+    param_nodes: &FxHashSet<NodeId>,
+) -> Option<(u32, Vec<NodeId>, Vec<bool>)> {
     // The parameter and the locals only it writes (the body's binding of
     // the parameter is a copy of it): each is a key and nothing else.
-    let copies_of = |p: NodeId| -> Option<Vec<NodeId>> {
+    // `gated[i]`: copy `k[i]` holds the key through an `if` arm's gate.
+    let copies_of = |p: NodeId| -> Option<(Vec<NodeId>, Vec<bool>)> {
         let mut k = vec![p];
+        let mut gated = vec![false];
         let mut i = 0;
         while i < k.len() {
             let x = k[i];
+            let gx = gated[i];
             i += 1;
             for &(a, b) in &s.edges {
                 if a != x || k.contains(&b) {
@@ -1242,20 +1265,43 @@ fn keyed_param(s: &Summary, param_nodes: &FxHashSet<NodeId>) -> Option<u32> {
                     return None;
                 }
                 k.push(b);
+                gated.push(gx);
+            }
+            // DEADARM: a read of the key inside an `if` arm is the arm's
+            // gate (`Gen::live_gate`, ECMA-262 14.6.2): `Cons::Guard` passes
+            // the key's values once the arm can run, nothing before. Its
+            // node, written by nothing else, holds the key alone (ncc's
+            // `finally { if (i) delete r[t] }`).
+            for (_, c) in &s.cons {
+                let Cons::Guard { from, dst, .. } = c else {
+                    continue;
+                };
+                if *from != x || k.contains(dst) {
+                    continue;
+                }
+                if !is_slot(*dst)
+                    || s.params.contains(dst)
+                    || [s.ret, s.this, s.rest].contains(dst)
+                    || s.edges.iter().any(|&(_, d)| d == *dst)
+                {
+                    return None;
+                }
+                k.push(*dst);
+                gated.push(true);
             }
         }
-        Some(k)
+        Some((k, gated))
     };
-    let only_keyed = |j: usize| {
+    let only_keyed = |j: usize| -> Option<(Vec<NodeId>, Vec<bool>)> {
         let p = s.params[j];
         if !is_slot(p) || !s.rel[j] || [s.ret, s.this, s.rest].contains(&p) {
-            return false;
+            return None;
         }
         if s.params.iter().enumerate().any(|(i, &q)| i != j && q == p) {
-            return false;
+            return None;
         }
-        let Some(k) = copies_of(p) else {
-            return false;
+        let Some((k, gated)) = copies_of(p) else {
+            return None;
         };
         if s.seeds.iter().any(|(sl, ..)| k.contains(&(SLOT | *sl)))
             || s.closures.iter().any(|(sl, _, terms, _)| {
@@ -1263,7 +1309,7 @@ fn keyed_param(s: &Summary, param_nodes: &FxHashSet<NodeId>) -> Option<u32> {
             })
             || s.births.iter().any(|&(sl, _)| k.contains(&(SLOT | sl)))
         {
-            return false;
+            return None;
         }
         let mut keyed = false;
         for (h, c) in &s.cons {
@@ -1284,14 +1330,26 @@ fn keyed_param(s: &Summary, param_nodes: &FxHashSet<NodeId>) -> Option<u32> {
                     // call's result and operands are checked below.
                     Cons::MCall { .. } => {}
                     Cons::Load { dst, .. } if !k.contains(dst) => {}
-                    _ => return false,
+                    // `delete o[key]` (ncc's require drops the cache record
+                    // of a factory that throws): it reads the key,
+                    // ToPropertyKey, and deletes the one property that names
+                    // (ECMA-262 13.5.1.2, 10.1.10); the key keeps its one
+                    // value (DEL-KEY: by name under the run's key,
+                    // `delete_keyed`).
+                    Cons::DeleteKeyed { o, .. } if !k.contains(o) => {}
+                    _ => return None,
                 }
             } else if super::map::cons_fields(c).0.iter().any(|x| k.contains(x)) {
                 match c {
                     Cons::IdxLoad { idx, dst, .. } if k.contains(idx) && !k.contains(dst) => {
                         keyed = true
                     }
-                    _ => return false,
+                    // The same delete's Proxy side (rule PXINV): the trap
+                    // gets the key by value.
+                    Cons::DeleteIdx { idx, .. } if k.contains(idx) => {}
+                    // The gate of a copy (`copies_of`).
+                    Cons::Guard { from, dst, .. } if k.contains(from) && k.contains(dst) => {}
+                    _ => return None,
                 }
             }
         }
@@ -1304,7 +1362,7 @@ fn keyed_param(s: &Summary, param_nodes: &FxHashSet<NodeId>) -> Option<u32> {
                 || k.contains(&cs.ret)
                 || k.contains(&cs.region)
             {
-                return false;
+                return None;
             }
         }
         // Rule KEY-ARG (SKINBLD1): a key the body passes on unchanged as an
@@ -1314,14 +1372,13 @@ fn keyed_param(s: &Summary, param_nodes: &FxHashSet<NodeId>) -> Option<u32> {
         // `switch_vals`), finite (the entries are the program's literals
         // and the shapes made from them), and an argument that gains an
         // entry binds that entry's run as well (`settle_val_runs`).
-        keyed
+        (keyed
             || s.calls
                 .iter()
-                .any(|(_, cs)| cs.args.iter().any(|x| k.contains(x)))
+                .any(|(_, cs)| cs.args.iter().any(|x| k.contains(x))))
+        .then_some((k, gated))
     };
-    (0..s.params.len())
-        .find(|&j| only_keyed(j))
-        .map(|j| j as u32)
+    (0..s.params.len()).find_map(|j| only_keyed(j).map(|(k, g)| (j as u32, k, g)))
 }
 
 fn called_param(s: &Summary) -> Option<u32> {

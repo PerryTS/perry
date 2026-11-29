@@ -194,6 +194,10 @@ pub struct Summary {
     /// locals only it writes (the body's binding of the parameter is a copy
     /// of it): in a run of one Number each holds that Number alone.
     pub key_copies: Vec<NodeId>,
+    /// Rule REQLIT: the keyed parameter's copies an `if` arm's gate passes
+    /// (DEADARM `Gen::live_gate`: a read of the key inside the arm): each
+    /// holds the run's key once the arm can run, else nothing.
+    pub key_gated: Vec<NodeId>,
     /// Reach masks (`Model::edge_reach`) in this summary's terms: an edge
     /// absent here, a rule or call past the end of its vector (empty: no
     /// switch) is every run's.
@@ -2049,6 +2053,13 @@ impl Model {
                 if self.nodes[n as usize].frame == inst + 1 {
                     let lit = self.index_literal(num);
                     self.edge(lit, n);
+                    self.key_nodes.insert(n, a);
+                }
+            }
+            // A gated copy gets the Number through its gate alone.
+            for &c in &s.key_gated {
+                let n = base[(c & !SLOT) as usize];
+                if self.nodes[n as usize].frame == inst + 1 {
                     self.key_nodes.insert(n, a);
                 }
             }

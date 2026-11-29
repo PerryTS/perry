@@ -169,3 +169,69 @@ fn literal_run_param_is_the_number() {
     let got = per_read(&facts(s));
     assert_eq!(got, vec![names(&["A"])], "{s}");
 }
+
+/// The ncc bundle shape (next/dist/compiled/jsonwebtoken): an IIFE, arrow
+/// factories whose parameters shadow the table and the require, a `var`
+/// cache record, a `try`/`finally` that deletes the record when the
+/// factory throws (`delete r[t]`: rule PXINV's `Cons::DeleteIdx`, a
+/// program rule of the require's summary), `.nmd` / `.ab` stores on the
+/// require function, a composed `t(2).name`. `iife` / `tryfin` false: the
+/// plain require with the delete alone.
+fn ncc(iife: bool, tryfin: bool) -> String {
+    let call = if tryfin {
+        "var i: any = true;
+         try { e[t].call(a.exports, a, a.exports, __nccwpck_require__); i = false; }
+         finally { if (i) delete r[t]; }"
+    } else {
+        "var i: any = true;
+         e[t].call(a.exports, a, a.exports, __nccwpck_require__); i = false;
+         if (i) delete r[t];"
+    };
+    let body = format!(
+        "var e: any = {{
+           1: (e: any, r: any, t: any) => {{ \"use strict\"; e.exports = A; }},
+           2: (e: any, r: any, t: any) => {{ e.exports = B; }},
+           3: (e: any, r: any, t: any) => {{
+             \"use strict\"; var n: any = t(2); var a: any = t(1); var b: any = t(2).name;
+             e.exports = function () {{ return new a(); }};
+           }},
+         }};
+         var r: any = {{}};
+         function __nccwpck_require__(t: any): any {{
+           var n: any = r[t];
+           if (n !== undefined) {{ return n.exports; }}
+           var a: any = (r[t] = {{ id: t, loaded: false, exports: {{}} }});
+           {call}
+           a.loaded = true;
+           return a.exports;
+         }}
+         (() => {{
+           (__nccwpck_require__ as any).nmd = (e: any) => {{
+             e.paths = []; if (!e.children) e.children = []; return e;
+           }};
+         }})();
+         if (typeof __nccwpck_require__ !== \"undefined\") (__nccwpck_require__ as any).ab = \"/x/\";
+         var mk: any = __nccwpck_require__(3);
+         const z: any = mk();
+         console.log(z.p);
+         const Y: any = __nccwpck_require__(2);
+         const y: any = new Y();
+         console.log(y.p);"
+    );
+    let body = if iife { format!("(() => {{ {body} }})();") } else { body };
+    format!("class A {{ p = 1; }}\n class B {{ p = 2; }}\n {body}")
+}
+
+#[test]
+fn ncc_bundle_require_is_per_literal() {
+    let s = ncc(true, true);
+    let got = per_read(&facts(&s));
+    assert_eq!(got, vec![names(&["A"]), names(&["B"])], "{s}");
+}
+
+#[test]
+fn require_deleting_its_record_is_per_literal() {
+    let s = ncc(false, false);
+    let got = per_read(&facts(&s));
+    assert_eq!(got, vec![names(&["A"]), names(&["B"])], "{s}");
+}
