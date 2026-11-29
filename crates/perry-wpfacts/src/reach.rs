@@ -233,6 +233,7 @@ impl Model {
                     ret,
                     site: id,
                     region: thrown,
+                    fwd_of: None,
                 },
             );
             match callee {

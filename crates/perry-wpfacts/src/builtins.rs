@@ -1116,6 +1116,7 @@ pub fn adopt_r(m: &mut Model, by: CallId, v: NodeId, dst: NodeId, rej: NodeId) {
             ret,
             site: call,
             region: m.thrown,
+            fwd_of: None,
         },
         move |m, tg, call| {
             m.cons(
@@ -4691,6 +4692,7 @@ fn ns_method_inner(
                         ret,
                         site: call2,
                         region: m.calls[call as usize].region,
+                        fwd_of: None,
                     },
                 )
                 .is_some()
@@ -4730,6 +4732,7 @@ fn ns_method_inner(
                         ret: made,
                         site: c.site,
                         region: m.calls[call as usize].region,
+                        fwd_of: None,
                     },
                 );
                 construct_into(m, this, mc, arr, made, c.ret);
@@ -4802,6 +4805,7 @@ fn ns_method_inner(
                             ret,
                             site: call2,
                             region: m.calls[call as usize].region,
+                            fwd_of: None,
                         },
                         move |m, tg, call2| m.cons(tg, Cons::Call { call: call2 }),
                     );

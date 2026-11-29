@@ -44,10 +44,6 @@ pub struct ProxyRec {
     /// first use made (its trap call, its forward to the target), which
     /// every later use of the class joins.
     pub ops: crate::pts::FxHashMap<ProxyOp, NodeId>,
-    /// The forward calls `ProxyOp::Apply` made, each to the call it forwards:
-    /// a forward that reaches this Proxy again (a target that holds it) is
-    /// that call's [[Call]], not a new class.
-    pub fwd: crate::pts::FxHashMap<CallId, CallId>,
     /// Rule PXCALL: the target may be callable, so the Proxy has a
     /// [[Call]] (`Model::proxy_callable`).
     pub callable: bool,
@@ -99,6 +95,9 @@ pub enum ProxyOp {
     /// Rule PXAPPLY: the [[Construct]] of one call site with its newTarget
     /// node (`NO_NODE`: `new`, the Proxy itself; else Reflect.construct's).
     Construct(CallId, NodeId),
+    /// The [[Construct]] a forward of root call `CallId` (`CallSite::fwd_of`)
+    /// makes here: the node of every newTarget those forwards pass.
+    ConstructFwd(CallId),
     /// Rule PXNEWT: GetPrototypeFromConstructor(p) (10.1.14): the objects
     /// p.[[Get]]("prototype") returns, or the realm's default prototype.
     NtProto,
@@ -208,7 +207,6 @@ impl Model {
                     target,
                     handler,
                     ops: Default::default(),
-                    fwd: Default::default(),
                     callable: false,
                     calls: Vec::new(),
                 });
@@ -346,6 +344,7 @@ impl Model {
             ret,
             site: 0,
             region,
+            fwd_of: None,
         });
         if let Some(k) = key {
             let sh = match k {
@@ -785,6 +784,7 @@ impl Model {
             ret,
             site: 0,
             region: throw,
+            fwd_of: None,
         });
         self.protocol_calls.insert(call);
         self.why_mint(call, Some(t), reason);
@@ -831,6 +831,7 @@ impl Model {
             ret,
             site: 0,
             region: throw,
+            fwd_of: None,
         });
         self.protocol_calls.insert(call);
         self.why_mint(call, Some(t), reason);
@@ -1379,6 +1380,7 @@ impl Model {
             ret,
             site: 0,
             region: throw,
+            fwd_of: None,
         });
         self.protocol_calls.insert(call);
         self.why_mint(call, Some(t), reason);
@@ -1517,6 +1519,7 @@ impl Model {
             ret,
             site: c.site,
             region: c.region,
+            fwd_of: Some(c.fwd_of.unwrap_or(call)),
         });
         self.why_mint(call2, None, u32::MAX);
         call2
@@ -1531,7 +1534,8 @@ impl Model {
     /// One class per call (`ProxyOp::Apply`: its `this` node, which every
     /// `this` the call binds joins).
     fn proxy_invoke(&mut self, p: u32, call: CallId, this: ThisArg) {
-        let call = self.proxies[p as usize].fwd.get(&call).copied().unwrap_or(call);
+        // A forward reaching a Proxy of its chain is its root call's [[Call]].
+        let call = self.calls[call as usize].fwd_of.unwrap_or(call);
         let th = match self.proxies[p as usize].ops.get(&ProxyOp::Apply(call)) {
             Some(&th) => th,
             None => {
@@ -1542,7 +1546,6 @@ impl Model {
                 let arr = self.proxy_args_array(call);
                 self.proxy_trap_in(p, "apply", None, vec![t, th, arr], ret, region);
                 let call2 = self.proxy_fwd_call(call, ThisArg::Node(th), ret);
-                self.proxies[p as usize].fwd.insert(call2, call);
                 self.cons(t, Cons::Call { call: call2 });
                 th
             }
@@ -1566,7 +1569,35 @@ impl Model {
     /// of `Reflect.construct( p, args, newTarget )`, whose omitted
     /// argument (undefined) is p itself (28.1.2 step 2); `NO_NODE` for
     /// `new p(...)`, whose newTarget is p. Once per (call, given).
-    fn proxy_construct(&mut self, p: u32, call: CallId, given: NodeId) {
+    fn proxy_construct(&mut self, p: u32, call: CallId, mut given: NodeId) {
+        // A forward reaching a Proxy of its chain joins the one [[Construct]]
+        // its root call makes here; only its newTarget is new.
+        if let Some(root) = self.calls[call as usize].fwd_of {
+            let fresh = !self.proxies[p as usize]
+                .ops
+                .contains_key(&ProxyOp::ConstructFwd(root));
+            let nts = match self.proxies[p as usize].ops.get(&ProxyOp::ConstructFwd(root)) {
+                Some(&g) => g,
+                None => {
+                    let g = self.node_l("proxy-fwd-new-target");
+                    self.proxies[p as usize]
+                        .ops
+                        .insert(ProxyOp::ConstructFwd(root), g);
+                    g
+                }
+            };
+            match given {
+                NO_NODE => {
+                    let pt = self.tok(TokKind::Proxy(p));
+                    self.add_tok(nts, pt);
+                }
+                g => self.edge(g, nts),
+            }
+            if !fresh {
+                return;
+            }
+            given = nts;
+        }
         if self.proxy_made(p, ProxyOp::Construct(call, given)) {
             return;
         }

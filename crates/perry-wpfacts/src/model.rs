@@ -869,6 +869,10 @@ pub struct CallSite {
     /// callee throws reaches this node. A call made outside generation runs
     /// in `Model::thrown`, the shared cell every catch reads.
     pub region: NodeId,
+    /// The call a Proxy forward was made for (`Model::proxy_fwd_call`): the
+    /// root program call of a chain of forwards, so a forward that reaches a
+    /// Proxy of the chain again joins that call's operation class.
+    pub fwd_of: Option<CallId>,
 }
 
 impl CallSite {

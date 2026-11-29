@@ -152,6 +152,7 @@ pub(super) fn function_method(m: &mut Model, t: Tok, name: Option<&str>, call: C
                     ret: c.ret,
                     site: c.site,
                     region: m.calls[call as usize].region,
+                    fwd_of: None,
                 },
             ) {
                 m.call_tok(call2, t, None);
@@ -196,6 +197,7 @@ pub(super) fn function_method(m: &mut Model, t: Tok, name: Option<&str>, call: C
                     ret: c.ret,
                     site: c.site,
                     region: m.calls[call as usize].region,
+                    fwd_of: None,
                 },
             ) {
                 m.call_tok(call2, t, None);
@@ -241,6 +243,7 @@ pub(super) fn function_method(m: &mut Model, t: Tok, name: Option<&str>, call: C
                     ret: c.ret,
                     site: c.site,
                     region: m.calls[call as usize].region,
+                    fwd_of: None,
                 },
             ) {
                 m.call_tok(call2, t, None);
@@ -348,6 +351,7 @@ pub(super) fn function_method(m: &mut Model, t: Tok, name: Option<&str>, call: C
                     ret: raw,
                     site: c.site,
                     region: m.calls[call as usize].region,
+                    fwd_of: None,
                 },
             );
             m.call_tok(call2, t, Some(t));
@@ -470,6 +474,7 @@ pub(super) fn cb_call_in(
             ret,
             site,
             region,
+            fwd_of: None,
         },
         |m, tg, c| m.cons(tg, Cons::Call { call: c }),
     );
@@ -520,6 +525,7 @@ fn recv_call(
             ret,
             site,
             region: m.calls[by as usize].region,
+            fwd_of: None,
         },
         callee,
     )
@@ -568,6 +574,7 @@ fn member_call(
         ret,
         site: call,
         region: m.thrown,
+        fwd_of: None,
     });
     m.recv_calls.insert((t, key, get), call);
     m.why_mint(call, Some(t), u32::MAX);
@@ -651,6 +658,7 @@ fn regexp_species_constructor(m: &mut Model, t: Tok, call: CallId) {
             ret: made,
             site: c.site,
             region: m.calls[call as usize].region,
+            fwd_of: None,
         },
     );
     m.cons(sp, Cons::NewProgram { call: mc });
@@ -707,6 +715,7 @@ fn promise_species(m: &mut Model, t: Tok, call: CallId, executor: Tok) {
             ret: c.ret,
             site: c.site,
             region: m.thrown,
+            fwd_of: None,
         },
     );
     m.cons(sp, Cons::NewProgram { call: mc });
@@ -809,6 +818,7 @@ pub(crate) fn method_call(
             ret,
             site,
             region: m.calls[call as usize].region,
+            fwd_of: None,
         },
     );
     m.cons(
@@ -846,6 +856,7 @@ pub(super) fn iterate(m: &mut Model, call: CallId, v: NodeId) -> NodeId {
                 ret,
                 site,
                 region: m.calls[call as usize].region,
+                fwd_of: None,
             },
         ) else {
             return ret;
@@ -1091,6 +1102,7 @@ fn species_construct(m: &mut Model, out: Tok, sc: NodeId, call: CallId, args: Op
             ret: made,
             site: c.site,
             region: m.calls[call as usize].region,
+            fwd_of: None,
         },
     );
     construct_into(m, sc, Some(mc), out, made, c.ret);
@@ -2063,6 +2075,7 @@ pub(super) fn bobj_method(m: &mut Model, t: Tok, what: &str, name: Option<&str>,
                     ret: c.ret,
                     site: nested,
                     region: m.calls[call as usize].region,
+                    fwd_of: None,
                 },
                 move |m, tg, nested| {
                     m.cons(
