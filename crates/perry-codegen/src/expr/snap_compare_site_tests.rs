@@ -53,7 +53,7 @@ fn hooks(ir: &str) -> usize {
 /// is dropped so its nodes reuse A's freed addresses.
 #[test]
 fn compare_literal_hook_never_crosses_compares() {
-    std::env::set_var("PERRY_SNAP_CENSUS", "1");
+    unsafe { std::env::set_var("PERRY_SNAP_CENSUS", "1") };
     for round in 0..8 {
         let mut a = Module::new("k2c_a");
         a.init.push(local(0, Type::Any, Expr::Undefined));
@@ -103,7 +103,7 @@ fn compare_literal_hook_never_crosses_compares() {
         ),
     ));
     let ir_c = ir_of(&c);
-    std::env::remove_var("PERRY_SNAP_CENSUS");
+    unsafe { std::env::remove_var("PERRY_SNAP_CENSUS") };
     assert_eq!(hooks(&ir_c), 1, "{ir_c}");
     let call = ir_c
         .lines()

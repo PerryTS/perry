@@ -42,8 +42,9 @@ fn entries_array_of(slot_value: f64) -> *mut ArrayHeader {
 /// `keys` is a live eager keys array with at least one key.
 unsafe fn keys_lead_with_entries_slot(keys: *const ArrayHeader) -> bool {
     crate::object::key_attrs::keys_entry(keys, 0) & crate::object::key_attrs::ENTRY_PRIVATE != 0
-        && get_string_content(crate::array::js_array_get_f64(keys, 0))
-            == URL_SEARCH_PARAMS_ENTRIES_KEY
+        && crate::string::with_string_value_bytes(crate::array::js_array_get_f64(keys, 0), |b| {
+            b == URL_SEARCH_PARAMS_ENTRIES_KEY.as_bytes()
+        }) == Some(true)
 }
 
 /// Hidden field installed on a `class X extends URLSearchParams` instance by
@@ -59,30 +60,16 @@ pub(crate) const URL_SEARCH_PARAMS_BACKING_KEY: &[u8] = b"__perry_usp_backing__"
 /// that carries the native params under [`URL_SEARCH_PARAMS_BACKING_KEY`]; every
 /// read/write funnels through here so the inherited surface behaves correctly on
 /// the subclass (Next's `ReadonlyURLSearchParams` — a `class extends
-/// URLSearchParams` — is on the logout path). A native params object has no such
-/// field, so the lookup misses and the receiver is returned unchanged.
+/// URLSearchParams` — is on the logout path). A native params object is its
+/// own list holder and is returned unchanged; any other receiver yields the
+/// backing it carries as an OWN data property (the only place
+/// `js_url_search_params_subclass_init` stores it), read by its static bytes:
+/// no key string, no prototype-chain [[Get]].
 pub(crate) fn resolve_search_params_receiver(params: *mut ObjectHeader) -> *mut ObjectHeader {
-    if params.is_null() {
+    if params.is_null() || shape_is_url_search_params(params) {
         return params;
     }
-    // `URL_SEARCH_PARAMS_BACKING_KEY` is longer than a short string, so
-    // `js_string_from_bytes` heap-allocates and may GC-evacuate `params` before
-    // the field read dereferences it. Root it across the allocation and reload.
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let params_handle = scope.root_raw_mut_ptr(params);
-    let key = js_string_from_bytes(
-        URL_SEARCH_PARAMS_BACKING_KEY.as_ptr(),
-        URL_SEARCH_PARAMS_BACKING_KEY.len() as u32,
-    );
-    let params = params_handle.get_raw_mut_ptr::<ObjectHeader>();
-    let backing = crate::object::js_object_get_field_by_name(params, key);
-    if backing.is_pointer() {
-        let ptr = backing.as_pointer::<ObjectHeader>() as *mut ObjectHeader;
-        if !ptr.is_null() {
-            return ptr;
-        }
-    }
-    params
+    url_search_params_backing_of(crate::value::js_nanbox_pointer(params as i64)).unwrap_or(params)
 }
 
 /// The native backing params for a `class X extends URLSearchParams` instance,
@@ -147,7 +134,7 @@ pub(crate) fn url_search_params_backing_of(object: f64) -> Option<*mut ObjectHea
 /// URLSearchParams from `init` and stashes it on `this` under
 /// [`URL_SEARCH_PARAMS_BACKING_KEY`]; the inherited method surface resolves it
 /// via [`resolve_search_params_receiver`]. Returns undefined (super's value).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_subclass_init(this: f64, init: f64) -> f64 {
     let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
     let this_jv = crate::value::JSValue::from_bits(this.to_bits());
@@ -204,7 +191,7 @@ fn throw_missing_args(name_and_value: bool) -> ! {
     crate::exception::throw_core(crate::error::CoreError::type_error(msg))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_throw_missing_args(kind: i32) -> f64 {
     throw_missing_args(kind == 2)
 }
@@ -281,7 +268,7 @@ fn serialize_entries(entries: &[(String, String)]) -> String {
 /// on the first read and kept in its slot (node's `#searchParams`), so every
 /// read returns the same object.
 pub(crate) fn url_search_params(url: *mut ObjectHeader) -> f64 {
-    let held = crate::object::js_object_get_field_f64(url, super::parse::URL_SEARCH_PARAMS);
+    let held = super::href::url_slot(url, super::parse::URL_SEARCH_PARAMS);
     if object_from_f64(held).is_some() {
         return held;
     }
@@ -301,7 +288,7 @@ pub(crate) fn url_search_params(url: *mut ObjectHeader) -> f64 {
 /// After `url.search = ...` / `url.href = ...`: the URL's searchParams object,
 /// when it has one, takes the list of the new query (same object).
 pub(crate) fn reset_url_search_params(url: *mut ObjectHeader) {
-    let held = crate::object::js_object_get_field_f64(url, super::parse::URL_SEARCH_PARAMS);
+    let held = super::href::url_slot(url, super::parse::URL_SEARCH_PARAMS);
     let Some(params) = object_from_f64(held) else {
         return;
     };
@@ -513,7 +500,7 @@ fn column_array(params: *mut ObjectHeader, first: bool) -> f64 {
 
 /// Create a new URLSearchParams from a string
 /// js_url_search_params_new(init: *mut StringHeader) -> *mut ObjectHeader
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_new(
     init_str: *mut crate::StringHeader,
 ) -> *mut ObjectHeader {
@@ -534,7 +521,7 @@ pub extern "C" fn js_url_search_params_new(
 
 /// Create an empty URLSearchParams
 /// js_url_search_params_new_empty() -> *mut ObjectHeader
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_new_empty() -> *mut ObjectHeader {
     create_url_search_params_object(Vec::new())
 }
@@ -552,7 +539,7 @@ pub extern "C" fn js_url_search_params_new_empty() -> *mut ObjectHeader {
 /// (which only handles strings) — object inits got `js_get_string_pointer_unified`'d
 /// into an interpret-pointer-as-string read of garbage bytes (typed-local
 /// repro printed `"%00="`). Refs #575.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_new_any(init: f64) -> *mut ObjectHeader {
     let bits = init.to_bits();
     let jsval = crate::value::JSValue::from_bits(bits);
@@ -724,7 +711,7 @@ pub(crate) fn stringify_field_value(v: f64) -> String {
 
 /// Get a value by name
 /// js_url_search_params_get(params, name) -> *mut StringHeader (string or null)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_get(
     params: *mut ObjectHeader,
     name_value: f64,
@@ -740,7 +727,7 @@ pub extern "C" fn js_url_search_params_get(
 
 /// Check if a name exists
 /// js_url_search_params_has(params, name) -> f64 (boolean)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_has(params: *mut ObjectHeader, name_value: f64) -> f64 {
     let name = coerce_search_param_arg(name_value);
     let found = stored_pairs(params)
@@ -755,7 +742,7 @@ pub extern "C" fn js_url_search_params_has(params: *mut ObjectHeader, name_value
 
 /// Set a value (replaces existing or adds new)
 /// js_url_search_params_set(params, name, value) -> void
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_set(
     params: *mut ObjectHeader,
     name_value: f64,
@@ -788,7 +775,7 @@ pub extern "C" fn js_url_search_params_set(
 
 /// Append a value (adds even if name already exists)
 /// js_url_search_params_append(params, name, value) -> void
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_append(
     params: *mut ObjectHeader,
     name_value: f64,
@@ -805,7 +792,7 @@ pub extern "C" fn js_url_search_params_append(
 
 /// Delete all entries with a name
 /// js_url_search_params_delete(params, name) -> void
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_delete(params: *mut ObjectHeader, name_value: f64) {
     let name = coerce_search_param_arg(name_value);
 
@@ -818,7 +805,7 @@ pub extern "C" fn js_url_search_params_delete(params: *mut ObjectHeader, name_va
 /// Node 19+: `URLSearchParams.has(name, value)` returns true only when both
 /// the name and value match (exact string equality). The lowering only calls
 /// this helper when the second argument was actually present.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_has2(
     params: *mut ObjectHeader,
     name_value: f64,
@@ -839,7 +826,7 @@ pub extern "C" fn js_url_search_params_has2(
 /// Node 19+: `URLSearchParams.delete(name, value)` — drops only entries
 /// matching BOTH the name and value (exact string equality). The lowering only
 /// calls this helper when the second argument was actually present.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_delete2(
     params: *mut ObjectHeader,
     name_value: f64,
@@ -861,7 +848,7 @@ pub extern "C" fn js_url_search_params_delete2(
 /// entries (key/value pairs) currently stored. Reads the length of the
 /// entries ArrayHeader directly; null receiver / missing array
 /// returns 0.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_size(params: *mut ObjectHeader) -> i32 {
     if params.is_null() {
         return 0;
@@ -877,7 +864,7 @@ pub extern "C" fn js_url_search_params_size(params: *mut ObjectHeader) -> i32 {
 
 /// Convert to query string
 /// js_url_search_params_to_string(params: *mut ObjectHeader) -> *mut StringHeader (raw string pointer)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_to_string(
     params: *mut ObjectHeader,
 ) -> *mut crate::StringHeader {
@@ -901,22 +888,22 @@ pub extern "C" fn js_url_search_params_to_string(
 /// to lower direct iteration `for (const [k, v] of params)` (refs #575). The
 /// pair arrays expose strings, so the destructure `[k, v]` reads them with
 /// the standard array-element path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_entries_arr(params: *mut ObjectHeader) -> f64 {
     pairs_array(params)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_keys_arr(params: *mut ObjectHeader) -> f64 {
     column_array(params, true)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_values_arr(params: *mut ObjectHeader) -> f64 {
     column_array(params, false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_sort(params: *mut ObjectHeader) {
     let mut entries = get_url_search_params_entries(params);
     // Stable, by the names' UTF-16 code units.
@@ -926,7 +913,7 @@ pub extern "C" fn js_url_search_params_sort(params: *mut ObjectHeader) {
     update_entries(params, entries);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_for_each(
     params: *mut ObjectHeader,
     callback: f64,
@@ -960,7 +947,7 @@ pub extern "C" fn js_url_search_params_for_each(
 
 /// Get all values for a name
 /// js_url_search_params_get_all(params, name) -> f64 (array)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_get_all(params: *mut ObjectHeader, name_value: f64) -> f64 {
     let name = coerce_search_param_arg(name_value);
 

@@ -28,7 +28,7 @@ fn fetch_prototype_getter(this: crate::closure::JsThis, name: &'static str) -> f
     }
 }
 macro_rules! fetch_getter_bodies {
-    ($($body:ident => $name:literal, $info:expr),+ $(,)?) => {
+    ($($body:ident => $name:literal, $info:expr_2021),+ $(,)?) => {
         $(extern "C" fn $body(
             _closure: *const crate::closure::ClosureHeader,
             this: crate::closure::JsThis,
@@ -303,27 +303,79 @@ fn install_object_prototype_dunder_proto(proto_obj: *mut ObjectHeader) {
 }
 
 /// `Function.prototype.caller` and `.arguments` (ECMA-262 §10.2.4
-/// AddRestrictedFunctionProperties): each an accessor whose getter and setter
-/// are `%ThrowTypeError%`, in the slots the static layout lists.
+/// AddRestrictedFunctionProperties), in the slots the static layout lists.
+/// Each half is its own function (`get caller`, `set caller`, ...) as in V8,
+/// none of them `%ThrowTypeError%`; every one throws the restricted TypeError.
 fn install_function_restricted_accessors(proto_obj: *mut ObjectHeader) {
     if proto_obj.is_null() {
         return;
     }
-    let thrower = super::super::arguments::thrower_closure_value().to_bits();
-    for key in [&b"arguments"[..], b"caller"] {
+    let pairs = [
+        (
+            &b"arguments"[..],
+            crate::fn_info!(#[realm("Function.prototype.arguments.<get>", effects = { returns(never) })] export crate::object::global_this::proto_methods::function_restricted_getter_thunk, 0; with_name("get arguments"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
+            crate::fn_info!(#[realm("Function.prototype.arguments.<set>", effects = { returns(never) })] export crate::object::global_this::proto_methods::function_restricted_setter_thunk, 1; with_name("set arguments"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
+        ),
+        (
+            &b"caller"[..],
+            crate::fn_info!(#[realm("Function.prototype.caller.<get>", effects = { returns(never) })] export crate::object::global_this::proto_methods::function_restricted_getter_thunk, 0; with_name("get caller"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
+            crate::fn_info!(#[realm("Function.prototype.caller.<set>", effects = { returns(never) })] export crate::object::global_this::proto_methods::function_restricted_setter_thunk, 1; with_name("set caller"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
+        ),
+    ];
+    let half = |info, label: &str, length: u32| {
+        let closure = crate::closure::js_closure_alloc(info, 0);
+        if closure.is_null() {
+            return None;
+        }
+        super::super::native_module::set_bound_native_closure_name(closure, label);
+        super::super::native_module::set_builtin_closure_length(closure as usize, length);
+        super::super::native_module::set_builtin_closure_non_constructable(closure as usize);
+        Some(crate::value::js_nanbox_pointer(closure as i64).to_bits())
+    };
+    // Every half is born before any slot is written: a failed allocation
+    // leaves both slots as the static layout made them, never one pair.
+    let mut accessors = Vec::with_capacity(pairs.len());
+    for (key, get_info, set_info) in pairs {
+        let name = std::str::from_utf8(key).unwrap_or_default();
+        let (Some(get), Some(set)) = (
+            half(get_info, &format!("get {name}"), 0),
+            half(set_info, &format!("set {name}"), 1),
+        ) else {
+            return;
+        };
+        accessors.push((key, get, set));
+    }
+    for (key, get, set) in accessors {
         // SAFETY: the fresh intrinsic, under the bootstrap's no-move scope.
         unsafe {
             crate::object::accessor_pair::store_own_accessor_bytes(
                 proto_obj as usize,
                 key,
                 Some(crate::object::accessor_pair::Accessor {
-                    get: thrower,
-                    set: thrower,
+                    get,
+                    set,
                     ..Default::default()
                 }),
             );
         }
     }
+}
+
+const RESTRICTED_ACCESS: &[u8] = b"'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them";
+
+extern "C" fn function_restricted_getter_thunk(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    crate::object::throw_object_type_error(RESTRICTED_ACCESS);
+}
+
+extern "C" fn function_restricted_setter_thunk(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    _value: f64,
+) -> f64 {
+    crate::object::throw_object_type_error(RESTRICTED_ACCESS);
 }
 
 extern "C" fn object_prototype_dunder_proto_getter_thunk(
@@ -697,15 +749,15 @@ fn make_proto_member_enumerable(proto_obj: *mut ObjectHeader, name: &str) {
             // resizable resize transfer transferToFixedLength detached
             // @@toStringTag. `valueOf` / `toLocaleString` are Object.prototype's
             // (the chain), not own copies.
-            install_buffer_proto_getter(proto_obj, "byteLength", crate::fn_info!(#[realm("ArrayBuffer.prototype.byteLength.<get>", provider = intrinsic_closure, constructible = true, effects = { returns(prim(num)) })] export crate::object::global_this::typed_array::array_buffer_byte_length_getter_thunk, 0; with_name("get byteLength"), with_declared(0)));
+            install_buffer_proto_getter(proto_obj, "byteLength", crate::fn_info!(#[realm("ArrayBuffer.prototype.byteLength.<get>", provider = intrinsic_closure, effects = { returns(prim(num)) })] export crate::object::global_this::typed_array::array_buffer_byte_length_getter_thunk, 0; with_name("get byteLength"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
             install_proto_method(
                 proto_obj,
                 "slice",
                 crate::fn_info!(#[realm(ArrayBuffer.prototype.slice)] export crate::object::global_this::typed_array::array_buffer_slice_thunk, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 2,
             );
-            install_buffer_proto_getter(proto_obj, "maxByteLength", crate::fn_info!(#[realm("ArrayBuffer.prototype.maxByteLength.<get>", provider = intrinsic_closure, constructible = true, effects = { returns(prim(num)) })] export crate::object::global_this::typed_array::array_buffer_max_byte_length_getter_thunk, 0; with_name("get maxByteLength"), with_declared(0)));
-            install_buffer_proto_getter(proto_obj, "resizable", crate::fn_info!(#[realm("ArrayBuffer.prototype.resizable.<get>", provider = intrinsic_closure, constructible = true, effects = { returns(prim(bool)) })] export crate::object::global_this::typed_array::array_buffer_resizable_getter_thunk, 0; with_name("get resizable"), with_declared(0)));
+            install_buffer_proto_getter(proto_obj, "maxByteLength", crate::fn_info!(#[realm("ArrayBuffer.prototype.maxByteLength.<get>", provider = intrinsic_closure, effects = { returns(prim(num)) })] export crate::object::global_this::typed_array::array_buffer_max_byte_length_getter_thunk, 0; with_name("get maxByteLength"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
+            install_buffer_proto_getter(proto_obj, "resizable", crate::fn_info!(#[realm("ArrayBuffer.prototype.resizable.<get>", provider = intrinsic_closure, effects = { returns(prim(bool)) })] export crate::object::global_this::typed_array::array_buffer_resizable_getter_thunk, 0; with_name("get resizable"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
             // ES2024 (#10873): `resize`, `transfer`, `transferToFixedLength`.
             install_proto_method(
                 proto_obj,
@@ -732,7 +784,7 @@ fn make_proto_member_enumerable(proto_obj: *mut ObjectHeader, name: &str) {
                     super::super::native_module::set_builtin_closure_length(closure, realm_arraybuffer_transfer_public!(length));
                 }
             }
-            install_buffer_proto_getter(proto_obj, "detached", crate::fn_info!(#[realm("ArrayBuffer.prototype.detached.<get>", provider = intrinsic_closure, constructible = true, effects = { returns(prim(bool)) })] export crate::object::global_this::typed_array::array_buffer_detached_getter_thunk, 0; with_name("get detached"), with_declared(0)));
+            install_buffer_proto_getter(proto_obj, "detached", crate::fn_info!(#[realm("ArrayBuffer.prototype.detached.<get>", provider = intrinsic_closure, effects = { returns(prim(bool)) })] export crate::object::global_this::typed_array::array_buffer_detached_getter_thunk, 0; with_name("get detached"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
             set_intrinsic_to_string_tag(proto_obj, "ArrayBuffer");
         }
         "SharedArrayBuffer" => {
@@ -740,15 +792,15 @@ fn make_proto_member_enumerable(proto_obj: *mut ObjectHeader, name: &str) {
             // growable grow @@toStringTag. The brand-checking `slice` / `grow`
             // and getters serve `.call(notSab)`; instances dispatch through
             // buffer_dispatch.
-            install_buffer_proto_getter(proto_obj, "byteLength", crate::fn_info!(#[realm("SharedArrayBuffer.prototype.byteLength.<get>", provider = intrinsic_closure, constructible = true, effects = { returns(prim(num)) })] export crate::object::global_this::typed_array::shared_array_buffer_byte_length_getter_thunk, 0; with_name("get byteLength"), with_declared(0)));
+            install_buffer_proto_getter(proto_obj, "byteLength", crate::fn_info!(#[realm("SharedArrayBuffer.prototype.byteLength.<get>", provider = intrinsic_closure, effects = { returns(prim(num)) })] export crate::object::global_this::typed_array::shared_array_buffer_byte_length_getter_thunk, 0; with_name("get byteLength"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
             install_proto_method(
                 proto_obj,
                 "slice",
                 crate::fn_info!(#[realm(SharedArrayBuffer.prototype.slice)] export crate::object::global_this::typed_array::shared_array_buffer_slice_thunk, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 2,
             );
-            install_buffer_proto_getter(proto_obj, "maxByteLength", crate::fn_info!(#[realm("SharedArrayBuffer.prototype.maxByteLength.<get>", provider = intrinsic_closure, constructible = true, effects = { returns(prim(num)) })] export crate::object::global_this::typed_array::shared_array_buffer_max_byte_length_getter_thunk, 0; with_name("get maxByteLength"), with_declared(0)));
-            install_buffer_proto_getter(proto_obj, "growable", crate::fn_info!(#[realm("SharedArrayBuffer.prototype.growable.<get>", provider = intrinsic_closure, constructible = true, effects = { returns(prim(bool)) })] export crate::object::global_this::typed_array::shared_array_buffer_growable_getter_thunk, 0; with_name("get growable"), with_declared(0)));
+            install_buffer_proto_getter(proto_obj, "maxByteLength", crate::fn_info!(#[realm("SharedArrayBuffer.prototype.maxByteLength.<get>", provider = intrinsic_closure, effects = { returns(prim(num)) })] export crate::object::global_this::typed_array::shared_array_buffer_max_byte_length_getter_thunk, 0; with_name("get maxByteLength"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
+            install_buffer_proto_getter(proto_obj, "growable", crate::fn_info!(#[realm("SharedArrayBuffer.prototype.growable.<get>", provider = intrinsic_closure, effects = { returns(prim(bool)) })] export crate::object::global_this::typed_array::shared_array_buffer_growable_getter_thunk, 0; with_name("get growable"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
             install_proto_method(
                 proto_obj,
                 "grow",
@@ -1708,7 +1760,7 @@ pub(super) fn web_webcrypto_proto_methods(builtin_name: &str, proto_obj: *mut Ob
             install_webcrypto_proto_getter(
                 proto_obj,
                 "subtle",
-                crate::fn_info!(#[realm("Crypto.prototype.subtle.<get>", effects = { returns(namespace("node:crypto.subtle")) }, constructible = true)] export crate::object::global_this::ctor_thunks::webcrypto_subtle_getter_thunk, 0; with_name("get subtle"), with_declared(0)),
+                crate::fn_info!(#[realm("Crypto.prototype.subtle.<get>", effects = { returns(namespace("node:crypto.subtle")) })] export crate::object::global_this::ctor_thunks::webcrypto_subtle_getter_thunk, 0; with_name("get subtle"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
             );
             install_webcrypto_proto_method(
                 proto_obj,
@@ -1727,19 +1779,19 @@ pub(super) fn web_webcrypto_proto_methods(builtin_name: &str, proto_obj: *mut Ob
             for (name, func_ptr) in [
                 (
                     "algorithm",
-                    crate::fn_info!(#[realm("CryptoKey.prototype.algorithm.<get>", constructible = true, effects = { returns(fresh(Object.prototype, fields = {name: prim(str), hash: fresh(Object.prototype, fields = {name: prim(str)}) | prim(undefined), length: prim(num) | prim(undefined), namedCurve: prim(str) | prim(undefined)})) })] export crate::object::global_this::ctor_thunks::cryptokey_algorithm_getter_thunk, 0; with_name("get algorithm"), with_declared(0)),
+                    crate::fn_info!(#[realm("CryptoKey.prototype.algorithm.<get>", effects = { returns(fresh(Object.prototype, fields = {name: prim(str), hash: fresh(Object.prototype, fields = {name: prim(str)}) | prim(undefined), length: prim(num) | prim(undefined), namedCurve: prim(str) | prim(undefined)})) })] export crate::object::global_this::ctor_thunks::cryptokey_algorithm_getter_thunk, 0; with_name("get algorithm"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                 ),
                 (
                     "extractable",
-                    crate::fn_info!(#[realm("CryptoKey.prototype.extractable.<get>", constructible = true, effects = { returns(prim(bool)) })] export crate::object::global_this::ctor_thunks::cryptokey_extractable_getter_thunk, 0; with_name("get extractable"), with_declared(0)),
+                    crate::fn_info!(#[realm("CryptoKey.prototype.extractable.<get>", effects = { returns(prim(bool)) })] export crate::object::global_this::ctor_thunks::cryptokey_extractable_getter_thunk, 0; with_name("get extractable"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                 ),
                 (
                     "type",
-                    crate::fn_info!(#[realm("CryptoKey.prototype.type.<get>", constructible = true, effects = { returns(prim(str)) })] export crate::object::global_this::ctor_thunks::cryptokey_type_getter_thunk, 0; with_name("get type"), with_declared(0)),
+                    crate::fn_info!(#[realm("CryptoKey.prototype.type.<get>", effects = { returns(prim(str)) })] export crate::object::global_this::ctor_thunks::cryptokey_type_getter_thunk, 0; with_name("get type"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                 ),
                 (
                     "usages",
-                    crate::fn_info!(#[realm("CryptoKey.prototype.usages.<get>", constructible = true, effects = { returns(fresh(Array.prototype, elems = [prim(str)])) })] export crate::object::global_this::ctor_thunks::cryptokey_usages_getter_thunk, 0; with_name("get usages"), with_declared(0)),
+                    crate::fn_info!(#[realm("CryptoKey.prototype.usages.<get>", effects = { returns(fresh(Array.prototype, elems = [prim(str)])) })] export crate::object::global_this::ctor_thunks::cryptokey_usages_getter_thunk, 0; with_name("get usages"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                 ),
             ] {
                 install_webcrypto_proto_getter(proto_obj, name, func_ptr);

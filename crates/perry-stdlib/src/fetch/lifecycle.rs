@@ -35,7 +35,7 @@ use std::collections::HashSet;
 use std::ffi::c_void;
 
 type Mark = extern "C" fn(u64, *mut c_void);
-extern "C" {
+unsafe extern "C" {
     fn perry_ffi_gc_request_handle_collection();
     fn perry_ffi_gc_register_fetch_trace(
         phase: extern "C" fn(u32),

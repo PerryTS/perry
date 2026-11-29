@@ -458,6 +458,7 @@ pub(crate) fn run(
             .filter(|s| matches!(s.verdict, perry_wpfacts::Verdict::KnownObjectStore))
             .count();
         eprintln!("perry: wpfacts: {st_known} known-object stores");
+        eprintln!("perry: wpfacts: {} runs of one Number literal", s.num_runs);
         eprintln!(
             "perry: wpfacts: {} sites rest on the native-extern assumption",
             pf.native_extern_sites.len()
@@ -1347,6 +1348,27 @@ fn elision_for(
         );
     }
     out
+}
+
+/// NXETAG1: the TRUNC-ONLY locals of module `path` (`perry_wpfacts`
+/// `trunc_locals`): the facts describe the program in which each of their
+/// writes is `| 0`, so the driver makes it that program
+/// (`perry_hir::trunc_writes`) whenever the facts exist. The rewrite is exact
+/// whether or not codegen reads the facts: in it every read of such a local
+/// sees the same values.
+pub(crate) fn trunc_locals(
+    pf: &Option<Arc<perry_wpfacts::ProgramFacts>>,
+    path: &Path,
+) -> BTreeSet<u32> {
+    let Some(pf) = pf else {
+        return BTreeSet::new();
+    };
+    if pf.stats.aborted {
+        return BTreeSet::new();
+    }
+    pf.bindings_for(&path.display().to_string())
+        .map(|mb| mb.trunc_locals.iter().copied().collect())
+        .unwrap_or_default()
 }
 
 /// MATHC1: the namespace pair offsets of module `path` whose generic call is

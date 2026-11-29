@@ -11,7 +11,7 @@ use super::*;
 /// an abrupt completion leaves nothing to release, and the catching landing
 /// pad drops the records with the rest of this frame's handles (by frame
 /// mark). No protected frame is needed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_define_properties(target: f64, properties: f64) -> f64 {
     #[cfg(perry_contract_checks)]
     crate::contracts::hard_value(target, "Object.defineProperties");
@@ -170,7 +170,7 @@ pub extern "C" fn js_object_define_properties(target: f64, properties: f64) -> f
 /// A future change can register the (obj → proto) mapping in a
 /// thread-local side-table so a downstream `Object.getPrototypeOf(obj)`
 /// + inherited property dispatch can consult it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_set_prototype_of(obj_value: f64, proto: f64) -> f64 {
     #[cfg(perry_contract_checks)]
     crate::contracts::hard_value(obj_value, "Object.setPrototypeOf");

@@ -12,7 +12,7 @@ use super::*;
 /// - undefined
 /// Everything else is truthy.
 /// Returns 1 if truthy, 0 if falsy.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_is_truthy(value: f64) -> i32 {
     let bits = value.to_bits();
 

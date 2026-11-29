@@ -26,7 +26,7 @@ use crate::server::types::{jsvalue_to_body_bytes, PTR_MASK, TAG_UNDEFINED};
 ///
 /// # Safety
 /// FFI entry; `handle` must be a live `ServerResponse` handle (or absent).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_end_full(handle: i64, chunk: f64, arg2: i64, arg3: i64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -75,7 +75,7 @@ pub unsafe extern "C" fn js_node_http_res_end_full(handle: i64, chunk: f64, arg2
 
 /// `res.end(chunk?)` — append final chunk + hand the response to the
 /// connection's encoder + fire `'finish'` and `'close'` listeners.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_end(handle: i64, chunk: f64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -108,7 +108,7 @@ pub extern "C" fn js_node_http_res_end(handle: i64, chunk: f64) {
 /// responses flush through the assigned socket; everything else goes to the
 /// connection's encoder. Queued write callbacks run first, in
 /// order, then the end callback (#4904).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_end_with_cb(handle: i64, chunk: f64, callback: i64) {
     let callback_scope = perry_ffi::TransientRootScope::enter();
     let callback_root = callback_scope.root_addr(callback);
@@ -575,7 +575,7 @@ extern "C" fn tail_after_flush(closure: *const RawClosureHeader, _this: JsThis, 
     f64::from_bits(TAG_UNDEFINED)
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_queue_next_tick(callback: i64);
 }
 

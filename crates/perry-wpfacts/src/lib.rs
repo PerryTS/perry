@@ -37,7 +37,7 @@ mod element_keys;
 pub mod family_reach;
 pub mod field_read_calls;
 mod fill_births;
-mod gen;
+mod r#gen;
 mod gen_call;
 mod gen_cjs;
 mod gen_const;
@@ -72,6 +72,7 @@ mod summary;
 #[cfg(test)]
 mod tests;
 pub mod topstop;
+mod trunc_locals;
 mod units;
 mod unksrc;
 mod zero_sign;
@@ -275,6 +276,8 @@ pub struct Stats {
     pub solver_calls: u64,
     /// Closure contexts made (design §14.2).
     pub contexts: u64,
+    /// Rule REQLIT: summary runs of one Number literal.
+    pub num_runs: u64,
     /// Solve work done (see `FactsConfig::max_work`).
     pub work: u64,
     /// The solve hit its budget: no facts were claimed.
@@ -512,12 +515,12 @@ fn generate<'a>(
     act: Option<model::Act>,
     hold: Hold,
     t0: std::time::Instant,
-) -> (gen::Gen<'a>, f64, std::time::Instant) {
+) -> (r#gen::Gen<'a>, f64, std::time::Instant) {
     let loud = act.as_ref().is_none_or(|a| a.fixed || a.inert);
     // Node IDs name the final observed model. Never apply its diagnostic
     // suppression selector to intermediate liveness models with other IDs.
     let birth_census = cfg.diagnostics && loud && cfg.birth_census;
-    let mut g = gen::Gen::new_observed(
+    let mut g = r#gen::Gen::new_observed(
         sorted.to_vec(),
         cfg.relations && loud,
         cfg.explain && loud,
@@ -592,9 +595,9 @@ fn generate<'a>(
     g.m.key_sign_sabotage = cfg.sabotage.as_deref() == Some("keysign");
     g.m.wide_keys = element_keys::wide_enabled();
     g.m.slice_births = builtins::slice_births_enabled();
-    g.m.inbounds_store = gen::in_bounds::enabled();
+    g.m.inbounds_store = r#gen::in_bounds::enabled();
     g.m.inbounds_sabotage = cfg.sabotage.as_deref() == Some("inbounds");
-    gen::in_bounds::configure_read(&mut g.m, cfg.sabotage.as_deref());
+    r#gen::in_bounds::configure_read(&mut g.m, cfg.sabotage.as_deref());
     g.m.no_hole_sabotage = cfg.sabotage.as_deref() == Some("nohole");
     g.m.slice_birth_sabotage = cfg.sabotage.as_deref() == Some("slicebirth");
     g.m.wide_key_sabotage = cfg.sabotage.as_deref() == Some("widekey");
@@ -1234,6 +1237,17 @@ fn compute_act<'a>(
         rest_elems::mark_fields(&g.m, &mut templates);
     }
     let mut bindings = bindings::collect(&g);
+    // NXETAG1: TRUNC-ONLY locals take the facts of the program whose
+    // writes of them are `| 0` (`trunc_locals`); before every pass that
+    // reads a binding's representation.
+    let mut trunc_probe = Vec::new();
+    if !g.m.aborted && g.int_ranges {
+        trunc_locals::collect(
+            &g.modules,
+            &mut bindings,
+            cfg.diagnostics.then_some(&mut trunc_probe),
+        );
+    }
     rest_elems::export(&g, &mut bindings);
     records::export(&g, &mut bindings);
     fill_births::export(&g.m, &mut bindings);
@@ -1248,6 +1262,7 @@ fn compute_act<'a>(
     let mut rep_probe = if cfg.diagnostics && !g.m.aborted {
         let mut p = bindings::rep_probe(&g);
         p.extend(rest_lanes);
+        p.extend(std::mem::take(&mut trunc_probe));
         p.extend(literal_strings::probe(&g, &templates));
         p.extend(booleans::probe(&g, &templates));
         if g.m.zero_sign {
@@ -1330,8 +1345,8 @@ fn compute_act<'a>(
     element_keys::collect(&g, &mut bindings);
     element_keys::collect_signs(&g, &mut bindings);
     element_keys::collect_wide(&g, &mut bindings);
-    gen::in_bounds::collect(&g, &mut bindings);
-    gen::in_bounds::collect_reads(&g, &mut bindings);
+    r#gen::in_bounds::collect(&g, &mut bindings);
+    r#gen::in_bounds::collect_reads(&g, &mut bindings);
     if !g.m.aborted && signatures::enabled() {
         signatures::collect(
             &g,
@@ -1382,6 +1397,7 @@ fn compute_act<'a>(
         composed: g.m.sum.ncomposed as u64,
         solver_calls: g.m.solver_made,
         contexts: g.m.sum.ctx_nodes.len() as u64,
+        num_runs: g.m.sum.insts.iter().filter(|i| g.m.num_run_of(i.f, i.val).is_some()).count() as u64,
         work: g.m.work.get(),
         aborted: g.m.aborted,
         widened: g.m.widened,
@@ -1663,7 +1679,7 @@ pub fn enabled_from_env() -> bool {
 }
 
 /// A contract function's name and, when it is closed, its closed key.
-pub(crate) fn fn_contract_name(g: &gen::Gen, f: model::FnIdx) -> (String, Option<String>) {
+pub(crate) fn fn_contract_name(g: &r#gen::Gen, f: model::FnIdx) -> (String, Option<String>) {
     let fi = &g.m.funcs[f as usize];
     let fid = fi.func_id;
     let closed = g.view.and_then(|v| {

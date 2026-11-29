@@ -28,7 +28,7 @@ pub(crate) const fn stream_abi_layout() -> u64 {
 }
 
 /// The stream ABI's layout digest (perry-ffi `native_stream::layout_digest`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_stream_abi_layout() -> u64 {
     stream_abi_layout()
 }
@@ -46,7 +46,7 @@ fn is_object(value: f64) -> bool {
 
 /// node's `Transform` constructor body on a family-allocated object. 0 on
 /// success, -1 for a non-object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_stream_init_transform(value: f64, opts: f64) -> i32 {
     if !is_object(value) {
         return -1;
@@ -56,7 +56,7 @@ pub extern "C" fn js_perry_stream_init_transform(value: f64, opts: f64) -> i32 {
 }
 
 /// node's `Writable` constructor body on a family-allocated object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_stream_init_writable(value: f64, opts: f64) -> i32 {
     if !is_object(value) {
         return -1;
@@ -67,7 +67,7 @@ pub extern "C" fn js_perry_stream_init_writable(value: f64, opts: f64) -> i32 {
 
 /// `.flush(kind, cb)` on a native stream: a `FLUSH` record behind the
 /// buffered writes. -1 when `value` is not a native stream.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_stream_flush(value: f64, kind: i32, callback: f64) -> i32 {
     if crate::node_stream::native_hooks::hooks_of(value).is_none() {
         return -1;
@@ -78,7 +78,7 @@ pub extern "C" fn js_perry_stream_flush(value: f64, kind: i32, callback: f64) ->
 
 /// Run a JS function value from the immediate queue (a one-shot codec job
 /// whose inputs are its traced captures). -1 when `closure` is not callable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_stream_queue_immediate(closure: f64) -> i32 {
     let jsval = crate::value::JSValue::from_bits(closure.to_bits());
     if !jsval.is_pointer() {
@@ -93,7 +93,7 @@ pub extern "C" fn js_perry_stream_queue_immediate(closure: f64) -> i32 {
 }
 
 /// Base prototype _transform/_flush, sharing the runner and its traced record.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_stream_prototype_step(
     value: f64,
     chunk: f64,

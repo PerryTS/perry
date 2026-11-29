@@ -80,7 +80,7 @@ fn build(config: Config, stdio: &[i64]) -> Result<WasiCtx, String> {
     Ok(builder.build())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_wasm_host_wasi_new(
     config: *const u8,
     len: usize,
@@ -103,7 +103,7 @@ pub unsafe extern "C" fn perry_wasm_host_wasi_new(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_wasm_host_wasi_drop(context: *mut c_void) {
     if !context.is_null() {
         drop(Box::from_raw(context.cast::<WasiCtx>()));
@@ -181,7 +181,7 @@ perry_abi::wasi_preview1_functions!(dispatch);
 
 /// Returns a WASI errno, IMPORT_EXIT, or IMPORT_TRAP. The caller handles exit
 /// only after this function has returned, so Rust resources always unwind.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_wasm_host_wasi_call(
     context: *mut c_void,
     syscall: usize,

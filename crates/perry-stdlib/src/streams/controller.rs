@@ -63,7 +63,7 @@ pub(super) fn readable_controller_enqueue_error(stream_id: usize) -> Option<&'st
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_controller_enqueue(
     stream_handle: f64,
     chunk: f64,
@@ -153,7 +153,7 @@ pub unsafe extern "C" fn js_readable_stream_controller_enqueue(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_controller_close(stream_handle: f64) -> f64 {
     let id = controller_stream_id(stream_handle);
     if std::env::var("PERRY_JSON_PATH").as_deref() == Ok("1") {
@@ -207,7 +207,7 @@ pub unsafe extern "C" fn js_readable_stream_controller_close(stream_handle: f64)
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_controller_error(
     stream_handle: f64,
     reason: f64,
@@ -222,7 +222,7 @@ pub unsafe extern "C" fn js_readable_stream_controller_error(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_controller_desired_size(stream_handle: f64) -> f64 {
     let id = controller_stream_id(stream_handle);
     match rs_rec(RsRef(id)).as_deref() {

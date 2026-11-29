@@ -1,7 +1,7 @@
 /// Initialize the WeakMap/WeakSet internal entry slot on an existing user
 /// class instance, then consume the optional iterable through the ordinary
 /// builtin algorithm. `kind`: 0 = WeakMap, 1 = WeakSet.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_weak_collection_subclass_init(this: f64, kind: i32, iterable: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(this);

@@ -58,7 +58,7 @@ unsafe fn attach_handle_to_this(this_bits: f64, handle_id: usize) {
 /// `__perry_stream_handle__` field. Falls back to the input when the
 /// field is missing — caller's downstream FFI will then no-op on a
 /// 0-or-bogus handle exactly as it did pre-#562.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_stream_unwrap_handle(value: f64) -> f64 {
     let bits = value.to_bits();
     let top16 = bits >> 48;
@@ -117,7 +117,7 @@ pub(super) fn box_promise(p: *mut Promise) -> f64 {
 /// #1545: probe used by `js_native_call_method` to recognise a numeric receiver
 /// as a live Web Streams handle (readable/writable/reader/writer). Only ids in
 /// the reserved stream range that are present in a registry qualify.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stream_handle_is_registered(id: usize) -> bool {
     js_stream_handle_kind(id) != 0
 }
@@ -131,7 +131,7 @@ pub extern "C" fn js_stream_handle_is_registered(id: usize) -> bool {
 /// (the readable side of a TransformStream), 8 = ReadableByteStreamController;
 /// 9 = ReadableStreamBYOBReader; a byte stream's BYOB request (`stream id |
 /// STREAM_BYOB_REQUEST_BIT`) is 10 = ReadableStreamBYOBRequest.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stream_handle_kind(id: usize) -> u8 {
     if !(STREAM_HANDLE_ID_START..STREAM_HANDLE_ID_END).contains(&id) {
         return 0;
@@ -388,7 +388,7 @@ pub(crate) unsafe fn dispatch_stream_property(handle: f64, name: &str) -> f64 {
         _ => None,
     };
     if let Some(name_bytes) = method {
-        extern "C" {
+        unsafe extern "C" {
             fn js_class_method_bind(
                 instance: f64,
                 method_name_ptr: *const u8,
@@ -403,7 +403,7 @@ pub(crate) unsafe fn dispatch_stream_property(handle: f64, name: &str) -> f64 {
 /// `super({ start, pull, cancel })` dispatch for `class X extends ReadableStream`.
 /// Allocates the underlying readable handle, stashes it on `this`, runs
 /// the user `start` callback synchronously (mirrors `js_readable_stream_new`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_subclass_init(
     this_bits: f64,
     start_bits: f64,
@@ -425,7 +425,7 @@ pub unsafe extern "C" fn js_readable_stream_subclass_init(
 }
 
 /// `super({ write, close, abort })` dispatch for `class X extends WritableStream`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writable_stream_subclass_init(
     this_bits: f64,
     write_bits: f64,
@@ -451,7 +451,7 @@ pub unsafe extern "C" fn js_writable_stream_subclass_init(
 /// `this`. `pipeThrough(subclass)` then calls `js_transform_stream_writable`
 /// / `_readable` after `js_stream_unwrap_handle`, finding the same
 /// readable / writable sub-handles.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_transform_stream_subclass_init(
     this_bits: f64,
     start_bits: f64,

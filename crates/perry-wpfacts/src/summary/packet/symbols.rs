@@ -39,6 +39,7 @@ impl Model {
             ),
             Cons::Load { key, dst } => format!("Load key={:?} dst={:?}", self.packet_key(key), dst),
             Cons::OwnValues { dst } => format!("OwnValues dst={:?}", dst),
+            Cons::MapEntryAt { value, dst } => format!("MapEntryAt value={value} dst={dst:?}"),
             Cons::OwnKeys { dst } => format!("OwnKeys dst={:?}", dst),
             Cons::OwnNames { dst } => format!("OwnNames dst={:?}", dst),
             Cons::OwnDescValues { dst, key } => format!("OwnDescValues dst={dst:?} key={key:?}"),
@@ -47,8 +48,8 @@ impl Model {
             Cons::IndexKept => format!("IndexKept"),
             Cons::Identity { route } => format!("Identity route={}", route.name()),
             Cons::Detached => format!("Detached"),
-            Cons::HasProp { key, idx } => {
-                format!("HasProp key={:?} idx={idx}", self.packet_key(key))
+            Cons::HasProp { key, idx, dst } => {
+                format!("HasProp key={:?} idx={idx} dst={dst}", self.packet_key(key))
             }
             Cons::OwnProp { key, idx } => {
                 format!("OwnProp key={:?} idx={idx}", self.packet_key(key))
@@ -168,6 +169,11 @@ impl Model {
             Cons::NotNull { dst } => format!("NotNull dst={:?}", dst),
             Cons::RecordEntry { dst } => format!("RecordEntry dst={:?}", dst),
             Cons::ArrayRecordEntry { dst } => format!("ArrayRecordEntry dst={:?}", dst),
+            Cons::SpreadOther { dst } => format!("SpreadOther dst={:?}", dst),
+            Cons::SpreadPosSrc { dst } => format!("SpreadPosSrc dst={:?}", dst),
+            Cons::SpreadForeign { tm, dst } => {
+                format!("SpreadForeign tm={tm} dst={:?}", dst)
+            }
             Cons::TypeIs { mask, dst } => format!("TypeIs mask={mask:#x} dst={:?}", dst),
             Cons::ProtoObjects { dst } => format!("ProtoObjects dst={:?}", dst),
             Cons::NotRegExp { dst } => format!("NotRegExp dst={:?}", dst),
@@ -508,6 +514,22 @@ impl Model {
                 o,
                 self.reasons.get(reason as usize),
                 accessor
+            ),
+            Cons::DeleteKeyed {
+                o,
+                reason,
+                enum_subject,
+            } => format!(
+                "DeleteKeyed o={:?} reason={:?} enum_subject={enum_subject}",
+                o,
+                self.reasons.get(reason as usize)
+            ),
+            Cons::DeleteEnum { reason } => {
+                format!("DeleteEnum reason={:?}", self.reasons.get(reason as usize))
+            }
+            Cons::DeleteEnumWhen { t, key, reason } => format!(
+                "DeleteEnumWhen t={t} key={key:?} reason={:?}",
+                self.reasons.get(reason as usize)
             ),
             Cons::EnumKeyStore { o, src, site, from } => format!(
                 "EnumKeyStore o={:?} src={:?} site={site} from={from:?}",

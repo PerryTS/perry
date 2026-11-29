@@ -122,7 +122,7 @@ const PA_STREAM_RECORD: i32 = 2;
 
 type PaSimple = *mut std::ffi::c_void;
 
-extern "C" {
+unsafe extern "C" {
     fn pa_simple_new(
         server: *const std::ffi::c_char, // NULL for default
         name: *const std::ffi::c_char,   // application name
@@ -203,7 +203,7 @@ fn write_wav_samples(writer: &mut File, samples: &[f32]) -> std::io::Result<()> 
 // Public API
 // =============================================================================
 
-extern "C" {
+unsafe extern "C" {
     fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
     fn js_array_create() -> i64;
     fn js_array_push_f64(array_ptr: i64, value: f64);

@@ -12,7 +12,7 @@ const SRC: &str = "declare function sink(x: any): void;\nfunction make() {\n  re
 fn chain_from_hold_reaches_the_seed() {
     let path = "t.ts".to_string();
     let module = perry_parser::parse_typescript(&unseen(SRC), &path).expect("parses");
-    let hir = perry_hir::lower_module(&module, "t", &path).expect("lowers");
+    let hir = super::foreign_code(perry_hir::lower_module(&module, "t", &path).expect("lowers"));
     let _ = crate::provenance::take_chain();
     crate::provenance::with_env(&[("PERRY_FACTS_WHY", "1")], || {
         crate::compute(&[(path, &hir)], &FactsConfig::default())
@@ -42,7 +42,7 @@ fn chain_from_hold_reaches_the_seed() {
     );
     assert!(c[2].label == "ret" && c[2].func.ends_with(":make"), "{v:?}");
     assert!(
-        c[2].via.starts_with("copy<-n") && c[2].via.contains("edge@gen/walk.rs"),
+        c[2].via.starts_with("copy<-n") && c[2].via.contains("edge@gen/walk/stmt.rs"),
         "{:?}",
         c[2]
     );
@@ -61,7 +61,7 @@ fn chain_from_hold_reaches_the_seed() {
 fn chain_with(src: &str, env: &[(&str, &str)]) -> Vec<crate::provenance::WhyHop> {
     let path = "t.ts".to_string();
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
-    let hir = perry_hir::lower_module(&module, "t", &path).expect("lowers");
+    let hir = super::foreign_code(perry_hir::lower_module(&module, "t", &path).expect("lowers"));
     let _ = crate::provenance::take_chain();
     crate::provenance::with_env(env, || {
         crate::compute(&[(path, &hir)], &FactsConfig::default())

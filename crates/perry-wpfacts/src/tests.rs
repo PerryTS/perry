@@ -44,6 +44,7 @@ mod bool_field_guard;
 mod booleans;
 mod bound_call_memo;
 mod bound_class;
+mod bound_proto_chain;
 mod bound_in_summary;
 mod box_chain;
 pub(crate) mod box_computed_read;
@@ -98,6 +99,7 @@ mod declared_effects;
 mod declared_getter_results;
 mod default_params;
 mod define_through_unknown;
+mod destr;
 pub(crate) mod delivery_boundaries;
 pub(crate) mod described_holder_computed_read;
 mod descriptor_reads;
@@ -132,6 +134,7 @@ mod fill_births;
 mod first_store_order;
 mod fn_inst_default_proto;
 mod fn_intrinsic_proto;
+mod fn_proto_members;
 mod folded_call_own;
 mod for_guard_narrow;
 mod for_in_enumerable_keys;
@@ -183,6 +186,7 @@ mod instanceof_buffer_false;
 mod instanceof_class_has_instance;
 mod int32_reads;
 mod int_demand;
+mod trunc_locals;
 mod int_ranges;
 mod internal_slot_no_property;
 mod interp_from_facts;
@@ -205,6 +209,7 @@ mod locked_store;
 mod locked_top_define;
 mod locked_top_store;
 mod logical_and;
+mod made_root_calls;
 mod map_entry_pairs;
 mod map_identity_ops;
 mod map_values;
@@ -260,12 +265,16 @@ mod plus_string;
 mod predicate_operands;
 mod prim_absent_member;
 mod prim_result;
+mod primb1;
+mod delseed1;
+mod ownabs1;
 mod private_accessor_reach;
 mod private_field;
 mod private_method_flow;
 mod private_method_read;
 mod process_argv;
 mod promise_adopts_thenable;
+mod args_spread_positions;
 mod promise_all_positions;
 mod promise_all_result_instance;
 mod proof_receivers;
@@ -278,6 +287,7 @@ mod protocol_touch_births;
 mod proxy_get_key_instance;
 mod proxy_late_site;
 mod px1;
+mod pxtrap;
 mod quiet_sites;
 mod quiet_strings;
 mod r6defprop;
@@ -301,6 +311,7 @@ mod regex_track_build;
 mod regexp_chain_methods;
 mod regexp_exec;
 mod registry_prefix_runs;
+mod require_literal_runs;
 mod response_body;
 mod rest_element;
 mod rest_elements;
@@ -329,6 +340,7 @@ mod st2;
 mod stop_native_report;
 mod static_call_value;
 mod step_done;
+mod storestab1;
 mod string_prefix_keys;
 mod summary;
 mod super_heritage;
@@ -336,9 +348,11 @@ mod super_home_proto;
 mod super_key;
 mod switch_const_runs;
 mod switch_mask_union;
+mod sitew_literal_iife;
 mod switch_param_runs;
 mod sync_require;
 mod tdz_seed;
+mod text_site_runs;
 mod top_element_key;
 mod track_key;
 mod type_export;
@@ -373,6 +387,18 @@ pub(super) fn unseen(src: &str) -> String {
     format!("import \"unseen-host\";\n{src}")
 }
 
+/// The path a fixture is parsed and lowered under. The module kind (module
+/// goal, strictness) of a `.ts` file comes from the nearest `package.json`
+/// above it (`perry_parser::file_is_es_module_by_format`), and a bare
+/// relative name resolves against the process cwd: a test run from a
+/// checkout whose root `package.json` says `"type": "module"` would lower
+/// every sloppy-script fixture as a module. A directory that holds no
+/// `package.json` pins the kind to CommonJS whatever the cwd. The module's
+/// key in `ProgramFacts` stays the bare `name`.
+pub(crate) fn fixture_source_path(name: &str) -> String {
+    format!("/nonexistent-perry-wpfacts-fixtures/{name}")
+}
+
 fn facts(src: &str) -> ProgramFacts {
     facts_with(src, FactsConfig::default())
 }
@@ -382,8 +408,43 @@ fn facts_with(src: &str, mut cfg: FactsConfig) -> ProgramFacts {
     // test fails) instead of running away.
     cfg.max_work.get_or_insert(50_000_000);
     let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
-    let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+    let hir = foreign_code(perry_hir::lower_module(&module, "t", "t.ts").expect("lowers"));
     compute(&[("t.ts".to_string(), &hir)], &cfg)
+}
+
+/// A module a fixture imports but does not include stands for code outside
+/// the compiled program that runs at load: a native module, unknown code.
+/// (A specifier no file and no native module backs is an unresolved import,
+/// which runs nothing and binds `true`: UNRES-IMPORT.) Builtin and realm
+/// modules keep their kind.
+pub(crate) fn foreign_code(mut hir: perry_hir::Module) -> perry_hir::Module {
+    mark_foreign(&mut hir, true);
+    hir
+}
+
+/// `foreign_code` for a harness that resolves `./` specifiers to its own
+/// modules after lowering: only bare specifiers are foreign.
+pub(crate) fn foreign_bare(mut hir: perry_hir::Module) -> perry_hir::Module {
+    mark_foreign(&mut hir, false);
+    hir
+}
+
+fn mark_foreign(hir: &mut perry_hir::Module, relative: bool) {
+    for imp in &mut hir.imports {
+        let s = imp.source.as_str();
+        let bare = s.strip_prefix("node:").unwrap_or(s);
+        if imp.resolved_path.is_some()
+            || imp.is_native
+            || crate::builtins::is_builtin_module(s)
+            || bare == "process"
+            || crate::builtins::node_module_ns(bare).is_some()
+            || (!relative && (s.starts_with("./") || s.starts_with("../")))
+        {
+            continue;
+        }
+        imp.is_native = true;
+        imp.module_kind = perry_hir::ModuleKind::NativeRust;
+    }
 }
 
 fn tmpl<'a>(pf: &'a ProgramFacts, name: &str) -> &'a crate::TemplateFacts {
@@ -1554,15 +1615,23 @@ mod keycall1;
 mod method_this_escape;
 mod native_parent;
 mod e11_null_parent;
+mod hraise_red;
+mod tokid_parent;
+mod vbuf_red;
+mod hubon_red;
 mod native_parent_program_class;
+mod nparg_error_args;
+mod keyset_store;
 mod native_proto_member;
 mod native_push;
 mod native_value_call;
 mod ns_receiver;
 mod param_key_shape;
 mod pk;
+mod protokey;
 mod primitive_this;
 mod promise_capability_executor;
+mod psettle;
 mod proto_own_call;
 mod realm_read_static;
 mod regexp_results;
@@ -1657,6 +1726,7 @@ mod number_bigint_ns;
 mod realm_object_proto_member;
 
 mod accessor_from_census;
+mod accessor_mix_per_kind;
 mod accown1;
 mod accregion;
 mod accsite1;
@@ -1670,11 +1740,23 @@ mod arr_absent;
 mod birth1;
 mod birth_field_own;
 mod birthdef1;
+mod siteb4;
+mod siteb5;
+mod siteb6;
+mod siteb7;
+mod notunit6;
+mod notunit7;
+mod notunit9;
+mod prim_call;
+mod synth1;
+mod guardsound1;
 mod bns_recv;
+mod siteb1;
 mod builtin_ctor_number_key;
 mod callregion;
 mod cliffd;
 mod cover3;
+mod create_require_members;
 mod d1;
 mod date_then;
 mod elems1;
@@ -1682,6 +1764,7 @@ mod env1;
 mod et1;
 mod ev1;
 mod fn_number_key;
+mod w10_idx;
 mod forin1;
 mod getter_forms;
 mod getter_producer_slots;
@@ -1711,6 +1794,8 @@ mod native_dispatch_builtin;
 mod navigator_decl;
 mod navigator_store;
 mod realmval;
+mod global_all;
+mod namespace_any_read;
 mod amp_loop;
 pub(crate) mod amp_flow;
 mod amp_k3;
@@ -1801,3 +1886,5 @@ mod w3l;
 mod whyhold1;
 mod worker_msg;
 mod worker_then;
+mod oproto_red;
+mod unres_import;

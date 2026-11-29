@@ -349,7 +349,9 @@ unsafe fn inherited_store_blocked(
     key: f64,
     bytes: &[u8],
 ) -> bool {
-    if let Some(blocked) = super::descriptor_state::layout_store_may_intercept(record, obj, bytes) {
+    if let Some(blocked) =
+        super::descriptor_state::layout_store_may_intercept(record, obj, key.to_bits(), bytes)
+    {
         return blocked;
     }
     // Unknown chains use the generic operation. The caller holds an unrooted

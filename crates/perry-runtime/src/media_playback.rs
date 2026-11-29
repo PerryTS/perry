@@ -253,7 +253,7 @@ fn decode_string_header(ptr: i64) -> String {
 // Public FFI surface — matches PERRY_MEDIA_TABLE in perry-dispatch
 // ---------------------------------------------------------------------------
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_create_player(url_ptr: i64) -> i64 {
     let url = decode_string_header(url_ptr);
     if url.is_empty() {
@@ -269,28 +269,28 @@ pub extern "C" fn perry_media_create_player(url_ptr: i64) -> i64 {
     handle
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_play(handle: f64) {
     enqueue_command(MediaCommand::Play {
         handle: handle as i64,
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_pause(handle: f64) {
     enqueue_command(MediaCommand::Pause {
         handle: handle as i64,
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_stop(handle: f64) {
     enqueue_command(MediaCommand::Stop {
         handle: handle as i64,
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_seek(handle: f64, seconds: f64) {
     enqueue_command(MediaCommand::Seek {
         handle: handle as i64,
@@ -298,7 +298,7 @@ pub extern "C" fn perry_media_seek(handle: f64, seconds: f64) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_set_volume(handle: f64, volume: f64) {
     enqueue_command(MediaCommand::SetVolume {
         handle: handle as i64,
@@ -306,7 +306,7 @@ pub extern "C" fn perry_media_set_volume(handle: f64, volume: f64) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_set_rate(handle: f64, rate: f64) {
     enqueue_command(MediaCommand::SetRate {
         handle: handle as i64,
@@ -314,19 +314,19 @@ pub extern "C" fn perry_media_set_rate(handle: f64, rate: f64) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_get_current_time(handle: f64) -> f64 {
     let h = handle as i64;
     with_inbox(|m| m.get(&h).map(|o| o.current).unwrap_or(0.0))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_get_duration(handle: f64) -> f64 {
     let h = handle as i64;
     with_inbox(|m| m.get(&h).map(|o| o.duration).unwrap_or(0.0))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_get_state(handle: f64) -> i64 {
     let h = handle as i64;
     let state = with_inbox(|m| m.get(&h).map(|o| o.state).unwrap_or(MediaState::Idle));
@@ -335,7 +335,7 @@ pub extern "C" fn perry_media_get_state(handle: f64) -> i64 {
     header as i64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_is_playing(handle: f64) -> f64 {
     let h = handle as i64;
     let playing = with_inbox(|m| {
@@ -351,7 +351,7 @@ pub extern "C" fn perry_media_is_playing(handle: f64) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_on_state_change(handle: f64, closure: f64) {
     ensure_gc_scanner_registered();
     let h = handle as i64;
@@ -360,7 +360,7 @@ pub extern "C" fn perry_media_on_state_change(handle: f64, closure: f64) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_on_time_update(handle: f64, closure: f64) {
     ensure_gc_scanner_registered();
     let h = handle as i64;
@@ -369,7 +369,7 @@ pub extern "C" fn perry_media_on_time_update(handle: f64, closure: f64) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_set_now_playing(
     handle: f64,
     title_ptr: i64,
@@ -389,7 +389,7 @@ pub extern "C" fn perry_media_set_now_playing(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_media_destroy(handle: f64) {
     let h = handle as i64;
     with_inbox(|m| {

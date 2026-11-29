@@ -6,7 +6,7 @@
 //! strips the command/file value to a raw `*const StringHeader` (so the runtime
 //! can no longer tell `undefined` apart from a non-string), and the args readers
 //! silently coerce a missing/non-array value to an empty list — diverging from
-//! Node. These `#[no_mangle]` validators receive the *original* NaN-boxed value
+//! Node. These `#[unsafe(no_mangle)]` validators receive the *original* NaN-boxed value
 //! (codegen already has it as the boxed `cmd_box`/`file_box`/args value) and
 //! throw Node's exact message before any of the existing entry points run.
 
@@ -402,7 +402,7 @@ pub(crate) fn cp_validate_child_process_spawn(value: f64) {
 ///
 /// # Safety
 /// `name_ptr`/`name_len` must describe a valid UTF-8 byte range.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_child_process_validate_command(
     value: f64,
     name_ptr: *const u8,
@@ -421,7 +421,7 @@ pub unsafe extern "C" fn js_child_process_validate_command(
 /// `fork()` accepts strings, Buffers, and WHATWG URL objects. This runs before
 /// codegen converts the value to a raw string pointer so primitives cannot be
 /// silently string-coerced into module paths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_validate_fork_module(value: f64) -> f64 {
     let js = JSValue::from_bits(value.to_bits());
     let raw = (value.to_bits() & crate::value::POINTER_MASK) as usize;
@@ -443,7 +443,7 @@ pub extern "C" fn js_child_process_validate_fork_module(value: f64) -> f64 {
 
 /// Codegen-invoked `args` validator (#3079). `value` is the original NaN-boxed
 /// JS value passed in the args slot. Diverges via `js_throw` on a primitive.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_validate_args(value: f64) -> f64 {
     cp_validate_args(value);
     value
@@ -451,7 +451,7 @@ pub extern "C" fn js_child_process_validate_args(value: f64) -> f64 {
 
 /// `spawn*`/`fork` interpret a non-array object in the args slot as their
 /// options overload. Validate it here before codegen removes its type tag.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_validate_spawn_args(
     value: f64,
     sync: i32,
@@ -466,14 +466,14 @@ pub extern "C" fn js_child_process_validate_spawn_args(
 
 /// Codegen-invoked shared option validation. `sync` is non-zero for
 /// `spawnSync`; `allow_null` is non-zero for `fork`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_validate_options(value: f64, sync: i32, allow_null: i32) -> f64 {
     cp_validate_options(value, sync != 0, allow_null != 0);
     value
 }
 
 /// Feature-gated (`keepalive-anchors`) `#[used]` anchors so the whole-program
-/// bitcode-LTO link does not dead-strip these codegen-invoked `#[no_mangle]`
+/// bitcode-LTO link does not dead-strip these codegen-invoked `#[unsafe(no_mangle)]`
 /// entry points (see project_auto_optimize_keepalive_3320). They are
 /// referenced only from generated `.o`, so the bitcode internalizer would
 /// otherwise drop them there; the classic link keeps them via the program's

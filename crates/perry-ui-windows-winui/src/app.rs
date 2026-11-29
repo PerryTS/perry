@@ -10,7 +10,7 @@ use windows_reactor::{App, Backdrop, DispatcherTimer, InnerConstraints};
 
 use crate::winui::backend::{self, RenderBackend};
 
-extern "C" {
+unsafe extern "C" {
     fn js_callback_timer_tick() -> i32;
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     fn js_frame_pump_default() -> i32;

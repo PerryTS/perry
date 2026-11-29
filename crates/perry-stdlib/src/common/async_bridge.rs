@@ -406,7 +406,7 @@ pub fn ensure_pump_registered() {
     use std::sync::Once;
     static REGISTER: Once = Once::new();
     REGISTER.call_once(|| {
-        extern "C" {
+        unsafe extern "C" {
             fn js_register_stdlib_pump(f: extern "C" fn() -> i32);
             fn js_register_stdlib_has_active(f: extern "C" fn() -> i32);
             fn js_register_stdlib_next_wake(f: extern "C" fn() -> f64);
@@ -435,7 +435,7 @@ pub fn ensure_pump_registered() {
 ///
 /// This should be called from the main event loop to process async completions.
 /// Returns the number of resolutions processed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stdlib_process_pending() -> i32 {
     let mut count = 0i32;
 
@@ -908,7 +908,7 @@ mod tests {
         0
     }
 
-    extern "C" {
+    unsafe extern "C" {
         fn js_run_stdlib_pump();
     }
 

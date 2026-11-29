@@ -18,8 +18,8 @@
 //! reads it, so a normal build's facts do not change.
 
 use crate::bindings::ModuleBindings;
-use crate::gen::Gen;
 use crate::model::{NodeId, TokKind, TOP};
+use crate::r#gen::Gen;
 
 /// The floor of one copy of a read: receiver `recv`, key `idx`.
 fn copy_floor(g: &Gen<'_>, recv: NodeId, idx: NodeId) -> Option<u32> {

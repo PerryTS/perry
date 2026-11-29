@@ -101,7 +101,7 @@ pub(crate) fn scan_state_slot_roots_mut_step(
 /// The slot index is what used to cross into JS, and the FIRST one is `0`, so
 /// `state(0)` handed back `POINTER_TAG | 0` — a null pointer wearing the
 /// pointer tag, the exact shape the honest-tag invariant exists to forbid.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_state_alloc(initial: f64) -> i64 {
     let id = alloc_state_slot(initial);
     super::handle_object::tui_object(super::handle_object::TuiKind::State, id)
@@ -137,7 +137,7 @@ fn alloc_state_slot(initial: f64) -> i64 {
 /// #340/#341 — and it is resolved to a slot index at entry, before anything
 /// that could allocate and move it. A receiver of another kind (the six tui id
 /// spaces overlap) resolves to `None` rather than to a live slot of this one.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_state_get(handle: i64) -> f64 {
     match super::handle_object::tui_handle_id(handle, super::handle_object::TuiKind::State) {
         Some(id) => state_get_by_id(id),
@@ -159,7 +159,7 @@ pub(super) fn state_get_by_id(id: i64) -> f64 {
 /// Write a state slot. If the new value differs from the old, flips
 /// STATE_DIRTY so the render loop re-renders next frame. Out-of-range
 /// handles silently no-op.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_state_set(handle: i64, value: f64) -> f64 {
     if let Some(id) =
         super::handle_object::tui_handle_id(handle, super::handle_object::TuiKind::State)

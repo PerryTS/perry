@@ -174,6 +174,7 @@ impl Model {
     /// spreads.
     pub(crate) fn enum_escaped(&mut self, t: Tok) {
         self.json_rt_escaped(t);
+        self.enum_lost_widen(t);
         for a in self.field_keys.get(&t).cloned().unwrap_or_default() {
             let f = self.field_r(t, a);
             if self.nodes[f as usize].enum_key || self.is_num_atom(a) {
@@ -311,6 +312,13 @@ impl Model {
         }
         let all = self.all_fields(t);
         self.edge(n, all);
+        // P-PROTOKEY: a field made later joins the class constructor's
+        // unknown-key read, `prototype` never (`class_any_read`).
+        if let Some(&w) = self.class_any_reads.get(&t) {
+            if self.atoms[a as usize] != "prototype" {
+                self.edge(n, w);
+            }
+        }
         if self.is_num_atom(a) || self.is_escaped(t) {
             self.enum_index_field(t, n);
         }
@@ -1003,6 +1011,11 @@ impl Model {
         self.nodes[n as usize].obs = self.obs_toks.contains(&t);
         self.nodes[n as usize].frame = self.fam_home(t);
         self.num_fields.insert(t, n);
+        // Rule W10-IDX: the global object's Number-key stores
+        // (`builtins::global_num_field`).
+        if let Some(g) = self.global_num_field.filter(|_| builtins::global_object(self, t)) {
+            self.edge(g, n);
+        }
         let fa = self.field_any(t);
         self.edge(fa, n);
         let numeric = self.numeric_field(t);
@@ -1013,6 +1026,81 @@ impl Model {
                 self.edge(f, n);
             }
         }
+        n
+    }
+
+    /// Rule W10-IDX: `t` keeps the elements an Array.prototype method
+    /// reads and writes in its any-key field (`field_any`): an Array, an
+    /// arguments object, a collection, a box the runtime fills as an Array
+    /// (`iterates_indices`), and the tokens that stand for any object
+    /// (⊤, a marker) or trap every key (a Proxy).
+    pub(crate) fn elems_in_any(&self, t: Tok) -> bool {
+        t == TOP
+            || self.is_marker(t)
+            || self.is_elem_array(t)
+            || match self.toks[t as usize] {
+                TokKind::Proxy(_) => true,
+                TokKind::Obj(tm, _) => match self.tmpls[tm as usize].kind {
+                    TmplKind::Arr { .. } => true,
+                    TmplKind::BObj { what, .. } => builtins::iterates_indices(what),
+                    _ => false,
+                },
+                _ => false,
+            }
+    }
+
+    /// Rule W10-IDX: what an Array.prototype method run on `t`, an object
+    /// that keeps no elements in its any-key field (`elems_in_any`), reads
+    /// as its elements. ECMA-262 23.1.3 reads `this` at index keys only
+    /// (Get(O, ! ToString(𝔽(k)))): the fields a number key names
+    /// (`num_fields`: numeric names, the numeric field and what a computed
+    /// key stored) and past them its chain (`plain_key`: program
+    /// prototypes' numeric fields). One node per receiver.
+    pub(crate) fn array_like_elems(&mut self, t: Tok) -> NodeId {
+        if self.elems_in_any(t) {
+            return self.field_any(t);
+        }
+        if let Some(&n) = self.array_like_elems.get(&t) {
+            return n;
+        }
+        let n = self.node_l("array-like-elems");
+        self.array_like_elems.insert(t, n);
+        let own = self.num_fields(t);
+        self.edge(own, n);
+        let region = self.thrown;
+        self.plain_key(t, ChainAct::Load(n, region));
+        n
+    }
+
+    /// Rule W10-IDX: the values an Array.prototype method run on `t` (as in
+    /// `array_like_elems`) writes. ECMA-262 23.1.3 writes `this` at index
+    /// keys only (Set(O, ! ToString(𝔽(k)), v, true), CreateDataPropertyOrThrow
+    /// of an index) and at `length`: the program's own [[Set]] under the
+    /// element key on a node holding `t`, which names the numeric range
+    /// (`store_into`: `num_only`), never another name. One node per receiver.
+    pub(crate) fn array_like_put(&mut self, t: Tok) -> NodeId {
+        if self.elems_in_any(t) {
+            return self.field_any(t);
+        }
+        if let Some(&n) = self.array_like_put.get(&t) {
+            return n;
+        }
+        let n = self.node_l("array-like-put");
+        self.array_like_put.insert(t, n);
+        let recv = self.node_l("array-like-put-this");
+        self.add_tok(recv, t);
+        let key = self.elem_key();
+        let site = self.anon_store_site();
+        let region = self.thrown;
+        self.cons(
+            recv,
+            Cons::Store {
+                key,
+                src: n,
+                site,
+                region,
+            },
+        );
         n
     }
 
@@ -1036,6 +1124,18 @@ impl Model {
     }
 
     /// The index of slot atom `a` (`[[Index i]]`).
+    /// Rule REQLIT: the one Number a key node of a run of one Number holds
+    /// (`key_nodes` of a Number-only node: a for-in run's key is a String).
+    pub(crate) fn num_run_key(&self, n: NodeId) -> Option<u32> {
+        let nd = &self.nodes[n as usize];
+        if nd.prim != prim::NUM || !nd.pts.is_empty() {
+            return None;
+        }
+        self.key_nodes
+            .get(&n)
+            .and_then(|&a| self.atoms[a as usize].parse().ok())
+    }
+
     pub(crate) fn index_slot_atom(&self, a: Atom) -> Option<u32> {
         let s = &self.atoms[a as usize];
         s.strip_prefix("[[Index")?.strip_suffix("]]")?.parse().ok()
@@ -1104,6 +1204,18 @@ impl Model {
     /// fixed index (`index_slots_merge`).
     pub(crate) fn is_rest_arr(&self, t: Tok) -> bool {
         matches!(self.toks[t as usize], TokKind::Obj(tm, _) if self.rest_param_tmpls.contains(&tm))
+    }
+
+    /// Rule ARGS-POS: an `arguments` object born index-exact
+    /// (`Model::args_exact_tmpls`).
+    pub(crate) fn is_args_exact(&self, t: Tok) -> bool {
+        matches!(self.toks[t as usize], TokKind::Obj(tm, _) if self.args_exact_tmpls.contains(&tm))
+    }
+
+    /// Born index-exact: a rest array or an exact `arguments` object; a
+    /// call binding stores its arguments into their index slots.
+    pub(crate) fn is_index_exact(&self, t: Tok) -> bool {
+        self.is_rest_arr(t) || self.is_args_exact(t)
     }
 
     /// The function whose rest parameter makes rest array `t`.
@@ -1185,13 +1297,13 @@ impl Model {
 
     /// The slot a read of `obj` under key node `key` reads alone: `key` is
     /// a numeric literal (`Gen::num_literal`: one fixed integer `i`) and
-    /// `obj` has that index slot, or is a rest array (its slot `i` holds
-    /// what its index `i` holds).
+    /// `obj` has that index slot, or is a rest array or an exact `arguments`
+    /// object (its slot `i` holds what its index `i` holds).
     pub(crate) fn exact_index_slot(&mut self, key: NodeId, obj: Tok) -> Option<NodeId> {
         let i = self.num_literal_index(key)?;
         // Rule M7: an `exec` record waiting for its RegExp's pattern: the
         // slot, which the decided pattern fills (`exec_attach`).
-        if self.is_rest_arr(obj) || self.regexp_pending_recs.contains(&obj) {
+        if self.is_index_exact(obj) || self.regexp_pending_recs.contains(&obj) {
             return Some(self.index_slot(obj, i));
         }
         let a = self.atom(&format!("[[Index{i}]]"));

@@ -16,13 +16,13 @@ static LOCALE_RESOLVED: AtomicBool = AtomicBool::new(false);
 
 /// Returns the current locale index. Called by compiled code to select
 /// the correct translation from the i18n string table.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_i18n_get_locale_index() -> i32 {
     LOCALE_INDEX.load(Ordering::Relaxed)
 }
 
 /// Set the locale index explicitly. Used for dynamic mode locale switching.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_i18n_set_locale_index(idx: i32) {
     LOCALE_INDEX.store(idx, Ordering::Relaxed);
     LOCALE_RESOLVED.store(true, Ordering::Release);
@@ -40,7 +40,7 @@ pub extern "C" fn perry_i18n_set_locale_index(idx: i32) {
 /// matches it against the list; no match → `default_idx`. The result is
 /// cached in LOCALE_INDEX, so a preceding `perry_i18n_set_locale_index`
 /// (dynamic switching) always wins.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_i18n_locale_index_for(
     locales_header: *const crate::StringHeader,
     default_idx: i32,
@@ -86,7 +86,7 @@ pub extern "C" fn perry_i18n_locale_index_for(
 /// to write the detection log to `$HOME/Documents/i18n-debug.log` (always
 /// written on the embedded Apple targets, where the file is retrieved via
 /// devicectl and env vars don't exist).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_i18n_init(
     locale_codes: *const *const u8,
     locale_lens: *const u32,
@@ -352,7 +352,7 @@ fn detect_apple_locale() -> Option<String> {
     type CFStringRef = CFTypeRef;
     type CFIndex = isize;
 
-    extern "C" {
+    unsafe extern "C" {
         fn CFStringGetLength(string: CFStringRef) -> CFIndex;
         fn CFStringGetCString(
             string: CFStringRef,
@@ -396,7 +396,7 @@ fn detect_apple_locale() -> Option<String> {
     // Try NSBundle.mainBundle.preferredLocalizations.firstObject first
     // This respects per-app language settings on iOS
     unsafe {
-        extern "C" {
+        unsafe extern "C" {
             fn objc_getClass(name: *const i8) -> *const std::ffi::c_void;
             fn sel_registerName(name: *const i8) -> *const std::ffi::c_void;
             fn objc_msgSend(
@@ -440,7 +440,7 @@ fn detect_apple_locale() -> Option<String> {
 /// Windows: use GetUserDefaultLocaleName (Win32 API).
 #[cfg(target_os = "windows")]
 fn detect_windows_locale() -> Option<String> {
-    extern "system" {
+    unsafe extern "system" {
         fn GetUserDefaultLocaleName(lp_locale_name: *mut u16, cch_locale_name: i32) -> i32;
     }
 
@@ -460,7 +460,7 @@ fn detect_windows_locale() -> Option<String> {
 #[cfg(target_os = "android")]
 fn detect_android_locale() -> Option<String> {
     // __system_property_get is available in Android's libc (bionic)
-    extern "C" {
+    unsafe extern "C" {
         fn __system_property_get(name: *const u8, value: *mut u8) -> i32;
     }
 
@@ -497,7 +497,7 @@ fn detect_android_locale() -> Option<String> {
 ///
 /// # Returns
 /// Pointer to a new StringHeader with all `{param}` substituted.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_i18n_interpolate(
     template_ptr: *mut crate::StringHeader,
     param_names: *const *mut crate::StringHeader,
@@ -580,7 +580,7 @@ pub extern "C" fn perry_i18n_interpolate(
 /// pass the lowered `{count}` parameter value directly.
 ///
 /// Based on CLDR plural rules v44.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_i18n_plural_category(locale_idx: i32, count: f64) -> i32 {
     let n = crate::builtins::js_number_coerce(count);
     let locale = get_locale_code(locale_idx);
@@ -590,7 +590,7 @@ pub extern "C" fn perry_i18n_plural_category(locale_idx: i32, count: f64) -> i32
 /// Initialize the plural rule locale code list.
 /// `perry_i18n_init` registers the same list itself; this standalone setter
 /// remains for callers that manage the locale registry separately.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_i18n_set_plural_locales(
     locale_codes: *const *const u8,
     locale_lens: *const u32,
@@ -633,7 +633,7 @@ fn set_locale_codes(locales: Vec<String>) {
 /// Register the `[i18n.currencies]` map. `pairs` is a comma-separated
 /// `locale=CODE` list (e.g. `"en=USD,de=EUR"`), baked into the binary by
 /// codegen from perry.toml and passed here from the entry `main` prelude.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_i18n_set_currencies(pairs_ptr: *const u8, pairs_len: u32) {
     if pairs_ptr.is_null() || pairs_len == 0 {
         return;
@@ -1074,7 +1074,7 @@ fn format_number_locale(value: f64, fmt: &LocaleFormat) -> String {
 
 /// Format a number with locale grouping.
 /// perry_i18n_format_number(value: f64, locale_idx: i32) -> *mut StringHeader
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_i18n_format_number(
     value: f64,
     locale_idx: i32,
@@ -1088,7 +1088,7 @@ pub extern "C" fn perry_i18n_format_number(
 
 /// Format a number as currency.
 /// perry_i18n_format_currency(value: f64, locale_idx: i32) -> *mut StringHeader
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_i18n_format_currency(
     value: f64,
     locale_idx: i32,
@@ -1138,7 +1138,7 @@ pub extern "C" fn perry_i18n_format_currency(
 
 /// Format a number as percentage.
 /// perry_i18n_format_percent(value: f64, locale_idx: i32) -> *mut StringHeader
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_i18n_format_percent(
     value: f64,
     locale_idx: i32,
@@ -1237,7 +1237,7 @@ fn month_names(lang: &str) -> &'static [&'static str] {
 /// Format a date (timestamp in ms since epoch).
 /// style: 0=medium (default), 1=short, 2=long
 /// perry_i18n_format_date(timestamp: f64, style: i32, locale_idx: i32) -> *mut StringHeader
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_i18n_format_date(
     timestamp: f64,
     style: i32,
@@ -1287,7 +1287,7 @@ pub extern "C" fn perry_i18n_format_date(
 
 /// Format a time (timestamp in ms since epoch).
 /// perry_i18n_format_time(timestamp: f64, locale_idx: i32) -> *mut StringHeader
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_i18n_format_time(
     timestamp: f64,
     locale_idx: i32,
@@ -1328,32 +1328,32 @@ pub extern "C" fn perry_i18n_format_time(
 // `LOCALE_INDEX` so the codegen dispatch table in `lower_call.rs` can map
 // each TS name to one runtime symbol with a single `f64` arg.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_i18n_format_number_default(value: f64) -> *mut crate::StringHeader {
     perry_i18n_format_number(value, LOCALE_INDEX.load(Ordering::Relaxed))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_i18n_format_currency_default(value: f64) -> *mut crate::StringHeader {
     perry_i18n_format_currency(value, LOCALE_INDEX.load(Ordering::Relaxed))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_i18n_format_percent_default(value: f64) -> *mut crate::StringHeader {
     perry_i18n_format_percent(value, LOCALE_INDEX.load(Ordering::Relaxed))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_i18n_format_date_short(timestamp: f64) -> *mut crate::StringHeader {
     perry_i18n_format_date(timestamp, 1, LOCALE_INDEX.load(Ordering::Relaxed))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_i18n_format_date_long(timestamp: f64) -> *mut crate::StringHeader {
     perry_i18n_format_date(timestamp, 2, LOCALE_INDEX.load(Ordering::Relaxed))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_i18n_format_time_default(timestamp: f64) -> *mut crate::StringHeader {
     perry_i18n_format_time(timestamp, LOCALE_INDEX.load(Ordering::Relaxed))
 }
@@ -1361,7 +1361,7 @@ pub extern "C" fn perry_i18n_format_time_default(timestamp: f64) -> *mut crate::
 /// `Raw(value)` — pass-through for `Text("...{x}", { x: Raw(v) })` patterns
 /// where the parameter name might otherwise trigger automatic formatting.
 /// Always returns the value's plain string form, regardless of locale.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_i18n_format_raw(value: f64) -> *mut crate::StringHeader {
     crate::value::js_jsvalue_to_string(value)
 }

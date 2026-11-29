@@ -10,7 +10,7 @@ static FAMILY: payload::PayloadFamily = payload::PayloadFamily::new::<ResponseSt
     false,
     &VTABLE,
 );
-extern "C" {
+unsafe extern "C" {
     fn js_is_truthy(value: f64) -> i32;
     fn js_node_http_response_state_get(owner: f64) -> f64;
     fn js_node_http_response_state_set(owner: f64, state: f64);

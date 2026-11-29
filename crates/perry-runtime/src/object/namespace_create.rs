@@ -28,7 +28,7 @@ pub(crate) unsafe fn module_namespace_own_property_descriptor(
 
 /// Apply the host-defined invariants shared by static and dynamic module
 /// namespace objects.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_finalize_namespace(value: f64) -> f64 {
     let jv = JSValue::from_bits(value.to_bits());
     if !jv.is_pointer() {
@@ -89,7 +89,7 @@ pub extern "C" fn js_finalize_namespace(value: f64) -> f64 {
 /// SysV-x86_64. A `JSValue` return would route through integer
 /// registers (`#[repr(transparent)]` over `u64`) and the call site's
 /// `%xmm0` read would observe stale bits.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_create_namespace(
     n: i32,
     keys: *const *const u8,
@@ -111,7 +111,7 @@ pub extern "C" fn js_create_namespace(
 /// the module body ran. Values are a snapshot, like Node's detected names.
 /// `default` already holds the exports object and `__esModule` is interop
 /// metadata, so neither is copied.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_create_cjs_namespace(
     n: i32,
     keys: *const *const u8,
@@ -127,7 +127,7 @@ pub extern "C" fn js_create_cjs_namespace(
 /// of a CommonJS module read as a whole value is materialized from the
 /// importer's member list, then takes the run-time `module.exports` keys here
 /// before it is finalized. Returns the (possibly relocated) namespace.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_namespace_adopt_cjs_exports(ns: f64) -> f64 {
     unsafe { adopt_cjs_exports(ns) }
 }
@@ -307,7 +307,7 @@ fn build_namespace_object(
 /// # Safety
 /// `desc` is a registered namespace descriptor of this program and `values`
 /// points at `desc.key_count` values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_create_namespace_layout(
     desc: *const super::layout_desc::PerryLayoutDesc,
     values: *const f64,

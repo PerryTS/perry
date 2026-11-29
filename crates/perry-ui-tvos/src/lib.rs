@@ -60,30 +60,30 @@ pub fn catch_callback_panic<F: FnOnce() + std::panic::UnwindSafe>(label: &str, f
 //
 // The bulk of the FFI surface is split topically under `ffi/`; only the few
 // thunks that don't belong to any one widget group are inlined below. Every
-// `#[no_mangle] pub extern "C" fn perry_ui_*` signature is preserved exactly
+// `#[unsafe(no_mangle)] pub extern "C" fn perry_ui_*` signature is preserved exactly
 // — the split is purely organizational, no behavior changes.
 // =============================================================================
 
 pub mod ffi;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_create(title_ptr: i64, width: f64, height: f64) -> i64 {
     app::app_create(title_ptr as *const u8, width, height)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_body(app_handle: i64, root_handle: i64) {
     app::app_set_body(app_handle, root_handle);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_run(app_handle: i64) {
     app::app_run(app_handle);
 }
 
 /// Register an external UIView (from a native library) as a Perry widget.
 /// Alias of perry_ui_embed_nsview so cross-platform Perry code works unchanged on iOS.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_embed_nsview(uiview_ptr: i64) -> i64 {
     use objc2::rc::Retained;
     use objc2_ui_kit::UIView;

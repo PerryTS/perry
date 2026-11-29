@@ -30,7 +30,7 @@ pub(crate) fn scan_macos_combobox_gc_roots(visitor: &mut perry_ffi::GcRootVisito
     });
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_nanbox_string(ptr: i64) -> f64;

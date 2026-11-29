@@ -1,0 +1,181 @@
+//! What a class definition registers: its dynamic parent, its captures and its computed members.
+
+use crate::model::*;
+use crate::r#gen::{Fx, Gen};
+use perry_hir::Expr;
+
+impl<'a> Gen<'a> {
+    /// The registrations a class definition runs.
+    pub(in crate::gen_expr) fn expr_class_registration(&mut self, fx: &Fx, e: &Expr) -> NodeId {
+        let mi = fx.module;
+        match e {
+            Expr::RegisterClassParentDynamic {
+                class_name,
+                parent_expr,
+            } => {
+                let p = self.expr(fx, parent_expr);
+                let publish = |g: &mut Self| {
+                    let tm = g.resolve_class_name(mi, class_name);
+                    if !g.parent_to_cell(mi, class_name, tm, p) {
+                        g.feed_parent(p, tm, "E11 dynamic class parent");
+                    }
+                };
+                #[cfg(test)]
+                self.packet_class_effect(
+                    mi,
+                    class_name,
+                    crate::summary::packet::ClassAction::DynamicParent(p),
+                    publish,
+                );
+                #[cfg(not(test))]
+                publish(self);
+                self.prim_node(prim::UNDEF)
+            }
+            Expr::RegisterClassCaptures {
+                class_name,
+                captures,
+            } => {
+                for (i, c) in captures.iter().enumerate() {
+                    let v = self.snapshot_read(fx, c);
+                    let env = self.class_env(mi, class_name, i);
+                    self.m.edge(v, env);
+                }
+                self.prim_node(prim::UNDEF)
+            }
+            Expr::RefreshClassExprCaptures {
+                class_value,
+                captures,
+                env_class,
+                ..
+            } => {
+                let cv = self.expr(fx, class_value);
+                let name = env_class.clone().unwrap_or_default();
+                for (i, c) in captures.iter().enumerate() {
+                    let v = self.snapshot_read(fx, c);
+                    let env = self.class_env(mi, &name, i);
+                    self.m.edge(v, env);
+                    if env_class.is_none() {
+                        self.to_sink(v, "class capture of an unnamed class expression");
+                    }
+                }
+                cv
+            }
+            Expr::ClassEnvGet {
+                class_name, index, ..
+            } => self.class_env(mi, class_name, *index as usize),
+            Expr::ClassEnvSet {
+                class_name,
+                index,
+                value,
+                ..
+            } => {
+                let v = self.expr(fx, value);
+                let env = self.class_env(mi, class_name, *index as usize);
+                self.m.edge(v, env);
+                v
+            }
+            Expr::ClassEnvStamp {
+                instance,
+                evaluation,
+                ..
+            } => {
+                let i = self.expr(fx, instance);
+                let _ = self.expr(fx, evaluation);
+                i
+            }
+            Expr::ClassEnvCurrent { .. } => self.m.top_val("ClassEnvCurrent"),
+            Expr::ClassCaptureValue {
+                class_name,
+                index,
+                fallback,
+                ..
+            } => {
+                let env = self.class_env(mi, class_name, *index as usize);
+                let out = self.tmp("capture");
+                self.m.edge(env, out);
+                if let Some(f) = fallback {
+                    let v = self.expr(fx, f);
+                    self.m.edge(v, out);
+                }
+                out
+            }
+            Expr::RegisterClassComputedMethod {
+                class_name,
+                key_expr,
+                method_name,
+                is_static,
+                ..
+            } => {
+                // ECMA-262 15.4.4 / 13.2.5.4 ComputedPropertyName: ToPropertyKey
+                // of the key value when the class is defined.
+                let key_value = self.expr(fx, key_expr);
+                self.to_property_key(key_value);
+                let publish = |g: &mut Self| {
+                    if let Some(tm) = g.resolve_class_name(mi, class_name) {
+                        let holder = if *is_static {
+                            g.m.tok(TokKind::ClassObj(tm))
+                        } else {
+                            g.m.tok(TokKind::Proto(tm))
+                        };
+                        let a = g.m.atom(method_name);
+                        let src = g.m.field(holder, a);
+                        let fa = g.m.field_any(holder);
+                        g.m.edge(src, fa);
+                    }
+                };
+                #[cfg(test)]
+                self.packet_class_effect(
+                    mi,
+                    class_name,
+                    crate::summary::packet::ClassAction::ComputedMethod {
+                        key: key_value,
+                        method: method_name.clone(),
+                        is_static: *is_static,
+                    },
+                    publish,
+                );
+                #[cfg(not(test))]
+                publish(self);
+                self.prim_node(prim::UNDEF)
+            }
+            Expr::RegisterClassComputedAccessor {
+                class_name,
+                key_expr,
+                getter_name,
+                setter_name,
+                is_static,
+                ..
+            } => {
+                // ECMA-262 15.4.4 / 13.2.5.4 ComputedPropertyName: ToPropertyKey
+                // of the key value when the class is defined.
+                let key_value = self.expr(fx, key_expr);
+                self.to_property_key(key_value);
+                // Under a constant key it is that key's accessor, installed
+                // with the class (`Gen::named_computed`).
+                let named = !*is_static && self.const_key(mi, key_expr).is_some();
+                let publish = |g: &mut Self| {
+                    if let (false, Some(tm)) = (named, g.resolve_class_name(mi, class_name)) {
+                        g.computed_accessor(mi, tm, *is_static, getter_name, setter_name);
+                    }
+                };
+                #[cfg(test)]
+                self.packet_class_effect(
+                    mi,
+                    class_name,
+                    crate::summary::packet::ClassAction::ComputedAccessor {
+                        key: key_value,
+                        getter: getter_name.clone(),
+                        setter: setter_name.clone(),
+                        is_static: *is_static,
+                        named,
+                    },
+                    publish,
+                );
+                #[cfg(not(test))]
+                publish(self);
+                self.prim_node(prim::UNDEF)
+            }
+            _ => unreachable!("internal compiler error: expr_inner routed another variant to expr_class_registration"),
+        }
+    }
+}

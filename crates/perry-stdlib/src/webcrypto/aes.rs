@@ -717,7 +717,7 @@ pub(super) unsafe fn extract_aes_ocb_args(
 
 /// `crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData? }, key, data)`
 /// → Promise<Uint8Array>
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_webcrypto_encrypt(
     algo_bits: f64,
     key_bits: f64,
@@ -954,7 +954,7 @@ pub unsafe extern "C" fn js_webcrypto_encrypt(
 
 /// `crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData? }, key, data)`
 /// → Promise<Uint8Array>
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_webcrypto_decrypt(
     algo_bits: f64,
     key_bits: f64,

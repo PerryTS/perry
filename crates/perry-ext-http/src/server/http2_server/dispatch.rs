@@ -12,7 +12,7 @@ use crate::server::types::{
     jsvalue_to_body_bytes, jsvalue_to_owned_string, read_string_header, TAG_UNDEFINED,
 };
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ext_http2_session_is_handle(handle: i64) -> i32 {
     if get_handle::<Http2SessionHandle>(handle).is_some() {
         1
@@ -21,7 +21,7 @@ pub extern "C" fn js_ext_http2_session_is_handle(handle: i64) -> i32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ext_http2_stream_is_handle(handle: i64) -> i32 {
     if get_handle::<Http2StreamHandle>(handle).is_some() {
         1
@@ -30,7 +30,7 @@ pub extern "C" fn js_ext_http2_stream_is_handle(handle: i64) -> i32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http2_session_dispatch_method(
     handle: i64,
     method_ptr: *const u8,
@@ -90,57 +90,52 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_method(
             }
             self_ref
         }
+        // Both only start the end: the session is destroyed, and emits
+        // `'close'`, when its transport has closed.
         "close" => {
             let callback = closure_arg(args.first().copied());
             let turnloop = super::turnloop_conn_of_session(handle);
-            let mut server = false;
-            if let Some(session) = get_handle_mut::<Http2SessionHandle>(handle) {
-                server = session.session_type == 0;
-                if server {
-                    // Destroyed only once its socket has closed.
-                    session.closed = true;
-                } else {
-                    session.mark_closed();
-                }
-                if callback != 0 {
-                    session.close_callbacks.push(callback);
-                    if server {
-                        // A `'close'` listener too, in registration order;
-                        // `close_callbacks` marks it one-shot.
-                        session
-                            .listeners
-                            .entry("close".into())
-                            .or_default()
-                            .push(callback);
-                    }
-                }
+            let Some(session) = get_handle_mut::<Http2SessionHandle>(handle) else {
+                return self_ref;
+            };
+            if session.closed || session.destroyed {
+                return self_ref;
+            }
+            session.closed = true;
+            if callback != 0 {
+                // A `'close'` listener, in registration order;
+                // `close_callbacks` marks it one-shot.
+                session.close_callbacks.push(callback);
+                session
+                    .listeners
+                    .entry("close".into())
+                    .or_default()
+                    .push(callback);
             }
             // Node's graceful close: GOAWAY(NO_ERROR, last_remote), then the
-            // transport ends once every live stream has finished. The legacy
-            // path sent nothing at all.
-            if let Some(conn) = turnloop {
-                crate::server::turnloop_h2::control::session_close(conn);
-            }
-            if !server {
-                push_h2_event(Http2PendingEvent::ClientClose {
+            // transport ends once every live stream has finished.
+            match turnloop {
+                Some(conn) => crate::server::turnloop_h2::control::session_close(conn),
+                None => push_h2_event(Http2PendingEvent::ClientClose {
                     session_handle: handle,
-                    callback,
-                });
+                }),
             }
             self_ref
         }
         "destroy" => {
             let turnloop = super::turnloop_conn_of_session(handle);
-            if let Some(session) = get_handle_mut::<Http2SessionHandle>(handle) {
-                if session.session_type == 0 {
-                    session.mark_destroyed();
-                } else {
-                    session.mark_closed();
-                }
-            }
+            let live = get_handle_mut::<Http2SessionHandle>(handle).is_some_and(|session| {
+                let live = !session.destroyed;
+                session.mark_destroyed();
+                live
+            });
             // `destroy()` is the abrupt one: no GOAWAY, no drain.
-            if let Some(conn) = turnloop {
-                crate::server::turnloop_h2::control::session_destroy(conn);
+            match turnloop {
+                Some(conn) => crate::server::turnloop_h2::control::session_destroy(conn),
+                None if live => push_h2_event(Http2PendingEvent::ClientClose {
+                    session_handle: handle,
+                }),
+                None => {}
             }
             self_ref
         }
@@ -171,7 +166,7 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_method(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http2_session_dispatch_property(
     handle: i64,
     property_ptr: *const u8,
@@ -255,7 +250,7 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_property(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http2_stream_dispatch_method(
     handle: i64,
     method_ptr: *const u8,
@@ -394,7 +389,7 @@ fn end_server_h2_stream(handle: i64, body: Vec<u8>) {
 }
 
 /// `http2SecureServer.address()`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http2_server_address_json(handle: i64) -> *mut StringHeader {
     let s = get_handle::<Http2SecureServer>(handle)
         .map(|s| {
@@ -419,7 +414,7 @@ pub extern "C" fn js_node_http2_server_address_json(handle: i64) -> *mut StringH
 }
 
 /// `http2SecureServer.close(cb?)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http2_server_close(handle: i64, callback: i64) {
     // Stop accepting first: `'close'` follows the last session's close.
     crate::server::server::close_server(handle, callback);
@@ -429,7 +424,7 @@ pub unsafe extern "C" fn js_node_http2_server_close(handle: i64, callback: i64) 
 }
 
 /// `http2SecureServer.on(event, cb)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http2_server_on(
     handle: i64,
     event_name_ptr: *const StringHeader,

@@ -220,7 +220,7 @@ fn next_double(x: f64) -> f64 {
 /// undefined); it is ToNumber/ToInteger-coerced and validated to `2..=36`
 /// here, throwing `RangeError` for out-of-range values (#2864). Handles
 /// BigInt (uses bigint_to_string_radix), numbers, strings, etc.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_jsvalue_to_string_radix(
     value: f64,
     radix_value: f64,

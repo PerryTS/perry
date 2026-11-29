@@ -17,7 +17,7 @@ pub(super) extern "C" fn ns_set_max_listeners(
     set_stream_max_listeners(super::emitter_this_value(closure, this), value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_set_max_listeners(stream_handle: i64, value: f64) -> f64 {
     set_stream_max_listeners(super::stream_value_from_handle(stream_handle), value)
 }
@@ -36,7 +36,7 @@ pub(super) extern "C" fn ns_get_max_listeners(
     stream_max_listeners(super::emitter_this_value(closure, this))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_get_max_listeners(stream_handle: i64) -> f64 {
     stream_max_listeners(super::stream_value_from_handle(stream_handle))
 }
@@ -131,7 +131,7 @@ pub(super) extern "C" fn ns_off2(
     ns_remove_listener2(closure, this, event, cb)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_on(stream_handle: i64, event: f64, cb: f64) -> f64 {
     let stream = super::stream_value_from_handle(stream_handle);
     if let Some(result) = crate::fs_hook_slots::utf8_stream_on_value(stream, event, cb, false) {
@@ -141,7 +141,7 @@ pub extern "C" fn js_node_stream_method_on(stream_handle: i64, event: f64, cb: f
     stream
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_once(stream_handle: i64, event: f64, cb: f64) -> f64 {
     let stream = super::stream_value_from_handle(stream_handle);
     if let Some(result) = crate::fs_hook_slots::utf8_stream_on_value(stream, event, cb, true) {
@@ -151,7 +151,7 @@ pub extern "C" fn js_node_stream_method_once(stream_handle: i64, event: f64, cb:
     stream
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_prepend_listener(
     stream_handle: i64,
     event: f64,
@@ -162,7 +162,7 @@ pub extern "C" fn js_node_stream_method_prepend_listener(
     stream
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_prepend_once_listener(
     stream_handle: i64,
     event: f64,
@@ -173,7 +173,7 @@ pub extern "C" fn js_node_stream_method_prepend_once_listener(
     stream
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_remove_listener(
     stream_handle: i64,
     event: f64,
@@ -187,12 +187,12 @@ pub extern "C" fn js_node_stream_method_remove_listener(
     stream
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_off(stream_handle: i64, event: f64, cb: f64) -> f64 {
     js_node_stream_method_remove_listener(stream_handle, event, cb)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_remove_all_listeners(
     stream_handle: i64,
     event: f64,
@@ -234,7 +234,7 @@ pub(super) extern "C" fn ns_listener_count(
         .count() as f64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_listener_count(stream_handle: i64, event: f64) -> f64 {
     let stream = super::stream_value_from_handle(stream_handle);
     if let Some(result) = crate::fs_hook_slots::utf8_stream_listener_count_value(stream, event) {
@@ -247,7 +247,7 @@ pub extern "C" fn js_node_stream_method_listener_count(stream_handle: i64, event
 /// answer asks the binding to use the ordinary accessor-aware dispatch path.
 /// # Safety
 /// event is readable for len bytes; stream is live for this read.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_stream_listener_count_fast(
     stream: f64,
     event: *const u8,
@@ -268,7 +268,7 @@ pub(super) extern "C" fn ns_event_names(
     f64::from_bits(JSValue::pointer(stream_event_names_array(stream) as *const u8).bits())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_event_names(stream_handle: i64) -> i64 {
     stream_event_names_array(super::stream_value_from_handle(stream_handle)) as i64
 }
@@ -296,13 +296,13 @@ pub(super) extern "C" fn ns_raw_listeners(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_listeners(stream_handle: i64, event: f64) -> i64 {
     stream_listeners_array_for_event(super::stream_value_from_handle(stream_handle), event, false)
         as i64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_raw_listeners(stream_handle: i64, event: f64) -> i64 {
     stream_listeners_array_for_event(super::stream_value_from_handle(stream_handle), event, true)
         as i64
@@ -663,7 +663,7 @@ pub(crate) fn new_outgoing_message_events_object() -> f64 {
 /// A layout-born response's `EventEmitter.init` found its preset `_events`:
 /// shape mode, set once its native payload is attached (the payload cell
 /// holds the response's state record).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_response_enter_shape_mode(response: f64) {
     set_shape_mode(response, true);
 }

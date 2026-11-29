@@ -23,7 +23,7 @@ static HOST_OPS: AtomicPtr<WasmHostOps> = AtomicPtr::new(std::ptr::null_mut());
 /// Register the host archive's entry points. Called by
 /// `perry_wasm_host_register` (perry-wasm-host) before `main`; the table must
 /// live for the whole process.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_set_wasm_host_ops(ops: *const WasmHostOps) {
     HOST_OPS.store(ops as *mut WasmHostOps, Ordering::Release);
 }

@@ -26,7 +26,6 @@ pub(crate) use own_guard::Region;
 mod primitives;
 mod private_methods;
 mod proto_first;
-mod record_steps;
 mod shared_closures;
 mod view;
 mod walk;
@@ -152,9 +151,9 @@ pub(crate) enum PendingWalk<'a> {
     ),
     Fields(u32, &'a perry_hir::Class),
     /// A closure's body (its emitted definition) in its creation context.
-    Closure(crate::gen::Fx, &'a perry_hir::Expr),
+    Closure(crate::r#gen::Fx, &'a perry_hir::Expr),
     #[cfg(test)]
-    OwnedClosure(crate::gen::Fx, Box<perry_hir::Expr>),
+    OwnedClosure(crate::r#gen::Fx, Box<perry_hir::Expr>),
     /// A module only `import()` loads: its body runs once an `import()`
     /// site a body that can run holds names it (or a module it loads
     /// imports it).
@@ -325,9 +324,6 @@ pub struct Gen<'a> {
     /// While a for-of binding is walked (`Gen::stmts`): its value local
     /// reads the value the loop's `arrayRecordForValue` just wrote.
     pub(crate) for_binding: Option<(u32, u32, NodeId)>,
-    /// Rule RP1 (`gen/record_steps.rs`): the address of the arguments of
-    /// each positional `arrayRecordIndex(c)` step read, with its index.
-    pub(crate) record_steps: FxHashMap<usize, u32>,
     /// Rule RP2: the (module, local) of each guarded iterator record
     /// source (`arrayRecordNeedsIterator(s = s)`) and payload
     /// (`arrayRecordPayload(.., p = ..)`), whose protocol arm never sees a
@@ -372,6 +368,9 @@ pub struct Gen<'a> {
     /// made with exactly these is fixed when it is made, before a builtin
     /// model (the console formatter, `builtin_args_view`) reads it.
     pub(crate) fixed_spreads: Option<Vec<NodeId>>,
+    /// Rule SPREAD-POS: the positional reads of a last spread, by its
+    /// spread node (`call_args`); `new_call` puts them on the call.
+    pub(crate) spread_pos_of: std::collections::HashMap<NodeId, crate::model::SpreadPosArgs>,
     /// The list births and the push sites of the bodies walked, the body
     /// the walk is in (a serial; its loop depth is `loop_depth`) and the
     /// number of bodies entered so far (`list_caps`).
@@ -872,7 +871,6 @@ impl<'a> Gen<'a> {
             effect_bad: Default::default(),
             binding_writes: FxHashMap::default(),
             for_binding: None,
-            record_steps: Default::default(),
             record_locals: Default::default(),
             record_sources: Default::default(),
             last_local_set: None,
@@ -886,6 +884,7 @@ impl<'a> Gen<'a> {
             call_results_at: Vec::new(),
             call_kinds_at: Vec::new(),
             fixed_spreads: None,
+            spread_pos_of: Default::default(),
             list_births: Vec::new(),
             list_pushes: Vec::new(),
             list_body: 0,
@@ -1090,8 +1089,13 @@ impl<'a> Gen<'a> {
                 // is another unit.
                 // A module the realm declares (`builtin_module_tok`: its
                 // namespace object) is no unseen code either.
+                // An unresolved import (UNRES-IMPORT) is no module at all: no
+                // file backs it, nothing loads one at run time, so it runs no
+                // code and writes no global; its binding is the value the
+                // compiled program binds (`unresolved_import_value`).
                 if target.is_none()
                     && !self.m.unit_mode
+                    && !self.unresolved_import(imp)
                     && !crate::builtins::is_builtin_module(&imp.source)
                     && crate::builtins::builtin_module_tok(&mut self.m, &imp.source).is_none()
                 {
@@ -1164,7 +1168,12 @@ impl<'a> Gen<'a> {
                             self.m.edge(v, n);
                             (local.clone(), n)
                         }
-                        // Native / unresolved modules: ⊤ values.
+                        (ImportSpecifier::Namespace { local }, None)
+                            if self.unresolved_import(imp) =>
+                        {
+                            (local.clone(), self.unresolved_import_value(local))
+                        }
+                        // Native modules and files outside the program: ⊤ values.
                         (ImportSpecifier::Namespace { local }, None) => {
                             let why =
                                 format!("import from native/unresolved module {}", imp.source);
@@ -1317,6 +1326,7 @@ impl<'a> Gen<'a> {
         let mut rest = None;
         let mut mapped = None;
         let mut arguments = None;
+        let mut args_tm = None;
         // DEADFN15 C3 (c): `this` and the parameters but the rest one.
         self.m.rest_front_watch(this, fx);
         for (pi, p) in params.iter().enumerate() {
@@ -1334,10 +1344,17 @@ impl<'a> Gen<'a> {
                 // The rest local holds a fresh array whose elements are the
                 // extra arguments (and, for `arguments`, every argument).
                 let arr = match &p.arguments_object {
-                    Some(_) => self.new_args_template(mi),
+                    Some(_) => {
+                        let t = self.new_args_template(mi);
+                        args_tm = Some(t);
+                        t
+                    }
                     None => {
                         let t = self.new_arr_template(mi, "rest");
                         self.m.rest_param_tmpls.insert(t);
+                        // A rest parameter is CreateArrayFromList (ECMA-262
+                        // 10.2.11 step 26): an ordinary Array (rule RP2).
+                        self.m.ordinary_arrays.insert(t);
                         self.m.rest_owner.insert(t, self.m.cur_fn);
                         t
                     }
@@ -1397,6 +1414,15 @@ impl<'a> Gen<'a> {
             }
         }
         self.m.cur_fn = outer_fn;
+        // Rule ARGS-POS: an unmapped `arguments` object (10.4.4.6), or a
+        // mapped one with no formal parameter to alias (10.4.4.7 maps the
+        // indices below the formals' count only), holds argument `i` at
+        // index `i` alone.
+        if let (Some(tm), Some((_, strict))) = (args_tm, arguments) {
+            if strict || ps.is_empty() {
+                self.m.args_exact_tmpls.insert(tm);
+            }
+        }
         if let Some((fa, all)) = mapped {
             // Both directions: a write to `arguments[i]` reaches the
             // parameter, and an assignment to the parameter is read back

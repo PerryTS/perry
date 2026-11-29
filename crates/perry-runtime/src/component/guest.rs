@@ -18,7 +18,7 @@ static GUEST_OPS: AtomicPtr<ComponentGuestOps> = AtomicPtr::new(std::ptr::null_m
 /// A non-null table and its contract bytes must be immutable and valid for the
 /// image lifetime. Generated adapters supply static image data and code
 /// addresses; neither the table nor its fields may reference Perry's GC heap.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_component_set_guest_ops(ops: *const ComponentGuestOps) -> i32 {
     if ops.is_null()
         || (*ops).abi_version != GUEST_ABI_VERSION
@@ -86,7 +86,7 @@ fn exports(registry: f64) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_component_register(contract: f64, exports: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let contract_input = scope.root_nanbox_f64(contract);
@@ -128,7 +128,7 @@ pub extern "C" fn js_component_register(contract: f64, exports: f64) -> f64 {
     finish(result)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_component_import(interface: f64, function: f64, args: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let interface_input = scope.root_nanbox_f64(interface);

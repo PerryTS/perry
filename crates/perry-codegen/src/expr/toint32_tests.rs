@@ -11,7 +11,7 @@
 
 use crate::{compile_module, CompileOptions};
 use perry_hir::types::Type;
-use perry_hir::{BinaryOp, Expr, Function, Module, Param, Stmt, UnaryOp};
+use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt, UnaryOp};
 
 const A: u32 = 1;
 const H: u32 = 2;
@@ -37,6 +37,15 @@ fn number_param() -> Param {
 /// the IR of every definition of `f` (dispatcher and clones) that performs a
 /// ToInt32 conversion.
 fn converting_bodies(target: Option<&str>, body: Vec<Stmt>) -> Vec<String> {
+    let bodies = f_bodies(target, body, |body| {
+        body.contains("toint32.") || body.contains(TOWER_FRACTION_MASK) || body.contains("fjcvtzs")
+    });
+    assert!(!bodies.is_empty(), "no definition of f converts");
+    bodies
+}
+
+/// Every definition of `f` (dispatcher and clones) that `keep` selects.
+fn f_bodies(target: Option<&str>, body: Vec<Stmt>, keep: impl Fn(&str) -> bool) -> Vec<String> {
     let mut module = Module::new("toint32_fast_path");
     module.init.push(Stmt::Expr(Expr::Call {
         byte_end: 0,
@@ -83,13 +92,8 @@ fn converting_bodies(target: Option<&str>, body: Vec<Stmt>) -> Vec<String> {
             let end = ir[start..].find("\n}").map_or(ir.len(), |o| start + o);
             ir[start..end].to_string()
         })
-        .filter(|body| {
-            body.contains("toint32.")
-                || body.contains(TOWER_FRACTION_MASK)
-                || body.contains("fjcvtzs")
-        })
+        .filter(|body| keep(body))
         .collect();
-    assert!(!bodies.is_empty(), "no definition of f converts:\n{ir}");
     bodies
 }
 
@@ -268,5 +272,144 @@ fn a_toint32_result_enters_an_i32_slot_without_a_second_conversion() {
             1,
             "only `| 0` converts; the slot store reuses its i32:\n{ir}"
         );
+    }
+}
+
+const F: u32 = 3;
+
+fn let_number(id: u32, name: &str, init: Expr) -> Stmt {
+    Stmt::Let {
+        byte_offset: 0,
+        id,
+        name: name.to_string(),
+        ty: Type::Number,
+        mutable: true,
+        init: Some(init),
+    }
+}
+
+fn cmp(op: CompareOp, left: Expr, right: Expr) -> Expr {
+    Expr::Compare {
+        op,
+        left: Box::new(left),
+        right: Box::new(right),
+        byte_offset: 0,
+    }
+}
+
+fn set(id: u32, value: Expr) -> Stmt {
+    Stmt::Expr(Expr::LocalSet(id, Box::new(value)))
+}
+
+/// CHAIN-LEAF: `f` is a Number local with no i32 slot (a double product), read
+/// directly by `>>>`. The leaf joins the i32 chain of `(h + (f >>> 16)) | 0`
+/// through the bitwise operand conversion, so the sum is one `add i32` and the
+/// only double arithmetic left is the update of `f` itself.
+#[test]
+fn a_number_local_bitwise_leaf_joins_the_i32_chain() {
+    let body = vec![
+        let_number(F, "f", Expr::Number(0.5)),
+        let_number(H, "h", Expr::Integer(0)),
+        set(
+            F,
+            bin(
+                BinaryOp::Add,
+                bin(BinaryOp::Mul, Expr::LocalGet(F), Expr::Number(1.5)),
+                Expr::Number(7.25),
+            ),
+        ),
+        set(
+            H,
+            bin(
+                BinaryOp::BitOr,
+                bin(
+                    BinaryOp::Add,
+                    Expr::LocalGet(H),
+                    bin(BinaryOp::UShr, Expr::LocalGet(F), Expr::Integer(16)),
+                ),
+                Expr::Integer(0),
+            ),
+        ),
+        Stmt::Return(Some(Expr::LocalGet(H)), 0),
+    ];
+    let bodies = f_bodies(Some(DIAMOND_TARGET), body, |b| b.contains("lshr i32"));
+    assert!(!bodies.is_empty(), "no clone of f lowers `f >>> 16` in i32");
+    for ir in bodies {
+        assert!(
+            ir.contains("add i32"),
+            "h + (f >>> 16) is an i32 add:\n{ir}"
+        );
+        assert_eq!(
+            ir.matches("fadd double").count(),
+            1,
+            "only `f * 1.5 + 7.25` adds doubles; the h sum does not:\n{ir}"
+        );
+        // Spec-exact leaf: ToInt32/ToUint32 of `f` is the guarded diamond with
+        // the modular tower on the cold arm, so NaN, +-Infinity, -0, 2^31,
+        // 2^32 + 5 and fractions convert as the specification says (the
+        // values themselves run in the gap test).
+        assert_guarded_diamond("f >>> 16", &ir);
+    }
+}
+
+/// POLL-ONCE: a loop whose condition polls needs no second poll at the end of
+/// its body, with or without a `continue` in it.
+fn poll_loads(ir: &str) -> usize {
+    ir.matches("load volatile i32, ptr @PERRY_GC_POLL_ARMED")
+        .count()
+}
+
+fn polling_loop_bodies(with_continue: bool, as_for: bool) -> Vec<String> {
+    let call = |arg: Expr| Expr::Call {
+        byte_end: 0,
+        callee: Box::new(Expr::LocalGet(A)),
+        args: vec![arg],
+        type_args: Vec::new(),
+        byte_offset: 0,
+    };
+    let condition = cmp(CompareOp::Lt, call(Expr::LocalGet(H)), Expr::Integer(3));
+    let mut body = Vec::new();
+    if with_continue {
+        body.push(Stmt::If {
+            condition: cmp(CompareOp::Eq, Expr::LocalGet(H), Expr::Integer(1)),
+            then_branch: vec![Stmt::Continue],
+            else_branch: None,
+        });
+    }
+    body.push(Stmt::Expr(call(Expr::Integer(7))));
+    let update = set(H, bin(BinaryOp::Add, Expr::LocalGet(H), Expr::Integer(1)));
+    let mut stmts = vec![let_number(H, "h", Expr::Integer(0))];
+    if as_for {
+        stmts.push(Stmt::For {
+            init: None,
+            condition: Some(condition),
+            update: Some(match update {
+                Stmt::Expr(e) => e,
+                _ => unreachable!(),
+            }),
+            body,
+        });
+    } else {
+        body.push(update);
+        stmts.push(Stmt::While { condition, body });
+    }
+    stmts.push(Stmt::Return(Some(Expr::LocalGet(H)), 0));
+    f_bodies(Some(DIAMOND_TARGET), stmts, |b| poll_loads(b) > 0)
+}
+
+#[test]
+fn a_loop_polls_once_per_iteration_also_with_continue() {
+    for as_for in [false, true] {
+        for with_continue in [false, true] {
+            let bodies = polling_loop_bodies(with_continue, as_for);
+            assert!(!bodies.is_empty(), "f has no loop poll (for={as_for})");
+            for ir in bodies {
+                assert_eq!(
+                    poll_loads(&ir),
+                    1,
+                    "for={as_for} continue={with_continue}: one poll per iteration:\n{ir}"
+                );
+            }
+        }
     }
 }

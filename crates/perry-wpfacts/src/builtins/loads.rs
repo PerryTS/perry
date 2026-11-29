@@ -227,20 +227,72 @@ pub(super) fn family_member(
 }
 
 /// `dst` ⊇ the intrinsic prototype of family `fam` (`what`: its kind) as a
-/// value (`x.__proto__` of a receiver of the family): `ObjectProto`, the
-/// collapsed builtin prototype every write through the value is a write
-/// of, and, for another builtin's prototype, that builtin's own token
-/// (`builtin_proto_tok`), so the exact `Object.prototype` is told apart
-/// from it (its `constructor` read, a `!== Object.prototype` test). A
-/// prototype the model does not describe is a native prototype of its
-/// own (`TokKind::NativeProto` under its kind's name).
+/// value (`x.__proto__` of a receiver of the family), rule OPROTO: exactly
+/// that prototype object. `ObjectProto` for the Object family (it is
+/// %Object.prototype% and nothing else), `null` for a null-prototype box,
+/// another builtin's prototype by its own token (`builtin_proto_tok`), and
+/// a prototype the model does not describe by a native prototype token of
+/// its own (`TokKind::NativeProto` under its kind's name), which reads what
+/// the realm declares for it or, undeclared, an opaque member. A write
+/// through a described token is still booked on the shared sink
+/// (`Model::native_proto_alias`).
 pub(super) fn family_proto_value(m: &mut Model, fam: Family, what: Option<&str>, dst: NodeId) {
     let op = m.tok(TokKind::ObjectProto);
-    m.add_tok(dst, op);
-    let ns = match fam {
-        Family::Object => return,
+    match fam {
+        Family::Object => return m.add_tok(dst, op),
         Family::Box => match what.map(members::box_chain) {
-            Some(members::BoxChain::Object | members::BoxChain::Null) => return,
+            Some(members::BoxChain::Object) => return m.add_tok(dst, op),
+            Some(members::BoxChain::Null) => return m.add_prim(dst, prim::NULL),
+            _ => {}
+        },
+        _ => {}
+    }
+    let p = match family_ns(fam, what).and_then(|ns| builtin_proto_tok(m, ns)) {
+        Some(p) => p,
+        // One object, one token: a realm prototype under its
+        // constructor's name (`realm_proto_value`).
+        None => native_proto(
+            m,
+            what.map_or("%UnknownPrototype%", |w| {
+                w.strip_suffix(".prototype").unwrap_or(w)
+            }),
+        ),
+    };
+    m.add_tok(dst, p);
+}
+
+/// Rule OPROTO (M1): the token of family `fam`'s intrinsic prototype
+/// (`what`: its kind) when the model reads it exactly: a described
+/// builtin's (`builtin_proto_tok`) or a realm-born one (every link of its
+/// chain declared, `realm_proto_named`). `None` for the Object family
+/// (`ObjectProto` is that prototype) and for a prototype the model does
+/// not describe, whose chain keeps the family read (`seed_family`).
+pub(crate) fn family_proto_tok(m: &mut Model, fam: Family, what: Option<&str>) -> Option<Tok> {
+    match fam {
+        Family::Object => return None,
+        Family::Box
+            if !matches!(
+                what.map(members::box_chain),
+                Some(members::BoxChain::Array)
+            ) =>
+        {
+            return None
+        }
+        _ => {}
+    }
+    if let Some(p) = family_ns(fam, what).and_then(|ns| builtin_proto_tok(m, ns)) {
+        return Some(p);
+    }
+    let w = what?;
+    super::realm_proto_named(w)?;
+    Some(native_proto(m, w.strip_suffix(".prototype").unwrap_or(w)))
+}
+
+/// The builtin whose prototype is family `fam`'s (`what`: its kind).
+fn family_ns(fam: Family, what: Option<&str>) -> Option<BuiltinNs> {
+    match fam {
+        Family::Object => None,
+        Family::Box => match what.map(members::box_chain) {
             Some(members::BoxChain::Array) => Some(BuiltinNs::Array),
             _ => None,
         },
@@ -258,19 +310,7 @@ pub(super) fn family_proto_value(m: &mut Model, fam: Family, what: Option<&str>,
             Some(w) => ns_by_name(w),
             None => None,
         },
-    };
-    let p = match ns.and_then(|ns| builtin_proto_tok(m, ns)) {
-        Some(p) => p,
-        // One object, one token: a realm prototype under its
-        // constructor's name (`realm_proto_value`).
-        None => native_proto(
-            m,
-            what.map_or("%UnknownPrototype%", |w| {
-                w.strip_suffix(".prototype").unwrap_or(w)
-            }),
-        ),
-    };
-    m.add_tok(dst, p);
+    }
 }
 
 /// `dst` ⊇ member `name` of a primitive or a primitive wrapper whose
@@ -917,7 +957,38 @@ fn declared_global_getter_load(
 /// of `Object.prototype` under the key, and `undefined`. A key a write by
 /// unmodeled code may have made (any key: `STAR_KEY`) reads ⊤, now or on
 /// that write's replay (`NativeMiss::Global`).
+///
+/// GALL: under a key of no shape (`Key::any()`: an unknown String, an
+/// index, an element read) the read is the same set for every site: the
+/// union of every own value of the global object and of `Object.prototype`
+/// under any key. That union is one node of the global object (its
+/// any-key read, as an ordinary object's is its `all_fields` node), filled
+/// once by the rule below and kept complete by the same replays (a global
+/// named later: `global_shaped_replay`; a write by unmodeled code:
+/// `NativeMiss::Global`); each such read is an edge from it. Per site, the
+/// union took one named read of every declared and program global per
+/// receiver token: work (sites x globals) and a successor of every
+/// global's field and G2 store field per site (next.js: 97k work per
+/// element read of a ⊤ receiver, 76% of the widened solve).
 fn global_shaped_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
+    if matches!(key, Key::Any(0)) {
+        let all = match m.global_all {
+            Some(n) => n,
+            None => {
+                let n = m.node_l("global-all");
+                m.global_all = Some(n);
+                global_key_read(m, t, key, n);
+                n
+            }
+        };
+        m.edge(all, dst);
+        return;
+    }
+    global_key_read(m, t, key, dst);
+}
+
+/// `global_shaped_read`'s rule for one destination.
+fn global_key_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
     let mut names: Vec<String> = Vec::new();
     if let Some(s) = m.declarations.named("%Global%", m) {
         for p in &m.declarations.shape(s).properties {
@@ -1021,6 +1092,49 @@ fn global_own_declared(n: &str) -> bool {
 
 pub fn tok_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
     crate::family_reach::tok(m, t, key);
+    if let Some(n) = namespace_any_read(m, t, key) {
+        m.edge(n, dst);
+        return;
+    }
+    tok_read(m, t, key, dst);
+}
+
+/// MALL: a builtin namespace object's read under a computed key (a node
+/// module object, `process`, `Math`, `Reflect`, `Intl`, ...: an unknown
+/// String, an element read of a value that may be the namespace) is one set
+/// for every site: the union of its declared members the key may spell, its
+/// chain's, what a write there made, and what the program stored under
+/// unknown keys of the global object (G2: a module export equal to a global
+/// a native reads by name). The receiver is the namespace itself, so the set
+/// depends on the namespace and the key only. It is one node of the
+/// namespace per key (as `chain_any_node` is a chain's), filled once by the
+/// rule (`tok_read`) and kept complete by the same replays (a write of a
+/// member: `native_missing`; a global stored later under an unknown key:
+/// `global_any_reads`); each such read is an edge from it. Per site, the
+/// union took a named read of every declared member of the namespace and
+/// its chain per receiver token (next.js: ~550 work per element read of a
+/// value that may be a node module object, 78% of the widened load work).
+/// The global object keeps its own rule (GALL, `global_shaped_read`).
+fn namespace_any_read(m: &mut Model, t: Tok, key: Key) -> Option<NodeId> {
+    let Key::Any(_) = key else {
+        return None;
+    };
+    match m.toks[t as usize] {
+        TokKind::Builtin(BuiltinNs::GlobalThis | BuiltinNs::Other) => return None,
+        TokKind::Builtin(_) => {}
+        _ => return None,
+    }
+    if let Some(&n) = m.namespace_any_reads.get(&(t, key)) {
+        return Some(n);
+    }
+    let n = m.node_l("namespace-any-read");
+    m.namespace_any_reads.insert((t, key), n);
+    tok_read(m, t, key, n);
+    Some(n)
+}
+
+/// `tok_load`'s rule for one destination.
+fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
     // G2: a node module's export equal to a global a native reads by name
     // (`require("url").URL`: perry-runtime static_exports.rs:209 and the
     // others `NATIVE_READ_GLOBALS` lists) is the live global.
@@ -1224,6 +1338,11 @@ pub fn tok_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 let u = m.cjs_union;
                 m.edge(u, dst);
                 m.add_prim(dst, prim::UNDEF | prim::NULL);
+            }
+            // The loader's resolver, a function the realm does not declare.
+            Some("resolve") => {
+                let bf = builtin_fn(m, "require.resolve");
+                m.add_tok(dst, bf);
             }
             _ if hostval_load(m, t, "require", key, name.as_deref(), dst) => {}
             _ if pn151_ruleb_load(m, t, key, name.as_deref(), dst) => {}
@@ -1487,7 +1606,7 @@ pub fn tok_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 }
             }
             // An accessor the realm declares on `Function.prototype`
-            // (`caller`, `arguments`: %ThrowTypeError%, ECMA-262 10.2.4): no
+            // (`caller`, `arguments`: always throwing, ECMA-262 10.2.4): no
             // program function owns the key (17.1: a strict function never
             // gets one), so the read runs the declared getter on the
             // function.
@@ -1817,6 +1936,17 @@ pub fn tok_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             let bf = builtin_fn(m, "native proto / builtin fn computed key");
             m.add_tok(dst, bf);
             m.add_prim(dst, prim::ALL);
+            // Rule OPROTO: a prototype the model does not describe answers
+            // its own reads (no other token stands for it): any member, and
+            // what a write onto a builtin prototype stored under the key.
+            match key {
+                Key::Named(a) => {
+                    if !intrinsic_miss(m, a, NativeMiss::Load(dst)) {
+                        opaque_member(m, dst);
+                    }
+                }
+                Key::Any(_) => any_written(m, dst),
+            }
             // A function's `constructor` is the Function constructor (E14);
             // a native prototype's is its native class (the builtin
             // function above).
@@ -1865,6 +1995,7 @@ fn object_proto_method_value(m: &mut Model, a: Atom, dst: NodeId) {
 /// (DECISIONS 213). A site builtin object's chain (a typed array's ...)
 /// under a computed key stays `tok_load`'s.
 pub fn chain_load(m: &mut Model, of: Tok, q: Tok, key: Key, dst: NodeId) {
+    let q = super::chain_link(m, of, q);
     crate::family_reach::chain(m, of, q, key);
     if let (TokKind::Builtin(ns), Key::Named(a)) = (m.toks[q as usize].clone(), key) {
         if namespace_getter_load(m, of, q, ns, a, dst) {
@@ -2224,15 +2355,24 @@ fn realm_proto_value(m: &mut Model, proto: Option<&str>, dst: NodeId) {
         m.add_prim(dst, prim::NULL);
         return;
     };
+    let tok = realm_proto_tok(m, p);
+    m.add_tok(dst, tok);
+}
+
+/// Rule OPROTO: the token of the intrinsic prototype a realm entry name
+/// (`Object.prototype`, `Array.prototype`, `EventEmitter.prototype`)
+/// denotes: `ObjectProto` for %Object.prototype% only, a described
+/// builtin's `builtin_proto_tok`, else the native prototype token of its
+/// constructor's name (one object, one token).
+pub(crate) fn realm_proto_tok(m: &mut Model, p: &str) -> Tok {
     let base = p.strip_suffix(".prototype").unwrap_or(p);
-    let tok = match base {
+    match base {
         "Object" => m.tok(TokKind::ObjectProto),
         _ => match ns_by_name(base).and_then(|ns| builtin_proto_tok(m, ns)) {
             Some(t) => t,
             None => native_proto(m, base),
         },
-    };
-    m.add_tok(dst, tok);
+    }
 }
 
 /// HOSTVAL on the global object: an own member the `%Global%` declaration

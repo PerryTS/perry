@@ -2,7 +2,7 @@
 //! separately queued empty final flush. Both completions belong to one ZLIB.
 use super::*;
 
-extern "C" {
+unsafe extern "C" {
     fn js_async_hooks_provider_init(name: *const u8, len: usize) -> u64;
     fn js_async_hooks_provider_defer_destroy(id: u64, turns: u32);
     fn js_async_hooks_provider_run_catching_deferred_destroy(
@@ -223,6 +223,18 @@ unsafe extern "C" fn run(context: *mut c_void) -> f64 {
         let engine = roots.root_nanbox(create_stream(codec, family, snapshot.get(), None));
         if field(call.owner.get(), "brotliLargeWindow") == 1.0 {
             payload(engine.get()).unwrap().allow_brotli_large_window();
+        }
+        if matches!(codec, Codec::ZstdCompress) {
+            let size = np::get_mut::<Completion>(call.owner.get(), &COMPLETION)
+                .unwrap()
+                .input
+                .len();
+            if let Err(error) = payload(engine.get())
+                .unwrap()
+                .pledge_zstd_source_size(size as u64)
+            {
+                throw_zstd_error(&error);
+            }
         }
         // Both jobs capture the ordinary owner; this field is traced/re-written.
         // No JS address is hidden in Completion, and no second driver exists.

@@ -21,7 +21,7 @@ const PADDING_UNIFORM: u32 = 7;
 const HIDDEN: u32 = 8;
 const ENABLED: u32 = 9;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn apply_style(handle: i64, prop_id: u32, a0: f64, a1: f64, a2: f64, a3: f64) {
     match prop_id {
         BACKGROUND_COLOR => widgets::set_background_color(handle, a0, a1, a2, a3),

@@ -126,7 +126,7 @@ macro_rules! closure_call_entry {
     };
     (@define $abi:literal, $body_fn:ident, $(#[$doc:meta])* $entry:ident, $slow:ident, $dispatch:ident, $n:literal; $($a:ident),*) => {
         $(#[$doc])*
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern $abi fn $entry(closure: *const ClosureHeader, this: JsThis $(, $a: f64)*) -> f64 {
             #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             {

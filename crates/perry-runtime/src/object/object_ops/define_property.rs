@@ -152,7 +152,7 @@ unsafe fn define_property_on_handle(
 }
 
 /// Object validates and coerces the key before decoding the descriptor once.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_define_property(obj: f64, key: f64, bag: f64) -> f64 {
     #[cfg(perry_contract_checks)]
     crate::contracts::hard_value(obj, "Object.defineProperty");
@@ -1040,7 +1040,7 @@ pub(crate) unsafe fn apply_property_descriptor(
         // receiver and key above — then rebind all five from their roots. Never bind
         // the pre-call address to anything that outlives the call.
         macro_rules! across {
-            ($call:expr) => {{
+            ($call:expr_2021) => {{
                 let ((result, refreshed_obj), refreshed_key) = key_str_handle
                     .across_mut::<crate::StringHeader, _>(|| {
                         obj_handle.across_mut::<ObjectHeader, _>(|| $call)

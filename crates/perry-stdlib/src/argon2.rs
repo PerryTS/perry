@@ -15,7 +15,7 @@ use perry_runtime::{js_promise_new_cross_thread, js_string_from_bytes, Promise, 
 /// argon2.hash(password) -> Promise<string>
 ///
 /// Hash a password using Argon2id with default parameters.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_argon2_hash(password_ptr: *const StringHeader) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
 
@@ -54,7 +54,7 @@ pub unsafe extern "C" fn js_argon2_hash(password_ptr: *const StringHeader) -> *m
 /// argon2.hashSync(password) -> string
 ///
 /// Synchronously hash a password using Argon2id.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_argon2_hash_sync(
     password_ptr: *const StringHeader,
 ) -> *mut StringHeader {
@@ -78,7 +78,7 @@ pub unsafe extern "C" fn js_argon2_hash_sync(
 /// argon2.verify(hash, password) -> Promise<boolean>
 ///
 /// Verify a password against an Argon2 hash.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_argon2_verify(
     hash_ptr: *const StringHeader,
     password_ptr: *const StringHeader,
@@ -121,7 +121,7 @@ pub unsafe extern "C" fn js_argon2_verify(
 /// argon2.verifySync(hash, password) -> boolean
 ///
 /// Synchronously verify a password against an Argon2 hash.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_argon2_verify_sync(
     hash_ptr: *const StringHeader,
     password_ptr: *const StringHeader,
@@ -155,7 +155,7 @@ pub unsafe extern "C" fn js_argon2_verify_sync(
 /// argon2.needsRehash(hash) -> boolean
 ///
 /// Check if a hash needs to be rehashed (e.g., due to outdated parameters).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_argon2_needs_rehash(hash_ptr: *const StringHeader) -> i32 {
     let hash_str = match string_from_header(hash_ptr) {
         Some(h) => h,

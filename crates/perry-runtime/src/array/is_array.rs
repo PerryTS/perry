@@ -2,7 +2,7 @@
 
 /// Check if a value is an array (Array.isArray)
 /// Returns a NaN-boxed TAG_TRUE/TAG_FALSE JS boolean per JS semantics.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_is_array(value: f64) -> f64 {
     use crate::gc::{GcHeader, GC_HEADER_SIZE};
     use crate::value::JSValue;

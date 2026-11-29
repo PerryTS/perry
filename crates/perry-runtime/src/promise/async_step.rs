@@ -112,8 +112,9 @@ fn unboxed_closure(h: &crate::gc::RuntimeHandle<'_>) -> ClosurePtr {
 }
 
 /// #7497 (CodeRabbit): shared, rooted tail for `js_async_step_chain`'s three
-/// suspend paths. Each of them crosses `build_async_step_thunks` (two closure
-/// allocations) and, on two of them, `js_promise_resolved` as well, while
+/// suspend paths. Each of them crosses `js_promise_resolved` (on two of them)
+/// and, when the Await reaction cannot hold the activation, `build_async_step_thunks`
+/// (two closure allocations), while
 /// holding the awaited promise, the two fresh thunks and `trap_next` — and
 /// `then_backpatch_result` both STORES into the thunks and RETURNS `trap_next`.
 /// `awaited_in` is the already-known awaited promise (the pending-inner path);
@@ -129,6 +130,22 @@ fn suspend_on_awaited(
     let step_h = scope.root_nanbox_f64(boxed_closure_or_undef(step));
     let trap_h = scope.root_nanbox_f64(boxed_promise_or_undef(trap_next));
     let awaited_in_h = scope.root_nanbox_f64(boxed_promise_or_undef(awaited_in));
+    let awaited = if unboxed_promise(&awaited_in_h).is_null() {
+        make_awaited()
+    } else {
+        unboxed_promise(&awaited_in_h)
+    };
+    let awaited_h = scope.root_nanbox_f64(boxed_promise_or_undef(awaited));
+    // Await steps 3-9: the reaction names the activation itself (see
+    // `await_reaction`); the closure pair below is for the cases it leaves out.
+    if super::await_reaction::can_attach(unboxed_promise(&awaited_h)) {
+        return super::await_reaction::suspend(
+            unboxed_closure(&step_h),
+            unboxed_promise(&trap_h),
+            box_activation,
+            unboxed_promise(&awaited_h),
+        );
+    }
     let (fulfill, reject) = build_async_step_thunks(
         unboxed_closure(&step_h),
         unboxed_promise(&trap_h),
@@ -136,12 +153,6 @@ fn suspend_on_awaited(
     );
     let fulfill_h = scope.root_nanbox_f64(boxed_closure_or_undef(fulfill));
     let reject_h = scope.root_nanbox_f64(boxed_closure_or_undef(reject));
-    let awaited = if unboxed_promise(&awaited_in_h).is_null() {
-        make_awaited()
-    } else {
-        unboxed_promise(&awaited_in_h)
-    };
-    let awaited_h = scope.root_nanbox_f64(boxed_promise_or_undef(awaited));
     then_backpatch_result(
         unboxed_promise(&awaited_h),
         unboxed_closure(&fulfill_h),
@@ -150,7 +161,7 @@ fn suspend_on_awaited(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_resolved(value: f64) -> *mut Promise {
     bump(&MT_PROMISE_RESOLVED_COUNT);
     let value = adapt_foreign_promise_value(value);
@@ -298,7 +309,7 @@ pub fn js_promise_resolved_catching(value: f64) -> Result<*mut Promise, f64> {
 ///
 /// Falls back to the unfused sequence when `value` is a real Promise
 /// or could be a thenable — those need the proper assimilation path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_resolved_then(
     value: f64,
     on_fulfilled: ClosurePtr,
@@ -370,9 +381,10 @@ pub extern "C" fn js_promise_resolved_then(
             // has ever been installed on ANY value, so this costs nothing
             // in the steady-state await path this fast path exists for.
             let inner_addr = inner as usize;
-            if super::promise_has_own_property(inner_addr, "then")
-                || super::promise_has_own_constructor(inner_addr)
-                || super::then::promise_inherited_user_then(inner_addr).is_some()
+            if !super::then::promise_has_intrinsic_layout(inner_addr)
+                && (super::promise_has_own_property(inner_addr, "then")
+                    || super::promise_has_own_constructor(inner_addr)
+                    || super::then::promise_inherited_user_then(inner_addr).is_some())
             {
                 bump(&MT_FAST_PATH_MISS);
                 // `Promise.resolve(inner)` is `inner` only when its
@@ -511,7 +523,7 @@ fn promise_reads_own_constructor(value: f64) -> bool {
     super::promise_has_own_constructor(inner as usize)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_step_chain(value: f64, step_closure: ClosurePtr) -> *mut Promise {
     if let Some(next) = super::settled_step::try_enqueue(value, step_closure) {
         return next;
@@ -801,7 +813,7 @@ pub extern "C" fn js_async_step_chain(value: f64, step_closure: ClosurePtr) -> *
 /// inner via the two-tick job (V8 hop parity; hops.js
 /// `asyncfn-return-resolved-promise` = t0 t1 t2 X in Node) — the #2823
 /// `Promise.resolve(p) === p` identity does not apply to async returns.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_fn_result(value: f64) -> *mut Promise {
     let value = adapt_foreign_promise_value(value);
     if js_value_is_promise(value) != 0 {
@@ -815,7 +827,7 @@ pub extern "C" fn js_async_fn_result(value: f64) -> *mut Promise {
     js_promise_resolved(value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_step_done(value: f64, step_closure: ClosurePtr) -> *mut Promise {
     // PR #1004 followup (sibling to js_async_step_chain): adapt a
     // JS_HANDLE_TAG V8 Promise into a native Promise before storing it
@@ -939,7 +951,7 @@ fn resolve_trap_next_with_adoption(target: *mut Promise, value: f64) {
 /// slot. Safe to call only from inside a step body (or from any code
 /// known to run inside `Task::AsyncStep` dispatch or
 /// `js_async_first_call`); returns null otherwise.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_get_current_step_closure() -> *mut crate::closure::ClosureHeader {
     let trap = INLINE_TRAP.with(|c| c.get());
     trap.current_step as *mut crate::closure::ClosureHeader
@@ -957,7 +969,7 @@ pub extern "C" fn js_get_current_step_closure() -> *mut crate::closure::ClosureH
 /// Takes the closure NaN-boxed (the HIR caller passes it via a
 /// regular Expr) and returns the closure's own return value
 /// (typically a Promise pointer NaN-boxed by the step body).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_first_call(step_closure_nanbox: f64) -> f64 {
     let ptr = crate::value::js_nanbox_get_pointer(step_closure_nanbox)
         as *mut crate::closure::ClosureHeader;
@@ -1010,7 +1022,7 @@ pub extern "C" fn js_async_first_call(step_closure_nanbox: f64) -> f64 {
 /// uncaught throw). The `trap_next = null` reset mirrors `js_async_first_call`
 /// so a nested async fn/gen the body invokes cannot prematurely settle THIS
 /// activation's result promise; `prev` is restored on exit for composition.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_generator_resume(
     step_closure_nanbox: f64,
     value: f64,
@@ -1399,7 +1411,7 @@ fn iterator_value_for_from_async(holder: f64, source: f64) -> Option<f64> {
 /// before appending; an array-like's elements are also awaited before
 /// mapping, while an iterable's values arrive through the async iterator
 /// protocol (a sync iterable's through `CreateAsyncFromSyncIterator`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_from_async(input: f64, map_fn: f64, this_arg: f64) -> f64 {
     array_from_async_full(undefined_value(), input, map_fn, this_arg)
 }

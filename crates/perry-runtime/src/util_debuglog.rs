@@ -243,7 +243,7 @@ extern "C" fn logger_thunk(
 }
 
 /// `util.debuglog(section[, callback])` -> logger function.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_debuglog(section: f64, callback: f64) -> f64 {
     let section_js = JSValue::from_bits(section.to_bits());
     if section_js.is_undefined() || section_js.is_null() {

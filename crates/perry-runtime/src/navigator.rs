@@ -114,7 +114,7 @@ fn navigator_language() -> String {
 /// values are computed by the getter on first access and kept in the
 /// instance's private fields, as Node's `#languages` / `#availableParallelism`
 /// / `#locks` (`lib/internal/navigator.js`). Nothing is read from the host here.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_navigator_object() -> f64 {
     let ctor = crate::object::builtin_value_core("Navigator");
     navigator_object_with_constructor(ctor)
@@ -372,8 +372,8 @@ mod tests {
         fn set(lc_all: Option<&str>, lang: Option<&str>) {
             for (key, value) in [("LC_ALL", lc_all), ("LANG", lang)] {
                 match value {
-                    Some(value) => std::env::set_var(key, value),
-                    None => std::env::remove_var(key),
+                    Some(value) => unsafe { std::env::set_var(key, value) },
+                    None => unsafe { std::env::remove_var(key) },
                 }
             }
         }
@@ -383,8 +383,8 @@ mod tests {
         fn drop(&mut self) {
             for (key, value) in &self.0 {
                 match value {
-                    Some(value) => std::env::set_var(key, value),
-                    None => std::env::remove_var(key),
+                    Some(value) => unsafe { std::env::set_var(key, value) },
+                    None => unsafe { std::env::remove_var(key) },
                 }
             }
         }

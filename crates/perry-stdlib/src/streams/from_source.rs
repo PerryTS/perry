@@ -19,26 +19,26 @@ use super::{
 // actually needs a Blob/Response went through `web-fetch` anyway. (#5174:
 // these track `fetch.rs`, which moved from `http-client` to `web-fetch`.)
 #[cfg(feature = "web-fetch")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_from_blob(blob_id: f64) -> f64 {
     let bytes = crate::fetch::blob_bytes_clone(blob_id as usize).unwrap_or_default();
     alloc_readable_from_bytes(bytes).value()
 }
 
 #[cfg(not(feature = "web-fetch"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_from_blob(_blob_id: f64) -> f64 {
     alloc_readable_from_bytes(Vec::new()).value()
 }
 
 #[cfg(feature = "web-fetch")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_from_response(resp_id: f64) -> f64 {
     crate::fetch::response_body_stream(resp_id as usize)
 }
 
 #[cfg(not(feature = "web-fetch"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_from_response(_resp_id: f64) -> f64 {
     alloc_readable_from_bytes(Vec::new()).value()
 }
@@ -249,7 +249,7 @@ pub(super) unsafe fn chunks_from_async_iterable(value: f64) -> Option<ReadableFr
 /// iterators preserve a terminal rejection after any chunks already yielded.
 /// Each element becomes one chunk so `getReader().read()` / `for await` yield
 /// them in order, then `done`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_from_iterable(value: f64) -> f64 {
     ensure_gc_registered();
     let ptr_addr = ptr_addr_from_nanbox(value);
@@ -318,7 +318,7 @@ pub unsafe extern "C" fn js_readable_stream_from_iterable(value: f64) -> f64 {
 /// `js_register_jsx_render_stream` from `js_stdlib_init_dispatch` when
 /// `bundled-streams` is linked; absent that, the runtime thunk returns the
 /// rendered HTML node directly (degraded but usable).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_jsx_render_stream_from_value(html_value: f64) -> f64 {
     // The array allocation can collect: root the HTML string across it.
     let base = provider_call!(provider_js_ffi_root_scope_enter());

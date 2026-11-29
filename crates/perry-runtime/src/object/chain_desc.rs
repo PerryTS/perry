@@ -39,6 +39,22 @@ pub(crate) mod act {
     pub(crate) const TEXT: u8 = 7;
 }
 
+/// What a `[[Set]]` of the key on a receiver that does not own it does at
+/// the holder (OrdinarySet steps 2-3), read from the holder's own key entry
+/// at build. Zero is the conservative answer: the hop walk decides.
+pub(crate) mod store {
+    /// The hop walk from the holder answers (a private entry, a holder whose
+    /// attributes do not live in its keys, an empty bucket).
+    pub(crate) const WALK: u8 = 0;
+    /// Plain writable data: the store adds an own data property to the
+    /// receiver (a shadowing add), unless the holder's slot is a hole.
+    pub(crate) const ADD: u8 = 1;
+    /// Non-writable data: `[[Set]]` returns false.
+    pub(crate) const REJECT: u8 = 2;
+    /// An accessor: the pair in the holder's slot names the setter.
+    pub(crate) const PAIR: u8 = 3;
+}
+
 /// Overflow-location bit in `ChainEntry::loc`.
 pub(crate) const LOC_OVF: u32 = 1 << 31;
 /// The empty bucket's key word: no property key has all-zero bits.
@@ -61,7 +77,12 @@ pub(crate) struct ChainEntry {
     /// The holder's key is an enumerable string key (for-in visible), read
     /// from the holder's own attributes at build.
     pub(crate) enumerable: bool,
+    /// The store answer at the holder ([`store`]), in the entry's padding.
+    pub(crate) store: u8,
 }
+
+// The store byte lives in the padding: an entry stays 32 bytes.
+const _: () = assert!(std::mem::size_of::<ChainEntry>() == 32);
 
 const EMPTY_ENTRY: ChainEntry = ChainEntry {
     key_bits: EMPTY_KEY,
@@ -71,6 +92,7 @@ const EMPTY_ENTRY: ChainEntry = ChainEntry {
     load: 0,
     act: 0,
     enumerable: false,
+    store: store::WALK,
 };
 
 /// Immutable once published. `entries[mask + 1]` trail the header.
@@ -130,15 +152,19 @@ pub(crate) struct OwnKey {
     pub(crate) act: u8,
     /// An enumerable string key (for-in visible).
     pub(crate) enumerable: bool,
+    /// The store answer at this holder ([`store`]).
+    pub(crate) store: u8,
 }
 
-/// The answer of one lookup.
+/// The answer of one lookup. A hit names the entry in the desc itself: the
+/// desc is immutable while published and freed only after its slot names
+/// another, and a read runs no user code between the lookup and its use.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Found {
     /// Nearest holder of the key.
-    Hit(ChainEntry),
+    Hit(*const ChainEntry),
     /// A TEXT entry with the same hash: the exact compare decides (cold).
-    Text(ChainEntry),
+    Text(*const ChainEntry),
     /// Not on the chain below `boundary`; null boundary = proven absent.
     Miss(*mut ChainNode),
 }
@@ -164,30 +190,66 @@ impl ChainDesc {
         }
     }
 
-    /// The read leaf: one exact lookup. Typically one probe.
+    /// The read leaf: one exact lookup. Typically one probe: the first
+    /// bucket is answered inline, a longer probe continues in `lookup_rest`.
     #[inline(always)]
     pub(crate) unsafe fn lookup(d: *const ChainDesc, key_bits: u64, hash: u64) -> Found {
+        match Self::lookup_first(d, key_bits, hash) {
+            Some(f) => f,
+            None => Self::lookup_rest(d, key_bits, hash),
+        }
+    }
+
+    /// The first bucket's answer: the key, or empty. None = the probe goes
+    /// on (`lookup_rest`). Out-of-line callers of the rest keep the leaf
+    /// that inlines this free of saved registers.
+    #[inline(always)]
+    pub(crate) unsafe fn lookup_first(
+        d: *const ChainDesc,
+        key_bits: u64,
+        hash: u64,
+    ) -> Option<Found> {
+        let e = Self::entries(d).add(hash as usize & (*d).mask as usize);
+        // A site key is an atom, a TEXT entry's key is not: equal bits
+        // are a hit (a TEXT entry so named walks, which is exact).
+        if (*e).key_bits == key_bits {
+            return Some(if (*e).act != act::TEXT {
+                Found::Hit(e)
+            } else {
+                Found::Text(e)
+            });
+        }
+        if (*e).key_bits == EMPTY_KEY {
+            return Some(Found::Miss((*d).boundary));
+        }
+        None
+    }
+
+    /// The probe past the first bucket, whose key is neither `key_bits` nor
+    /// empty: its TEXT test, then the next buckets in order, as in `lookup`.
+    #[cold]
+    #[inline(never)]
+    pub(crate) unsafe fn lookup_rest(d: *const ChainDesc, key_bits: u64, hash: u64) -> Found {
         let mask = (*d).mask as usize;
         let es = Self::entries(d);
         let mut b = hash as usize & mask;
         loop {
-            let e = &*es.add(b);
-            // A site key is an atom, a TEXT entry's key is not: equal bits
-            // are a hit (a TEXT entry so named walks, which is exact).
-            if e.key_bits == key_bits {
-                return if e.act != act::TEXT {
-                    Found::Hit(*e)
-                } else {
-                    Found::Text(*e)
-                };
-            }
-            if e.key_bits == EMPTY_KEY {
-                return Found::Miss((*d).boundary);
-            }
-            if e.act == act::TEXT && e.hash32 == hash as u32 {
-                return Found::Text(*e);
+            let e = es.add(b);
+            if (*e).act == act::TEXT && (*e).hash32 == hash as u32 {
+                return Found::Text(e);
             }
             b = (b + 1) & mask;
+            let e = es.add(b);
+            if (*e).key_bits == key_bits {
+                return if (*e).act != act::TEXT {
+                    Found::Hit(e)
+                } else {
+                    Found::Text(e)
+                };
+            }
+            if (*e).key_bits == EMPTY_KEY {
+                return Found::Miss((*d).boundary);
+            }
         }
     }
 
@@ -276,6 +338,7 @@ pub(crate) unsafe fn build(node: *mut ChainNode, own: &[OwnKey]) -> *const Chain
                 load: k.load,
                 act: k.act,
                 enumerable: k.enumerable,
+                store: k.store,
             })
             .chain(
                 inherited

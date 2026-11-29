@@ -114,7 +114,7 @@ fn make_fallback_root_view() -> Retained<UIView> {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_visionos_root_view() -> i64 {
     ensure_runtime_services_started();
 
@@ -136,7 +136,7 @@ pub extern "C" fn perry_visionos_root_view() -> i64 {
 }
 
 // Raw ObjC runtime FFI for dynamic class registration
-extern "C" {
+unsafe extern "C" {
     fn objc_allocateClassPair(
         superclass: *const std::ffi::c_void,
         name: *const i8,
@@ -246,7 +246,7 @@ pub fn app_run(_app_handle: i64) {
     // Register UI function pointers for geisterhand dispatch
     #[cfg(feature = "geisterhand")]
     {
-        extern "C" {
+        unsafe extern "C" {
             fn perry_geisterhand_register_state_set(f: extern "C" fn(i64, f64));
             fn perry_geisterhand_register_screenshot_capture(
                 f: extern "C" fn(*mut usize) -> *mut u8,
@@ -298,7 +298,7 @@ thread_local! {
     static TIMER_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_run_stdlib_pump();
     fn js_promise_run_microtasks() -> i32;
     fn js_nanbox_get_pointer(value: f64) -> i64;
@@ -344,7 +344,7 @@ define_class!(
                     js_gc_step_us(2_000, std::ptr::null_mut());
                     #[cfg(feature = "geisterhand")]
                     {
-                        extern "C" { fn perry_geisterhand_pump(); }
+                        unsafe extern "C" { fn perry_geisterhand_pump(); }
                         perry_geisterhand_pump();
                     }
                 }
@@ -653,7 +653,7 @@ pub fn set_timer(interval_ms: f64, callback: f64) {
     }
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_register_show_toast_handler(f: extern "C" fn(msg_ptr: *const u8, msg_len: usize));
     fn js_register_set_text_handler(
         f: extern "C" fn(id_ptr: *const u8, id_len: usize, val_ptr: *const u8, val_len: usize),

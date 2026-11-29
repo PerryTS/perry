@@ -140,9 +140,26 @@ pub(super) fn compose(
                     let first = if has_arguments { 0 } else { sg.params.len() };
                     let rest_store = (sg.rest != NO_NODE).then(|| (m.anon_store_site(), first));
                     // With no spread argument, argument `i` is the rest
-                    // array's index `i - n` (`Model::rest_elem_node`).
+                    // array's index `i - n` (`Model::rest_elem_node`); rule
+                    // ARGS-POS: an `arguments` object that is the run's rest
+                    // node holds argument `i` at index `i` (10.4.4.6 /
+                    // 10.4.4.7 CreateDataProperty).
                     let call = &s.calls[*ci].1;
-                    let slot_keys: Vec<Key> = match call.spread.is_empty() && !has_arguments {
+                    let rest_is_args = m.funcs[g as usize]
+                        .arguments
+                        .is_some_and(|a| m.funcs[g as usize].rest == Some(a.0));
+                    let exact = !has_arguments || rest_is_args;
+                    // Rule SPREAD-POS (`Model::spread_pos_bind`): the one
+                    // spread's positional reads, under the constant index
+                    // of each parameter after the plain arguments.
+                    let spread_pos = call.spread_pos.filter(|_| call.spread.len() == 1).map(|args| {
+                        let lits = (0..sg.params.len().saturating_sub(args.fixed as usize))
+                            .map(|k| m.index_literal(k as u32))
+                            .collect::<Vec<_>>();
+                        SpreadPos { args, lits }
+                    });
+                    let call = &s.calls[*ci].1;
+                    let slot_keys: Vec<Key> = match call.spread.is_empty() && exact {
                         true => (first..call.args.len().max(first))
                             .map(|i| Key::Named(m.atom(&format!("[[Index{}]]", i - first))))
                             .collect(),
@@ -169,6 +186,7 @@ pub(super) fn compose(
                         &slot_keys,
                         rp,
                         at,
+                        spread_pos.as_ref(),
                     );
                     any = true;
                     n += 1;
@@ -182,6 +200,14 @@ pub(super) fn compose(
     }
     m.sum.ncomposed = n;
     (n, order.len())
+}
+
+/// Rule SPREAD-POS: a call's one spread, after `fixed` plain arguments:
+/// the internal keys of its `spread-args` token and the constant index key
+/// node of each parameter after the plain ones (`Model::index_literal`).
+pub(super) struct SpreadPos {
+    args: crate::model::SpreadPosArgs,
+    lits: Vec<NodeId>,
 }
 
 /// Copy `g`'s summary into `s` over fresh slots and wire call `ci`'s
@@ -208,6 +234,7 @@ pub(super) fn expand(
     slot_keys: &[Key],
     ret_param: Option<usize>,
     at: Option<(u32, u32)>,
+    spread_pos: Option<&SpreadPos>,
 ) {
     let off = s.nslots;
     let coff = s.calls.len() as u32;
@@ -331,12 +358,47 @@ pub(super) fn expand(
                 },
             ));
         }
+        let Some(sp_pos) = spread_pos else {
+            for (i, ds) in dsts.iter().enumerate() {
+                if caps.get(i).copied().flatten().is_some() {
+                    continue;
+                }
+                for &d in ds {
+                    s.edges.push((elems, d));
+                }
+            }
+            continue;
+        };
+        // Rule SPREAD-POS (`Model::spread_pos_bind`): the call's own List
+        // binds by position from the call's nodes, any other token the join.
+        let fixed = sp_pos.args.fixed;
+        let other = fresh(s);
+        s.cons.push((sp, Cons::SpreadForeign { tm: sp_pos.args.tm, dst: other }));
+        let other_elems = fresh(s);
+        s.cons.push((other, Cons::Load { key: elem, dst: other_elems }));
+        let (joined, src) = (sp_pos.args.joined, sp_pos.args.src);
         for (i, ds) in dsts.iter().enumerate() {
             if caps.get(i).copied().flatten().is_some() {
                 continue;
             }
+            let lit = (i as u32)
+                .checked_sub(fixed)
+                .and_then(|k| sp_pos.lits.get(k as usize).copied());
             for &d in ds {
-                s.edges.push((elems, d));
+                s.edges.push((other_elems, d));
+                if let Some(idx) = lit {
+                    s.edges.push((joined, d));
+                    s.cons.push((
+                        src,
+                        Cons::IdxLoad {
+                            idx,
+                            dst: d,
+                            shape: 0,
+                            enumerable: false,
+                            kept: false,
+                        },
+                    ));
+                }
             }
         }
     }

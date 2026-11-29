@@ -28,7 +28,7 @@ pub fn response_bytes_clone(resp_id: usize) -> Option<Vec<u8>> {
 /// `blob.stream()` — returns a single-chunk ReadableStream handle (f64,
 /// numeric registry id) over the blob's byte payload. Closes the stream
 /// after the one chunk is delivered.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_blob_stream(handle: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     let id = handle_id(handle);
@@ -89,7 +89,7 @@ pub(crate) fn response_body_stream(resp_id: usize) -> f64 {
 /// returned handle is a stream-band registry handle (`streams::stream_value`)
 /// so the #1545 runtime machinery answers `typeof`/`instanceof`/method
 /// dispatch; `null` when the response has no body. (#1650)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_response_body(handle: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     response_body_stream(handle_id(handle))
@@ -102,7 +102,7 @@ pub unsafe extern "C" fn js_response_body(handle: f64) -> f64 {
 /// factory) and `init.headers` (a Headers handle; user headers are applied
 /// first, then `content-type` defaults to `application/json` only if the init
 /// didn't already set it). The value is passed as NaN-boxed JSValue bits (f64).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_response_static_json(
     value: f64,
     init_status: f64,
@@ -111,7 +111,7 @@ pub unsafe extern "C" fn js_response_static_json(
 ) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[value, init_status, headers_handle]);
     // Stringify via runtime (type_hint 1 = object)
-    extern "C" {
+    unsafe extern "C" {
         fn js_json_stringify(value: f64, type_hint: u32) -> *mut StringHeader;
     }
     let str_ptr = js_json_stringify(value, 1);
@@ -141,7 +141,7 @@ pub unsafe extern "C" fn js_response_static_json(
 }
 
 /// Response.redirect(url, status) — static method. Allocates a redirect response.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_response_static_redirect(
     url_ptr: *const StringHeader,
     status: f64,

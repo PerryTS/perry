@@ -363,7 +363,7 @@ pub(crate) unsafe fn function_birth_record(
 
 /// Checked fixed-position symbol store, preserving full borrowed-call and
 /// descriptor semantics on a miss. Operands are evaluated exactly once.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn perry_function_family_symbol_set(
     desc: *const PerryLayoutDesc,
     position: u32,

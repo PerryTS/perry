@@ -800,7 +800,7 @@ fn arena_alloc_gc_slow(size: usize, align: usize, obj_type: u8, total: usize) ->
 
 /// Allocate an object of known size from the arena
 /// Returns a properly aligned pointer
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arena_alloc(size: u32) -> *mut u8 {
     arena_alloc(size as usize, 8)
 }

@@ -10,23 +10,51 @@ struct MicrotaskRunDepths {
     jobs: u32,
 }
 
-crate::perry_thread_local! {
-    /// Promise currently being dispatched by the microtask runner after its
-    /// task has been popped from TASK_QUEUE. While user callbacks run this is
-    /// the mutable root that lets copied-minor rewrite the promise pointer
-    /// before the runner reads `.next` for settlement or exception routing.
-    pub(super) static CURRENT_MICROTASK_PROMISE: std::cell::Cell<*mut Promise>
-        = const { std::cell::Cell::new(std::ptr::null_mut()) };
+/// The frame of a dispatched job while it runs: the words of its popped
+/// `Task` that the dispatch still needs after a call that can collect.
+///
+/// `RUNNING_JOBS` holds one per running job, innermost last: a drain started
+/// inside a job (the `await` busy-wait, a hook) pushes its own job above it
+/// and pops it before control returns, so the dispatching arm's frame is
+/// always the last one. The stack is a scanned root, so the arm holds no
+/// handle scope and saves no TLS cells: it re-reads its words from the frame
+/// after every call that can collect (`job`). The frames are also what the
+/// throw landing reads: the frame above the runner's base is the job that
+/// threw.
+#[derive(Clone, Copy)]
+pub(super) struct RunningJob {
+    /// The reacting promise of a `Task::Promise` job (its `next` is
+    /// rejected when the callback throws); null for the other kinds.
+    pub(super) promise: *mut Promise,
+    /// The callback (or async step) while it is invoked; null once it has
+    /// returned and for a propagation job.
+    pub(super) callback: ClosurePtr,
+    /// The argument, then the callback's result (a `Task::Microtask`'s
+    /// resource).
+    pub(super) value: f64,
+    /// The capability promise the job settles.
+    pub(super) next: *mut Promise,
+    /// The job's async resource token (scanned like the queued entry's).
+    pub(super) token: u64,
+    /// `INLINE_TRAP` as the job found it; restored when it ends or throws.
+    pub(super) saved_trap: InlineTrap,
+    /// Whether the job switched the async context (`enter_job_context`).
+    pub(super) entered_context: bool,
+}
 
-    /// Active callback/value/next tuple for a popped microtask. Task queue
-    /// entries stop being roots as soon as they are popped, but callback
-    /// dispatch can run arbitrary JS and GC before the runner settles `next`.
-    pub(super) static CURRENT_MICROTASK_CALLBACK: std::cell::Cell<ClosurePtr>
-        = const { std::cell::Cell::new(std::ptr::null()) };
-    pub(super) static CURRENT_MICROTASK_VALUE: std::cell::Cell<f64>
-        = const { std::cell::Cell::new(0.0) };
-    pub(super) static CURRENT_MICROTASK_NEXT: std::cell::Cell<*mut Promise>
-        = const { std::cell::Cell::new(std::ptr::null_mut()) };
+/// Per-runner boundaries, kept in TLS (see `RUNNER_BASES`).
+#[derive(Clone, Copy)]
+struct RunnerBase {
+    /// `ASYNC_BOX_EXECUTION_REFS` depth when the runner began.
+    box_refs: u32,
+    /// `RUNNING_JOBS` depth when the runner began.
+    jobs: u32,
+}
+
+crate::perry_thread_local! {
+    /// The frames of the running jobs, innermost last (see `RunningJob`).
+    pub(super) static RUNNING_JOBS: RefCell<Vec<RunningJob>> =
+        const { RefCell::new(Vec::new()) };
 
     /// Nesting depths for `js_promise_run_microtasks` on this thread.
     ///
@@ -51,14 +79,284 @@ crate::perry_thread_local! {
     /// ticks queued at top level wait for the checkpoint to finish; #788).
     static ESM_EVAL_CHECKPOINT_PENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 
-    /// Saved `ASYNC_BOX_EXECUTION_REFS` depths for nested microtask runners.
+    /// Saved `ASYNC_BOX_EXECUTION_REFS` and `RUNNING_JOBS` depths for nested
+    /// microtask runners.
     /// This state must not live in a Rust stack local: `longjmp` re-enters the
     /// runner at `setjmp`, and optimized Linux builds may have reused that
     /// local's stack slot while the protected callback was running (#8937).
     /// Keeping the boundary out of the jumped-over frame also preserves the
     /// distinct owner boundary of each re-entrant runner.
-    static ASYNC_BOX_EXECUTION_REF_BASES: std::cell::RefCell<Vec<u32>> =
+    static RUNNER_BASES: std::cell::RefCell<Vec<RunnerBase>> =
         const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The thread-locals a job dispatch touches, resolved once per entry to
+/// `pump_protected` rather than on every access of every job. A thread-local's
+/// address is fixed for the life of its thread; these never leave the drain's
+/// frame, and a landing re-enters `pump_protected`, which resolves them again
+/// (no Rust local survives a landing, #8937).
+#[derive(Clone, Copy)]
+struct PumpTls {
+    frames: *const RefCell<Vec<RunningJob>>,
+    trap: *const std::cell::Cell<InlineTrap>,
+    box_refs: *const RefCell<Vec<*mut crate::r#box::AsyncBoxActivation>>,
+    queue: *const RefCell<std::collections::VecDeque<Task>>,
+    active: crate::async_context::ActiveContextCell,
+}
+
+/// The words of the dispatching frame a job reads back after its callback.
+#[derive(Clone, Copy)]
+struct FrameWords {
+    promise: *mut Promise,
+    value: f64,
+    next: *mut Promise,
+    saved_trap: InlineTrap,
+}
+
+impl PumpTls {
+    #[inline(always)]
+    fn resolve() -> Self {
+        PumpTls {
+            frames: RUNNING_JOBS.with(|c| c as *const _),
+            trap: INLINE_TRAP.with(|c| c as *const _),
+            box_refs: ASYNC_BOX_EXECUTION_REFS.with(|c| c as *const _),
+            queue: TASK_QUEUE.with(|c| c as *const _),
+            active: crate::async_context::ActiveContextCell::resolve(),
+        }
+    }
+
+    #[inline(always)]
+    fn frames(&self) -> &RefCell<Vec<RunningJob>> {
+        // SAFETY: this thread's RUNNING_JOBS (see the type).
+        unsafe { &*self.frames }
+    }
+
+    #[inline(always)]
+    fn trap(&self) -> &std::cell::Cell<InlineTrap> {
+        // SAFETY: this thread's INLINE_TRAP (see the type).
+        unsafe { &*self.trap }
+    }
+
+    #[inline(always)]
+    fn queue(&self) -> &RefCell<std::collections::VecDeque<Task>> {
+        // SAFETY: this thread's TASK_QUEUE (see the type).
+        unsafe { &*self.queue }
+    }
+
+    #[inline(always)]
+    fn push_box_ref(&self, activation: *mut crate::r#box::AsyncBoxActivation) {
+        // SAFETY: this thread's ASYNC_BOX_EXECUTION_REFS (see the type).
+        unsafe { (*self.box_refs).borrow_mut().push(activation) };
+    }
+
+    #[inline(always)]
+    fn pop_box_ref(&self, expected: *mut crate::r#box::AsyncBoxActivation) {
+        // SAFETY: as `push_box_ref`.
+        let actual = unsafe { (*self.box_refs).borrow_mut().pop() }.unwrap_or(std::ptr::null_mut());
+        debug_assert_eq!(actual, expected);
+    }
+
+    /// Push the frame of a job just popped from `TASK_QUEUE`. Nothing between
+    /// the pop and this push can collect.
+    #[inline(always)]
+    fn begin_job(
+        &self,
+        promise: *mut Promise,
+        callback: ClosurePtr,
+        value: f64,
+        next: *mut Promise,
+        token: u64,
+    ) {
+        let saved_trap = self.trap().get();
+        self.frames().borrow_mut().push(RunningJob {
+            promise,
+            callback,
+            value,
+            next,
+            token,
+            saved_trap,
+            entered_context: false,
+        });
+    }
+
+    /// The dispatching arm's frame (the innermost one). Never held across a call.
+    #[inline(always)]
+    fn job<R>(&self, f: impl FnOnce(&mut RunningJob) -> R) -> R {
+        f(self
+            .frames()
+            .borrow_mut()
+            .last_mut()
+            .expect("running job frame"))
+    }
+
+    /// Read the frame back after a call that could collect: the callback's
+    /// result goes into it (rooted there across what follows), and the words
+    /// the tail needs come out in the same access. `done` nulls the callback
+    /// (the job is no longer invoking it).
+    #[inline(always)]
+    fn settle_frame(&self, result: f64, done: bool) -> FrameWords {
+        self.job(|j| {
+            j.value = result;
+            if done {
+                j.callback = std::ptr::null();
+            }
+            FrameWords {
+                promise: j.promise,
+                value: j.value,
+                next: j.next,
+                saved_trap: j.saved_trap,
+            }
+        })
+    }
+
+    /// The frame's words as they are now (after a further call that could collect).
+    #[inline(always)]
+    fn reread_frame(&self, done: bool) -> FrameWords {
+        self.job(|j| {
+            if done {
+                j.callback = std::ptr::null();
+            }
+            FrameWords {
+                promise: j.promise,
+                value: j.value,
+                next: j.next,
+                saved_trap: j.saved_trap,
+            }
+        })
+    }
+
+    #[inline(always)]
+    fn end_job(&self) {
+        self.frames().borrow_mut().pop();
+    }
+
+    /// HostEnqueuePromiseJob runs a job in its captured context. When neither
+    /// the job's snapshot nor the active context has entries, entering would
+    /// replace an empty context with an empty one (the job domain is kept
+    /// either way), so the job runs in the active context as it is.
+    /// Returns whether the job switched contexts (also kept in its frame for
+    /// the throw landing); a plain word the dispatch keeps across its calls.
+    #[inline(always)]
+    fn enter_job_context(&self, snapshot: AsyncContextSnapshot) -> bool {
+        if self.active.job_runs_here(&snapshot) {
+            #[cfg(perry_gc_instruments)]
+            crate::snap_census::job_enter(snapshot.snap_init);
+            return false;
+        }
+        self.enter_switched_context(snapshot);
+        true
+    }
+
+    #[inline(never)]
+    fn enter_switched_context(&self, snapshot: AsyncContextSnapshot) {
+        enter_microtask_context(snapshot);
+        self.job(|j| j.entered_context = true);
+    }
+
+    /// The tail of `enter_job_context`: restore the context the job replaced,
+    /// or, when it ran in the active one, drop the entries it left there (an
+    /// `enterWith` inside the job), which is what restoring the empty context
+    /// did.
+    #[inline(always)]
+    fn exit_job_context(&self, entered_context: bool) {
+        if entered_context {
+            restore_microtask_context();
+        } else {
+            self.active.clear_entries_left_by_job();
+            crate::snap_census::job_exit();
+        }
+    }
+}
+
+/// async_hooks `before` for a reaction job. The ids are 0 exactly when no
+/// async hook tracks promises (`reaction_ids`), and the hook does nothing for
+/// id 0, so the slot is not called then.
+#[inline(always)]
+fn before_reaction(async_id: u64, trigger_async_id: u64) {
+    if async_id != 0 {
+        crate::async_hook_slots::before_promise(async_id, trigger_async_id);
+    }
+}
+
+/// async_hooks `after` for a reaction job (see `before_reaction`).
+#[inline(always)]
+fn after_reaction(async_id: u64) {
+    if async_id != 0 {
+        crate::async_hook_slots::after_promise(async_id);
+    }
+}
+
+/// `bump` with the drain's profile flag, read once per drain.
+#[inline(always)]
+fn count(prof: bool, counter: &AtomicU64) {
+    if prof {
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Whether a promise/queueMicrotask/async-step callback is executing on this
+/// thread (a re-entrant drain started inside one defers the tick drain).
+#[inline]
+fn callback_job_running() -> bool {
+    RUNNING_JOBS.with(|jobs| jobs.borrow().iter().any(|j| !j.callback.is_null()))
+}
+
+/// The callback the innermost running job is invoking (null when none).
+#[inline]
+pub(super) fn running_job_callback() -> ClosurePtr {
+    RUNNING_JOBS.with(|jobs| {
+        jobs.borrow()
+            .last()
+            .map_or(std::ptr::null(), |j| j.callback)
+    })
+}
+
+/// GC: visit every word of every running job's frame.
+pub(super) fn scan_running_jobs_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
+    RUNNING_JOBS.with(|jobs| {
+        for j in jobs.borrow_mut().iter_mut() {
+            visitor.visit_raw_mut_ptr_slot(&mut j.promise);
+            visitor.visit_raw_const_ptr_slot(&mut j.callback);
+            visitor.visit_nanbox_f64_slot(&mut j.value);
+            visitor.visit_raw_mut_ptr_slot(&mut j.next);
+            crate::async_hook_slots::resource_state::scan_token(&mut j.token, visitor);
+            visitor.visit_raw_mut_ptr_slot(&mut j.saved_trap.trap_next);
+            visitor.visit_usize_slot(&mut j.saved_trap.current_step);
+        }
+    });
+}
+
+#[cfg(test)]
+pub(super) fn test_set_running_jobs(frames: &[(*mut Promise, ClosurePtr, f64, *mut Promise)]) {
+    RUNNING_JOBS.with(|jobs| {
+        let mut jobs = jobs.borrow_mut();
+        jobs.clear();
+        for &(promise, callback, value, next) in frames {
+            jobs.push(RunningJob {
+                promise,
+                callback,
+                value,
+                next,
+                token: 0,
+                saved_trap: InlineTrap::empty(),
+                entered_context: false,
+            });
+        }
+    });
+}
+
+#[cfg(test)]
+pub(super) fn test_running_job(index: usize) -> Option<(usize, usize, u64, usize)> {
+    RUNNING_JOBS.with(|jobs| {
+        jobs.borrow().get(index).map(|j| {
+            (
+                j.promise as usize,
+                j.callback as usize,
+                j.value.to_bits(),
+                j.next as usize,
+            )
+        })
+    })
 }
 
 /// Whether this thread is already executing a microtask pump, including its
@@ -81,7 +379,7 @@ pub(crate) fn microtask_job_drain_active() -> bool {
 
 /// Called once from the compiled entry (before top-level statements) when the
 /// entry module uses import/export syntax — i.e. Node would load it as ESM.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_mark_entry_module_esm() {
     ESM_EVAL_CHECKPOINT_PENDING.with(|c| c.set(true));
 }
@@ -103,7 +401,7 @@ fn reaction_ids(async_id: u64, trigger_async_id: u64) -> (u64, u64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_run_microtasks() -> i32 {
     run_microtasks(MicrotaskDrainMode::AllowTimers)
 }
@@ -120,7 +418,7 @@ pub extern "C" fn js_promise_run_microtasks() -> i32 {
 /// `for await` over a stream, `fs.cp`, `perry_poll` — drain microtasks with a
 /// suspended JS frame on the stack, where a `.catch` two lines further down the
 /// same synchronous stretch has simply not run yet.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_run_microtasks_event_loop() -> i32 {
     // `nodeTiming.loopStart` stops being the "not started" sentinel at the
     // first event-loop turn. The callback-timer tick used to stamp it, which
@@ -134,7 +432,7 @@ pub extern "C" fn js_promise_run_microtasks_event_loop() -> i32 {
 /// The entry's checkpoint after beforeExit. Finish ticks, promise jobs, and
 /// rejection reporting before deciding whether the listener created another
 /// event-loop turn. Leave timers and foreign completions for that turn.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_run_before_exit_checkpoint() -> i32 {
     let mut ran = 0;
     loop {
@@ -168,7 +466,7 @@ static KEEP_PROMISE_RUN_MICROTASKS_EVENT_LOOP: extern "C" fn() -> i32 =
 /// reentrant. Timers are driven separately by `js_await_loop_tick_timers`,
 /// which the codegen await loop calls right after this — see
 /// `MicrotaskDrainMode::AwaitLoop`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_run_microtasks_await_loop() -> i32 {
     run_microtasks(MicrotaskDrainMode::AwaitLoop)
 }
@@ -196,7 +494,8 @@ pub(crate) fn run_poll_callback_checkpoint() {
 pub(crate) fn guest_task_checkpoint() -> i32 {
     debug_assert!(crate::async_context::job_domain::current().is_some());
     let depths = MICROTASK_RUN_DEPTH.with(std::cell::Cell::get);
-    let bases = ASYNC_BOX_EXECUTION_REF_BASES.with(|bases| bases.borrow().len());
+    let bases = RUNNER_BASES.with(|bases| bases.borrow().len());
+    let jobs = RUNNING_JOBS.with(|jobs| jobs.borrow().len());
     let refs = async_box_execution_ref_depth();
     match crate::exception::catch_thrown(|| run_microtasks(MicrotaskDrainMode::MicrotasksOnly)) {
         Ok(count) => count,
@@ -204,7 +503,8 @@ pub(crate) fn guest_task_checkpoint() -> i32 {
             let scope = crate::gc::RuntimeHandleScope::new();
             let error = error.root(&scope);
             unwind_async_box_execution_refs(refs);
-            ASYNC_BOX_EXECUTION_REF_BASES.with(|stack| stack.borrow_mut().truncate(bases));
+            RUNNER_BASES.with(|stack| stack.borrow_mut().truncate(bases));
+            RUNNING_JOBS.with(|frames| frames.borrow_mut().truncate(jobs));
             MICROTASK_RUN_DEPTH.with(|depth| depth.set(depths));
             crate::exception::rethrow_caught(error.caught());
         }
@@ -217,7 +517,7 @@ pub(crate) fn guest_task_checkpoint() -> i32 {
 /// before execution continues, but ticks queued in the same synchronous
 /// stretch wait for the next real tick boundary (event-loop / entry flush) —
 /// Node runs them only after the microtask checkpoint completes (#788).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_run_promise_jobs() -> i32 {
     run_microtasks(MicrotaskDrainMode::PromiseJobsOnly)
 }
@@ -257,7 +557,7 @@ enum MicrotaskDrainMode {
     AwaitLoop,
 }
 
-/// NaN-box a possibly-null promise / closure pointer so it can be parked in a
+/// NaN-box a possibly-null promise pointer so it can be parked in a
 /// `RuntimeHandleScope` (#7497). NaN-boxed rather than `root_raw_*_ptr` because
 /// reading a raw handle back needs `get_raw_*_ptr`, which
 /// `scripts/raw_handle_debt.py` counts; the NaN-boxed round trip is free and is
@@ -272,31 +572,12 @@ fn boxed_promise(p: *mut Promise) -> f64 {
 }
 
 #[inline]
-fn boxed_closure(c: ClosurePtr) -> f64 {
-    if c.is_null() {
-        f64::from_bits(crate::value::TAG_UNDEFINED)
-    } else {
-        crate::value::js_nanbox_pointer(c as i64)
-    }
-}
-
-#[inline]
 fn rooted_promise(h: &crate::gc::RuntimeHandle<'_>) -> *mut Promise {
     let v = h.get_nanbox_f64();
     if v.to_bits() == crate::value::TAG_UNDEFINED {
         std::ptr::null_mut()
     } else {
         crate::value::js_nanbox_get_pointer(v) as *mut Promise
-    }
-}
-
-#[inline]
-fn rooted_closure(h: &crate::gc::RuntimeHandle<'_>) -> ClosurePtr {
-    let v = h.get_nanbox_f64();
-    if v.to_bits() == crate::value::TAG_UNDEFINED {
-        std::ptr::null()
-    } else {
-        crate::value::js_nanbox_get_pointer(v) as ClosurePtr
     }
 }
 
@@ -328,7 +609,14 @@ fn run_microtasks(mode: MicrotaskDrainMode) -> i32 {
     }
     let async_box_ref_depth = u32::try_from(async_box_execution_ref_depth())
         .expect("microtask execution-ref depth overflow");
-    ASYNC_BOX_EXECUTION_REF_BASES.with(|bases| bases.borrow_mut().push(async_box_ref_depth));
+    let running_jobs = u32::try_from(RUNNING_JOBS.with(|jobs| jobs.borrow().len()))
+        .expect("running job depth overflow");
+    RUNNER_BASES.with(|bases| {
+        bases.borrow_mut().push(RunnerBase {
+            box_refs: async_box_ref_depth,
+            jobs: running_jobs,
+        })
+    });
     let reentrant = MICROTASK_RUN_DEPTH.with(|depth| {
         let mut current = depth.get();
         let reentrant = current.pump > 0;
@@ -407,12 +695,16 @@ fn run_microtasks(mode: MicrotaskDrainMode) -> i32 {
         finish_gc_boundary();
     }
 
-    ASYNC_BOX_EXECUTION_REF_BASES.with(|bases| {
+    RUNNER_BASES.with(|bases| {
         let base = bases
             .borrow_mut()
             .pop()
             .expect("microtask execution-ref boundary");
-        debug_assert_eq!(async_box_execution_ref_depth(), base as usize);
+        debug_assert_eq!(async_box_execution_ref_depth(), base.box_refs as usize);
+        debug_assert_eq!(
+            RUNNING_JOBS.with(|jobs| jobs.borrow().len()),
+            base.jobs as usize
+        );
     });
 
     MICROTASK_RUN_DEPTH.with(|depth| {
@@ -479,6 +771,26 @@ fn finish_gc_boundary() {
 /// a local.
 fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: &mut i32) {
     if landed {
+        // A job that threw while running in the active context (see
+        // `enter_job_context`) left any `enterWith` entries there. Drop them
+        // BEFORE the entered contexts unwind, so that when an enclosing job
+        // did switch contexts its saved one is what the unwinding restores.
+        let left_active = RUNNER_BASES.with(|bases| {
+            let base = bases
+                .borrow()
+                .last()
+                .expect("microtask execution-ref boundary")
+                .jobs as usize;
+            RUNNING_JOBS.with(|jobs| {
+                jobs.borrow()
+                    .get(base..)
+                    .is_some_and(|frames| frames.iter().any(|frame| !frame.entered_context))
+            })
+        });
+        if left_active {
+            crate::async_context::clear_entries_left_by_job();
+            crate::snap_census::job_exit();
+        }
         restore_all_microtask_contexts();
         crate::builtins::restore_queued_microtask_contexts();
         // A microtask's callback threw and unwound here. Read the
@@ -487,11 +799,7 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
         // the next trap of the drain.
         let exc = crate::exception::pending_exception();
         crate::exception::js_clear_exception();
-        let cur = CURRENT_MICROTASK_PROMISE.with(|c| c.replace(std::ptr::null_mut()));
-        CURRENT_MICROTASK_CALLBACK.with(|c| c.set(std::ptr::null()));
-        CURRENT_MICROTASK_VALUE.with(|c| c.set(0.0));
-        CURRENT_MICROTASK_NEXT.with(|c| c.set(std::ptr::null_mut()));
-        let unwound_trap = INLINE_TRAP.with(|c| c.replace(InlineTrap::empty()));
+        let unwound_trap = INLINE_TRAP.with(|c| c.get());
         // `longjmp` bypasses Rust destructors and normal dispatch tails. Drain
         // exactly the activation references acquired since THIS (possibly
         // re-entrant) runner began; an enclosing activation is below the saved
@@ -499,13 +807,23 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
         // Re-read the boundary from TLS after the non-local jump. A Rust local
         // held across a landing is not stable (#8937) — this function's frame
         // was abandoned by the longjmp; only TLS and memory behind `ran` are.
-        let async_box_ref_depth = ASYNC_BOX_EXECUTION_REF_BASES.with(|bases| {
+        let base = RUNNER_BASES.with(|bases| {
             *bases
                 .borrow()
                 .last()
                 .expect("microtask execution-ref boundary")
-        }) as usize;
-        unwind_async_box_execution_refs(async_box_ref_depth);
+        });
+        // The frame above this runner's base is the job that threw; its
+        // dispatch tail was jumped over. Put back the trap it found.
+        let thrower = RUNNING_JOBS.with(|jobs| {
+            let mut jobs = jobs.borrow_mut();
+            let thrower = jobs.get(base.jobs as usize).copied();
+            jobs.truncate(base.jobs as usize);
+            thrower
+        });
+        INLINE_TRAP.with(|c| c.set(thrower.map_or(InlineTrap::empty(), |t| t.saved_trap)));
+        unwind_async_box_execution_refs(base.box_refs as usize);
+        let cur = thrower.map_or(std::ptr::null_mut(), |t| t.promise);
         if !cur.is_null() {
             unsafe {
                 if !(*cur).next.is_null() {
@@ -530,6 +848,7 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
     // Reading the env var directly here was ~30 ns per microtask drain;
     // the atomic load is ~1 ns.
     let prof = mt_profile_enabled();
+    let tls = PumpTls::resolve();
     // Node gives the nextTick queue its turn only at "tick boundaries":
     // after a macrotask callback (timer/immediate — ticks first there, see
     // the timer pump) or once the V8 microtask queue is exhausted. Two cases
@@ -541,12 +860,12 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
     //     flag set by the compiled entry when the module uses import/export.
     //  2. Re-entrant drains from inside a running promise job (the `await`
     //     pump): ticks queued by the job must not overtake microtasks queued
-    //     by the same job. `CURRENT_MICROTASK_CALLBACK` is non-null exactly
+    //     by the same job. A running job frame has a callback exactly
     //     while a promise/queueMicrotask/async-step callback is executing;
     //     timer and nextTick callbacks don't set it, so their re-entries
     //     keep the macrotask-boundary ticks-first ordering.
     let ticks_allowed = !matches!(mode, MicrotaskDrainMode::PromiseJobsOnly);
-    let mid_promise_job = CURRENT_MICROTASK_CALLBACK.with(|c| !c.get().is_null());
+    let mid_promise_job = callback_job_running();
     let esm_checkpoint = ticks_allowed && consume_esm_eval_checkpoint();
     if esm_checkpoint {
         crate::async_hook_slots::init_esm_evaluation_promise();
@@ -573,7 +892,7 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
             } else {
                 None
             };
-            let task = super::job_queue::pop_task();
+            let task = super::job_queue::pop_task(tls.queue());
             if let Some(t) = t0 {
                 MT_TIME_NS_QUEUE.fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
             }
@@ -581,183 +900,111 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
             match task {
                 None => break,
                 Some(Task::Promise(promise, value, is_fulfilled, task_context)) => {
-                    bump(&MT_RUN_COUNT);
-                    // #7497: root BEFORE `enter_microtask_context` — a popped
-                    // Task is no longer a scanned root and that call allocates.
-                    let task_scope = crate::gc::RuntimeHandleScope::new();
-                    let task_promise_handle = task_scope.root_nanbox_f64(boxed_promise(promise));
-                    let task_value_handle = task_scope.root_nanbox_f64(value);
-                    enter_microtask_context(task_context);
-                    let promise = rooted_promise(&task_promise_handle);
-                    let value = task_value_handle.get_nanbox_f64();
-                    unsafe {
+                    count(prof, &MT_RUN_COUNT);
+                    // The job's words move into its frame (a scanned root)
+                    // before anything can collect; every read below that
+                    // follows a call that can collect goes through the frame.
+                    // `next` is the capability fixed when `.then()` ran.
+                    let (callback, next) = unsafe {
                         let callback = if is_fulfilled {
                             (*promise).on_fulfilled
                         } else {
                             (*promise).on_rejected
                         };
+                        (callback, (*promise).next)
+                    };
+                    // A Promise reaction executes as the child Promise
+                    // returned by `.then()`, not as its parent. The parent
+                    // owns the callback slot in Perry, but Node exposes the
+                    // child's id/resource to before/after and
+                    // executionAsyncResource(). Capture those child ids as
+                    // plain values before user code can move the heap.
+                    let (async_id, trigger_async_id) = if next.is_null() {
+                        (0, 0)
+                    } else {
+                        unsafe { reaction_ids((*next).async_id, (*next).trigger_async_id) }
+                    };
+                    tls.begin_job(promise, callback, value, next, 0);
+                    // Entering the job's context cannot collect: the words
+                    // above stay valid until the first hook or call.
+                    let entered = tls.enter_job_context(task_context);
 
-                        // No callback registered → propagate the value/reason
-                        // to the next promise without invoking anything.
-                        if callback.is_null() {
-                            let (async_id, trigger_async_id) = if (*promise).next.is_null() {
-                                (0, 0)
+                    // No callback registered → propagate the value/reason
+                    // to the next promise without invoking anything.
+                    if callback.is_null() {
+                        before_reaction(async_id, trigger_async_id);
+                        let w = tls.reread_frame(false);
+                        if !w.next.is_null() {
+                            if is_fulfilled {
+                                js_promise_resolve(w.next, w.value);
                             } else {
-                                reaction_ids(
-                                    (*(*promise).next).async_id,
-                                    (*(*promise).next).trigger_async_id,
-                                )
-                            };
-                            CURRENT_MICROTASK_PROMISE.with(|c| c.set(promise));
-                            CURRENT_MICROTASK_VALUE.with(|c| c.set(value));
-                            CURRENT_MICROTASK_NEXT.with(|c| c.set((*promise).next));
-                            crate::async_hook_slots::before_promise(async_id, trigger_async_id);
-                            let promise = rooted_promise(&task_promise_handle);
-                            let value = task_value_handle.get_nanbox_f64();
-                            let next = (*promise).next;
-                            if !next.is_null() {
-                                if is_fulfilled {
-                                    js_promise_resolve(next, value);
-                                } else {
-                                    js_promise_reject(next, value);
-                                }
+                                js_promise_reject(w.next, w.value);
                             }
-                            crate::async_hook_slots::after_promise(async_id);
-                            let promise =
-                                CURRENT_MICROTASK_PROMISE.with(|c| c.replace(std::ptr::null_mut()));
-                            CURRENT_MICROTASK_VALUE.with(|c| c.set(0.0));
-                            CURRENT_MICROTASK_NEXT.with(|c| c.set(std::ptr::null_mut()));
-                            clear_promise_context(promise);
-                            restore_microtask_context();
-                            *ran += 1;
-                            continue;
                         }
-
-                        // Record the running promise so the trap (above)
-                        // can reject its `next` if the callback throws.
-                        //
-                        // #1663: the callback can re-entrantly drain the
-                        // microtask queue — a non-transformed async closure's
-                        // `await` busy-waits on `js_promise_run_microtasks`, and
-                        // each nested `Task::Promise` dispatch overwrites these
-                        // same TLS cells (and clears them on exit). Reloading
-                        // `promise` / `next` from the cells after the callback
-                        // would then observe a stale or NULL pointer; the very
-                        // next line dereferences `(*promise).async_id` (offset
-                        // 0x30) and segfaults. Root our promise + next in a
-                        // handle scope so we reload the GC-updated pointers from
-                        // there, and save/restore the previous cell values so a
-                        // nested drain leaves the enclosing arm — and its
-                        // exception-trap routing — intact. This mirrors the
-                        // INLINE_TRAP save/restore in the Inline/AsyncStep arms.
-                        //
-                        // #7497: `callback` and `value` need the same treatment.
-                        // `callback` was read out of `(*promise).on_fulfilled`
-                        // above and then carried in a register across
-                        // `async_hooks::before` and `v8::promise_hook_before`,
-                        // both of which can allocate — and the very next
-                        // instruction after them loads `func_ptr` out of it.
-                        // The `CURRENT_MICROTASK_CALLBACK` cell IS a scanned
-                        // root, so the collector rewrites the CELL and leaves
-                        // this copy naming from-space.
-                        // `PERRY_GC_PROTECT_FROMSPACE=1` faults exactly there,
-                        // on a 112-byte `GC_TYPE_CLOSURE`.
-                        let scope = crate::gc::RuntimeHandleScope::new();
-                        let promise_handle = scope.root_raw_mut_ptr(promise);
-                        let next_handle = scope.root_raw_mut_ptr((*promise).next);
-                        let callback_handle = scope.root_nanbox_f64(boxed_closure(callback));
-                        let value_handle = scope.root_nanbox_f64(value);
-                        let prev_promise = CURRENT_MICROTASK_PROMISE.with(|c| c.get());
-                        let prev_callback = CURRENT_MICROTASK_CALLBACK.with(|c| c.get());
-                        let prev_value = CURRENT_MICROTASK_VALUE.with(|c| c.get());
-                        let prev_next = CURRENT_MICROTASK_NEXT.with(|c| c.get());
-                        let prev_promise_handle = scope.root_raw_mut_ptr(prev_promise);
-                        let prev_next_handle = scope.root_raw_mut_ptr(prev_next);
-
-                        CURRENT_MICROTASK_PROMISE.with(|c| c.set(promise));
-                        CURRENT_MICROTASK_CALLBACK.with(|c| c.set(callback));
-                        CURRENT_MICROTASK_VALUE.with(|c| c.set(value));
-                        CURRENT_MICROTASK_NEXT.with(|c| c.set((*promise).next));
-
-                        let t1 = if prof {
-                            Some(std::time::Instant::now())
-                        } else {
-                            None
-                        };
-                        // A Promise reaction executes as the child Promise
-                        // returned by `.then()`, not as its parent. The parent
-                        // owns the callback slot in Perry, but Node exposes the
-                        // child's id/resource to before/after and
-                        // executionAsyncResource(). Capture those child ids as
-                        // plain values before user code can move the heap.
-                        let (async_id, trigger_async_id) = if (*promise).next.is_null() {
-                            (0, 0)
-                        } else {
-                            reaction_ids(
-                                (*(*promise).next).async_id,
-                                (*(*promise).next).trigger_async_id,
-                            )
-                        };
-                        crate::async_hook_slots::before_promise(async_id, trigger_async_id);
-                        let promise = promise_handle.get_raw_mut_ptr::<Promise>();
-                        crate::v8::promise_hook_before(promise);
-                        // #7497: re-read BOTH from their handles — the two calls
-                        // above allocate.
-                        let result = crate::closure::js_closure_call1(
-                            rooted_closure(&callback_handle),
-                            crate::closure::plain_call_receiver(),
-                            value_handle.get_nanbox_f64(),
-                        );
-                        // Keep the callback result rooted across `after()` (which
-                        // can run JS when async_hooks are active) via the value
-                        // cell, then reload promise/next from our handles — never
-                        // the TLS cells, which a re-entrant drain may have nulled.
-                        // The reload goes through the out-of-line `get_raw_mut_ptr`
-                        // (#1663) so it re-resolves the handle stack after the
-                        // callback instead of reading a stale cached slot address.
-                        CURRENT_MICROTASK_VALUE.with(|c| c.set(result));
-                        let promise = promise_handle.get_raw_mut_ptr::<Promise>();
-                        let next = next_handle.get_raw_mut_ptr::<Promise>();
-                        crate::v8::promise_hook_after(promise);
-                        crate::async_hook_slots::after_promise(async_id);
-                        if let Some(t) = t1 {
-                            MT_TIME_NS_CALLBACK
-                                .fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
-                        }
-
-                        let t2 = if prof {
-                            Some(std::time::Instant::now())
-                        } else {
-                            None
-                        };
-                        if !next.is_null() {
-                            let result = CURRENT_MICROTASK_VALUE.with(|c| c.get());
-                            propagate_callback_result(result, next);
-                        }
-                        clear_promise_context(promise);
-                        if let Some(t) = t2 {
-                            MT_TIME_NS_RESOLVE
-                                .fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
-                        }
-
-                        // Restore the previous CURRENT_MICROTASK_* cells so an
-                        // enclosing (re-entrant) dispatch resumes with its own
-                        // promise/next/value for settlement and trap routing,
-                        // instead of the NULLs this arm would otherwise leave.
-                        prev_promise_handle.with_mut_ptr(|p: *mut Promise| {
-                            CURRENT_MICROTASK_PROMISE.with(|c| c.set(p))
-                        });
-                        CURRENT_MICROTASK_CALLBACK.with(|c| c.set(prev_callback));
-                        CURRENT_MICROTASK_VALUE.with(|c| c.set(prev_value));
-                        prev_next_handle.with_mut_ptr(|p: *mut Promise| {
-                            CURRENT_MICROTASK_NEXT.with(|c| c.set(p))
-                        });
+                        after_reaction(async_id);
+                        let w = tls.reread_frame(false);
+                        clear_promise_context(w.promise);
+                        tls.exit_job_context(entered);
+                        tls.end_job();
+                        *ran += 1;
+                        continue;
                     }
-                    restore_microtask_context();
+
+                    let t1 = if prof {
+                        Some(std::time::Instant::now())
+                    } else {
+                        None
+                    };
+                    // Hooks only when one observes this job: the async-hook ids
+                    // are 0 when none tracks promises, and v8 promise hooks
+                    // have their one active word. Hooks can run JS, so the
+                    // words are re-read from the frame after them.
+                    let (callback, value) = if async_id != 0 || crate::v8::promise_hooks_active() {
+                        before_reaction(async_id, trigger_async_id);
+                        crate::v8::promise_hook_before(tls.job(|j| j.promise));
+                        tls.job(|j| (j.callback, j.value))
+                    } else {
+                        (callback, value)
+                    };
+                    let result = crate::closure::js_closure_call1(
+                        callback,
+                        crate::closure::plain_call_receiver(),
+                        value,
+                    );
+                    // The result is rooted in the frame across `after()`
+                    // (which can run JS when hooks are active).
+                    let mut w = tls.settle_frame(result, false);
+                    if async_id != 0 || crate::v8::promise_hooks_active() {
+                        crate::v8::promise_hook_after(w.promise);
+                        after_reaction(async_id);
+                        w = tls.reread_frame(false);
+                    }
+                    if let Some(t) = t1 {
+                        MT_TIME_NS_CALLBACK
+                            .fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                    }
+
+                    let t2 = if prof {
+                        Some(std::time::Instant::now())
+                    } else {
+                        None
+                    };
+                    if !w.next.is_null() {
+                        propagate_callback_result(w.value, w.next);
+                        // Propagation can collect: the promise word is re-read.
+                        w = tls.reread_frame(false);
+                    }
+                    clear_promise_context(w.promise);
+                    if let Some(t) = t2 {
+                        MT_TIME_NS_RESOLVE
+                            .fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                    }
+                    tls.exit_job_context(entered);
+                    tls.end_job();
                     *ran += 1;
                 }
                 Some(Task::PromiseAll(mut state, value, is_fulfilled, task_context)) => {
-                    bump(&MT_RUN_COUNT);
+                    count(prof, &MT_RUN_COUNT);
                     // #7497: root BEFORE `enter_microtask_context` — see the
                     // Task::AsyncStep arm. The combinator state carries three
                     // heap pointers plus the settlement value.
@@ -782,71 +1029,53 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     *ran += 1;
                 }
                 Some(Task::Inline(callback, value, next, is_fulfilled, task_context)) => {
-                    bump(&MT_RUN_COUNT);
-                    // #7497: root BEFORE `enter_microtask_context` — see the
-                    // Task::AsyncStep arm.
-                    let trap_scope = crate::gc::RuntimeHandleScope::new();
-                    let callback_handle = trap_scope.root_nanbox_f64(boxed_closure(callback));
-                    let value_handle = trap_scope.root_nanbox_f64(value);
-                    let next_handle = trap_scope.root_nanbox_f64(boxed_promise(next));
-                    enter_microtask_context(task_context);
-                    let callback = rooted_closure(&callback_handle);
-                    let value = value_handle.get_nanbox_f64();
-                    let next = rooted_promise(&next_handle);
+                    count(prof, &MT_RUN_COUNT);
+                    // The frame roots the job from the pop on (see the
+                    // Task::Promise arm).
                     let (async_id, trigger_async_id) = if next.is_null() {
                         (0, 0)
                     } else {
                         unsafe { reaction_ids((*next).async_id, (*next).trigger_async_id) }
                     };
-                    crate::async_hook_slots::before_promise(async_id, trigger_async_id);
+                    tls.begin_job(std::ptr::null_mut(), callback, value, next, 0);
+                    let entered = tls.enter_job_context(task_context);
+                    before_reaction(async_id, trigger_async_id);
                     // Inline tasks are produced by `js_promise_resolved_then`
                     // (the `Promise.resolve(<primitive>).then(cb_f, cb_e)`
                     // fast path). We've already skipped allocating the
                     // source promise — now dispatch directly: invoke the
                     // stored callback, propagate the result to `next`.
                     if callback.is_null() {
-                        let next = rooted_promise(&next_handle);
-                        let value = value_handle.get_nanbox_f64();
-                        if !next.is_null() {
+                        let w = tls.reread_frame(false);
+                        if !w.next.is_null() {
                             if is_fulfilled {
-                                js_promise_resolve(next, value);
+                                js_promise_resolve(w.next, w.value);
                             } else {
-                                js_promise_reject(next, value);
+                                js_promise_reject(w.next, w.value);
                             }
                         }
-                        crate::async_hook_slots::after_promise(async_id);
-                        restore_microtask_context();
+                        after_reaction(async_id);
+                        tls.exit_job_context(entered);
+                        tls.end_job();
                         *ran += 1;
                         continue;
                     }
+                    // The async `before` above ran only for a non-zero id.
+                    let (callback, value, next) = if async_id != 0 {
+                        tls.job(|j| (j.callback, j.value, j.next))
+                    } else {
+                        (callback, value, next)
+                    };
 
-                    // For exception unwinding, mirror the Promise variant:
-                    // store a fake `cur` whose `.next` is what we want to
-                    // reject if the callback throws. Allocate a minimal
-                    // stub on the GC heap so the trap path still finds a
-                    // valid `*mut Promise`. This is rarely hit (only on
-                    // user-throw inside the inline callback) and we can
-                    // afford the alloc on the slow path.
-                    //
-                    // Issue #748: same save/restore reasoning as the
-                    // Task::AsyncStep arm below — preserve any outer
-                    // INLINE_TRAP (set by an enclosing `js_async_first_call`)
-                    // when the runner is invoked re-entrantly from inside
-                    // a non-transformed async closure's busy-wait.
-                    let prev_trap = INLINE_TRAP.with(|c| c.get());
-                    let prev_trap_next_handle = trap_scope.root_raw_mut_ptr(prev_trap.trap_next);
-                    let prev_trap_step_handle = trap_scope.root_raw_const_ptr(
-                        prev_trap.current_step as *const crate::closure::ClosureHeader,
-                    );
-                    CURRENT_MICROTASK_CALLBACK.with(|c| c.set(callback));
-                    CURRENT_MICROTASK_VALUE.with(|c| c.set(value));
-                    CURRENT_MICROTASK_NEXT.with(|c| c.set(next));
-                    INLINE_TRAP.with(|c| {
-                        c.set(InlineTrap {
-                            trap_next: next,
-                            current_step: 0,
-                            box_activation: std::ptr::null_mut(),
-                        })
+                    // A throw from the callback lands with INLINE_TRAP naming
+                    // `next`, which the landing rejects. The frame keeps the
+                    // trap this job found (Issue #748: an enclosing
+                    // `js_async_first_call` when the runner is re-entered from
+                    // a non-transformed async closure's busy-wait).
+                    tls.trap().set(InlineTrap {
+                        trap_next: next,
+                        current_step: 0,
+                        box_activation: std::ptr::null_mut(),
                     });
 
                     let t1 = if prof {
@@ -854,50 +1083,44 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     } else {
                         None
                     };
-                    crate::v8::promise_hook_before(rooted_promise(&next_handle));
-                    let callback = rooted_closure(&callback_handle);
+                    let (callback, value) = if crate::v8::promise_hooks_active() {
+                        crate::v8::promise_hook_before(next);
+                        tls.job(|j| (j.callback, j.value))
+                    } else {
+                        (callback, value)
+                    };
                     let result = crate::closure::js_closure_call1(
                         callback,
                         crate::closure::plain_call_receiver(),
-                        value_handle.get_nanbox_f64(),
+                        value,
                     );
-                    CURRENT_MICROTASK_VALUE.with(|c| c.set(result));
-                    let next_for_after = CURRENT_MICROTASK_NEXT.with(|c| c.get());
-                    crate::v8::promise_hook_after(next_for_after);
-                    crate::async_hook_slots::after_promise(async_id);
+                    let observed_after = async_id != 0 || crate::v8::promise_hooks_active();
+                    let mut w = tls.settle_frame(result, !observed_after);
+                    if observed_after {
+                        crate::v8::promise_hook_after(w.next);
+                        after_reaction(async_id);
+                        w = tls.reread_frame(true);
+                    }
                     if let Some(t) = t1 {
                         MT_TIME_NS_CALLBACK
                             .fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
                     }
-
-                    INLINE_TRAP.with(|c| {
-                        c.set(InlineTrap {
-                            trap_next: prev_trap_next_handle.get_raw_mut_ptr::<Promise>(),
-                            current_step: prev_trap_step_handle
-                                .get_raw_const_ptr::<crate::closure::ClosureHeader>()
-                                as usize,
-                            box_activation: prev_trap.box_activation,
-                        })
-                    });
-                    CURRENT_MICROTASK_CALLBACK.with(|c| c.set(std::ptr::null()));
+                    tls.trap().set(w.saved_trap);
 
                     let t2 = if prof {
                         Some(std::time::Instant::now())
                     } else {
                         None
                     };
-                    let next = CURRENT_MICROTASK_NEXT.with(|c| c.replace(std::ptr::null_mut()));
-                    if !next.is_null() {
-                        let result = CURRENT_MICROTASK_VALUE.with(|c| c.replace(0.0));
-                        propagate_callback_result(result, next);
-                    } else {
-                        CURRENT_MICROTASK_VALUE.with(|c| c.set(0.0));
+                    if !w.next.is_null() {
+                        propagate_callback_result(w.value, w.next);
                     }
                     if let Some(t) = t2 {
                         MT_TIME_NS_RESOLVE
                             .fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
                     }
-                    restore_microtask_context();
+                    tls.exit_job_context(entered);
+                    tls.end_job();
                     *ran += 1;
                 }
                 Some(Task::Microtask {
@@ -907,45 +1130,87 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     trigger_async_id,
                     resource,
                 }) => {
-                    bump(&MT_RUN_COUNT);
-                    // #7497: root BEFORE `enter_microtask_context` — see the
-                    // Task::AsyncStep arm. The popped entry no longer owns the
-                    // job's state: this scope does until its destroy.
-                    let scope = crate::gc::RuntimeHandleScope::new();
-                    if let Some(state) = crate::async_hook_slots::resource_state::get(async_id) {
-                        scope.root_raw_mut_ptr(state);
-                    }
-                    let resource_handle = scope.root_nanbox_f64(resource);
-                    let callback_handle = scope.root_nanbox_f64(boxed_closure(callback));
-                    enter_microtask_context(context);
-                    let callback = rooted_closure(&callback_handle);
-                    let prev_promise = CURRENT_MICROTASK_PROMISE.with(|c| c.get());
-                    let prev_callback = CURRENT_MICROTASK_CALLBACK.with(|c| c.get());
-                    let prev_value = CURRENT_MICROTASK_VALUE.with(|c| c.get());
-                    let prev_next = CURRENT_MICROTASK_NEXT.with(|c| c.get());
-                    let prev_promise_handle = scope.root_raw_mut_ptr(prev_promise);
-                    let prev_next_handle = scope.root_raw_mut_ptr(prev_next);
-                    CURRENT_MICROTASK_PROMISE.with(|c| c.set(std::ptr::null_mut()));
-                    CURRENT_MICROTASK_CALLBACK.with(|c| c.set(callback));
-                    CURRENT_MICROTASK_VALUE.with(|c| c.set(0.0));
-                    CURRENT_MICROTASK_NEXT.with(|c| c.set(std::ptr::null_mut()));
-                    crate::async_hook_slots::before_scheduled(
+                    count(prof, &MT_RUN_COUNT);
+                    // The frame roots the job from the pop on (see the
+                    // Task::Promise arm); its token owns the job's async state
+                    // until the destroy, as the queued entry's did.
+                    tls.begin_job(
+                        std::ptr::null_mut(),
+                        callback,
+                        resource,
+                        std::ptr::null_mut(),
                         async_id,
-                        trigger_async_id,
-                        resource_handle.get_nanbox_f64(),
                     );
+                    let entered = tls.enter_job_context(context);
+                    crate::async_hook_slots::before_scheduled(async_id, trigger_async_id, resource);
+                    // `before` can run JS: the callback is read from the frame.
                     crate::closure::js_closure_call0(
-                        rooted_closure(&callback_handle),
+                        tls.job(|j| j.callback),
                         crate::closure::plain_call_receiver(),
                     );
                     crate::async_hook_slots::after(async_id);
                     crate::async_hook_slots::destroy_scheduled(async_id);
-                    CURRENT_MICROTASK_PROMISE
-                        .with(|c| c.set(prev_promise_handle.get_raw_mut_ptr::<Promise>()));
-                    CURRENT_MICROTASK_CALLBACK.with(|c| c.set(prev_callback));
-                    CURRENT_MICROTASK_VALUE.with(|c| c.set(prev_value));
-                    CURRENT_MICROTASK_NEXT
-                        .with(|c| c.set(prev_next_handle.get_raw_mut_ptr::<Promise>()));
+                    tls.exit_job_context(entered);
+                    tls.end_job();
+                    *ran += 1;
+                }
+                Some(Task::Adopt {
+                    inner,
+                    outer,
+                    context,
+                    async_id,
+                    trigger_async_id,
+                }) => {
+                    count(prof, &MT_RUN_COUNT);
+                    // NewPromiseResolveThenableJob with the intrinsic `then`:
+                    // no closure, no resolving functions. Root both promises
+                    // before the context switch and the hooks, which can
+                    // collect; the popped entry is no longer a scanned root.
+                    let scope = crate::gc::RuntimeHandleScope::new();
+                    if let Some(state) = crate::async_hook_slots::resource_state::get(async_id) {
+                        scope.root_raw_mut_ptr(state);
+                    }
+                    let outer_handle = scope.root_raw_mut_ptr(outer);
+                    let inner_handle = scope.root_nanbox_f64(inner);
+                    enter_microtask_context(context);
+                    crate::async_hook_slots::before_scheduled(
+                        async_id,
+                        trigger_async_id,
+                        f64::from_bits(crate::value::TAG_UNDEFINED),
+                    );
+                    super::assimilate::run_native_adoption_job(&outer_handle, &inner_handle);
+                    crate::async_hook_slots::after(async_id);
+                    crate::async_hook_slots::destroy_scheduled(async_id);
+                    restore_microtask_context();
+                    *ran += 1;
+                }
+                Some(Task::Adopt {
+                    inner,
+                    outer,
+                    context,
+                    async_id,
+                    trigger_async_id,
+                }) => {
+                    bump(&MT_RUN_COUNT);
+                    // NewPromiseResolveThenableJob with the intrinsic `then`:
+                    // no closure, no resolving functions. Root both promises
+                    // before the context switch and the hooks, which can
+                    // collect; the popped entry is no longer a scanned root.
+                    let scope = crate::gc::RuntimeHandleScope::new();
+                    if let Some(state) = crate::async_hook_slots::resource_state::get(async_id) {
+                        scope.root_raw_mut_ptr(state);
+                    }
+                    let outer_handle = scope.root_raw_mut_ptr(outer);
+                    let inner_handle = scope.root_nanbox_f64(inner);
+                    enter_microtask_context(context);
+                    crate::async_hook_slots::before_scheduled(
+                        async_id,
+                        trigger_async_id,
+                        f64::from_bits(crate::value::TAG_UNDEFINED),
+                    );
+                    super::assimilate::run_native_adoption_job(&outer_handle, &inner_handle);
+                    crate::async_hook_slots::after(async_id);
+                    crate::async_hook_slots::destroy_scheduled(async_id);
                     restore_microtask_context();
                     *ran += 1;
                 }
@@ -959,33 +1224,25 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     step_async_id,
                     step_trigger_id,
                 )) => {
+                    // The frame roots the job from the pop on (see the
+                    // Task::Promise arm), the token as the queued entry's.
+                    tls.begin_job(
+                        std::ptr::null_mut(),
+                        step_closure,
+                        value,
+                        next,
+                        step_async_id,
+                    );
                     let (step_async_id, step_trigger_id) =
                         reaction_ids(step_async_id, step_trigger_id);
-                    bump(&MT_RUN_COUNT);
+                    count(prof, &MT_RUN_COUNT);
                     // The popped Task's activation reference transfers to the
                     // running-reference stack until one of this arm's tails (or
                     // the setjmp recovery path) releases it.
                     if !box_activation.is_null() {
-                        push_async_box_execution_ref(box_activation);
+                        tls.push_box_ref(box_activation);
                     }
-                    // #7497: ROOT BEFORE `enter_microtask_context`. A Task stops
-                    // being a scanned root the instant it is popped off
-                    // TASK_QUEUE, and everything between the pop and the
-                    // dispatch — the context switch, the async-hook bookkeeping,
-                    // the promise hooks — can allocate. Rooting inside the arm
-                    // but AFTER those calls preserves an address that is already
-                    // stale, which is what the first attempt at this fix did:
-                    // the instrument still faulted at `call_async_step_direct`'s
-                    // `(*step_closure).code()`, on a value re-read from a
-                    // handle that had been seeded too late.
-                    let trap_scope = crate::gc::RuntimeHandleScope::new();
-                    let step_handle = trap_scope.root_nanbox_f64(boxed_closure(step_closure));
-                    let value_handle = trap_scope.root_nanbox_f64(value);
-                    let next_handle = trap_scope.root_nanbox_f64(boxed_promise(next));
-                    enter_microtask_context(task_context);
-                    let step_closure = rooted_closure(&step_handle);
-                    let value = value_handle.get_nanbox_f64();
-                    let next = rooted_promise(&next_handle);
+                    let entered = tls.enter_job_context(task_context);
                     // Direct dispatch of the async-step closure. Skips the
                     // then_v_arrow / then_e_arrow wrapper that would
                     // otherwise be invoked as the on_fulfilled / on_rejected
@@ -994,28 +1251,25 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     // here with two fewer indirections (closure alloc +
                     // closure call).
                     if step_closure.is_null() {
-                        crate::async_hook_slots::before_promise(step_async_id, step_trigger_id);
-                        let next = rooted_promise(&next_handle);
-                        let value = value_handle.get_nanbox_f64();
-                        if !next.is_null() {
+                        before_reaction(step_async_id, step_trigger_id);
+                        let w = tls.reread_frame(false);
+                        if !w.next.is_null() {
                             if is_error {
-                                js_promise_reject(next, value);
+                                js_promise_reject(w.next, w.value);
                             } else {
-                                js_promise_resolve(next, value);
+                                js_promise_resolve(w.next, w.value);
                             }
                         }
-                        crate::async_hook_slots::after_promise(step_async_id);
-                        restore_microtask_context();
+                        after_reaction(step_async_id);
+                        tls.exit_job_context(entered);
+                        tls.end_job();
                         if !box_activation.is_null() {
-                            pop_async_box_execution_ref(box_activation);
+                            tls.pop_box_ref(box_activation);
                         }
                         crate::r#box::release_async_box_activation(box_activation);
                         *ran += 1;
                         continue;
                     }
-                    CURRENT_MICROTASK_CALLBACK.with(|c| c.set(step_closure));
-                    CURRENT_MICROTASK_VALUE.with(|c| c.set(value));
-                    CURRENT_MICROTASK_NEXT.with(|c| c.set(next));
                     // Rejected awaits can make arbitrary forward progress: a catch
                     // may immediately await another rejection (#11449). Counting
                     // consecutive error resumptions cannot detect a stuck state
@@ -1029,16 +1283,14 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                         // 100_000 cumulative times across the whole run.
                         crate::closure::reset_throw_not_callable_counter();
                     }
-                    // Stash both trap_next + current_step in a single TLS
-                    // write so the hot path doesn't pay two `.with()` calls
-                    // per microtask. `current_step` gates the
-                    // `js_async_step_chain` / `js_async_step_done` reuse
-                    // path: nested async-fn calls pass a DIFFERENT step
-                    // closure → fail the gate → alloc their own next, so
-                    // their settlement can't collapse onto the parent's.
+                    // `current_step` gates the `js_async_step_chain` /
+                    // `js_async_step_done` reuse path: nested async-fn calls
+                    // pass a DIFFERENT step closure → fail the gate → alloc
+                    // their own next, so their settlement can't collapse onto
+                    // the parent's.
                     //
-                    // Issue #748: save the previous INLINE_TRAP value and
-                    // restore it after step dispatch. The microtask runner
+                    // Issue #748: the frame keeps the INLINE_TRAP this job
+                    // found and the tail restores it. The microtask runner
                     // can be called RE-ENTRANTLY from inside an outer
                     // async-step body — specifically when a non-transformed
                     // async closure's `await` busy-waits on
@@ -1046,36 +1298,20 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     // (e.g. a top-level async function's state machine
                     // closure) was entered via `js_async_first_call` which
                     // set INLINE_TRAP to `{trap_next: null, current_step:
-                    // outer_step}`. Without save/restore, clearing to empty
-                    // after the inner Task::AsyncStep dispatch would leak
-                    // back to the outer body — `Expr::CurrentStepClosure`
-                    // (lowered to `js_get_current_step_closure`) returns
-                    // NULL after control returns from the busy-wait, and
-                    // the outer's `AsyncStepChain` queues a Task::AsyncStep
-                    // with step=NULL. That task hits the null-step short
-                    // circuit (line 1316) which only propagates the value
-                    // to `next` without ever calling the outer step body's
-                    // state-1 code — symptom: the outer body's post-await
-                    // statements never execute and the returned Promise
-                    // settles with the awaited value rather than the
-                    // explicit return expression.
-                    let prev_trap = INLINE_TRAP.with(|c| c.get());
-                    let prev_trap_next_handle = trap_scope.root_raw_mut_ptr(prev_trap.trap_next);
-                    let prev_trap_step_handle = trap_scope.root_raw_const_ptr(
-                        prev_trap.current_step as *const crate::closure::ClosureHeader,
-                    );
-                    // #7497: seed the trap from the HANDLES, not from the locals.
-                    // Re-read after the two handle pushes; a stale `next` stored
-                    // into the trap is what `js_async_step_done` later settles
-                    // and RETURNS as the async function's own result promise.
-                    let next = rooted_promise(&next_handle);
-                    let step_closure = rooted_closure(&step_handle);
-                    INLINE_TRAP.with(|c| {
-                        c.set(InlineTrap {
-                            trap_next: next,
-                            current_step: step_closure as usize,
-                            box_activation,
-                        })
+                    // outer_step}`. Clearing it to empty after the inner
+                    // dispatch would leak back to the outer body —
+                    // `Expr::CurrentStepClosure` (lowered to
+                    // `js_get_current_step_closure`) would return NULL after
+                    // control returns from the busy-wait, and the outer's
+                    // `AsyncStepChain` would queue a Task::AsyncStep with
+                    // step=NULL, which only propagates the value to `next`
+                    // without ever running the outer body's state-1 code.
+                    // Nothing since the pop could collect: the popped words
+                    // are the frame's.
+                    tls.trap().set(InlineTrap {
+                        trap_next: next,
+                        current_step: step_closure as usize,
+                        box_activation,
                     });
 
                     let t1 = if prof {
@@ -1092,41 +1328,33 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     // before/after so `executionAsyncId()` reflects the async
                     // function's resource id during its resumed body and the
                     // before/after hooks fire — mirroring the `Task::Promise`
-                    // arm above. Capture the result promise's ids as plain
-                    // values BEFORE the callback (a re-entrant drain can move
-                    // `next` via GC, #1663) and feed the same id to `after()`.
-                    // `before`/`after` early-return on id 0, so this is a no-op
-                    // when async_hooks are inactive.
-                    crate::async_hook_slots::before_promise(step_async_id, step_trigger_id);
-                    let next = rooted_promise(&next_handle);
-                    crate::v8::promise_hook_before(next);
-                    // #7497: re-read both across the two calls above.
-                    let result = call_async_step_direct(
-                        rooted_closure(&step_handle),
-                        value_handle.get_nanbox_f64(),
-                        is_error_bits,
-                    );
-                    CURRENT_MICROTASK_VALUE.with(|c| c.set(result));
+                    // arm above. Hooks run only when one observes the job (see
+                    // the Task::Promise arm); they can run JS, so the words are
+                    // then re-read from the frame.
+                    let (step_closure, value) =
+                        if step_async_id != 0 || crate::v8::promise_hooks_active() {
+                            before_reaction(step_async_id, step_trigger_id);
+                            crate::v8::promise_hook_before(tls.job(|j| j.next));
+                            tls.job(|j| (j.callback, j.value))
+                        } else {
+                            (step_closure, value)
+                        };
+                    let result = call_async_step_direct(step_closure, value, is_error_bits);
+                    let observed_after = step_async_id != 0 || crate::v8::promise_hooks_active();
+                    let mut w = tls.settle_frame(result, !observed_after);
                     if let Some(t) = t1 {
                         MT_TIME_NS_CALLBACK
                             .fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
                     }
-
-                    INLINE_TRAP.with(|c| {
-                        c.set(InlineTrap {
-                            trap_next: prev_trap_next_handle.get_raw_mut_ptr::<Promise>(),
-                            current_step: prev_trap_step_handle
-                                .get_raw_const_ptr::<crate::closure::ClosureHeader>()
-                                as usize,
-                            box_activation: prev_trap.box_activation,
-                        })
-                    });
-                    // #789: pair the `before()` above — fires the after hook and
-                    // pops the execution-id stack using the captured id.
-                    let next_for_after = CURRENT_MICROTASK_NEXT.with(|c| c.get());
-                    crate::v8::promise_hook_after(next_for_after);
-                    crate::async_hook_slots::after_promise(step_async_id);
-                    CURRENT_MICROTASK_CALLBACK.with(|c| c.set(std::ptr::null()));
+                    tls.trap().set(w.saved_trap);
+                    if observed_after {
+                        // #789: pair the `before()` above — fires the after
+                        // hook and pops the execution-id stack using the
+                        // captured id.
+                        crate::v8::promise_hook_after(w.next);
+                        after_reaction(step_async_id);
+                        w = tls.reread_frame(true);
+                    }
 
                     let t2 = if prof {
                         Some(std::time::Instant::now())
@@ -1138,38 +1366,32 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     // path), the result is the same Promise pointer. The
                     // next iteration's `Task::AsyncStep` is already on the
                     // queue carrying the same `next`; nothing to propagate
-                    // here.
-                    let next = CURRENT_MICROTASK_NEXT.with(|c| c.replace(std::ptr::null_mut()));
-                    if !next.is_null() {
-                        let result = CURRENT_MICROTASK_VALUE.with(|c| c.replace(0.0));
-                        let result_is_self_chain = if js_value_is_promise(result) != 0 {
-                            crate::value::js_nanbox_get_pointer(result) as *mut Promise == next
-                        } else {
-                            false
-                        };
+                    // here. `next` is a Promise, so a result naming it is
+                    // that promise: the pointer comparison is the test.
+                    if !w.next.is_null() {
+                        let bits = w.value.to_bits();
+                        let result_is_self_chain = (bits & crate::value::TAG_MASK)
+                            == crate::value::POINTER_TAG
+                            && (bits & crate::value::POINTER_MASK) as usize == w.next as usize;
                         if !result_is_self_chain {
                             // A step's catch wrapper is an abrupt completion,
                             // not a returned promise to adopt. Match the thunk
                             // runner's direct rejection forwarding.
-                            let result_handle = trap_scope.root_nanbox_f64(result);
-                            super::async_step::forward_swallowed_rejection(result, next);
+                            super::async_step::forward_swallowed_rejection(w.value, w.next);
                             // Forwarding can resume a queued generator and
-                            // collect: recover both values from their roots.
-                            propagate_callback_result(
-                                result_handle.get_nanbox_f64(),
-                                rooted_promise(&next_handle),
-                            );
+                            // collect: re-read both from the frame.
+                            let w = tls.reread_frame(false);
+                            propagate_callback_result(w.value, w.next);
                         }
-                    } else {
-                        CURRENT_MICROTASK_VALUE.with(|c| c.set(0.0));
                     }
                     if let Some(t) = t2 {
                         MT_TIME_NS_RESOLVE
                             .fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
                     }
-                    restore_microtask_context();
+                    tls.exit_job_context(entered);
+                    tls.end_job();
                     if !box_activation.is_null() {
-                        pop_async_box_execution_ref(box_activation);
+                        tls.pop_box_ref(box_activation);
                     }
                     crate::r#box::release_async_box_activation(box_activation);
                     *ran += 1;

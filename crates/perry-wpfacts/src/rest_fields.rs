@@ -49,9 +49,9 @@
 
 use crate::bindings::Rep;
 use crate::derive::TemplateFacts;
-use crate::gen::Gen;
 use crate::model::{Cons, Key, Model, NodeId, TmplId, Tok, TOP};
 use crate::pts::{FxHashMap, FxHashSet};
+use crate::r#gen::Gen;
 
 /// `PERRY_REST_FIELDS=0` turns the field lanes off.
 pub(crate) fn enabled() -> bool {
@@ -103,6 +103,9 @@ fn use_of(m: &Model, c: &Cons, reads: &FxHashSet<NodeId>) -> Option<String> {
         | Cons::NotNull { .. }
         | Cons::RecordEntry { .. }
         | Cons::ArrayRecordEntry { .. }
+        | Cons::SpreadOther { .. }
+        | Cons::SpreadPosSrc { .. }
+        | Cons::SpreadForeign { .. }
         | Cons::TypeIs { .. }
         | Cons::NotUndefined { .. }
         | Cons::Falsy { .. }
@@ -146,6 +149,7 @@ fn object_use(c: &Cons) -> Option<NodeId> {
         Cons::StoreIndexed { o, .. }
         | Cons::StoreKeyed { o, .. }
         | Cons::DefineKeyed { o, .. }
+        | Cons::DeleteKeyed { o, .. }
         | Cons::DefineAnyKey { o, .. }
         | Cons::DefineAll { o, .. }
         | Cons::DefineDesc { o, .. } => Some(o),

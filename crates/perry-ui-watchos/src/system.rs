@@ -17,7 +17,7 @@ use crate::str_from_header;
 /// NaN-boxed `undefined` (matches `perry-runtime`'s TAG_UNDEFINED).
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 
-extern "C" {
+unsafe extern "C" {
     fn js_string_from_bytes(ptr: *const u8, len: u32) -> *mut u8;
     fn js_nanbox_string(ptr: i64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
@@ -28,7 +28,7 @@ extern "C" {
 // =============================================================================
 
 /// Set a preference value (UserDefaults).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_preferences_set(key_ptr: i64, value: f64) {
     let key = unsafe { str_from_header(key_ptr as *const u8) };
     let bits = value.to_bits();
@@ -53,7 +53,7 @@ pub extern "C" fn perry_system_preferences_set(key_ptr: i64, value: f64) {
 }
 
 /// Get a preference value (UserDefaults). Returns NaN-boxed value or TAG_UNDEFINED.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_preferences_get(key_ptr: i64) -> f64 {
     let key = unsafe { str_from_header(key_ptr as *const u8) };
     unsafe {
@@ -117,7 +117,7 @@ pub extern "C" fn perry_system_preferences_get(key_ptr: i64) -> f64 {
 // Keychain (SecItem API — Security.framework is on the watch link line)
 // =============================================================================
 
-extern "C" {
+unsafe extern "C" {
     fn SecItemAdd(attributes: *const std::ffi::c_void, result: *mut *const std::ffi::c_void)
         -> i32;
     fn SecItemCopyMatching(
@@ -147,7 +147,7 @@ unsafe fn keychain_make_query(key: &str) -> objc2::rc::Retained<objc2::runtime::
     dict
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_keychain_save(key_ptr: i64, value_ptr: i64) {
     let key = unsafe { str_from_header(key_ptr as *const u8) };
     let value = unsafe { str_from_header(value_ptr as *const u8) };
@@ -180,7 +180,7 @@ pub extern "C" fn perry_system_keychain_save(key_ptr: i64, value_ptr: i64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_keychain_get(key_ptr: i64) -> f64 {
     let key = unsafe { str_from_header(key_ptr as *const u8) };
     unsafe {
@@ -211,7 +211,7 @@ pub extern "C" fn perry_system_keychain_get(key_ptr: i64) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_keychain_delete(key_ptr: i64) {
     let key = unsafe { str_from_header(key_ptr as *const u8) };
     unsafe {
@@ -224,7 +224,7 @@ pub extern "C" fn perry_system_keychain_delete(key_ptr: i64) {
 // Locale
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_locale() -> i64 {
     unsafe {
         // Use currentLocale.languageCode — reflects the actual device language setting

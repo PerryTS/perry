@@ -80,9 +80,10 @@ pub(crate) unsafe fn own_private(obj: *const ObjectHeader, symbol: usize) -> Opt
 
 /// Fill the hole of `symbol` on an object whose layout lists it: the key is
 /// listed optional with `entry` (so the hole is its absence), its slot is
-/// inline and still the hole, and no later key is present (filling it keeps
-/// the key order the list states). One slot store; the object stays on its
-/// layout. `false`, having changed nothing, otherwise.
+/// inline and still the hole, and no later symbol key is present (filling it
+/// keeps the key order OrdinaryOwnPropertyKeys states:
+/// `layout_desc::later_late_key_present`). One slot store; the object stays
+/// on its layout. `false`, having changed nothing, otherwise.
 ///
 /// # Safety
 /// `obj` is a live ordinary object.
@@ -104,9 +105,15 @@ pub(crate) unsafe fn fill_listed_hole(
     }
     let slot = keys.storage_slot(index);
     if slot >= object_inline_capacity(obj)
-        || (index..keys.count()).any(|i| {
-            object_key_field_at_with_keys(obj, keys.arr(), i, live).bits() != crate::value::TAG_HOLE
-        })
+        || object_key_field_at_with_keys(obj, keys.arr(), index, live).bits()
+            != crate::value::TAG_HOLE
+        || super::layout_desc::later_late_key_present(
+            obj,
+            keys.arr(),
+            keys.count(),
+            index,
+            object_inline_capacity(obj),
+        )
     {
         return false;
     }
@@ -182,16 +189,13 @@ pub(crate) unsafe fn define_on(
                 )
                 .bits();
                 let later = word == crate::value::TAG_HOLE
-                    && (index + 1..keys.count()).any(|i| {
-                        object_key_field_at_with_keys(
-                            current,
-                            keys.arr(),
-                            i,
-                            object_live_slot_count(current),
-                        )
-                        .bits()
-                            != crate::value::TAG_HOLE
-                    });
+                    && super::layout_desc::later_late_key_present(
+                        current,
+                        keys.arr(),
+                        keys.count(),
+                        index,
+                        object_inline_capacity(current),
+                    );
                 if later {
                     super::overflow::ensure(current);
                     super::overflow::reattach_fixed(current, symbol.get_nanbox_u64());

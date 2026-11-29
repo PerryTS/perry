@@ -477,7 +477,7 @@ pub(crate) fn alias_forward_method_call(
 /// # Safety
 /// `name_ptr`/`name_len` name UTF-8 bytes; `args_ptr`/`args_len` a valid
 /// argument slice (or null/0); `out` is writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_native_alias_call_method(
     receiver: f64,
     name_ptr: *const u8,
@@ -513,7 +513,7 @@ pub unsafe extern "C" fn js_native_alias_call_method(
 ///
 /// # Safety
 /// As [`js_native_alias_call_method`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_native_alias_get_property(
     receiver: f64,
     name_ptr: *const u8,
@@ -684,7 +684,7 @@ unsafe fn construct_native_server_with_this(module: &str, this_val: f64, a0: f64
 ///
 /// # Safety
 /// FFI entry from generated code; args are NaN-boxed JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_server_construct_with_this(
     this_val: f64,
     a0: f64,
@@ -697,7 +697,7 @@ pub unsafe extern "C" fn js_http_server_construct_with_this(
 ///
 /// # Safety
 /// FFI entry from generated code; args are NaN-boxed JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_server_construct_with_this(
     this_val: f64,
     a0: f64,
@@ -707,7 +707,7 @@ pub unsafe extern "C" fn js_https_server_construct_with_this(
 }
 
 /// Keepalive anchors: the auto-optimize whole-program LLVM rebuild
-/// dead-strips `#[no_mangle]` fns referenced only from generated `.o`
+/// dead-strips `#[unsafe(no_mangle)]` fns referenced only from generated `.o`
 /// files. See the `KEEP_JS_FUNCTION_BIND` precedent in closure/dispatch.rs.
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]

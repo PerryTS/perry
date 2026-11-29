@@ -105,7 +105,7 @@ pub fn call_proxy_value_with_this(proxy: f64, this_arg: f64, args: &[f64]) -> f6
 ///     verbatim (no fallback to the target).
 ///
 /// `args_array` is an already-constructed Array JSValue (NaN-boxed).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_proxy_apply(proxy_boxed: f64, this_arg: f64, args_array: f64) -> f64 {
     let _proxy_pin = pin_proxy_for_native_call(proxy_boxed);
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -223,7 +223,7 @@ fn forward_construct(target: f64, args_array: f64, new_target: f64) -> f64 {
 ///
 /// `new_target` defaults to the proxy itself when the caller passes
 /// `undefined` (the `new Proxy(...)` path).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_proxy_construct(proxy_boxed: f64, args_array: f64, new_target: f64) -> f64 {
     let _proxy_pin = pin_proxy_for_native_call(proxy_boxed);
     let id = match lookup(proxy_boxed) {

@@ -648,7 +648,7 @@ extern "C" fn worker_threads_locks_request(
     web_locks_object_value(output_promise)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_locks_request(
     name_value: f64,
     options_or_callback: f64,
@@ -671,7 +671,7 @@ extern "C" fn worker_threads_locks_query(
     web_locks_object_value(crate::promise::js_promise_resolved(snapshot))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_locks_query() -> f64 {
     worker_threads_locks_query(std::ptr::null(), crate::closure::JsThis::UNDEFINED)
 }

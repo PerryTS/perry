@@ -10,7 +10,7 @@ use super::*;
 /// parseInt(string, radix?) -> number
 /// Parses a string and returns an integer.
 /// If the string cannot be parsed, returns NaN.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_parse_int(str_ptr: *const StringHeader, radix: f64) -> f64 {
     if str_ptr.is_null() || (str_ptr as usize) < 0x1000 {
         return f64::NAN;
@@ -29,7 +29,7 @@ pub extern "C" fn js_parse_int(str_ptr: *const StringHeader, radix: f64) -> f64 
 /// heap copy `js_string_coerce` makes of one is the same bytes, so the answer
 /// is identical and the copy (allocation + intern lookup) is not made. Every
 /// other value takes `js_string_coerce` exactly as before.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_parse_int_value(value: f64, radix: f64) -> f64 {
     let jsval = JSValue::from_bits(value.to_bits());
     if jsval.is_short_string() {
@@ -196,7 +196,7 @@ fn parse_nondecimal_to_f64(digits: &[u8], radix: u32) -> f64 {
 
 /// parseFloat(string) -> number
 /// Parses a string and returns a floating-point number.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_parse_float(str_ptr: *const StringHeader) -> f64 {
     if str_ptr.is_null() || (str_ptr as usize) < 0x1000 {
         return f64::NAN;
@@ -444,7 +444,7 @@ mod parse_float_tests {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// ECMA-262 ToIntegerOrInfinity (§7.1.5): ToNumber, then map NaN→0, truncate
 /// toward zero, preserving ±Infinity. Exposed for codegen so Array index
 /// arguments (`fill`/`copyWithin` start/end/target, etc.) fire
@@ -462,13 +462,13 @@ pub extern "C" fn js_to_integer_or_infinity(value: f64) -> f64 {
 
 /// ECMA-262 ToNumber (§7.1.4): a BigInt or Symbol throws a TypeError, as does
 /// a BigInt that ToPrimitive returns for an object operand.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_number_coerce(value: f64) -> f64 {
     to_number::<false>(value)
 }
 
 /// `Number(value)` (§21.1.1.1): ToNumeric, and a BigInt result converts.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_number_from_value(value: f64) -> f64 {
     to_number::<true>(value)
 }
@@ -701,7 +701,7 @@ fn number_coerce_non_plain<const BIGINT_CONVERTS: bool>(value: f64) -> f64 {
 
 /// String(value) -> string
 /// Converts a value to a string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_coerce(value: f64) -> *mut StringHeader {
     let jsval = JSValue::from_bits(value.to_bits());
 
@@ -768,7 +768,7 @@ pub extern "C" fn js_string_coerce(value: f64) -> *mut StringHeader {
 
 /// Abstract ToString for template substitutions. `String(symbol)` is allowed,
 /// but an implicit conversion must reject a Symbol.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_template_string_coerce(value: f64) -> *mut StringHeader {
     let jsval = JSValue::from_bits(value.to_bits());
     if jsval.is_reference() {
@@ -804,7 +804,7 @@ fn box_heap_string(ptr: *mut StringHeader) -> f64 {
 /// `js_string_coerce` itself.
 ///
 /// [`js_number_to_string_box`]: crate::string::js_number_to_string_box
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_coerce_box(value: f64) -> f64 {
     let jsval = JSValue::from_bits(value.to_bits());
     if jsval.is_number() {
@@ -820,7 +820,7 @@ pub extern "C" fn js_string_coerce_box(value: f64) -> f64 {
 /// `` `${x}` `` substitution lowering (#10762). Same two short-circuits as
 /// [`js_string_coerce_box`]; neither admits a Symbol, which is a `POINTER_TAG`
 /// value and so still reaches the rejecting `js_template_string_coerce`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_template_string_coerce_box(value: f64) -> f64 {
     let jsval = JSValue::from_bits(value.to_bits());
     if jsval.is_number() {
@@ -869,7 +869,7 @@ pub(crate) fn string_coerce_is_inert(value: f64) -> bool {
 /// 'charAt')` — NOT coerce `undefined`→`"undefined"` like the general
 /// `js_string_coerce` used for `String(x)` / `'' + x`. `prop_name_*` carries
 /// the static method name for the diagnostic.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_string_coerce_method_this(
     value: f64,
     prop_name_ptr: *const u8,
@@ -903,7 +903,7 @@ pub fn reject_symbol_to_string(value: f64) {
 
 /// isNaN(value) -> boolean
 /// Returns true if value is NaN.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_is_nan(value: f64) -> f64 {
     // `isNaN(x)` is `Number.isNaN(ToNumber(x))`. Delegate to the canonical
     // ToNumber (`js_number_coerce`), which correctly handles SSO inline short
@@ -925,7 +925,7 @@ pub extern "C" fn js_is_nan(value: f64) -> f64 {
 
 /// isFinite(value) -> boolean
 /// Returns true if value is a finite number.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_is_finite(value: f64) -> f64 {
     // `isFinite(x)` is `Number.isFinite(ToNumber(x))`. Delegate to the canonical
     // ToNumber (`js_number_coerce`) so SSO inline short strings (`isFinite("16")`
@@ -946,7 +946,7 @@ const NB_TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
 
 /// Number.isNaN(value) -> boolean (strict, no coercion)
 /// Returns true only if value is a plain number AND that number is NaN.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_number_is_nan(value: f64) -> f64 {
     let jsval = JSValue::from_bits(value.to_bits());
     // Strict: only plain numbers can be NaN. Any NaN-boxed tag type => false.
@@ -963,7 +963,7 @@ pub extern "C" fn js_number_is_nan(value: f64) -> f64 {
 
 /// Number.isFinite(value) -> boolean (strict, no coercion)
 /// Returns true only if value is a plain finite number.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_number_is_finite(value: f64) -> f64 {
     let jsval = JSValue::from_bits(value.to_bits());
     if !jsval.is_number() {
@@ -979,7 +979,7 @@ pub extern "C" fn js_number_is_finite(value: f64) -> f64 {
 
 /// Number.isInteger(value) -> boolean
 /// Returns true if value is a finite number with no fractional part.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_number_is_integer(value: f64) -> f64 {
     let jsval = JSValue::from_bits(value.to_bits());
     if !jsval.is_number() {
@@ -995,7 +995,7 @@ pub extern "C" fn js_number_is_integer(value: f64) -> f64 {
 
 /// Number.isSafeInteger(value) -> boolean
 /// Returns true if value is an integer within ±(2^53 - 1).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_number_is_safe_integer(value: f64) -> f64 {
     let jsval = JSValue::from_bits(value.to_bits());
     if !jsval.is_number() {
