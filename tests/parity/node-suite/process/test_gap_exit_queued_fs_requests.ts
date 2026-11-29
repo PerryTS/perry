@@ -3,8 +3,8 @@
 // promise-form writeFile/appendFile over one request (512 KiB), a `flush: true`
 // write and a write from an iterable get their open, so the file exists and
 // stays empty (a `w` open truncates it). A callback-form write of the same size
-// lands whole, data node rejects never opens its file, and an uncaught
-// exception ends the process the same way as process.exit().
+// lands whole, data node rejects or an aborted signal never opens its file, and
+// an uncaught exception ends the process the same way as process.exit().
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -21,6 +21,7 @@ if (role === "exit") {
   fs.writeFileSync(at("iterable-write"), "OLD");
   fs.writeFileSync(at("iterable-append"), "OLD");
   fs.writeFileSync(at("invalid-data"), "OLD");
+  fs.writeFileSync(at("aborted-big"), "OLD");
   void fs.promises.writeFile(at("promise-write-big"), big);
   void fs.promises.appendFile(at("promise-append-big"), big);
   void fs.promises.writeFile(at("promise-write-one-request"), "y".repeat(512 * 1024));
@@ -33,6 +34,9 @@ if (role === "exit") {
   try {
     fs.writeFile(at("invalid-data"), 42 as any, () => {});
   } catch {}
+  void fs.promises
+    .writeFile(at("aborted-big"), big, { signal: AbortSignal.abort() })
+    .catch(() => {});
   process.exit(0);
 } else if (role === "throw") {
   fs.writeFile(at("uncaught-callback-write"), "U", () => {});

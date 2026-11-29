@@ -349,9 +349,19 @@ pub(crate) fn direct_write_data_len(data: f64, options: f64) -> Option<usize> {
     if !is_direct_write_data(data) {
         return None;
     }
-    write_file_chunk_bytes(data, encoding_tag_from_options(options))
+    // The encoding lookup can allocate, and a collection can move `data`.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let data = scope.root_nanbox_f64(data);
+    let encoding = encoding_tag_from_options(options);
+    write_file_chunk_bytes(data.get_nanbox_f64(), encoding)
         .ok()
         .map(|bytes| bytes.len())
+}
+
+/// The abort check writeFile runs before it opens the file: `Err` with the
+/// `AbortError` when `options.signal` is already aborted.
+pub(crate) fn check_write_file_options_signal(options: f64) -> Result<(), f64> {
+    check_write_file_aborted(write_file_signal_from_options(options)?)
 }
 
 fn consume_write_file_input<F>(data: f64, options: f64, mut write_chunk: F) -> Result<(), f64>

@@ -366,6 +366,8 @@ fn perform_at_exit(handle: &crate::gc::RuntimeHandle<'_>) -> Result<(), f64> {
             None => return Ok(()),
         };
     if open_only {
+        // An aborted signal stops the write before its open, as on a turn.
+        super::stream::check_write_file_options_signal(capture(CAP_OPTIONS))?;
         open_for_write(mode, capture(CAP_PATH), capture(CAP_OPTIONS));
         Ok(())
     } else {
@@ -387,9 +389,13 @@ fn open_for_write(mode: f64, path: f64, options: f64) {
     let Some(path) = (unsafe { super::decode_path_value(path) }) else {
         return;
     };
+    // The option reads can allocate, and a collection can move `options`.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options);
     let append = mode == MODE_APPEND_PROMISE || mode == MODE_APPEND_CALLBACK;
-    let flag = super::file_options_flag(options, if append { "a" } else { "w" });
-    let _ = super::open_file_for_write_flag(&path, &flag, super::write_mode_from_options(options));
+    let flag = super::file_options_flag(options.get_nanbox_f64(), if append { "a" } else { "w" });
+    let file_mode = super::write_mode_from_options(options.get_nanbox_f64());
+    let _ = super::open_file_for_write_flag(&path, &flag, file_mode);
 }
 
 pub(crate) fn complete_deferred_write(
