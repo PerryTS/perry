@@ -278,3 +278,43 @@ pub(crate) fn to_object_into(m: &mut Model, v: NodeId, wrappers: [(Tok, NodeId);
         );
     }
 }
+
+/// The objects `JSON.parse` makes at `call`: ordinary objects and arrays
+/// (`members::box_chain`), as `Gen::json_value` models them, whose fields
+/// and elements are such objects or primitives.
+///
+/// `positions`: the objects are position classes (`solve::json_pos`); a
+/// reviver parse keeps one object token for the whole tree.
+/// Without a reviver the primitives are strings, numbers, booleans and
+/// null (25.5.1 ParseJSON: JSON text has no other value); a reviver's
+/// results are any value (25.5.1.1 InternalizeJSONProperty).
+pub(crate) fn json_value(
+    m: &mut Model,
+    call: CallId,
+    positions: bool,
+    reviver: bool,
+) -> (Tok, Tok) {
+    let j = site_tmpl(m, call, "json");
+    let ja = site_tmpl(m, call, "Array");
+    if positions {
+        m.json_root(j, ja);
+        return (j, ja);
+    }
+    let vals = if reviver { prim::ALL } else { prim::JSON };
+    // Without a reviver the result `j` / `ja` is no value inside its own
+    // tree (`Model::json_inner`): every nested object or array is `io` /
+    // `ia`. A reviver runs with every object of the tree as its `this` and
+    // its results replace values anywhere (25.5.1.1
+    // InternalizeJSONProperty): one token for the whole tree.
+    let (io, ia) = match reviver {
+        true => (j, ja),
+        false => m.json_inner(j, ja),
+    };
+    for o in [j, ja, io, ia] {
+        let f = m.field_any(o);
+        m.add_prim(f, vals);
+        m.add_tok(f, io);
+        m.add_tok(f, ia);
+    }
+    (j, ja)
+}
