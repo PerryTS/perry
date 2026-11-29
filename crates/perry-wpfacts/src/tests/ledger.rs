@@ -167,6 +167,10 @@ const VERDICT_REASON_FILES: &[&str] = &[
     "src/derive.rs",
     "src/derive/lookup.rs",
     "src/derive/callee.rs",
+    "src/derive/absence/chain.rs",
+    "src/derive/absence/json.rs",
+    "src/derive/absence/own_data.rs",
+    "src/derive/absence/family.rs",
 ];
 
 /// Every legacy verdict reason of `derive.rs` names a cause.
