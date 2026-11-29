@@ -56,8 +56,13 @@ impl<'a> Gen<'a> {
             d.source_calls.insert(id);
         }
         let first_arg_fixed = !spread.is_empty() && self.fixed_spreads.as_ref() == Some(&spread);
+        let spread_pos = match spread.as_slice() {
+            [s] => self.spread_pos_of.get(s).copied(),
+            _ => None,
+        };
         self.m.calls.push(CallSite {
             first_arg_fixed,
+            spread_pos,
             this,
             args,
             spread,
@@ -316,6 +321,8 @@ impl<'a> Gen<'a> {
     pub(crate) fn call_args(&mut self, fx: &Fx, args: &[CallArg]) -> (Vec<NodeId>, Vec<NodeId>) {
         let mut a = Vec::new();
         let mut s = Vec::new();
+        let spreads = args.iter().filter(|x| matches!(x, CallArg::Spread(_))).count();
+        let last_spread = spreads == 1 && matches!(args.last(), Some(CallArg::Spread(_)));
         for arg in args {
             match arg {
                 CallArg::Expr(e) => a.push(self.expr(fx, e)),
@@ -330,11 +337,32 @@ impl<'a> Gen<'a> {
                     let fa = self.m.field_any(t);
                     let it = self.iterate(v);
                     self.m.edge(it, fa);
-                    s.push(self.tok_node(t));
+                    let sn = self.tok_node(t);
+                    if last_spread {
+                        let sp = self.spread_pos_args(tm, v, a.len() as u32);
+                        self.spread_pos_of.insert(sn, sp);
+                    }
+                    s.push(sn);
                 }
             }
         }
         (a, s)
+    }
+
+    /// Rule SPREAD-POS: the one spread of a call, its last argument, after
+    /// `fixed` plain arguments (`Model::spread_pos_bind`): the call's nodes
+    /// for the tokens of `v` it reads by index (`Cons::SpreadPosSrc`) and
+    /// for what iterating every other value of `v` yields
+    /// (`Cons::SpreadOther`). Nodes of this body, not fields of the
+    /// `spread-args` List `tm`: a summary maps them per run like the
+    /// arguments (`SpreadPosArgs`).
+    fn spread_pos_args(&mut self, tm: TmplId, v: NodeId, fixed: u32) -> crate::model::SpreadPosArgs {
+        let src = self.tmp("spread-pos-src");
+        self.m.cons(v, Cons::SpreadPosSrc { dst: src });
+        let other = self.tmp("spread-other");
+        self.m.cons(v, Cons::SpreadOther { dst: other });
+        let joined = self.iterate(other);
+        crate::model::SpreadPosArgs { fixed, tm, src, joined }
     }
 
     /// Is this store a construction-phase writer of the current ctor?
@@ -544,6 +572,7 @@ impl<'a> Gen<'a> {
             Cons::HasProp {
                 key: Key::Named(a),
                 idx: NO_NODE,
+                dst: NO_NODE,
             },
         );
         let us = self.m.atom("@@__perry_wk_unscopables");
@@ -1385,9 +1414,12 @@ impl<'a> Gen<'a> {
                     Expr::String(s) => (Key::Named(self.m.atom(s)), NO_NODE),
                     _ => (Key::any(), p),
                 };
-                self.m.cons(o, Cons::HasProp { key, idx });
+                // Rule R-IN: the result is what HasProperty may answer
+                // for the values of `o` (`Model::has_prop_result`).
+                let dst = self.tmp("in");
+                self.m.cons(o, Cons::HasProp { key, idx, dst });
                 self.raise_on(o);
-                self.prim_node(prim::BOOL)
+                dst
             }
             Expr::Await(x, _) => {
                 // 27.7.5.3 Await: a rejection resumes the body with a throw
@@ -2009,14 +2041,19 @@ impl<'a> Gen<'a> {
                         // ECMA-262 13.5.1.2: `delete o[k]` evaluates the
                         // reference (13.3.3 EvaluatePropertyAccessWithExpressionKey:
                         // ToPropertyKey of the key value), then deletes.
+                        // DEL-KEY: it removes the one own property
+                        // ToPropertyKey(k) names (10.1.10 OrdinaryDelete),
+                        // decided as the key node grows (`Cons::DeleteKeyed`).
                         let o = self.expr(fx, object);
                         let k = self.expr(fx, index);
                         self.to_property_key(k);
+                        let enum_subject = self.enum_delete_subject(fx.module, object, index);
                         self.m.cons(
-                            o,
-                            Cons::Hard {
-                                kind: Hard::E7Delete,
+                            k,
+                            Cons::DeleteKeyed {
+                                o,
                                 reason: r,
+                                enum_subject,
                             },
                         );
                         self.m.cons(o, Cons::DeleteIdx { idx: k, reason: r });

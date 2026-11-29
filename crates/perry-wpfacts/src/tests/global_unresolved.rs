@@ -21,6 +21,26 @@ fn a_x_proven(src: &str) -> Result<bool, String> {
     Ok(sites.iter().all(|s| !matches!(s.verdict, Verdict::No(_))))
 }
 
+/// The A_X read claims a slot or member (`a_x_proven` without
+/// OwnDataOrAbsent: a replaced `add` that deletes `x` leaves it absent,
+/// which that claim covers, OWNABS1).
+fn a_x_slot_claim(src: &str) -> Result<bool, String> {
+    let at = src.find("// A_X").expect("named site");
+    let line = src[..at].rfind('\n').map_or(0, |p| p + 1) as u32;
+    let pf = facts(src);
+    let sites: Vec<_> = pf
+        .sites
+        .iter()
+        .filter(|s| !s.is_call && s.key == "x" && (line..at as u32).contains(&s.byte_offset))
+        .collect();
+    if sites.is_empty() {
+        return Err(format!("missing A_X\n{}", pf.dump_text()));
+    }
+    Ok(sites
+        .iter()
+        .all(|s| !matches!(s.verdict, Verdict::No(_) | Verdict::OwnDataOrAbsent)))
+}
+
 /// `prefix` runs first; `add` replaced by a layout change shows a wrong proof.
 fn program(prefix: &str) -> String {
     format!(
@@ -75,7 +95,7 @@ fn a_global_something_may_store_keeps_its_value() {
         format!("(Object.prototype as any).DEVTOOLS = {LEAK};"),
         format!("Object.assign(globalThis, {{ DEVTOOLS: {LEAK} }});"),
     ] {
-        match a_x_proven(&program(&prefix)) {
+        match a_x_slot_claim(&program(&prefix)) {
             Ok(false) => {}
             Ok(true) => failures.push(prefix),
             Err(e) => failures.push(format!("{prefix}: {}", e.lines().next().unwrap())),

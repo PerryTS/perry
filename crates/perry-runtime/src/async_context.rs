@@ -222,6 +222,51 @@ pub(crate) fn enter_owned_context(mut snapshot: AsyncContextSnapshot) -> AsyncCo
     })
 }
 
+/// The tail of a job that ran in the active context: drop the entries the job
+/// left there (an `enterWith`), as restoring the empty context it found does.
+#[inline]
+pub(crate) fn clear_entries_left_by_job() {
+    ActiveContextCell::resolve().clear_entries_left_by_job();
+}
+
+/// This thread's `ACTIVE_CONTEXT`, resolved once. The microtask runner resolves
+/// it on entry to a drain instead of on every job: a thread-local's address is
+/// fixed for the life of its thread, and the handle never leaves the drain's
+/// frame (it is neither `Send` nor stored).
+#[derive(Clone, Copy)]
+pub(crate) struct ActiveContextCell(*const RefCell<AsyncContextSnapshot>);
+
+impl ActiveContextCell {
+    #[inline(always)]
+    pub(crate) fn resolve() -> Self {
+        Self(ACTIVE_CONTEXT.with(|ctx| ctx as *const RefCell<AsyncContextSnapshot>))
+    }
+
+    #[inline(always)]
+    fn cell(&self) -> &RefCell<AsyncContextSnapshot> {
+        // SAFETY: the address of this thread's ACTIVE_CONTEXT, used on this thread.
+        unsafe { &*self.0 }
+    }
+
+    /// A job whose snapshot has no entries, entered while the active context
+    /// has none either, runs in the active context unchanged:
+    /// `enter_owned_context` would install an empty context carrying the
+    /// active job domain.
+    #[inline(always)]
+    pub(crate) fn job_runs_here(&self, snapshot: &AsyncContextSnapshot) -> bool {
+        snapshot.entries.is_empty() && self.cell().borrow().entries.is_empty()
+    }
+
+    /// See [`clear_entries_left_by_job`].
+    #[inline(always)]
+    pub(crate) fn clear_entries_left_by_job(&self) {
+        let mut active = self.cell().borrow_mut();
+        if !active.entries.is_empty() {
+            active.entries = Vec::new();
+        }
+    }
+}
+
 pub fn restore_context(mut snapshot: AsyncContextSnapshot) {
     ACTIVE_CONTEXT.with(|ctx| {
         let mut active = ctx.borrow_mut();

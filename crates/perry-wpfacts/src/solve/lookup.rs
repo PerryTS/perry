@@ -1313,6 +1313,7 @@ impl Model {
         }
         self.numeric_accessor = true;
         let num = self.atom(NUM_KEY);
+        let nk = Key::Any(self.number_key_shape());
         let mut pending: Vec<_> = self
             .visits
             .iter()
@@ -1335,7 +1336,7 @@ impl Model {
             (origin, t, kind, n)
         });
         for (origin, t, act) in pending {
-            self.accessor_walk(origin, t, Key::any(), act);
+            self.accessor_walk(origin, t, nk, act);
         }
     }
 
@@ -1346,20 +1347,23 @@ impl Model {
     /// dst ⊇ `t`'s prototypes as values (DECISIONS 217): what
     /// `Object.getPrototypeOf(t)` and `t.__proto__` return. A literal's
     /// class prototype is its layout, no object (`Cons::ProtoValues`);
-    /// `ObjectProto` stands for every builtin prototype, so its own
-    /// prototype may be itself (Array.prototype's is Object.prototype) or
-    /// null; a module record's (`module.exports` or a namespace) may be null.
+    /// `ObjectProto` is %Object.prototype%, whose prototype is null (rule
+    /// OPROTO); a module record's (`module.exports` or a namespace) may be null.
     pub fn proto_value(&mut self, t: Tok, dst: NodeId) {
-        if !self.unit_mode && builtins::builtin_function(self, t) {
+        // A bound value's [[Prototype]] is its root target's
+        // (BoundFunctionCreate, ECMA-262 10.4.1.3 step 1); its prototype
+        // node holds the root's (`proto_node`).
+        let r = builtins::bound_root(self, t);
+        if !self.unit_mode && builtins::builtin_function(self, r) {
             let key = Key::Named(self.atom("__proto__"));
-            self.builtin_field_use(t, key, ChainAct::Load(dst, self.thrown));
+            self.builtin_field_use(r, key, ChainAct::Load(dst, self.thrown));
         }
         self.proto_value_at(t, dst);
         // A program function born with another intrinsic prototype
         // (`%AsyncGeneratorFunction.prototype%`, a generator object's
         // `%GeneratorPrototype%` chain) has one the model does not
         // describe: not `Function.prototype`, whose reads differ.
-        if let TokKind::Func(f, _) = self.toks[t as usize] {
+        if let TokKind::Func(f, _) = self.toks[r as usize] {
             if !builtins::born_with_function_proto(self, f) {
                 self.add_tok(dst, TOP);
                 return;
@@ -1373,10 +1377,9 @@ impl Model {
     pub(super) fn proto_value_at(&mut self, t: Tok, dst: NodeId) {
         match self.toks[t as usize] {
             TokKind::Top => self.add_tok(dst, TOP),
-            TokKind::ObjectProto => {
-                self.add_tok(dst, t);
-                self.add_prim(dst, prim::NULL);
-            }
+            // Rule OPROTO: %Object.prototype%.[[Prototype]] is null (ECMA-262
+            // 20.1.3); `ObjectProto` is no other prototype.
+            TokKind::ObjectProto => self.add_prim(dst, prim::NULL),
             _ => {
                 if matches!(self.toks[t as usize], TokKind::ModNs(_)) {
                     let op = self.tok(TokKind::ObjectProto);
@@ -1419,9 +1422,11 @@ impl Model {
         if self.idx_done.insert((cp, t, at, tag)) {
             self.cons(cp, Cons::PlainKey { origin, act });
             // An accessor under a numeric name (one under a computed key
-            // made the object's fields ⊤ already).
+            // made the object's fields ⊤ already). Rule NUM-ACC: only one
+            // a Number key may name (`number_key_shape`).
             if self.numeric_accessor {
-                self.accessor_walk(origin, t, Key::any(), act);
+                let nk = Key::Any(self.number_key_shape());
+                self.accessor_walk(origin, t, nk, act);
             } else {
                 let num = self.atom(NUM_KEY);
                 self.visits
@@ -1457,7 +1462,8 @@ impl Model {
     /// waits for it).
     pub(crate) fn index_accessors(&mut self, origin: Tok, t: Tok, act: ChainAct) {
         if self.numeric_accessor {
-            self.accessor_walk(origin, t, Key::any(), act);
+            let nk = Key::Any(self.number_key_shape());
+            self.accessor_walk(origin, t, nk, act);
         } else {
             let num = self.atom(NUM_KEY);
             self.visits
@@ -1779,7 +1785,8 @@ impl Model {
 
     /// ENUM2: prototype `q` of chain link `from` has no enumerable built-in
     /// member: a built-in object of `enum_free`, a program value
-    /// (`enum_obj`), or the collapsed `ObjectProto` where the seed of
+    /// (`enum_obj`), or the collapsed `ObjectProto` (or an intrinsic
+    /// prototype `from` was born with, `Model::collapsed_end`) where the seed of
     /// `from` makes it such an intrinsic prototype
     /// (`builtins::enum_free_seed`), or a built-in instance whose own
     /// enumerable properties are its program-written fields and, for a
@@ -1788,8 +1795,7 @@ impl Model {
         self.enum_free(q)
             || self.enum_obj(q)
             || builtins::enum_free_link_obj(self, q)
-            || matches!(self.toks[q as usize], TokKind::ObjectProto)
-                && builtins::enum_free_seed(self, from)
+            || self.collapsed_end(from, q) && builtins::enum_free_seed(self, from)
     }
 
     /// A builtin prototype on a chain (`ObjectProto` stands for each of
@@ -2025,8 +2031,15 @@ impl Model {
                     Key::Any(_) => self.all_fields(start),
                 };
                 self.bind_via(f, call, origin);
+                // The method found on `start` runs in its native frame, as
+                // the dispatch of the value `bind_via` hands the call does
+                // (`Model::native_frame`): whichever of the two runs first,
+                // what it hands to unknown code raises into the call's region.
+                let native = builtins::proto_native(self, start, key);
                 self.with_native(call, |m, call| {
-                    builtins::proto_method(m, start, origin, key, call)
+                    m.native_frame(call, native, |m| {
+                        builtins::proto_method(m, start, origin, key, call)
+                    })
                 });
                 if !self.stops_at(start, key) {
                     let up = self.cv(start, key);
@@ -2420,6 +2433,7 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Node(recv),
             args,
             spread: vec![],
@@ -2627,6 +2641,7 @@ impl Model {
         let wildcard = self.atoms[key as usize] == crate::STAR_KEY;
         let numeric = self.numeric_accessor_key(key);
         let num = self.atom(NUM_KEY);
+        let nk = Key::Any(self.number_key_shape());
         let mut pending = Vec::new();
         for (&t, visits) in &self.visits {
             for &(origin, k, act) in visits {
@@ -2634,7 +2649,7 @@ impl Model {
                 if !matches!(act, ChainAct::Lookup { .. })
                     && (wildcard || k.is_any() || k == Key::Named(key) || numeric_read)
                 {
-                    pending.push((origin, t, if numeric_read { Key::any() } else { k }, act));
+                    pending.push((origin, t, if numeric_read { nk } else { k }, act));
                 }
             }
         }

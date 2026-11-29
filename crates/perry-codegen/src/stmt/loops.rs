@@ -8444,10 +8444,11 @@ fn lower_for_after_init_impl(
     } else {
         false
     };
+    let mut condition_polled = false;
     if !used_i32_cond {
         if let Some(cond_expr) = condition {
             let i1 = lower_test(ctx, cond_expr)?;
-            emit_gc_loop_safepoint(ctx, &[], &[cond_expr]);
+            condition_polled = emit_gc_loop_safepoint(ctx, &[], &[cond_expr]);
             ctx.block().cond_br(&i1, &body_label, &exit_label);
         } else {
             // `for (;;)` — unconditional jump into the body. May be an
@@ -8509,7 +8510,7 @@ fn lower_for_after_init_impl(
         ctx.block().asm_sideeffect_barrier();
     }
     if !ctx.block().is_terminated() {
-        emit_gc_loop_safepoint(ctx, body, &[]);
+        emit_gc_loop_body_end_safepoint(ctx, body, condition_polled);
         ctx.block().br(&update_label);
     }
 
@@ -8700,10 +8701,34 @@ pub(crate) fn emit_gc_loop_safepoint(
     ctx: &mut FnCtx<'_>,
     body: &[Stmt],
     controls: &[&perry_hir::Expr],
+) -> bool {
+    emit_gc_loop_safepoint_unless(ctx, body, controls, false)
+}
+
+/// POLL-ONCE: the body-end poll of a loop whose condition poll was emitted.
+/// Every iteration, `continue` included, passes the condition block and its
+/// poll, so the loop still polls once per iteration and a deferred moving
+/// minor waits at most one more iteration: the bound a loop with only a body
+/// poll has. The trip-proof witness and the life measure still run.
+pub(crate) fn emit_gc_loop_body_end_safepoint(
+    ctx: &mut FnCtx<'_>,
+    body: &[Stmt],
+    condition_polled: bool,
 ) {
+    emit_gc_loop_safepoint_unless(ctx, body, &[], condition_polled);
+}
+
+/// [`emit_gc_loop_safepoint`]; `covered` leaves out the poll itself (another
+/// poll of the same iteration covers it). True when the segment needs a poll.
+fn emit_gc_loop_safepoint_unless(
+    ctx: &mut FnCtx<'_>,
+    body: &[Stmt],
+    controls: &[&perry_hir::Expr],
+    covered: bool,
+) -> bool {
     crate::verify_facts::life_measure::iteration(ctx, body);
     if !moving_safepoint_polls_enabled() || ctx.block().is_terminated() {
-        return;
+        return false;
     }
     // Check mode: the end of a body counts against the loop's trip proof.
     if controls.is_empty() {
@@ -8765,7 +8790,7 @@ pub(crate) fn emit_gc_loop_safepoint(
             )
         })
     {
-        return;
+        return false;
     }
     // Only an ALLOCATING loop body can defer a collection to this poll; skip the
     // poll for pure (non-allocating) bodies so numeric/vectorizable loops stay
@@ -8789,9 +8814,12 @@ pub(crate) fn emit_gc_loop_safepoint(
         guarded_byte_index || crate::loop_purity::loop_may_allocate(body, controls, &is_inert)
     };
     if !needs_poll {
-        return;
+        return false;
     }
-    emit_armed_gc_loop_safepoint(ctx);
+    if !covered {
+        emit_armed_gc_loop_safepoint(ctx);
+    }
+    true
 }
 
 /// The poll itself: a load of the runtime's arming word, and the call only on
@@ -10783,7 +10811,7 @@ fn lower_while_impl(ctx: &mut FnCtx<'_>, condition: &perry_hir::Expr, body: &[St
 
     ctx.current_block = cond_idx;
     let i1 = lower_test(ctx, condition)?;
-    emit_gc_loop_safepoint(ctx, &[], &[condition]);
+    let condition_polled = emit_gc_loop_safepoint(ctx, &[], &[condition]);
     ctx.block().cond_br(&i1, &body_label, &exit_label);
 
     // For while-loops, continue jumps back to the cond block.
@@ -10821,7 +10849,7 @@ fn lower_while_impl(ctx: &mut FnCtx<'_>, condition: &perry_hir::Expr, body: &[St
         ctx.block().asm_sideeffect_barrier();
     }
     if !ctx.block().is_terminated() {
-        emit_gc_loop_safepoint(ctx, body, &[]);
+        emit_gc_loop_body_end_safepoint(ctx, body, condition_polled);
         let latch_tag = crate::inst::LoopTag::for_loop(
             consumed_labels
                 .last()

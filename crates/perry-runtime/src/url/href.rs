@@ -332,17 +332,36 @@ pub(crate) fn new_url_object(parsed: &Parsed) -> *mut ObjectHeader {
     crate::value::js_nanbox_get_pointer(obj_h.get_nanbox_f64()) as *mut ObjectHeader
 }
 
+/// The word in slot `slot` of the URL object `url`. A URL is born on
+/// `URL_COMPONENTS` (`new_url_object`), whose keys are private: no program
+/// operation names, deletes or redefines one, so each of its slots stays the
+/// inline storage of that key for the object's life, and no slot is an I32
+/// lane. The layout is the proof; the read is the slot.
+///
+/// `url` must be a URL object (`is_url_object_shape`): every caller holds
+/// one (the URL.prototype accessors check their receiver's brand).
+#[inline(always)]
+pub(crate) fn url_slot(url: *mut ObjectHeader, slot: u32) -> f64 {
+    debug_assert!(crate::object::url_layout::is_url_object_shape(url));
+    debug_assert!(slot <= URL_PASSWORD);
+    // SAFETY: a live URL object; its layout's slots are its inline storage.
+    unsafe {
+        *((url as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const f64)
+            .add(slot as usize)
+    }
+}
+
 /// The href string of a URL object (its href slot).
 pub(crate) fn href_value(url: *mut ObjectHeader) -> f64 {
-    crate::object::js_object_get_field_f64(url, URL_HREF)
+    url_slot(url, URL_HREF)
 }
 
 fn slot_u32(url: *mut ObjectHeader, slot: u32) -> u32 {
-    crate::object::js_object_get_field_f64(url, slot) as u32
+    url_slot(url, slot) as u32
 }
 
 fn slot_offset(url: *mut ObjectHeader, slot: u32) -> Option<u32> {
-    let v = crate::object::js_object_get_field_f64(url, slot);
+    let v = url_slot(url, slot);
     (v >= 0.0).then_some(v as u32)
 }
 

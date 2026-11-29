@@ -19,6 +19,7 @@ use crate::async_context::{
 
 pub mod assimilate;
 pub mod async_step;
+mod await_reaction;
 pub mod checked_dispatch;
 pub mod combinators;
 mod job_queue;
@@ -685,6 +686,17 @@ pub(crate) enum Task {
         u64,
         u64,
     ),
+    /// NewPromiseResolveThenableJob(outer, inner, %Promise.prototype.then%)
+    /// for a native `inner` whose `then` is the intrinsic (27.2.2.2): the
+    /// resolving functions are unobservable, so the job names both promises.
+    /// `inner` is the boxed promise; the ids are the job's async resource.
+    Adopt {
+        inner: f64,
+        outer: *mut Promise,
+        context: AsyncContextSnapshot,
+        async_id: u64,
+        trigger_async_id: u64,
+    },
 }
 
 // Global task queue for pending promise callbacks. Must be FIFO per
@@ -844,6 +856,7 @@ fn snap_pending_job(task: &Task) -> SnapPendingJob {
         Task::Microtask {
             callback, context, ..
         } => ("microtask", *callback, context.snap_init),
+        Task::Adopt { context, .. } => ("adopt", ptr::null(), context.snap_init),
     };
     SnapPendingJob {
         kind,
@@ -903,7 +916,7 @@ pub(crate) fn set_promise_context_snapshot(promise: *mut Promise, snapshot: Asyn
         (*promise)._shape_word_pad[0] = 1;
         if !snapshot.is_empty() {
             (*promise).callback_context = crate::async_context::alloc_snapshot_holder(snapshot);
-            crate::gc::runtime_write_barrier_gc_slot(
+            crate::gc::runtime_write_barrier_resolved_slot(
                 promise as usize,
                 std::ptr::addr_of_mut!((*promise).callback_context) as usize,
                 (*promise).callback_context as u64,

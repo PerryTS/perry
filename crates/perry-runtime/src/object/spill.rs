@@ -73,7 +73,9 @@ unsafe fn spill_store_slot(spill: *mut crate::array::ArrayHeader, index: usize, 
     // the GC slot mask and need no full layout note. Transitions in either
     // direction still take the complete path below.
     crate::gc::layout_note_slot_aware(spill as usize, index, vbits, old_bits);
-    crate::gc::runtime_write_barrier_slot(spill as usize, slot as usize, vbits);
+    // The slot write above holds the live spill array: its header carries the
+    // generation proof, as for every other array element store.
+    crate::gc::runtime_write_barrier_resolved_slot(spill as usize, slot as usize, vbits);
     old_bits
 }
 

@@ -23,6 +23,7 @@ impl World {
                     loc,
                     act: act::DATA_INLINE,
                     enumerable: true,
+                    store: store::ADD,
                 })
                 .collect(),
         );
@@ -38,7 +39,7 @@ impl World {
 
 unsafe fn holder(d: *const ChainDesc, key: u64, hash: u64) -> Option<*mut ChainNode> {
     match ChainDesc::lookup(d, key, hash) {
-        Found::Hit(e) => Some(e.holder),
+        Found::Hit(e) => Some((*e).holder),
         _ => None,
     }
 }
@@ -177,6 +178,7 @@ fn text_entry_needs_exact_compare() {
             loc: 0,
             act: act::TEXT,
             enumerable: true,
+            store: store::WALK,
         }];
         (*p).desc = build(p, &own);
         assert!(matches!(
@@ -204,6 +206,7 @@ fn probe_chains_stay_bounded_under_clustered_hashes() {
                 loc: i as u32,
                 act: act::DATA_INLINE,
                 enumerable: true,
+                store: store::ADD,
             })
             .collect();
         // Three distinct full hashes for 64 keys: growth cannot separate
@@ -241,5 +244,47 @@ fn relink_moves_subtree() {
         for n in [c, p, q] {
             free_node(n);
         }
+    }
+}
+
+/// The store byte travels with its entry: an own entry carries the node's
+/// own byte, an inherited one keeps the parent's, and an own key that
+/// shadows the parent's entry replaces its byte.
+#[test]
+fn the_store_byte_travels_with_its_entry() {
+    unsafe {
+        let g = new_node(1, false);
+        link(g, ptr::null_mut());
+        let k = |key_bits: u64, store: u8| OwnKey {
+            load: 0,
+            key_bits,
+            hash: key_bits * 7,
+            loc: 0,
+            act: act::DATA_INLINE,
+            enumerable: true,
+            store,
+        };
+        (*g).desc = build(g, &[k(10, store::PAIR), k(11, store::REJECT)]);
+        let p = new_node(2, false);
+        link(p, g);
+        (*p).desc = build(p, &[k(11, store::ADD), k(12, store::ADD)]);
+        let byte = |d: *const ChainDesc, key: u64| match ChainDesc::lookup(d, key, key * 7) {
+            Found::Hit(e) => Some((*e).store),
+            _ => None,
+        };
+        assert_eq!(
+            byte((*p).desc, 10),
+            Some(store::PAIR),
+            "inherited entry keeps its byte"
+        );
+        assert_eq!(
+            byte((*p).desc, 11),
+            Some(store::ADD),
+            "the own key shadows the parent's"
+        );
+        assert_eq!(byte((*p).desc, 12), Some(store::ADD));
+        assert_eq!(byte((*g).desc, 11), Some(store::REJECT));
+        free_node(p);
+        free_node(g);
     }
 }
