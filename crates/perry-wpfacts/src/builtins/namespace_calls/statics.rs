@@ -3,6 +3,15 @@
 
 use crate::builtins::*;
 
+mod array_from;
+mod json;
+mod promise_combinators;
+mod timers;
+use array_from::array_from;
+use json::{json_parse, json_stringify};
+use promise_combinators::promise_combinator;
+use timers::{clear_timer, timer_call};
+
 /// %Promise%.resolve / %Promise%.reject with this = %Promise% (ECMA-262
 /// 27.2.4.7 PromiseResolve, 27.2.4.6 NewPromiseCapability and its reject
 /// function): a fresh promise; `resolve` adopts the argument (a thenable's
@@ -192,63 +201,10 @@ pub(in crate::builtins) fn ns_method_inner(
             })
         }
         (BuiltinNs::Other, "setTimeout" | "setInterval" | "setImmediate" | "queueMicrotask") => {
-            let c = m.calls[call as usize].clone();
-            if !c.spread.is_empty() {
-                return unknown_method(m, call, "spread timer arguments");
-            }
-            // HTML timers: ToLong(timeout); callback receives precisely
-            // extra arguments, with the global this. Node uses the Timeout
-            // as this, so retain that host possibility beside the global.
-            let timer = site_tmpl(m, call, "Timer");
-            let this = m.node_l("timer-this");
-            m.add_tok(this, timer);
-            let global = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
-            m.add_tok(this, global);
-            let timed = matches!(name, "setTimeout" | "setInterval");
-            if timed {
-                if let Some(&delay) = c.arg(1) {
-                    string_methods::to_prim(m, delay, "timer timeout ToNumber");
-                }
-            }
-            if let Some(&cb) = c.arg(0) {
-                let args = if name == "queueMicrotask" {
-                    vec![]
-                } else {
-                    c.args
-                        .iter()
-                        .skip(if timed { 2 } else { 1 })
-                        .copied()
-                        .collect()
-                };
-                let this_arg = if name == "queueMicrotask" {
-                    ThisArg::Undef
-                } else {
-                    ThisArg::Node(this)
-                };
-                // R-JOBTHROW / R-HOSTREPORT: a throw of the callback goes to
-                // the host (HTML 8.1.4.6 "report the exception"; perry
-                // timer.rs `with_timer_uncaught_trap`), which no program
-                // `catch` reads (`Model::host_report`).
-                let host = m.host_report;
-                let _ = collections::cb_call_in(m, call, cb, this_arg, args, host);
-                // HTML also accepts string handlers (ToString), which may
-                // run arbitrary script. Perry/Node only accept functions;
-                // no object handler is retained in either case.
-            }
-            if name == "queueMicrotask" {
-                ret_prim(m, call, prim::UNDEF);
-            } else {
-                ret_tok(m, call, timer);
-                ret_prim(m, call, prim::NUM);
-            }
+            timer_call(m, call, name)
         }
         (BuiltinNs::Other, "clearTimeout" | "clearInterval" | "clearImmediate") => {
-            // HTML's long id conversion; Node's Timeout handle also has a
-            // primitive id. Neither calls/retains surplus operands.
-            if let Some(id) = arg(m, call, 0) {
-                string_methods::to_prim(m, id, "clear timer id ToNumber");
-            }
-            ret_prim(m, call, prim::UNDEF);
+            clear_timer(m, call)
         }
         // A call of the realm's `eval` function under any spelling that is
         // not a direct eval (`(0, eval)(s)`, `const e = eval; e(s)`,
@@ -511,159 +467,9 @@ pub(in crate::builtins) fn ns_method_inner(
             }
         }
         (BuiltinNs::Array, "isArray") => ret_prim(m, call, prim::BOOL),
-        (BuiltinNs::Array, "from" | "of") => {
-            let arr = site_tmpl(m, call, "Array");
-            let fa = m.field_any(arr);
-            let vals = all_arg_values(m, call);
-            if name == "of" {
-                m.edge(vals, fa);
-            } else {
-                // ECMA-262 23.1.2.1: an iterable is iterated; an array-like
-                // (no `@@iterator`) is read at its indices below `length`.
-                let it = iterate(m, call, vals);
-                m.edge(it, fa);
-                let ek = m.elem_key();
-                m.cons(vals, Cons::Load { key: ek, dst: fa });
-            }
-            // A map function is called with each element.
-            if let Some(f) = arg(m, call, 1) {
-                let ret = m.node_l("from-map");
-                let num = m.node_l("num");
-                m.add_prim(num, prim::NUM);
-                let call2 = m.calls.len() as CallId;
-                if m.solver_call_keyed(
-                    call,
-                    (crate::summary::MK_FROM_MAP, 0, 0),
-                    Some(f),
-                    CallSite {
-                        first_arg_fixed: false,
-                        spread_pos: None,
-                        this: ThisArg::Undef,
-                        args: vec![fa, num],
-                        spread: vec![],
-                        ret,
-                        site: call2,
-                        region: m.calls[call as usize].region,
-                    },
-                )
-                .is_some()
-                {
-                    m.cons(f, Cons::Call { call: call2 });
-                }
-                m.edge(ret, fa);
-            }
-            ret_tok(m, call, arr);
-            // IsConstructor(C) (23.1.2.1 step 4, 23.1.2.3 step 4): the
-            // result is Construct(C) of the `this` value, with «len» (an
-            // array-like source, `of`) or no argument (an iterable).
-            let c = m.calls[call as usize].clone();
-            let this = match c.this {
-                ThisArg::Node(n) => Some(n),
-                ThisArg::Tok(t) => {
-                    let n = m.node_l("from-this");
-                    m.add_tok(n, t);
-                    Some(n)
-                }
-                ThisArg::Undef => None,
-            };
-            if let Some(this) = this {
-                let len = m.node_l("from-length");
-                m.add_prim(len, prim::NUM | prim::UNDEF);
-                let made = m.node_l("from-constructed");
-                let mc = m.solver_call_keyed(
-                    call,
-                    (crate::summary::MK_FROM_CONSTRUCT, 0, 0),
-                    Some(this),
-                    CallSite {
-                        first_arg_fixed: false,
-                        spread_pos: None,
-                        this: ThisArg::Undef,
-                        args: vec![len],
-                        spread: vec![],
-                        ret: made,
-                        site: c.site,
-                        region: m.calls[call as usize].region,
-                    },
-                );
-                construct_into(m, this, mc, arr, made, c.ret);
-            }
-        }
-        (BuiltinNs::Json, "stringify") => {
-            // The value is serialized; a replacer is called back.
-            let c = m.calls[call as usize].clone();
-            let r = m.reason("JSON.stringify value");
-            let rr = m.reason("JSON.stringify replacer");
-            for (i, &a) in c.args.iter().enumerate() {
-                let (reason, proto) = if i == 0 {
-                    (r, Protocol::Json)
-                } else {
-                    (rr, Protocol::Any)
-                };
-                m.cons(
-                    a,
-                    Cons::Implicit {
-                        reason,
-                        proto,
-                        region: m.thrown,
-                    },
-                );
-            }
-            for &a in &c.spread {
-                m.cons(
-                    a,
-                    Cons::Implicit {
-                        reason: rr,
-                        proto: Protocol::Any,
-                        region: m.thrown,
-                    },
-                );
-            }
-            // A replacer function is called back (`json_replacer_calls`).
-            if m.reach_json_replacer && (c.args.len() > 1 || !c.spread.is_empty()) {
-                let holder = site_tmpl(m, call, "json");
-                m.json_replacer_builtin_call(call, holder);
-            }
-            ret_prim(m, call, prim::STR | prim::UNDEF);
-        }
-        (BuiltinNs::Json, "parse") => {
-            implicit_args(m, call, "JSON.parse text", Protocol::ToPrimitive);
-            let reviver = arg(m, call, 1).is_some();
-            let positions = !reviver && m.json_positions;
-            let (j, ja) = json_value(m, call, positions, reviver);
-            let fa = m.field_any(j);
-            ret_tok(m, call, j);
-            ret_tok(m, call, ja);
-            ret_prim(m, call, if reviver { prim::ALL } else { prim::JSON });
-            if let Some(rv) = arg(m, call, 1) {
-                // reviver(key, value) with `this` = the holder, an object
-                // or an array
-                let ret = m.calls[call as usize].ret;
-                let s = m.node_l("str");
-                m.add_prim(s, prim::STR);
-                for (hi, holder) in [j, ja].into_iter().enumerate() {
-                    let call2 = m.calls.len() as CallId;
-                    let _call2 = m.chain_call(
-                        call,
-                        hi as u32,
-                        rv,
-                        CallSite {
-                            first_arg_fixed: false,
-                            spread_pos: None,
-                            this: ThisArg::Tok(holder),
-                            args: vec![s, fa],
-                            spread: vec![],
-                            ret,
-                            site: call2,
-                            region: m.calls[call as usize].region,
-                        },
-                        move |m, tg, call2| m.cons(tg, Cons::Call { call: call2 }),
-                    );
-                }
-                m.edge(ret, fa);
-                let fja = m.field_any(ja);
-                m.edge(ret, fja);
-            }
-        }
+        (BuiltinNs::Array, "from" | "of") => array_from(m, call, name),
+        (BuiltinNs::Json, "stringify") => json_stringify(m, call),
+        (BuiltinNs::Json, "parse") => json_parse(m, call),
         // Every Math function returns a Number (ECMA-262 Math).
         (BuiltinNs::Math, _) => {
             implicit_args(m, call, "ToPrimitive", Protocol::ToPrimitive);
@@ -737,93 +543,7 @@ pub(in crate::builtins) fn ns_method_inner(
         }
         (BuiltinNs::Promise, "resolve" | "reject") => promise_resolve_reject(m, name, call),
         (BuiltinNs::Promise, "all" | "allSettled" | "race" | "any") => {
-            let p = site_tmpl(m, call, "Promise");
-            let v = promise_value(m, p);
-            let arr = site_tmpl(m, call, "Array");
-            let fa = m.field_any(arr);
-            // ECMA-262 27.2.4.1 ff.: the iterable is iterated
-            // (GetIterator); its values are the items.
-            // `Promise.all([e0, …, en-1])` over a literal: the literal is
-            // fresh, only the iteration holds it and %ArrayIteratorPrototype%
-            // is locked, so item `i` is `ei`; its resolve element function
-            // writes index `i` of the result only (27.2.4.1.2 step 8, 27.2.4.1.3).
-            let lit = match (
-                name,
-                m.calls[call as usize].spread.is_empty(),
-                arg(m, call, 0),
-            ) {
-                ("all", true, Some(a)) if promise_all_index() => m.lit_elems_at(call, a),
-                _ => None,
-            };
-            // 27.2.4.1-5: the settle functions of a run are born with its
-            // result promise: internal fields of the promise.
-            let settled = {
-                let a = effects::internal_atom(m, "PromiseAllSettled");
-                m.field(p, a)
-            };
-            // R-JOBTHROW: an item's rejection goes where the combinator
-            // sends it (27.2.4.1.2 / .2.2 / .3.1 / .5.1): `all` and `race`
-            // reject their promise with it, `allSettled` records it, `any`
-            // collects it into the AggregateError's errors; never the
-            // shared thrown cell.
-            let item_rej = {
-                let a = effects::internal_atom(m, "PromiseAllItemReason");
-                m.field(p, a)
-            };
-            if let Some(els) = lit {
-                for (i, e) in els.into_iter().enumerate() {
-                    let s = {
-                        let a = effects::internal_atom(m, &format!("PromiseAllSettled{i}"));
-                        m.field(p, a)
-                    };
-                    adopt_r(m, call, e, s, item_rej);
-                    m.edge(s, settled);
-                    let slot = m.index_slot(arr, i as u32);
-                    m.edge(s, slot);
-                }
-            } else {
-                let vals = all_arg_values(m, call);
-                let items = iterate(m, call, vals);
-                adopt_r(m, call, items, settled, item_rej);
-                m.edge(settled, fa);
-            }
-            if name == "allSettled" {
-                // {status, value|reason} records
-                let rec = site_tmpl(m, call, "settledRecord");
-                let rfa = m.field_any(rec);
-                m.edge(settled, rfa);
-                let thrown = m.thrown;
-                m.edge(thrown, rfa);
-                m.edge(item_rej, rfa);
-                m.add_prim(rfa, prim::STR);
-                m.add_tok(fa, rec);
-            }
-            if name == "all" || name == "allSettled" {
-                m.add_tok(v, arr);
-            } else {
-                m.edge(settled, v);
-            }
-            if name == "all" || name == "race" {
-                let r = promise_reason(m, p);
-                m.edge(item_rej, r);
-            }
-            if name == "any" {
-                // Every item rejected: an AggregateError whose `errors` are
-                // the reasons (rejections are what `thrown` holds).
-                let e = error_tok(m, call);
-                let errs = site_tmpl(m, call, "Array");
-                let efa = m.field_any(errs);
-                let thrown = m.thrown;
-                m.edge(thrown, efa);
-                m.edge(item_rej, efa);
-                let ea = m.atom("errors");
-                let f = m.field(e, ea);
-                m.add_tok(f, errs);
-                m.add_tok(thrown, e);
-                let r = promise_reason(m, p);
-                m.add_tok(r, e);
-            }
-            ret_tok(m, call, p);
+            promise_combinator(m, call, name)
         }
         // An Array of the target's own keys.
         (BuiltinNs::Reflect, "ownKeys") => {
@@ -986,14 +706,4 @@ fn statics_ignore_this(ns: BuiltinNs) -> bool {
         ns,
         BuiltinNs::Object | BuiltinNs::Reflect | BuiltinNs::Math | BuiltinNs::Json
     )
-}
-
-/// The per-index rule for `Promise.all` over an array literal, OFF by
-/// default (`PERRY_FACTS_PROMISE_ALL_INDEX=1`: on). Off, the result is one
-/// merged element set as for any iterable. On, the three.js skin solve
-/// keeps its proven sites but its maker trees deepen (one GLTFLoader
-/// per-primitive Mesh holds 10,942 objects instead of 278, work 103M ->
-/// past the 285M bound; BATCHB31): the rule waits for that cost's fix.
-fn promise_all_index() -> bool {
-    crate::provenance::env("PERRY_FACTS_PROMISE_ALL_INDEX").as_deref() == Some("1")
 }
