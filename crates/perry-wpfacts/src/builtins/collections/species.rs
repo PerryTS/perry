@@ -1,7 +1,7 @@
 //! SpeciesConstructor and the results a builtin constructs with it.
 
 use super::calls::{cb_call_in, to_prim};
-use super::WK_PREFIX;
+use super::iteration::WK_PREFIX;
 use crate::builtins::*;
 
 /// `@@split` and `@@matchAll` (22.2.6.14, 22.2.6.11) build their splitter or

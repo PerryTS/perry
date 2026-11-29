@@ -1,6 +1,6 @@
 //! The function protocol: `bind`, `call`, `apply` and the generator methods.
 
-use super::WK_PREFIX;
+use super::iteration::WK_PREFIX;
 use crate::builtins::effects;
 use crate::builtins::*;
 
