@@ -121,7 +121,7 @@ pub(in crate::derive) fn json_chain_array(m: &Model, p: Tok, key: &str, a: Atom)
 }
 
 /// A `JSON.parse` object whose own keys are data and which unknown code
-/// does not reach (the token conditions of [`own_data_or_absent_why`]
+/// does not reach (the token conditions of `own_data_or_absent_why`
 /// before the chain).
 fn json_own_or_absent_obj(m: &Model, t: Tok) -> bool {
     let TokKind::Obj(tm, _) = m.toks[t as usize] else {
