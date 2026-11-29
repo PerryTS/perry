@@ -1155,8 +1155,6 @@ pub fn run_with_parse_cache(
             bundle_id: None,
             is_dylib: false,
             codegen_cache_stats: None,
-            link_cache_stats: None,
-            build_cache_stats: None,
         });
     }
 
@@ -2084,11 +2082,6 @@ pub fn run_with_parse_cache(
     // Harvest all modules before rayon starts codegen so the result is
     // independent of module compile order.
     let mut exported_return_shapes: BTreeMap<(String, String), &perry_hir::Class> = BTreeMap::new();
-    // Set of exported functions that were declared `async` in their source module.
-    // We track this separately because users routinely write `async function f() { ... }`
-    // without an explicit `Promise<T>` annotation, in which case `func.return_type` is the
-    // inner type or `Type::Any` and importers can't infer async-ness from the return type alone.
-    let mut exported_async_funcs: BTreeSet<(String, String)> = BTreeSet::new();
     for (path, hir_module) in &ctx.native_modules {
         let path_str = path.to_string_lossy().to_string();
         for (export_name, class_name) in perry_codegen::module_exported_return_shapes(hir_module) {
@@ -2108,9 +2101,6 @@ pub fn run_with_parse_cache(
                     (path_str.clone(), func.name.clone()),
                     func.return_type.clone(),
                 );
-                if func.is_async {
-                    exported_async_funcs.insert((path_str.clone(), func.name.clone()));
-                }
                 if func.params.last().is_some_and(|p| p.is_rest) {
                     exported_func_has_rest.insert((path_str.clone(), func.name.clone()), true);
                 }
@@ -2134,9 +2124,6 @@ pub fn run_with_parse_cache(
                 exported_func_return_types
                     .entry(key.clone())
                     .or_insert_with(|| func.return_type.clone());
-                if func.is_async {
-                    exported_async_funcs.insert(key.clone());
-                }
                 if func.params.last().is_some_and(|p| p.is_rest) {
                     exported_func_has_rest.entry(key.clone()).or_insert(true);
                 }
@@ -2181,7 +2168,6 @@ pub fn run_with_parse_cache(
                     if let perry_hir::ir::Expr::Closure {
                         params,
                         return_type,
-                        is_async,
                         ..
                     } = expr
                     {
@@ -2189,9 +2175,6 @@ pub fn run_with_parse_cache(
                             .insert((path_str.clone(), name.clone()), params.len());
                         exported_func_return_types
                             .insert((path_str.clone(), name.clone()), return_type.clone());
-                        if *is_async {
-                            exported_async_funcs.insert((path_str.clone(), name.clone()));
-                        }
                         if params.last().is_some_and(|p| p.is_rest) {
                             exported_func_has_rest.insert((path_str.clone(), name.clone()), true);
                         }
@@ -2809,11 +2792,8 @@ pub fn run_with_parse_cache(
     }
 
     // Propagate exported_func_return_types through ExportAll/ReExport/Named chains.
-    // exported_async_funcs is propagated in the same loop so that re-exported async
-    // functions remain marked async at every step in the chain.
     loop {
         let mut new_func_entries: Vec<((String, String), perry_hir::types::Type)> = Vec::new();
-        let mut new_async_entries: Vec<(String, String)> = Vec::new();
         for (path, hir_module) in &ctx.native_modules {
             let path_str = path.to_string_lossy().to_string();
             for export in &hir_module.exports {
@@ -2829,14 +2809,6 @@ pub fn run_with_parse_cache(
                                     let key = (path_str.clone(), func_name.clone());
                                     if !exported_func_return_types.contains_key(&key) {
                                         new_func_entries.push((key.clone(), return_type.clone()));
-                                    }
-                                    let async_key = (source_path_str.clone(), func_name.clone());
-                                    let propagated_async_key =
-                                        (path_str.clone(), func_name.clone());
-                                    if exported_async_funcs.contains(&async_key)
-                                        && !exported_async_funcs.contains(&propagated_async_key)
-                                    {
-                                        new_async_entries.push(propagated_async_key);
                                     }
                                 }
                             }
@@ -2857,13 +2829,6 @@ pub fn run_with_parse_cache(
                                     let key = (path_str.clone(), exported.clone());
                                     if !exported_func_return_types.contains_key(&key) {
                                         new_func_entries.push((key.clone(), return_type.clone()));
-                                    }
-                                    let async_key = (source_path_str.clone(), func_name.clone());
-                                    let propagated_async_key = (path_str.clone(), exported.clone());
-                                    if exported_async_funcs.contains(&async_key)
-                                        && !exported_async_funcs.contains(&propagated_async_key)
-                                    {
-                                        new_async_entries.push(propagated_async_key);
                                     }
                                 }
                             }
@@ -2896,14 +2861,6 @@ pub fn run_with_parse_cache(
                                                 new_func_entries
                                                     .push((key.clone(), return_type.clone()));
                                             }
-                                            let propagated_async_key =
-                                                (path_str.clone(), exported.clone());
-                                            if exported_async_funcs.contains(&key_src)
-                                                && !exported_async_funcs
-                                                    .contains(&propagated_async_key)
-                                            {
-                                                new_async_entries.push(propagated_async_key);
-                                            }
                                         }
                                     }
                                 }
@@ -2914,14 +2871,11 @@ pub fn run_with_parse_cache(
                 }
             }
         }
-        if new_func_entries.is_empty() && new_async_entries.is_empty() {
+        if new_func_entries.is_empty() {
             break;
         }
         for (key, return_type) in new_func_entries {
             exported_func_return_types.insert(key, return_type);
-        }
-        for key in new_async_entries {
-            exported_async_funcs.insert(key);
         }
     }
 
@@ -4371,8 +4325,6 @@ pub fn run_with_parse_cache(
         let specifier_bound_names =
             super::class_imports::explicit_import_names(&hir_module.imports);
         let mut imported_enums: Vec<(String, Vec<(String, perry_hir::EnumValue)>)> = Vec::new();
-        let mut imported_async_set: std::collections::HashSet<String> =
-            std::collections::HashSet::new();
         let mut imported_param_counts: std::collections::HashMap<String, usize> =
             std::collections::HashMap::new();
         let mut imported_return_types: std::collections::HashMap<String, perry_hir::types::Type> =
@@ -4667,9 +4619,6 @@ pub fn run_with_parse_cache(
                             }
                             if let Some(return_type) = exported_func_return_types.get(&key) {
                                 imported_return_types.insert(local.clone(), return_type.clone());
-                            }
-                            if exported_async_funcs.contains(&key) {
-                                imported_async_set.insert(local.clone());
                             }
                             if let Some(class) = exported_classes.get(&key) {
                                 let class_prefix = canonical_class_source_prefix(
@@ -5829,14 +5778,6 @@ pub fn run_with_parse_cache(
                     }
                 }
 
-                // Imported async functions
-                if exported_async_funcs.contains(&key) {
-                    imported_async_set.insert(local_name.clone());
-                    if local_name != exported_name {
-                        imported_async_set.insert(exported_name.clone());
-                    }
-                }
-
                 // Imported enums
                 if let Some(members) = exported_enums.get(&key) {
                     imported_enums.push((local_name.clone(), members.clone()));
@@ -6509,7 +6450,6 @@ pub fn run_with_parse_cache(
                 &object_literal_method_candidates,
             ),
             imported_enums,
-            imported_async_funcs: imported_async_set,
             type_aliases: type_alias_map,
             imported_func_param_counts: imported_param_counts,
             imported_func_has_rest: imported_has_rest,
@@ -7804,8 +7744,6 @@ pub fn run_with_parse_cache(
             bundle_id: None,
             is_dylib: is_staticlib,
             codegen_cache_stats: None,
-            link_cache_stats: None,
-            build_cache_stats: None,
         });
     }
 
@@ -8338,8 +8276,6 @@ pub fn run_with_parse_cache(
             bundle_id: None,
             is_dylib,
             codegen_cache_stats,
-            link_cache_stats: None,
-            build_cache_stats: None,
         });
     }
 
@@ -8595,8 +8531,6 @@ pub fn run_with_parse_cache(
             // "no embedded event loop, host drives `perry_module_init`" shape.
             is_dylib: true,
             codegen_cache_stats,
-            link_cache_stats: None,
-            build_cache_stats: None,
         });
     }
 
@@ -8802,8 +8736,6 @@ pub fn run_with_parse_cache(
             bundle_id: None,
             is_dylib: true,
             codegen_cache_stats,
-            link_cache_stats: None,
-            build_cache_stats: None,
         });
     }
 
@@ -9319,7 +9251,5 @@ pub fn run_with_parse_cache(
         bundle_id: result_bundle_id,
         is_dylib,
         codegen_cache_stats,
-        link_cache_stats: Some(link_cache_status.stats()),
-        build_cache_stats: Some(build_cache_stats),
     })
 }
