@@ -45,3 +45,26 @@ console.log(typeof dynamic[key], JSON.stringify(await collect(dynamic[key]())));
 
 const reflective = Response.prototype.textStream.call(new Response("reflective"));
 console.log("reflective", JSON.stringify(await collect(reflective)));
+
+const locked = new Response("locked");
+locked.body!.getReader();
+try {
+  locked.textStream();
+} catch (e: any) {
+  console.log("locked body", e.name, e.message);
+}
+
+try {
+  new Response(null).textStream().getReader({ mode: "byob" } as any);
+  console.log("null body byob reader");
+} catch (e: any) {
+  console.log("null body byob", e.name);
+}
+
+let evaluated = 0;
+const withArgument = new Response("arg");
+console.log("argument", JSON.stringify(await collect((withArgument as any).textStream(evaluated++))), evaluated);
+
+const overridden = new Response("override");
+(overridden as any).textStream = 42;
+console.log("override", typeof overridden.textStream);

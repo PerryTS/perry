@@ -102,12 +102,18 @@ pub unsafe extern "C" fn js_response_body(handle: f64) -> f64 {
 pub unsafe extern "C" fn js_response_text_stream(handle: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     let resp_id = handle_id(handle);
-    if response_body_is_used(resp_id) {
+    let locked = FETCH_RESPONSES
+        .lock()
+        .unwrap()
+        .get(&resp_id)
+        .and_then(|r| r.body_stream)
+        .is_some_and(|id| crate::streams::readable_body_state(id).0);
+    if locked || response_body_is_used(resp_id) {
         throw_fetch_type_error(BODY_ALREADY_USED_MESSAGE);
     }
     let body = response_body_stream(resp_id);
     if body.to_bits() == TAG_NULL {
-        return crate::streams::alloc_readable_from_bytes(Vec::new()).value();
+        return crate::streams::alloc_closed_readable().value();
     }
     let undefined = f64::from_bits(TAG_UNDEFINED);
     let decoder = crate::streams::js_stream_web_text_decoder_stream_new(undefined, undefined);

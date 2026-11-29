@@ -364,16 +364,10 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
                             return Ok(Expr::String("boolean".to_string()));
                         }
                     }
-                    // #1698: `typeof req.json` on a Web Fetch Request /
-                    // Response instance. The body methods are real
-                    // functions in Node, but a bare LITERAL member read
-                    // (`req.json`) takes the typed Web-Fetch codegen path,
-                    // which returns the numeric handle (typeof "object")
-                    // rather than routing to `dispatch_request_property`'s
-                    // bound-method value (the COMPUTED `req[key]` form
-                    // already does). Fold the literal-read typeof to
-                    // "function" to match Node. The call form
-                    // (`req.json()`) is unaffected.
+                    // A literal `req.json` read takes the typed Web-Fetch
+                    // codegen path, which calls the body method, while the
+                    // computed form `req["json"]` reads the live property
+                    // (the bound method, or an own override).
                     let native_instance = ctx.lookup_native_instance(obj_name);
                     if matches!(
                         native_instance,
@@ -384,7 +378,13 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
                     ) || native_instance == Some(("fetch", "Response"))
                         && prop_name == "textStream"
                     {
-                        return Ok(Expr::String("function".to_string()));
+                        return Ok(Expr::TypeOf(Box::new(Expr::IndexGet {
+                            object: Box::new(lower_expr(ctx, member.obj.as_ref())?),
+                            index: Box::new(Expr::String(prop_name.to_string())),
+                            byte_offset: 0,
+                            byte_end: 0,
+                            element_offset: 0,
+                        })));
                     }
                     // #677: `typeof Function.prototype` → "object".
                     // `Function.prototype` is the (immutable) prototype
