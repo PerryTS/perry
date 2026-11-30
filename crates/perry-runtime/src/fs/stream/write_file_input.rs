@@ -394,22 +394,40 @@ pub(crate) fn write_file_signal_stops_submission(options: f64) -> bool {
     if !JSValue::from_bits(signal.to_bits()).is_pointer() {
         return true;
     }
-    // shortcut: an `aborted` property holding `undefined` reads as absent, which
-    // node accepts; upgrade if a caller relies on `{ aborted: undefined }`.
-    match unsafe { options_field_value(signal, b"aborted") } {
-        Some(aborted) if !aborted.is_undefined() => {
-            crate::value::js_is_truthy(f64::from_bits(aborted.bits())) != 0
-        }
-        _ => true,
+    // Presence, not value: `{ aborted: undefined }` is a valid, live signal.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let signal = scope.root_nanbox_f64(signal);
+    let key = crate::string::js_string_from_bytes(b"aborted".as_ptr(), 7);
+    let key = f64::from_bits(JSValue::string_ptr(key).bits());
+    let has = crate::object::field_get_set::has_property::js_object_has_property(
+        signal.get_nanbox_f64(),
+        key,
+    );
+    if crate::value::js_is_truthy(has) == 0 {
+        return true;
     }
+    unsafe { options_field_value(signal.get_nanbox_f64(), b"aborted") }
+        .is_some_and(|aborted| crate::value::js_is_truthy(f64::from_bits(aborted.bits())) != 0)
 }
 
-fn consume_write_file_input<F>(data: f64, options: f64, mut write_chunk: F) -> Result<(), f64>
+/// `check_signal: false` is a request submitted before its signal aborted:
+/// the abort no longer cancels it.
+fn consume_write_file_input<F>(
+    data: f64,
+    options: f64,
+    check_signal: bool,
+    mut write_chunk: F,
+) -> Result<(), f64>
 where
     F: FnMut(&[u8]) -> Result<(), f64>,
 {
-    let signal = write_file_signal_from_options(options)?;
-    check_write_file_aborted(signal)?;
+    let signal = if check_signal {
+        let signal = write_file_signal_from_options(options)?;
+        check_write_file_aborted(signal)?;
+        signal
+    } else {
+        None
+    };
     let encoding_tag = encoding_tag_from_options(options);
     if is_direct_write_data(data) {
         let bytes = write_file_chunk_bytes(data, encoding_tag)?;
@@ -454,7 +472,7 @@ pub(crate) unsafe fn write_file_to_fd_result(
 ) -> Result<(), f64> {
     validate::validate_string_or_object_options("options", options);
     validate_write_file_data_source(data)?;
-    consume_write_file_input(data, options, |bytes| {
+    consume_write_file_input(data, options, true, |bytes| {
         write_fd_chunk_result(fd, bytes, force_append).map_err(|error| error.value())
     })
 }
@@ -464,14 +482,35 @@ pub(crate) unsafe fn write_file_path_or_fd_result(
     data: f64,
     options: f64,
 ) -> Result<(), f64> {
+    write_file_path_or_fd(path_value, data, options, true)
+}
+
+/// The write a request already submitted performs at exit. Its signal was
+/// checked when it was submitted, and a later abort does not cancel it.
+pub(crate) unsafe fn write_file_submitted_at_exit(
+    path_value: f64,
+    data: f64,
+    options: f64,
+) -> Result<(), f64> {
+    write_file_path_or_fd(path_value, data, options, false)
+}
+
+unsafe fn write_file_path_or_fd(
+    path_value: f64,
+    data: f64,
+    options: f64,
+    check_signal: bool,
+) -> Result<(), f64> {
     validate::validate_path_or_fd("path", path_value, "write");
     validate::validate_string_or_object_options("options", options);
     validate_write_file_data_source(data)?;
-    let signal = write_file_signal_from_options(options)?;
-    check_write_file_aborted(signal)?;
+    if check_signal {
+        let signal = write_file_signal_from_options(options)?;
+        check_write_file_aborted(signal)?;
+    }
 
     if let Some(fd) = numeric_fd_value(path_value) {
-        return consume_write_file_input(data, options, |bytes| {
+        return consume_write_file_input(data, options, check_signal, |bytes| {
             write_fd_chunk_result(fd, bytes, false).map_err(|error| error.value())
         });
     }
@@ -486,7 +525,7 @@ pub(crate) unsafe fn write_file_path_or_fd_result(
         Ok(file) => file,
         Err(err) => return Err(build_fs_error_value(&err, "open", &path)),
     };
-    consume_write_file_input(data, options, |bytes| {
+    consume_write_file_input(data, options, check_signal, |bytes| {
         file.write_all(bytes)
             .map_err(|err| build_fs_error_value(&err, "write", &path))
     })

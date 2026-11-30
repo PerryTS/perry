@@ -407,6 +407,14 @@ fn perform_at_exit(handle: &crate::gc::RuntimeHandle<'_>) -> Result<(), f64> {
     if open_only {
         open_for_write(mode, capture(CAP_PATH), capture(CAP_OPTIONS));
         Ok(())
+    } else if mode == MODE_WRITE_PROMISE || mode == MODE_WRITE_CALLBACK {
+        unsafe {
+            super::stream::write_file_submitted_at_exit(
+                capture(CAP_PATH),
+                capture(CAP_DATA),
+                capture(CAP_OPTIONS),
+            )
+        }
     } else {
         perform_effect(
             mode,
