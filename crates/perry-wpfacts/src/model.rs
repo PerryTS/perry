@@ -1798,6 +1798,23 @@ pub struct FnJoined {
     pub any: Option<NodeId>,
 }
 
+/// A program write onto ⊤ that waits for interpreted code to run
+/// (`Model::top_writes_before_interp`): its `note_write` or
+/// `note_fnproto_write` arguments.
+pub enum TopWrite {
+    Native {
+        key: Option<Key>,
+        what: String,
+        accessor: bool,
+        known: Option<(Tok, bool)>,
+        value: crate::builtins::WriteValue,
+    },
+    FnProto {
+        key: Option<Key>,
+        what: String,
+    },
+}
+
 #[derive(Default)]
 pub struct Model {
     #[cfg(test)]
@@ -2951,6 +2968,11 @@ pub struct Model {
     /// Interpreted code may run: its global writes and its catch of thrown
     /// values are in the solve (`builtins::interpreted_code_runs`).
     pub interp_runs: bool,
+    /// The program's writes onto ⊤ noted while the interpreter is linked and
+    /// before interpreted code may run (`Model::interp_reachable`):
+    /// `builtins::interpreted_code_runs` and the first `Model::note_top_call`
+    /// note them again.
+    pub top_writes_before_interp: Vec<TopWrite>,
     /// Unknown code exists (a value escapes, an unknown function value is
     /// called, interpreted code may run): it holds the whole realm, every
     /// intrinsic object and every intrinsic function, whether or not the
@@ -3343,6 +3365,11 @@ pub struct Model {
     /// objects otherwise, and the main record or `undefined`.
     pub cjs_cache: NodeId,
     pub cjs_ext: NodeId,
+    /// A URL a program `module.registerHooks` resolve hook returns: the
+    /// specifier an async `import()`'s no-match fallback then gets
+    /// (`js_module_dynamic_import_apply_hooks`), any string once a
+    /// `registerHooks` call is reached.
+    pub import_hook_url: NodeId,
     pub cjs_main: NodeId,
     /// The keys of `process` the realm declares as host arrays of strings
     /// (`argv`, `execArgv`) or a host object of strings (`env`): per key,

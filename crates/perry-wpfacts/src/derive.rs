@@ -27,7 +27,7 @@ use absence::{
 };
 pub(crate) use callee::namespace_callee;
 use callee::{
-    body_name, callee_set, intrinsic_callee, intrinsic_replaceable, ns_call_binding, ns_export,
+    body_name, callee_set, intrinsic_callee, ns_call_binding, ns_export,
 };
 use closed_methods::closed_methods;
 pub(crate) use element::element_facts;
@@ -58,8 +58,7 @@ pub fn derive(g: &mut Gen) -> (Vec<TemplateFacts>, Vec<SiteFacts>) {
     // A program-wide kill only for what the compiled program itself does:
     // an accessor it installs on `Object.prototype` (E23, any key). Dynamic
     // code is not a kill (decision 150): its data flow is ⊤, and what it can
-    // do to the intrinsic prototypes is the runtime's guard word
-    // (`ProgramFacts::interp_guard`).
+    // it writes no prototype member (owner rule 2026-11-29).
     let global = m
         .objproto_accessor
         .then(|| "E23 accessor installed on Object.prototype".to_string());

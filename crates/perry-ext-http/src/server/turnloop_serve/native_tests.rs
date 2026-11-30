@@ -38,11 +38,13 @@ fn diagnostics(socket: f64) -> (String, String, u8) {
 }
 
 unsafe extern "C" fn connection(closure: *const RawClosureHeader, _: JsThis, owner: f64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let socket = scope.root_nanbox(owner);
-    let holder = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    net::own_set(holder.get(), "socket", socket.get());
-    undefined()
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let socket = scope.root_nanbox(owner);
+        let holder = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        net::own_set(holder.get(), "socket", socket.get());
+        undefined()
+    }
 }
 
 unsafe extern "C" fn closed(_: *const RawClosureHeader, _: JsThis, _: f64) -> f64 {
@@ -78,63 +80,65 @@ unsafe extern "C" fn upgraded(
     owner: f64,
     head: f64,
 ) -> f64 {
-    let socket = RootedSocket::new(owner);
-    let scope = TransientRootScope::enter();
-    let holder = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    assert_eq!(
-        net::own_get(holder.get(), "socket").to_bits(),
-        socket.value().to_bits()
-    );
-    assert_eq!(
-        net::socket_link(socket.value()).unwrap().raw(),
-        CELL.with(Cell::get)
-    );
-    let (read, handle, route) = diagnostics(socket.value());
-    assert_eq!(route, net::ROUTE, "upgrade must change the current route");
-    READ.with(|before| {
+    unsafe {
+        let socket = RootedSocket::new(owner);
+        let scope = TransientRootScope::enter();
+        let holder = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
         assert_eq!(
-            &read,
-            &*before.borrow(),
-            "the pending read must not be resubmitted"
-        )
-    });
-    HANDLE.with(|before| {
+            net::own_get(holder.get(), "socket").to_bits(),
+            socket.value().to_bits()
+        );
         assert_eq!(
-            &handle,
-            &*before.borrow(),
-            "the driver handle must not be replaced"
-        )
-    });
-    let request = (request.to_bits() & 0x0000_FFFF_FFFF_FFFF) as i64;
-    assert_eq!(
-        perry_ffi::get_handle::<IncomingMessage>(request)
-            .unwrap()
-            .socket_value
-            .to_bits(),
-        socket.value().to_bits()
-    );
-    assert_eq!(
-        crate::server::types::jsvalue_to_body_bytes(head).unwrap(),
-        b"\0HEAD\xff",
-        "binary upgrade head must be preserved"
-    );
-    let state = scope.root_nanbox(net::state(socket.value()));
-    let parser = scope.root_nanbox(net::own_get(state.get(), "parser"));
-    assert_eq!(
-        np::lifecycle(parser.get(), &PARSER),
-        Ok(np::Lifecycle::Closed)
-    );
-    // The kernel takes a small loopback write at once (libuv's
-    // `uv_try_write`): nothing stays queued, as Node's `writableLength`.
-    assert_eq!(net::write(socket.value(), b"READY", 0).unwrap(), 0);
-    let callback = scope.root_addr(perry_ffi::alloc_closure(
-        perry_ffi::js_function_info!(data, 1; with_flags(perry_ffi::FN_BUILTIN)),
-        0,
-    ) as i64);
-    net::once(socket.value(), "data", boxed(callback.get()));
-    net::flow(socket.value());
-    UPGRADED.with(|seen| seen.set(true));
-    undefined()
+            net::socket_link(socket.value()).unwrap().raw(),
+            CELL.with(Cell::get)
+        );
+        let (read, handle, route) = diagnostics(socket.value());
+        assert_eq!(route, net::ROUTE, "upgrade must change the current route");
+        READ.with(|before| {
+            assert_eq!(
+                &read,
+                &*before.borrow(),
+                "the pending read must not be resubmitted"
+            )
+        });
+        HANDLE.with(|before| {
+            assert_eq!(
+                &handle,
+                &*before.borrow(),
+                "the driver handle must not be replaced"
+            )
+        });
+        let request = (request.to_bits() & 0x0000_FFFF_FFFF_FFFF) as i64;
+        assert_eq!(
+            perry_ffi::get_handle::<IncomingMessage>(request)
+                .unwrap()
+                .socket_value
+                .to_bits(),
+            socket.value().to_bits()
+        );
+        assert_eq!(
+            crate::server::types::jsvalue_to_body_bytes(head).unwrap(),
+            b"\0HEAD\xff",
+            "binary upgrade head must be preserved"
+        );
+        let state = scope.root_nanbox(net::state(socket.value()));
+        let parser = scope.root_nanbox(net::own_get(state.get(), "parser"));
+        assert_eq!(
+            np::lifecycle(parser.get(), &PARSER),
+            Ok(np::Lifecycle::Closed)
+        );
+        // The kernel takes a small loopback write at once (libuv's
+        // `uv_try_write`): nothing stays queued, as Node's `writableLength`.
+        assert_eq!(net::write(socket.value(), b"READY", 0).unwrap(), 0);
+        let callback = scope.root_addr(perry_ffi::alloc_closure(
+            perry_ffi::js_function_info!(data, 1; with_flags(perry_ffi::FN_BUILTIN)),
+            0,
+        ) as i64);
+        net::once(socket.value(), "data", boxed(callback.get()));
+        net::flow(socket.value());
+        UPGRADED.with(|seen| seen.set(true));
+        undefined()
+    }
 }
 
 fn turn_until(mut done: impl FnMut() -> bool) {

@@ -13,6 +13,7 @@
 //!
 //! The file format is the runtime's own, included unchanged.
 
+// The compiler writes the image and reads only part of the shared format.
 #[allow(dead_code)]
 #[path = "../../../../perry-runtime/src/snap_image/format.rs"]
 mod format;

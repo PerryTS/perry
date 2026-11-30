@@ -138,6 +138,11 @@ fn plan(
     if keys.is_empty() {
         return None;
     }
+    // The runtime's family chain answer (`chain_admits_family`) takes a
+    // prototype desc's `store_clear`, which excludes only `__proto__`.
+    debug_assert!(!keys
+        .iter()
+        .any(|k| matches!(k, Key::String(s) if s == "__proto__")));
     let operands = keys
         .iter()
         .filter_map(|k| match k {

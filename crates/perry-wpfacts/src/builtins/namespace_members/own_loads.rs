@@ -103,9 +103,15 @@ pub(crate) fn native_own_load(
             }
             return true;
         }
-        TokKind::BuiltinFn(Native::Member { .. }) => {
+        TokKind::BuiltinFn(Native::Member { identity, .. }) => {
             let property = m.native_property(holder, &name);
-            let value = property.and_then(|p| p.native);
+            // A member the declaration gives as a reference to a realm
+            // function (`Module.registerHooks = ref("node:module.registerHooks")`,
+            // the Module function's static: the default export of
+            // `node:module`) is that function.
+            let value = property
+                .and_then(|p| p.native)
+                .or_else(|| declared_own_function(identity, &name));
             if value.is_none()
                 && (!property.is_some_and(|p| p.own_namespace)
                     || members::member(Family::Function, &name).is_some())
@@ -130,6 +136,19 @@ pub(crate) fn native_own_load(
         _ => {}
     }
     false
+}
+
+/// The realm function the declaration `identity` gives its own member
+/// `key` as (`ref("node:module.registerHooks")`).
+fn declared_own_function(identity: &str, key: &str) -> Option<&'static str> {
+    use perry_hir::realm_manifest::{RealmKind as K, RealmOwnValue as V};
+    let e = members::realm_entry(identity)?;
+    let o = e.own.iter().find(|o| !o.symbol && o.key == key)?;
+    let V::Reference(r) = o.value else {
+        return None;
+    };
+    let d = members::realm_entry(r)?;
+    matches!(d.kind, K::Function | K::Method | K::Constructor).then_some(d.name)
 }
 
 /// The node module object the realm declaration `identity` gives its own

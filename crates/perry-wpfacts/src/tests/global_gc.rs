@@ -36,10 +36,13 @@ fn a_computed_global_write_may_be_any_runtime_global() {
 }
 
 #[test]
-fn interpreted_code_may_write_every_global() {
-    // A real `new Function` with a runtime source: interpreted code reads and
-    // writes any global (E20), `gc` and `parseInt` included.
-    assert!(d_escape("new Function(k)();", interp_cfg()).is_some());
+fn interpreted_code_rebinds_no_runtime_global() {
+    // A real `new Function` with a runtime source: interpreted code writes no
+    // builtin member (owner rule 2026-11-29), and the runtime globals `gc`
+    // and `parseInt` are members of the global object: the calls stay the
+    // runtime ones and `d` stays known. A program global stays writable by it
+    // (`builtin_missing_member::dynamic_code_writes_only_what_it_is_handed`).
+    assert_eq!(d_escape("new Function(k)();", interp_cfg()), None);
 }
 
 #[test]

@@ -334,16 +334,20 @@ cause_test!(
     "a",
     r#"const c: any = structuredClone({ a: 1 }); console.log(c.a);"#
 );
-// A class getter under a computed key may answer `p.v`, so `p.v.w` reads
-// what it returns. (Was `globalThis[g()].w`: a computed read of the global object now
-// reads its declared members and the program's stores, R-GLOBAL, no ⊤.)
-cause_test!(
-    computed_key,
-    "computed-key",
-    "property",
-    "w",
-    r#"const k: string = process.argv[2]; class P { get [k]() { return JSON.parse(process.argv[3]); } } const p: any = new P(); console.log(p.v.w);"#
-);
+// The seed of an accessor under a computed key names the computed-key cause.
+// Its one seed left is such an accessor on `Object.prototype` (DECISIONS
+// 242(1), `objproto_any_accessor`), which reaches a read only through a key
+// the receiver may not own (derive), no site cause of its own. (Was a class
+// getter under a computed key, `p.v.w`: EDGEGET1 CLS-ACC-ANY installs it on
+// its prototype, it runs with its receivers and its result is what the read
+// gets, no ⊤. Before that `globalThis[g()].w`: R-GLOBAL.)
+#[test]
+fn computed_key() {
+    assert_eq!(
+        crate::ledger::classify("accessor under a computed key").map(|u| u.name()),
+        Some("computed-key")
+    );
+}
 cause_test!(
     unseen escaped_object_field,
     "escaped-object-field",

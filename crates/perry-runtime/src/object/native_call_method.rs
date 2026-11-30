@@ -1216,6 +1216,15 @@ unsafe fn native_call_method_tower_keyed(
             args_len,
         );
     }
+    // A builtin method of a plain Node Buffer (`buffer_dispatch`): no probe
+    // below claims such a receiver, and each costs more than the method.
+    if let Some(name) = key.text() {
+        if let Some(result) =
+            super::buffer_dispatch::try_plain_buffer_method(object, name, args_ptr, args_len)
+        {
+            return result;
+        }
+    }
     if key.text.is_none() {
         if let Some(result) = call_invalid_utf8_method_exact(
             object,

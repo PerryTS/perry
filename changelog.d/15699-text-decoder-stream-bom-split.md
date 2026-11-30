@@ -1,0 +1,1 @@
+`TextDecoderStream` drops a leading byte order mark unless `ignoreBOM` is set, also when its bytes span chunks, and in non-fatal mode keeps an incomplete multi-byte sequence that follows an invalid byte for the next chunk instead of replacing it, matching Node.

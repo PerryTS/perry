@@ -7,7 +7,9 @@ impl CopiedMinorEligibility {
     ) -> (Option<CopiedMinorFallbackReason>, LegacyRootTraceStats) {
         let (registered_rust_scanners, registered_ffi_scanners) = copy_only_root_scanner_counts();
         let stats = LegacyRootTraceStats {
+            #[cfg(any(perry_diagnostics, test))]
             registered_rust_scanners,
+            #[cfg(any(perry_diagnostics, test))]
             registered_ffi_scanners,
             ..LegacyRootTraceStats::default()
         };

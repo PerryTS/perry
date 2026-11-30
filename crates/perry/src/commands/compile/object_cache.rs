@@ -1055,16 +1055,6 @@ fn compute_object_cache_key_with_env(
         h.field("imported_enums", &buf);
     }
 
-    // Imported async function names (HashSet — MUST sort).
-    {
-        let mut v: Vec<&String> = opts.imported_async_funcs.iter().collect();
-        v.sort();
-        h.field(
-            "imported_async",
-            &v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(","),
-        );
-    }
-
     // Imported param counts (HashMap — MUST sort).
     {
         let mut v: Vec<(&String, &usize)> = opts.imported_func_param_counts.iter().collect();
@@ -1349,7 +1339,7 @@ impl ObjectCache {
 
     /// Look up a cached object by key. Returns `Some(bytes)` on hit,
     /// `None` on miss (cache disabled, file missing, or IO error).
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn lookup(&self, key: u64) -> Option<Vec<u8>> {
         let path = self.path_for(key)?;
         match fs::read(&path) {
@@ -1370,7 +1360,7 @@ impl ObjectCache {
     /// reading the object bytes into memory. We still open the file once so
     /// unreadable cache entries fall back to a fresh compile just like
     /// `lookup` would.
-    #[allow(dead_code)] // exercised by #[cfg(test)] object_cache_tests; prod uses lookup_path_with_ffi
+    #[cfg(test)] // production uses lookup_path_with_ffi
     pub fn lookup_path(&self, key: u64) -> Option<PathBuf> {
         let path = self.path_for(key)?;
         match fs::File::open(&path).and_then(|f| f.metadata()) {
@@ -1551,7 +1541,7 @@ impl ObjectCache {
 
     /// Store the freshly-compiled bytes under `key`. This compatibility
     /// wrapper keeps older tests/callers from depending on the returned path.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn store(&self, key: u64, bytes: &[u8]) {
         let _ = self.store_and_get_path(key, bytes);
     }

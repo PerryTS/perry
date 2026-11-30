@@ -27,6 +27,7 @@ mod namespace_calls;
 mod namespace_lookup;
 mod namespace_members;
 mod native_protocol;
+pub(crate) use native_protocol::note_top_writes_before_interp;
 pub(crate) mod object_statics;
 mod promise_settle;
 mod proto_chain;
@@ -81,7 +82,7 @@ pub(crate) use effects::{
 pub(crate) use intrinsic::family::{declared_box, declared_family, native_described, NativeFamily};
 pub(crate) use intrinsic::locked_chain::{
     chain_holder, family_chain_lacks, function_chain_lacks, locked_chain_defines,
-    locked_chain_read, native_chain, native_locked, object_chain_locked, object_final_read,
+    locked_chain_read, native_chain, native_locked, url_attribute, object_chain_locked, object_final_read,
     object_proto_lacks, proto_read_final,
 };
 pub(crate) use intrinsic::member_native::{anyfall, canonical_native, native_model};
@@ -112,7 +113,7 @@ pub(crate) use namespace_calls::host_calls::ns_is_ordinary;
 use namespace_calls::host_calls::{console_args, host_call, stream_write};
 pub(super) use namespace_calls::modules::declaration_answers_keys;
 pub(crate) use namespace_calls::modules::{
-    require_by_spec, solved_namespace_call, worker_global_call,
+    import_by_spec, require_by_spec, solved_namespace_call, worker_global_call,
 };
 pub(crate) use namespace_calls::statics::process_listener_registered;
 use namespace_calls::statics::{ns_method, ns_method_inner};

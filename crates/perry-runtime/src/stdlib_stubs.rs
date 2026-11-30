@@ -54,6 +54,11 @@ mod ws_stubs {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "C" fn js_ws_install() {
+        perry_stub_warn("js_ws_install", WS_REASON, None);
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_ws_connect_start(_url_nanboxed: f64) -> f64 {
         perry_stub_warn("js_ws_connect_start", WS_REASON, None);
         0.0

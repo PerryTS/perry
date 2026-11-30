@@ -25,7 +25,6 @@ use super::super::global_this_tables::BuiltinConstructorIdentity;
 
 /// Names this module constructs. Kept beside `construct` so the match in
 /// `construct.rs` and the arms here cannot drift apart.
-#[allow(dead_code)] // consumed only when the indirect-constructor surface is enabled
 pub(crate) fn handles(name: BuiltinConstructorIdentity) -> bool {
     matches!(
         name,
@@ -39,7 +38,6 @@ pub(crate) fn handles(name: BuiltinConstructorIdentity) -> bool {
 }
 
 /// Construct `name` with `args`. Only called for names `handles` accepts.
-#[allow(dead_code)] // paired with `handles` above
 pub(crate) fn construct(name: BuiltinConstructorIdentity, args: &[f64]) -> f64 {
     match name {
         BuiltinConstructorIdentity::EventTarget => {

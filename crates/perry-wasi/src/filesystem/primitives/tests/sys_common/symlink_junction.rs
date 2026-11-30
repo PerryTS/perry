@@ -7,7 +7,6 @@ use std::path::Path;
 use std::{fs, io};
 
 #[cfg(not(windows))]
-#[allow(dead_code)]
 pub fn symlink_junction<P: AsRef<Path>, Q: AsRef<Path>>(
     src: P,
     dst_dir: &fs::File,
@@ -17,7 +16,6 @@ pub fn symlink_junction<P: AsRef<Path>, Q: AsRef<Path>>(
 }
 
 #[cfg(windows)]
-#[allow(dead_code)]
 pub fn symlink_junction<P: AsRef<Path>, Q: AsRef<Path>>(
     src: P,
     dst_dir: &fs::File,
@@ -36,7 +34,6 @@ pub fn symlink_junction<P: AsRef<Path>, Q: AsRef<Path>>(
 struct Align8<T: ?Sized>(pub T);
 
 #[cfg(windows)]
-#[allow(dead_code)]
 #[allow(non_snake_case)]
 #[repr(C)]
 pub struct REPARSE_MOUNTPOINT_DATA_BUFFER {
@@ -50,7 +47,6 @@ pub struct REPARSE_MOUNTPOINT_DATA_BUFFER {
 }
 
 #[cfg(windows)]
-#[allow(dead_code)]
 pub fn cvt(i: windows_sys::core::BOOL) -> io::Result<windows_sys::core::BOOL> {
     if i == 0 {
         Err(io::Error::last_os_error())
@@ -65,7 +61,6 @@ pub fn cvt(i: windows_sys::core::BOOL) -> io::Result<windows_sys::core::BOOL> {
 //
 // http://www.flexhex.com/docs/articles/hard-links.phtml
 #[cfg(windows)]
-#[allow(dead_code)]
 fn symlink_junction_inner(original: &Path, dir: &fs::File, junction: &Path) -> io::Result<()> {
     use crate::filesystem::primitives::{
         create_dir, open, DirOptions, OpenOptions, OpenOptionsExt,

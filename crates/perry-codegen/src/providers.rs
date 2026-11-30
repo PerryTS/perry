@@ -233,6 +233,13 @@ impl Walk {
             }
             Expr::New { class_name, .. } => hand_lowered(set, Surface::Global(class_name)),
             Expr::ClassRef(name) => hand_lowered(set, Surface::Global(name)),
+            // `expr/property_get/globalget.rs`: the global WebSocket read as a
+            // value installs perry-ext-ws (`emit_global_value_installs`).
+            Expr::PropertyGet {
+                object, property, ..
+            } if property == "WebSocket" && matches!(object.as_ref(), Expr::GlobalGet(_)) => {
+                hand_lowered(set, Surface::Global(property))
+            }
             // `new globalThis.X()`, `new net.BlockList()`: `expr/new_dynamic.rs`
             // reroutes a member callee to the constructor arms by its property
             // name (`lower_new`, `lower_global_intrinsic_new`).
@@ -410,5 +417,16 @@ mod tests {
             args: vec![],
         };
         assert!(providers_of(vec![unknown]).is_empty());
+    }
+
+    #[test]
+    fn the_global_web_socket_read_as_a_value_names_its_provider() {
+        let read = Expr::PropertyGet {
+            byte_end: 0,
+            byte_offset: 0,
+            object: Box::new(Expr::GlobalGet(0)),
+            property: "WebSocket".into(),
+        };
+        assert!(providers_of(vec![read]).contains(&OwnerKind::WellKnown("perry/websocket")));
     }
 }

@@ -1090,6 +1090,7 @@ js_crypto_create_ecdh	f64	i64
 js_crypto_create_hash	f64	i64
 js_crypto_create_hash_options	f64	i64,f64
 js_crypto_create_hmac	f64	i64,i64
+js_crypto_create_mac	f64	f64,f64,f64
 js_crypto_create_private_key_value	ptr	f64
 js_crypto_create_public_key	ptr	i64
 js_crypto_create_public_key_value	ptr	f64
@@ -1118,6 +1119,7 @@ js_crypto_get_ciphers	ptr
 js_crypto_get_curves	ptr	
 js_crypto_get_diffie_hellman	f64	f64
 js_crypto_get_hashes	ptr	
+js_crypto_get_macs	ptr	
 js_crypto_hkdf_async_alg	f64	i64,i64,i64,i64,f64,f64
 js_crypto_hkdf_bytes_alg	ptr	i64,i64,i64,i64,f64
 js_crypto_hkdf_sha256	ptr	ptr,ptr,ptr,f64
@@ -1126,6 +1128,7 @@ js_crypto_hmac_sha256	ptr	ptr,ptr
 js_crypto_hmac_sha256_bytes	ptr	i64,i64
 js_crypto_md5	ptr	ptr
 js_crypto_native_dispatch	f64	ptr,usize,ptr,usize
+js_crypto_parse_pkcs12	f64	f64,f64
 js_crypto_pbkdf2	ptr	ptr,ptr,f64,f64
 js_crypto_pbkdf2_async_alg	f64	i64,i64,f64,f64,i64,f64
 js_crypto_pbkdf2_bytes	ptr	i64,i64,f64,f64,i64
@@ -1639,6 +1642,7 @@ js_fs_mkdtemp_disposable_sync	f64	f64,f64
 js_fs_mkdtemp_sync	i64	f64
 js_fs_mkdtemp_sync_options	i64	f64,f64
 js_fs_open_as_blob	f64	f64,f64
+js_fs_open_as_blob_sync	f64	f64,f64
 js_fs_open_callback	f64	f64,f64,f64,f64
 js_fs_open_sync	f64	f64,f64
 js_fs_opendir_callback	f64	f64,f64,f64
@@ -3679,6 +3683,7 @@ js_response_static_error	f64
 js_response_static_json	f64	f64,f64,ptr,f64
 js_response_static_redirect	f64	ptr,f64
 js_response_subclass_init	f64	f64,f64,f64
+js_response_text_stream	f64	f64
 js_run_agent_pumps	i32s	
 js_run_ext_pump	void	
 js_run_module_init_catching	void	i64
@@ -4748,6 +4753,14 @@ js_weakset_delete	f64	f64,f64
 js_weakset_has	f64	f64,f64
 js_weakset_init_iterable	f64	f64,f64
 js_weakset_new	ptr	
+js_web_socket_fire_binary_message	void	f64,ptr,usize,f64
+js_web_socket_fire_close	void	f64,i32s,f64,f64
+js_web_socket_fire_error	void	f64
+js_web_socket_fire_message	void	f64,f64,f64
+js_web_socket_fire_open	void	f64,f64,f64
+js_web_socket_new	f64	f64,f64,i32u
+js_web_socket_register_ops	void	ptr,ptr,ptr,ptr,ptr
+js_web_socket_retain_buffered_amount	void	f64,f64
 js_webassembly_call_export_0	f64	f64,f64
 js_webassembly_call_export_1	f64	f64,f64,f64
 js_webassembly_call_export_2	f64	f64,f64,f64,f64
@@ -4772,6 +4785,7 @@ js_webcrypto_digest	ptr	f64,f64
 js_webcrypto_encrypt	ptr	f64,f64,f64
 js_webcrypto_export_key	ptr	f64,f64
 js_webcrypto_generate_key	ptr	f64,f64,f64
+js_webcrypto_get_public_key	ptr	ptr,usize
 js_webcrypto_illegal_constructor	f64	
 js_webcrypto_import_key	ptr	f64,f64,f64,f64,f64
 js_webcrypto_native_dispatch	f64	ptr,usize,ptr,usize
@@ -4874,6 +4888,7 @@ js_ws_connect_start	f64	f64
 js_ws_handle_to_i64	i64	f64
 js_ws_handle_upgrade	void	i64,f64,f64,f64,i64
 js_ws_has_pending	i32s	
+js_ws_install	void	
 js_ws_is_open	f64	i64
 js_ws_message_count	f64	i64
 js_ws_on	i64	i64,ptr,i64

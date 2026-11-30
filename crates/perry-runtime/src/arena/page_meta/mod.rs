@@ -1428,7 +1428,6 @@ pub(crate) fn deferred_old_page_registrations_len() -> usize {
     DEFERRED_OLD_PAGE_REGISTRATIONS.with(|buf| buf.borrow().len())
 }
 
-#[allow(dead_code)]
 pub(crate) fn unregister_old_object_pages(header_addr: usize, total_size: usize) {
     if header_addr == 0 || total_size == 0 {
         return;

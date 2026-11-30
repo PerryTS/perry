@@ -56,7 +56,7 @@ realm_names! {
         "WeakMap" "WeakSet" "WeakRef" "Proxy" "FinalizationRegistry" "Atomics" "Intl"
         "WebAssembly" "Temporal" "PerformanceEntry" "PerformanceMark" "PerformanceMeasure"
         "PerformanceObserver" "PerformanceObserverEntryList" "PerformanceResourceTiming" "Date"
-        "DOMException" "Event" "CustomEvent" "MessageEvent" "AbortSignal" "AbortController"
+        "DOMException" "Event" "CustomEvent" "MessageEvent" "CloseEvent" "ErrorEvent" "AbortSignal" "AbortController"
         "Uint8Array" "Int8Array" "Uint16Array" "Int16Array" "Uint32Array" "Int32Array"
         "Float16Array" "Float32Array" "Float64Array" "Uint8ClampedArray" "BigInt64Array"
         "BigUint64Array" "ArrayBuffer" "SharedArrayBuffer" "DataView" "Buffer"

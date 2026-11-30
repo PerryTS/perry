@@ -2,7 +2,7 @@
 
 This page is auto-generated from Perry's compile-time API manifest (`perry-api-manifest::API_MANIFEST`). It is the source of truth for what `perry compile` accepts; references to symbols not listed here produce `R005 UnimplementedApi` (issue #463). Stubs (#464) are flagged ⚠ — they link cleanly but no-op at runtime on the chosen target.
 
-Total: 2736 entries across 107 modules.
+Total: 2733 entries across 107 modules.
 
 ## Modules
 
@@ -211,18 +211,11 @@ Total: 2736 entries across 107 modules.
 ### Methods
 
 - `addListener` — instance *(class: `Client`)*
-- `close` — instance
 - `close` — instance *(class: `Client`)*
-- `on` — instance
 - `on` — instance *(class: `Client`)*
-- `ping` — instance
 - `ping` — instance *(class: `Client`)*
-- `pong` — instance
 - `pong` — instance *(class: `Client`)*
-- `readyState` — instance
-- `send` — instance
 - `send` — instance *(class: `Client`)*
-- `terminate` — instance
 - `terminate` — instance *(class: `Client`)*
 
 ## `argon2`
@@ -855,6 +848,7 @@ Total: 2736 entries across 107 modules.
 - `createECDH` — module
 - `createHash` — module
 - `createHmac` — module
+- `createMac` — module
 - `createPrivateKey` — module
 - `createPublicKey` — module
 - `createSecretKey` — module
@@ -878,10 +872,12 @@ Total: 2736 entries across 107 modules.
 - `getDiffieHellman` — module
 - `getFips` — module
 - `getHashes` — module
+- `getMacs` — module
 - `getRandomValues` — module
 - `hash` — module
 - `hkdf` — module
 - `hkdfSync` — module
+- `parsePKCS12` — module
 - `pbkdf2` — module
 - `pbkdf2Sync` — module
 - `privateDecrypt` — module
@@ -1338,6 +1334,7 @@ Total: 2736 entries across 107 modules.
 - `mkdtempSync` — module
 - `open` — module
 - `openAsBlob` — module
+- `openAsBlobSync` — module
 - `openSync` — module
 - `opendir` — module
 - `opendirSync` — module

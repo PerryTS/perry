@@ -820,7 +820,7 @@ fn collect_module_one(
     let guarded_before = ctx
         .patched_builtins
         .dynamic_code_reach
-        .disables_builtin_constants();
+        .rebinds_global_functions();
     perry_hir::dynamic_code::scan(
         dynamic_ast,
         &source_file_path,
@@ -852,11 +852,11 @@ fn collect_module_one(
         }
     }
     // Global reach first seen here: modules lowered before it bound their
-    // namespace calls unguarded (`patched_builtins::namespace_call_guarded`).
+    // global function calls directly (`patched_builtins::global_function_patched`).
     let guarded_now = ctx
         .patched_builtins
         .dynamic_code_reach
-        .disables_builtin_constants();
+        .rebinds_global_functions();
     if (ctx.patched_builtins.len() != patched_before || guarded_now != guarded_before)
         && ctx.patched_builtins_lowered_modules > 0
     {

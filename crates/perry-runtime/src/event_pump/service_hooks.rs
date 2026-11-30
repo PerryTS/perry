@@ -28,7 +28,6 @@ pub(super) fn net_stats() {
         print();
     }
 }
-#[cfg_attr(not(debug_assertions), allow(dead_code))]
 pub(super) fn net_live_handles() -> usize {
     NET_LIVE_HANDLES.get().map_or(0, |count| count())
 }

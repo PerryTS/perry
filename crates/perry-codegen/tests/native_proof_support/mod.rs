@@ -39,6 +39,7 @@
 //! tests reported a stale proof that was never emitted the moment anyone ran
 //! the suite under `PERRY_RS4GC=0`. See [`native_buffer_element_geps`].
 
+// Every test binary that includes this module uses a different subset of it.
 #![allow(dead_code)]
 
 pub static ARTIFACT_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

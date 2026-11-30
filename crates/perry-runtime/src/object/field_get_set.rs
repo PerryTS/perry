@@ -261,7 +261,6 @@ pub(crate) mod runtime_read_site;
 #[cfg(test)]
 #[path = "field_get_set/undeclared_prototype_tests.rs"]
 mod undeclared_prototype_tests;
-#[allow(dead_code)] // #9244: field-get short-circuits removed; kept for the method path.
 
 /// Size of the direct-mapped `(keys_ptr, key_hash, field_index)` inline
 /// cache backing `js_object_get_field_by_name`'s slow tail.
@@ -483,6 +482,7 @@ pub(crate) use ic_miss::{
 };
 
 /// The next class-template thread token (image run).
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) fn snap_image_next_token() -> u64 {
     class_object_template::snap_image_next_token()
 }

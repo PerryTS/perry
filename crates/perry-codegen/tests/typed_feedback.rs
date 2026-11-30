@@ -135,7 +135,6 @@ fn empty_opts() -> CompileOptions {
         imported_classes: Vec::new(),
         object_literal_method_candidates: std::sync::Arc::default(),
         imported_enums: Vec::new(),
-        imported_async_funcs: std::collections::HashSet::new(),
         type_aliases: Default::default(),
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
@@ -776,7 +775,6 @@ fn typed_feedback_guards_direct_class_field_specialization() {
 /// are indented, and are skipped. The body runs from the end of the label
 /// line to the blank line separating it from the next block (or to the
 /// function's closing brace).
-#[allow(dead_code)]
 fn block_body<'a>(ir: &'a str, label_prefix: &str) -> Option<&'a str> {
     let needle = format!("\n{label_prefix}");
     let mut from = 0;

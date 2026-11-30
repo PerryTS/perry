@@ -129,8 +129,8 @@ fn native_abi_agent_accessors_and_websocket_on_use_the_runtime_return_type() {
         };
         call_line(&ir, &format!("double @js_http_agent_{symbol}"));
     }
-    let ir = native_call("__websocket__", None, "on", true);
-    call_line(&ir, "i64 @js_ws_on");
+    let ir = native_call("__websocket__", Some("Client"), "on", true);
+    call_line(&ir, "i64 @js_ws_on_client_i64");
 }
 
 #[test]

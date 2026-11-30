@@ -36,15 +36,6 @@ pub struct CompileResult {
     /// `None` when disabled (`--no-cache`, `PERRY_NO_CACHE=1`, or bitcode-link mode).
     /// Tuple is `(hits, misses, stores, store_errors)`.
     pub codegen_cache_stats: Option<(usize, usize, usize, usize)>,
-    /// Native executable link-cache status for this build. `None` for
-    /// non-executable outputs and non-native targets that do not use the
-    /// executable linker path.
-    #[allow(dead_code)]
-    pub link_cache_stats: Option<LinkCacheStats>,
-    /// Native executable build-level no-op status. `Some` for native executable
-    /// compile attempts; `None` for targets that bypass the native linker path.
-    #[allow(dead_code)]
-    pub build_cache_stats: Option<BuildCacheStats>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -819,7 +810,6 @@ pub struct CompilationContext {
     /// expanding globs/directories. The embed-relative name (e.g.
     /// `dist/index.html`) is the runtime registry key and `$perryfs/` virtual
     /// path suffix.
-    #[allow(dead_code)]
     // #5731 embed-assets context contract; pub field populated on the embed path, not read here
     pub embedded_assets: Vec<(String, PathBuf)>,
     /// Canonical extracted root mounted at Bun's `/$bunfs/root/` virtual path.
@@ -1660,11 +1650,6 @@ pub struct NativeAddonModule {
 pub struct NativeLibraryManifest {
     /// Package module name (e.g., "@honeide/editor")
     pub module: String,
-    /// Resolved package directory path
-    // #854: set when parsing a native-library manifest; not read back yet
-    // but part of the NativeLibraryManifest record.
-    #[allow(dead_code)]
-    pub package_dir: PathBuf,
     /// `perry.nativeLibrary.abiVersion` — semver range the wrapper
     /// declares it was built against. Validated against the bundled
     /// `perry-ffi`'s version (#466 Phase 2). `None` is permitted

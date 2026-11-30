@@ -1,4 +1,6 @@
-use super::transform::{run_web_compression_codec, split_utf8_prefix, transform_write};
+use super::transform::{
+    decode_utf8_lossy_prefix, run_web_compression_codec, split_utf8_prefix, transform_write,
+};
 use super::*;
 
 /// Stream tests share process-global registries and allocator state. Serialize
@@ -323,6 +325,19 @@ fn utf8_split_prefix_tracks_incomplete_sequence() {
     assert_eq!(split_utf8_prefix(&[0x68, 0xc3]).unwrap(), (1, true));
     assert_eq!(split_utf8_prefix(&[0xc3, 0xa9]).unwrap(), (2, false));
     assert!(split_utf8_prefix(&[0xff]).is_err());
+}
+
+#[test]
+fn lossy_decode_keeps_an_incomplete_tail_behind_an_invalid_byte() {
+    let mut pending = vec![0xff, 0xe2];
+    assert_eq!(decode_utf8_lossy_prefix(&mut pending, false), "\u{FFFD}");
+    assert_eq!(pending, [0xe2]);
+    pending.extend_from_slice(&[0x82, 0xac]);
+    assert_eq!(decode_utf8_lossy_prefix(&mut pending, false), "\u{20AC}");
+    assert!(pending.is_empty());
+    let mut truncated = vec![b'a', 0xe2, 0x82];
+    assert_eq!(decode_utf8_lossy_prefix(&mut truncated, true), "a\u{FFFD}");
+    assert!(truncated.is_empty());
 }
 
 #[test]

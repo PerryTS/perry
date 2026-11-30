@@ -49,7 +49,7 @@ fn moving_gc() -> MovingGc {
 }
 
 /// A fresh `{ valueOf }`, rooted in `scope`.
-fn value_with_value_of(scope: &RuntimeHandleScope) -> crate::gc::RuntimeHandle {
+fn value_with_value_of(scope: &RuntimeHandleScope) -> crate::gc::RuntimeHandle<'_> {
     let value_of = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
         crate::closure::js_closure_alloc(crate::fn_info!(counting_value_of, 0; with_declared(0)), 0)
             as i64,
@@ -58,7 +58,7 @@ fn value_with_value_of(scope: &RuntimeHandleScope) -> crate::gc::RuntimeHandle {
     let key = scope.root_nanbox_f64(crate::value::js_nanbox_string(
         crate::string::js_string_from_bytes(b"valueOf".as_ptr(), 7) as i64,
     ));
-    value.with_mut_ptr::<crate::object::ObjectHeader, _>(|obj| unsafe {
+    value.with_mut_ptr::<crate::object::ObjectHeader, _>(|obj| {
         crate::object::js_object_set_field_by_name(
             obj,
             crate::value::js_nanbox_get_pointer(key.get_nanbox_f64()) as *const _,

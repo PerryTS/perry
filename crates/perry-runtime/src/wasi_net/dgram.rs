@@ -190,7 +190,6 @@ pub(crate) fn send_on_loop(
 /// this reactor refuses only a socket it does not know).
 pub(crate) enum SendRefusal {
     NotOnLoop(Vec<u8>),
-    #[allow(dead_code)]
     Refused,
 }
 

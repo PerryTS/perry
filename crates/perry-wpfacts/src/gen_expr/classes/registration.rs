@@ -151,13 +151,13 @@ impl<'a> Gen<'a> {
                 let key_value = self.expr(fx, key_expr);
                 self.to_property_key(key_value);
                 // Under a key that names one property key it is that key's
-                // accessor, installed with the class (`Gen::named_computed`).
+                // accessor, under any other key the accessor under a key not
+                // known: both are installed with the class
+                // (`Gen::named_computed`, rule CLS-ACC-ANY), nothing more here.
                 let named = self.accessor_key(mi, key_expr).is_some();
-                let publish = |g: &mut Self| {
-                    if let (false, Some(tm)) = (named, g.resolve_class_name(mi, class_name)) {
-                        g.computed_accessor(mi, tm, *is_static, getter_name, setter_name);
-                    }
-                };
+                let publish = |_: &mut Self| {};
+                #[cfg(not(test))]
+                let _ = (class_name, getter_name, setter_name, is_static, named);
                 #[cfg(test)]
                 self.packet_class_effect(
                     mi,

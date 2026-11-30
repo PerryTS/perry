@@ -19,7 +19,7 @@ pub(crate) enum SymlinkKind {
 }
 
 impl OpenUncheckedError {
-    #[allow(dead_code)]
+    #[allow(dead_code)] // vendored from Wasmtime (PROVENANCE.md); no Perry caller uses it
     pub(crate) fn kind(&self) -> io::ErrorKind {
         match self {
             Self::Other(err) | Self::Symlink(err, _) | Self::NotFound(err) => err.kind(),
