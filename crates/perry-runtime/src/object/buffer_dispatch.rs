@@ -708,6 +708,47 @@ pub unsafe fn dispatch_buffer_method(
     dispatch(addr, method_name, args_ptr, args_len)
 }
 
+/// A `Buffer.prototype` builtin method called on a Node Buffer that owns no
+/// property and keeps `Buffer.prototype` as its `[[Prototype]]`: the
+/// method's name dispatch, or `None` for every other receiver and name.
+///
+/// Own properties and a custom prototype live only in the cell's bag, so a
+/// cell without one (an owner with link 0, a view linked straight to its
+/// owner) has neither, and `[[Get]](buf, name)` finds the member of
+/// `Buffer.prototype`. [`dispatch_buffer_method`] then answers it as the
+/// generic method-call path would after its probes, none of which claims
+/// such a receiver.
+///
+/// # Safety
+/// `object` is any value; `args_ptr` names `args_len` values (or is null).
+#[inline]
+pub(crate) unsafe fn try_plain_buffer_method(
+    object: f64,
+    name: &str,
+    args_ptr: *const f64,
+    args_len: usize,
+) -> Option<f64> {
+    let receiver = JSValue::from_bits(object.to_bits());
+    if !receiver.is_pointer()
+        || !crate::object::native_module::callable_exports::is_buffer_prototype_member(name)
+    {
+        return None;
+    }
+    let addr = receiver.as_pointer::<u8>() as usize;
+    let header = crate::value::addr_class::try_read_gc_header(addr)?;
+    if header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0 {
+        return None;
+    }
+    let obj_type = crate::buffer::header::byte_cell_type(addr)?;
+    if obj_type & !crate::codegen_abi::BYTES_TYPE_VIEW != crate::gc::GC_TYPE_BUFFER
+        || !crate::buffer::store::bag(addr).is_null()
+        || !crate::buffer::is_node_buffer(addr)
+    {
+        return None;
+    }
+    Some(dispatch_buffer_method(addr, name, args_ptr, args_len))
+}
+
 /// The signature of [`dispatch_buffer_method`] and of the bodies it selects.
 pub(crate) type BufferDispatch = unsafe fn(usize, &str, *const f64, usize) -> f64;
 
@@ -1372,3 +1413,7 @@ mod written_member_tests;
 #[cfg(test)]
 #[path = "buffer_dispatch_target_tests.rs"]
 mod target_tests;
+
+#[cfg(test)]
+#[path = "buffer_plain_method_tests.rs"]
+mod plain_method_tests;
