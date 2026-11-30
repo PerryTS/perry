@@ -21,6 +21,7 @@ use libc::{c_char, c_float, c_int, c_uint, c_void};
 use std::cell::RefCell;
 use std::ffi::CString;
 use std::sync::{Mutex, Once};
+use std::time::Instant;
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
@@ -208,13 +209,10 @@ struct BusEntry {
 
 struct Fade {
     handle: f64,
-    // recorded when the fade starts; the tick loop jumps to target_vol without a ramp
-    #[allow(dead_code)]
     start_vol: f32,
     target_vol: f32,
-    #[allow(dead_code)] // recorded when the fade starts; only ticks_left is read by the tick loop
-    ticks_total: u32,
-    ticks_left: u32,
+    started: Instant,
+    duration_ms: f64,
     then_stop: bool,
 }
 
@@ -343,6 +341,7 @@ fn drain_cross_ended() {
 
 fn drain_pending_callbacks() {
     drain_cross_ended();
+    advance_fades();
 
     let loaded: Vec<usize> = PENDING_LOADED.with(|p| std::mem::take(&mut *p.borrow_mut()));
     for idx in loaded {
@@ -1210,18 +1209,25 @@ pub extern "C" fn perry_audio_on_ended(playback: f64, callback: f64) {
 // Software fade timer
 //
 // miniaudio's native fade only covers ma_sound voices. For master / bus /
-// sound-default fades we tick a 60 Hz software fade in-process. Without a
-// platform timer (NSTimer / Win32 SetTimer) the tick is driven lazily by
-// the dispatch hot paths (every audio call drains pending callbacks /
-// advances any active fade). This is good enough for game-loop usage,
+// sound-default fades we run a linear software fade in-process, timed by the
+// wall clock. Without a platform timer (NSTimer / Win32 SetTimer) it advances
+// lazily: every audio call drains pending callbacks, and the drain moves each
+// active fade to the volume its elapsed time gives. This is good enough for game-loop usage,
 // where audio calls happen every frame anyway, and matches what AVAudio
 // would do if its fade was deferred to the run loop.
 // =============================================================================
 
-const FADE_HZ: f64 = 60.0;
+/// The volume `elapsed_ms` into a linear fade from `start` to `target` lasting
+/// `duration_ms`, and whether the fade has finished.
+fn fade_volume(start: f32, target: f32, elapsed_ms: f64, duration_ms: f64) -> (f32, bool) {
+    if duration_ms <= 0.0 || elapsed_ms >= duration_ms {
+        return (target, true);
+    }
+    let t = (elapsed_ms / duration_ms) as f32;
+    (start + (target - start) * t, false)
+}
 
 fn schedule_fade(handle: f64, start: f32, target: f32, duration_ms: f64, then_stop: bool) {
-    let ticks = ((duration_ms / 1000.0) * FADE_HZ).max(1.0) as u32;
     FADES.with(|f| {
         let mut fades = f.borrow_mut();
         fades.retain(|fade| fade.handle != handle);
@@ -1229,8 +1235,8 @@ fn schedule_fade(handle: f64, start: f32, target: f32, duration_ms: f64, then_st
             handle,
             start_vol: start,
             target_vol: target,
-            ticks_total: ticks,
-            ticks_left: ticks,
+            started: Instant::now(),
+            duration_ms,
             then_stop,
         });
     });
@@ -1238,29 +1244,47 @@ fn schedule_fade(handle: f64, start: f32, target: f32, duration_ms: f64, then_st
 }
 
 fn advance_fades() {
+    let now = Instant::now();
     let to_apply: Vec<(f64, f32, bool)> = FADES.with(|f| {
-        let mut fades = f.borrow_mut();
-        let mut out: Vec<(f64, f32, bool)> = Vec::new();
-        fades.retain_mut(|fade| {
-            if fade.ticks_left == 0 {
-                return false;
-            }
-            // Jump straight to target — we don't have a real timer; the
-            // smooth-fade approximation is left to miniaudio's native
-            // fade where we can use it (voices).
-            let v = fade.target_vol;
-            fade.ticks_left = 0;
-            out.push((fade.handle, v, fade.then_stop));
-            !true
+        let mut out = Vec::new();
+        f.borrow_mut().retain(|fade| {
+            let elapsed_ms = now.duration_since(fade.started).as_secs_f64() * 1000.0;
+            let (vol, done) = fade_volume(
+                fade.start_vol,
+                fade.target_vol,
+                elapsed_ms,
+                fade.duration_ms,
+            );
+            out.push((fade.handle, vol, done && fade.then_stop));
+            !done
         });
         out
     });
-    for (handle, vol, then_stop) in to_apply {
+    for (handle, vol, stop) in to_apply {
         apply_volume_now(handle, vol);
-        if then_stop {
+        if stop {
             if let HandleKind::Playback(idx) = classify(handle) {
                 stop_voice(idx, 0.0);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fade_volume;
+
+    #[test]
+    fn a_fade_ramps_linearly_from_start_to_target() {
+        assert_eq!(fade_volume(1.0, 0.0, 0.0, 400.0), (1.0, false));
+        assert_eq!(fade_volume(1.0, 0.0, 100.0, 400.0), (0.75, false));
+        assert_eq!(fade_volume(0.25, 0.75, 200.0, 400.0), (0.5, false));
+    }
+
+    #[test]
+    fn a_fade_ends_on_its_target() {
+        assert_eq!(fade_volume(1.0, 0.0, 400.0, 400.0), (0.0, true));
+        assert_eq!(fade_volume(1.0, 0.0, 9000.0, 400.0), (0.0, true));
+        assert_eq!(fade_volume(0.3, 0.8, 0.0, 0.0), (0.8, true));
     }
 }
