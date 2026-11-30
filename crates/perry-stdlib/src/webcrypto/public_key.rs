@@ -108,16 +108,28 @@ unsafe fn key_usage_sequence(bits: u64) -> Result<u32, *mut Promise> {
             "ERR_INVALID_ARG_TYPE",
         ));
     }
+    // Each element is converted before the next is requested, as WebIDL does.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let items = scope.root_raw_mut_ptr(perry_runtime::array::js_iterator_to_array(iterator));
+    let iterator = scope.root_nanbox_f64(iterator);
+    let next = scope.root_nanbox_f64(perry_runtime::array::js_iterator_next_method(
+        iterator.get_nanbox_f64(),
+    ));
     let mut usages = 0;
-    let len = perry_runtime::array::js_array_length(items.get_raw_mut_ptr());
-    for index in 0..len {
-        let item = perry_runtime::array::js_array_get(items.get_raw_mut_ptr(), index);
-        let name = match string_from_jsvalue(item.bits()) {
+    let mut index = 0;
+    loop {
+        let mut item = f64::from_bits(JSValue::undefined().bits());
+        if perry_runtime::array::js_iterator_step(
+            iterator.get_nanbox_f64(),
+            next.get_nanbox_f64(),
+            &mut item,
+        ) != 0
+        {
+            break;
+        }
+        let name = match string_from_jsvalue(item.to_bits()) {
             Some(name) => name,
             None => {
-                let text = perry_runtime::builtins::js_string_coerce(f64::from_bits(item.bits()));
+                let text = perry_runtime::builtins::js_string_coerce(item);
                 crate::common::string_from_header(text).unwrap_or_default()
             }
         };
@@ -132,6 +144,7 @@ unsafe fn key_usage_sequence(bits: u64) -> Result<u32, *mut Promise> {
                 ));
             }
         }
+        index += 1;
     }
     Ok(usages)
 }
