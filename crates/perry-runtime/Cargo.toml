@@ -21,6 +21,8 @@ crate-type = ["rlib"]
 # runtime without a compiled program. Enable ONLY from [dev-dependencies];
 # the realm link-graph gate asserts a release program never carries them.
 test-layout-descriptors = []
+# Experimental host-owned ordinary-value foundation; explicit install opt-in.
+external-gc = []
 # Phase A acceptance census and fault hooks. Scalar counts only; compiled out
 # of shipped builds. Ext-net's dev dependency enables the binding witnesses.
 native-payload-test-census = []

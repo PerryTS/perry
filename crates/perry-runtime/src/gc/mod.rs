@@ -38,6 +38,10 @@ use std::time::{Duration, Instant};
 mod types;
 pub use types::*;
 mod byte_store_placement;
+#[cfg(feature = "external-gc")]
+mod external;
+#[cfg(feature = "external-gc")]
+pub(crate) use external::{host_note_external_bytes, host_active, host_classify, HostClass, host_owns_payload, host_weak_collections_enabled, host_weak_key_is_valid, host_allocate, host_reallocate, host_collect, host_header, host_liveness, host_array_growth_prepare, host_array_growth_transfer, host_array_identity_bits};
 mod json_defer;
 mod policy;
 pub(crate) use json_defer::JsonParseAllocation;
@@ -350,6 +354,9 @@ pub fn native_payload_test_collect_full() {
 }
 
 pub(super) fn gc_collect_minor_with_trigger(trigger: GcTriggerSnapshot) -> GcCollectOutcome {
+    #[cfg(feature = "external-gc")]
+    if let Some(outcome) = host_collect() { return outcome; }
+
     // Build the stack-map index if it is still owed. This is the chokepoint:
     // every collection funnels through one of these three entries, and here
     // allocation is still legal — the root scan itself must stay
@@ -379,6 +386,9 @@ pub(super) enum CopyingFastPath {
 /// no escalation to a full mark-sweep (which moves nothing, so it would hand
 /// the caller a collection that cannot compact — the #6946 argument).
 pub(super) fn gc_collect_compacting_minor(trigger: GcTriggerSnapshot) -> GcCollectOutcome {
+    #[cfg(feature = "external-gc")]
+    if let Some(outcome) = host_collect() { return outcome; }
+
     roots::ensure_stack_maps_built();
     diagnostic_hooks::before_collection();
     let _armed = oldgen_defrag::IdleCompactDefragArm::new();
@@ -407,6 +417,9 @@ pub(super) enum FullEscalation {
 /// (#6946). Refuses the pacing escalation, so the caller gets the moving
 /// collection the knob promises rather than a full sweep that moves nothing.
 pub(super) fn gc_collect_forced_evacuating_minor(trigger: GcTriggerSnapshot) -> GcCollectOutcome {
+    #[cfg(feature = "external-gc")]
+    if let Some(outcome) = host_collect() { return outcome; }
+
     // Build the stack-map index if it is still owed. This is the chokepoint:
     // every collection funnels through one of these three entries, and here
     // allocation is still legal — the root scan itself must stay
@@ -919,6 +932,9 @@ pub(crate) fn test_collect_synchronous_full_trace() {
 }
 
 fn gc_collect_full_mark_sweep_with_trigger(trigger: GcTriggerSnapshot) -> GcCollectOutcome {
+    #[cfg(feature = "external-gc")]
+    if let Some(outcome) = host_collect() { return outcome; }
+
     crate::snap_funnel!(Gc);
     // Build the stack-map index if it is still owed. This is the chokepoint:
     // every collection funnels through one of these three entries, and here
@@ -1435,6 +1451,10 @@ pub fn gc_init() {
     );
     #[cfg(feature = "ohos-napi")]
     reg_scanner!(crate::arkts_callbacks::arkts_callbacks_root_scanner_mut);
+    // All scanner registration above is shared with host heaps. Their typed
+    // allocation callbacks do not use the standalone inline allocator cursor.
+    #[cfg(feature = "external-gc")]
+    if host_active() { return; }
     // Establish ThreadHeap before generated code on this thread can read its
     // exported allocator cursor. Worker agents enter through gc_init too.
     crate::arena::js_inline_arena_state();
@@ -1499,6 +1519,13 @@ pub unsafe extern "C" fn js_gc_init_with_layouts(
     // allocates its immutable index once; root scans themselves must remain
     // allocation-free while the collector owns the heap.
     initialize_stack_maps();
+    #[cfg(feature = "external-gc")]
+    if host_active() {
+        // Host installation prepares the linked image before bootstrap. Module
+        // initialization re-arms the lazy index, so rebuild now while native
+        // allocation is legal: Blink may collect before another Perry poll.
+        roots::ensure_stack_maps_built();
+    }
     // Windows: opt console stdout/stderr into VT/ANSI escape processing
     // once at program start so runtime-emitted escapes (console.clear, tty
     // cursor ops, color output keyed off isTTY) render instead of printing

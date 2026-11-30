@@ -175,6 +175,14 @@ pub(crate) fn has_pins(owner: usize) -> bool {
 }
 
 /// A rooted owner and stable byte address. Release on the creating thread.
+///
+/// Host heap (feature `external-gc`, a host collector installed): Perry adds
+/// no root for a lease. The roots of a host heap are the statepoint stack
+/// maps, the module globals, the registered scanners and the class-value
+/// directory, nothing else. The host keeps the lease owner (the JS value
+/// passed to `pin`) alive itself for the whole lease, for example with a
+/// persistent handle taken before the pin and dropped after the release.
+/// The owner's header pin count is not used on a host heap.
 /// Engine-owned foreign spans without a retain protocol can only be borrowed.
 /// The pointer may be used by native work while the owning thread runs JS;
 /// native code is responsible for synchronising accesses to shared bytes.
@@ -200,6 +208,8 @@ impl Pinned {
     }
 }
 
+/// Leases the bytes of `value`. On a host heap the caller keeps `value`
+/// alive until the `Pinned` is dropped (see [`Pinned`]).
 pub fn pin(value: f64) -> Result<Pinned, NotBytes> {
     pin_access(value, true)
 }
@@ -259,7 +269,11 @@ fn pin_access(value: f64, writable: bool) -> Result<Pinned, NotBytes> {
                 _not_send: PhantomData,
             });
         }
-        if !has_pins(span.owner) {
+        #[cfg(feature = "external-gc")]
+        let standalone_pin = !crate::gc::host_active();
+        #[cfg(not(feature = "external-gc"))]
+        let standalone_pin = true;
+        if !has_pins(span.owner) && standalone_pin {
             if (*h).gc_flags & crate::gc::GC_FLAG_PINNED != 0 {
                 (*h)._reserved |= WAS_PINNED;
             }

@@ -121,6 +121,14 @@ pub(crate) fn byte_cell_type(addr: usize) -> Option<u8> {
 /// budget, so every non-byte receiver pays an out-of-line call.
 #[inline(never)]
 pub(crate) fn byte_cell_is_owned(addr: usize, obj_type: u8) -> bool {
+    #[cfg(feature = "external-gc")]
+    if crate::gc::host_active() {
+        return crate::gc::host_header(addr).is_some_and(|header| {
+            let header = unsafe { header.as_ref() };
+            header.obj_type == obj_type
+                && header.size as usize >= GC_HEADER_SIZE + std::mem::size_of::<BufferHeader>()
+        });
+    }
     #[cfg(test)]
     if byte_cell_proof_sabotaged() {
         return true;
