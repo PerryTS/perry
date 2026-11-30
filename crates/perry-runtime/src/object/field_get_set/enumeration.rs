@@ -308,7 +308,9 @@ pub extern "C" fn js_for_in_keys_value(value: f64) -> *mut ArrayHeader {
     // process.env is a plain object: its refresh runs first, as in
     // `js_object_keys_value` (one latch test when no env object exists).
     let value = crate::process::refresh_process_env(value);
-    if let Some((keys, _, _)) = ordinary_keys::for_in_keys_of_value(value.to_bits(), false) {
+    if let Some((keys, _, _)) =
+        ordinary_keys::for_in_keys_of_value(value.to_bits(), false, std::ptr::null_mut())
+    {
         return keys;
     }
     for_in_keys_with(value, lazy_shadow_enabled(), false)
@@ -322,16 +324,20 @@ pub extern "C" fn js_for_in_keys_value(value: f64) -> *mut ArrayHeader {
 /// (`ordinary_keys::keys_in_place`); otherwise, and on every other path,
 /// they are a snapshot and the bound is its length. The structural path
 /// reads the fact off its copy; the generic walk takes it from the receiver,
-/// rooted across the walk's allocations.
+/// rooted across the walk's allocations. `mask_out` (with `len_out`): the
+/// loop's own mask slot, written only beside a masked fact
+/// (`ordinary_keys::FACT_MASKED`, DYNP2 R3: in-place keys of a positional
+/// record with non-enumerable or absent optional keys).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_for_in_begin(
     value: f64,
     fact_out: *mut i64,
     len_out: *mut i64,
+    mask_out: *mut i64,
 ) -> *mut ArrayHeader {
     let value = crate::process::refresh_process_env(value);
     if let Some((keys, fact, len)) =
-        ordinary_keys::for_in_keys_of_value(value.to_bits(), !len_out.is_null())
+        ordinary_keys::for_in_keys_of_value(value.to_bits(), !len_out.is_null(), mask_out)
     {
         unsafe {
             *fact_out = fact as i64;
