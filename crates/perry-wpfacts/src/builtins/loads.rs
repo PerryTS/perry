@@ -75,7 +75,7 @@ pub(super) fn family_load(
     }
     if fam == Family::Opaque && member_native(m, fam, what, &name).is_none() {
         if buffer_member_absent(m, what, &name)
-            || regexp_member_absent(what, &name)
+            || inherited_member_absent(what, &name)
             || view_member_absent(what, &name)
         {
             m.add_prim(dst, prim::UNDEF);
@@ -357,20 +357,30 @@ fn wrapper_member(m: &mut Model, protos: &[&str], name: &str, dst: NodeId) {
 /// or `SharedArrayBuffer` (its own prototype, then `Object.prototype`)? The
 /// realm declares those prototypes' string keys exactly and none of them an
 /// `@@iterator`; another symbol key is left undescribed.
-/// Whether a RegExp object's chain lacks key `name`: `RegExp.prototype`
-/// does not own it (`regexp_inherited`; a well-known symbol counts as own)
-/// and no prototype of its realm chain to `null` declares it. ECMA-262
-/// 10.1.8.1 OrdinaryGet: a key on no object of the chain reads `undefined`
-/// (own data fields are the object's field storage, `load_from`; a key a
-/// store wrote onto the chain is `intrinsic_miss`'s).
-fn regexp_member_absent(what: Option<&str>, name: &str) -> bool {
-    what == Some("RegExp")
-        && members::regexp_inherited(name).is_some_and(|p| {
-            matches!(
-                members::realm_chain_find(p, name),
-                members::RealmFind::Absent
-            )
-        })
+/// Whether the chain of a RegExp, URL or URLSearchParams object lacks key
+/// `name`: the object's prototype (`RegExp.prototype`, `URL.prototype`,
+/// `URLSearchParams.prototype`) does not own it (`regexp_inherited`,
+/// `url_inherited`; a well-known symbol counts as own) and no prototype of
+/// its realm chain to `null` declares it. ECMA-262 10.1.8.1 OrdinaryGet: a
+/// key on no object of the chain reads `undefined` (own data fields are the
+/// object's field storage, `load_from`; a key a store wrote onto the chain
+/// is `intrinsic_miss`'s). A URL or URLSearchParams object owns no property
+/// (WHATWG URL 6.1, 6.2; perry's record slots are private keys no program
+/// operation names), so a member its prototype lacks (three.js reading a
+/// texture's `image` off a receiver set that holds a URL) is
+/// `Object.prototype`'s or absent, never an opaque builtin function.
+fn inherited_member_absent(what: Option<&str>, name: &str) -> bool {
+    let inherited = match what {
+        Some("RegExp") => members::regexp_inherited(name),
+        Some(w @ ("URL" | "URLSearchParams")) => members::url_inherited(w, name),
+        _ => None,
+    };
+    inherited.is_some_and(|p| {
+        matches!(
+            members::realm_chain_find(p, name),
+            members::RealmFind::Absent
+        )
+    })
 }
 
 /// The primitive kind of `name` on the chain of a realm-born object
@@ -683,6 +693,81 @@ fn module_object(m: &Model, t: Tok, key: &str) -> Option<BuiltinNs> {
     m.native_property(t, key)
         .and_then(|p| p.object)
         .and_then(super::node_module)
+}
+
+/// The value of a realm reference to node module object `ns` (a member a
+/// declaration gives as `ref(...)` of a namespace: `node:module._cache`,
+/// `node:inspector.default`): that object. `Module._cache` /
+/// `Module._extensions` (the node:module namespace's and the Module
+/// function's own members alike) are the objects `require.cache` /
+/// `require.extensions` are (runtime `module_cjs_cache_value`,
+/// `module_cjs_extensions_value`, which the CommonJS support module's
+/// install replaces): what the program's require reaches there.
+pub(crate) fn module_object_value(m: &mut Model, ns: BuiltinNs, dst: NodeId) {
+    match ns {
+        BuiltinNs::Module("node:module._cache") => {
+            let _ = require_parts(m);
+            let cache = m.cjs_cache;
+            m.edge(cache, dst);
+        }
+        BuiltinNs::Module("node:module._extensions") => {
+            let _ = require_parts(m);
+            let ext = m.cjs_ext;
+            m.edge(ext, dst);
+        }
+        _ => {
+            let o = m.tok(TokKind::Builtin(ns));
+            m.add_tok(dst, o);
+        }
+    }
+}
+
+/// The realm declaration of a host object or builtin function token whose
+/// own properties the model does not list as fields (a node module object,
+/// a function the realm declares with enumerable own members: the Module
+/// function's statics).
+pub(crate) fn declared_entry(
+    m: &Model,
+    t: Tok,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    if m.unit_mode {
+        return None;
+    }
+    match m.toks[t as usize] {
+        TokKind::Builtin(BuiltinNs::Module(name)) => members::realm_entry(name),
+        TokKind::BuiltinFn(Native::Member { identity, .. }) => members::realm_entry(identity),
+        _ => None,
+    }
+}
+
+/// dst ⊇ the node module objects `t`'s declaration gives as own members
+/// (`declared_entry`; `module_object_value`: `Object.values(Module)` holds
+/// the program's `require.cache`, `Module._cache`). The other own values of
+/// such an object stay what `own_values_of` gives them.
+pub(crate) fn declared_own_module_objects(m: &mut Model, t: Tok, dst: NodeId) {
+    for (_, ns, _) in declared_own_module_members(m, t) {
+        module_object_value(m, ns, dst);
+    }
+}
+
+/// The own members of `t`'s declaration (`declared_entry`) that reference a
+/// node module object: key, that object, and whether the key is enumerable.
+pub(crate) fn declared_own_module_members(
+    m: &Model,
+    t: Tok,
+) -> Vec<(&'static str, BuiltinNs, bool)> {
+    use perry_hir::realm_manifest::RealmOwnValue as V;
+    let Some(e) = declared_entry(m, t) else {
+        return Vec::new();
+    };
+    e.own
+        .iter()
+        .filter(|o| !o.symbol)
+        .filter_map(|o| match o.value {
+            V::Reference(r) => super::node_module(r).map(|ns| (o.key, ns, o.enumerable)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The declared getter (`declared_getter`) of the accessor host object token
@@ -1443,8 +1528,7 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 if opaque_written(m, t, a, NativeMiss::Load(dst)) {
                     return opaque_member(m, dst);
                 }
-                let o = m.tok(TokKind::Builtin(ns));
-                m.add_tok(dst, o);
+                module_object_value(m, ns, dst);
             }
             // An accessor the object holds or inherits (`performance
             // .timeOrigin`, on `Performance.prototype`) with a declared
@@ -1931,6 +2015,14 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
         TokKind::BuiltinFn(_) | TokKind::Bound(_) => {
             m.add_prim(dst, prim::ALL);
             family_any(m, Some(t), Family::Function, None, key, dst);
+            // A node module object its declaration gives as an own member
+            // under a name the key may spell (the Module function's static
+            // `_cache`: the program's require cache).
+            for (k, ns, _) in declared_own_module_members(m, t) {
+                if m.key_may_name_str(key, k) {
+                    module_object_value(m, ns, dst);
+                }
+            }
         }
         TokKind::NativeProto(..) => {
             let bf = builtin_fn(m, "native proto / builtin fn computed key");
@@ -2294,7 +2386,10 @@ fn hostval_member(
     pn151_note("hostval", n);
     match (o, model) {
         (None, _) => m.add_prim(dst, prim::UNDEF),
-        (Some(_), Some(tok)) => m.add_tok(dst, tok),
+        (Some(_), Some(tok)) => match m.toks[tok as usize] {
+            TokKind::Builtin(ns @ BuiltinNs::Module(_)) => module_object_value(m, ns, dst),
+            _ => m.add_tok(dst, tok),
+        },
         (Some(o), None) => m.add_prim(dst, realm_prim(o).expect("prim")),
     }
     true

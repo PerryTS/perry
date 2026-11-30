@@ -366,6 +366,7 @@ mod from_source;
 mod gc;
 mod idalloc;
 mod native;
+mod objects;
 mod pipe;
 mod pull;
 use pull::{close_pending, error_pending, invoke_start};
@@ -388,7 +389,7 @@ pub use from_source::{
     js_jsx_render_stream_from_value, js_readable_stream_from_blob,
     js_readable_stream_from_iterable, js_readable_stream_from_response,
 };
-pub(crate) use readable::alloc_readable_from_bytes;
+pub(crate) use readable::{alloc_closed_readable, alloc_readable_from_bytes};
 pub use readable::{
     js_readable_stream_cancel, js_readable_stream_deferred_byte_source,
     js_readable_stream_get_reader, js_readable_stream_get_reader_with_options,
@@ -403,7 +404,8 @@ pub use reader::{
 };
 mod pipe_through;
 pub(crate) use native::{
-    alloc_native_readable, collect_body, native_capacity, native_enqueue, take_native_promise,
+    alloc_native_readable, bind_native_dropped, collect_body, native_alive, native_capacity,
+    native_enqueue, native_stream, release_native, take_native_promise,
 };
 pub use pipe_through::{
     js_readable_stream_pipe_through, js_readable_stream_pipe_through_pair,
@@ -429,8 +431,6 @@ pub use self::byob::{
     js_reader_read_with_view,
 };
 use self::gc::ensure_gc_registered;
-#[cfg(test)]
-use self::gc::scan_stream_roots;
 pub(crate) use self::strategy::parse_strategy_value;
 pub use self::strategy::{
     js_byte_length_queuing_strategy_new, js_count_queuing_strategy_new,
@@ -438,8 +438,6 @@ pub use self::strategy::{
 };
 use self::strategy::{read_high_water_mark, read_queuing_strategy_size};
 
-#[cfg(test)]
-pub(crate) use self::byob::byob_pending_for_test;
 pub(crate) use self::expando::stream_expando_get;
 #[cfg(test)]
 pub(crate) use self::expando::stream_expando_set_hook;
@@ -572,52 +570,31 @@ const _: () = assert!(
         == STREAM_HANDLE_ID_START + STREAM_CONTROLLER_BIT - 1
 );
 
-/// The controller value of readable stream `id`.
+/// The controller object of readable stream `id`.
 #[inline]
 pub(crate) fn controller_value(id: usize) -> f64 {
-    stream_value(id | STREAM_CONTROLLER_BIT)
+    RsRef(id).controller_value()
 }
 
-/// The readable stream id a controller value controls; 0 (a registry miss)
-/// for every other value, a stream handle included.
+/// The readable stream a controller value controls; 0 (a miss) for every
+/// other value, a stream included.
 #[inline]
 pub(crate) fn controller_stream_id(value: f64) -> usize {
-    controller_id_stream(stream_id(value))
-}
-
-/// The readable stream id of controller id `id`, else 0.
-#[inline]
-pub(crate) fn controller_id_stream(id: usize) -> usize {
-    if (STREAM_HANDLE_ID_START + STREAM_CONTROLLER_BIT..STREAM_HANDLE_ID_END).contains(&id) {
-        id & !STREAM_CONTROLLER_BIT
-    } else {
-        0
-    }
-}
-
-/// The BYOB request value of byte stream `id`.
-#[inline]
-pub(crate) fn byob_request_value(id: usize) -> f64 {
-    stream_value(id | STREAM_BYOB_REQUEST_BIT)
-}
-
-/// The byte stream id of BYOB request id `id`, else 0.
-#[inline]
-pub(crate) fn byob_request_id_stream(id: usize) -> usize {
-    if (STREAM_ALLOC_END..STREAM_HANDLE_ID_START + STREAM_CONTROLLER_BIT).contains(&id) {
-        id & !STREAM_BYOB_REQUEST_BIT
-    } else {
-        0
-    }
+    state::controller_stream(value)
 }
 
 /// The JS value of a stream-family registry id (stream, reader, writer,
 /// transform): a `POINTER_TAG` handle in the stream band, like every other
 /// registry handle. Never a number — a number is always a Number, so
 /// `typeof 1048576` cannot depend on whether stream 0x100000 is live.
+///
+/// A readable-family ref is its object's address: its value is the object.
 #[inline]
 pub(crate) fn stream_value(id: usize) -> f64 {
-    perry_runtime::value::js_nanbox_handle(id as i64)
+    match state::object_at(id) {
+        Some(object) => object,
+        None => perry_runtime::value::js_nanbox_handle(id as i64),
+    }
 }
 
 /// True for a JS object (a heap `POINTER_TAG` value), false for a stream
@@ -632,9 +609,15 @@ pub(crate) fn is_object_value(value: f64) -> bool {
 /// The registry id a JS value names: the payload of a stream-band
 /// `POINTER_TAG` handle, else 0 (which no registry holds). Every stream FFI
 /// decodes its handle arguments here.
+///
+/// Any other heap object answers its address: the readable-family ref
+/// (accessors check the object's family, so a foreign object misses).
 #[inline]
 pub(crate) fn stream_id(value: f64) -> usize {
-    perry_runtime::object::stream_handle_id(value).unwrap_or(0)
+    match perry_runtime::object::stream_handle_id(value) {
+        Some(id) => id,
+        None => state::object_address(value),
+    }
 }
 
 /// The error a readable stream ended with, if any. A stream built from an
@@ -642,8 +625,8 @@ pub(crate) fn stream_id(value: f64) -> usize {
 /// has popped the queued chunks, so check both.
 pub(crate) fn readable_stream_error(stream: RsRef) -> Option<f64> {
     with_rs(stream, |s| match s.state {
-        ReadableState::Errored => Some(f64::from_bits(s.error_value)),
-        _ => s.pending_error_after_chunks.map(f64::from_bits),
+        ReadableState::Errored => Some(f64::from_bits(s.error_value())),
+        _ => s.pending_error_after_chunks().map(f64::from_bits),
     })
     .flatten()
 }
@@ -673,6 +656,20 @@ unsafe fn closure_from_bits(bits: u64) -> i64 {
     }
 }
 
+/// Keep stream-family ref `id` in capture `index` of `closure` as its traced
+/// value (a readable ref is an object address: an untraced capture word
+/// would neither keep it alive nor follow it when it moves).
+pub(super) fn capture_stream(closure: *mut ClosureHeader, index: u32, id: usize) {
+    js_closure_set_capture_ptr(closure, index, stream_value(id).to_bits() as i64);
+}
+
+/// The stream-family ref [`capture_stream`] stored (0 for none).
+pub(super) fn captured_stream(closure: *const ClosureHeader, index: u32) -> usize {
+    stream_id(f64::from_bits(
+        js_closure_get_capture_ptr(closure, index) as u64
+    ))
+}
+
 unsafe fn stream_object_field(object: f64, name: &[u8]) -> f64 {
     let value = JSValue::from_bits(object.to_bits());
     if !value.is_pointer() {
@@ -689,10 +686,6 @@ unsafe fn stream_object_field(object: f64, name: &[u8]) -> f64 {
     provider_call!(provider_js_ffi_root_scope_exit(base));
     let obj = js_nanbox_get_pointer(object) as *const ObjectHeader;
     f64::from_bits(js_object_get_field_by_name(obj, key).bits())
-}
-
-unsafe fn stream_object_closure(object: f64, name: &[u8]) -> i64 {
-    closure_from_bits(stream_object_field(object, name).to_bits())
 }
 
 unsafe fn build_iter_result(value_bits: u64, done: bool) -> u64 {
@@ -820,11 +813,39 @@ fn alloc_readable_with_strategy(
     is_byte_stream: bool,
     strategy_size_cb: i64,
 ) -> usize {
-    let id = next_stream_id();
+    alloc_readable_owned(
+        start_cb,
+        pull_cb,
+        cancel_cb,
+        hwm,
+        is_byte_stream,
+        strategy_size_cb,
+        None,
+    )
+}
+
+/// [`alloc_readable_with_strategy`] for the readable side of TransformStream
+/// `owner_transform` (its controller is a TransformStreamDefaultController).
+fn alloc_readable_owned(
+    start_cb: i64,
+    pull_cb: i64,
+    cancel_cb: i64,
+    hwm: f64,
+    is_byte_stream: bool,
+    strategy_size_cb: i64,
+    owner_transform: Option<usize>,
+) -> usize {
+    let high_water_mark = readable_high_water_mark(hwm, is_byte_stream);
+    let mut data = ReadableStreamData::new(high_water_mark, is_byte_stream);
+    data.owner_transform = owner_transform;
+    alloc_rs(data, [start_cb, pull_cb, cancel_cb, strategy_size_cb]).0
+}
+
+fn readable_high_water_mark(hwm: f64, is_byte_stream: bool) -> f64 {
     // Byte streams default to highWaterMark 0 (per spec — no eager pull at
     // construction; the first pull fires when a read request arrives, #4915).
     // Default streams keep the legacy clamp-to-1 behavior.
-    let high_water_mark = if hwm.is_nan() {
+    if hwm.is_nan() {
         if is_byte_stream {
             0.0
         } else {
@@ -834,19 +855,14 @@ fn alloc_readable_with_strategy(
         1.0
     } else {
         hwm.max(0.0)
-    };
-    insert_rs(
-        RsRef(id),
-        ReadableStreamData::new(
-            start_cb,
-            pull_cb,
-            cancel_cb,
-            strategy_size_cb,
-            high_water_mark,
-            is_byte_stream,
-        ),
-    );
-    id
+    }
+}
+
+/// `super(source)` of `class X extends ReadableStream`: `this` itself becomes
+/// the stream. 0 when `this` cannot carry it.
+fn attach_readable(this: f64, start_cb: i64, pull_cb: i64, cancel_cb: i64, hwm: f64) -> usize {
+    let data = ReadableStreamData::new(readable_high_water_mark(hwm, false), false);
+    attach_rs_to(this, data, [start_cb, pull_cb, cancel_cb, 0]).0
 }
 
 fn alloc_writable(write_cb: i64, close_cb: i64, abort_cb: i64, hwm: f64) -> usize {
@@ -895,18 +911,19 @@ pub(super) unsafe fn acquire_reader(r: RsRef, byob: bool) -> Result<ReaderRef, A
         return Err(AcquireError::Missing);
     };
     let s = &mut *rec;
-    if s.reader_handle.is_some() {
+    if s.reader_handle().is_some() {
         return Err(AcquireError::Locked);
     }
-    let reader = ReaderRef(next_stream_id());
+    let (state, error) = (s.state, s.error_value());
+    drop(rec);
     let closed_p = internal_promise();
-    if s.state == ReadableState::Closed {
+    if state == ReadableState::Closed {
         js_promise_resolve(closed_p, f64::from_bits(TAG_UNDEFINED));
-    } else if s.state == ReadableState::Errored {
-        js_promise_reject(closed_p, f64::from_bits(s.error_value));
+    } else if state == ReadableState::Errored {
+        js_promise_reject(closed_p, f64::from_bits(error));
     }
-    s.reader_handle = Some(reader.0);
-    insert_reader(reader, ReaderData::new(r.0, closed_p, byob));
+    let reader = alloc_reader(ReaderData::new(r.0, closed_p, byob));
+    with_rs(r, |s| s.set_reader_handle(Some(reader.0)));
     Ok(reader)
 }
 
@@ -957,7 +974,14 @@ mod handle_boundary_tests {
                     perry_runtime::proxy::js_put_value_set(object, property, value, object, 0);
                 }
                 provider_js_ffi_root_scope_exit(base);
-                assert_eq!(stream_expando_get(id, key_name), Some(value));
+                // A ReadableStream is an ordinary object: the property is its
+                // own, whichever receiver form stored it.
+                let read = perry_runtime::value::js_get_property(
+                    stream,
+                    key_name.as_ptr() as i64,
+                    key_name.len() as i64,
+                );
+                assert_eq!(read, value);
             }
         }
     }

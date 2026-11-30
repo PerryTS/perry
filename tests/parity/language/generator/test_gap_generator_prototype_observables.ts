@@ -79,6 +79,39 @@ out("5 old-tag " + (a5 as any).tag);
 out("5 old-instanceof " + (a5 instanceof (g5 as any)));
 out("5 new-instanceof " + (c5 instanceof (g5 as any)));
 
+// 5b. other reassignments after an unobserved birth keep the original
+const AsyncGenProto = Object.getPrototypeOf(async function* () {}.prototype);
+async function* ag5() {
+  yield 5;
+}
+const aa5 = ag5();
+(ag5 as any).prototype = { tag: "x" };
+const oa5 = Object.getPrototypeOf(aa5);
+out("5b async " + (oa5 !== ag5.prototype) + " " + (Object.getPrototypeOf(oa5) === AsyncGenProto) + " " + JSON.stringify(Object.getOwnPropertyNames(oa5)));
+class C5 {
+  *m() {
+    yield 5;
+  }
+}
+const c5m = new C5().m();
+(C5.prototype.m as any).prototype = { tag: "x" };
+const oc5 = Object.getPrototypeOf(c5m);
+out("5b method " + (oc5 !== C5.prototype.m.prototype) + " " + (Object.getPrototypeOf(oc5) === GenProto) + " " + JSON.stringify(Object.getOwnPropertyNames(oc5)));
+function* gd5() {
+  yield 5;
+}
+const ad5 = gd5();
+Object.defineProperty(gd5, "prototype", { value: {} });
+const od5 = Object.getPrototypeOf(ad5);
+out("5b define " + (od5 !== gd5.prototype) + " " + (Object.getPrototypeOf(od5) === GenProto) + " " + JSON.stringify(Object.getOwnPropertyDescriptor(gd5, "prototype"), (k, v) => (k === "value" ? typeof v : v)));
+function* gs5() {
+  yield 5;
+}
+const as5 = gs5();
+Object.assign(gs5, { prototype: {} });
+const os5 = Object.getPrototypeOf(as5);
+out("5b assign " + (os5 !== gs5.prototype) + " " + (Object.getPrototypeOf(os5) === GenProto) + " " + JSON.stringify(Object.getOwnPropertyNames(os5)));
+
 // 6. reassignment after a birth whose prototype was observed
 function* g6() {
   yield 6;

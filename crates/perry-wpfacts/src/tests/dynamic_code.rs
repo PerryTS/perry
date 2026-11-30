@@ -20,7 +20,7 @@ fn d_escape(body: &str) -> Option<String> {
 /// The facts conclude that the Function constructor may run.
 fn dynamic(body: &str) -> bool {
     let pf = facts_with(&format!("{PRELUDE}{body}\nconsole.log(d.y);"), interp_cfg());
-    pf.interp_guard
+    pf.interp
         .as_deref()
         .is_some_and(|g| g.contains("Function(...)"))
 }

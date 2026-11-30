@@ -304,6 +304,7 @@ pub(in crate::builtins) fn bobj_method(
                     ret: c.ret,
                     site: nested,
                     region: m.calls[call as usize].region,
+                    fwd_of: None,
                 },
                 move |m, tg, nested| {
                     m.cons(
@@ -435,6 +436,14 @@ pub(in crate::builtins) fn bobj_method(
         ("Date", Some(n)) if members::date_inherited(n).is_some() => {
             let p = members::date_inherited(n).expect("inherited");
             realm_born_method(m, t, p, n, call, &format!("argument of Date.{n}"))
+        }
+        // The same for a URL or URLSearchParams (WHATWG URL 6.1, 6.2): a
+        // member its prototype does not own (`onUpdate`, `then`) is
+        // `Object.prototype`'s or absent, and the absent call throws before
+        // any argument is used.
+        ("URL" | "URLSearchParams", Some(n)) if members::url_inherited(&what, n).is_some() => {
+            let p = members::url_inherited(&what, n).expect("inherited");
+            realm_born_method(m, t, p, n, call, &format!("argument of {what}.{n}"))
         }
         (
             "Date" | "RegExp" | "URL" | "URLSearchParams" | "TextCodec" | "builtin" | "Timer",

@@ -252,8 +252,8 @@ pub fn dump_text(pf: &ProgramFacts) -> String {
         out.push('\n');
     }
     out.push_str(&format!(
-        "# interp_guard {}\n",
-        pf.interp_guard.clone().unwrap_or_else(|| "none".into())
+        "# interp {}\n",
+        pf.interp.clone().unwrap_or_else(|| "none".into())
     ));
     if let Some(a) = &pf.activation {
         out.push_str(&format!("# activation {a}\n"));
@@ -499,7 +499,7 @@ pub fn module_digests(pf: &ProgramFacts) -> Vec<u64> {
             h
         })
         .collect();
-    let global = pf.interp_guard.clone().unwrap_or_default();
+    let global = pf.interp.clone().unwrap_or_default();
     let sab = pf.sabotage.clone().unwrap_or_default();
     seen.into_iter()
         .map(|ids| {

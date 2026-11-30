@@ -300,6 +300,22 @@ pub extern "C" fn url_search_params_entries_arr(params: *mut ObjectHeader) -> f6
     )
 }
 
+/// The iteration kinds of [`url_search_params_iterator`].
+pub(crate) const USP_ITER_KEYS: i32 = crate::url::search_params_iter::KIND_KEYS;
+pub(crate) const USP_ITER_VALUES: i32 = crate::url::search_params_iter::KIND_VALUES;
+pub(crate) const USP_ITER_ENTRIES: i32 = crate::url::search_params_iter::KIND_ENTRIES;
+
+static URL_SEARCH_PARAMS_ITERATOR: Hook<fn(*mut ObjectHeader, i32) -> f64> = Hook::empty();
+/// A URLSearchParams Iterator of `kind` over the live list of `params` (a
+/// native params object or a subclass instance carrying one).
+#[inline]
+pub(crate) fn url_search_params_iterator(params: *mut ObjectHeader, kind: i32) -> f64 {
+    URL_SEARCH_PARAMS_ITERATOR.get().map_or_else(
+        || f64::from_bits(crate::value::TAG_UNDEFINED),
+        |f| f(params, kind),
+    )
+}
+
 static JS_URL_SEARCH_PARAMS_KEYS_ARR: Hook<extern "C" fn(*mut ObjectHeader) -> f64> = Hook::empty();
 #[inline]
 pub extern "C" fn url_search_params_keys_arr(params: *mut ObjectHeader) -> f64 {
@@ -507,6 +523,7 @@ pub(crate) fn install_values() {
     JS_URL_SEARCH_PARAMS_ENTRIES_ARR
         .set(crate::url::search_params::js_url_search_params_entries_arr);
     JS_URL_SEARCH_PARAMS_KEYS_ARR.set(crate::url::search_params::js_url_search_params_keys_arr);
+    URL_SEARCH_PARAMS_ITERATOR.set(crate::url::search_params_iter::url_search_params_iterator);
     JS_URL_SEARCH_PARAMS_NEW.set(crate::url::search_params::js_url_search_params_new);
     JS_URL_SEARCH_PARAMS_NEW_ANY.set(crate::url::search_params::js_url_search_params_new_any);
     JS_URL_SEARCH_PARAMS_NEW_EMPTY.set(crate::url::search_params::js_url_search_params_new_empty);

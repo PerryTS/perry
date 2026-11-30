@@ -299,7 +299,8 @@ pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
         }
         tl::NET_CLOSED => {
             if event.flags & tl::NET_FLAG_STALE == 0 {
-                on_closed(&socket)
+                on_closed(&socket);
+                crate::server::server::abort_disconnected_requests();
             }
             unsafe {
                 net::dispatch_common(event);

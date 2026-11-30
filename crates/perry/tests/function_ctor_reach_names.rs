@@ -5,7 +5,7 @@
 //! another module exports, and indexes a parameter named `map` next to a
 //! `function map` can never construct a function from a string. The
 //! interpreter is not linked, so whole-program facts carry no interpreted-code
-//! guard (`# interp_guard none`), in whole mode and per unit.
+//! guard (`# interp none`), in whole mode and per unit.
 //!
 //! The control constructs a function from a string: the guard is on, so the
 //! check can fail.
@@ -28,7 +28,7 @@ fn clean(cmd: &mut Command) -> &mut Command {
 
 /// Write `files` (the first is the entry), compile (whole program when
 /// `whole`, else per unit), run; return (stdout, the facts dump header line
-/// `# interp_guard ...`).
+/// `# interp ...`).
 fn build(dir: &Path, files: &[(&str, &str)], whole: bool) -> (String, String) {
     for (name, text) in files {
         std::fs::write(dir.join(name), text).unwrap();
@@ -63,8 +63,8 @@ fn build(dir: &Path, files: &[(&str, &str)], whole: bool) -> (String, String) {
     let facts = std::fs::read_to_string(&dump).expect("facts dump");
     let guard = facts
         .lines()
-        .find(|l| l.starts_with("# interp_guard "))
-        .unwrap_or_else(|| panic!("no interp_guard header (whole={whole})"))
+        .find(|l| l.starts_with("# interp "))
+        .unwrap_or_else(|| panic!("no interp header (whole={whole})"))
         .to_string();
     (String::from_utf8_lossy(&ran.stdout).into_owned(), guard)
 }
@@ -98,7 +98,7 @@ fn enum_members_and_shadowing_names_do_not_link_the_interpreter() {
             whole,
         );
         assert_eq!(stdout.trim(), "6 5 3 3 2,4", "whole={whole}");
-        assert_eq!(guard, "# interp_guard none", "whole={whole}");
+        assert_eq!(guard, "# interp none", "whole={whole}");
     }
 }
 
@@ -115,6 +115,6 @@ fn a_function_built_from_a_string_keeps_the_guard() {
     for whole in [true] {
         let (stdout, guard) = build(dir.path(), &[("main.ts", CONTROL)], whole);
         assert_eq!(stdout.trim(), "5", "whole={whole}");
-        assert_ne!(guard, "# interp_guard none", "whole={whole}");
+        assert_ne!(guard, "# interp none", "whole={whole}");
     }
 }

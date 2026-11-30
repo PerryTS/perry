@@ -100,6 +100,7 @@ impl Model {
                     ret: c.ret,
                     site: c.site,
                     region: self.calls[call as usize].region,
+                    fwd_of: None,
                 },
             ) else {
                 return;

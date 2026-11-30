@@ -71,6 +71,7 @@ pub(in crate::builtins) fn cb_call_in(
             ret,
             site,
             region,
+            fwd_of: None,
         },
         |m, tg, c| m.cons(tg, Cons::Call { call: c }),
     );
@@ -121,6 +122,7 @@ pub(super) fn recv_call(
             ret,
             site,
             region: m.calls[by as usize].region,
+            fwd_of: None,
         },
         callee,
     )
@@ -169,6 +171,7 @@ fn member_call(
         ret,
         site: call,
         region: m.thrown,
+        fwd_of: None,
     });
     m.recv_calls.insert((t, key, get), call);
     m.why_mint(call, Some(t), u32::MAX);
@@ -212,6 +215,7 @@ pub(crate) fn method_call(
             ret,
             site,
             region: m.calls[call as usize].region,
+            fwd_of: None,
         },
     );
     m.cons(

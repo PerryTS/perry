@@ -518,7 +518,7 @@ pub(crate) fn try_lower_default_i32(
     left: &Expr,
     right: &Expr,
 ) -> Result<Option<String>> {
-    if !default_enabled() || !tiers_enabled() || ctx.wpfacts_off || ctx.wpfacts.interp_guard {
+    if !default_enabled() || !tiers_enabled() || ctx.wpfacts_off {
         return Ok(None);
     }
     let Some(default) = int32_default(right) else {

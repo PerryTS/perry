@@ -69,7 +69,6 @@ pub(crate) fn enabled() -> bool {
 pub(crate) fn stable(ctx: &FnCtx<'_>, id: u32) -> Option<bool> {
     if !enabled()
         || ctx.wpfacts_off
-        || ctx.wpfacts.interp_guard
         || super::typed_feedback_emission_enabled()
     {
         return None;

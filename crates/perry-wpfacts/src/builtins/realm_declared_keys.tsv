@@ -4761,6 +4761,7 @@ native	node:fs	mkdtempDisposableSync	node:fs.mkdtempDisposableSync
 native	node:fs	mkdtempSync	node:fs.mkdtempSync
 native	node:fs	open	node:fs.open
 native	node:fs	openAsBlob	node:fs.openAsBlob
+native	node:fs	openAsBlobSync	node:fs.openAsBlobSync
 native	node:fs	openSync	node:fs.openSync
 native	node:fs	opendir	node:fs.opendir
 native	node:fs	opendirSync	node:fs.opendirSync
@@ -4877,6 +4878,7 @@ native	node:fs.default	mkdtempDisposableSync	node:fs.mkdtempDisposableSync
 native	node:fs.default	mkdtempSync	node:fs.mkdtempSync
 native	node:fs.default	open	node:fs.open
 native	node:fs.default	openAsBlob	node:fs.openAsBlob
+native	node:fs.default	openAsBlobSync	node:fs.openAsBlobSync
 native	node:fs.default	openSync	node:fs.openSync
 native	node:fs.default	opendir	node:fs.opendir
 native	node:fs.default	opendirSync	node:fs.opendirSync
@@ -11476,6 +11478,8 @@ ns	node:fs.open	length
 ns	node:fs.open	name
 ns	node:fs.openAsBlob	length
 ns	node:fs.openAsBlob	name
+ns	node:fs.openAsBlobSync	length
+ns	node:fs.openAsBlobSync	name
 ns	node:fs.openSync	length
 ns	node:fs.openSync	name
 ns	node:fs.opendir	length

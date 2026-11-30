@@ -86,7 +86,7 @@ pub(crate) fn evaluation_copy_birth_edges(copy: LayoutWord, family: u32) -> Opti
     let record = unsafe { &*record };
     if family == 0
         || unsafe {
-            crate::object::layout_desc::evaluation_layout_desc(record.family_desc_index_plus_one)
+            crate::object::layout_desc::evaluation_layout_desc(record.family_desc_index_plus_one())
         }
         .map(|d| d.layout_id)
             != Some(family)

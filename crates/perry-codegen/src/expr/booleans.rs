@@ -25,7 +25,7 @@ use crate::types::{DOUBLE, I1, I32, I64};
 use super::FnCtx;
 
 fn usable(ctx: &FnCtx<'_>) -> bool {
-    !ctx.wpfacts_off && !ctx.wpfacts.interp_guard && !super::typed_feedback_emission_enabled()
+    !ctx.wpfacts_off && !super::typed_feedback_emission_enabled()
 }
 
 /// What proves `expr` a Boolean, for the check-mode report: a local of

@@ -1,15 +1,14 @@
 //! `ReadableStreamDefaultReader`: `read()`, `releaseLock()`, `closed`, `cancel()`, and the async iterator over a readable stream.
 
 use super::{
-    box_promise, build_iter_result, close_pending, expando, idalloc, js_array_alloc, js_array_push,
-    js_closure_alloc, js_closure_get_capture_ptr, js_closure_set_capture_ptr,
-    js_nanbox_get_pointer, js_object_alloc, js_object_set_field, js_object_set_keys,
-    js_promise_new, js_promise_reason, js_promise_reject, js_promise_resolve, js_promise_state,
-    js_promise_then, js_promise_value, js_readable_stream_cancel_inner,
-    js_readable_stream_get_reader, js_stream_unwrap_handle, js_string_from_bytes,
-    js_value_is_promise, maybe_pull, provider_js_ffi_root_get_nanbox,
+    box_promise, build_iter_result, close_pending, js_array_alloc, js_array_push, js_closure_alloc,
+    js_closure_get_capture_ptr, js_closure_set_capture_ptr, js_nanbox_get_pointer, js_object_alloc,
+    js_object_set_field, js_object_set_keys, js_promise_new, js_promise_reason, js_promise_reject,
+    js_promise_resolve, js_promise_state, js_promise_then, js_promise_value,
+    js_readable_stream_cancel_inner, js_readable_stream_get_reader, js_stream_unwrap_handle,
+    js_string_from_bytes, js_value_is_promise, maybe_pull, provider_js_ffi_root_get_nanbox,
     provider_js_ffi_root_push_nanbox, provider_js_ffi_root_scope_enter,
-    provider_js_ffi_root_scope_exit, reader_rec, reject_type_error, rs_rec, stream_id,
+    provider_js_ffi_root_scope_exit, reader_rec, reject_type_error, rs_rec, state, stream_id,
     stream_value, transform, ArrayHeader, ClosureHeader, JSValue, JsFunctionInfo, ObjectHeader,
     Promise, ReadableState, ReaderRef, RsRef, POINTER_MASK, TAG_UNDEFINED,
 };
@@ -143,16 +142,16 @@ pub unsafe extern "C" fn js_reader_read(reader_handle: f64) -> *mut Promise {
             Some(s) => {
                 s.disturbed = true;
                 if let Some(c) = s.pop_chunk() {
-                    if s.chunks.is_empty() {
-                        if let Some(error) = s.pending_error_after_chunks.take() {
+                    if s.chunks_empty() {
+                        if let Some(error) = s.take_pending_error_after_chunks() {
                             s.state = ReadableState::Errored;
-                            s.error_value = error;
+                            s.set_error_value(error);
                             s.clear_algorithms();
-                            if let Some(reader_id) = s.reader_handle {
+                            if let Some(reader_id) = s.reader_handle() {
                                 closed_rejection = Some((reader_id, error));
                             }
                         } else if s.state == ReadableState::Closed {
-                            if let Some(reader_id) = s.reader_handle {
+                            if let Some(reader_id) = s.reader_handle() {
                                 closed_resolution = Some(reader_id);
                             }
                         }
@@ -161,9 +160,9 @@ pub unsafe extern "C" fn js_reader_read(reader_handle: f64) -> *mut Promise {
                 } else if s.state == ReadableState::Closed {
                     Some((TAG_UNDEFINED, true, false))
                 } else if s.state == ReadableState::Errored {
-                    Some((s.error_value, false, true))
+                    Some((s.error_value(), false, true))
                 } else {
-                    s.pending_reads.push_back(promise.get_raw_mut_ptr());
+                    s.push_read_request(promise.get_raw_mut_ptr());
                     None
                 }
             }
@@ -341,23 +340,18 @@ pub unsafe extern "C" fn js_readable_stream_values(stream_handle: f64) -> f64 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_reader_release_lock(reader_handle: f64) -> f64 {
-    let reader_id = stream_id(reader_handle);
-    let stream_id = {
-        match reader_rec(ReaderRef(reader_id)).as_deref_mut() {
-            Some(r) => {
-                r.locked = false;
-                r.stream_handle
-            }
-            None => return f64::from_bits(TAG_UNDEFINED),
-        }
+    let reader = ReaderRef(stream_id(reader_handle));
+    // A released reader is detached and stays inert.
+    let stream_id = match reader_rec(reader).as_deref() {
+        Some(r) if r.locked => r.stream_handle,
+        _ => return f64::from_bits(TAG_UNDEFINED),
     };
+    state::detach_reader(reader);
     if let Some(s) = rs_rec(RsRef(stream_id)).as_deref_mut() {
-        s.reader_handle = None;
+        if s.reader_handle() == Some(reader.0) {
+            s.set_reader_handle(None);
+        }
     }
-    // #5437: the reader instance is done — drop any expando entries keyed by
-    // its handle id so the table doesn't retain them for the process lifetime.
-    expando::stream_expando_clear(reader_id);
-    idalloc::retire_reader_if_released(reader_id);
     f64::from_bits(TAG_UNDEFINED)
 }
 
@@ -378,7 +372,12 @@ pub unsafe extern "C" fn js_reader_closed(reader_handle: f64) -> *mut Promise {
 pub unsafe extern "C" fn js_reader_cancel(reader_handle: f64, reason: f64) -> *mut Promise {
     let reader_id = stream_id(reader_handle);
     let stream_id = match reader_rec(ReaderRef(reader_id)).as_deref() {
-        Some(r) => r.stream_handle,
+        Some(r) if r.locked => r.stream_handle,
+        Some(_) => {
+            let p = js_promise_new();
+            reject_type_error(p, "Reader is no longer locked to a stream");
+            return p;
+        }
         None => {
             let p = js_promise_new();
             js_promise_resolve(p, f64::from_bits(TAG_UNDEFINED));

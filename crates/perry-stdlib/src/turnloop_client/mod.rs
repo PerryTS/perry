@@ -262,6 +262,9 @@ pub(crate) enum Outcome {
 #[derive(Clone, Copy)]
 pub(crate) struct Sink {
     pub(crate) ctx: usize,
+    /// Called once on the thread whose engine takes the request (the agent's
+    /// owner for a posted submission), before the exchange starts.
+    pub(crate) on_start: Option<fn(usize)>,
     /// Called once, at the FINAL response's head (never for a followed
     /// redirect). Only set by a streaming caller.
     pub(crate) on_head: Option<fn(usize, &ResponseOut)>,
@@ -271,6 +274,11 @@ pub(crate) struct Sink {
     /// streaming caller; when set, `on_done` receives an empty body.
     pub(crate) on_chunk: Option<fn(usize, &[u8])>,
     pub(crate) on_done: fn(usize, Outcome),
+    /// Is the consumer still there? None for a caller that always is. A
+    /// streaming body whose stream object was collected while the response
+    /// sat paused at zero credit answers false: the engine then aborts the
+    /// exchange (`cancel_dead_sources`), and `on_done` still runs once.
+    pub(crate) alive: Option<fn(usize) -> bool>,
 }
 
 enum Delivery {
@@ -303,6 +311,27 @@ pub(crate) fn resume_source(ctx: usize) {
         }
     });
     drain_pending();
+}
+
+/// Abort every exchange whose consumer died (its `alive` answers false).
+/// Runs outside the engine borrow, before each drain and at the loop's
+/// keep-alive check; a no-op unless a consumer died since the last look.
+fn cancel_dead_sources() {
+    let died = ENGINE.with(|e| e.borrow().dropped_consumers.replace(0));
+    if died == 0 {
+        return;
+    }
+    loop {
+        let dead = ENGINE.with(|e| {
+            e.borrow()
+                .requests
+                .iter()
+                .find(|(_, r)| r.sink.alive.is_some_and(|alive| !alive(r.sink.ctx)))
+                .map(|(id, _)| *id)
+        });
+        let Some(id) = dead else { break };
+        exchange::abort(id, 0);
+    }
 }
 
 pub(crate) fn cancel_source(ctx: usize) {
@@ -431,6 +460,16 @@ struct Engine {
     /// Set while `drain_pending` is running, so a sink that submits a new
     /// request does not re-enter the drain.
     draining: bool,
+    /// How many streaming consumers died while their response sat paused at
+    /// zero credit (the GC's drop of a body stream counts here through its
+    /// token). Only a paused body can be dropped, so the engine looks for the
+    /// dead one (`Sink::alive`) only while this is non-zero.
+    dropped_consumers: std::rc::Rc<std::cell::Cell<u32>>,
+}
+
+/// The cell a streaming consumer's token counts its death on.
+pub(crate) fn dropped_consumers() -> std::rc::Rc<std::cell::Cell<u32>> {
+    ENGINE.with(|e| e.borrow().dropped_consumers.clone())
 }
 
 thread_local! {
@@ -523,6 +562,12 @@ unsafe extern "C" {
 }
 
 extern "C" fn aux_has_active() -> i32 {
+    // A response paused on a consumer that died gets no completion that
+    // would drain the engine: the loop's keep-alive check aborts it instead
+    // of keeping the loop alive for it.
+    if ENGINE.with(|e| e.borrow().dropped_consumers.get()) != 0 {
+        drain_pending();
+    }
     i32::from(has_pending_requests())
 }
 
@@ -549,6 +594,7 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
 /// request (a redirect chain in JS, `Promise.all` fan-out), which takes the
 /// same `RefCell`.
 fn drain_pending() {
+    cancel_dead_sources();
     let already = ENGINE.with(|e| {
         let mut engine = e.borrow_mut();
         if engine.draining {
@@ -755,6 +801,9 @@ fn submit_on_owner(spec: RequestSpec, sink: Sink) -> Result<(), Declined> {
 
 /// Enter a prepared request into THIS thread's engine and start it.
 fn start_here(spec: RequestSpec, sink: Sink, prepared: Prepared) -> Result<(), Declined> {
+    if let Some(on_start) = sink.on_start {
+        on_start(sink.ctx);
+    }
     let Prepared { request, proxy } = prepared;
     let id = ENGINE.with(|e| {
         let mut engine = e.borrow_mut();

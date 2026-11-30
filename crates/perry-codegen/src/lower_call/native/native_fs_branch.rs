@@ -234,8 +234,8 @@
                 arg_group.release(ctx);
                 return Ok(result);
             }
-            "openAsBlob" => {
-                let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
+            name @ ("openAsBlob" | "openAsBlobSync") => {
+                let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, args)?;
                 let path = arg_values.first().cloned().unwrap_or_else(|| double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
                 let options = if args.len() >= 2 {
                     arg_values[1].clone()
@@ -244,7 +244,11 @@
                 };
                 let result = ctx.block().call(
                     DOUBLE,
-                    "js_fs_open_as_blob",
+                    if name == "openAsBlob" {
+                    "js_fs_open_as_blob"
+                } else {
+                    "js_fs_open_as_blob_sync"
+                },
                     &[(DOUBLE, &path), (DOUBLE, &options)],
                 );
                 arg_group.release(ctx);
