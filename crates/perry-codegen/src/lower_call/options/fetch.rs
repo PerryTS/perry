@@ -421,13 +421,21 @@ pub(in crate::lower_call) fn lower_fetch_native_method(
                 return Ok(Some(out));
             }
             "textStream" => {
-                // `textStream` takes no arguments, but their side effects still run.
-                for arg in args {
-                    lower_expr(ctx, arg)?;
-                }
-                let out =
-                    ctx.block()
-                        .call(DOUBLE, "js_response_text_stream", &[(DOUBLE, &recv_handle)]);
+                // `textStream` takes no arguments, but their side effects still
+                // run, with the receiver rooted across them.
+                let out = with_rooted_group(ctx, 1, |ctx, roots| {
+                    let receiver = roots.adopt(ctx, recv, &recv_value, !args.is_empty());
+                    for arg in args {
+                        lower_expr(ctx, arg)?;
+                    }
+                    let receiver = roots.reread(ctx, receiver)?;
+                    let handle =
+                        ctx.block()
+                            .call(DOUBLE, "js_fetch_unwrap_handle", &[(DOUBLE, &receiver)]);
+                    Ok(ctx
+                        .block()
+                        .call(DOUBLE, "js_response_text_stream", &[(DOUBLE, &handle)]))
+                })?;
                 return Ok(Some(out));
             }
             "arrayBuffer" => {
