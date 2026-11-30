@@ -152,7 +152,7 @@ fn dynamic_code_puts_no_builtin_in_reach_of_a_top_store() {
         ("(0, eval)(process.argv[4]);", false),
     ] {
         for (before, after) in [(d, ""), ("", d)] {
-            for c in cases().into_iter().filter(|c| c.what != "console.warn") {
+            for c in cases() {
                 let src = format!("{PRE}{before}\n{}\n{after}", c.body);
                 let pf = facts_with(&src, interp_cfg());
                 assert_eq!(
@@ -164,6 +164,24 @@ fn dynamic_code_puts_no_builtin_in_reach_of_a_top_store() {
                 );
             }
         }
+    }
+}
+
+/// Interpreted code replaces no member of a builtin namespace (owner rule
+/// 2026-11-29): with no store into ⊤, `console.warn(o)` calls the host's
+/// `warn`, which hands `o` to no one. The call lowers onto the global
+/// sentinel; its member is `console`'s, not the global object's key `warn`
+/// that interpreted code may write (`PROGRAM_GLOBAL_KEY`). (Was: `o`
+/// escaped as an argument of `Other.warn`, which unknown code may have
+/// replaced.)
+#[test]
+fn interpreted_code_replaces_no_console_member() {
+    let pre = PRE.replace("arr[kk] = 1;", "");
+    let c = cases().into_iter().find(|c| c.what == "console.warn").unwrap();
+    for d in ["new Function(process.argv[4])();", "(0, eval)(process.argv[4]);"] {
+        let src = format!("{pre}{d}\n{}\n", c.body);
+        let pf = facts_with(&src, interp_cfg());
+        assert!(proven(&pf, c.key), "{src}\n{}", pf.dump_text());
     }
 }
 
