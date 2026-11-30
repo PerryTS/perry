@@ -91,7 +91,8 @@ pub(crate) fn construct(args: &[f64]) -> f64 {
     let reason = scope.root_nanbox_f64(if is_undefined(reason) {
         string_value(b"")
     } else {
-        let text = super::message_event::dom_string(reason, "CloseEvent", "reason");
+        // USVString: a Symbol fails as an ordinary string conversion.
+        let text = crate::builtins::js_template_string_coerce(reason);
         crate::value::js_nanbox_string(crate::string::js_string_to_well_formed(text) as i64)
     });
     let was_clean = truthy(read(b"wasClean"));
