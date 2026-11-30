@@ -176,6 +176,19 @@ pub(crate) fn alloc_readable_from_bytes(bytes: Vec<u8>) -> RsRef {
     RsRef(id)
 }
 
+/// A default (not byte) readable stream that is already closed and empty.
+pub(crate) fn alloc_closed_readable() -> RsRef {
+    ensure_gc_registered();
+    let id = alloc_readable(0, 0, 0, 1.0);
+    unsafe {
+        if let Some(s) = rs_rec(RsRef(id)).as_deref_mut() {
+            s.started = true;
+            s.state = ReadableState::Closed;
+        }
+    }
+    RsRef(id)
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_get_reader(stream_handle: f64) -> f64 {
     js_readable_stream_get_reader_with_options(stream_handle, f64::from_bits(TAG_UNDEFINED))

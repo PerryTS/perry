@@ -97,6 +97,36 @@ pub unsafe extern "C" fn js_response_body(handle: f64) -> f64 {
     response_body_stream(handle_id(handle))
 }
 
+/// `response.textStream()`: the body piped through a `TextDecoderStream`, so
+/// it consumes the body like the other readers; a null body yields an empty
+/// stream.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_response_text_stream(handle: f64) -> f64 {
+    let _fetch_roots = lifecycle::pin_handles(&[handle]);
+    let resp_id = handle_id(handle);
+    let locked = FETCH_RESPONSES
+        .lock()
+        .unwrap()
+        .get(&resp_id)
+        .and_then(|r| r.body_stream)
+        .is_some_and(|id| crate::streams::readable_body_state(id).0);
+    if locked || response_body_is_used(resp_id) {
+        throw_fetch_type_error(BODY_ALREADY_USED_MESSAGE);
+    }
+    let body = response_body_stream(resp_id);
+    if body.to_bits() == TAG_NULL {
+        return crate::streams::alloc_closed_readable().value();
+    }
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let decoder = crate::streams::js_stream_web_text_decoder_stream_new(undefined, undefined);
+    let text = crate::streams::js_readable_stream_pipe_through_pair(body, decoder, undefined);
+    // The pipe's first read is deferred, but the body is already spoken for.
+    if let Some(resp) = FETCH_RESPONSES.lock().unwrap().get_mut(&resp_id) {
+        resp.body_used = true;
+    }
+    text
+}
+
 /// Response.json(value, init?) — static method. Allocates a Response with the
 /// JSON-stringified body and `Content-Type: application/json`, honoring the
 /// optional `init` (#2638): `init.status` (default 200), `init.statusText`
