@@ -42,6 +42,7 @@ pub(crate) const WEB_SOCKET_ONERROR: u32 = 39;
 pub(crate) const WEB_SOCKET_ONCLOSE: u32 = 40;
 pub(crate) const WEB_SOCKET_ONMESSAGE: u32 = 41;
 pub(crate) const WEB_SOCKET_BINARY_TYPE: u32 = 42;
+pub(crate) const WEB_SOCKET_CLOSED_BUFFERED: u32 = 43;
 const KEYS: &[(&str, bool)] = &[
     ("type", false),
     ("kTarget", false),
@@ -86,6 +87,7 @@ const KEYS: &[(&str, bool)] = &[
     ("kWebSocketOnClose", true),
     ("kWebSocketOnMessage", true),
     ("kWebSocketBinaryType", true),
+    ("kWebSocketClosedBuffered", true),
 ];
 crate::perry_thread_local! {
     static SYMBOLS: RefCell<[u64; KEYS.len()]> = const { RefCell::new([0; KEYS.len()]) };

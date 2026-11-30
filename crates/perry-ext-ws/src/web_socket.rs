@@ -19,6 +19,7 @@ unsafe extern "C" {
     fn js_web_socket_fire_message(target: f64, data: f64, origin: f64);
     fn js_web_socket_fire_binary_message(target: f64, bytes: *const u8, len: usize, origin: f64);
     fn js_web_socket_fire_error(target: f64);
+    fn js_web_socket_retain_buffered_amount(target: f64, amount: f64);
     fn js_web_socket_fire_close(target: f64, was_clean: i32, code: f64, reason: f64);
 }
 
@@ -207,7 +208,12 @@ pub(crate) fn deliver(event: &PendingWsEvent) -> bool {
             unsafe {
                 js_web_socket_fire_close(target.get(), was_clean, f64::from(*code), reason.get())
             };
-            WS_CONNECTIONS.lock().unwrap().remove(&ws_id);
+            let unwritten = WS_CONNECTIONS
+                .lock()
+                .unwrap()
+                .remove(&ws_id)
+                .map_or(0, |c| c.buffered_amount);
+            unsafe { js_web_socket_retain_buffered_amount(target.get(), unwritten as f64) };
             WS_CLIENT_LISTENERS.lock().unwrap().remove(&ws_id);
         }
         _ => {}

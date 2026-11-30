@@ -4755,6 +4755,7 @@ js_web_socket_fire_message	void	f64,f64,f64
 js_web_socket_fire_open	void	f64,f64,f64
 js_web_socket_new	f64	f64,f64,i32u
 js_web_socket_register_ops	void	ptr,ptr,ptr,ptr,ptr
+js_web_socket_retain_buffered_amount	void	f64,f64
 js_webassembly_call_export_0	f64	f64,f64
 js_webassembly_call_export_1	f64	f64,f64,f64
 js_webassembly_call_export_2	f64	f64,f64,f64,f64

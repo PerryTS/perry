@@ -169,6 +169,8 @@ pub extern "C" fn js_web_socket_new(url: f64, protocols: f64, argc: u32) -> f64 
         state::set_slot(ptr, state::WEB_SOCKET_PROTOCOL, empty.get_nanbox_f64());
         state::set_slot(ptr, state::WEB_SOCKET_EXTENSIONS, empty.get_nanbox_f64());
         state::set_slot(ptr, state::WEB_SOCKET_BINARY_TYPE, blob.get_nanbox_f64());
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        state::set_slot(ptr, state::WEB_SOCKET_CLOSED_BUFFERED, undefined);
         for slot in [
             state::WEB_SOCKET_ONOPEN,
             state::WEB_SOCKET_ONERROR,
@@ -287,6 +289,14 @@ pub extern "C" fn js_web_socket_fire_binary_message(
     );
 }
 
+/// The connection is gone with `amount` payload bytes never written:
+/// `bufferedAmount` keeps reporting them, as the spec requires after close.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_web_socket_retain_buffered_amount(target: f64, amount: f64) {
+    let ptr = crate::value::js_nanbox_get_pointer(target) as *mut ObjectHeader;
+    state::set_slot(ptr, state::WEB_SOCKET_CLOSED_BUFFERED, amount);
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn js_web_socket_fire_error(target: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -397,6 +407,10 @@ macro_rules! web_socket_getter {
 }
 web_socket_getter!(ready_state_getter, |obj| ready_state_of(connection_id(obj)));
 web_socket_getter!(buffered_amount_getter, |obj| {
+    let closed = state::get_slot(obj, state::WEB_SOCKET_CLOSED_BUFFERED);
+    if closed.to_bits() != crate::value::TAG_UNDEFINED {
+        return closed;
+    }
     let op = BUFFERED_AMOUNT_OP.load(Ordering::Acquire);
     if op.is_null() {
         return 0.0;
