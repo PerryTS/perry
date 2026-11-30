@@ -1,0 +1,202 @@
+//! Link-time static shape ids (DESIGN 7.2): the births pre-pass over every
+//! module and each module's slice of the program's ids.
+
+use super::*;
+
+/// Each module's static shape ids and the class ids its births name,
+/// completed with the object-literal shapes it imports.
+#[allow(clippy::type_complexity)]
+pub(super) fn by_module(
+    ctx: &CompilationContext,
+    prepare_module: &(impl Fn(&PathBuf, &perry_hir::Module, bool) -> Result<perry_codegen::CompileOptions, String>
+          + Sync),
+    module_births: Vec<(&PathBuf, Vec<perry_codegen::ModuleBirth>)>,
+    static_shape_ids: &HashMap<perry_codegen::BirthShape, u32>,
+    static_shape_started: Instant,
+) -> Result<HashMap<PathBuf, (Vec<(perry_codegen::BirthShape, u32)>, BTreeSet<u32>)>> {
+    #[allow(clippy::type_complexity)]
+    let static_shape_ids_by_module: HashMap<
+        PathBuf,
+        (Vec<(perry_codegen::BirthShape, u32)>, BTreeSet<u32>),
+    > = module_births
+        .into_iter()
+        .map(|(path, births)| {
+            let class_ids: BTreeSet<u32> = births.iter().map(|b| b.class_id).collect();
+            let mut ids: Vec<(perry_codegen::BirthShape, u32)> = births
+                .into_iter()
+                .filter_map(|b| static_shape_ids.get(&b.shape).map(|&id| (b.shape, id)))
+                .collect();
+            ids.sort();
+            ids.dedup();
+            (path.clone(), (ids, class_ids))
+        })
+        .collect();
+    let static_shape_ids_by_module = {
+        let mut module_seeds = static_shape_ids_by_module;
+        // Complete seed inputs before options are frozen and import inputs released.
+        for (path, (ids, _)) in &mut module_seeds {
+            let module = ctx.native_modules.get(path).expect("birth module");
+            let imports = prepare_module(path, module, true).map_err(|error| anyhow!(error))?;
+            for object in imports
+                .imported_classes
+                .iter()
+                .filter_map(|class| class.object_literal.as_ref())
+            {
+                if let Some(shape) = &object.final_shape {
+                    if let Some(id) = static_shape_ids.get(shape) {
+                        ids.push((shape.clone(), *id));
+                    }
+                }
+            }
+            ids.sort();
+            ids.dedup();
+        }
+        module_seeds
+    };
+    if std::env::var_os("PERRY_STATIC_SHAPE_IDS_REPORT").is_some() {
+        let literal = static_shape_ids
+            .keys()
+            .filter(|b| b.proto == perry_codegen::BirthProto::Literal)
+            .count();
+        let typed = static_shape_ids
+            .keys()
+            .filter(|b| b.typed.is_some())
+            .count();
+        eprintln!(
+            "perry: static shape ids: {} contents ({} literal, {} typed), {} distinct ids, {:.1} ms",
+            static_shape_ids.len(),
+            literal,
+            typed,
+            static_shape_ids.values().collect::<HashSet<_>>().len(),
+            static_shape_started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    Ok(static_shape_ids_by_module)
+}
+
+/// Link-time static shape ids for every class birth the program's modules
+/// mint, and the layout ordinals derived from them.
+pub(super) struct StaticShapes<'a> {
+    pub(super) module_births: Vec<(&'a PathBuf, Vec<perry_codegen::ModuleBirth>)>,
+    pub(super) static_shape_ids: HashMap<perry_codegen::BirthShape, u32>,
+    pub(super) program_layout_ordinals: std::sync::Arc<perry_codegen::ProgramLayoutOrdinals>,
+    pub(super) class_final_shapes: BTreeMap<u32, Vec<(perry_codegen::BirthShape, u32)>>,
+    pub(super) program_class_shape_ids: perry_codegen::ProgramClassShapeIds,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn assign<'a>(
+    ctx: &'a CompilationContext,
+    module_pool: &rayon::ThreadPool,
+    prepare_module: &(impl Fn(&PathBuf, &perry_hir::Module, bool) -> Result<perry_codegen::CompileOptions, String>
+          + Sync),
+    constructor_contracts: &perry_codegen::ResolvedConstructorContracts,
+    program_layouts: &std::sync::Arc<perry_codegen::ProgramLayouts>,
+    program_facts: &Option<std::sync::Arc<perry_wpfacts::ProgramFacts>>,
+    accessor_symbol: &(impl Fn(
+        &str,
+        u32,
+        u32,
+        &str,
+        super::super::program_facts::Member,
+    ) -> Option<(String, perry_codegen::DirectAbi)>
+          + Sync),
+    exported_object_literals: &BTreeMap<
+        (String, String),
+        perry_codegen::ExportedObjectLiteralCapability,
+    >,
+    program_step: &impl Fn(&str, Option<Instant>),
+    static_shape_started: Instant,
+) -> Result<StaticShapes<'a>> {
+    let descriptor_inputs = std::sync::Mutex::new(Vec::new());
+    let module_births: Vec<(&PathBuf, Vec<perry_codegen::ModuleBirth>)> = module_pool
+        .install(|| {
+            ctx.native_modules
+                .par_iter()
+                .map(|(path, hir_module)| -> Result<_, String> {
+                    let mut opts = prepare_module(path, hir_module, false)?;
+                    constructor_contracts.apply(
+                        &compute_module_prefix(
+                            &path.to_string_lossy(),
+                            &ctx.project_root,
+                            &ctx.module_prefix_overrides,
+                        ),
+                        hir_module,
+                        &mut opts,
+                    );
+                    opts.program_layouts = std::sync::Arc::clone(&program_layouts);
+                    opts.program_facts = super::super::program_facts::view_for(
+                        &program_facts,
+                        path,
+                        &accessor_symbol,
+                    );
+                    std::sync::Arc::make_mut(&mut opts.program_facts.elision).namespace_pair_arms =
+                        ctx.patched_builtins.namespace_pairs_by_verdict();
+                    let births = perry_codegen::module_birth_shapes(hir_module, opts)
+                        .map_err(|e| format!("{}: {e:#}", path.display()))?;
+                    descriptor_inputs
+                        .lock()
+                        .unwrap()
+                        .extend(perry_codegen::layout_ordinals::take_module_layout_inputs());
+                    Ok((path, births))
+                })
+                .collect::<Result<Vec<_>, String>>()
+        })
+        .map_err(|error| anyhow!(error))?;
+    program_step("births pre-pass", Some(static_shape_started));
+    let static_shape_ids = perry_codegen::assign_static_shape_ids(
+        module_births
+            .iter()
+            .flat_map(|(_, b)| b.iter().map(|m| &m.shape))
+            .chain(
+                exported_object_literals
+                    .values()
+                    .filter_map(|c| c.final_shape.as_ref()),
+            ),
+    );
+    let mut ordinal_inputs = descriptor_inputs.into_inner().unwrap();
+    ordinal_inputs.extend(
+        static_shape_ids
+            .iter()
+            .map(|(shape, id)| perry_codegen::layout_ordinals::identity_input(shape, *id)),
+    );
+    let program_layout_ordinals = std::sync::Arc::new(
+        perry_codegen::ProgramLayoutOrdinals::assign(
+            perry_codegen::layout_ordinals::native_inputs(),
+            ordinal_inputs,
+        )
+        .map_err(|error| anyhow!(error))?,
+    );
+    // Completed guard facts stay separate from class allocation suppliers.
+    // Include a foreign class's final content in an importer's cache inputs,
+    // so warm guards cannot retain an older body/rep/id assignment.
+    let mut class_final_shapes: BTreeMap<u32, Vec<(perry_codegen::BirthShape, u32)>> =
+        BTreeMap::new();
+    for (shape, &id) in &static_shape_ids {
+        if let perry_codegen::BirthProto::Class(cid)
+        | perry_codegen::BirthProto::Prototype(cid, _) = shape.proto
+        {
+            if shape.is_completed() {
+                class_final_shapes
+                    .entry(cid)
+                    .or_default()
+                    .push((shape.clone(), id));
+            }
+        }
+    }
+    // Decision 16: each class's id as its DEFINING module assigns it. Every
+    // module gets the slice it can name (its classes and stubs, plus the
+    // producer classes of its short-spread candidates); the slice is in its
+    // object-cache key.
+    let program_class_shape_ids = perry_codegen::ProgramClassShapeIds::from_births(
+        module_births.iter().flat_map(|(_, b)| b),
+        &static_shape_ids,
+    );
+    Ok(StaticShapes {
+        module_births,
+        static_shape_ids,
+        program_layout_ordinals,
+        class_final_shapes,
+        program_class_shape_ids,
+    })
+}

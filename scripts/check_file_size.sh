@@ -19,8 +19,6 @@ THRESHOLD="${PERRY_FILE_SIZE_THRESHOLD:-2000}"
 # Allowlist (one file per line as `<path><TAB><count>`; blank lines + `#`
 # comments OK; `--update` rewrites it).
 ALLOWLIST=$(cat <<'EOF'
-# The module compilation pipeline shares closure state; decomposition is tracked in #1435.
-crates/perry/src/commands/compile/run_pipeline.rs	6489
 # Representation-aware HIR fact collection; further decomposition is tracked in #1435.
 crates/perry-codegen/src/collectors/hir_facts.rs	2804
 # Representation-aware expression dispatch; further decomposition is tracked in #1435.
