@@ -1878,11 +1878,17 @@ pub(crate) fn take_unique_run(keys: crate::object::ObjectKeys) -> u32 {
 mod stats;
 mod views;
 
+#[cfg_attr(
+    not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")),
+    allow(unused_imports)
+)]
 pub(crate) mod snap_image;
 
-pub(crate) use stats::{
-    canonical_element_words, canonical_stats, canonical_storage_stats, canonical_trie_stats,
-};
+#[cfg(any(test, feature = "shape-mint-diag"))]
+pub(crate) use stats::canonical_element_words;
+#[cfg(any(test, feature = "shape-mint-diag"))]
+pub(crate) use stats::canonical_stats;
+pub(crate) use stats::{canonical_storage_stats, canonical_trie_stats};
 #[cfg(test)]
 pub(crate) use stats::{node_publishes_for_test, published_lists_for_test, reset_for_test};
 pub(crate) use views::{

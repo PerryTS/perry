@@ -1069,79 +1069,83 @@ pub(crate) fn take_callback(owner: f64, user: u64) -> f64 {
 }
 
 unsafe extern "C" fn cancel_tick(closure: *const RawClosureHeader, _: JsThis) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    let callbacks = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
-    let failure = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 2));
-    let resource = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 3));
-    // An undefined failure is the stream's own destroyed error, named for the
-    // call each callback belongs to.
-    let failure_for = |end: bool| {
-        if !JsValue::from_bits(failure.get().to_bits()).is_undefined() {
-            return failure.get();
-        }
-        let call = if end { "end" } else { "write" };
-        error(
-            "ERR_STREAM_DESTROYED",
-            &format!("Cannot call {call} after a stream was destroyed"),
-        )
-    };
-    // End callbacks use their actual dispatch array as `this`, as Node does.
-    // Move them out of the detached queue entries, leaving only their indices;
-    // the array below is the invocation source, not a receiver-only copy.
-    let mut end_callbacks = scope.root_addr(perry_ffi::js_array_alloc(0) as i64);
-    let count = perry_ffi::js_array_length(array_ptr(callbacks.get()));
-    for index in 0..count {
-        let entry = scope.root_nanbox(f64::from_bits(
-            perry_ffi::js_array_get(array_ptr(callbacks.get()), index).bits(),
-        ));
-        if perry_ffi::js_array_get(array_ptr(entry.get()), 2).bits() == JsValue::TRUE.bits() {
-            let callback = scope.root_nanbox(f64::from_bits(
-                perry_ffi::js_array_get(array_ptr(entry.get()), 1).bits(),
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let callbacks = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
+        let failure = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 2));
+        let resource = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 3));
+        // An undefined failure is the stream's own destroyed error, named for the
+        // call each callback belongs to.
+        let failure_for = |end: bool| {
+            if !JsValue::from_bits(failure.get().to_bits()).is_undefined() {
+                return failure.get();
+            }
+            let call = if end { "end" } else { "write" };
+            error(
+                "ERR_STREAM_DESTROYED",
+                &format!("Cannot call {call} after a stream was destroyed"),
+            )
+        };
+        // End callbacks use their actual dispatch array as `this`, as Node does.
+        // Move them out of the detached queue entries, leaving only their indices;
+        // the array below is the invocation source, not a receiver-only copy.
+        let mut end_callbacks = scope.root_addr(perry_ffi::js_array_alloc(0) as i64);
+        let count = perry_ffi::js_array_length(array_ptr(callbacks.get()));
+        for index in 0..count {
+            let entry = scope.root_nanbox(f64::from_bits(
+                perry_ffi::js_array_get(array_ptr(callbacks.get()), index).bits(),
             ));
-            let position = perry_ffi::js_array_length(end_callbacks.get() as *mut ArrayHeader);
-            end_callbacks = scope.root_addr(perry_ffi::js_array_push(
-                end_callbacks.get() as *mut ArrayHeader,
-                JsValue::from_bits(callback.get().to_bits()),
-            ) as i64);
-            perry_ffi::js_array_set(
-                array_ptr(entry.get()),
-                1,
-                JsValue::from_number(position as f64),
-            );
+            if perry_ffi::js_array_get(array_ptr(entry.get()), 2).bits() == JsValue::TRUE.bits() {
+                let callback = scope.root_nanbox(f64::from_bits(
+                    perry_ffi::js_array_get(array_ptr(entry.get()), 1).bits(),
+                ));
+                let position = perry_ffi::js_array_length(end_callbacks.get() as *mut ArrayHeader);
+                end_callbacks = scope.root_addr(perry_ffi::js_array_push(
+                    end_callbacks.get() as *mut ArrayHeader,
+                    JsValue::from_bits(callback.get().to_bits()),
+                ) as i64);
+                perry_ffi::js_array_set(
+                    array_ptr(entry.get()),
+                    1,
+                    JsValue::from_number(position as f64),
+                );
+            }
         }
+        loop {
+            if perry_ffi::js_array_length(array_ptr(callbacks.get())) == 0 {
+                break;
+            }
+            let entry = scope.root_nanbox(js_array_shift_f64(array_ptr(callbacks.get())));
+            if perry_ffi::js_array_get(array_ptr(entry.get()), 2).bits() == JsValue::TRUE.bits() {
+                let position =
+                    perry_ffi::js_array_get(array_ptr(entry.get()), 1).to_number() as u32;
+                let callback = scope.root_nanbox(f64::from_bits(
+                    perry_ffi::js_array_get(end_callbacks.get() as *mut ArrayHeader, position)
+                        .bits(),
+                ));
+                // The real queued TickObject already owns context/exception restoration.
+                // Reload the rooted dispatch array after each potentially reentrant call.
+                events::call(
+                    callback.get(),
+                    JsThis::from_f64(p::boxed_addr(end_callbacks.get())),
+                    &[failure_for(true)],
+                );
+            } else {
+                let callback = scope.root_nanbox(f64::from_bits(
+                    perry_ffi::js_array_get(array_ptr(entry.get()), 1).bits(),
+                ));
+                events::call_in(
+                    resource.get(),
+                    callback.get(),
+                    JsThis::UNDEFINED,
+                    &[failure_for(false)],
+                );
+            }
+        }
+        let _ = owner;
+        p::undefined()
     }
-    loop {
-        if perry_ffi::js_array_length(array_ptr(callbacks.get())) == 0 {
-            break;
-        }
-        let entry = scope.root_nanbox(js_array_shift_f64(array_ptr(callbacks.get())));
-        if perry_ffi::js_array_get(array_ptr(entry.get()), 2).bits() == JsValue::TRUE.bits() {
-            let position = perry_ffi::js_array_get(array_ptr(entry.get()), 1).to_number() as u32;
-            let callback = scope.root_nanbox(f64::from_bits(
-                perry_ffi::js_array_get(end_callbacks.get() as *mut ArrayHeader, position).bits(),
-            ));
-            // The real queued TickObject already owns context/exception restoration.
-            // Reload the rooted dispatch array after each potentially reentrant call.
-            events::call(
-                callback.get(),
-                JsThis::from_f64(p::boxed_addr(end_callbacks.get())),
-                &[failure_for(true)],
-            );
-        } else {
-            let callback = scope.root_nanbox(f64::from_bits(
-                perry_ffi::js_array_get(array_ptr(entry.get()), 1).bits(),
-            ));
-            events::call_in(
-                resource.get(),
-                callback.get(),
-                JsThis::UNDEFINED,
-                &[failure_for(false)],
-            );
-        }
-    }
-    let _ = owner;
-    p::undefined()
 }
 
 pub(crate) fn cancel_callbacks(owner: f64, state: f64, error: f64) {
@@ -1177,10 +1181,12 @@ pub(crate) fn cancel_callbacks(owner: f64, state: f64, error: f64) {
 }
 
 unsafe extern "C" fn unopened_write_tick(closure: *const RawClosureHeader, _: JsThis) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    let failure = scope.root_nanbox(error("ERR_SOCKET_CLOSED", "Socket is closed"));
-    destroy(owner.get(), failure.get())
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let failure = scope.root_nanbox(error("ERR_SOCKET_CLOSED", "Socket is closed"));
+        destroy(owner.get(), failure.get())
+    }
 }
 
 fn unopened_write_failure(owner: f64, callback: f64) {
@@ -1640,22 +1646,24 @@ fn drain_end(owner: f64, user: u64) {
 }
 
 unsafe extern "C" fn drain_end_tick(closure: *const RawClosureHeader, _: JsThis) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    let socket = link(owner.get());
-    let _account = p::AccountSocket(socket);
-    let parts = std::array::from_fn(|index| {
-        perry_ffi::closure_capture_f64(closure, index as u32 + 1) as u32
-    });
-    let current = p::socket_core(socket)
-        .ok()
-        .and_then(|core| tl::link_handle_parts(&mut *core, socket));
-    if current == Some(parts) {
-        if let Some(user) = take_drained_end(socket) {
-            super::payload_io::shutdown(owner.get(), user);
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let socket = link(owner.get());
+        let _account = p::AccountSocket(socket);
+        let parts = std::array::from_fn(|index| {
+            perry_ffi::closure_capture_f64(closure, index as u32 + 1) as u32
+        });
+        let current = p::socket_core(socket)
+            .ok()
+            .and_then(|core| tl::link_handle_parts(&mut *core, socket));
+        if current == Some(parts) {
+            if let Some(user) = take_drained_end(socket) {
+                super::payload_io::shutdown(owner.get(), user);
+            }
         }
+        p::undefined()
     }
-    p::undefined()
 }
 
 /// The pending drained `end()` user once no write is outstanding.
@@ -1716,20 +1724,22 @@ pub(crate) fn read(owner: f64, size: f64) -> f64 {
 /// An EOF delayed by buffered bytes still belongs to the original driver
 /// handle. Captures are ordinary JS values; no native continuation registry.
 unsafe extern "C" fn read_end_tick(closure: *const RawClosureHeader, _: JsThis) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    let socket = link(owner.get());
-    let _account = p::AccountSocket(socket);
-    let parts = std::array::from_fn(|index| {
-        perry_ffi::closure_capture_f64(closure, index as u32 + 1) as u32
-    });
-    let current = p::socket_core(socket)
-        .ok()
-        .and_then(|core| tl::link_handle_parts(&mut *core, socket));
-    if current == Some(parts) {
-        super::payload_io::emit_eof(owner.get());
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let socket = link(owner.get());
+        let _account = p::AccountSocket(socket);
+        let parts = std::array::from_fn(|index| {
+            perry_ffi::closure_capture_f64(closure, index as u32 + 1) as u32
+        });
+        let current = p::socket_core(socket)
+            .ok()
+            .and_then(|core| tl::link_handle_parts(&mut *core, socket));
+        if current == Some(parts) {
+            super::payload_io::emit_eof(owner.get());
+        }
+        p::undefined()
     }
-    p::undefined()
 }
 
 pub(crate) fn queue_read_end(owner: f64) {
@@ -2133,30 +2143,32 @@ fn read_again(fields: &mut SocketFields) -> bool {
 }
 
 unsafe extern "C" fn readable_tick(closure: *const RawClosureHeader, _: JsThis) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    let socket = link(owner.get());
-    let _account = p::AccountSocket(socket);
-    // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
-    // field access ends before allocation or JS.
-    let action = p::socket_ptr(socket).ok().map(|payload| {
-        let fields = &mut (*payload).ext;
-        let start = fields.opened && !fields.read_started && !fields.read_ended;
-        if start {
-            fields.read_started = true;
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let socket = link(owner.get());
+        let _account = p::AccountSocket(socket);
+        // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
+        // field access ends before allocation or JS.
+        let action = p::socket_ptr(socket).ok().map(|payload| {
+            let fields = &mut (*payload).ext;
+            let start = fields.opened && !fields.read_started && !fields.read_ended;
+            if start {
+                fields.read_started = true;
+            }
+            (start || read_again(fields), !fields.read_buffer.is_empty())
+        });
+        let Some((start, buffered)) = action else {
+            return p::undefined();
+        };
+        if start && !start_read(owner.get(), socket) {
+            return p::undefined();
         }
-        (start || read_again(fields), !fields.read_buffer.is_empty())
-    });
-    let Some((start, buffered)) = action else {
-        return p::undefined();
-    };
-    if start && !start_read(owner.get(), socket) {
-        return p::undefined();
+        if buffered {
+            events::emit(owner.get(), "readable", &[]);
+        }
+        p::undefined()
     }
-    if buffered {
-        events::emit(owner.get(), "readable", &[]);
-    }
-    p::undefined()
 }
 
 /// Node's `on('readable')`: on the next tick the socket reads (`read(0)`)
@@ -2236,12 +2248,14 @@ pub(crate) unsafe fn data_proven(
     bytes: &[u8],
     listeners: usize,
 ) {
-    let delivery = data_delivery(&mut *window.payload, window.link, bytes, listeners);
-    if !matches!(delivery, DataDelivery::Chunk(_)) {
-        p::account_socket(window.link);
+    unsafe {
+        let delivery = data_delivery(&mut *window.payload, window.link, bytes, listeners);
+        if !matches!(delivery, DataDelivery::Chunk(_)) {
+            p::account_socket(window.link);
+        }
+        let resource = scope.root_nanbox(p::record_get(window.state, provider::TCP));
+        deliver_data(scope, owner, &resource, delivery, bytes);
     }
-    let resource = scope.root_nanbox(p::record_get(window.state, provider::TCP));
-    deliver_data(scope, owner, &resource, delivery, bytes);
 }
 
 pub(crate) fn data(owner: f64, bytes: &[u8]) {

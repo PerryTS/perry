@@ -20,11 +20,10 @@
 //!
 //! Decision 150: a proof is GUARDED when the binding can also hold values
 //! outside its class set (`FactsRecv::checked`: ⊤ from interpreted or
-//! unmodeled code, other objects, primitives), or when the program can run
-//! interpreted code at all (`ElisionFacts::interp_guard`). A guarded read
-//! tests what the proof needs at the site (the runtime's
-//! `PERRY_INTERP_PROTO_WRITTEN` word; the receiver test; the class id
-//! against the set) and its miss arm is the site's complete generic
+//! unmodeled code, other objects, primitives). Interpreted code is no
+//! guard (owner rule 2026-11-29: it writes no prototype member). A guarded
+//! read tests what the proof needs at the site (the receiver test; the class
+//! id against the set) and its miss arm is the site's complete generic
 //! operation, lowered without the facts; it rejoins the hit arm. Guarded
 //! proofs serve reads only; stores, updates, number-context raw reads and
 //! the F6 element proof stay on their checked routes.
@@ -104,9 +103,6 @@ pub(crate) struct FieldProof {
     /// The binding can hold values outside `class_ids`: the site compares
     /// the receiver's class id (decision 150, 5b case 2).
     pub checked: bool,
-    /// Interpreted code can run: the site tests
-    /// `PERRY_INTERP_PROTO_WRITTEN` (decision 150).
-    pub interp_guard: bool,
     /// The key is declared or reserved in some receiver class: present only
     /// once stored, so the load is followed by the hole compare, whose miss
     /// is the site's complete generic operation.
@@ -148,7 +144,7 @@ impl FieldProof {
 
     /// The site tests the proof at run time and has a generic miss arm.
     pub(crate) fn guarded(&self) -> bool {
-        self.checked || self.interp_guard || self.maybe_absent
+        self.checked || self.maybe_absent
     }
 
     pub(crate) fn may_hold_string(&self) -> bool {
@@ -191,7 +187,7 @@ fn receiver(ctx: &FnCtx<'_>, object: &Expr) -> Option<(crate::codegen::FactsRecv
                 crate::facts_consumed::used();
                 crate::verify_facts::consumed(
                     crate::verify_facts::Fact::Receiver,
-                    || serde_json::json!({"classes":r.class_ids,"nullable":r.nullable,"guarded":r.checked || ctx.wpfacts.interp_guard}),
+                    || serde_json::json!({"classes":r.class_ids,"nullable":r.nullable,"guarded":r.checked}),
                 );
                 (r.clone(), format!("local {id}"))
             })
@@ -206,7 +202,7 @@ fn receiver(ctx: &FnCtx<'_>, object: &Expr) -> Option<(crate::codegen::FactsRecv
                 crate::facts_consumed::used();
                 crate::verify_facts::consumed(
                     crate::verify_facts::Fact::Receiver,
-                    || serde_json::json!({"classes":r.class_ids,"nullable":r.nullable,"guarded":r.checked || ctx.wpfacts.interp_guard}),
+                    || serde_json::json!({"classes":r.class_ids,"nullable":r.nullable,"guarded":r.checked}),
                 );
                 (r.clone(), format!("this of fn {fid}"))
             })
@@ -221,7 +217,7 @@ fn receiver(ctx: &FnCtx<'_>, object: &Expr) -> Option<(crate::codegen::FactsRecv
             property,
             ..
         } => {
-            if property.starts_with('#') || ctx.wpfacts.interp_guard {
+            if property.starts_with('#') {
                 return None;
             }
             let (r, binding) = receiver(ctx, inner)?;
@@ -312,7 +308,7 @@ pub(crate) fn field_array(
     object: &Expr,
     property: &str,
 ) -> Option<crate::codegen::FactsArrRep> {
-    if property.starts_with('#') || ctx.wpfacts.interp_guard {
+    if property.starts_with('#') {
         return None;
     }
     let (r, _) = receiver(ctx, object)?;
@@ -328,7 +324,7 @@ pub(crate) fn field_array(
 /// does). A virtual call over them is the T0set read shape.
 pub(crate) fn proven_receiver_classes(ctx: &FnCtx<'_>, object: &Expr) -> Option<(Vec<u32>, bool)> {
     let (r, _) = receiver(ctx, object)?;
-    (!r.checked && !ctx.wpfacts.interp_guard && !r.class_ids.is_empty())
+    (!r.checked && !r.class_ids.is_empty())
         .then(|| (r.class_ids, r.nullable && !tested_in_block(ctx, object)))
 }
 
@@ -339,7 +335,6 @@ pub(crate) fn closed_methods(ctx: &FnCtx<'_>, member: &Expr, property: &str) -> 
         return false;
     };
     !ctx.wpfacts_off
-        && !ctx.wpfacts.interp_guard
         && ctx
             .wpfacts
             .closed_methods
@@ -351,7 +346,7 @@ pub(crate) fn receiver_checked(ctx: &FnCtx<'_>, object: &Expr) {
         if let Some((r, _)) = receiver(ctx, object) {
             crate::verify_facts::covered(
                 crate::verify_facts::Fact::Receiver,
-                || serde_json::json!({"classes":r.class_ids,"nullable":r.nullable,"guarded":r.checked || ctx.wpfacts.interp_guard}),
+                || serde_json::json!({"classes":r.class_ids,"nullable":r.nullable,"guarded":r.checked}),
             );
         }
     }
@@ -377,8 +372,7 @@ pub(crate) fn proves_static(ctx: &FnCtx<'_>, cid: u32, key: &str) -> bool {
 /// facts list `key` among class `cid`'s own statics that hold their
 /// definition.
 pub(crate) fn facts_static(facts: &crate::codegen::ElisionFacts, cid: u32, key: &str) -> bool {
-    !facts.interp_guard
-        && facts
+    facts
             .class_statics
             .get(&cid)
             .is_some_and(|ks| ks.iter().any(|k| k == key))
@@ -519,7 +513,7 @@ pub(crate) fn facts_read(
     // An unguarded receiver whose classes all hold the key at one slot
     // emits none of it, whatever the class count: the read is the one
     // fixed-offset load (PVN-08: a base-class method of eight subclasses).
-    let unguarded = !recv.checked && !facts.interp_guard;
+    let unguarded = !recv.checked;
     let mut one_slot: Option<Option<u32>> = None;
     let mut bare = unguarded;
     for &cid in &recv.class_ids {
@@ -551,7 +545,7 @@ pub(crate) fn facts_store(
     property: &str,
 ) -> Result<(), &'static str> {
     facts_read(facts, recv, property)?;
-    if recv.checked || facts.interp_guard {
+    if recv.checked {
         return Err("guarded field proof is read-only; store/update needs checked semantics");
     }
     Ok(())
@@ -641,7 +635,6 @@ pub(crate) fn prove(
         return None;
     }
     let checked = recv.checked;
-    let interp_guard = ctx.wpfacts.interp_guard;
     if recv.nullable && tested_in_block(ctx, object) {
         recv.nullable = false;
     }
@@ -855,12 +848,7 @@ pub(crate) fn prove(
             || serde_json::json!({"classes":recv.class_ids,"key":property,"kind":ta_kind.flatten()}),
         );
     }
-    if interp_guard {
-        crate::verify_facts::consumed(crate::verify_facts::Fact::InterpreterGuard, || {
-            serde_json::json!({})
-        });
-    }
-    let guarded = checked || interp_guard;
+    let guarded = checked;
     let proof = FieldProof {
         class_ids: recv.class_ids.clone(),
         class_names: names,
@@ -882,7 +870,6 @@ pub(crate) fn prove(
         any_f64_lane: any_f64,
         binding,
         checked,
-        interp_guard,
         maybe_absent,
         array: if guarded || maybe_absent {
             None
@@ -962,11 +949,7 @@ fn record(ctx: &FnCtx<'_>, site: u64, what: &str, property: &str, p: &FieldProof
         p.kind_mask,
         p.raw_f64 as u8,
         p.number as u8,
-        match (p.checked, p.interp_guard) {
-            (true, _) => "checked",
-            (false, true) => "guarded",
-            (false, false) => "unchecked",
-        },
+        if p.checked { "checked" } else { "unchecked" },
         p.fact_ids(property)
     );
     if trace_enabled() {
@@ -1298,7 +1281,6 @@ fn prove_absent(ctx: &FnCtx<'_>, object: &Expr, property: &str) -> Option<bool> 
     }
     let (recv, _) = receiver(ctx, object)?;
     if recv.checked
-        || ctx.wpfacts.interp_guard
         || recv.class_ids.is_empty()
         || !recv
             .class_ids
@@ -1481,10 +1463,7 @@ pub(crate) fn try_lower_get(
 /// complete generic operation, lowered without the facts, and both arms
 /// rejoin.
 ///
-/// The tests, all in the entry block of the site: the runtime's
-/// `PERRY_INTERP_PROTO_WRITTEN` word is 0 (`interp_guard`: no interpreted
-/// code has written a prototype, so every birth field was defined and no
-/// object reached interpreted code by a prototype member); the receiver is
+/// The tests, all in the entry block of the site: the receiver is
 /// an object (`checked` or `nullable`); its class id is one of the proof's
 /// (`checked`; the ids are constants of the compile, nothing is learned).
 ///
@@ -1521,11 +1500,6 @@ fn lower_guarded_get(
     let miss_label = ctx.block_label(miss_idx);
     let done_label = ctx.block_label(done_idx);
     let mut ok: Option<String> = None;
-    if p.interp_guard {
-        let blk = ctx.block();
-        let w = blk.load(I32, "@PERRY_INTERP_PROTO_WRITTEN");
-        ok = Some(blk.icmp_eq(I32, &w, "0"));
-    }
     if p.checked || p.nullable {
         let blk = ctx.block();
         let bits = blk.bitcast_double_to_i64(&recv_box);
@@ -1829,7 +1803,6 @@ pub(crate) fn proven_method_fn(
     offset: u32,
 ) -> Option<(Option<String>, String, crate::DirectAbi, bool)> {
     if ctx.wpfacts_off
-        || ctx.wpfacts.interp_guard
         || !perry_hir::method_call::named_site(property, offset)
         || ctx.is_static_class_this(object)
         // A scalar-replaced receiver is no object: the escape pass kept it in
@@ -1941,4 +1914,38 @@ pub(crate) fn try_lower_proven_getter(
         emit_nullish_throw_test(ctx, object, &recv, property, offset, None);
     }
     Ok(Some(ctx.block().call(DOUBLE, &fn_name, &[(DOUBLE, &recv)])))
+}
+
+/// A named read proven to call a `URL.prototype` attribute getter
+/// (`ElisionFacts::url_getter_reads`: every receiver a URL, the getter
+/// unwritten, no own key): the getter's body on the receiver,
+/// `js_url_get_<key in snake case>` (the runtime's one export per attribute,
+/// which reads the URL's fixed slots). A compound's GetValue keeps its
+/// generic read.
+pub(crate) fn try_lower_url_getter(
+    ctx: &mut FnCtx<'_>,
+    read: &Expr,
+    object: &Expr,
+    property: &str,
+    offset: u32,
+) -> Result<Option<String>> {
+    if ctx.wpfacts_off
+        || ctx.compound_get.is_some_and(|g| std::ptr::eq(g, read))
+        || !ctx
+            .wpfacts
+            .url_getter_reads
+            .contains(&(offset, property.to_string()))
+    {
+        return Ok(None);
+    }
+    let mut body = String::from("js_url_get_");
+    for c in property.chars() {
+        if c.is_ascii_uppercase() {
+            body.push('_');
+            body.push(c.to_ascii_lowercase());
+        } else {
+            body.push(c);
+        }
+    }
+    super::url_helpers::lower_url_string_getter(ctx, object, &body).map(Some)
 }

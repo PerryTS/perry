@@ -537,7 +537,7 @@ mod s_placeholder_policy_tests {
     #[test]
     fn placeholders_read_each_argument_in_order() {
         let _global = crate::gc::global_side_table_test_lock();
-        unsafe {
+        {
             let fmt = crate::string::js_string_from_bytes(b"%d-%s".as_ptr(), 5);
             let x = crate::string::js_string_from_bytes(b"x".as_ptr(), 1);
             let args = crate::array::js_array_alloc(3);

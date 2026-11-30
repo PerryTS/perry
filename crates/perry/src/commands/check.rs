@@ -242,7 +242,7 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
 
                 // Add a diagnostic for each fixable issue so it shows in output
                 let diag = match &issue.kind {
-                    super::fixer::FixableKind::AnyType { .. } => Diagnostic::warning(
+                    super::fixer::FixableKind::AnyType => Diagnostic::warning(
                         DiagnosticCode::AnyTypeUsage,
                         format!("{} (--fix to apply)", issue.message),
                     )

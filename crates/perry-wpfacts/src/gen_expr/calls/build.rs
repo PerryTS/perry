@@ -33,6 +33,7 @@ impl<'a> Gen<'a> {
             ret,
             site: id,
             region: self.region(),
+            fwd_of: None,
         });
         self.m
             .call_place

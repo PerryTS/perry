@@ -420,6 +420,10 @@ pub(super) unsafe fn visit_leaf_service_roots(mut visit: impl FnMut(u64)) {
 /// the image run. A slot that is not parent owned is a runtime root the
 /// receiver's tracing also emits (its shape record's keys and prototype
 /// words): it lives in that record, outside the cell.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) unsafe fn visit_cell_slots_raw(
     header: *mut GcHeader,
     visit: &mut dyn FnMut(usize, u64, bool),

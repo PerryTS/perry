@@ -233,7 +233,7 @@ pub(crate) unsafe fn layouts_admit_add(
 }
 
 /// The property-atom hash of `__proto__` (FNV-1a, `key_bytes_hash`).
-pub(super) const PROTO_KEY_HASH: u64 = {
+pub(crate) const PROTO_KEY_HASH: u64 = {
     let bytes = b"__proto__";
     let mut h: u64 = 0xcbf29ce484222325;
     let mut i = 0;
@@ -359,6 +359,11 @@ pub(super) unsafe fn chain_add_verdict(
     let d = super::chain_glue::desc_of(next);
     if !d.is_null() {
         use super::chain_glue::StoreAnswer;
+        // Nothing on this chain intercepts a key other than `__proto__`
+        // (`ChainDesc::store_clear`): the add is admitted without a lookup.
+        if hash != PROTO_KEY_HASH && (*d).store_clear {
+            return ADD_ADMITTED;
+        }
         return match super::chain_glue::store_answer(dir, next, d, key_bits, hash) {
             StoreAnswer::Add => ADD_ADMITTED,
             StoreAnswer::Reject | StoreAnswer::Setter(_) => ADD_INTERCEPTED,

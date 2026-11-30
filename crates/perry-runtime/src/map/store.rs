@@ -402,6 +402,7 @@ pub(crate) unsafe fn test_init_owned_map_store(map: *mut MapHeader, capacity: u3
 /// Byte layout the image run needs of a store, relative to the cell's user
 /// address: the entries alias word, the start of the derived native indexes,
 /// and where the inline entries begin. The header's `entries` and `store` words.
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) struct ImageForm {
     pub entries: usize,
     pub index: (usize, usize),
@@ -410,6 +411,7 @@ pub(crate) struct ImageForm {
     pub header_store: usize,
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) const fn image_form() -> ImageForm {
     ImageForm {
         entries: std::mem::offset_of!(MapStore, entries),
@@ -425,6 +427,7 @@ pub(crate) const fn image_form() -> ImageForm {
 
 /// Whether the store's indexes are all rebuildable from its entries: string and
 /// number keys only (no pointer-key index, no array-key index, no compaction log).
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) unsafe fn image_keys_derivable(store: *const MapStore) -> bool {
     let s = unsafe { &*store };
     s.pointers.is_empty() && s.arrays.is_none() && s.compaction.is_none()

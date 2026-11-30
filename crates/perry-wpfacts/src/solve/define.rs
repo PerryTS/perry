@@ -285,6 +285,7 @@ impl Model {
             ret,
             site: call,
             region: self.thrown,
+            fwd_of: None,
         });
         self.why_mint(call, Some(g), u32::MAX);
         self.cons(d.get, Cons::Call { call });
@@ -352,6 +353,7 @@ impl Model {
                     ret,
                     site: call,
                     region: self.thrown,
+                    fwd_of: None,
                 });
                 self.why_mint(call, Some(g), u32::MAX);
                 self.cons(d.get, Cons::Call { call });

@@ -126,7 +126,7 @@ impl ObjectHeader {
     /// `this` points at a live object header.
     #[inline(always)]
     pub unsafe fn meta_is_null(this: *const ObjectHeader) -> bool {
-        (*this).meta.is_null()
+        unsafe { (*this).meta.is_null() }
     }
 }
 

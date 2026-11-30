@@ -52,7 +52,7 @@ pub(crate) fn enabled() -> bool {
 
 /// The facts' answer for `e`, when they cover it.
 pub(crate) fn of(ctx: &FnCtx<'_>, e: &Expr) -> Option<Num> {
-    if !enabled() || ctx.wpfacts_off || ctx.wpfacts.interp_guard {
+    if !enabled() || ctx.wpfacts_off {
         return None;
     }
     match e {
@@ -82,7 +82,7 @@ pub(crate) fn of(ctx: &FnCtx<'_>, e: &Expr) -> Option<Num> {
 
 /// The facts' answer for the element read at `element_offset`.
 pub(crate) fn element(ctx: &FnCtx<'_>, element_offset: u32) -> Option<Num> {
-    if !enabled() || ctx.wpfacts_off || ctx.wpfacts.interp_guard || element_offset == 0 {
+    if !enabled() || ctx.wpfacts_off || element_offset == 0 {
         return None;
     }
     ctx.wpfacts

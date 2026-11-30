@@ -297,3 +297,20 @@ pub(crate) fn native_locked(m: &Model, fam: NativeFamily, a: Atom) -> bool {
         NativeFamily::Declared(_) => false,
     }
 }
+
+/// Is `name` a WebIDL attribute of `URL.prototype`: a String key the realm
+/// declares own there as an accessor with a getter (`href`, `origin`, ...,
+/// `searchParams`, `hash`)? The reads codegen lowers to the getter's body
+/// (`derive::native_calls::url_getter_reads_of`).
+pub(crate) fn url_attribute(name: &str) -> bool {
+    members::realm_entry("URL.prototype").is_some_and(|e| {
+        e.own.iter().any(|o| {
+            !o.symbol
+                && o.key == name
+                && matches!(
+                    o.value,
+                    perry_hir::realm_manifest::RealmOwnValue::Accessor { get: Some(_), .. }
+                )
+        })
+    })
+}

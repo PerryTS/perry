@@ -39,7 +39,7 @@ pub(crate) unsafe fn install_declared_layout(
         .with_special_facts(rep, &[], &[])
         .with_keys_node(keys_node);
     record.set_integrity_flags(integrity);
-    record.family_desc_index_plus_one = family_desc_index_plus_one;
+    record.set_family_desc_index_plus_one(family_desc_index_plus_one);
     record.set(RECORD_FLAG_EXTERNAL_CARRIER, true);
     let facts = shapes_store::integrity_facts_key(
         shapes_store::facts_key_proto_with_special(

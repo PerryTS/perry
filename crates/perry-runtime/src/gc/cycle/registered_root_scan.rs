@@ -182,7 +182,9 @@ impl LegacyRegisteredRootScanState {
         let scanners: Vec<fn(&mut dyn FnMut(f64))> = ROOT_SCANNERS.with(|s| s.borrow().clone());
         let ffi_scanners: Vec<PerryFfiRootScanner> = FFI_ROOT_SCANNERS.with(|s| s.borrow().clone());
         let stats = LegacyRootTraceStats {
+            #[cfg(any(perry_diagnostics, test))]
             registered_rust_scanners: scanners.len(),
+            #[cfg(any(perry_diagnostics, test))]
             registered_ffi_scanners: ffi_scanners.len(),
             ..LegacyRootTraceStats::default()
         };

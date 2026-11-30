@@ -305,7 +305,6 @@ pub(super) struct DeadKeyPrune {
     /// them so the registry reads as an inventory rather than a call list.
     /// Read by that script and by `gc::tests::dead_owner_side_tables`, neither
     /// of which is a compilation unit the dead-code pass can see.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) table: &'static str,
     pub(super) owner: DeadKeyOwner,
     pub(super) prune: DeadKeyPruneFn,

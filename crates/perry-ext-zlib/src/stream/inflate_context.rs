@@ -46,14 +46,18 @@ pub(super) unsafe extern "C" fn allocate(
     items: u32,
     size: u32,
 ) -> *mut c_void {
-    let Some(bytes) = (items as usize).checked_mul(size as usize) else {
-        return std::ptr::null_mut();
-    };
-    js_perry_payload_buffer_hook_alloc(opaque, bytes)
+    unsafe {
+        let Some(bytes) = (items as usize).checked_mul(size as usize) else {
+            return std::ptr::null_mut();
+        };
+        js_perry_payload_buffer_hook_alloc(opaque, bytes)
+    }
 }
 
 pub(super) unsafe extern "C" fn release(opaque: *mut c_void, pointer: *mut c_void) {
-    js_perry_payload_buffer_hook_free(opaque, pointer);
+    unsafe {
+        js_perry_payload_buffer_hook_free(opaque, pointer);
+    }
 }
 
 impl Context {

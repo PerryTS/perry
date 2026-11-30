@@ -46,8 +46,8 @@
 //!
 //! No fact for a site means the site may run code: an unknown receiver, a
 //! computed key that may be an object, a value that may be anything. There
-//! is no fact at all in an aborted or per-unit solve or when interpreted
-//! code can run.
+//! is no fact at all in an aborted or per-unit solve. Interpreted code is
+//! no gate (owner rule 2026-11-29).
 //!
 //! `PERRY_FACTS_QUIET_SITES=0` exports nothing (and codegen asks nothing:
 //! the walker of before); `PERRY_FACTS_QUIET_STRINGS=0` drops the String
@@ -136,13 +136,11 @@ fn number(m: &Model, n: NodeId) -> bool {
     node.pts.is_empty() && node.prim == prim::NUM
 }
 
-/// Fill the quiet-site lists of every module (module docs). `interpreted`:
-/// interpreted code can run (`ProgramFacts::interp_guard`).
+/// Fill the quiet-site lists of every module (module docs).
 pub(crate) fn collect(
     g: &Gen<'_>,
     sites: &[SiteFacts],
     bindings: &mut [ModuleBindings],
-    interpreted: bool,
     sabotage: Option<&str>,
     mut probe: Option<&mut Vec<String>>,
 ) {
@@ -150,7 +148,7 @@ pub(crate) fn collect(
     let sabotage = sabotage == Some("quiet");
     let strings = strings_enabled() || string_sabotage;
     let m = &g.m;
-    if !enabled() || m.aborted || m.unit_mode || interpreted {
+    if !enabled() || m.aborted || m.unit_mode {
         return;
     }
     // A summarized body's node has one copy per instance (`Inst::fresh`):

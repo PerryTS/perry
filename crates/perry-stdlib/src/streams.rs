@@ -389,7 +389,7 @@ pub use from_source::{
     js_jsx_render_stream_from_value, js_readable_stream_from_blob,
     js_readable_stream_from_iterable, js_readable_stream_from_response,
 };
-pub(crate) use readable::alloc_readable_from_bytes;
+pub(crate) use readable::{alloc_closed_readable, alloc_readable_from_bytes};
 pub use readable::{
     js_readable_stream_cancel, js_readable_stream_deferred_byte_source,
     js_readable_stream_get_reader, js_readable_stream_get_reader_with_options,
@@ -481,7 +481,6 @@ enum ReadableState {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 enum WritableState {
     Writable,
     Closing,
@@ -521,12 +520,18 @@ enum WebCompressionFormat {
     Brotli,
 }
 
+struct TextDecoderState {
+    fatal: bool,
+    ignore_bom: bool,
+    /// The first decoded character has been seen, so no later one is a BOM.
+    bom_checked: bool,
+    /// Bytes of a sequence the next chunk completes.
+    pending: Vec<u8>,
+}
+
 enum NativeTransformKind {
     TextEncoder,
-    TextDecoder {
-        fatal: bool,
-        pending: Vec<u8>,
-    },
+    TextDecoder(TextDecoderState),
     Compression {
         format: WebCompressionFormat,
         decompress: bool,
