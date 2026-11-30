@@ -334,15 +334,17 @@ cause_test!(
     "a",
     r#"const c: any = structuredClone({ a: 1 }); console.log(c.a);"#
 );
-// A class getter under a computed key may answer `p.v`, so `p.v.w` reads
-// what it returns. (Was `globalThis[g()].w`: a computed read of the global object now
-// reads its declared members and the program's stores, R-GLOBAL, no ⊤.)
+// An accessor under a computed key on `Object.prototype` may answer `p.v`
+// (DECISIONS 242(1)), so `p.v.w` reads anything. (Was a class getter under a
+// computed key: EDGEGET1 CLS-ACC-ANY installs it on its prototype, it runs with
+// its receivers and its result is what the read gets, no ⊤. Before that
+// `globalThis[g()].w`: R-GLOBAL.)
 cause_test!(
     computed_key,
     "computed-key",
     "property",
     "w",
-    r#"const k: string = process.argv[2]; class P { get [k]() { return JSON.parse(process.argv[3]); } } const p: any = new P(); console.log(p.v.w);"#
+    r#"const k: string = process.argv[2]; Object.defineProperty(Object.prototype, k, { get() { return 1; } }); const p: any = {}; console.log(p.v.w);"#
 );
 cause_test!(
     unseen escaped_object_field,

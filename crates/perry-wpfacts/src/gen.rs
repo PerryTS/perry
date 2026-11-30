@@ -1528,6 +1528,15 @@ impl<'a> Gen<'a> {
             }
             v
         };
+        // CLS-ACC-ANY: an accessor under a computed key that names no one
+        // property key stands under a key not known (`STAR_KEY`), on the
+        // template as on its home object (`Gen::class_methods`).
+        if c.computed_members.iter().zip(&named).any(|(cm, n)| {
+            n.is_none() && !matches!(cm.kind, perry_hir::ClassComputedMemberKind::Method)
+        }) {
+            let star = self.m.atom(crate::STAR_KEY);
+            push_unique(&mut accessor_keys, star);
+        }
         if !c.is_literal_shape() {
             self.own_classes.entry(display.clone()).or_insert(tm);
         }
@@ -1729,6 +1738,23 @@ impl<'a> Gen<'a> {
                     &cm.function,
                 )),
             );
+            // Rule CLS-ACC-ANY: under a key that names no one property key
+            // it is the accessor of its home object under that key's value
+            // (ECMA-262 15.4.4 MethodDefinitionEvaluation: DefinePropertyOrThrow
+            // of the home object under ToPropertyKey of the key, evaluated
+            // with the class): an accessor under a key not known
+            // (`STAR_KEY`), as `Object.defineProperty` under a computed key
+            // installs one. It runs only where a [[Get]] / [[Set]] reaches the
+            // home object (10.1.8.1 step 7), with that receiver as `this`.
+            let named = named.or(match cm.kind {
+                perry_hir::ClassComputedMemberKind::Getter => {
+                    Some((self.m.atom(crate::STAR_KEY), false))
+                }
+                perry_hir::ClassComputedMemberKind::Setter => {
+                    Some((self.m.atom(crate::STAR_KEY), true))
+                }
+                perry_hir::ClassComputedMemberKind::Method => None,
+            });
             if let Some((a, setter)) = named {
                 // Under a constant key: that key's accessor, on the class
                 // object when it is static.
@@ -1759,34 +1785,9 @@ impl<'a> Gen<'a> {
                 }
                 continue;
             }
+            // A method under a computed key that names no one key.
             let any = self.m.field_any(holder);
             self.m.add_tok(any, t);
-            // A computed accessor may be named after any key.
-            if !matches!(cm.kind, perry_hir::ClassComputedMemberKind::Method) {
-                // Conservative: treat as a getter/setter on every key by
-                // making every read through the prototype call it.
-                let this = self.m.funcs[f as usize].this;
-                let pn = self.m.node_l("computed-accessor-this");
-                let _ = pn;
-                // Instances reaching any key read: approximate by making
-                // the accessor's `this` the whole class (instances).
-                let inst = self.m.tok(TokKind::Obj(tm, NO_CTX));
-                self.m.add_tok(this, inst);
-                self.m.funcs[f as usize].no_summary = true;
-                self.m.funcs[f as usize].foreign_params = true;
-                #[cfg(test)]
-                if self.m.packets_enabled {
-                    std::rc::Rc::make_mut(&mut self.m.funcs[f as usize].body_packet)
-                        .header
-                        .shared
-                        .push(crate::summary::packet::SharedEntry::ComputedAccessor {
-                            class: self.m.tmpls[tm as usize].display.clone(),
-                        });
-                }
-                let fa = self.m.field_any(proto);
-                let ret = self.m.funcs[f as usize].ret;
-                self.m.edge(ret, fa);
-            }
         }
         // Synthetic field-initializer and static-initializer contexts.
         let fi = self.synthetic_fn(mi, &format!("{}::<fields>", c.name));
