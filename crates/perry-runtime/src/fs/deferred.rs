@@ -117,9 +117,6 @@ fn park(path: f64, data: f64, options: f64, sink: f64, mode: f64, provider: &'st
     let sink_handle = scope.root_nanbox_f64(sink);
     let mut submitted = 0u8;
     if is_write_mode(mode) {
-        if super::stream::write_file_signal_stops_submission(options_handle.get_nanbox_f64()) {
-            submitted |= SUBMIT_NONE;
-        }
         match super::stream::write_file_flush_option(options_handle.get_nanbox_f64()) {
             Some(true) => submitted |= SUBMIT_FLUSH,
             Some(false) => {}
@@ -132,6 +129,10 @@ fn park(path: f64, data: f64, options: f64, sink: f64, mode: f64, provider: &'st
             && super::stream::is_write_file_iterable_source(data_handle.get_nanbox_f64())
         {
             submitted |= SUBMIT_ITERABLE;
+        }
+        // Last, as node's `checkAborted`: an option getter may have aborted it.
+        if super::stream::write_file_signal_stops_submission(options_handle.get_nanbox_f64()) {
+            submitted |= SUBMIT_NONE;
         }
     }
     let closure = js_closure_alloc(crate::fn_info!(perform_deferred_fs_op, 0), CAPTURE_COUNT);
@@ -435,16 +436,22 @@ fn open_for_write(mode: f64, path: f64, options: f64) {
     let options = scope.root_nanbox_f64(options);
     let append = mode == MODE_APPEND_PROMISE || mode == MODE_APPEND_CALLBACK;
     let flag = super::file_options_flag(options.get_nanbox_f64(), if append { "a" } else { "w" });
-    // Only an open that creates or truncates changes the file; `r`, `r+` and
-    // any other flag leave it as it was.
-    if !matches!(
-        flag.as_str(),
-        "a" | "a+" | "ax" | "ax+" | "w" | "w+" | "wx" | "wx+"
-    ) {
-        return;
-    }
+    // node's `stringToFlags` aliases; the sync forms open the same way. Only
+    // an open that creates or truncates changes the file: `r`, `r+` and any
+    // other flag leave it as it was.
+    let flag = match flag.as_str() {
+        "a" | "as" | "sa" => "a",
+        "a+" | "as+" | "sa+" => "a+",
+        "ax" | "xa" => "ax",
+        "ax+" | "xa+" => "ax+",
+        "w" => "w",
+        "w+" => "w+",
+        "wx" | "xw" => "wx",
+        "wx+" | "xw+" => "wx+",
+        _ => return,
+    };
     let file_mode = super::write_mode_from_options(options.get_nanbox_f64());
-    let _ = super::open_file_for_write_flag(&path, &flag, file_mode);
+    let _ = super::open_file_for_write_flag(&path, flag, file_mode);
 }
 
 pub(crate) fn complete_deferred_write(

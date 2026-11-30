@@ -34,6 +34,22 @@ if (role === "exit") {
   fs.writeFileSync(at("iterator-removed-later"), "OLD");
   fs.writeFileSync(at("mode-invalid"), "OLD");
   fs.writeFileSync(at("late-abort-write"), "OLD");
+  fs.writeFileSync(at("mode-not-octal"), "OLD");
+  fs.writeFileSync(at("mode-undefined"), "OLD");
+  fs.writeFileSync(at("getter-aborts"), "OLD");
+  fs.writeFile(at("flag-sync-append"), "X", { flush: true, flag: "as" }, () => {});
+  fs.writeFile(at("flag-exclusive-alias"), "X", { flush: true, flag: "xw" }, () => {});
+  void fs.promises.writeFile(at("mode-not-octal"), ["X"], { mode: "888" } as any).catch(() => {});
+  fs.writeFile(at("mode-undefined"), "U", { mode: undefined }, () => {});
+  const aborter = new AbortController();
+  const aborting = {
+    signal: aborter.signal,
+    get flush() {
+      aborter.abort();
+      return false;
+    },
+  };
+  fs.writeFile(at("getter-aborts"), "G", aborting, () => {});
   fs.writeFileSync(at("signal-aborted-undefined"), "OLD");
   const lateWrite = new AbortController();
   fs.writeFile(at("late-abort-write"), "W", { signal: lateWrite.signal }, () => {});

@@ -854,16 +854,29 @@ fn write_mode_from_options(options_value: f64) -> Option<u32> {
     None
 }
 
-/// node's `parseFileMode` accepts `options.mode`: absent, `null`, or a mode
-/// Perry can parse. An invalid one is rejected before the first request.
+/// node's `parseFileMode` accepts `options.mode`: nullish (the default), an
+/// octal string, or an unsigned 32-bit integer. Anything else is rejected
+/// before the first request.
 pub(crate) fn write_mode_option_valid(options_value: f64) -> bool {
-    // The field read can collect; the options are reloaded from the root.
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let options = scope.root_nanbox_f64(options_value);
-    match unsafe { options_field_value(options.get_nanbox_f64(), b"mode") } {
-        None => true,
-        Some(mode) if mode.is_null() => true,
-        Some(_) => write_mode_from_options(options.get_nanbox_f64()).is_some(),
+    let Some(mode) = (unsafe { options_field_value(options_value, b"mode") }) else {
+        return true;
+    };
+    if mode.is_undefined() || mode.is_null() {
+        return true;
+    }
+    if mode.is_number() {
+        let n = f64::from_bits(mode.bits());
+        return n.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&n);
+    }
+    let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    match unsafe {
+        crate::string::str_bytes_from_jsvalue(f64::from_bits(mode.bits()), &mut scratch)
+    } {
+        Some((ptr, len)) if !ptr.is_null() && len > 0 => {
+            let bytes = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
+            bytes.iter().all(|b| (b'0'..=b'7').contains(b))
+        }
+        _ => false,
     }
 }
 
