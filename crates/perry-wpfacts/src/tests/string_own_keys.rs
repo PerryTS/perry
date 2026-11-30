@@ -126,3 +126,68 @@ fn a_key_written_on_object_prototype_is_listed() {
     let v = v_of(&pf);
     assert!(v.objs.iter().any(|o| o.ends_with(":A")), "{v:?}");
 }
+
+/// Rule EK-OWN: `Object.keys` of a literal lists its own keys only
+/// (ECMA-262 20.1.2.18, 7.3.23 EnumerableOwnProperties), so a program
+/// write onto `Object.prototype` adds no key to it: the read under each
+/// key finds the literal's own value, no `Object.prototype` member.
+#[test]
+fn a_write_onto_object_prototype_adds_no_own_key_to_a_literal() {
+    let pf = facts(&format!(
+        "{CLASSES}
+        const p: any = Object.prototype;
+        p.extra = 7;
+        const o: any = {{ x: new A() }};
+        for (const k of Object.keys(o)) {{ console.log(new Out(o[k]).v); }}"
+    ));
+    let v = v_of(&pf);
+    assert!(
+        v.objs.iter().all(|o| o.ends_with(":A")) && v.funcs == 0 && v.builtin_objs == 0 && !v.top,
+        "{v:?}\n{}",
+        pf.dump_text()
+    );
+}
+
+/// Control: a for-in over the same literal visits the inherited
+/// enumerable key too (14.7.5.9 EnumerateObjectProperties): the read
+/// under it may find the value written on `Object.prototype`.
+#[test]
+fn a_for_in_still_visits_a_key_written_on_object_prototype() {
+    let pf = facts(&format!(
+        "{CLASSES}
+        const p: any = Object.prototype;
+        p.extra = new Out(1);
+        const o: any = {{ x: new A() }};
+        for (const k in o) {{ console.log(new Out(o[k]).v); }}"
+    ));
+    let v = v_of(&pf);
+    assert!(v.objs.iter().any(|o| o.ends_with(":Out")), "{v:?}");
+}
+
+/// Rule EK-ARRAY: `Object.keys` of an Array lists its index names
+/// (ECMA-262 10.4.2, `length` is not enumerable), never a member name of
+/// `Array.prototype`: the read under each key finds an element only.
+#[test]
+fn an_array_read_under_its_own_keys_reads_its_elements() {
+    let pf = facts(&format!(
+        "{CLASSES}
+        const xs: any = [new A()];
+        Object.keys(xs).forEach((k: string) => {{ console.log(new Out(xs[k]).v); }});"
+    ));
+    let v = v_of(&pf);
+    assert!(
+        v.objs.iter().all(|o| o.ends_with(":A")) && v.funcs == 0 && v.builtin_objs == 0 && !v.top,
+        "{v:?}\n{}",
+        pf.dump_text()
+    );
+}
+
+/// The r61 shape (nodemailer well-known services): a generic `assign`
+/// whose source's members include an Array (`aliases`); the nested
+/// branch copies the Array's own keys, which name no `Array.prototype`
+/// member, so nothing is stored onto an intrinsic.
+#[test]
+fn a_key_copy_whose_source_member_is_an_array_stores_onto_no_intrinsic() {
+    let pf = assign("{}", "{ aliases: [\"Google Mail\"], tls: { ca: new A() } }");
+    assert!(tmpl(&pf, "A").escape.is_none(), "{}", pf.dump_text());
+}

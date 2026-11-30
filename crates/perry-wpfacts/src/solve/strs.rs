@@ -148,6 +148,13 @@ fn canonical_parts(out: Vec<StringPart>) -> Vec<StringPart> {
         .collect()
 }
 
+/// The Number-to-String names that are no digit string (ECMA-262
+/// 6.1.6.1.20 Number::toString steps 1-4): keys a program writes via
+/// `obj[NaN]`, `obj[1 / 0]`, `obj[-1 / 0]`. Interned before the solve
+/// (`solve_fixpoint`), so a key that names one is a spelled name, as the
+/// keys a program writes are (`Model::spelled_atoms`).
+pub(crate) const NUMBER_KEY_NAMES: [&str; 3] = ["NaN", "Infinity", "-Infinity"];
+
 impl Model {
     /// The interned set of `atoms` (sorted, distinct; `STRS_TOP` past
     /// `STRS_K`).
@@ -397,6 +404,21 @@ impl Model {
         v.sort_unstable();
         let set = self.str_set(&v);
         self.run_born(set)
+    }
+
+    /// Rules EK-ARRAY, EK-ENTRY: the names a Number key spells (7.1.19 ToPropertyKey
+    /// of a Number or BigInt is its ToString, 6.1.6.1.20 / 6.1.6.2.21):
+    /// ASCII digits with `.`, `e`, `+`, `-`, or `NaN`, `Infinity`,
+    /// `-Infinity`. As entries: the exclusion entry "no ASCII character but
+    /// those" and the three names, a superset that holds no member name of
+    /// an intrinsic prototype.
+    pub(crate) fn number_key_atoms(&mut self) -> Vec<Atom> {
+        let e = !ascii_mask("0123456789.e+-");
+        let mut v = vec![self.excl_atom(e, "").expect("a non-empty exclusion")];
+        for name in NUMBER_KEY_NAMES {
+            v.push(self.atom(name));
+        }
+        v
     }
 
     /// May the key node `n` hold a reflective own key
