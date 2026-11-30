@@ -84,6 +84,7 @@ impl Model {
             | Cons::Falsy { .. }
             | Cons::TopIfAny { .. }
             | Cons::RequireSpec { .. }
+            | Cons::ImportSpec { .. }
             | Cons::TopIfTop { .. } => self.apply_truthy(n, c, toks, prim),
             Cons::DeleteKey { .. }
             | Cons::Hard { .. }

@@ -109,6 +109,7 @@ impl Model {
                 reason.map_or(-1, |r| r as i64)
             ),
             Cons::RequireSpec { call } => format!("requirespec {n} {call}"),
+            Cons::ImportSpec { call, loaders } => format!("importspec {n} {call} {}", *loaders as u8),
             Cons::TopIfTop { dst, reason } => format!("topiftop {n} {dst} {reason}"),
             Cons::Hard { kind, reason } => format!("hard {n} {} {reason}", kind.code()),
             Cons::DeleteKey { key, reason } => {

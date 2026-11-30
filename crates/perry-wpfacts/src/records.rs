@@ -325,6 +325,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         Cons::TopSink { .. }
         | Cons::TopIfAny { .. }
         | Cons::RequireSpec { .. }
+        | Cons::ImportSpec { .. }
         | Cons::Hard { .. }
         | Cons::DeleteEnum { .. }
         | Cons::Miss { .. }
@@ -481,6 +482,7 @@ fn array_use(c: &Cons, m: &Model) -> Use {
         Cons::TopSink { .. }
         | Cons::TopIfAny { .. }
         | Cons::RequireSpec { .. }
+        | Cons::ImportSpec { .. }
         | Cons::Hard { .. }
         | Cons::DeleteEnum { .. } => Use::Reject(R6ArrayHolder(c.kind_name().into())),
         _ => op(c.kind_name().into()),

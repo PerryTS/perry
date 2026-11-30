@@ -2856,6 +2856,7 @@ impl Model {
             | Cons::ProtoKeySet { .. }
             | Cons::RegExpPattern { .. }
             | Cons::RequireSpec { .. }
+            | Cons::ImportSpec { .. }
             | Cons::ShareBuffer { .. }
             | Cons::StoreOut { .. }
             | Cons::SuperCtor { .. }
