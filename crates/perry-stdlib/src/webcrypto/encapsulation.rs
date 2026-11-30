@@ -2,7 +2,10 @@ use super::*;
 use ml_kem::kem::Decapsulate;
 use rand_core_06::RngCore;
 
-unsafe fn reject_type_error_with_code(message: &str, code: &'static str) -> *mut Promise {
+pub(super) unsafe fn reject_type_error_with_code(
+    message: &str,
+    code: &'static str,
+) -> *mut Promise {
     let msg = perry_runtime::js_string_from_bytes(message.as_ptr(), message.len() as u32);
     perry_runtime::node_submodules::register_error_code_pub(msg, code);
     let err = perry_runtime::error::js_typeerror_new(msg);
@@ -10,7 +13,11 @@ unsafe fn reject_type_error_with_code(message: &str, code: &'static str) -> *mut
     perry_runtime::js_promise_rejected(value)
 }
 
-unsafe fn reject_missing_args(method: &str, required: usize, present: usize) -> *mut Promise {
+pub(super) unsafe fn reject_missing_args(
+    method: &str,
+    required: usize,
+    present: usize,
+) -> *mut Promise {
     let message = format!(
         "Failed to execute '{method}' on 'SubtleCrypto': {required} arguments required, but only {present} present."
     );
@@ -32,7 +39,7 @@ unsafe fn check_required_args(
     None
 }
 
-unsafe fn nth_arg(args_ptr: *const f64, args_len: usize, index: usize) -> f64 {
+pub(super) unsafe fn nth_arg(args_ptr: *const f64, args_len: usize, index: usize) -> f64 {
     if args_ptr.is_null() || index >= args_len {
         f64::from_bits(JSValue::undefined().bits())
     } else {

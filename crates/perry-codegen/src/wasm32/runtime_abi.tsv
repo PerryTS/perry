@@ -4777,6 +4777,7 @@ js_webcrypto_digest	ptr	f64,f64
 js_webcrypto_encrypt	ptr	f64,f64,f64
 js_webcrypto_export_key	ptr	f64,f64
 js_webcrypto_generate_key	ptr	f64,f64,f64
+js_webcrypto_get_public_key	ptr	ptr,usize
 js_webcrypto_illegal_constructor	f64	
 js_webcrypto_import_key	ptr	f64,f64,f64,f64,f64
 js_webcrypto_native_dispatch	f64	ptr,usize,ptr,usize
