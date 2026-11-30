@@ -317,6 +317,40 @@ pub extern "C" fn js_web_socket_fire_close(target: f64, was_clean: i32, code: f6
     dispatch(target.get_nanbox_f64(), event.get_nanbox_f64());
 }
 
+/// A Blob's bytes as an ArrayBuffer. Perry's Blobs hold their bytes, so the
+/// promise `arrayBuffer()` returns is already fulfilled.
+fn blob_bytes(blob: f64) -> f64 {
+    let name = b"arrayBuffer";
+    let promise = unsafe {
+        crate::object::js_native_call_method(
+            blob,
+            name.as_ptr().cast(),
+            name.len(),
+            std::ptr::null(),
+            0,
+        )
+    };
+    let promise = crate::value::js_nanbox_get_pointer(promise) as *const crate::promise::Promise;
+    if !promise.is_null() && unsafe { (*promise).state } == crate::promise::PromiseState::Fulfilled
+    {
+        return unsafe { (*promise).value };
+    }
+    crate::collection_iter::throw_type_error("WebSocket.send: the Blob's bytes are not available")
+}
+
+fn buffered_amount_of(obj: *mut ObjectHeader) -> f64 {
+    let closed = state::get_slot(obj, state::WEB_SOCKET_CLOSED_BUFFERED);
+    if closed.to_bits() != crate::value::TAG_UNDEFINED {
+        return closed;
+    }
+    let op = BUFFERED_AMOUNT_OP.load(Ordering::Acquire);
+    if op.is_null() {
+        return 0.0;
+    }
+    let op: BufferedAmountOp = unsafe { std::mem::transmute(op) };
+    op(connection_id(obj))
+}
+
 pub(super) extern "C" fn web_socket_send_thunk(
     _closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
@@ -329,22 +363,24 @@ pub(super) extern "C" fn web_socket_send_thunk(
     if state == CONNECTING {
         throw_dom_exception("Sent before connected.", "InvalidStateError");
     }
-    // WebIDL `(BufferSource or Blob or USVString)`: anything that is not
-    // bytes is sent as its string conversion (`send(null)` sends "null").
+    // WebIDL `(BufferSource or Blob or USVString)`: a Blob is sent as its
+    // bytes, and anything that is neither bytes nor a string as its string
+    // conversion (`send(null)` sends "null").
     let value = data.get_nanbox_f64();
-    let is_bytes = crate::buffer::bytes::span(value, false).is_ok();
     let blob = scope.root_nanbox_f64(crate::object::builtin_constructor_value("Blob"));
-    let is_blob = crate::object::instanceof::ordinary_has_instance_prototype_walk(
+    let payload = if crate::value::JSValue::from_bits(value.to_bits()).is_any_string()
+        || crate::buffer::bytes::span(value, false).is_ok()
+    {
+        value
+    } else if crate::value::js_is_truthy(crate::object::instanceof::js_instanceof_dynamic(
         value,
         blob.get_nanbox_f64(),
-    );
-    let payload =
-        if crate::value::JSValue::from_bits(value.to_bits()).is_any_string() || is_bytes || is_blob
-        {
-            value
-        } else {
-            crate::value::js_nanbox_string(crate::builtins::js_template_string_coerce(value) as i64)
-        };
+    )) != 0
+    {
+        blob_bytes(value)
+    } else {
+        crate::value::js_nanbox_string(crate::builtins::js_template_string_coerce(value) as i64)
+    };
     let payload = scope.root_nanbox_f64(payload);
     let op = SEND_OP.load(Ordering::Acquire);
     if state < CLOSING && !op.is_null() {
@@ -406,18 +442,7 @@ macro_rules! web_socket_getter {
     };
 }
 web_socket_getter!(ready_state_getter, |obj| ready_state_of(connection_id(obj)));
-web_socket_getter!(buffered_amount_getter, |obj| {
-    let closed = state::get_slot(obj, state::WEB_SOCKET_CLOSED_BUFFERED);
-    if closed.to_bits() != crate::value::TAG_UNDEFINED {
-        return closed;
-    }
-    let op = BUFFERED_AMOUNT_OP.load(Ordering::Acquire);
-    if op.is_null() {
-        return 0.0;
-    }
-    let op: BufferedAmountOp = unsafe { std::mem::transmute(op) };
-    op(connection_id(obj))
-});
+web_socket_getter!(buffered_amount_getter, |obj| buffered_amount_of(obj));
 web_socket_getter!(binary_type_getter, |obj| state::get_slot(
     obj,
     state::WEB_SOCKET_BINARY_TYPE

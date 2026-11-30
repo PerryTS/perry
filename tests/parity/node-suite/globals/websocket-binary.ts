@@ -75,16 +75,19 @@ server.listen(0, "127.0.0.1", () => {
       ws.binaryType = "arraybuffer";
       ws.send("hello");
       ws.send(new Uint8Array([9, 8, 7, 6, 5, 4, 3, 2, 1, 0]));
+      ws.send(data as Blob);
       console.log("buffered after send", ws.bufferedAmount);
     }
-    if (messages === 3) {
-      // Both echoes are back, so both writes have completed.
+    if (messages === 4) {
+      // Every echo is back, so every write has completed.
       console.log("buffered after echoes", ws.bufferedAmount);
       ws.close();
     }
   };
   ws.onclose = (e) => {
     console.log("close", e.code, ws.bufferedAmount);
+    ws.send("abc");
+    console.log("buffered after a send on a closed socket", ws.bufferedAmount);
     server.close();
   };
 });
