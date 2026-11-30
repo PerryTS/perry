@@ -356,18 +356,26 @@ fn perform_at_exit(handle: &crate::gc::RuntimeHandle<'_>) -> Result<(), f64> {
             capture(CAP_OPTIONS),
         );
     }
+    // An aborted signal stops the write before its first request, as on a turn.
+    super::stream::check_write_file_options_signal(capture(CAP_OPTIONS))?;
+    // A file descriptor has no open: node's first request is the write itself.
+    let to_fd = super::numeric_fd_value(capture(CAP_PATH)).is_some();
     let open_only =
         match super::stream::direct_write_data_len(capture(CAP_DATA), capture(CAP_OPTIONS)) {
             Some(len) => {
-                super::stream::write_file_flush_requested(capture(CAP_OPTIONS))
-                    || (is_promise_mode(mode) && len > PROMISE_ONE_REQUEST_BYTES)
+                !to_fd
+                    && (super::stream::write_file_flush_requested(capture(CAP_OPTIONS))
+                        || (is_promise_mode(mode) && len > PROMISE_ONE_REQUEST_BYTES))
             }
-            None if super::stream::is_write_file_data_source(capture(CAP_DATA)) => true,
+            // Only the promise form reads an iterable; the callback form rejects it.
+            None if is_promise_mode(mode)
+                && super::stream::is_write_file_data_source(capture(CAP_DATA)) =>
+            {
+                true
+            }
             None => return Ok(()),
         };
     if open_only {
-        // An aborted signal stops the write before its open, as on a turn.
-        super::stream::check_write_file_options_signal(capture(CAP_OPTIONS))?;
         open_for_write(mode, capture(CAP_PATH), capture(CAP_OPTIONS));
         Ok(())
     } else {
