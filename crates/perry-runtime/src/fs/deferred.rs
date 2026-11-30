@@ -19,8 +19,8 @@ const CAP_DATA: u32 = 1;
 const CAP_OPTIONS: u32 = 2;
 const CAP_SINK: u32 = 3;
 const CAP_MODE: u32 = 4;
-/// A write whose signal was aborted when it was submitted never queued a
-/// request; a later abort leaves the submitted one in place.
+/// A write whose signal was invalid or aborted when it was submitted never
+/// queued a request; a later abort leaves the submitted one in place.
 const CAP_ABORTED_AT_SUBMIT: u32 = 5;
 const CAPTURE_COUNT: u32 = 6;
 
@@ -109,7 +109,7 @@ fn park(path: f64, data: f64, options: f64, sink: f64, mode: f64, provider: &'st
     let options_handle = scope.root_nanbox_f64(options);
     let sink_handle = scope.root_nanbox_f64(sink);
     let aborted = is_write_mode(mode)
-        && super::stream::write_file_signal_aborted(options_handle.get_nanbox_f64());
+        && super::stream::write_file_signal_stops_submission(options_handle.get_nanbox_f64());
     let closure = js_closure_alloc(crate::fn_info!(perform_deferred_fs_op, 0), CAPTURE_COUNT);
     js_closure_set_capture_f64(closure, CAP_PATH, path_handle.get_nanbox_f64());
     js_closure_set_capture_f64(closure, CAP_DATA, data_handle.get_nanbox_f64());

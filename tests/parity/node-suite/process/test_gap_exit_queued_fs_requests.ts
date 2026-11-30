@@ -4,8 +4,8 @@
 // write and a write from an iterable get their open, so the file exists and
 // stays empty (a `w` open truncates it). A callback-form write of the same size
 // lands whole, as does a write to a file descriptor (it has no open). Data node
-// rejects (an iterable given to the callback form included) or an aborted
-// signal never opens its file, while a signal aborted after the call leaves the
+// rejects (an iterable given to the callback form included) or an invalid or
+// aborted signal never opens its file, while a signal aborted after the call leaves the
 // submitted request in place. An uncaught exception ends the process the same
 // way as process.exit().
 import * as fs from "node:fs";
@@ -28,6 +28,10 @@ if (role === "exit") {
   fs.writeFileSync(at("callback-iterable"), "OLD");
   fs.writeFileSync(at("late-abort-append"), "OLD");
   fs.writeFileSync(at("next-only"), "OLD");
+  fs.writeFileSync(at("invalid-signal-big"), "OLD");
+  void fs.promises
+    .writeFile(at("invalid-signal-big"), big, { signal: 42 } as any)
+    .catch(() => {});
   const late = new AbortController();
   fs.appendFile(at("late-abort-append"), "X", { signal: late.signal }, () => {});
   late.abort();

@@ -369,11 +369,14 @@ pub(crate) fn direct_write_data_len(data: f64, options: f64) -> Option<usize> {
         .map(|bytes| bytes.len())
 }
 
-/// `options.signal` is already aborted: the check writeFile runs before it
-/// submits its first request.
-pub(crate) fn write_file_signal_aborted(options: f64) -> bool {
-    matches!(write_file_signal_from_options(options), Ok(Some(signal))
-        if crate::event_target_hook_slots::js_abort_signal_is_aborted(signal) != 0)
+/// writeFile submits no request: `options.signal` is not an AbortSignal, or is
+/// already aborted. Both checks run before the first request.
+pub(crate) fn write_file_signal_stops_submission(options: f64) -> bool {
+    match write_file_signal_from_options(options) {
+        Ok(Some(signal)) => crate::event_target_hook_slots::js_abort_signal_is_aborted(signal) != 0,
+        Ok(None) => false,
+        Err(_) => true,
+    }
 }
 
 fn consume_write_file_input<F>(data: f64, options: f64, mut write_chunk: F) -> Result<(), f64>
