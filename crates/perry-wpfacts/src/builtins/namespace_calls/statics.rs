@@ -153,16 +153,35 @@ pub(in crate::builtins) fn ns_method_inner(
     // namespace (`native_protocol::realm_replaced`, the one write predicate).
     // The call is the realm's function below or unknown code, now or when
     // the realm comes to be held later in the solve (the replay). Every
-    // namespace member call passes here, method and value call alike.
+    // namespace member call passes here, method and value call alike. The
+    // member is its holder's: `console.log(x)` lowers to a call on the
+    // global sentinel (`host_of`), and `log` there is a member of `console`,
+    // not a key of the global object, which interpreted code writes only
+    // under the program's global keys (`PROGRAM_GLOBAL_KEY`; it replaces no
+    // builtin namespace member, owner rule 2026-11-29). Through the sentinel
+    // the call reads the holder's global binding first (`console`, the one
+    // host `host_of` gives the sentinel): a write of that key (a program
+    // store, unseen code; not interpreted code, which rebinds no
+    // realm-declared global) may have replaced the whole object.
     {
-        let t = m.tok(TokKind::Builtin(ns));
+        let holder = host_of(ns, name, true).unwrap_or(ns);
+        let t = m.tok(TokKind::Builtin(holder));
         let a = m.atom(name);
-        if !builtin_function(m, t) && opaque_written(m, t, a, NativeMiss::Call(t, call)) {
+        let rebound = holder != ns && {
+            let g = m.tok(TokKind::Builtin(ns));
+            let b = m.atom("console");
+            opaque_written(m, g, b, NativeMiss::Call(g, call))
+        };
+        let replaced =
+            !builtin_function(m, t) && opaque_written(m, t, a, NativeMiss::Call(t, call));
+        if rebound || replaced {
             let prev = m.cur_this.replace(t);
             unknown_method(
                 m,
                 call,
-                &format!("argument of builtin {ns:?}.{name} (unknown code may have replaced it)"),
+                &format!(
+                    "argument of builtin {holder:?}.{name} (unknown code may have replaced it)"
+                ),
             );
             m.cur_this = prev;
         }
