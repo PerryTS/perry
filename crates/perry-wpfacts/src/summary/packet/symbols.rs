@@ -150,6 +150,9 @@ impl Model {
                 reason.and_then(|r| self.reasons.get(r as usize))
             ),
             Cons::RequireSpec { call } => format!("RequireSpec call={:?}", call),
+            Cons::ImportSpec { call, loaders } => {
+                format!("ImportSpec call={:?} loaders={}", call, loaders)
+            }
             Cons::TopIfTop { dst, reason } => format!(
                 "TopIfTop dst={:?} reason={:?}",
                 dst,

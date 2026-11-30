@@ -4,12 +4,11 @@ use super::*;
 /// property under `key` that the description does not list: no program
 /// write or definition reaches a builtin prototype under it
 /// (`builtin_protos_unwritten`, `object_proto_unwritten`), no unknown code
-/// holds the realm, no interpreted code runs; not `__proto__` (the
+/// beside an unseen module (`Model::unseen_builtin_writer`); not `__proto__` (the
 /// `Object.prototype` accessor, B.2.2.1) and not a private name.
 pub(in crate::derive) fn builtin_chain_plain(m: &Model, key: &str, a: Atom) -> bool {
     !m.unit_mode
-        && !m.realm_held
-        && !m.interp_runs
+        && !m.unseen_builtin_writer()
         && !m.is_private_atom(a)
         && key != "__proto__"
         && builtin_protos_unwritten(m, None, a).is_ok()

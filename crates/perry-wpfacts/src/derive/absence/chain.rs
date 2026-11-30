@@ -33,22 +33,19 @@ pub(in crate::derive) fn builtin_protos_unwritten(
             "native member: a builtin prototype may be redefined (accessor, defineProperty)".into(),
         );
     }
-    // Interpreted code (DEC 150's summary node: `new Function`, direct and
-    // indirect eval, any solved call that may be the Function constructor)
-    // holds every global, so every builtin prototype, and writes under any
-    // key. A NativeMember site runs its member with no test (codegen's
-    // `native_member_calls` takes no interp guard word), so only a final
-    // read survives it.
-    if fam.is_some() && !locked && m.interp_runs {
-        return Err(
-            "native member: interpreted code may write the key onto a builtin prototype".into(),
-        );
-    }
-    // Unknown code holds the realm (9.3, `realm_held`): it may replace a
-    // builtin prototype's member that the runtime lets a store replace, a
-    // write the solve does not replay (`realm_hold_tok`). Only a final read
-    // survives it, as for `Verdict::IntrinsicCall`.
-    if fam.is_some() && !locked && m.realm_held {
+    // INTERP PREMISE (owner 2026-11-29): interpreted code (DEC 150's summary
+    // node: `new Function`, direct and indirect eval, any solved call that may
+    // be the Function constructor) holds every global but writes no member of
+    // a builtin prototype or namespace, ECMAScript intrinsic or host API alike
+    // ("if an eval really did that it's a design flaw"). Program code stays
+    // exact: its stores are the PSTORE / `native_written_by` checks below.
+    // Unknown code that holds the realm writes none either under the closed
+    // world (owner 2026-11-14: the runtime's natives); only a code the
+    // analysis does not see at all may (per unit, an unseen module): there
+    // a builtin prototype's member the runtime lets a store replace may be
+    // replaced by a write the solve does not replay (`realm_hold_tok`). Only
+    // a final read survives it, as for `Verdict::IntrinsicCall`.
+    if fam.is_some() && !locked && m.unseen_builtin_writer() {
         return Err(
             "native member: unknown code holds the realm and may replace the member".into(),
         );

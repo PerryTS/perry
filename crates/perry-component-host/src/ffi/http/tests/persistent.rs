@@ -67,12 +67,15 @@ unsafe extern "C" fn before(
     args_len: usize,
     out: *mut Buffer,
 ) -> i32 {
-    assert_eq!(bytes(name, len).unwrap(), b"before");
-    let args: serde_json::Value = serde_json::from_slice(bytes(args, args_len).unwrap()).unwrap();
-    let request = args["$asyncRequest"].as_str().unwrap().parse().unwrap();
-    REQUESTS.lock().unwrap().push((request, origin, context));
-    *out = Buffer::default();
-    ASYNC_PENDING
+    unsafe {
+        assert_eq!(bytes(name, len).unwrap(), b"before");
+        let args: serde_json::Value =
+            serde_json::from_slice(bytes(args, args_len).unwrap()).unwrap();
+        let request = args["$asyncRequest"].as_str().unwrap().parse().unwrap();
+        REQUESTS.lock().unwrap().push((request, origin, context));
+        *out = Buffer::default();
+        ASYNC_PENDING
+    }
 }
 fn poll(host: &Component, marker: u64) -> serde_json::Value {
     let mut out = Buffer::default();

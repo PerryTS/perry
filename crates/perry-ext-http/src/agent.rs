@@ -1602,7 +1602,7 @@ pub extern "C" fn js_http_agent_create_socket(handle: Handle) -> i64 {
 }
 
 /// #2154 — if this agent has a `createConnection` override, build the
-/// connection-options object Node passes it (`{ host, port, path }`),
+/// connection-options object Node passes it (`{ host, port, path: null }`),
 /// invoke the override **on the calling (main) thread** — JS closure calls
 /// must run on the thread that owns the heap per the arena-safety rule — and return
 /// the `net.Socket` handle id it produced. Returns `None` when no override
@@ -1616,13 +1616,12 @@ pub(crate) unsafe fn try_create_connection_socket(
     handle: Handle,
     host: &str,
     port: u16,
-    path: &str,
 ) -> Option<i64> {
     let cc = agent_field(handle, 0i64, |a| a.create_connection);
     if cc == 0 {
         return None;
     }
-    invoke_create_connection_closure(cc, Some(handle), host, port, path)
+    invoke_create_connection_closure(cc, Some(handle), host, port)
 }
 
 /// #10469 — invoke the request option's own `createConnection` override
@@ -1633,20 +1632,19 @@ pub(crate) unsafe fn try_request_create_connection_socket(
     closure_ptr: i64,
     host: &str,
     port: u16,
-    path: &str,
 ) -> Option<i64> {
     if closure_ptr == 0 {
         return None;
     }
-    invoke_create_connection_closure(closure_ptr, None, host, port, path)
+    invoke_create_connection_closure(closure_ptr, None, host, port)
 }
 
 /// Shared tail of both `createConnection` invocation paths: root
 /// `closure_ptr` *before* calling `build_connect_options` (it allocates —
 /// without rooting first, a GC during that allocation could move the
 /// closure out from under the raw `i64` copy, matching the ordering the
-/// original #2154 code used), call it with `{ host, port, path, keepAlive,
-/// keepAliveInitialDelay }`, and extract the `net.Socket` handle id it
+/// original #2154 code used), call it with `{ host, port, path: null,
+/// keepAlive, keepAliveInitialDelay }`, and extract the `net.Socket` handle id it
 /// returns. Main thread only — JS closure calls must not run on a tokio
 /// worker.
 unsafe fn invoke_create_connection_closure(
@@ -1654,11 +1652,10 @@ unsafe fn invoke_create_connection_closure(
     agent_handle: Option<Handle>,
     host: &str,
     port: u16,
-    path: &str,
 ) -> Option<i64> {
     let scope = perry_ffi::TransientRootScope::enter();
     let cc = scope.root_addr(closure_ptr);
-    let options = scope.root_nanbox(build_connect_options(agent_handle, host, port, path));
+    let options = scope.root_nanbox(build_connect_options(agent_handle, host, port));
     let closure = JsClosure::from_raw(cc.get() as *const RawClosureHeader);
     let ret = closure.call1(perry_ffi::JsThis::UNDEFINED, options.get());
 
@@ -1681,12 +1678,7 @@ pub(crate) fn create_socket_override(handle: Handle) -> i64 {
 /// delegating to the original `createConnection` implementation.
 /// Returns a NaN-boxed object pointer as `f64`, or NaN-boxed `undefined` on
 /// allocation failure.
-pub(crate) unsafe fn build_connect_options(
-    handle: Option<Handle>,
-    host: &str,
-    port: u16,
-    path: &str,
-) -> f64 {
+pub(crate) unsafe fn build_connect_options(handle: Option<Handle>, host: &str, port: u16) -> f64 {
     let obj: *mut perry_ffi::ObjectHeader = unsafe {
         perry_ffi::runtime_layouts::alloc_runtime_record(
             perry_ffi::runtime_layouts::RECORD_F7_0::desc(),
@@ -1712,11 +1704,12 @@ pub(crate) unsafe fn build_connect_options(
         1,
         JsValue::from_bits((port as f64).to_bits()),
     );
-    let path_s = alloc_string(path);
+    // node's `path` here is the socket path (`socketPath`), never the request
+    // path: a string makes `net.createConnection` dial an IPC endpoint.
     perry_ffi::js_object_set_field(
         JsValue::from_bits(obj.get().to_bits()).as_pointer(),
         2,
-        JsValue::from_string_ptr(path_s.as_raw()),
+        JsValue::NULL,
     );
     let (keep_alive, keep_alive_msecs) = match handle {
         Some(h) => agent_field(h, (false, 1000.0), |agent| {

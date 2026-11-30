@@ -26,6 +26,7 @@ pub unsafe extern "C-unwind" fn js_iterator_step(iter: f64, next: f64, out: *mut
                         | crate::collection_iter_object::MAP_ITERATOR_CLASS_ID
                         | crate::collection_iter_object::SET_ITERATOR_CLASS_ID
                         | crate::string::STRING_ITERATOR_CLASS_ID
+                        | crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID
                 ) && crate::object::iterator_step_method_is_builtin(obj, next)
                 {
                     match (*obj).class_id {
@@ -43,6 +44,11 @@ pub unsafe extern "C-unwind" fn js_iterator_step(iter: f64, next: f64, out: *mut
                         }
                         crate::string::STRING_ITERATOR_CLASS_ID => {
                             crate::string::dispatch_string_iterator_step(obj, &mut step)
+                        }
+                        crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID => {
+                            crate::url::search_params_iter::url_search_params_iterator_step(
+                                obj, &mut step,
+                            )
                         }
                         _ => unreachable!(),
                     }

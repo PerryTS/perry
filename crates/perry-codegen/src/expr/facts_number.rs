@@ -482,7 +482,7 @@ struct Group {
 }
 
 fn targets_return_number(ctx: &FnCtx<'_>, cids: &[u32], property: &str, depth: u8) -> bool {
-    if depth > MAX_CALL_DEPTH || cids.is_empty() || ctx.wpfacts.interp_guard {
+    if depth > MAX_CALL_DEPTH || cids.is_empty() {
         return false;
     }
     let mut groups: Vec<Group> = Vec::new();
