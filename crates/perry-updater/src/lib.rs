@@ -21,6 +21,7 @@
 //! Download lives in TS (using existing `fetch()`) — Rust only handles the
 //! security-critical and platform-touching pieces, keeping this crate
 //! small and audit-friendly.
+#![deny(unsafe_op_in_unsafe_fn)]
 
 mod core;
 mod desktop;

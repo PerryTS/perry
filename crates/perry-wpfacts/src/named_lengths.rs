@@ -69,12 +69,11 @@ type Event = (Option<FnIdx>, NodeId);
 pub(crate) fn collect(
     g: &Gen<'_>,
     bindings: &mut [ModuleBindings],
-    interpreted: bool,
     sabotage: bool,
     mut probe: Option<&mut Vec<String>>,
 ) {
     let m = &g.m;
-    if !m.named_lengths || m.aborted || m.unit_mode || interpreted {
+    if !m.named_lengths || m.aborted || m.unit_mode {
         return;
     }
     // A marker stands for values that are not in the node that holds it:

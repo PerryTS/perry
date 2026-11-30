@@ -3,6 +3,7 @@
 //! Produces textual LLVM IR (`.ll`) from Perry's HIR, then shells out to
 //! `clang -c` to build an object file linked against `libperry_runtime.a`.
 //! This is Perry's sole native code generation backend (since v0.5.0).
+#![deny(unsafe_op_in_unsafe_fn)]
 
 /// The Android API level Perry compiles and links for (the NDK `<triple><api>`
 /// spelling, the versioned LLVM triple, the app templates' `minSdk`). 29

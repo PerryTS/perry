@@ -10,6 +10,7 @@
 //! (`perry-runtime::webassembly`) never touch a `wasmi::*` type directly.
 //! That keeps the wasmi version surface small and lets us swap engines
 //! (wasmtime, etc.) behind the same shape later.
+#![deny(unsafe_op_in_unsafe_fn)]
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -1530,20 +1531,22 @@ mod tests {
         result_bits: *mut u64,
         result_count: usize,
     ) -> i32 {
-        assert_eq!(arg_count, 1);
-        assert_eq!(result_count, 1);
-        let offset = *arg_bits as u32 as usize;
-        let inst = context as *mut WasmInstanceHandle;
-        let mut len = 0usize;
-        let ptr = perry_wasm_host_instance_memory_span(inst, &mut len);
-        assert!(!ptr.is_null());
-        assert_eq!(len, 131072, "the re-read span sees the grow that just ran");
-        assert!(offset < len, "the grown tail is inside the re-read span");
-        // Write through the re-read span exactly as a JS import handler would
-        // through `memory.buffer`; the caller checks wasm can read it back.
-        *ptr.add(offset) = 42;
-        *result_bits = len as u32 as u64;
-        1
+        unsafe {
+            assert_eq!(arg_count, 1);
+            assert_eq!(result_count, 1);
+            let offset = *arg_bits as u32 as usize;
+            let inst = context as *mut WasmInstanceHandle;
+            let mut len = 0usize;
+            let ptr = perry_wasm_host_instance_memory_span(inst, &mut len);
+            assert!(!ptr.is_null());
+            assert_eq!(len, 131072, "the re-read span sees the grow that just ran");
+            assert!(offset < len, "the grown tail is inside the re-read span");
+            // Write through the re-read span exactly as a JS import handler would
+            // through `memory.buffer`; the caller checks wasm can read it back.
+            *ptr.add(offset) = 42;
+            *result_bits = len as u32 as u64;
+            1
+        }
     }
 
     #[test]
@@ -1905,13 +1908,15 @@ mod tests {
         result_bits: *mut u64,
         result_count: usize,
     ) -> i32 {
-        assert_eq!(std::slice::from_raw_parts(module, module_len), b"env");
-        assert_eq!(std::slice::from_raw_parts(name, name_len), b"f");
-        assert_eq!(arg_count, 0);
-        assert_eq!(result_count, 1);
-        assert_eq!(*result_kinds, WASM_VAL_KIND_F64);
-        *result_bits = f64::from_bits(context).to_bits();
-        1
+        unsafe {
+            assert_eq!(std::slice::from_raw_parts(module, module_len), b"env");
+            assert_eq!(std::slice::from_raw_parts(name, name_len), b"f");
+            assert_eq!(arg_count, 0);
+            assert_eq!(result_count, 1);
+            assert_eq!(*result_kinds, WASM_VAL_KIND_F64);
+            *result_bits = f64::from_bits(context).to_bits();
+            1
+        }
     }
 
     #[test]

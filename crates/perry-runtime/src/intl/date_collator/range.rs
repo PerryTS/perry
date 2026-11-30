@@ -193,19 +193,6 @@ pub(crate) extern "C" fn date_time_format_range_thunk(
     date_time_format_range_value(obj, "formatRange", start, end)
 }
 
-pub(crate) extern "C" fn date_time_format_bound_range_thunk(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-    start: f64,
-    end: f64,
-) -> f64 {
-    let obj = captured_intl_object(closure, "formatRange", KIND_DATE_TIME);
-    if let Some(kind) = crate::temporal::temporal_kind(start) {
-        validate_temporal_dtf_overlap(kind, obj);
-    }
-    date_time_format_range_value(obj, "formatRange", start, end)
-}
-
 pub(crate) extern "C" fn date_time_format_range_to_parts_thunk(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -213,19 +200,6 @@ pub(crate) extern "C" fn date_time_format_range_to_parts_thunk(
     end: f64,
 ) -> f64 {
     let obj = this_intl_object(this, "formatRangeToParts", KIND_DATE_TIME);
-    if let Some(kind) = crate::temporal::temporal_kind(start) {
-        validate_temporal_dtf_overlap(kind, obj);
-    }
-    date_time_format_range_parts_value(obj, "formatRangeToParts", start, end)
-}
-
-pub(crate) extern "C" fn date_time_format_bound_range_to_parts_thunk(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-    start: f64,
-    end: f64,
-) -> f64 {
-    let obj = captured_intl_object(closure, "formatRangeToParts", KIND_DATE_TIME);
     if let Some(kind) = crate::temporal::temporal_kind(start) {
         validate_temporal_dtf_overlap(kind, obj);
     }

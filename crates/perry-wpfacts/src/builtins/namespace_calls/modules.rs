@@ -44,17 +44,22 @@ pub(crate) fn worker_global_call(m: &mut Model, n: &str, call: CallId) {
     }
 }
 
-/// The realm identity of module member `module.method` (`async_hooks`,
-/// `createHook`) whose call `ns_method_inner` models by name in the solve:
-/// a direct HIR call of it is a call of that token.
+/// The realm identity of module member `module.method` whose call the
+/// solve models by its token: `async_hooks.createHook` (`ns_method_inner`)
+/// and `module.registerHooks` (`native_call`: the import fallback's
+/// specifier becomes any string). A direct HIR call of it (`import {
+/// registerHooks } from "node:module"`) is a call of that token, as a call
+/// through the namespace or the default export is.
 pub(crate) fn solved_namespace_call(module: &str, method: &str) -> Option<&'static str> {
     let bare = module.strip_prefix("node:").unwrap_or(module);
-    if (bare, method) != ("async_hooks", "createHook") {
-        return None;
-    }
+    let identity = match (bare, method) {
+        ("async_hooks", "createHook") => "node:async_hooks.createHook",
+        ("module", "registerHooks") => "node:module.registerHooks",
+        _ => return None,
+    };
     crate::native_effects::realm()
         .iter()
-        .find(|e| e.name == "node:async_hooks.createHook")
+        .find(|e| e.name == identity)
         .map(|e| e.name)
 }
 
@@ -66,17 +71,10 @@ pub(crate) fn solved_namespace_call(module: &str, method: &str) -> Option<&'stat
 /// a computed specifier.
 pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
     let name = spec.map(|a| m.atoms[a as usize].clone());
-    // `require('module')` is the node:module namespace, which hands out
-    // `Module._cache`: the cache reaches code nothing models. A value no
-    // constant spells may name it too.
-    if name
-        .as_deref()
-        .is_none_or(|s| matches!(s, "module" | "node:module"))
-    {
-        let r = m.reason("node:module namespace hands out Module._cache");
-        let cache = m.cjs_cache;
-        m.sink_node(cache, r);
-    }
+    // `require('module')` is the node:module namespace: its `_cache` and
+    // `_extensions` read the program's require cache and extensions
+    // (`loads.rs`, node module objects), so it hands them to program code
+    // only.
     // A compiled module named by a constant path: its exports (the
     // registry record's `exports`, as `require.cache[path]` holds).
     let rec = spec.and_then(|a| m.cjs_paths.get(&a)).copied();
@@ -106,10 +104,12 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
         m.add_prim(ret, prim::UNDEF);
         return;
     }
-    // The runtime loader never interprets code: a specifier no compiled
-    // path resolves names a registered record (its live exports or a raw
-    // publication), a native module namespace, a manifest addon or parsed
-    // JSON. Only the last three are opaque.
+    // The runtime loader never interprets code (`module_require.rs`
+    // `require_thunk` / `require_path`): a specifier no compiled path
+    // resolves names a builtin module, a `require.cache` record, a
+    // registered record (its live exports or a raw publication), an
+    // embedded text module, a JSON file, or a `.node` addon; a
+    // `require.extensions` handler may run on the record; else it throws.
     // All of it only once a specifier reaches the call: a shared loader
     // body no computed specifier reaches yields nothing.
     implicit_args(m, call, "require specifier", Protocol::ToPrimitive);
@@ -134,6 +134,9 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
             .collect(),
         None => builtin_module_names().collect(),
     };
+    // A constant that names a builtin resolves to it before any path
+    // (`supported_require_builtin`).
+    let builtin_only = name.is_some() && !names.is_empty();
     let mods = m.node_l("require: builtin module objects");
     for n in names {
         if let Some(t) = builtin_module_tok(m, n) {
@@ -151,19 +154,256 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
         );
     }
     // It caches the registry records it loads.
-    let r = m.reason("module loaded by a computed specifier");
     let (cache, _) = require_parts(m);
     let fa = m.field_any(cache);
     let reg = m.cjs_union;
     m.edge(reg, fa);
-    if let Some(a0) = m.calls[call as usize].arg(0).copied() {
-        m.cons(
-            a0,
-            Cons::TopIfAny {
-                dst: ret,
-                from: ret,
-                reason: Some(r),
-            },
-        );
+    let Some(a0) = m.calls[call as usize].arg(0).copied() else {
+        return;
+    };
+    if builtin_only {
+        return;
     }
+    // What `require_path` returns besides a registered record, each as
+    // the runtime makes it:
+    let loaded = m.node_l("require: loaded by path");
+    // - a record the program's `require.cache` holds (`cached_record`):
+    //   its `exports`, as the program stored it;
+    let cached = m.node_l("require: require.cache value");
+    let cache_node = m.cjs_cache;
+    m.cons(
+        cache_node,
+        Cons::Load {
+            key: Key::Any(0),
+            dst: cached,
+        },
+    );
+    let ea = m.atom("exports");
+    m.cons(
+        cached,
+        Cons::Load {
+            key: Key::Named(ea),
+            dst: loaded,
+        },
+    );
+    // - an embedded text module (`embedded::lookup_text_module`): its text;
+    // - a `.json` file (`js_require_json_disk`): a parse of its text
+    //   (ECMA-262 25.5.1 ParseJSON: objects, arrays, strings, numbers,
+    //   booleans, null);
+    let made = m.node_l("require: a value the runtime loads and caches");
+    let (j, ja) = json_value(m, call, false, false);
+    m.add_tok(made, j);
+    m.add_tok(made, ja);
+    m.add_prim(made, prim::JSON | prim::STR);
+    m.edge(made, loaded);
+    // - a `.node` addon (`node_api_host::hooks::load_addon`), only where
+    //   perry installed the Node-API host, for a program with an approved
+    //   addon (`Model::node_addons`). Owner 2026-11-29: such an addon is
+    //   like a missing import: it runs no unknown code against program
+    //   values or the global object, and its exports are opaque runtime
+    //   values (no ⊤, no any-key write): the opaque builtin value, which
+    //   holds no program object (`undescribed_member`).
+    if m.node_addons {
+        undescribed_member(m, made);
+    }
+    // `cache_exports`: such a value the runtime caches in the program's
+    // `require.cache` under the file name, in a fresh record `{ id,
+    // filename, exports, loaded: true, children: [] }`.
+    let fresh = fresh_cache_record(m, made);
+    let fresh_n = m.node_l("require: a record the runtime caches");
+    m.add_tok(fresh_n, fresh);
+    let site = m.anon_store_site();
+    m.cons(
+        cache_node,
+        Cons::Store {
+            key: Key::Any(0),
+            src: fresh_n,
+            site,
+            region: m.thrown,
+        },
+    );
+    // `link_parent` links the record it returns the exports of: a cached
+    // one, a registered one or the fresh one (`builtins::cjs_linked`).
+    let linked = cjs_linked(m);
+    m.edge(cached, linked);
+    m.edge(reg, linked);
+    m.edge(fresh_n, linked);
+    m.cons(
+        a0,
+        Cons::TopIfAny {
+            dst: ret,
+            from: loaded,
+            reason: None,
+        },
+    );
+    // `run_custom_extension`: the program's `require.extensions` handler
+    // for the file's extension is called with the record and the file
+    // name (a call of whatever function the program stored there).
+    let handlers = m.node_l("require: require.extensions handler");
+    let ext = m.cjs_ext;
+    m.cons(
+        ext,
+        Cons::Load {
+            key: Key::Any(0),
+            dst: handlers,
+        },
+    );
+    let record = m.node_l("require: record handed to an extension");
+    m.edge(reg, record);
+    m.edge(cached, record);
+    m.edge(fresh_n, record);
+    let file = m.node_l("require: resolved file name");
+    m.add_prim(file, prim::STR);
+    let hret = m.node_l("require: extension handler result");
+    let site = m.calls.len() as CallId;
+    let region = m.calls[call as usize].region;
+    let _ = m.chain_call(
+        call,
+        0,
+        handlers,
+        CallSite {
+            first_arg_fixed: false,
+            spread_pos: None,
+            this: ThisArg::Undef,
+            args: vec![record, file],
+            spread: vec![],
+            ret: hret,
+            site,
+            region,
+            fwd_of: None,
+        },
+        |m, tg, c2| m.cons(tg, Cons::Call { call: c2 }),
+    );
+}
+
+/// The no-match fallback of an async `import(spec)` for one value of the
+/// specifier (`spec`: a constant; `None`: a value no constant spells), as
+/// perry-runtime `dynamic_import_fallback_promise` resolves it. It never
+/// loads a compiled module, a CommonJS record or an addon, and never runs
+/// program code (owner 2026-11-29: a missing import runs no unknown code):
+/// - an import attribute `type` of `json`, `toml`, `text` or `file`
+///   (`loaders`: the site passes options) on an absolute path or `file:`
+///   URL (`data_import::load`): a fresh null-prototype namespace whose
+///   `default` is the file's text, its path, or a parse of it (TOML is
+///   converted through JSON: objects, arrays, strings, numbers, booleans,
+///   null);
+/// - a builtin specifier (`supported_require_builtin`): the builtin module
+///   object `require` returns for it;
+/// - with the interpreter linked, a `data:text/javascript,export const N =
+///   expr` URL (`dynamic_import_javascript_data_url`): a fresh
+///   null-prototype namespace whose `N` holds what the interpreter
+///   evaluates, as an indirect eval does;
+/// - else a promise rejected with a realm `Error` (the caller's reason).
+/// The value is the promise's result (`calls[call].ret`).
+pub(crate) fn import_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>, loaders: bool) {
+    let name = spec.map(|a| m.atoms[a as usize].clone());
+    let ret = m.calls[call as usize].ret;
+    let s = name.as_deref();
+    if loaders && s.is_none_or(|s| s.starts_with("file://") || s.starts_with('/')) {
+        let v = m.node_l("import: a value an import attribute loader makes");
+        let (j, ja) = json_value(m, call, false, false);
+        m.add_tok(v, j);
+        m.add_tok(v, ja);
+        m.add_prim(v, prim::JSON | prim::STR);
+        let ns = null_proto_namespace(m, call);
+        let a = m.atom("default");
+        let f = m.field(ns, a);
+        m.edge(v, f);
+        m.add_tok(ret, ns);
+    }
+    let names: Vec<&'static str> = match s {
+        Some(s) => builtin_module_names()
+            .filter(|n| same_builtin(n, s))
+            .collect(),
+        None => builtin_module_names().collect(),
+    };
+    for n in names {
+        if let Some(t) = builtin_module_tok(m, n) {
+            m.add_tok(ret, t);
+        }
+    }
+    if m.interp_linked {
+        let key = match s {
+            None => Some(None),
+            Some(s) => data_url_export_name(s).map(Some),
+        };
+        if let Some(key) = key {
+            set_dyn_eval(m, "E14 data: URL import");
+            let ns = null_proto_namespace(m, call);
+            let f = match key {
+                Some(k) => {
+                    let a = m.atom(&k);
+                    m.field(ns, a)
+                }
+                None => m.field_any(ns),
+            };
+            let v = m.top_val("value interpreted code evaluates (data: URL import)");
+            m.edge(v, f);
+            m.add_tok(ret, ns);
+        }
+    }
+}
+
+/// The export name of a `data:text/javascript,export const N = expr` URL,
+/// as `dynamic_import_javascript_data_url` decodes it; `None`: the runtime
+/// loads nothing for it.
+fn data_url_export_name(spec: &str) -> Option<String> {
+    let encoded = spec.strip_prefix("data:text/javascript,")?;
+    let bytes = encoded.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16)?;
+            let lo = (bytes[i + 2] as char).to_digit(16)?;
+            decoded.push(((hi << 4) | lo) as u8);
+            i += 3;
+        } else {
+            decoded.push(bytes[i]);
+            i += 1;
+        }
+    }
+    let source = std::str::from_utf8(&decoded).ok()?.trim();
+    let (name, _) = source.strip_prefix("export const ")?.split_once('=')?;
+    let name = name.trim();
+    let ok = !name.is_empty()
+        && name.chars().enumerate().all(|(i, ch)| {
+            ch == '_'
+                || ch == '$'
+                || (i == 0 && ch.is_ascii_alphabetic())
+                || (i > 0 && ch.is_ascii_alphanumeric())
+        });
+    ok.then(|| name.to_string())
+}
+
+/// A namespace object the import fallback makes at the `import()` site
+/// (`js_object_alloc_null_proto`: an ordinary object whose chain ends at
+/// itself, one own key): the site's `nullrecord`, as a realm record born
+/// with a null prototype is (`effects.rs`). Its `then` is absent, so the
+/// promise fulfils with it (27.2.1.3.2).
+fn null_proto_namespace(m: &mut Model, call: CallId) -> Tok {
+    crate::builtins::call_effects::site_births::site_tmpl(m, call, "nullrecord")
+}
+
+/// The record `module_require.rs` `cache_exports` makes for a value
+/// `exports` holds (one per model): `id` and `filename` the file name,
+/// `exports` the value, `loaded` true, `children` a fresh Array.
+fn fresh_cache_record(m: &mut Model, exports: NodeId) -> Tok {
+    let t = crate::builtins::native_protocol::anon_tmpl(m, "CjsRecord");
+    for k in ["id", "filename"] {
+        let a = m.atom(k);
+        let f = m.field(t, a);
+        m.add_prim(f, prim::STR);
+    }
+    let a = m.atom("exports");
+    let f = m.field(t, a);
+    m.edge(exports, f);
+    let a = m.atom("loaded");
+    let f = m.field(t, a);
+    m.add_prim(f, prim::BOOL);
+    let kids = crate::builtins::native_protocol::anon_arr_tmpl(m, "CjsChildren");
+    let a = m.atom("children");
+    let f = m.field(t, a);
+    m.add_tok(f, kids);
+    t
 }

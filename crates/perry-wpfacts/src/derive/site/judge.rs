@@ -35,7 +35,7 @@ pub(in crate::derive) fn judge(
         }
         if !m.unit_mode {
             if let Some(name) = intrinsic_callee(m, toks, prim) {
-                if !m.realm_held || !intrinsic_replaceable(m, toks) {
+                if !m.unseen_builtin_writer() {
                     return (
                         vec![name],
                         false,
@@ -554,7 +554,7 @@ pub(in crate::derive) fn judge(
             TokKind::NativeProto(_, Some(crate::model::BuiltinNs::Array))
                 if !s.is_call
                     && !m.unit_mode
-                    && !m.realm_held
+                    && !m.unseen_builtin_writer()
                     && crate::builtins::native_described(
                         m,
                         crate::builtins::NativeFamily::Array,

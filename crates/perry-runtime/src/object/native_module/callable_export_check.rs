@@ -545,6 +545,7 @@ pub(crate) fn is_native_module_callable_export_reference(module: &str, prop: &st
             | ("fs", "openSync")
             | ("fs", "open")
             | ("fs", "openAsBlob")
+            | ("fs", "openAsBlobSync")
             | ("fs", "opendir")
             | ("fs", "opendirSync")
             | ("fs", "readFile")

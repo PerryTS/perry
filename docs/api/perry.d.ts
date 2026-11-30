@@ -1,6 +1,6 @@
 // Auto-generated from Perry's API manifest (#465). Do not edit by hand.
 // Source: perry-api-manifest::API_MANIFEST
-// Coverage: 1984 entries across 105 modules
+// Coverage: 1985 entries across 105 modules
 
 type PerryI8 = number & { readonly __perryI8?: never };
 type PerryI16 = number & { readonly __perryI16?: never };
@@ -1680,6 +1680,8 @@ declare module "fs" {
   export function open(...args: any[]): any;
   /** stdlib */
   export function openAsBlob(...args: any[]): any;
+  /** stdlib */
+  export function openAsBlobSync(...args: any[]): any;
   /** stdlib */
   export function openSync(...args: any[]): any;
   /** stdlib */

@@ -428,6 +428,7 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
             "mkdtempSync",
             "open",
             "openAsBlob",
+            "openAsBlobSync",
             "openSync",
             "opendir",
             "opendirSync",

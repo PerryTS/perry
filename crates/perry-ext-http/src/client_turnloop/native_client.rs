@@ -623,6 +623,11 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
             unsafe {
                 net::dispatch_common(event);
             }
+            // A hostname dial opens a new transport for each address it
+            // tries, so the request's capability is the connected one's.
+            if let Some(request) = with_conn(&socket, |conn| conn.request()).flatten() {
+                remember_capability(request, &socket);
+            }
             let effects = with_conn(&socket, protocol::on_connect).unwrap_or_default();
             run(&socket, effects);
         }

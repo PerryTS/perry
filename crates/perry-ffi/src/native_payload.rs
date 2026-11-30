@@ -113,13 +113,15 @@ pub unsafe fn alloc<T>(
     proto: f64,
     bytes: usize,
 ) -> f64 {
-    assert!(abi_matches(), "native payload ABI mismatch");
-    let ptr = Box::into_raw(Box::new(payload));
-    let value = js_perry_payload_alloc(family, ptr.cast(), proto, bytes);
-    if value.to_bits() == crate::JsValue::UNDEFINED.bits() {
-        drop(Box::from_raw(ptr));
+    unsafe {
+        assert!(abi_matches(), "native payload ABI mismatch");
+        let ptr = Box::into_raw(Box::new(payload));
+        let value = js_perry_payload_alloc(family, ptr.cast(), proto, bytes);
+        if value.to_bits() == crate::JsValue::UNDEFINED.bits() {
+            drop(Box::from_raw(ptr));
+        }
+        value
     }
-    value
 }
 
 /// # Safety
@@ -130,21 +132,25 @@ pub unsafe fn attach<T>(
     payload: T,
     bytes: usize,
 ) -> bool {
-    assert!(abi_matches(), "native payload ABI mismatch");
-    let ptr = Box::into_raw(Box::new(payload));
-    if js_perry_payload_attach(value, family, ptr.cast(), bytes) == 0 {
-        true
-    } else {
-        drop(Box::from_raw(ptr));
-        false
+    unsafe {
+        assert!(abi_matches(), "native payload ABI mismatch");
+        let ptr = Box::into_raw(Box::new(payload));
+        if js_perry_payload_attach(value, family, ptr.cast(), bytes) == 0 {
+            true
+        } else {
+            drop(Box::from_raw(ptr));
+            false
+        }
     }
 }
 
 /// # Safety
 /// T is the descriptor's type. No allocation or JS while the reference lives.
 pub unsafe fn get_mut<'a, T>(value: f64, family: &'static PayloadFamily) -> Option<&'a mut T> {
-    assert!(abi_matches(), "native payload ABI mismatch");
-    (js_perry_payload_get(value, family) as *mut T).as_mut()
+    unsafe {
+        assert!(abi_matches(), "native payload ABI mismatch");
+        (js_perry_payload_get(value, family) as *mut T).as_mut()
+    }
 }
 
 /// Close synchronously, without reopening the cell.
@@ -188,7 +194,9 @@ pub unsafe fn prototype_method(
     info: &'static crate::JsFunctionInfo,
     arity: u32,
 ) {
-    js_perry_payload_proto_method(proto, name.as_ptr(), name.len(), info, arity);
+    unsafe {
+        js_perry_payload_proto_method(proto, name.as_ptr(), name.len(), info, arity);
+    }
 }
 /// Define an ordinary own field.
 pub fn own(owner: f64, key: &str, value: f64) {
@@ -217,8 +225,10 @@ pub unsafe fn get_attached<'a, T>(
     value: f64,
     vtable: &'static crate::native_stream::PayloadVTable,
 ) -> Option<&'a mut T> {
-    assert!(abi_matches(), "native payload ABI mismatch");
-    (js_perry_payload_get_attached(value, vtable) as *mut T).as_mut()
+    unsafe {
+        assert!(abi_matches(), "native payload ABI mismatch");
+        (js_perry_payload_get_attached(value, vtable) as *mut T).as_mut()
+    }
 }
 /// Does `value` carry a payload of the vtable's type, open or closed?
 pub fn has_attached(value: f64, vtable: &'static crate::native_stream::PayloadVTable) -> bool {
@@ -231,8 +241,10 @@ pub unsafe fn close_attached(
     value: f64,
     vtable: &'static crate::native_stream::PayloadVTable,
 ) -> bool {
-    assert!(abi_matches(), "native payload ABI mismatch");
-    js_perry_payload_close_attached(value, vtable) == 0
+    unsafe {
+        assert!(abi_matches(), "native payload ABI mismatch");
+        js_perry_payload_close_attached(value, vtable) == 0
+    }
 }
 
 unsafe extern "C" {
