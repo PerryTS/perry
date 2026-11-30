@@ -261,15 +261,34 @@ pub(super) extern "C" fn web_socket_send_thunk(
     this: crate::closure::JsThis,
     data: f64,
 ) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let data = scope.root_nanbox_f64(data);
     let id = connection_id(receiver(this));
     let state = ready_state_of(id);
     if state == CONNECTING {
         throw_dom_exception("Sent before connected.", "InvalidStateError");
     }
+    // WebIDL `(BufferSource or Blob or USVString)`: anything that is not
+    // bytes is sent as its string conversion (`send(null)` sends "null").
+    let value = data.get_nanbox_f64();
+    let is_bytes = crate::buffer::bytes::span(value, false).is_ok();
+    let blob = scope.root_nanbox_f64(crate::object::builtin_constructor_value("Blob"));
+    let is_blob = crate::object::instanceof::ordinary_has_instance_prototype_walk(
+        value,
+        blob.get_nanbox_f64(),
+    );
+    let payload =
+        if crate::value::JSValue::from_bits(value.to_bits()).is_any_string() || is_bytes || is_blob
+        {
+            value
+        } else {
+            crate::value::js_nanbox_string(crate::builtins::js_template_string_coerce(value) as i64)
+        };
+    let payload = scope.root_nanbox_f64(payload);
     let op = SEND_OP.load(Ordering::Acquire);
     if state < CLOSING && !op.is_null() {
         let op: SendOp = unsafe { std::mem::transmute(op) };
-        op(id, data);
+        op(id, payload.get_nanbox_f64());
     }
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
@@ -283,14 +302,15 @@ pub(super) extern "C" fn web_socket_close_thunk(
     let scope = crate::gc::RuntimeHandleScope::new();
     let obj = scope.root_raw_mut_ptr(receiver(this));
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
-    if code.to_bits() != crate::value::TAG_UNDEFINED {
-        let number = crate::builtins::js_number_coerce(code);
-        let valid = number.is_finite()
-            && (number.trunc() == 1000.0 || (3000.0..=4999.0).contains(&number.trunc()));
-        if !valid {
+    let code = if code.to_bits() == crate::value::TAG_UNDEFINED {
+        undefined
+    } else {
+        let number = crate::builtins::js_number_coerce(code).trunc();
+        if !(number == 1000.0 || (3000.0..=4999.0).contains(&number)) {
             throw_dom_exception("invalid code", "InvalidAccessError");
         }
-    }
+        number
+    };
     let reason = if reason.to_bits() == crate::value::TAG_UNDEFINED {
         scope.root_nanbox_f64(undefined)
     } else {
@@ -308,11 +328,6 @@ pub(super) extern "C" fn web_socket_close_thunk(
     let op = CLOSE_OP.load(Ordering::Acquire);
     if ready_state_of(id) < CLOSING && !op.is_null() {
         let op: CloseOp = unsafe { std::mem::transmute(op) };
-        let code = if code.to_bits() == crate::value::TAG_UNDEFINED {
-            undefined
-        } else {
-            crate::builtins::js_number_coerce(code).trunc()
-        };
         op(id, code, reason.get_nanbox_f64());
     }
     undefined

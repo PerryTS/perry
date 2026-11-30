@@ -47,7 +47,11 @@ const server = net.createServer((socket) => {
     }
     for (let f = readFrame(buf); f; f = readFrame(buf)) {
       buf = buf.subarray(f.size);
-      if (f.opcode === 1) socket.write(frame(1, Buffer.from("echo:" + f.payload.toString())));
+      if (f.opcode === 1 && f.payload.toString() === "burst") {
+        socket.write(Buffer.concat([frame(1, Buffer.from("one")), frame(1, Buffer.from("two"))]));
+      } else if (f.opcode === 1) {
+        socket.write(frame(1, Buffer.from("echo:" + f.payload.toString())));
+      }
       if (f.opcode === 8) {
         socket.write(frame(8, f.payload));
         socket.end();
@@ -79,9 +83,24 @@ function errors() {
   }
 }
 
-function refused(port: number) {
+function closedEarly(port: number) {
   return new Promise<void>((resolve) => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/`);
+    ws.onopen = () => console.log("early open");
+    ws.onerror = (e) => console.log("early error", e.type, ws.readyState);
+    ws.onclose = (e) => {
+      console.log("early close", e.code, e.wasClean, ws.readyState);
+      resolve();
+    };
+    ws.close();
+    console.log("early close() returned");
+  });
+}
+
+function refused(port: number) {
+  return new Promise<void>((resolve) => {
+    const Ctor = WebSocket;
+    const ws = new Ctor(`ws://127.0.0.1:${port}/`);
     ws.onerror = (e) => console.log("refused error", e.type, ws.readyState);
     ws.onclose = (e) => {
       console.log("refused close", e.code, JSON.stringify(e.reason), e.wasClean, ws.readyState);
@@ -112,8 +131,12 @@ server.listen(0, "127.0.0.1", () => {
   ws.onmessage = function (this: WebSocket, e) {
     console.log("onmessage", e.data, this === ws, e.target === ws, e instanceof MessageEvent, e.origin.replace(String(port), "PORT"));
     messages++;
-    if (messages === 1) ws.send("hello");
-    if (messages === 2) ws.close(4000, "done");
+    if (messages === 1) {
+      ws.send("hello");
+      ws.send(null as any);
+    }
+    if (messages === 3) ws.send("burst");
+    if (messages === 4) ws.close(4000, "done");
   };
   ws.onopen = () => console.log("replaced open handler ran");
   ws.addEventListener("open", () => console.log("open listener"));
@@ -121,9 +144,13 @@ server.listen(0, "127.0.0.1", () => {
     console.log("open", e.type, this === ws, e.target === ws, ws.readyState, JSON.stringify(ws.protocol));
   };
   ws.onclose = (e) => {
-    console.log("close", e instanceof CloseEvent, e.code, e.reason, e.wasClean, ws.readyState);
-    server.close();
-    refused(port).then(() => console.log("done"));
+    console.log("close", e instanceof CloseEvent, e.code, e.reason, e.wasClean, ws.readyState, messages);
+    closedEarly(port)
+      .then(() => {
+        server.close();
+        return refused(port);
+      })
+      .then(() => console.log("done"));
   };
   console.log("close after open is", typeof ws.close, ws.close.length, ws.send.length);
 });

@@ -99,8 +99,20 @@ extern "C" fn send(id: f64, data: f64) {
     js_ws_send_value(id as i64, data, f64::from_bits(JsValue::UNDEFINED.bits()));
 }
 
+/// Closing a connection that is not established yet fails it: Node fires
+/// `error` and then `close` 1006 before `close()` returns.
 extern "C" fn close(id: f64, code: f64, reason: f64) {
-    js_ws_close_with(id as i64, code, reason);
+    let ws_id = id as usize;
+    if !abandon_connecting(ws_id) {
+        js_ws_close_with(id as i64, code, reason);
+        return;
+    }
+    deliver(&PendingWsEvent::Error(ws_id, String::new()));
+    deliver(&PendingWsEvent::Close(
+        ws_id,
+        codec::CLOSE_ABNORMAL,
+        String::new(),
+    ));
 }
 
 /// The instance client `ws_id` belongs to, when it is a global WebSocket's.
@@ -130,6 +142,17 @@ pub(crate) fn deliver(event: &PendingWsEvent) -> bool {
     };
     let scope = TransientRootScope::enter();
     let target = scope.root_nanbox(object);
+    if matches!(event, PendingWsEvent::Error(..) | PendingWsEvent::Close(..)) {
+        // `error` and `close` are dispatched on a CLOSED socket.
+        if let Some(c) = WS_CONNECTIONS.lock().unwrap().get_mut(&ws_id) {
+            c.is_open = false;
+            c.is_closed = true;
+        }
+    }
+    if matches!(event, PendingWsEvent::Message(..)) && js_ws_ready_state(ws_id as i64) != 1.0 {
+        // A message queued before `close()` is dropped, not dispatched.
+        return true;
+    }
     match event {
         PendingWsEvent::Open(_) => {
             let protocol = WS_CONNECTIONS
