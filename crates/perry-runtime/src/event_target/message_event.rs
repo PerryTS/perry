@@ -29,11 +29,13 @@ pub(super) fn option(value: f64, name: &[u8]) -> f64 {
     })
 }
 
-fn dom_string(value: f64, field: &str) -> *mut StringHeader {
+/// WebIDL `DOMString` conversion for `interface`'s constructor argument or
+/// dictionary member `field`: a Symbol is a TypeError.
+pub(super) fn dom_string(value: f64, interface: &str, field: &str) -> *mut StringHeader {
     let raw = crate::value::js_nanbox_get_pointer(value) as usize;
     if JSValue::from_bits(value.to_bits()).is_pointer() && crate::symbol::is_registered_symbol(raw)
     {
-        throw_type_error(&format!("MessageEvent constructor: {field} is a symbol, which cannot be converted to a DOMString."));
+        throw_type_error(&format!("{interface} constructor: {field} is a symbol, which cannot be converted to a DOMString."));
     }
     crate::builtins::js_template_string_coerce(value)
 }
@@ -133,7 +135,8 @@ pub(crate) fn construct(args: &[f64]) -> f64 {
         .get(1)
         .map_or(undefined_value(), |v| v.get_nanbox_f64());
     let options = scope.root_nanbox_f64(options);
-    let event_type = scope.root_string_ptr(dom_string(args[0].get_nanbox_f64(), "type"));
+    let event_type =
+        scope.root_string_ptr(dom_string(args[0].get_nanbox_f64(), "MessageEvent", "type"));
     if !crate::collection_iter::is_null_or_undefined(options.get_nanbox_f64())
         && !is_entry_object(options.get_nanbox_f64())
     {
@@ -156,7 +159,7 @@ pub(crate) fn construct(args: &[f64]) -> f64 {
         strings.push(scope.root_string_ptr(if is_undefined(value) {
             key(b"")
         } else {
-            dom_string(value, std::str::from_utf8(name).unwrap())
+            dom_string(value, "MessageEvent", std::str::from_utf8(name).unwrap())
         }));
     }
     let ports = option(options.get_nanbox_f64(), b"ports");
