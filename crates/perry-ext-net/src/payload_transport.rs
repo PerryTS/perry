@@ -213,28 +213,35 @@ impl Drop for AccountSocket {
 }
 
 pub(crate) unsafe fn account_socket(link: OwnerLink) {
-    let Ok(payload) = socket_ptr(link) else {
-        return;
-    };
-    account_socket_proven(&mut *payload, link);
+    unsafe {
+        let Ok(payload) = socket_ptr(link) else {
+            return;
+        };
+        account_socket_proven(&mut *payload, link);
+    }
 }
 /// Restate retained bytes without repeating a live payload proof.
 pub(crate) unsafe fn account_socket_proven(payload: &mut SocketPayload, link: OwnerLink) {
-    let fields = payload.ext.retained_bytes();
-    let bytes = std::mem::size_of::<SocketPayload>()
-        + fields
-        + tl::link_retained_bytes(&mut payload.core, link);
-    np::link_set_external_bytes(link, &SOCKET, bytes);
+    unsafe {
+        let fields = payload.ext.retained_bytes();
+        let bytes = std::mem::size_of::<SocketPayload>()
+            + fields
+            + tl::link_retained_bytes(&mut payload.core, link);
+        np::link_set_external_bytes(link, &SOCKET, bytes);
+    }
 }
 pub(crate) unsafe fn account_server(link: OwnerLink) {
-    let Ok(payload) = server_ptr(link) else {
-        return;
-    };
-    let fields = (*payload).ext.path.as_ref().map_or(0, String::capacity);
-    let core = std::ptr::addr_of_mut!((*payload).core);
-    let bytes =
-        std::mem::size_of::<ServerPayload>() + fields + tl::link_retained_bytes(&mut *core, link);
-    np::link_set_external_bytes(link, &SERVER, bytes);
+    unsafe {
+        let Ok(payload) = server_ptr(link) else {
+            return;
+        };
+        let fields = (*payload).ext.path.as_ref().map_or(0, String::capacity);
+        let core = std::ptr::addr_of_mut!((*payload).core);
+        let bytes = std::mem::size_of::<ServerPayload>()
+            + fields
+            + tl::link_retained_bytes(&mut *core, link);
+        np::link_set_external_bytes(link, &SERVER, bytes);
+    }
 }
 
 unsafe extern "C" {
@@ -355,10 +362,10 @@ pub(crate) fn server_link(owner: f64) -> Result<OwnerLink, PayloadMiss> {
 /// A rooted owner or an outstanding driver ref keeps this checked cell alive.
 /// End each projected borrow before JS, release or reopen.
 pub(crate) unsafe fn socket_ptr(link: OwnerLink) -> Result<*mut SocketPayload, PayloadMiss> {
-    np::link_payload_ptr(link, &SOCKET)
+    unsafe { np::link_payload_ptr(link, &SOCKET) }
 }
 pub(crate) unsafe fn server_ptr(link: OwnerLink) -> Result<*mut ServerPayload, PayloadMiss> {
-    np::link_payload_ptr(link, &SERVER)
+    unsafe { np::link_payload_ptr(link, &SERVER) }
 }
 
 pub(crate) fn own_get(owner: f64, key: &str) -> f64 {
@@ -398,49 +405,55 @@ pub(crate) fn record_set(record: f64, key: &str, value: f64) {
 /// JS state follows the owner through moving collections and survives release.
 /// Callers root the result before any later allocation.
 pub(crate) unsafe fn socket_state(link: OwnerLink, create: bool) -> f64 {
-    np::link_js_state(link, &SOCKET, create)
+    unsafe { np::link_js_state(link, &SOCKET, create) }
 }
 pub(crate) unsafe fn server_state(link: OwnerLink, create: bool) -> f64 {
-    np::link_js_state(link, &SERVER, create)
+    unsafe { np::link_js_state(link, &SERVER, create) }
 }
 
 /// Disjoint projection of the opaque core. No borrow of SocketFields remains
 /// alive while the driver runs or a completion reaches a binding sink.
 pub(crate) unsafe fn socket_core(link: OwnerLink) -> Result<*mut tl::TransportCore, PayloadMiss> {
-    Ok(std::ptr::addr_of_mut!((*socket_ptr(link)?).core))
+    unsafe { Ok(std::ptr::addr_of_mut!((*socket_ptr(link)?).core)) }
 }
 pub(crate) unsafe fn server_core(link: OwnerLink) -> Result<*mut tl::TransportCore, PayloadMiss> {
-    Ok(std::ptr::addr_of_mut!((*server_ptr(link)?).core))
+    unsafe { Ok(std::ptr::addr_of_mut!((*server_ptr(link)?).core)) }
 }
 
 pub(crate) unsafe fn reopen_socket(link: OwnerLink, route: u8) -> Result<(), np::AttachMiss> {
-    np::attach_link(
-        link,
-        &SOCKET,
-        SocketPayload::new(route, SocketFields::default()),
-        std::mem::size_of::<SocketPayload>(),
-    )
+    unsafe {
+        np::attach_link(
+            link,
+            &SOCKET,
+            SocketPayload::new(route, SocketFields::default()),
+            std::mem::size_of::<SocketPayload>(),
+        )
+    }
 }
 pub(crate) unsafe fn reopen_server(
     link: OwnerLink,
     route: u8,
     fields: ServerFields,
 ) -> Result<(), np::AttachMiss> {
-    let bytes =
-        std::mem::size_of::<ServerPayload>() + fields.path.as_ref().map_or(0, String::capacity);
-    np::attach_link(link, &SERVER, ServerPayload::new(route, fields), bytes)
+    unsafe {
+        let bytes =
+            std::mem::size_of::<ServerPayload>() + fields.path.as_ref().map_or(0, String::capacity);
+        np::attach_link(link, &SERVER, ServerPayload::new(route, fields), bytes)
+    }
 }
 
 /// Route changes keep the same handle, multishot read and cell. The caller
 /// owns the ordinary parser/codec edge and releases it after this store.
 pub(crate) unsafe fn set_route(link: OwnerLink, route: u8) -> Result<(), tl::NetError> {
-    let core = socket_core(link).map_err(|_| tl::NetError {
-        code: "EBADF".into(),
-        syscall: "route".into(),
-        errno: -9,
-        no_loop: false,
-    })?;
-    tl::link_set_route(&mut *core, link, route)
+    unsafe {
+        let core = socket_core(link).map_err(|_| tl::NetError {
+            code: "EBADF".into(),
+            syscall: "route".into(),
+            errno: -9,
+            no_loop: false,
+        })?;
+        tl::link_set_route(&mut *core, link, route)
+    }
 }
 
 // Dropping any field above is memory-only. Driver close belongs to explicit

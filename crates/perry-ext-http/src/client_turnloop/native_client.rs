@@ -463,26 +463,28 @@ unsafe extern "C" fn http_socket_closed(
     _: perry_ffi::JsThis,
     _: f64,
 ) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    let error = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
-    let state = scope.root_nanbox(net::state(owner.get()));
-    net::remove_listener(owner.get(), "error", error.get());
-    // A previous listener may already have reopened the Socket and installed
-    // another handler. Remove only the handler this closure actually owns.
-    if net::record_get(state.get(), "httpErrorListener").to_bits() == error.get().to_bits() {
-        net::own_set(
-            state.get(),
-            "httpErrorListener",
-            f64::from_bits(JsValue::UNDEFINED.bits()),
-        );
-        net::own_set(
-            state.get(),
-            "httpCloseListener",
-            f64::from_bits(JsValue::UNDEFINED.bits()),
-        );
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let error = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
+        let state = scope.root_nanbox(net::state(owner.get()));
+        net::remove_listener(owner.get(), "error", error.get());
+        // A previous listener may already have reopened the Socket and installed
+        // another handler. Remove only the handler this closure actually owns.
+        if net::record_get(state.get(), "httpErrorListener").to_bits() == error.get().to_bits() {
+            net::own_set(
+                state.get(),
+                "httpErrorListener",
+                f64::from_bits(JsValue::UNDEFINED.bits()),
+            );
+            net::own_set(
+                state.get(),
+                "httpCloseListener",
+                f64::from_bits(JsValue::UNDEFINED.bits()),
+            );
+        }
+        f64::from_bits(JsValue::UNDEFINED.bits())
     }
-    f64::from_bits(JsValue::UNDEFINED.bits())
 }
 
 fn attach_http_errors(socket: &RootedSocket) {

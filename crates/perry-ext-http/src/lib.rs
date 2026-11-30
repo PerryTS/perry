@@ -29,6 +29,7 @@
 //!   `ClientRequestHandle` or `IncomingMessageHandle` live and rewrites
 //!   moved pointers after copied-minor GC so a malloc-triggered sweep
 //!   between scheduling and tick can't free them (issue #35 pattern).
+#![deny(unsafe_op_in_unsafe_fn)]
 
 mod agent;
 pub use agent::*;
@@ -539,31 +540,35 @@ unsafe impl Sync for IncomingMessageHandle {}
 // ------------------------------------------------------------------
 
 unsafe fn read_str(ptr: *const StringHeader) -> Option<String> {
-    let h = JsString::from_raw(ptr as *mut StringHeader);
-    perry_ffi::read_string(h).map(String::from)
+    unsafe {
+        let h = JsString::from_raw(ptr as *mut StringHeader);
+        perry_ffi::read_string(h).map(String::from)
+    }
 }
 
 /// Pull a string out of a NaN-boxed JS value, accepting STRING_TAG,
 /// POINTER_TAG (some heap strings come in tagged this way) and bare
 /// raw pointers (legacy codegen path).
 unsafe fn extract_string_value(val_f64: f64) -> Option<String> {
-    let bits = val_f64.to_bits();
-    let upper = bits >> 48;
-    if upper == 0x7FF9 {
-        // Inline SSO string (#11519).
-        return JsValue::from_bits(bits).to_owned_string();
+    unsafe {
+        let bits = val_f64.to_bits();
+        let upper = bits >> 48;
+        if upper == 0x7FF9 {
+            // Inline SSO string (#11519).
+            return JsValue::from_bits(bits).to_owned_string();
+        }
+        let ptr: *const StringHeader = if upper == 0x7FFF || upper == 0x7FFD {
+            (bits & PTR_MASK) as *const StringHeader
+        } else if upper == 0 && bits >= 0x10000 {
+            bits as *const StringHeader
+        } else {
+            return None;
+        };
+        if ptr.is_null() {
+            return None;
+        }
+        read_str(ptr)
     }
-    let ptr: *const StringHeader = if upper == 0x7FFF || upper == 0x7FFD {
-        (bits & PTR_MASK) as *const StringHeader
-    } else if upper == 0 && bits >= 0x10000 {
-        bits as *const StringHeader
-    } else {
-        return None;
-    };
-    if ptr.is_null() {
-        return None;
-    }
-    read_str(ptr)
 }
 
 fn is_string_value(val: f64) -> bool {
@@ -826,90 +831,95 @@ unsafe fn note_connect_options(handle: Handle, opts_f64: f64) {
 }
 
 unsafe fn note_agent_false(handle: Handle, opts_f64: f64) {
-    if is_string_value(opts_f64) || !agent::agent_is_false(opts_f64) {
-        return;
+    unsafe {
+        if is_string_value(opts_f64) || !agent::agent_is_false(opts_f64) {
+            return;
+        }
+        with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
+            request.agent_false = true;
+        });
     }
-    with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
-        request.agent_false = true;
-    });
 }
 
 unsafe fn attach_tls_options(handle: Handle, opts_f64: f64) {
-    let mut tls = tls_client::parse_tls_options(opts_f64);
-    let agent_handle =
-        with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.agent_handle).unwrap_or(0);
-    if agent_handle != 0 {
-        agent::merge_tls_defaults(agent_handle, &mut tls);
-    }
-    if tls.servername.is_none() {
-        tls.servername = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-            req.headers
-                .iter()
-                .find(|(name, _)| name.eq_ignore_ascii_case("host"))
-                .and_then(|(_, value)| tls_servername_from_host_header(value))
-        })
-        .flatten();
-    }
-    let snapshot = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-        req.tls = tls.clone();
-        (
-            req.url.clone(),
-            req.socket_handle,
-            req.agent_handle,
-            req.agent_key.clone(),
-        )
-    });
-    let Some((url, socket, agent_handle, agent_key)) = snapshot else {
-        return;
-    };
-    if !url.starts_with("https://") || socket == 0 {
-        return;
-    }
-    let parsed_url = url::Url::parse(&url).ok();
-    let fallback_servername = parsed_url
-        .as_ref()
-        .and_then(|url| url.host_str().map(String::from));
-    let server_port = parsed_url
-        .as_ref()
-        .and_then(url::Url::port_or_known_default)
-        .unwrap_or(443);
-    let callback_host = tls
-        .servername
-        .as_deref()
-        .or(fallback_servername.as_deref())
-        .unwrap_or("");
-    let (session_id, reused) =
-        agent::tls_session_for_request(agent_handle, &agent_key, server_port);
-    if !(tls.check_server_identity_from_agent && reused) {
-        if let Some(error) = tls_client::check_server_identity_error(&tls, callback_host) {
-            with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-                req.preflight_error = Some(error);
-            });
+    unsafe {
+        let mut tls = tls_client::parse_tls_options(opts_f64);
+        let agent_handle =
+            with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.agent_handle)
+                .unwrap_or(0);
+        if agent_handle != 0 {
+            agent::merge_tls_defaults(agent_handle, &mut tls);
         }
-    }
-    let authorized = tls.reject_unauthorized != Some(false)
-        && !perry_ffi::node_tls_client_environment().accepts_invalid_certificates();
-    let servername = tls.servername.as_ref().or(fallback_servername.as_ref());
-    let (servername_ptr, servername_len) = servername
-        .map(|value| (value.as_ptr(), value.len()))
-        .unwrap_or((std::ptr::null(), 0));
-    let peer_certificate_cn = tls_client::internal_https_peer_certificate_cn_for_url(&url);
-    let (peer_certificate_cn_ptr, peer_certificate_cn_len) = peer_certificate_cn
-        .as_ref()
-        .map(|value| (value.as_ptr(), value.len()))
-        .unwrap_or((std::ptr::null(), 0));
-    perry_ext_net::js_ext_net_set_tls_metadata(
-        socket,
-        i32::from(authorized),
-        servername_ptr,
-        servername_len,
-        peer_certificate_cn_ptr,
-        peer_certificate_cn_len,
-        session_id,
-        i32::from(reused),
-    );
-    if !reused {
-        agent::emit_client_keylog(agent_handle, socket);
+        if tls.servername.is_none() {
+            tls.servername = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+                req.headers
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case("host"))
+                    .and_then(|(_, value)| tls_servername_from_host_header(value))
+            })
+            .flatten();
+        }
+        let snapshot = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+            req.tls = tls.clone();
+            (
+                req.url.clone(),
+                req.socket_handle,
+                req.agent_handle,
+                req.agent_key.clone(),
+            )
+        });
+        let Some((url, socket, agent_handle, agent_key)) = snapshot else {
+            return;
+        };
+        if !url.starts_with("https://") || socket == 0 {
+            return;
+        }
+        let parsed_url = url::Url::parse(&url).ok();
+        let fallback_servername = parsed_url
+            .as_ref()
+            .and_then(|url| url.host_str().map(String::from));
+        let server_port = parsed_url
+            .as_ref()
+            .and_then(url::Url::port_or_known_default)
+            .unwrap_or(443);
+        let callback_host = tls
+            .servername
+            .as_deref()
+            .or(fallback_servername.as_deref())
+            .unwrap_or("");
+        let (session_id, reused) =
+            agent::tls_session_for_request(agent_handle, &agent_key, server_port);
+        if !(tls.check_server_identity_from_agent && reused) {
+            if let Some(error) = tls_client::check_server_identity_error(&tls, callback_host) {
+                with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+                    req.preflight_error = Some(error);
+                });
+            }
+        }
+        let authorized = tls.reject_unauthorized != Some(false)
+            && !perry_ffi::node_tls_client_environment().accepts_invalid_certificates();
+        let servername = tls.servername.as_ref().or(fallback_servername.as_ref());
+        let (servername_ptr, servername_len) = servername
+            .map(|value| (value.as_ptr(), value.len()))
+            .unwrap_or((std::ptr::null(), 0));
+        let peer_certificate_cn = tls_client::internal_https_peer_certificate_cn_for_url(&url);
+        let (peer_certificate_cn_ptr, peer_certificate_cn_len) = peer_certificate_cn
+            .as_ref()
+            .map(|value| (value.as_ptr(), value.len()))
+            .unwrap_or((std::ptr::null(), 0));
+        perry_ext_net::js_ext_net_set_tls_metadata(
+            socket,
+            i32::from(authorized),
+            servername_ptr,
+            servername_len,
+            peer_certificate_cn_ptr,
+            peer_certificate_cn_len,
+            session_id,
+            i32::from(reused),
+        );
+        if !reused {
+            agent::emit_client_keylog(agent_handle, socket);
+        }
     }
 }
 
@@ -956,39 +966,42 @@ unsafe fn invoke_create_socket(
     host: &str,
     port: u16,
 ) {
-    let cs = agent::create_socket_override(agent_handle);
-    if cs == 0 {
-        return;
-    }
-    let scope = perry_ffi::TransientRootScope::enter();
-    let cs = scope.root_addr(cs);
-    // The continuation declares 2 parameters (its info), so a 1-arg
-    // `cb(err)` pads the socket slot with `undefined` instead of reading an
-    // uninitialized register for the second parameter.
-    let cb = perry_ffi::alloc_closure(&HTTP_CREATE_SOCKET_CB_INFO, 1);
-    if cb.is_null() {
-        return;
-    }
-    // Capture the ClientRequest as a handle word: the continuation re-reads its
-    // method/url/headers/body to resume dispatch, and the word keeps naming the
-    // request to the trace, so its id is not reissued while it may call back.
-    let cb_val = scope.root_nanbox(f64::from_bits(
-        POINTER_TAG | (cb as usize as u64 & PTR_MASK),
-    ));
-    let cb = (cb_val.get().to_bits() & PTR_MASK) as *mut perry_ffi::ClosureHeader;
-    perry_ffi::set_closure_capture_f64(cb, 0, client_payloads::handle_capture(request_handle));
-    let req_val = f64::from_bits(
-        perry_ffi::JsValue::from_object_ptr(request_handle as usize as *mut u8).bits(),
-    );
-    let options = scope.root_nanbox(agent::build_connect_options(Some(agent_handle), host, port));
+    unsafe {
+        let cs = agent::create_socket_override(agent_handle);
+        if cs == 0 {
+            return;
+        }
+        let scope = perry_ffi::TransientRootScope::enter();
+        let cs = scope.root_addr(cs);
+        // The continuation declares 2 parameters (its info), so a 1-arg
+        // `cb(err)` pads the socket slot with `undefined` instead of reading an
+        // uninitialized register for the second parameter.
+        let cb = perry_ffi::alloc_closure(&HTTP_CREATE_SOCKET_CB_INFO, 1);
+        if cb.is_null() {
+            return;
+        }
+        // Capture the ClientRequest as a handle word: the continuation re-reads its
+        // method/url/headers/body to resume dispatch, and the word keeps naming the
+        // request to the trace, so its id is not reissued while it may call back.
+        let cb_val = scope.root_nanbox(f64::from_bits(
+            POINTER_TAG | (cb as usize as u64 & PTR_MASK),
+        ));
+        let cb = (cb_val.get().to_bits() & PTR_MASK) as *mut perry_ffi::ClosureHeader;
+        perry_ffi::set_closure_capture_f64(cb, 0, client_payloads::handle_capture(request_handle));
+        let req_val = f64::from_bits(
+            perry_ffi::JsValue::from_object_ptr(request_handle as usize as *mut u8).bits(),
+        );
+        let options =
+            scope.root_nanbox(agent::build_connect_options(Some(agent_handle), host, port));
 
-    let closure = JsClosure::from_raw(cs.get() as *const RawClosureHeader);
-    closure.call3(
-        perry_ffi::JsThis::UNDEFINED,
-        req_val,
-        options.get(),
-        cb_val.get(),
-    );
+        let closure = JsClosure::from_raw(cs.get() as *const RawClosureHeader);
+        closure.call3(
+            perry_ffi::JsThis::UNDEFINED,
+            req_val,
+            options.get(),
+            cb_val.get(),
+        );
+    }
 }
 
 /// Continuation for a `createSocket` override's `cb(err, socket)` callback.
@@ -1003,75 +1016,77 @@ unsafe extern "C" fn http_create_socket_cb(
     err: f64,
     socket: f64,
 ) -> f64 {
-    let request_handle = client_payloads::capture_handle_at(closure, 0);
+    unsafe {
+        let request_handle = client_payloads::capture_handle_at(closure, 0);
 
-    // Node calls `cb(err)` on failure, `cb(null, socket)` on success.
-    let err_bits = err.to_bits();
-    if err_bits != TAG_UNDEFINED && err_bits != TAG_NULL {
-        // Use the value only when it's genuinely a string (STRING_TAG); an
-        // `Error` object is a POINTER_TAG value that `extract_string_value`
-        // would misread as a `StringHeader`. Surfacing a full Error object on
-        // the request's `'error'` event would need object introspection Perry
-        // doesn't expose to this crate yet — a generic message keeps the event
-        // firing without a bogus read.
-        let error_message = if err_bits >> 48 == 0x7FFF {
-            extract_string_value(err).unwrap_or_else(|| "socket creation failed".to_string())
+        // Node calls `cb(err)` on failure, `cb(null, socket)` on success.
+        let err_bits = err.to_bits();
+        if err_bits != TAG_UNDEFINED && err_bits != TAG_NULL {
+            // Use the value only when it's genuinely a string (STRING_TAG); an
+            // `Error` object is a POINTER_TAG value that `extract_string_value`
+            // would misread as a `StringHeader`. Surfacing a full Error object on
+            // the request's `'error'` event would need object introspection Perry
+            // doesn't expose to this crate yet — a generic message keeps the event
+            // firing without a bogus read.
+            let error_message = if err_bits >> 48 == 0x7FFF {
+                extract_string_value(err).unwrap_or_else(|| "socket creation failed".to_string())
+            } else {
+                "socket creation failed".to_string()
+            };
+            push_event(PendingHttpEvent::Error {
+                request_handle,
+                error_message,
+            });
+            return f64::from_bits(TAG_UNDEFINED);
+        }
+
+        let bits = socket.to_bits();
+        let upper = bits >> 48;
+        let socket_id = if upper == 0x7FFD {
+            (bits & PTR_MASK) as i64
+        } else if upper == 0 && bits >= 0x10000 {
+            bits as i64
         } else {
-            "socket creation failed".to_string()
+            0
         };
-        push_event(PendingHttpEvent::Error {
-            request_handle,
-            error_message,
-        });
-        return f64::from_bits(TAG_UNDEFINED);
-    }
+        if perry_ext_net::native_transport::socket_link(f64::from_bits(
+            JsValue::from_object_ptr(socket_id as *mut u8).bits(),
+        ))
+        .is_err()
+        {
+            push_event(PendingHttpEvent::Error {
+                request_handle,
+                error_message: "agent.createSocket callback did not provide a socket".to_string(),
+            });
+            return f64::from_bits(TAG_UNDEFINED);
+        }
 
-    let bits = socket.to_bits();
-    let upper = bits >> 48;
-    let socket_id = if upper == 0x7FFD {
-        (bits & PTR_MASK) as i64
-    } else if upper == 0 && bits >= 0x10000 {
-        bits as i64
-    } else {
-        0
-    };
-    if perry_ext_net::native_transport::socket_link(f64::from_bits(
-        JsValue::from_object_ptr(socket_id as *mut u8).bits(),
-    ))
-    .is_err()
-    {
-        push_event(PendingHttpEvent::Error {
-            request_handle,
-            error_message: "agent.createSocket callback did not provide a socket".to_string(),
+        // The request fields were cloned (not cleared) by `request_end`, so they're
+        // still readable on the handle — re-snapshot and drive the exchange.
+        let snap = with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
+            (
+                req.method.clone(),
+                req.url.clone(),
+                req.headers.clone(),
+                req.body.clone(),
+                req.timeout_ms,
+            )
         });
-        return f64::from_bits(TAG_UNDEFINED);
+        if let Some((method, url, headers, body, timeout_ms)) = snap {
+            // Attach raw mode on the main thread before the async task runs, to
+            // close the same data race the `createConnection` path guards against.
+            client_connect_override::dispatch_request_over_socket(
+                request_handle,
+                method,
+                url,
+                headers,
+                body,
+                timeout_ms,
+                socket_id,
+            );
+        }
+        f64::from_bits(TAG_UNDEFINED)
     }
-
-    // The request fields were cloned (not cleared) by `request_end`, so they're
-    // still readable on the handle — re-snapshot and drive the exchange.
-    let snap = with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
-        (
-            req.method.clone(),
-            req.url.clone(),
-            req.headers.clone(),
-            req.body.clone(),
-            req.timeout_ms,
-        )
-    });
-    if let Some((method, url, headers, body, timeout_ms)) = snap {
-        // Attach raw mode on the main thread before the async task runs, to
-        // close the same data race the `createConnection` path guards against.
-        client_connect_override::dispatch_request_over_socket(
-            request_handle,
-            method,
-            url,
-            headers,
-            body,
-            timeout_ms,
-            socket_id,
-        );
-    }
-    f64::from_bits(TAG_UNDEFINED)
 }
 
 // ------------------------------------------------------------------
@@ -1079,65 +1094,67 @@ unsafe extern "C" fn http_create_socket_cb(
 // ------------------------------------------------------------------
 
 unsafe fn request_common(arg_f64: f64, callback: i64, default_protocol: &str) -> Handle {
-    let scope = perry_ffi::TransientRootScope::enter();
-    let arg = scope.root_nanbox(arg_f64);
-    let callback = scope.root_addr(callback);
-    ensure_gc_scanner_registered();
-    // Issue #769 — accept either a URL string or an options object. Mirrors
-    // the dispatch in `get_common` so `http.request("http://…", cb)` works
-    // the same as `http.request({ host, port, path }, cb)`.
-    let (method, url, headers, timeout, agent_handle) = if is_string_value(arg.get()) {
-        let raw = extract_string_value(arg.get()).unwrap_or_default();
-        validate_client_url_string(&raw); // #4907
-        let url = if raw.starts_with("http://") || raw.starts_with("https://") {
-            raw
-        } else if !raw.is_empty() {
-            format!("{}://{}", default_protocol, raw)
+    unsafe {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let arg = scope.root_nanbox(arg_f64);
+        let callback = scope.root_addr(callback);
+        ensure_gc_scanner_registered();
+        // Issue #769 — accept either a URL string or an options object. Mirrors
+        // the dispatch in `get_common` so `http.request("http://…", cb)` works
+        // the same as `http.request({ host, port, path }, cb)`.
+        let (method, url, headers, timeout, agent_handle) = if is_string_value(arg.get()) {
+            let raw = extract_string_value(arg.get()).unwrap_or_default();
+            validate_client_url_string(&raw); // #4907
+            let url = if raw.starts_with("http://") || raw.starts_with("https://") {
+                raw
+            } else if !raw.is_empty() {
+                format!("{}://{}", default_protocol, raw)
+            } else {
+                String::new()
+            };
+            ("GET".to_string(), url, HashMap::new(), None, 0)
         } else {
-            String::new()
+            let opts = parse_options_object(arg.get()).unwrap_or(serde_json::Value::Null);
+            validate_client_options(&opts, default_protocol); // #4907
+            let method = method_from_options(&opts);
+            let url = url_from_options(&opts, default_protocol);
+            let headers = headers_from_options(&opts);
+            let timeout = timeout_from_options(&opts);
+            // #2154: `options.agent` doesn't survive the JSON round-trip
+            // (pointer-tagged values get dropped) — read the field straight
+            // off the NaN-boxed object instead.
+            let agent_handle = agent::agent_handle_from_options(arg.get()).unwrap_or(0);
+            (method, url, headers, timeout, agent_handle)
         };
-        ("GET".to_string(), url, HashMap::new(), None, 0)
-    } else {
-        let opts = parse_options_object(arg.get()).unwrap_or(serde_json::Value::Null);
-        validate_client_options(&opts, default_protocol); // #4907
-        let method = method_from_options(&opts);
-        let url = url_from_options(&opts, default_protocol);
-        let headers = headers_from_options(&opts);
-        let timeout = timeout_from_options(&opts);
-        // #2154: `options.agent` doesn't survive the JSON round-trip
-        // (pointer-tagged values get dropped) — read the field straight
-        // off the NaN-boxed object instead.
-        let agent_handle = agent::agent_handle_from_options(arg.get()).unwrap_or(0);
-        (method, url, headers, timeout, agent_handle)
-    };
-    let agent_handle = if default_protocol == "https" {
-        agent::resolve_https_agent_handle(agent_handle)
-    } else {
-        agent_handle
-    };
-    let agent_key = agent::request_key_from_options(agent_handle, arg.get(), &url);
-    let request_create_connection = agent::request_create_connection_from_options(arg.get()); // #10469
-    let handle = make_request_handle(
-        method,
-        url,
-        headers,
-        timeout,
-        callback.get(),
-        agent_handle,
-        agent_key,
-        request_create_connection,
-    );
-    client_abort::attach_request_signal(handle, arg.get());
-    note_connect_options(handle, arg.get());
-    note_agent_false(handle, arg.get()); // #11452
-    attach_tls_options(handle, arg.get()); // #4906
-    continue_client::defer_arm(handle); // #5080 (next-tick head flush)
-    handle
+        let agent_handle = if default_protocol == "https" {
+            agent::resolve_https_agent_handle(agent_handle)
+        } else {
+            agent_handle
+        };
+        let agent_key = agent::request_key_from_options(agent_handle, arg.get(), &url);
+        let request_create_connection = agent::request_create_connection_from_options(arg.get()); // #10469
+        let handle = make_request_handle(
+            method,
+            url,
+            headers,
+            timeout,
+            callback.get(),
+            agent_handle,
+            agent_key,
+            request_create_connection,
+        );
+        client_abort::attach_request_signal(handle, arg.get());
+        note_connect_options(handle, arg.get());
+        note_agent_false(handle, arg.get()); // #11452
+        attach_tls_options(handle, arg.get()); // #4906
+        continue_client::defer_arm(handle); // #5080 (next-tick head flush)
+        handle
+    }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_request(opts_f64: f64, callback_i64: i64) -> Handle {
-    request_common(opts_f64, callback_i64, "http")
+    unsafe { request_common(opts_f64, callback_i64, "http") }
 }
 
 /// `new http.ClientRequest(options)` (#4904). Perry's client model defers
@@ -1148,74 +1165,76 @@ pub unsafe extern "C" fn js_http_request(opts_f64: f64, callback_i64: i64) -> Ha
 /// as `/` through the surface.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_client_request_standalone_new(opts_f64: f64) -> Handle {
-    request_common(opts_f64, 0, "http")
+    unsafe { request_common(opts_f64, 0, "http") }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_request(opts_f64: f64, callback_i64: i64) -> Handle {
-    request_common(opts_f64, callback_i64, "https")
+    unsafe { request_common(opts_f64, callback_i64, "https") }
 }
 
 unsafe fn get_common(arg_f64: f64, callback: i64, default_protocol: &str) -> Handle {
-    let scope = perry_ffi::TransientRootScope::enter();
-    let arg = scope.root_nanbox(arg_f64);
-    let callback = scope.root_addr(callback);
-    ensure_gc_scanner_registered();
-    let (url, headers, timeout, agent_handle) = if is_string_value(arg.get()) {
-        let raw = extract_string_value(arg.get()).unwrap_or_default();
-        validate_client_url_string(&raw); // #4907
-        let url = if raw.starts_with("http://") || raw.starts_with("https://") {
-            raw
-        } else if !raw.is_empty() {
-            format!("{}://{}", default_protocol, raw)
+    unsafe {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let arg = scope.root_nanbox(arg_f64);
+        let callback = scope.root_addr(callback);
+        ensure_gc_scanner_registered();
+        let (url, headers, timeout, agent_handle) = if is_string_value(arg.get()) {
+            let raw = extract_string_value(arg.get()).unwrap_or_default();
+            validate_client_url_string(&raw); // #4907
+            let url = if raw.starts_with("http://") || raw.starts_with("https://") {
+                raw
+            } else if !raw.is_empty() {
+                format!("{}://{}", default_protocol, raw)
+            } else {
+                String::new()
+            };
+            (url, HashMap::new(), None, 0)
         } else {
-            String::new()
+            let opts = parse_options_object(arg.get()).unwrap_or(serde_json::Value::Null);
+            validate_client_options(&opts, default_protocol); // #4907
+            let url = url_from_options(&opts, default_protocol);
+            let headers = headers_from_options(&opts);
+            let timeout = timeout_from_options(&opts);
+            let agent_handle = agent::agent_handle_from_options(arg.get()).unwrap_or(0);
+            (url, headers, timeout, agent_handle)
         };
-        (url, HashMap::new(), None, 0)
-    } else {
-        let opts = parse_options_object(arg.get()).unwrap_or(serde_json::Value::Null);
-        validate_client_options(&opts, default_protocol); // #4907
-        let url = url_from_options(&opts, default_protocol);
-        let headers = headers_from_options(&opts);
-        let timeout = timeout_from_options(&opts);
-        let agent_handle = agent::agent_handle_from_options(arg.get()).unwrap_or(0);
-        (url, headers, timeout, agent_handle)
-    };
 
-    let agent_handle = if default_protocol == "https" {
-        agent::resolve_https_agent_handle(agent_handle)
-    } else {
-        agent_handle
-    };
-    let agent_key = agent::request_key_from_options(agent_handle, arg.get(), &url);
-    let request_create_connection = agent::request_create_connection_from_options(arg.get()); // #10469
-    let handle = make_request_handle(
-        "GET".to_string(),
-        url,
-        headers,
-        timeout,
-        callback.get(),
-        agent_handle,
-        agent_key,
-        request_create_connection,
-    );
-    client_abort::attach_request_signal(handle, arg.get());
-    note_connect_options(handle, arg.get());
-    note_agent_false(handle, arg.get()); // #11452
-    attach_tls_options(handle, arg.get()); // #4906
-                                           // GET auto-`end()`s, kicking off the request.
-    js_http_client_request_end(handle, f64::from_bits(TAG_UNDEFINED));
-    handle
+        let agent_handle = if default_protocol == "https" {
+            agent::resolve_https_agent_handle(agent_handle)
+        } else {
+            agent_handle
+        };
+        let agent_key = agent::request_key_from_options(agent_handle, arg.get(), &url);
+        let request_create_connection = agent::request_create_connection_from_options(arg.get()); // #10469
+        let handle = make_request_handle(
+            "GET".to_string(),
+            url,
+            headers,
+            timeout,
+            callback.get(),
+            agent_handle,
+            agent_key,
+            request_create_connection,
+        );
+        client_abort::attach_request_signal(handle, arg.get());
+        note_connect_options(handle, arg.get());
+        note_agent_false(handle, arg.get()); // #11452
+        attach_tls_options(handle, arg.get()); // #4906
+                                               // GET auto-`end()`s, kicking off the request.
+        js_http_client_request_end(handle, f64::from_bits(TAG_UNDEFINED));
+        handle
+    }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_get(arg_f64: f64, callback_i64: i64) -> Handle {
-    get_common(arg_f64, callback_i64, "http")
+    unsafe { get_common(arg_f64, callback_i64, "http") }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_get(arg_f64: f64, callback_i64: i64) -> Handle {
-    get_common(arg_f64, callback_i64, "https")
+    unsafe { get_common(arg_f64, callback_i64, "https") }
 }
 
 // ------------------------------------------------------------------
@@ -1232,74 +1251,77 @@ pub unsafe extern "C" fn js_https_get(arg_f64: f64, callback_i64: i64) -> Handle
 // ------------------------------------------------------------------
 
 unsafe fn request_overload(args_array: i64, default_protocol: &str, force_get: bool) -> Handle {
-    let scope = perry_ffi::TransientRootScope::enter();
-    let args = scope.root_addr(args_array);
-    ensure_gc_scanner_registered();
-    let parsed = parse_client_args(args.get());
-    let url_arg = scope.root_nanbox(parsed.url);
-    let options = scope.root_nanbox(parsed.opts);
-    let callback = scope.root_addr(parsed.callback);
-    // #4907 — validate before building the request handle. A string URL
-    // argument is validated as a WHATWG URL; the options bag is validated for
-    // method / path / headers / protocol / option types.
-    if is_string_value(url_arg.get()) {
-        let raw = extract_string_value(url_arg.get()).unwrap_or_default();
-        validate_client_url_string(&raw);
+    unsafe {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let args = scope.root_addr(args_array);
+        ensure_gc_scanner_registered();
+        let parsed = parse_client_args(args.get());
+        let url_arg = scope.root_nanbox(parsed.url);
+        let options = scope.root_nanbox(parsed.opts);
+        let callback = scope.root_addr(parsed.callback);
+        // #4907 — validate before building the request handle. A string URL
+        // argument is validated as a WHATWG URL; the options bag is validated for
+        // method / path / headers / protocol / option types.
+        if is_string_value(url_arg.get()) {
+            let raw = extract_string_value(url_arg.get()).unwrap_or_default();
+            validate_client_url_string(&raw);
+        }
+        if let Some(opts) = parse_options_object(options.get()) {
+            validate_client_options(&opts, default_protocol);
+        }
+        let method = method_for_overload(options.get());
+        let (url, headers, timeout, agent_handle) =
+            merge_url_and_options(url_arg.get(), options.get(), default_protocol);
+        let agent_handle = if default_protocol == "https" {
+            agent::resolve_https_agent_handle(agent_handle)
+        } else {
+            agent_handle
+        };
+        let agent_key = agent::request_key_from_options(agent_handle, options.get(), &url);
+        let request_create_connection =
+            agent::request_create_connection_from_options(options.get()); // #10469
+        let handle = make_request_handle(
+            method,
+            url,
+            headers,
+            timeout,
+            callback.get(),
+            agent_handle,
+            agent_key,
+            request_create_connection,
+        );
+        client_abort::attach_request_signal(handle, options.get());
+        note_connect_options(handle, options.get());
+        attach_tls_options(handle, options.get()); // #4906 — TLS options ride on the options bag
+        note_agent_false(handle, options.get()); // #11452
+        if force_get {
+            // `get()` auto-`end()`s, kicking off the request.
+            js_http_client_request_end(handle, f64::from_bits(TAG_UNDEFINED));
+        } else {
+            continue_client::defer_arm(handle); // #5080 (next-tick head flush)
+        }
+        handle
     }
-    if let Some(opts) = parse_options_object(options.get()) {
-        validate_client_options(&opts, default_protocol);
-    }
-    let method = method_for_overload(options.get());
-    let (url, headers, timeout, agent_handle) =
-        merge_url_and_options(url_arg.get(), options.get(), default_protocol);
-    let agent_handle = if default_protocol == "https" {
-        agent::resolve_https_agent_handle(agent_handle)
-    } else {
-        agent_handle
-    };
-    let agent_key = agent::request_key_from_options(agent_handle, options.get(), &url);
-    let request_create_connection = agent::request_create_connection_from_options(options.get()); // #10469
-    let handle = make_request_handle(
-        method,
-        url,
-        headers,
-        timeout,
-        callback.get(),
-        agent_handle,
-        agent_key,
-        request_create_connection,
-    );
-    client_abort::attach_request_signal(handle, options.get());
-    note_connect_options(handle, options.get());
-    attach_tls_options(handle, options.get()); // #4906 — TLS options ride on the options bag
-    note_agent_false(handle, options.get()); // #11452
-    if force_get {
-        // `get()` auto-`end()`s, kicking off the request.
-        js_http_client_request_end(handle, f64::from_bits(TAG_UNDEFINED));
-    } else {
-        continue_client::defer_arm(handle); // #5080 (next-tick head flush)
-    }
-    handle
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_request_overload(args_array: i64) -> Handle {
-    request_overload(args_array, "http", false)
+    unsafe { request_overload(args_array, "http", false) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_request_overload(args_array: i64) -> Handle {
-    request_overload(args_array, "https", false)
+    unsafe { request_overload(args_array, "https", false) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_get_overload(args_array: i64) -> Handle {
-    request_overload(args_array, "http", true)
+    unsafe { request_overload(args_array, "http", true) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_get_overload(args_array: i64) -> Handle {
-    request_overload(args_array, "https", true)
+    unsafe { request_overload(args_array, "https", true) }
 }
 
 // http.Agent / https.Agent (#2129 / #2154) lives in `agent.rs`.
@@ -1311,18 +1333,20 @@ pub unsafe extern "C" fn js_https_get_overload(args_array: i64) -> Handle {
 /// `req.write(chunk)` — append data to the request body.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_client_request_write(handle: Handle, body_f64: f64) -> Handle {
-    client_request_write_impl(handle, body_f64)
+    unsafe { client_request_write_impl(handle, body_f64) }
 }
 
 unsafe fn client_request_write_impl(handle: Handle, body_f64: f64) -> Handle {
-    // #4909 — Buffer chunks used to be misread as StringHeaders (and
-    // dropped); route through the buffer-aware chunk reader.
-    if let Some(body) = client_outgoing::chunk_to_bytes(body_f64) {
-        with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-            req.body.extend_from_slice(&body);
-        });
+    unsafe {
+        // #4909 — Buffer chunks used to be misread as StringHeaders (and
+        // dropped); route through the buffer-aware chunk reader.
+        if let Some(body) = client_outgoing::chunk_to_bytes(body_f64) {
+            with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+                req.body.extend_from_slice(&body);
+            });
+        }
+        handle
     }
-    handle
 }
 
 /// `req.end(body?)` — finalize and dispatch the request. Optional
@@ -1330,115 +1354,118 @@ unsafe fn client_request_write_impl(handle: Handle, body_f64: f64) -> Handle {
 /// second call after `ended=true` is a no-op.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_client_request_end(handle: Handle, body_f64: f64) -> Handle {
-    client_request_end_impl(handle, body_f64)
+    unsafe { client_request_end_impl(handle, body_f64) }
 }
 
 pub(crate) unsafe fn client_request_end_impl(handle: Handle, body_f64: f64) -> Handle {
-    // An aborted/destroyed request never dispatches — Node's `abort()`
-    // before `end()` means the server must not see the request and no
-    // `'error'` fires (test-http-abort-before-end).
-    if client_request_surface::request_destroyed(handle) {
-        return handle;
-    }
-    if let Some(body) = client_outgoing::chunk_to_bytes(body_f64) {
-        with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-            req.body.extend_from_slice(&body);
-        });
-    }
-
-    let preflight_error = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-        if req.ended {
-            return None;
+    unsafe {
+        // An aborted/destroyed request never dispatches — Node's `abort()`
+        // before `end()` means the server must not see the request and no
+        // `'error'` fires (test-http-abort-before-end).
+        if client_request_surface::request_destroyed(handle) {
+            return handle;
         }
-        req.preflight_error.take()
-    })
-    .flatten();
-    if let Some(error_message) = preflight_error {
-        with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.ended = true);
-        push_event(PendingHttpEvent::Flushed {
-            request_handle: handle,
-        });
-        push_event(PendingHttpEvent::Error {
-            request_handle: handle,
-            error_message,
-        });
-        return handle;
-    }
-
-    // #5080 — `end()` is a send boundary: arm the continue path now if it
-    // carries `Expect: 100-continue` and the next-tick arm hasn't run yet.
-    continue_client::arm_expect_continue(handle);
-
-    // #5080 — an `Expect: 100-continue` request flushed its head up front;
-    // this `end()` just hands the (now-known) body to the in-flight continue
-    // exchange. The first call fires the flush ordering (write/finish/end
-    // callbacks); a later one is an idempotent no-op.
-    let (is_continue, handed_body) = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-        if !req.expects_continue {
-            return (false, None);
+        if let Some(body) = client_outgoing::chunk_to_bytes(body_f64) {
+            with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+                req.body.extend_from_slice(&body);
+            });
         }
-        if std::mem::take(&mut req.continue_body_pending) {
-            req.ended = true;
-            (true, Some(std::mem::take(&mut req.body)))
-        } else {
-            (true, None)
-        }
-    })
-    .unwrap_or((false, None));
-    if is_continue {
-        if let Some(body) = handed_body {
-            client_turnloop::continue_body(handle, body);
+
+        let preflight_error = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+            if req.ended {
+                return None;
+            }
+            req.preflight_error.take()
+        })
+        .flatten();
+        if let Some(error_message) = preflight_error {
+            with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.ended = true);
             push_event(PendingHttpEvent::Flushed {
                 request_handle: handle,
             });
+            push_event(PendingHttpEvent::Error {
+                request_handle: handle,
+                error_message,
+            });
+            return handle;
         }
-        return handle;
-    }
 
-    let snapshot = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-        if req.ended {
-            // Already dispatched by `flushHeaders()` — the exchange is in
-            // flight, but this `end()` still owes its write/finish/end
-            // callback ordering (once).
-            if req.flushed_early {
-                req.flushed_early = false;
-                return Err(true);
-            }
-            return Err(false);
-        }
-        req.ended = true;
-        Ok((
-            req.method.clone(),
-            req.url.clone(),
-            req.headers.clone(),
-            req.body.clone(),
-            req.timeout_ms,
-            req.agent_handle,
-            req.tls.clone(),
-        ))
-    });
+        // #5080 — `end()` is a send boundary: arm the continue path now if it
+        // carries `Expect: 100-continue` and the next-tick arm hasn't run yet.
+        continue_client::arm_expect_continue(handle);
 
-    let snapshot = match snapshot {
-        Some(Ok(s)) => s,
-        Some(Err(owes_flush)) => {
-            if owes_flush {
+        // #5080 — an `Expect: 100-continue` request flushed its head up front;
+        // this `end()` just hands the (now-known) body to the in-flight continue
+        // exchange. The first call fires the flush ordering (write/finish/end
+        // callbacks); a later one is an idempotent no-op.
+        let (is_continue, handed_body) =
+            with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+                if !req.expects_continue {
+                    return (false, None);
+                }
+                if std::mem::take(&mut req.continue_body_pending) {
+                    req.ended = true;
+                    (true, Some(std::mem::take(&mut req.body)))
+                } else {
+                    (true, None)
+                }
+            })
+            .unwrap_or((false, None));
+        if is_continue {
+            if let Some(body) = handed_body {
+                client_turnloop::continue_body(handle, body);
                 push_event(PendingHttpEvent::Flushed {
                     request_handle: handle,
                 });
             }
             return handle;
         }
-        None => return handle,
-    };
 
-    // #4909 — queue the flush notification before dispatching so the
-    // write/end callbacks and `'finish'` drain ahead of any `'response'`.
-    push_event(PendingHttpEvent::Flushed {
-        request_handle: handle,
-    });
+        let snapshot = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+            if req.ended {
+                // Already dispatched by `flushHeaders()` — the exchange is in
+                // flight, but this `end()` still owes its write/finish/end
+                // callback ordering (once).
+                if req.flushed_early {
+                    req.flushed_early = false;
+                    return Err(true);
+                }
+                return Err(false);
+            }
+            req.ended = true;
+            Ok((
+                req.method.clone(),
+                req.url.clone(),
+                req.headers.clone(),
+                req.body.clone(),
+                req.timeout_ms,
+                req.agent_handle,
+                req.tls.clone(),
+            ))
+        });
 
-    dispatch_request_snapshot(handle, snapshot);
-    handle
+        let snapshot = match snapshot {
+            Some(Ok(s)) => s,
+            Some(Err(owes_flush)) => {
+                if owes_flush {
+                    push_event(PendingHttpEvent::Flushed {
+                        request_handle: handle,
+                    });
+                }
+                return handle;
+            }
+            None => return handle,
+        };
+
+        // #4909 — queue the flush notification before dispatching so the
+        // write/end callbacks and `'finish'` drain ahead of any `'response'`.
+        push_event(PendingHttpEvent::Flushed {
+            request_handle: handle,
+        });
+
+        dispatch_request_snapshot(handle, snapshot);
+        handle
+    }
 }
 
 /// `req.flushHeaders()` — Node opens the connection and puts the request
@@ -1449,56 +1476,59 @@ pub(crate) unsafe fn client_request_end_impl(handle: Handle, body_f64: f64) -> H
 /// buffered body bytes (or use body-carrying methods) keep the
 /// dispatch-at-`end()` behavior, since the head can't go out alone.
 pub(crate) unsafe fn client_request_flush_headers(handle: Handle) {
-    if client_request_surface::request_destroyed(handle) {
-        return;
-    }
-    let preflight_error = with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
-        request.preflight_error.take()
-    })
-    .flatten();
-    if let Some(error_message) = preflight_error {
-        with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
-            request.ended = true;
-        });
-        push_event(PendingHttpEvent::Flushed {
-            request_handle: handle,
-        });
-        push_event(PendingHttpEvent::Error {
-            request_handle: handle,
-            error_message,
-        });
-        return;
-    }
-    // #5080 — `flushHeaders()` is a send boundary; when it arms the continue
-    // path, that exchange owns the head, so don't also dispatch a second one.
-    continue_client::arm_expect_continue(handle);
-    if with_handle_mut::<ClientRequestHandle, _, _>(handle, |r| r.expects_continue).unwrap_or(false)
-    {
-        return;
-    }
-    let snapshot = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-        if req.ended || !req.body.is_empty() {
-            return None;
+    unsafe {
+        if client_request_surface::request_destroyed(handle) {
+            return;
         }
-        let method = req.method.to_ascii_uppercase();
-        if !matches!(method.as_str(), "GET" | "HEAD" | "DELETE" | "OPTIONS") {
-            return None;
+        let preflight_error = with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
+            request.preflight_error.take()
+        })
+        .flatten();
+        if let Some(error_message) = preflight_error {
+            with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
+                request.ended = true;
+            });
+            push_event(PendingHttpEvent::Flushed {
+                request_handle: handle,
+            });
+            push_event(PendingHttpEvent::Error {
+                request_handle: handle,
+                error_message,
+            });
+            return;
         }
-        req.ended = true;
-        req.flushed_early = true;
-        Some((
-            req.method.clone(),
-            req.url.clone(),
-            req.headers.clone(),
-            Vec::new(),
-            req.timeout_ms,
-            req.agent_handle,
-            req.tls.clone(),
-        ))
-    })
-    .flatten();
-    if let Some(snapshot) = snapshot {
-        dispatch_request_snapshot(handle, snapshot);
+        // #5080 — `flushHeaders()` is a send boundary; when it arms the continue
+        // path, that exchange owns the head, so don't also dispatch a second one.
+        continue_client::arm_expect_continue(handle);
+        if with_handle_mut::<ClientRequestHandle, _, _>(handle, |r| r.expects_continue)
+            .unwrap_or(false)
+        {
+            return;
+        }
+        let snapshot = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+            if req.ended || !req.body.is_empty() {
+                return None;
+            }
+            let method = req.method.to_ascii_uppercase();
+            if !matches!(method.as_str(), "GET" | "HEAD" | "DELETE" | "OPTIONS") {
+                return None;
+            }
+            req.ended = true;
+            req.flushed_early = true;
+            Some((
+                req.method.clone(),
+                req.url.clone(),
+                req.headers.clone(),
+                Vec::new(),
+                req.timeout_ms,
+                req.agent_handle,
+                req.tls.clone(),
+            ))
+        })
+        .flatten();
+        if let Some(snapshot) = snapshot {
+            dispatch_request_snapshot(handle, snapshot);
+        }
     }
 }
 
@@ -1516,111 +1546,113 @@ type RequestSnapshot = (
 /// agent's `createConnection` / `createSocket` override when present, else
 /// the turnloop transport.
 unsafe fn dispatch_request_snapshot(handle: Handle, snapshot: RequestSnapshot) {
-    let (method, url, headers, body, timeout_ms, agent_handle, tls) = snapshot;
+    unsafe {
+        let (method, url, headers, body, timeout_ms, agent_handle, tls) = snapshot;
 
-    if agent_handle != 0 {
-        let (already_active, already_queued) =
-            with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
-                (request.agent_active, request.agent_queued)
-            })
-            .unwrap_or((false, false));
-        if already_queued {
-            return;
-        }
-        if !already_active {
-            let key = with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
-                request.agent_key.clone()
-            })
-            .unwrap_or_else(|| agent::request_key(&url));
-            match agent::admit_request(agent_handle, &key, handle) {
-                agent::PoolAdmission::Active { reused, socket } => {
-                    with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
-                        request.agent_active = true;
-                        request.agent_queued = false;
-                        request.reused_socket = reused;
-                        request.socket_handle = socket;
-                    });
-                    push_event(PendingHttpEvent::Socket {
-                        request_handle: handle,
-                    });
+        if agent_handle != 0 {
+            let (already_active, already_queued) =
+                with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
+                    (request.agent_active, request.agent_queued)
+                })
+                .unwrap_or((false, false));
+            if already_queued {
+                return;
+            }
+            if !already_active {
+                let key = with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
+                    request.agent_key.clone()
+                })
+                .unwrap_or_else(|| agent::request_key(&url));
+                match agent::admit_request(agent_handle, &key, handle) {
+                    agent::PoolAdmission::Active { reused, socket } => {
+                        with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
+                            request.agent_active = true;
+                            request.agent_queued = false;
+                            request.reused_socket = reused;
+                            request.socket_handle = socket;
+                        });
+                        push_event(PendingHttpEvent::Socket {
+                            request_handle: handle,
+                        });
+                    }
+                    agent::PoolAdmission::Queued => {
+                        with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
+                            request.agent_queued = true;
+                        });
+                        return;
+                    }
                 }
-                agent::PoolAdmission::Queued => {
-                    with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
-                        request.agent_queued = true;
-                    });
+            }
+        }
+
+        // #2154 — if the agent supplied a `createConnection` / `createSocket`
+        // override, invoke it here on the main thread (JS closure calls must run
+        // where the heap lives) and run the HTTP exchange over the socket it
+        // produces. Falls through to the transport when there's no override or it
+        // didn't yield a usable socket.
+        if agent_handle != 0 {
+            if let Some((host, port, path)) = socket_connect_target(&url) {
+                // Node's `Agent.prototype.addRequest` calls
+                // `createSocket(req, options, cb)`; a user override is expected to
+                // deliver the socket via `cb(err, socket)`. Prefer it over
+                // `createConnection` — the cb continuation
+                // (`http_create_socket_cb`) resumes the exchange — so we don't
+                // fall through to the transport after dispatching it.
+                if agent::create_socket_override(agent_handle) != 0 {
+                    invoke_create_socket(handle, agent_handle, &host, port);
+                    return;
+                }
+                if let Some(socket_id) =
+                    agent::try_create_connection_socket(agent_handle, &host, port)
+                {
+                    // Attach raw mode now (main thread) so no inbound byte can be
+                    // dispatched as a JS 'data' event before the task takes over.
+                    client_connect_override::dispatch_request_over_socket(
+                        handle, method, url, headers, body, timeout_ms, socket_id,
+                    );
                     return;
                 }
             }
         }
-    }
 
-    // #2154 — if the agent supplied a `createConnection` / `createSocket`
-    // override, invoke it here on the main thread (JS closure calls must run
-    // where the heap lives) and run the HTTP exchange over the socket it
-    // produces. Falls through to the transport when there's no override or it
-    // didn't yield a usable socket.
-    if agent_handle != 0 {
-        if let Some((host, port, path)) = socket_connect_target(&url) {
-            // Node's `Agent.prototype.addRequest` calls
-            // `createSocket(req, options, cb)`; a user override is expected to
-            // deliver the socket via `cb(err, socket)`. Prefer it over
-            // `createConnection` — the cb continuation
-            // (`http_create_socket_cb`) resumes the exchange — so we don't
-            // fall through to the transport after dispatching it.
-            if agent::create_socket_override(agent_handle) != 0 {
-                invoke_create_socket(handle, agent_handle, &host, port);
-                return;
-            }
-            if let Some(socket_id) =
-                agent::try_create_connection_socket(agent_handle, &host, port)
-            {
-                // Attach raw mode now (main thread) so no inbound byte can be
-                // dispatched as a JS 'data' event before the task takes over.
+        // #10469 — request-level `createConnection` (no explicit Agent).
+        if agent_handle == 0 {
+            if let Some(socket_id) = client_connect_override::dispatch_for_handle(handle, &url) {
                 client_connect_override::dispatch_request_over_socket(
                     handle, method, url, headers, body, timeout_ms, socket_id,
                 );
                 return;
             }
         }
-    }
 
-    // #10469 — request-level `createConnection` (no explicit Agent).
-    if agent_handle == 0 {
-        if let Some(socket_id) = client_connect_override::dispatch_for_handle(handle, &url) {
-            client_connect_override::dispatch_request_over_socket(
-                handle, method, url, headers, body, timeout_ms, socket_id,
-            );
-            return;
+        // #11452 — `agent: false` is Node's throwaway `keepAlive: false` agent:
+        // the head says `Connection: close` (a caller's own `Connection` wins, as
+        // in Node), so the server ends the connection with the response and the
+        // transport never parks it. Added to the dispatched copy only:
+        // `req.getHeader('connection')` stays `undefined`, as it is in Node.
+        let mut headers = headers;
+        let agent_false =
+            with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| request.agent_false)
+                .unwrap_or(false);
+        if agent_false && !headers.keys().any(|k| k.eq_ignore_ascii_case("connection")) {
+            headers.insert("Connection".to_string(), "close".to_string());
         }
-    }
 
-    // #11452 — `agent: false` is Node's throwaway `keepAlive: false` agent:
-    // the head says `Connection: close` (a caller's own `Connection` wins, as
-    // in Node), so the server ends the connection with the response and the
-    // transport never parks it. Added to the dispatched copy only:
-    // `req.getHeader('connection')` stays `undefined`, as it is in Node.
-    let mut headers = headers;
-    let agent_false =
-        with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| request.agent_false)
-            .unwrap_or(false);
-    if agent_false && !headers.keys().any(|k| k.eq_ignore_ascii_case("connection")) {
-        headers.insert("Connection".to_string(), "close".to_string());
+        // The transport. It runs here, on the agent thread, so the submission
+        // reaches the loop this thread owns (or is posted to the thread that owns
+        // it); either way it delivers exactly one terminal event.
+        client_turnloop::dispatch(client_turnloop::Request {
+            request_handle: handle,
+            method: &method,
+            url: &url,
+            headers,
+            body,
+            timeout_ms,
+            agent_handle,
+            tls: &tls,
+            continue_mode: false,
+        });
     }
-
-    // The transport. It runs here, on the agent thread, so the submission
-    // reaches the loop this thread owns (or is posted to the thread that owns
-    // it); either way it delivers exactly one terminal event.
-    client_turnloop::dispatch(client_turnloop::Request {
-        request_handle: handle,
-        method: &method,
-        url: &url,
-        headers,
-        body,
-        timeout_ms,
-        agent_handle,
-        tls: &tls,
-        continue_mode: false,
-    });
 }
 
 /// Return a rooted receiver only while the request's original driver capability
@@ -1652,50 +1684,52 @@ pub(crate) fn current_request_socket(
 /// Successful responses may leave one observable idle slot when keepAlive is
 /// enabled; error/abort/destroy paths always release without retaining it.
 pub(crate) unsafe fn finish_agent_request(request_handle: Handle, keep_alive: bool) {
-    let Some((agent_handle, key, was_active, socket, incarnation)) =
-        with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |request| {
-            let active = request.agent_active;
-            request.agent_active = false;
-            (
-                request.agent_handle,
-                request.agent_key.clone(),
-                active,
-                request.socket_handle,
-                request.socket_snapshot,
-            )
-        })
-    else {
-        return;
-    };
-    if agent_handle == 0 || !was_active {
-        return;
-    }
-
-    let scope = perry_ffi::TransientRootScope::enter();
-    let socket = scope.root_addr(socket);
-    let owner = f64::from_bits(JsValue::from_object_ptr(socket.get() as *mut u8).bits());
-    let current = incarnation.as_ref().map_or_else(
-        || perry_ext_net::native_transport::snapshot(owner).is_none(),
-        |snapshot| perry_ext_net::native_transport::matches(owner, snapshot),
-    );
-    #[cfg(test)]
-    let current =
-        current || std::env::var("PERRY_NET_A_CLIENT_SABOTAGE").as_deref() == Ok("cleanup_handle");
-    let transport = if current {
-        socket.get()
-    } else {
-        if let Some(agent) = get_handle_mut::<agent::AgentHandle>(agent_handle) {
-            if let Some(owners) = agent.active_socket_handles.get_mut(&key) {
-                owners.retain(|candidate| *candidate != socket.get());
-            }
+    unsafe {
+        let Some((agent_handle, key, was_active, socket, incarnation)) =
+            with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |request| {
+                let active = request.agent_active;
+                request.agent_active = false;
+                (
+                    request.agent_handle,
+                    request.agent_key.clone(),
+                    active,
+                    request.socket_handle,
+                    request.socket_snapshot,
+                )
+            })
+        else {
+            return;
+        };
+        if agent_handle == 0 || !was_active {
+            return;
         }
-        0 // Only the old logical admission is owed; preserve the new driver.
-    };
-    resume_agent_waiters(
-        agent_handle,
-        &key,
-        agent::release_request(agent_handle, &key, transport, keep_alive && current),
-    );
+
+        let scope = perry_ffi::TransientRootScope::enter();
+        let socket = scope.root_addr(socket);
+        let owner = f64::from_bits(JsValue::from_object_ptr(socket.get() as *mut u8).bits());
+        let current = incarnation.as_ref().map_or_else(
+            || perry_ext_net::native_transport::snapshot(owner).is_none(),
+            |snapshot| perry_ext_net::native_transport::matches(owner, snapshot),
+        );
+        #[cfg(test)]
+        let current = current
+            || std::env::var("PERRY_NET_A_CLIENT_SABOTAGE").as_deref() == Ok("cleanup_handle");
+        let transport = if current {
+            socket.get()
+        } else {
+            if let Some(agent) = get_handle_mut::<agent::AgentHandle>(agent_handle) {
+                if let Some(owners) = agent.active_socket_handles.get_mut(&key) {
+                    owners.retain(|candidate| *candidate != socket.get());
+                }
+            }
+            0 // Only the old logical admission is owed; preserve the new driver.
+        };
+        resume_agent_waiters(
+            agent_handle,
+            &key,
+            agent::release_request(agent_handle, &key, transport, keep_alive && current),
+        );
+    }
 }
 
 /// Both normal completion and upgrade release the same logical admission.
@@ -1705,40 +1739,42 @@ unsafe fn resume_agent_waiters(
     key: &str,
     mut next: Option<(Handle, bool, Handle)>,
 ) {
-    while let Some((next_handle, reused, next_socket)) = next {
-        let admitted = with_handle_mut::<ClientRequestHandle, _, _>(next_handle, |request| {
-            if request.completed {
+    unsafe {
+        while let Some((next_handle, reused, next_socket)) = next {
+            let admitted = with_handle_mut::<ClientRequestHandle, _, _>(next_handle, |request| {
+                if request.completed {
+                    request.agent_queued = false;
+                    return None;
+                }
+                request.agent_active = true;
                 request.agent_queued = false;
-                return None;
+                request.reused_socket = reused;
+                request.socket_handle = next_socket;
+                request.socket_snapshot = None;
+                Some(request.ended.then(|| {
+                    (
+                        request.method.clone(),
+                        request.url.clone(),
+                        request.headers.clone(),
+                        request.body.clone(),
+                        request.timeout_ms,
+                        request.agent_handle,
+                        request.tls.clone(),
+                    )
+                }))
+            })
+            .flatten();
+            if let Some(snapshot) = admitted {
+                push_event(PendingHttpEvent::Socket {
+                    request_handle: next_handle,
+                });
+                if let Some(snapshot) = snapshot {
+                    dispatch_request_snapshot(next_handle, snapshot);
+                }
+                return;
             }
-            request.agent_active = true;
-            request.agent_queued = false;
-            request.reused_socket = reused;
-            request.socket_handle = next_socket;
-            request.socket_snapshot = None;
-            Some(request.ended.then(|| {
-                (
-                    request.method.clone(),
-                    request.url.clone(),
-                    request.headers.clone(),
-                    request.body.clone(),
-                    request.timeout_ms,
-                    request.agent_handle,
-                    request.tls.clone(),
-                )
-            }))
-        })
-        .flatten();
-        if let Some(snapshot) = admitted {
-            push_event(PendingHttpEvent::Socket {
-                request_handle: next_handle,
-            });
-            if let Some(snapshot) = snapshot {
-                dispatch_request_snapshot(next_handle, snapshot);
-            }
-            return;
+            next = agent::release_request(agent_handle, key, next_socket, false);
         }
-        next = agent::release_request(agent_handle, key, next_socket, false);
     }
 }
 
@@ -1746,27 +1782,29 @@ unsafe fn resume_agent_waiters(
 /// callback retain the actual ordinary Socket. It must never enter the idle
 /// HTTP pool or be destroyed when the ClientRequest completes.
 unsafe fn finish_upgraded_agent_request(request_handle: Handle) {
-    let Some((agent, key, socket)) = get_handle_mut::<ClientRequestHandle>(request_handle)
-        .filter(|request| request.agent_active)
-        .map(|request| {
-            request.agent_active = false;
-            (
-                request.agent_handle,
-                request.agent_key.clone(),
-                request.socket_handle,
-            )
-        })
-    else {
-        return;
-    };
-    if let Some(agent) = get_handle_mut::<agent::AgentHandle>(agent) {
-        if let Some(sockets) = agent.active_socket_handles.get_mut(&key) {
-            sockets.retain(|candidate| *candidate != socket);
+    unsafe {
+        let Some((agent, key, socket)) = get_handle_mut::<ClientRequestHandle>(request_handle)
+            .filter(|request| request.agent_active)
+            .map(|request| {
+                request.agent_active = false;
+                (
+                    request.agent_handle,
+                    request.agent_key.clone(),
+                    request.socket_handle,
+                )
+            })
+        else {
+            return;
+        };
+        if let Some(agent) = get_handle_mut::<agent::AgentHandle>(agent) {
+            if let Some(sockets) = agent.active_socket_handles.get_mut(&key) {
+                sockets.retain(|candidate| *candidate != socket);
+            }
         }
+        // The normal release path admits waiters with a fresh Socket. A null
+        // transport argument releases only the logical slot, preserving upgrade.
+        resume_agent_waiters(agent, &key, agent::release_request(agent, &key, 0, false));
     }
-    // The normal release path admits waiters with a fresh Socket. A null
-    // transport argument releases only the logical slot, preserving upgrade.
-    resume_agent_waiters(agent, &key, agent::release_request(agent, &key, 0, false));
 }
 
 /// Parse a request URL into the `(host, port, path)` an
@@ -1796,7 +1834,7 @@ pub unsafe extern "C" fn js_http_on(
     event_ptr: *const StringHeader,
     callback: i64,
 ) -> Handle {
-    http_on_impl(handle, event_ptr, callback)
+    unsafe { http_on_impl(handle, event_ptr, callback) }
 }
 
 /// `req.once(event, cb)` / client `res.once(event, cb)` — register a wrapper
@@ -1807,73 +1845,81 @@ pub unsafe extern "C" fn js_http_once(
     event_ptr: *const StringHeader,
     callback: i64,
 ) -> Handle {
-    ensure_gc_scanner_registered();
-    let Some(event) = read_str(event_ptr) else {
-        return handle;
-    };
-    if callback == 0 {
-        return handle;
-    }
-    let roots = perry_ffi::TransientRootScope::enter();
-    let callback = roots.root_addr(callback);
-    let wrapper =
-        client_request_surface::create_client_once_wrapper(handle, &event, callback.get(), false);
-    let mut matched = false;
-    with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
-        request
-            .listeners
-            .entry(event.clone())
-            .or_default()
-            .push(ClientEventListener {
-                callback: callback.get(),
-                raw_wrapper: wrapper,
-                once: true,
-            });
-        matched = true;
-    });
-    if !matched {
-        with_handle_mut::<IncomingMessageHandle, _, _>(handle, |response| {
-            response
+    unsafe {
+        ensure_gc_scanner_registered();
+        let Some(event) = read_str(event_ptr) else {
+            return handle;
+        };
+        if callback == 0 {
+            return handle;
+        }
+        let roots = perry_ffi::TransientRootScope::enter();
+        let callback = roots.root_addr(callback);
+        let wrapper = client_request_surface::create_client_once_wrapper(
+            handle,
+            &event,
+            callback.get(),
+            false,
+        );
+        let mut matched = false;
+        with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
+            request
                 .listeners
                 .entry(event.clone())
                 .or_default()
-                .push(wrapper);
-            response.read.once_targets.push((wrapper, callback.get()));
+                .push(ClientEventListener {
+                    callback: callback.get(),
+                    raw_wrapper: wrapper,
+                    once: true,
+                });
+            matched = true;
         });
-        client_incoming_read::on_listener_added(handle, &event);
+        if !matched {
+            with_handle_mut::<IncomingMessageHandle, _, _>(handle, |response| {
+                response
+                    .listeners
+                    .entry(event.clone())
+                    .or_default()
+                    .push(wrapper);
+                response.read.once_targets.push((wrapper, callback.get()));
+            });
+            client_incoming_read::on_listener_added(handle, &event);
+        }
+        handle
     }
-    handle
 }
 
 unsafe fn http_on_impl(handle: Handle, event_ptr: *const StringHeader, callback: i64) -> Handle {
-    ensure_gc_scanner_registered();
-    let event = match read_str(event_ptr) {
-        Some(e) => e,
-        None => return handle,
-    };
-    if callback == 0 {
-        return handle;
-    }
+    unsafe {
+        ensure_gc_scanner_registered();
+        let event = match read_str(event_ptr) {
+            Some(e) => e,
+            None => return handle,
+        };
+        if callback == 0 {
+            return handle;
+        }
 
-    let mut matched = false;
-    with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-        req.listeners
-            .entry(event.clone())
-            .or_default()
-            .push(ClientEventListener::persistent(callback));
-        matched = true;
-    });
-    if matched {
-        return handle;
+        let mut matched = false;
+        with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+            req.listeners
+                .entry(event.clone())
+                .or_default()
+                .push(ClientEventListener::persistent(callback));
+            matched = true;
+        });
+        if matched {
+            return handle;
+        }
+        with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {
+            res.listeners
+                .entry(event.clone())
+                .or_default()
+                .push(callback);
+        });
+        client_incoming_read::on_listener_added(handle, &event);
+        handle
     }
-    with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {
-        res.listeners
-            .entry(event.clone())
-            .or_default()
-            .push(callback);
-    });
-    client_incoming_read::on_listener_added(handle, &event);
-    handle
 }
 
 /// `req.setHeader(name, value)`.
@@ -1883,46 +1929,50 @@ pub unsafe extern "C" fn js_http_set_header(
     name_ptr: *const StringHeader,
     value_ptr: *const StringHeader,
 ) -> Handle {
-    let name = match read_str(name_ptr) {
-        Some(n) => n,
-        None => return handle,
-    };
-    let value = match read_str(value_ptr) {
-        Some(v) => v,
-        None => return handle,
-    };
-    client_request_surface::set_header(handle, &name, value);
-    handle
+    unsafe {
+        let name = match read_str(name_ptr) {
+            Some(n) => n,
+            None => return handle,
+        };
+        let value = match read_str(value_ptr) {
+            Some(v) => v,
+            None => return handle,
+        };
+        client_request_surface::set_header(handle, &name, value);
+        handle
+    }
 }
 
 /// `req.setTimeout(ms)`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_set_timeout(handle: Handle, ms: f64) -> Handle {
-    client_request_set_timeout_impl(handle, ms)
+    unsafe { client_request_set_timeout_impl(handle, ms) }
 }
 
 pub(crate) unsafe fn client_request_set_timeout_impl(handle: Handle, ms: f64) -> Handle {
-    // Node's `socket.setTimeout` (which backs `ClientRequest.setTimeout`)
-    // routes the delay through validateTimerDuration → enroll: an out-of-range
-    // (> 2**31-1) delay is clamped to TIMEOUT_MAX and a `TimeoutOverflowWarning`
-    // is emitted. Mirror that so `req.setTimeout(0xffffffff)` parity-matches
-    // Node instead of silently storing the raw value. (#4910)
-    const TIMEOUT_MAX: f64 = 2_147_483_647.0;
-    let effective = if ms > TIMEOUT_MAX {
-        client_outgoing::emit_socket_timeout_overflow_warning(ms);
-        TIMEOUT_MAX
-    } else {
-        ms
-    };
-    with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-        // Node: `setTimeout(0)` clears the inactivity timer.
-        req.timeout_ms = if effective > 0.0 {
-            Some(effective as u64)
+    unsafe {
+        // Node's `socket.setTimeout` (which backs `ClientRequest.setTimeout`)
+        // routes the delay through validateTimerDuration → enroll: an out-of-range
+        // (> 2**31-1) delay is clamped to TIMEOUT_MAX and a `TimeoutOverflowWarning`
+        // is emitted. Mirror that so `req.setTimeout(0xffffffff)` parity-matches
+        // Node instead of silently storing the raw value. (#4910)
+        const TIMEOUT_MAX: f64 = 2_147_483_647.0;
+        let effective = if ms > TIMEOUT_MAX {
+            client_outgoing::emit_socket_timeout_overflow_warning(ms);
+            TIMEOUT_MAX
         } else {
-            None
+            ms
         };
-    });
-    handle
+        with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+            // Node: `setTimeout(0)` clears the inactivity timer.
+            req.timeout_ms = if effective > 0.0 {
+                Some(effective as u64)
+            } else {
+                None
+            };
+        });
+        handle
+    }
 }
 
 // ------------------------------------------------------------------
