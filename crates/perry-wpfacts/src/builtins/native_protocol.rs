@@ -1652,14 +1652,115 @@ pub(super) fn navigator_object(m: &mut Model) -> Tok {
     t
 }
 
+/// The records `module_require.rs` `link_parent` links, once per model:
+/// a record the runtime requires through `require_path` (a record the
+/// program's `require.cache` holds, a registered record, a record the
+/// runtime caches for a loaded value) or whose wrapper a runtime `require()`
+/// ran (`js_link_path_module_parent`). Callers add their records to the
+/// node. Per record, as the runtime writes (only when `record.parent` is
+/// still `undefined`):
+/// - the parent is the requiring module's entry in the program's
+///   `require.cache` (whatever the program stored there) or a fresh object
+///   `{ id, children: [] }` it makes when the cache has none;
+/// - `record.parent = parent`;
+/// - the parent's `children`: when it is no Array, a fresh Array it stores
+///   as `parent.children`; it then pushes the record onto that Array and
+///   stores the same Array back (a no-op for the model).
+/// The runtime touches no other key of the records or the parent.
+pub fn cjs_linked(m: &mut Model) -> NodeId {
+    if let Some(n) = m.cjs_linked {
+        return n;
+    }
+    let linked = m.node_l("require: records the runtime links to a parent");
+    m.cjs_linked = Some(linked);
+    let parents = m.node_l("require: a linked record's parent");
+    let cache = m.cjs_cache;
+    m.cons(
+        cache,
+        Cons::Load {
+            key: Key::Any(0),
+            dst: parents,
+        },
+    );
+    let stand_in = anon_tmpl(m, "CjsParent");
+    let id = m.atom("id");
+    let idf = m.field(stand_in, id);
+    m.add_prim(idf, prim::STR);
+    m.add_tok(parents, stand_in);
+    let pa = m.atom("parent");
+    let site = m.anon_store_site();
+    m.cons(
+        linked,
+        Cons::Store {
+            key: Key::Named(pa),
+            src: parents,
+            site,
+            region: m.thrown,
+        },
+    );
+    let fresh = anon_arr_tmpl(m, "CjsChildren");
+    let fresh_n = m.node_l("require: a parent's fresh children Array");
+    m.add_tok(fresh_n, fresh);
+    let ca = m.atom("children");
+    let site = m.anon_store_site();
+    m.cons(
+        parents,
+        Cons::Store {
+            key: Key::Named(ca),
+            src: fresh_n,
+            site,
+            region: m.thrown,
+        },
+    );
+    let kids = m.node_l("require: a parent's children");
+    m.edge(fresh_n, kids);
+    m.cons(
+        parents,
+        Cons::Load {
+            key: Key::Named(ca),
+            dst: kids,
+        },
+    );
+    let ek = m.elem_key();
+    let site = m.anon_store_site();
+    m.cons(
+        kids,
+        Cons::Store {
+            key: ek,
+            src: linked,
+            site,
+            region: m.thrown,
+        },
+    );
+    linked
+}
+
 pub(super) fn anon_tmpl(m: &mut Model, what: &'static str) -> Tok {
+    anon_tmpl_kind(m, what, false)
+}
+
+/// A runtime-born ordinary Array (`TmplKind::Arr`), one per model.
+pub(super) fn anon_arr_tmpl(m: &mut Model, what: &'static str) -> Tok {
+    anon_tmpl_kind(m, what, true)
+}
+
+fn anon_tmpl_kind(m: &mut Model, what: &'static str, arr: bool) -> Tok {
     let site = m.anon_birth_site(what);
     let tm = m.tmpls.len() as TmplId;
     m.tmpls.push(Template {
-        kind: TmplKind::BObj {
-            module: u32::MAX,
-            site,
-            what,
+        kind: if arr {
+            TmplKind::Arr {
+                module: u32::MAX,
+                site,
+                hole_free: false,
+                plain: false,
+            }
+        } else {
+            TmplKind::BObj {
+                module: u32::MAX,
+                site,
+                what,
+            }
         },
         display: what.to_string(),
         birth_keys: vec![],

@@ -185,10 +185,12 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
     // - a `.json` file (`js_require_json_disk`): a parse of its text
     //   (ECMA-262 25.5.1 ParseJSON: objects, arrays, strings, numbers,
     //   booleans, null);
+    let made = m.node_l("require: a value the runtime loads and caches");
     let (j, ja) = json_value(m, call, false, false);
-    m.add_tok(loaded, j);
-    m.add_tok(loaded, ja);
-    m.add_prim(loaded, prim::JSON | prim::STR);
+    m.add_tok(made, j);
+    m.add_tok(made, ja);
+    m.add_prim(made, prim::JSON | prim::STR);
+    m.edge(made, loaded);
     // - a `.node` addon (`node_api_host::hooks::load_addon`), only where
     //   perry installed the Node-API host, for a program with an approved
     //   addon (`Model::node_addons`). Owner 2026-11-29: such an addon is
@@ -197,8 +199,30 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
     //   values (no ⊤, no any-key write): the opaque builtin value, which
     //   holds no program object (`undescribed_member`).
     if m.node_addons {
-        undescribed_member(m, loaded);
+        undescribed_member(m, made);
     }
+    // `cache_exports`: such a value the runtime caches in the program's
+    // `require.cache` under the file name, in a fresh record `{ id,
+    // filename, exports, loaded: true, children: [] }`.
+    let fresh = fresh_cache_record(m, made);
+    let fresh_n = m.node_l("require: a record the runtime caches");
+    m.add_tok(fresh_n, fresh);
+    let site = m.anon_store_site();
+    m.cons(
+        cache_node,
+        Cons::Store {
+            key: Key::Any(0),
+            src: fresh_n,
+            site,
+            region: m.thrown,
+        },
+    );
+    // `link_parent` links the record it returns the exports of: a cached
+    // one, a registered one or the fresh one (`builtins::cjs_linked`).
+    let linked = cjs_linked(m);
+    m.edge(cached, linked);
+    m.edge(reg, linked);
+    m.edge(fresh_n, linked);
     m.cons(
         a0,
         Cons::TopIfAny {
@@ -222,6 +246,7 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
     let record = m.node_l("require: record handed to an extension");
     m.edge(reg, record);
     m.edge(cached, record);
+    m.edge(fresh_n, record);
     let file = m.node_l("require: resolved file name");
     m.add_prim(file, prim::STR);
     let hret = m.node_l("require: extension handler result");
@@ -243,4 +268,27 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
         },
         |m, tg, c2| m.cons(tg, Cons::Call { call: c2 }),
     );
+}
+
+/// The record `module_require.rs` `cache_exports` makes for a value
+/// `exports` holds (one per model): `id` and `filename` the file name,
+/// `exports` the value, `loaded` true, `children` a fresh Array.
+fn fresh_cache_record(m: &mut Model, exports: NodeId) -> Tok {
+    let t = crate::builtins::native_protocol::anon_tmpl(m, "CjsRecord");
+    for k in ["id", "filename"] {
+        let a = m.atom(k);
+        let f = m.field(t, a);
+        m.add_prim(f, prim::STR);
+    }
+    let a = m.atom("exports");
+    let f = m.field(t, a);
+    m.edge(exports, f);
+    let a = m.atom("loaded");
+    let f = m.field(t, a);
+    m.add_prim(f, prim::BOOL);
+    let kids = crate::builtins::native_protocol::anon_arr_tmpl(m, "CjsChildren");
+    let a = m.atom("children");
+    let f = m.field(t, a);
+    m.add_tok(f, kids);
+    t
 }

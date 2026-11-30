@@ -606,6 +606,11 @@ impl<'a> Gen<'a> {
                     // cell every CommonJS unit would read every unit's
                     // registry writes for a field its code rarely reads
                     // (opencode: 14879 units, 1929 writes each).
+                    // The rest of the link, the parent being whatever the
+                    // program's cache holds under the requiring path, and
+                    // the push onto its `children`: `builtins::cjs_linked`.
+                    let linked = crate::builtins::cjs_linked(&mut self.m);
+                    self.m.edge(record, linked);
                     let pa = self.m.atom("parent");
                     let (_, stand_in) = self.bobj(fx.module, "CjsParent");
                     if self.unit_in.is_some() {
