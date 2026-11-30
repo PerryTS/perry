@@ -850,10 +850,12 @@ fn a_thread_with_no_loop_posts_its_fetch_to_the_thread_that_owns_one() {
                 },
                 super::Sink {
                     ctx: 0,
+                    on_start: None,
                     on_head: None,
                     capacity: None,
                     on_chunk: None,
                     on_done: p10_sink_done,
+                    alive: None,
                 },
             ),
             Err(super::Declined::Unsupported(turnloop_http::Error::new(
@@ -878,10 +880,12 @@ fn a_thread_with_no_loop_posts_its_fetch_to_the_thread_that_owns_one() {
         };
         let sink = super::Sink {
             ctx: 0,
+            on_start: None,
             on_head: None,
             capacity: None,
             on_chunk: None,
             on_done: p10_sink_done,
+            alive: None,
         };
         super::submit(spec, sink).expect(
             "a thread whose agent has a loop must not decline — that decline is \
@@ -936,6 +940,77 @@ fn a_thread_with_no_loop_posts_its_fetch_to_the_thread_that_owns_one() {
         owner,
         "the sink must run on the agent's OWNER, which is the thread this \
          agent's JS values live on"
+    );
+}
+
+static P10_START_THREAD: AtomicU64 = AtomicU64::new(0);
+static P10_START_CELL: AtomicUsize = AtomicUsize::new(0);
+
+fn p10_on_start(_ctx: usize) {
+    P10_START_THREAD.store(thread_fingerprint(), AtomicOrdering::SeqCst);
+    P10_START_CELL.store(
+        std::rc::Rc::as_ptr(&super::dropped_consumers()) as usize,
+        AtomicOrdering::SeqCst,
+    );
+}
+
+/// A posted submission starts on the owner, so `on_start` binds a consumer's
+/// death counter to the engine that holds and scans the exchange, not to the
+/// submitter's.
+#[test]
+fn a_posted_submission_runs_on_start_on_the_owner() {
+    let lease = super::become_the_owner_for_test();
+    let owner_agent = lease.agent();
+    let owner = thread_fingerprint();
+    let owner_cell = std::rc::Rc::as_ptr(&super::dropped_consumers()) as usize;
+    P10_START_THREAD.store(0, AtomicOrdering::SeqCst);
+    let before_calls = P10_SINK_CALLS.load(AtomicOrdering::SeqCst);
+    std::thread::spawn(move || {
+        perry_runtime::agent::enter_agent_for_test(owner_agent);
+        assert!(!super::tl::available(), "the poster must not own a loop");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let spec = super::RequestSpec {
+            url: format!("http://127.0.0.1:{port}/on-start"),
+            method: "GET".to_string(),
+            headers: Vec::new(),
+            body: None,
+            redirect: RedirectMode::Follow,
+            abort_key: None,
+        };
+        let sink = super::Sink {
+            ctx: 0,
+            on_start: Some(p10_on_start),
+            on_head: None,
+            capacity: None,
+            on_chunk: None,
+            on_done: p10_sink_done,
+            alive: None,
+        };
+        super::submit(spec, sink).expect("the agent has a loop to post to");
+        assert_eq!(
+            P10_START_THREAD.load(AtomicOrdering::SeqCst),
+            0,
+            "a posted submission does not start on the poster"
+        );
+    })
+    .join()
+    .expect("posting thread");
+    let limit = Instant::now() + Duration::from_secs(10);
+    while P10_SINK_CALLS.load(AtomicOrdering::SeqCst) == before_calls {
+        assert!(Instant::now() < limit, "the posted request never settled");
+        perry_runtime::event_pump::js_loop_turn_bounded(0);
+    }
+    assert_eq!(
+        P10_START_THREAD.load(AtomicOrdering::SeqCst),
+        owner,
+        "on_start runs on the owner"
+    );
+    assert_eq!(
+        P10_START_CELL.load(AtomicOrdering::SeqCst),
+        owner_cell,
+        "on_start sees the owner's dropped-consumer counter"
     );
 }
 

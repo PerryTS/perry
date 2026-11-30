@@ -36,6 +36,7 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
             ret: c.ret,
             site: c.site,
             region: c.region,
+            fwd_of: None,
         });
         m.why_mint(c2, None, u32::MAX);
         return new_builtin_ns(m, ns, c2);
@@ -104,6 +105,7 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
                         ret,
                         site: call2,
                         region: pr,
+                        fwd_of: None,
                     },
                     move |m, tg, call2| m.cons(tg, Cons::Call { call: call2 }),
                 );

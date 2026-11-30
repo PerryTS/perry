@@ -164,6 +164,13 @@ pub(super) fn scan_fetch_roots_with<V: FetchRootVisitor>(visitor: &mut V) {
             if record.cached_headers != 0 {
                 visitor.visit_nanbox_u64_slot(&mut record.cached_headers);
             }
+            // The response's ReadableStream body (an ordinary GC object).
+            for stream in [&mut record.cached_body_stream, &mut record.body_stream]
+                .into_iter()
+                .flatten()
+            {
+                visitor.visit_nanbox_u64_slot(stream);
+            }
         }
     }
     if let Ok(mut blobs) = BLOB_REGISTRY.lock() {

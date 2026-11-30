@@ -123,9 +123,7 @@ pub(super) fn prune(
         );
         return Ok(None);
     }
-    let dynamic_code = perry_hir::has_deferred_dynamic_code_sites()
-        || ctx.native_module_imports.contains("vm")
-        || ctx.uses_data_url_dynamic_import;
+    let dynamic_code = super::optimized_libs::installs_dyn_eval(ctx);
     // A computed data-URL import runs interpreted code at no site of the
     // facts model; every other source site runs it where its body runs.
     let data_url_import = ctx.uses_data_url_dynamic_import;

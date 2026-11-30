@@ -6,10 +6,11 @@ use super::{
     invoke_start, js_promise_new, js_promise_reject, js_stream_unwrap_handle,
     js_writable_stream_abort_inner, maybe_pull, native, read_high_water_mark,
     read_queuing_strategy_size, reject_type_error, rs_rec, settle_stream_action_promise,
-    stream_action_promise, stream_id, stream_object_closure, stream_object_field, stream_value,
-    tee, throw_type_error, transform_writable_for_readable, try_call_stream_action, with_rs,
-    AcquireError, JSValue, Promise, ReadableState, RsRef, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED,
+    stream_action_promise, stream_id, stream_object_field, stream_value, tee, throw_type_error,
+    transform_writable_for_readable, try_call_stream_action, with_rs, AcquireError, JSValue,
+    Promise, ReadableState, RsRef, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED,
 };
+use super::{state, ClosureHeader};
 
 /// `new ReadableStream({ start, pull, cancel })` — `start_cb` / `pull_cb`
 /// / `cancel_cb` are NaN-boxed `*ClosureHeader` bits (or undefined). The
@@ -47,7 +48,7 @@ pub unsafe extern "C" fn js_readable_stream_new_with_source_type(
         hwm,
         value_string_equals(source_type, b"bytes"),
     );
-    invoke_start(id);
+    let id = invoke_start(id);
     maybe_pull(id);
     stream_value(id)
 }
@@ -87,21 +88,31 @@ pub unsafe extern "C" fn js_readable_stream_new_with_strategy_and_source_type(
     source_type: f64,
 ) -> f64 {
     ensure_gc_registered();
+    // The strategy getters are JS: the callbacks, the strategy and its size()
+    // are rooted across them.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let callbacks = [start_bits, pull_bits, cancel_bits].map(|bits| scope.root_nanbox_f64(bits));
+    let strategy = scope.root_nanbox_f64(strategy);
     let is_byte_stream = value_string_equals(source_type, b"bytes");
     let size_cb = if is_byte_stream {
         0
     } else {
-        read_queuing_strategy_size(strategy)
+        read_queuing_strategy_size(strategy.get_nanbox_f64())
     };
+    let size = scope.root_raw_mut_ptr(size_cb as *mut ClosureHeader);
+    let high_water_mark = f64::from_bits(read_high_water_mark(strategy.get_nanbox_f64()));
+    let size_cb = size.get_raw_mut_ptr::<ClosureHeader>() as i64;
+    let [start_cb, pull_cb, cancel_cb] =
+        callbacks.map(|bits| closure_from_bits(bits.get_nanbox_f64().to_bits()));
     let id = alloc_readable_with_strategy(
-        closure_from_bits(start_bits.to_bits()),
-        closure_from_bits(pull_bits.to_bits()),
-        closure_from_bits(cancel_bits.to_bits()),
-        f64::from_bits(read_high_water_mark(strategy)),
+        start_cb,
+        pull_cb,
+        cancel_cb,
+        high_water_mark,
         is_byte_stream,
         size_cb,
     );
-    invoke_start(id);
+    let id = invoke_start(id);
     maybe_pull(id);
     stream_value(id)
 }
@@ -112,22 +123,36 @@ pub unsafe extern "C" fn js_readable_stream_new_from_source_object(
     strategy: f64,
 ) -> f64 {
     ensure_gc_registered();
-    let source_type = stream_object_field(source, b"type");
+    // Every field read may run a getter (JS): the source, the strategy and
+    // each value already read are rooted across the later reads.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let source = scope.root_nanbox_f64(source);
+    let strategy = scope.root_nanbox_f64(strategy);
+    let field =
+        |name: &[u8]| scope.root_nanbox_f64(stream_object_field(source.get_nanbox_f64(), name));
+    let source_type = stream_object_field(source.get_nanbox_f64(), b"type");
     let is_byte_stream = value_string_equals(source_type, b"bytes");
-    let size_cb = if is_byte_stream {
-        0
-    } else {
-        read_queuing_strategy_size(strategy)
+    let size = (!is_byte_stream).then(|| {
+        scope.root_nanbox_f64(perry_runtime::value::js_get_property(
+            strategy.get_nanbox_f64(),
+            b"size".as_ptr() as i64,
+            4,
+        ))
+    });
+    let (start, pull, cancel) = (field(b"start"), field(b"pull"), field(b"cancel"));
+    let high_water_mark = f64::from_bits(read_high_water_mark(strategy.get_nanbox_f64()));
+    let closure = |value: &perry_runtime::gc::RuntimeHandle<'_>| {
+        closure_from_bits(value.get_nanbox_f64().to_bits())
     };
     let id = alloc_readable_with_strategy(
-        stream_object_closure(source, b"start"),
-        stream_object_closure(source, b"pull"),
-        stream_object_closure(source, b"cancel"),
-        f64::from_bits(read_high_water_mark(strategy)),
+        closure(&start),
+        closure(&pull),
+        closure(&cancel),
+        high_water_mark,
         is_byte_stream,
-        size_cb,
+        size.as_ref().map_or(0, closure),
     );
-    invoke_start(id);
+    let id = invoke_start(id);
     maybe_pull(id);
     stream_value(id)
 }
@@ -168,9 +193,11 @@ pub unsafe extern "C" fn js_readable_stream_get_reader_with_options(
             eprintln!("[STREAM] get_reader stream={:#x}", stream_handle.to_bits());
         }
     }
-    let stream_handle = js_stream_unwrap_handle(stream_handle);
+    // `options.mode` may be a getter (JS): the stream is rooted across it.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = state::Held::new(&scope, stream_id(js_stream_unwrap_handle(stream_handle)));
     let byob_requested = option_string_equals(options, b"mode", b"byob");
-    let id = stream_id(stream_handle);
+    let id = held.id();
     if byob_requested {
         let is_non_byte_stream = {
             rs_rec(RsRef(id))
@@ -184,7 +211,6 @@ pub unsafe extern "C" fn js_readable_stream_get_reader_with_options(
     }
 
     ensure_gc_registered();
-    let id = stream_id(stream_handle);
     match acquire_reader(RsRef(id), byob_requested) {
         Ok(reader) => reader.value(),
         Err(AcquireError::Locked) => throw_type_error("ReadableStream is locked"),
@@ -241,7 +267,7 @@ pub(super) unsafe fn js_string_value_to_string(value: f64, coerce: bool) -> Opti
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_locked(stream_handle: f64) -> f64 {
     let id = stream_id(stream_handle);
-    let locked = with_rs(RsRef(id), |s| s.reader_handle.is_some()).unwrap_or(false);
+    let locked = with_rs(RsRef(id), |s| s.reader_handle().is_some()).unwrap_or(false);
     f64::from_bits(if locked { TAG_TRUE } else { TAG_FALSE })
 }
 
@@ -265,7 +291,7 @@ pub(super) unsafe fn js_readable_stream_cancel_inner(
     let cb = {
         match rs_rec(RsRef(id)).as_deref_mut() {
             Some(s) => {
-                if !allow_locked && s.reader_handle.is_some() {
+                if !allow_locked && s.reader_handle().is_some() {
                     locked_reject = true;
                     0
                 } else if s.state == ReadableState::Errored {
@@ -273,14 +299,14 @@ pub(super) unsafe fn js_readable_stream_cancel_inner(
                     // with its stored error; the source (whose algorithms the
                     // error cleared) is not consulted.
                     s.disturbed = true;
-                    stored_error = Some(s.error_value);
+                    stored_error = Some(s.error_value());
                     0
                 } else {
                     s.canceled = true;
                     s.disturbed = true;
                     s.state = ReadableState::Closed;
                     s.clear_chunks();
-                    s.cancel_cb
+                    s.cancel_cb()
                 }
             }
             None => 0,
@@ -296,29 +322,44 @@ pub(super) unsafe fn js_readable_stream_cancel_inner(
     }
     native::cancel_native(id);
     let tee_cancellation = tee::tee_cancel_branch(id, promise);
-    let mut actions = [std::ptr::null_mut(); 2];
-    let mut action_count = 0;
+    // The writable abort and the source's cancel() run JS: what this frame
+    // uses after them is rooted and read back.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = state::Held::new(&scope, id);
+    let promise_root = scope.root_raw_mut_ptr(promise);
+    let reason_root = scope.root_nanbox_f64(reason);
+    let mut abort_action = None;
     if let Some(writable_id) = transform_writable_for_readable(id) {
-        actions[action_count] =
-            js_writable_stream_abort_inner(stream_value(writable_id), reason, true);
-        action_count += 1;
+        abort_action = Some(scope.root_raw_mut_ptr(js_writable_stream_abort_inner(
+            stream_value(writable_id),
+            reason,
+            true,
+        )));
     }
+    let mut cancel_action = None;
     if cb != 0 {
-        match try_call_stream_action(cb, reason) {
-            Ok(result) => {
-                if let Some(action) = stream_action_promise(result) {
-                    actions[action_count] = action;
-                    action_count += 1;
-                }
-            }
+        match try_call_stream_action(cb, reason_root.get_nanbox_f64()) {
+            Ok(result) => cancel_action = stream_action_promise(result),
             Err(error) => {
-                close_pending(id);
+                let promise = promise_root.get_raw_mut_ptr();
+                close_pending(held.id());
                 js_promise_reject(promise, f64::from_bits(error));
                 return promise;
             }
         }
     }
-    close_pending(id);
+    let promise = promise_root.get_raw_mut_ptr();
+    let mut actions = [std::ptr::null_mut(); 2];
+    let mut action_count = 0;
+    for action in abort_action
+        .map(|a| a.get_raw_mut_ptr::<Promise>())
+        .into_iter()
+        .chain(cancel_action)
+    {
+        actions[action_count] = action;
+        action_count += 1;
+    }
+    close_pending(held.id());
     if !tee_cancellation {
         settle_stream_action_promise(promise, &actions[..action_count]);
     }

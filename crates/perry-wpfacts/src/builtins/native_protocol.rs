@@ -2273,6 +2273,7 @@ pub(super) fn native_method(
                     ret,
                     site: call2,
                     region: m.calls[call as usize].region,
+                    fwd_of: None,
                 },
                 move |m, tg, call2| m.cons(tg, Cons::Call { call: call2 }),
             );

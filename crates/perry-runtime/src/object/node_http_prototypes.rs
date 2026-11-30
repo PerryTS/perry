@@ -1290,14 +1290,29 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
     let f = bool_value(false);
     let t = bool_value(true);
     let null = f64::from_bits(crate::value::TAG_NULL);
-    // EventEmitter.init.
+    // OutgoingMessage presets `_events` (`this._events ??= { ... }`), so
+    // EventEmitter.init leaves `_eventsCount` to the first listener.
     if on_layout() {
-        let events = crate::node_stream::new_events_object();
+        let events = crate::node_stream::new_outgoing_message_events_object();
         put(emitter_slot::EVENTS, b"_events", events);
-        put(emitter_slot::EVENTS_COUNT, b"_eventsCount", 0.0);
         put(emitter_slot::MAX_LISTENERS, b"_maxListeners", undefined());
     } else {
-        crate::node_stream::init_event_emitter_state(this.get_nanbox_f64());
+        // SAFETY: a live receiver and a static key.
+        let current = unsafe {
+            crate::runtime_state_key::js_runtime_state_key_get(
+                this.get_nanbox_f64(),
+                b"_events".as_ptr(),
+                7,
+            )
+        };
+        let current = JSValue::from_bits(current.to_bits());
+        if current.is_undefined() || current.is_null() {
+            let events = crate::node_stream::new_outgoing_message_events_object();
+            put(emitter_slot::EVENTS, b"_events", events);
+        }
+        // The shape-mode bit waits for the native payload (it holds the
+        // state record): `js_node_http_response_enter_shape_mode`.
+        crate::node_stream::init_event_emitter_fields(this.get_nanbox_f64(), None);
     }
     // OutgoingMessage's fields, in its constructor's order.
     let output = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
