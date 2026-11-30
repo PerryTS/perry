@@ -57,7 +57,7 @@ fn proxy_receiver_get(raw_addr: u64, key: *const crate::StringHeader) -> Option<
     Some(JSValue::from_bits(v.to_bits()))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_field_by_name(
     obj: *const ObjectHeader,
     key: *const crate::StringHeader,

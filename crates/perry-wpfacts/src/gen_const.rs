@@ -1,7 +1,7 @@
 //! Constant values of literal expressions (a `require` specifier, a
 //! literal call argument): literals, `typeof`, `!`, comparisons, logical
 //! and conditional operators over constants, and `module.isBuiltin`.
-use crate::gen::Gen;
+use crate::r#gen::Gen;
 use perry_hir::{CompareOp, Expr, LogicalOp, UnaryOp};
 
 #[derive(Clone, Debug, PartialEq)]

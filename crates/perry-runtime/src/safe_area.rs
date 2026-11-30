@@ -16,7 +16,7 @@
 /// (POINTER_TAG). The system-table row for `getSafeAreaInsets` uses
 /// `ReturnKind::F64`, so this NaN-boxed pointer is passed straight through to
 /// TS unchanged — TS sees a plain object it can destructure.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_safe_area_insets_make(top: f64, right: f64, bottom: f64, left: f64) -> f64 {
     let mut values = [top, right, bottom, left];
     let obj = unsafe {

@@ -12,7 +12,7 @@ pub const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 pub const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
 
 // Runtime symbols not yet wrapped by perry-ffi — declared locally.
-extern "C" {
+unsafe extern "C" {
     pub fn js_promise_run_microtasks() -> i32;
     /// #6710 — clear every per-handle JS-property side table (string expando +
     /// symbol props/attrs/accessors) for a recycled handle id, so a reused

@@ -4,11 +4,14 @@
 use super::*;
 
 #[used(linker)]
-#[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_litlay")]
-#[cfg_attr(target_os = "windows", link_section = ".perrylit$m")]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__DATA,__perry_litlay")
+)]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perrylit$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows")),
-    link_section = "perry_literal_layouts"
+    unsafe(link_section = "perry_literal_layouts")
 )]
 static mut SENTINEL: PerryLayoutDesc = PerryLayoutDesc {
     image_keys: std::ptr::null_mut(),
@@ -42,11 +45,11 @@ static mut SENTINEL: PerryLayoutDesc = PerryLayoutDesc {
 // section.
 #[cfg(target_os = "windows")]
 #[used(linker)]
-#[link_section = ".perrylit$a"]
+#[unsafe(link_section = ".perrylit$a")]
 static mut START: [u64; 1] = [0];
 #[cfg(target_os = "windows")]
 #[used(linker)]
-#[link_section = ".perrylit$z"]
+#[unsafe(link_section = ".perrylit$z")]
 static mut END: [u64; 1] = [0];
 
 #[inline]
@@ -205,7 +208,7 @@ unsafe fn first_birth(desc: *const PerryLayoutDesc, index: u32) -> Option<u32> {
 /// # Safety
 /// desc points to this program's immutable literal descriptor image.
 #[cfg(not(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu")))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_alloc_literal_layout(
     desc: *const PerryLayoutDesc,
 ) -> *mut ObjectHeader {
@@ -216,7 +219,7 @@ pub unsafe extern "C" fn perry_alloc_literal_layout(
 /// arena slow path (`gc::roots::walk_origin`).
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
 #[unsafe(naked)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_alloc_literal_layout(
     desc: *const PerryLayoutDesc,
 ) -> *mut ObjectHeader {

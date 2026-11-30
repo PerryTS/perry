@@ -12,7 +12,7 @@ use super::*;
 /// All `*const StringHeader` arguments must be null or valid string headers;
 /// `headers_handle` must be 0 or a live Headers registry id. Called only from
 /// codegen-emitted FFI.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_request_new(
     url_ptr: *const StringHeader,
     method_ptr: *const StringHeader,
@@ -151,7 +151,7 @@ pub unsafe extern "C" fn js_request_new(
 /// # Safety
 /// `url_ptr` must be null or a valid string header; `init` must be a valid
 /// NaN-boxed JS value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_request_new_from_init(url_ptr: *const StringHeader, init: f64) -> f64 {
     js_request_new_from_input(perry_runtime::value::js_nanbox_string(url_ptr as i64), init)
 }

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 use crate::callback;
 
-extern "C" {
+unsafe extern "C" {
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     fn js_is_truthy(value: f64) -> i32;
@@ -29,7 +29,7 @@ pub fn set_on_back(cb: f64) {
 }
 
 /// JNI entry point, on the UI thread. Returns true when the app handled Back.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeBackPressed(
     _env: jni::EnvUnowned,
     _class: jni::objects::JClass,

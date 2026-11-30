@@ -515,7 +515,7 @@ pub(crate) fn connect(
     mut token: Option<JsNativeAsyncCompletion>,
 ) -> Result<i64, String> {
     macro_rules! refuse {
-        ($message:expr) => {{
+        ($message:expr_2021) => {{
             let message: String = $message;
             let text = format!("WebSocket connect error: {message}");
             crate::connection_failed(ws_id, &text);

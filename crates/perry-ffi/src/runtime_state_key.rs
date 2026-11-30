@@ -1,13 +1,13 @@
 //! Fixed-name extension accesses: ordinary JavaScript `Get` and method calls
 //! through the runtime's one read path. Nothing is kept per call site.
 
-extern "C-unwind" {
+unsafe extern "C-unwind" {
     fn js_runtime_state_key_get(value: f64, key: *const u8, len: usize) -> f64;
 }
-extern "C-unwind" {
+unsafe extern "C-unwind" {
     fn js_runtime_state_key_set(value: f64, key: *const u8, len: usize, v: f64);
 }
-extern "C-unwind" {
+unsafe extern "C-unwind" {
     fn js_runtime_state_key_call(
         value: f64,
         key: *const u8,

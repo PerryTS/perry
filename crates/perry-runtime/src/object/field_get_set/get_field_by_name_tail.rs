@@ -582,6 +582,8 @@ pub(crate) fn get_field_by_name_object_tail(
                 // matching the closure-receiver `getPrototypeOf` arm
                 // semantics for non-wired closures.
                 if name_bytes == b"__proto__" {
+                    // An unborn lazy builtin constructor links to its parent in its birth.
+                    crate::object::birth_unborn_family_of(obj as usize);
                     if let Some(proto_bits) = crate::closure::closure_static_prototype(obj as usize)
                     {
                         return JSValue::from_bits(proto_bits);

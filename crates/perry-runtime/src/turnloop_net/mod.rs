@@ -390,7 +390,7 @@ struct NetState {
 crate::perry_thread_local! {
     /// Per agent, like the loop itself. A socket belongs to the thread that
     /// created it; there is no cross-thread map to race on.
-    #[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_tlnet")]
+    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_tlnet"))]
     static NET: RefCell<NetState> = RefCell::new(NetState::default());
 }
 

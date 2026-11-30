@@ -56,7 +56,7 @@ const fn layout_digest() -> u64 {
         | PAYLOAD_ABI_VERSION as u64
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_perry_payload_abi_layout() -> u64;
 }
 /// P0's descriptor digest and B1's byte-span digest must both match.
@@ -88,7 +88,7 @@ impl PayloadFamily {
     }
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_perry_payload_alloc(
         family: *const PayloadFamily,
         resource: *mut c_void,
@@ -153,7 +153,7 @@ pub fn close(value: f64, family: &'static PayloadFamily) -> bool {
     unsafe { js_perry_payload_close(value, family) == 0 }
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_perry_payload_prototype(
         family: *const PayloadFamily,
         module: *const u8,
@@ -195,7 +195,7 @@ pub fn own(owner: f64, key: &str, value: f64) {
     unsafe { js_perry_payload_own(owner, key.as_ptr(), key.len(), value) };
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_perry_payload_get_attached(
         value: f64,
         vtable: *const crate::native_stream::PayloadVTable,
@@ -235,7 +235,7 @@ pub unsafe fn close_attached(
     js_perry_payload_close_attached(value, vtable) == 0
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_perry_payload_external_bytes(
         value: f64,
         vtable: *const crate::native_stream::PayloadVTable,

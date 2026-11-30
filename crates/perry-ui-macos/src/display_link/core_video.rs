@@ -35,7 +35,7 @@ type CVOutputCallback = extern "C" fn(
 ) -> i32;
 
 #[link(name = "CoreVideo", kind = "framework")]
-extern "C" {
+unsafe extern "C" {
     fn CVDisplayLinkCreateWithActiveCGDisplays(out: *mut CVDisplayLinkRef) -> i32;
     fn CVDisplayLinkSetCurrentCGDisplay(link: CVDisplayLinkRef, display: u32) -> i32;
     fn CVDisplayLinkSetOutputCallback(

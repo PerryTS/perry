@@ -25,7 +25,7 @@ use std::cell::RefCell;
 use std::ffi::CString;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-extern "C" {
+unsafe extern "C" {
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, a: f64, b: f64) -> f64;
@@ -539,7 +539,7 @@ unsafe fn current_time_seconds(player: &AnyObject) -> f64 {
     // CMTime is a {value: i64, timescale: i32, flags: u32, epoch: i64}.
     // CMTimeGetSeconds(time) handles the floating-point conversion;
     // calling it directly is cleaner than re-deriving the math here.
-    extern "C" {
+    unsafe extern "C" {
         fn CMTimeGetSeconds(time: CMTime) -> f64;
     }
     let time: CMTime = msg_send![player, currentTime];
@@ -552,7 +552,7 @@ unsafe fn current_time_seconds(player: &AnyObject) -> f64 {
 }
 
 unsafe fn item_duration_seconds(item: &AnyObject) -> f64 {
-    extern "C" {
+    unsafe extern "C" {
         fn CMTimeGetSeconds(time: CMTime) -> f64;
     }
     let time: CMTime = msg_send![item, duration];
@@ -565,7 +565,7 @@ unsafe fn item_duration_seconds(item: &AnyObject) -> f64 {
 }
 
 unsafe fn seek_to(player: &AnyObject, seconds: f64) {
-    extern "C" {
+    unsafe extern "C" {
         fn CMTimeMakeWithSeconds(seconds: f64, preferred_timescale: i32) -> CMTime;
     }
     let target = CMTimeMakeWithSeconds(seconds, 600);

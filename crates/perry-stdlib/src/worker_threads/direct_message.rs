@@ -38,7 +38,7 @@ impl WorkerMessagingError {
 }
 
 /// worker_threads.postMessageToThread(threadId, value[, transferList][, timeout])
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_post_message_to_thread(
     thread_id: f64,
     value: f64,

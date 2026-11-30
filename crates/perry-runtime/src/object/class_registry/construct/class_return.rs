@@ -1,7 +1,7 @@
 /// Construct a native built-in base with a declared Perry class as newTarget.
 /// The native constructor supplies its internal slots; the distinct newTarget
 /// supplies the subclass prototype used by `instanceof` and inherited methods.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_builtin_subclass_construct(
     class_id: u32,
     name_ptr: *const u8,
@@ -67,7 +67,7 @@ fn constructor_return_overrides_this(value: f64) -> bool {
 ///     primitive is ignored and the result is `this`.
 /// `is_derived` is 1 for a class with an `extends` clause, 0 otherwise.
 /// Refs class/subclass/derived-class-return-override-*.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ctor_return_override(this_val: f64, return_val: f64, is_derived: i32) -> f64 {
     use crate::value::JSValue;
     if constructor_return_overrides_this(return_val) {

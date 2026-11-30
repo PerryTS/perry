@@ -191,7 +191,7 @@ pub fn get_peak() -> f64 {
 /// Device identifier (e.g. "Watch7,5") as a JS string handle, from
 /// sysctl hw.machine — same source as the iOS/tvOS implementations.
 pub fn get_device_model() -> i64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
     }
     let model = get_sysctl_model();

@@ -209,7 +209,7 @@ impl PayloadBuffer {
 // ---- C ABI (perry-ffi `native_payload::buffer`) -------------------------
 
 /// The buffer ABI revision and alignment, checked by perry-ffi.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_payload_buffer_abi() -> u64 {
     PERRY_PAYLOAD_BUFFER_ABI_VERSION | (PAYLOAD_BUFFER_ALIGN as u64) << 8
 }
@@ -218,7 +218,7 @@ pub extern "C" fn js_perry_payload_buffer_abi() -> u64 {
 ///
 /// # Safety
 /// `owner` is a live owner on this thread; `out_len` is writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_buffer_alloc(
     owner: *const PayloadBufferOwner,
     len: usize,
@@ -238,7 +238,7 @@ pub unsafe extern "C" fn js_perry_payload_buffer_alloc(
 ///
 /// # Safety
 /// As [`PayloadBuffer::grow`]; `out_len` is writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_buffer_grow(
     owner: *const PayloadBufferOwner,
     ptr: *mut u8,
@@ -263,7 +263,7 @@ pub unsafe extern "C" fn js_perry_payload_buffer_grow(
 ///
 /// # Safety
 /// As [`PayloadBuffer::shrink`]; `out_len` is writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_buffer_shrink(
     owner: *const PayloadBufferOwner,
     ptr: *mut u8,
@@ -284,7 +284,7 @@ pub unsafe extern "C" fn js_perry_payload_buffer_shrink(
 
 /// # Safety
 /// As [`PayloadBuffer::release`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_buffer_release(
     owner: *const PayloadBufferOwner,
     ptr: *mut u8,
@@ -296,7 +296,7 @@ pub unsafe extern "C" fn js_perry_payload_buffer_release(
 }
 
 /// Process-wide live payload-buffer bytes (tests, diagnostics).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_payload_buffer_live_bytes() -> usize {
     live_bytes()
 }
@@ -306,7 +306,7 @@ pub extern "C" fn js_perry_payload_buffer_live_bytes() -> usize {
 ///
 /// # Safety
 /// `opaque` is null or a live [`PayloadBufferOwner`] on this thread.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_buffer_hook_alloc(
     opaque: *mut c_void,
     size: usize,
@@ -333,7 +333,7 @@ pub unsafe extern "C" fn js_perry_payload_buffer_hook_alloc(
 /// # Safety
 /// `ptr` is null or a live block from [`js_perry_payload_buffer_hook_alloc`]
 /// with this `opaque`, not used afterwards.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_payload_buffer_hook_free(opaque: *mut c_void, ptr: *mut c_void) {
     if opaque.is_null() || ptr.is_null() {
         return;

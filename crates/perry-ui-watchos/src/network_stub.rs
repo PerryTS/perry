@@ -6,7 +6,7 @@
 //! true` with `kind = "unknown"` and suppress change events. Apps that need
 //! true reachability detection should target iOS / macOS / Android.
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg0: f64, arg1: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_string_from_bytes(ptr: *const u8, len: u32) -> *mut u8;
@@ -21,7 +21,7 @@ unsafe fn nb_str(s: &str) -> f64 {
     js_nanbox_string(p as i64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_network_get_status(callback: f64) {
     unsafe {
         let cb = js_nanbox_get_pointer(callback) as *const u8;
@@ -37,10 +37,10 @@ pub extern "C" fn perry_system_network_get_status(callback: f64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_network_on_change(_callback: f64) -> f64 {
     0.0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_network_stop_on_change(_id: f64) {}

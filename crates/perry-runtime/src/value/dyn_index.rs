@@ -174,7 +174,7 @@ fn cached_u8_index_set(addr: usize, index: f64, value: f64) -> bool {
 /// numeric keys (`obj[0]` is `obj["0"]`), while arrays/buffers keep numeric
 /// element reads. LAZY_ARRAY / FORWARDED arrays route through
 /// `js_array_get_f64` to chase the materialized chain.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
     let bits = value.to_bits();
     // RequireObjectCoercible(base): `null[i]` / `undefined[i]` throw a
@@ -648,7 +648,7 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
 /// Strings are immutable — no-op (matches
 /// strict-mode `s[i] = x` semantics, close enough for the `++result[key]`
 /// pattern this is added for).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dyn_index_set(obj: f64, index: f64, value: f64) -> f64 {
     js_dyn_index_set_strict(obj, index, value, 0)
 }
@@ -656,7 +656,7 @@ pub extern "C" fn js_dyn_index_set(obj: f64, index: f64, value: f64) -> f64 {
 /// Strictness-aware entry point for generated computed assignments. Keep the
 /// three-argument export above for runtime callers that intentionally retain
 /// the historical sloppy-assignment behavior.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, strict: i32) -> f64 {
     let bits = obj.to_bits();
     let jsval = JSValue::from_bits(bits);
@@ -955,7 +955,7 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
 /// out-of-bounds array read), 0 otherwise. All other NaN-boxed values
 /// (strings, pointers, booleans, etc.) return 0 because their NaN payload
 /// does not match NaN or TAG_UNDEFINED exactly.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_is_undefined_or_bare_nan(value: f64) -> i32 {
     let bits = value.to_bits();
     // TAG_UNDEFINED = 0x7FFC_0000_0000_0001
@@ -974,7 +974,7 @@ pub extern "C" fn js_is_undefined_or_bare_nan(value: f64) -> i32 {
 //
 // `js_dyn_index_get` / `js_dyn_index_set` / `js_dyn_index_set_strict` /
 // `js_is_undefined_or_bare_nan`
-// are `#[no_mangle] pub extern "C"`, but they have **zero internal Rust
+// are `#[unsafe(no_mangle)] pub extern "C"`, but they have **zero internal Rust
 // callers** — they are only ever invoked from generated LLVM IR (codegen
 // emits the calls in `perry-codegen/src/expr/index_get.rs` and
 // `expr/instance_misc1.rs`). The default `.a` staticlib keeps them via
@@ -982,7 +982,7 @@ pub extern "C" fn js_is_undefined_or_bare_nan(value: f64) -> i32 {
 // runtime through whole-program LLVM bitcode — the `PERRY_LLVM_BITCODE_LINK`
 // path in `optimized_libs.rs`, cross-compile `-Zbuild-std` builds, or a
 // future switch to fat LTO — is free to *internalize* an unreferenced
-// `#[no_mangle]` symbol and dead-strip it, leaving the codegen-emitted call
+// `#[unsafe(no_mangle)]` symbol and dead-strip it, leaving the codegen-emitted call
 // dangling: `Undefined symbols: _js_dyn_index_get` at final link.
 //
 // The feature-gated (`keepalive-anchors`) `#[used]` statics below take the

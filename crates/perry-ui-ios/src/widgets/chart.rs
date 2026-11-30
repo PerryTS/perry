@@ -90,13 +90,13 @@ unsafe fn current_cg_context() -> *mut AnyObject {
         AnyClass::get(c"NSObject").unwrap()
     });
     let _ = cls;
-    extern "C" {
+    unsafe extern "C" {
         fn UIGraphicsGetCurrentContext() -> *mut AnyObject;
     }
     UIGraphicsGetCurrentContext()
 }
 
-extern "C" {
+unsafe extern "C" {
     fn CGContextSetRGBFillColor(c: *mut AnyObject, r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat);
     fn CGContextSetRGBStrokeColor(
         c: *mut AnyObject,

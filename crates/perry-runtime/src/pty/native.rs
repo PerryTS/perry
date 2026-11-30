@@ -129,7 +129,7 @@ pub(crate) fn spawn_in_pty(req: &PtySpawnRequest) -> io::Result<PtyChild> {
     // are flushed. Test builds report each parent-side failure directly to
     // stderr; production expands each step to its original operation.
     macro_rules! spawn_step {
-        ($stage:literal, $operation:expr) => {{
+        ($stage:literal, $operation:expr_2021) => {{
             #[cfg(test)]
             let result = $operation.inspect_err(|error| {
                 use std::io::Write;

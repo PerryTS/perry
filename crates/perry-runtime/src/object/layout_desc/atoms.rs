@@ -26,7 +26,7 @@ pub struct StaticAtom {
 /// resolved by the linker, never registered, memoized or changed at startup.
 #[used(linker)]
 #[linkage = "weak"]
-#[export_name = "perry_shadow_name_descriptor"]
+#[unsafe(export_name = "perry_shadow_name_descriptor")]
 static SHADOW_NAME_DESCRIPTOR: StaticAtom = StaticAtom {
     hash: 0,
     string: std::ptr::null(),

@@ -127,7 +127,7 @@ use crate::server::types::{js_promise_run_microtasks, read_string_header, PTR_MA
 /// the TS user passes to `https.createServer(opts, handler)`. Read
 /// via `json_stringify` so binary cert data has to fit through a
 /// PEM round-trip — fine since key + cert PEM are both ASCII.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_https_create_server(mut opts_f64: f64, mut handler: i64) -> i64 {
     ensure_gc_scanner_registered();
 
@@ -265,7 +265,7 @@ pub(crate) fn set_ticket_keys(server_handle: i64, value: f64) {
 /// accepting TLS-wrapped connections. `args_array` carries the variadic
 /// `listen()` arguments; see `js_node_http_server_listen` / `parse_listen_args`
 /// for the overload resolution. Issue #2041.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_https_server_listen(server_handle: i64, args_array: i64) -> i64 {
     listen_https_server(
         server_handle,
@@ -535,7 +535,7 @@ pub(crate) fn process_pending_https(mut pending: HttpPendingRequest) {
 }
 
 /// `httpsServer.address()` mirroring `http.Server.address()`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_https_server_address_json(handle: i64) -> *mut StringHeader {
     let s = get_handle::<HttpsServer>(handle)
         .map(|s| {
@@ -560,7 +560,7 @@ pub extern "C" fn js_node_https_server_address_json(handle: i64) -> *mut StringH
 }
 
 /// `httpsServer.close(cb?)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_https_server_close(handle: i64, callback: i64) {
     if let Some(s) = get_handle_mut::<HttpsServer>(handle) {
         crate::tls_client::unregister_internal_https_server(s.base.bound_port);
@@ -573,7 +573,7 @@ pub unsafe extern "C" fn js_node_https_server_close(handle: i64, callback: i64) 
 }
 
 /// `httpsServer.on(event, cb)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_https_server_on(
     handle: i64,
     event_name_ptr: *const StringHeader,
@@ -589,7 +589,7 @@ pub unsafe extern "C" fn js_node_https_server_on(
 /// `httpsServer.closeAllConnections()` — destroy every tracked
 /// connection of this server, including ones with an in-flight request.
 /// Was a no-op stub pre-#4971.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_https_server_close_all_connections(handle: i64) {
     // Delegate to the HTTP variant: the connection and IN_FLIGHT
     // registries are shared and keyed by server handle, and the HTTP
@@ -600,7 +600,7 @@ pub extern "C" fn js_node_https_server_close_all_connections(handle: i64) {
 
 /// `httpsServer.closeIdleConnections()` — destroy connections with no
 /// in-flight request and no half-received one (#4971).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_https_server_close_idle_connections(handle: i64) {
     signal_connections_close(handle, true);
 }
@@ -608,7 +608,7 @@ pub extern "C" fn js_node_https_server_close_idle_connections(handle: i64) {
 /// `httpsServer.ref()` — keep the loop alive (default) and return the
 /// receiver handle so chains work. Sets the flag on the wrapped base
 /// `HttpServer`, which `server_is_active` reads for HTTPS too. #5011.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_https_server_ref(handle: i64) -> i64 {
     if let Some(s) = get_handle_mut::<HttpsServer>(handle) {
         s.base.set_refed(true);
@@ -618,7 +618,7 @@ pub extern "C" fn js_node_https_server_ref(handle: i64) -> i64 {
 
 /// `httpsServer.unref()` — stop keeping the process alive and return the
 /// receiver handle (Node returns `this`). #5011.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_https_server_unref(handle: i64) -> i64 {
     if let Some(s) = get_handle_mut::<HttpsServer>(handle) {
         s.base.set_refed(false);
@@ -628,7 +628,7 @@ pub extern "C" fn js_node_https_server_unref(handle: i64) -> i64 {
 
 macro_rules! https_server_getter {
     ($name:ident, $field:ident) => {
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn $name(handle: i64) -> f64 {
             get_handle::<HttpsServer>(handle)
                 .map(|s| s.base.$field)
@@ -639,7 +639,7 @@ macro_rules! https_server_getter {
 
 macro_rules! https_server_setter {
     ($name:ident, $field:ident) => {
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn $name(handle: i64, value: f64) -> f64 {
             if let Some(s) = get_handle_mut::<HttpsServer>(handle) {
                 s.base.$field = value;
@@ -669,7 +669,7 @@ https_server_getter!(js_node_https_server_request_timeout, request_timeout);
 /// macro-generated, mirroring the HTTP setter, so the stored value
 /// stays in Node's finite/non-negative/`MAX_SAFE_INTEGER` domain and
 /// the in-flight reaper's `as u64` cast can't overflow.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_https_server_set_request_timeout(handle: i64, value: f64) -> f64 {
     let sanitized = sanitize_request_timeout(value);
     if let Some(s) = get_handle_mut::<HttpsServer>(handle) {
@@ -693,7 +693,7 @@ https_server_setter!(
     max_requests_per_socket
 );
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_https_server_listening_value(handle: i64) -> f64 {
     f64::from_bits(
         JsValue::from_bool(
@@ -705,7 +705,7 @@ pub extern "C" fn js_node_https_server_listening_value(handle: i64) -> f64 {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_https_server_set_timeout_method(
     handle: i64,
     msecs: f64,

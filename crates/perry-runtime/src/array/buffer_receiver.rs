@@ -80,7 +80,7 @@ pub(crate) fn buffer_receiver_dispatch(
         return None;
     }
     // Root the receiver and the callback across the dispatch. Both arrive as
-    // raw parameters of a `#[no_mangle]` helper, and a callback allocated by a
+    // raw parameters of a `#[unsafe(no_mangle)]` helper, and a callback allocated by a
     // FRAMELESS caller — the arrow in `holder.u.map(x => x * 2)` — is reachable
     // ONLY through that parameter plus the native stack, which an evacuating
     // minor does not scan. Closures are non-movable, so an unrooted one is

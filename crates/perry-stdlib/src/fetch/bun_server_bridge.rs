@@ -29,7 +29,7 @@ struct BunHttpResponseSnapshot {
 ///
 /// # Safety
 /// `snapshot_ptr` must be null or a live Perry `StringHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_http_request_from_json(snapshot_ptr: *const StringHeader) -> f64 {
     let Some(snapshot_json) = string_from_header(snapshot_ptr) else {
         return f64::from_bits(TAG_UNDEFINED);
@@ -78,7 +78,7 @@ pub unsafe extern "C" fn js_bun_http_request_from_json(snapshot_ptr: *const Stri
 ///
 /// Returns null for a non-Response handle or an already-consumed body. Header
 /// mutations made through `response.headers` are included.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_http_response_snapshot_json(response_handle: f64) -> *mut StringHeader {
     let _fetch_roots = lifecycle::pin_handles(&[response_handle]);
     let response_id = handle_id(response_handle);

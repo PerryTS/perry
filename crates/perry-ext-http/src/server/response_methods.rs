@@ -6,7 +6,7 @@ use super::types::TAG_UNDEFINED;
 use perry_ffi::TransientRootScope;
 use perry_ffi::{JsFunctionInfo, JsThis, RawClosureHeader};
 
-extern "C" {
+unsafe extern "C" {
     fn js_node_http_response_layout_receiver(receiver: f64) -> i32;
     fn js_node_http_method_fallback(
         c: *const RawClosureHeader,
@@ -18,7 +18,7 @@ extern "C" {
 }
 
 macro_rules! method {
-    ($body:ident, $op:ident, $min:expr, $server_only:expr) => {
+    ($body:ident, $op:ident, $min:expr_2021, $server_only:expr_2021) => {
         extern "C" fn $body(
             c: *const RawClosureHeader,
             this: JsThis,

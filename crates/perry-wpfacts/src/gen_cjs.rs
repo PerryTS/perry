@@ -1,7 +1,7 @@
 //! Path identities for the generated CommonJS registry operations.
 
-use crate::gen::Gen;
 use crate::model::*;
+use crate::r#gen::Gen;
 
 impl<'a> Gen<'a> {
     pub(crate) fn cjs_path_node(&mut self, path: &str) -> NodeId {

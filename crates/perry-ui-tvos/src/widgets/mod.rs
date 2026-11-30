@@ -155,7 +155,7 @@ pub fn add_child(parent_handle: i64, child_handle: i64) {
 
 type CGFloat = f64;
 
-extern "C" {
+unsafe extern "C" {
     fn CGColorRelease(color: *mut c_void);
     fn CGColorCreateSRGB(
         red: CGFloat,
@@ -194,7 +194,7 @@ fn gradient_bg_class() -> &'static AnyClass {
     static REGISTER: Once = Once::new();
     REGISTER.call_once(|| {
         unsafe {
-            extern "C" {
+            unsafe extern "C" {
                 fn objc_allocateClassPair(
                     superclass: *const AnyClass,
                     name: *const std::ffi::c_char,
@@ -538,7 +538,7 @@ pub fn set_hugging_priority(handle: i64, priority: f64) {
 
 use std::collections::HashMap;
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
 }

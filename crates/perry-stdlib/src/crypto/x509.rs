@@ -972,7 +972,7 @@ fn is_complete_der_sequence(bytes: &[u8]) -> bool {
 /// # Safety
 /// `input_ptr` must be a valid string/buffer pointer (the codegen-unboxed
 /// constructor argument).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_x509_new(input_ptr: i64) -> f64 {
     use x509_cert::der::{Decode, Encode};
     let bytes = bytes_from_ptr(input_ptr);
@@ -1164,7 +1164,7 @@ pub unsafe fn dispatch_x509_method_property(handle: i64, property: &str) -> f64 
         _ => return nanbox_undefined(),
     };
     let this_f64 = perry_runtime::value::js_nanbox_pointer(handle as i64);
-    extern "C" {
+    unsafe extern "C" {
         fn js_class_method_bind(
             instance: f64,
             method_name_ptr: *const u8,

@@ -21,7 +21,7 @@ mod lifecycle;
 mod logs_exec;
 mod workload;
 
-// Re-export the `#[no_mangle]` FFI surface (js_container_* / js_compose_* /
+// Re-export the `#[unsafe(no_mangle)]` FFI surface (js_container_* / js_compose_* /
 // js_workload_*) at the `container::` path. These fns were defined directly in
 // this module before the split, so by-path consumers (e.g. the
 // `container_ffi_tests` integration test referencing
@@ -247,7 +247,7 @@ pub(crate) async fn maybe_verify_image(image: &str) -> Result<(), String> {
 /// background task; outside an async context (called from `main` before any
 /// async setup) nothing is spawned and the first real FFI call will trigger
 /// probe-on-demand the same way it always has.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_container_module_init() {
     if perry_container_compose::rt::in_context() {
         executor::spawn_detached(async {

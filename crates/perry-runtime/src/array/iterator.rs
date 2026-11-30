@@ -36,7 +36,7 @@ use super::*;
 /// Numbers. Anything else (an Array, a Set, a generator, a BigInt view, a
 /// value that is not iterable) takes the loop's iterator-protocol arm, which
 /// iterates it or throws node's TypeError.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_for_of_admits(value: f64) -> f64 {
     use crate::typedarray::{KIND_BIGINT64, KIND_BIGUINT64};
     let jsv = crate::value::JSValue::from_bits(value.to_bits());
@@ -54,7 +54,7 @@ pub extern "C" fn js_typed_array_for_of_admits(value: f64) -> f64 {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_for_of_to_array(val_f64: f64) -> f64 {
     use crate::gc::{GcHeader, GC_HEADER_SIZE, GC_TYPE_LAZY_ARRAY, GC_TYPE_MAP, GC_TYPE_SET};
     use crate::value::{js_nanbox_pointer, JSValue};
@@ -818,7 +818,7 @@ pub(crate) fn async_from_sync_wrap_iterator(iter: f64) -> f64 {
     crate::value::js_nanbox_pointer(obj_h.get_raw_mut_ptr::<crate::object::ObjectHeader>() as i64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_get_async_iterator(value: f64) -> f64 {
     // GetIterator(value, async) — ECMA-262 §7.4.3.
     //
@@ -1378,13 +1378,13 @@ fn spread_through_iterator_method(
 // uses Perry's raw exception transport and must retain the plain C boundary;
 // see closure/dispatch/value_call.rs (#8479).
 #[cfg(panic = "abort")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_spread_append(dest: *mut ArrayHeader, source: f64) -> *mut ArrayHeader {
     js_array_spread_append_impl(dest, source)
 }
 
 #[cfg(not(panic = "abort"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_array_spread_append(
     dest: *mut ArrayHeader,
     source: f64,
@@ -1446,6 +1446,7 @@ pub(crate) fn is_builtin_iterator_class_id(raw_ptr: usize) -> bool {
                 | crate::buffer::BUFFER_ITERATOR_CLASS_ID
                 | crate::regex::REGEXP_STRING_ITERATOR_CLASS_ID
                 | crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID
+                | crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID
         ) || class_id == crate::string::STRING_ITERATOR_CLASS_ID
     }
 }
@@ -1483,7 +1484,7 @@ fn throw_iterator_result_not_object() -> ! {
 }
 
 /// `IteratorNext(iterator)` for assignment destructuring lowering.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_iterator_next_result(iter_f64: f64) -> f64 {
     let next = named_field(iter_f64, b"next");
     let result = if is_callable_value(next) {
@@ -1612,13 +1613,13 @@ fn settled_promise_value(value: f64) -> Option<f64> {
 // call bridges so a debug/test archive can carry a catchable throw across this
 // exported helper without rustc's abort-on-unwind guard.
 #[cfg(panic = "abort")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_iterator_to_array(iter_f64: f64) -> *mut ArrayHeader {
     js_iterator_to_array_impl(iter_f64)
 }
 
 #[cfg(not(panic = "abort"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_iterator_to_array(iter_f64: f64) -> *mut ArrayHeader {
     js_iterator_to_array_impl(iter_f64)
 }
@@ -1635,7 +1636,7 @@ fn js_iterator_to_array_impl(iter_f64: f64) -> *mut ArrayHeader {
 /// done, each value appended to `dest` in place. Returns the (possibly moved)
 /// `dest`.
 #[cfg(panic = "abort")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_spread_append_iterator(
     dest: *mut ArrayHeader,
     iter: f64,
@@ -1644,7 +1645,7 @@ pub extern "C" fn js_array_spread_append_iterator(
 }
 
 #[cfg(not(panic = "abort"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_array_spread_append_iterator(
     dest: *mut ArrayHeader,
     iter: f64,
@@ -1755,7 +1756,7 @@ fn drain_iterator_into(dest: *mut ArrayHeader, iter_f64: f64) -> *mut ArrayHeade
 /// a fresh array (which leaves the iterator exhausted). `done_f64` carries the
 /// destructuring `[[Done]]` flag so a rest after an exhausted iterator
 /// (`let [a, b, ...r] = [1]`) yields `[]` without re-invoking `next()`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_iterator_rest_to_array(iter_f64: f64, done_f64: f64) -> f64 {
     if crate::value::js_is_truthy(done_f64) != 0 {
         let arr = js_array_alloc(0);

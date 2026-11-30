@@ -38,7 +38,7 @@ unsafe fn store_split_string(arr: *mut ArrayHeader, index: usize, string: *mut S
 
 /// Split a string by a delimiter
 /// Returns an array of string pointers (stored as f64 bit patterns)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_split(
     s: *const StringHeader,
     delimiter: *const StringHeader,
@@ -121,7 +121,7 @@ fn empty_delimiter_part(source: &[u8], index: usize) -> Option<(EmptyDelimiterPa
 /// Materialize one element of a string-delimiter split as a boxed JS value.
 /// This is used when codegen proves the result array does not escape and only
 /// a constant element is observed. A missing element remains `undefined`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_split_part_value(
     s: *const StringHeader,
     delimiter: *const StringHeader,
@@ -197,7 +197,7 @@ pub extern "C" fn js_string_split_part_value(
 ///
 /// A missing part returns zero, matching the existing scalar string-length
 /// lowering's guarded pointer load for `undefined`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_split_part_utf16_length(
     s: *const StringHeader,
     delimiter: *const StringHeader,
@@ -240,7 +240,7 @@ fn ascii_upper_byte(byte: u8) -> u8 {
 
 /// Return the UTF-16 length of `s.toUpperCase().split(delimiter)[index]`
 /// without materializing the uppercase JS string when `s` is ASCII.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_to_upper_case_split_part_utf16_length(
     s: *const StringHeader,
     delimiter: *const StringHeader,
@@ -310,7 +310,7 @@ pub extern "C" fn js_string_to_upper_case_split_part_utf16_length(
 // engine path delegates back here once it has ruled out `@@split`, so the
 // implementation must exist either way. Only the exported C symbols are
 // conditional -- they would collide with the engine's.
-#[cfg_attr(not(feature = "regex-engine"), no_mangle)]
+#[cfg_attr(not(feature = "regex-engine"), unsafe(no_mangle))]
 pub extern "C" fn js_string_split_n(
     s: *const StringHeader,
     delimiter: *const StringHeader,
@@ -786,7 +786,7 @@ fn split_single_element(s: *const StringHeader) -> *mut ArrayHeader {
 ///   - `limit === 0` ⇒ empty array;
 ///   - `separator === undefined` ⇒ single-element `[S]`;
 ///   - otherwise split by `ToString(separator)`, capped at `lim`.
-#[cfg_attr(not(feature = "regex-engine"), no_mangle)]
+#[cfg_attr(not(feature = "regex-engine"), unsafe(no_mangle))]
 pub extern "C" fn js_string_split_value(
     s: *const StringHeader,
     separator: f64,
@@ -871,7 +871,7 @@ pub extern "C" fn js_string_split_value(
     js_string_split_n(s, r_str, limit_i32)
 }
 
-#[cfg_attr(not(feature = "regex-engine"), no_mangle)]
+#[cfg_attr(not(feature = "regex-engine"), unsafe(no_mangle))]
 pub extern "C" fn js_string_split_js(receiver: f64, separator: f64, limit: f64) -> f64 {
     if let Some(parts) = split_string_by_string(receiver, separator, limit) {
         return parts;

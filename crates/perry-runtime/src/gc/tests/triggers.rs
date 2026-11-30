@@ -915,7 +915,7 @@ fn polls_default_is_on() {
 /// copy of codegen's table.
 #[test]
 fn polls_default_matches_codegen_mirror() {
-    // Mirrors `perry_codegen::stmt::loops::moving_safepoint_polls_enabled_from_env`.
+    // Mirrors `perry_codegen::stmt::loops::safepoint::moving_safepoint_polls_enabled_from_env`.
     fn codegen_mirror(value: Option<&str>) -> bool {
         !matches!(value, Some("0") | Some("off") | Some("false"))
     }

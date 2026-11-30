@@ -1241,32 +1241,32 @@ extern "C" fn inspector_console_error(
     js_node_inspector_console_error(first, second, third)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_console_log(first: f64, second: f64, third: f64) -> f64 {
     inspector_console_emit("log", first, second, third)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_console_info(first: f64, second: f64, third: f64) -> f64 {
     inspector_console_emit("info", first, second, third)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_console_debug(first: f64, second: f64, third: f64) -> f64 {
     inspector_console_emit("debug", first, second, third)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_console_warn(first: f64, second: f64, third: f64) -> f64 {
     inspector_console_emit("warning", first, second, third)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_console_error(first: f64, second: f64, third: f64) -> f64 {
     inspector_console_emit("error", first, second, third)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_console_object() -> f64 {
     let value = object(&[]);
     let obj = object_ptr_from_value(value).expect("fresh console object");
@@ -1314,7 +1314,7 @@ pub(crate) fn js_node_inspector_network_notify(method: &str, params: f64) -> f64
 /// Node's "Debugger listening on ws://..." banner: there is nothing
 /// listening, even though `inspector.url()` retains a fabricated URL while
 /// the inspector is active.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_open(port: f64, host: f64, _wait: f64) -> f64 {
     if !port.is_finite() || port.fract() != 0.0 || !(0.0..=65535.0).contains(&port) {
         crate::fs::validate::throw_range_error_with_code(
@@ -1338,7 +1338,7 @@ pub extern "C" fn js_node_inspector_open(port: f64, host: f64, _wait: f64) -> f6
     endpoint_handle()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_close() -> f64 {
     if let Ok(mut endpoint) = INSPECTOR_ENDPOINT.lock() {
         endpoint.active = false;
@@ -1351,7 +1351,7 @@ pub extern "C" fn js_node_inspector_close() -> f64 {
 /// of the live debug endpoint; Perry never has one (#4916), and a URL
 /// pointing at nothing is exactly the kind of lie this module used to
 /// tell (it previously fabricated `ws://host:port/uuid` after `open()`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_url() -> f64 {
     INSPECTOR_ENDPOINT
         .lock()
@@ -1360,7 +1360,7 @@ pub extern "C" fn js_node_inspector_url() -> f64 {
         .unwrap_or_else(undefined)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_wait_for_debugger() -> f64 {
     let active = INSPECTOR_ENDPOINT
         .lock()
@@ -1640,7 +1640,7 @@ fn session_new(promise_mode: bool) -> f64 {
     value.get_nanbox_f64()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_session_call_without_new() -> f64 {
     crate::exception::throw_core(node_type_error(
         "Class constructor Session cannot be invoked without 'new'",
@@ -1653,19 +1653,19 @@ pub extern "C" fn js_node_inspector_session_call_without_new() -> f64 {
 // program's; what it stores goes into the session it creates
 // (`stores(fresh)`).
 crate::realm_decl! { "node:inspector.Session", effects = { stores(fresh); returns(fresh("node:inspector.Session.prototype")) } }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_session_new() -> f64 {
     session_new(false)
 }
 
 // The `node:inspector/promises` session, as `node:inspector.Session`.
 crate::realm_decl! { "node:inspector/promises.Session", effects = { stores(fresh); returns(fresh("node:inspector/promises.Session.prototype")) } }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_promises_session_new() -> f64 {
     session_new(true)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_session_connect(session_raw: i64) -> f64 {
     let session = object_value_from_raw(session_raw);
     require_session(session);
@@ -1686,13 +1686,13 @@ pub extern "C" fn js_node_inspector_session_connect(session_raw: i64) -> f64 {
     undefined()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_session_connect_to_main_thread(_session_raw: i64) -> f64 {
     let err = node_error("Current thread is not a worker", "ERR_INSPECTOR_NOT_WORKER");
     crate::exception::throw_core(err)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_session_disconnect(session_raw: i64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let session = scope.root_nanbox_f64(object_value_from_raw(session_raw));
@@ -1733,7 +1733,7 @@ pub extern "C" fn js_node_inspector_session_disconnect(session_raw: i64) -> f64 
     undefined()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_session_on(session_raw: i64, event: f64, listener: f64) -> f64 {
     let session = object_value_from_raw(session_raw);
     require_session(session);
@@ -1741,7 +1741,7 @@ pub extern "C" fn js_node_inspector_session_on(session_raw: i64, event: f64, lis
     session
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_session_once(
     session_raw: i64,
     event: f64,
@@ -1753,7 +1753,7 @@ pub extern "C" fn js_node_inspector_session_once(
     session
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_session_off(
     session_raw: i64,
     event: f64,
@@ -1771,14 +1771,14 @@ pub extern "C" fn js_node_inspector_session_off(
     session
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_session_listener_count(session_raw: i64, event: f64) -> f64 {
     let session = object_value_from_raw(session_raw);
     require_session(session);
     listener_count(session, event)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_session_remove_all_listeners(
     session_raw: i64,
     event: f64,
@@ -1790,7 +1790,7 @@ pub extern "C" fn js_node_inspector_session_remove_all_listeners(
     session
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_session_post(
     session_raw: i64,
     method_value: f64,
@@ -1800,7 +1800,7 @@ pub extern "C" fn js_node_inspector_session_post(
     post_callback(session_raw, method_value, params, callback)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_promises_session_post(
     session_raw: i64,
     method_value: f64,

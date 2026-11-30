@@ -353,7 +353,7 @@ pub(crate) fn install() {
 /// `process.exitCode = 5` with a `beforeExit` listener prints `5` there. The
 /// epilogue used to pass a literal `0`, so every `beforeExit` listener in a
 /// program that had set an exit code saw the wrong number (#9403).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_emit_before_exit_pending() {
     let code = crate::process::js_process_pending_exit_code();
     let _ = crate::os_hook_slots::emit_process_event("beforeExit", &[code as f64]);

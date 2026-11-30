@@ -106,7 +106,10 @@ pub(crate) fn populate_global_this_builtins(singleton_at_entry: *mut ObjectHeade
 
 /// Phase A alone: the rows of `perry_abi::realm_phase` phase B does not bind.
 /// Linked only into a program compiled for a two-phase realm.
-#[cfg_attr(target_os = "linux", link_section = ".perry_tail.populate_realm_core")]
+#[cfg_attr(
+    target_os = "linux",
+    unsafe(link_section = ".perry_tail.populate_realm_core")
+)]
 #[inline(never)]
 pub(crate) fn populate_realm_core(singleton_at_entry: *mut ObjectHeader) {
     super::super::own_override::as_builtin_definition(|| {
@@ -119,7 +122,10 @@ pub(crate) fn populate_realm_core(singleton_at_entry: *mut ObjectHeader) {
 /// layout is static, so no key is added and none moves) and its family's
 /// declaration order (the same `birth_family`). Runs inside the caller's
 /// no-move window, and no program code runs inside it.
-#[cfg_attr(target_os = "linux", link_section = ".perry_tail.populate_realm_rest")]
+#[cfg_attr(
+    target_os = "linux",
+    unsafe(link_section = ".perry_tail.populate_realm_rest")
+)]
 #[cold]
 #[inline(never)]
 pub(crate) fn populate_realm_rest(singleton_at_entry: *mut ObjectHeader) {
@@ -171,7 +177,10 @@ fn populate_global_this_builtins_inner(singleton_at_entry: *mut ObjectHeader) {
 /// One phase of a two-phase realm: the same rows, each behind its phase test
 /// (`RealmPhases::binds`). A second copy of the population, linked only into
 /// a program compiled for a two-phase realm.
-#[cfg_attr(target_os = "linux", link_section = ".perry_tail.populate_realm_phase")]
+#[cfg_attr(
+    target_os = "linux",
+    unsafe(link_section = ".perry_tail.populate_realm_phase")
+)]
 #[optimize(size)]
 #[inline(never)]
 fn populate_realm_phase(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
@@ -394,9 +403,14 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
         {
             crate::array::note_realm_intrinsic(declaration.identity, 0, closure_ptr as usize);
             // Its declared statics are own keys its base Function shape does
-            // not list: FunctionDictionary, so no read site proves one absent
-            // (the read reaches the bag and births the family).
-            if !declaration.statics.is_empty() {
+            // not list, and an interface child's parent constructor is linked
+            // only in its birth: FunctionDictionary, so no read site proves
+            // one of those keys absent (the read reaches the bag and births
+            // the family).
+            let inherits_constructor = INTERFACE_PARENTS
+                .iter()
+                .any(|&(child, _, inherits)| inherits && child == name);
+            if !declaration.statics.is_empty() || inherits_constructor {
                 unsafe { crate::closure::shape::closure_become_dictionary(closure_ptr.cast()) };
             }
             crate::value::js_nanbox_pointer(closure_ptr as i64)
@@ -1003,7 +1017,7 @@ fn birth_family(
             crate::realm_decl! { birth crate::object::layout_desc::alloc_layout_prototype(
                 crate::object::runtime_layouts::FUNCTION_PROTOTYPE::desc(),
                 0,
-            ); realm { Function.prototype, members = { length = 0.0, attrs = configurable; name = "", attrs = configurable; constructor; apply; bind; call; toString; arguments = accessor(get = "Function.prototype.arguments.<get>", set = "Function.prototype.arguments.<get>"); caller = accessor(get = "Function.prototype.arguments.<get>", set = "Function.prototype.arguments.<get>"); [Symbol.hasInstance], attrs = writable | enumerable | configurable; }; } }
+            ); realm { Function.prototype, members = { length = 0.0, attrs = configurable; name = "", attrs = configurable; constructor; apply; bind; call; toString; arguments = accessor(get = "Function.prototype.arguments.<get>", set = "Function.prototype.arguments.<set>"); caller = accessor(get = "Function.prototype.caller.<get>", set = "Function.prototype.caller.<set>"); [Symbol.hasInstance], attrs = writable | enumerable | configurable; }; } }
         }
     } else if name == "Iterator" {
         crate::object::iterator_ctor::iterator_prototype_object()

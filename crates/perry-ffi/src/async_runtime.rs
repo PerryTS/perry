@@ -17,7 +17,7 @@
 //!
 //! # Layered design
 //!
-//! 1. perry-stdlib provides `#[no_mangle] extern "C"` shims (see
+//! 1. perry-stdlib provides `#[unsafe(no_mangle)] extern "C"` shims (see
 //!    `crates/perry-stdlib/src/perry_ffi_async.rs`).
 //! 2. This module declares those symbols `extern "C"` and exposes
 //!    safe Rust wrappers — [`JsPromise`] and [`spawn_blocking`].
@@ -38,7 +38,7 @@ use std::ffi::c_void;
 
 use crate::{alloc_string, NativeAsyncCompletion, Promise, StringHeader};
 
-extern "C" {
+unsafe extern "C" {
     fn perry_ffi_promise_new() -> *mut Promise;
     fn perry_ffi_promise_resolve_bits(promise: *mut Promise, bits: u64);
     fn perry_ffi_promise_reject_bits(promise: *mut Promise, bits: u64);

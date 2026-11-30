@@ -94,7 +94,7 @@ pub type JsBody16 = perry_abi::JsBody16<ClosureHeader>;
 /// A JS body of any arity over perry-ffi's closure header.
 pub use perry_abi::JsBody;
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call0(closure: *const ClosureHeader, this: JsThis) -> f64;
     fn js_closure_call1(closure: *const ClosureHeader, this: JsThis, arg0: f64) -> f64;
     fn js_closure_call2(closure: *const ClosureHeader, this: JsThis, arg0: f64, arg1: f64) -> f64;
@@ -147,7 +147,7 @@ pub use perry_abi::{JsFunctionInfo, FN_ARROW, FN_BUILTIN, FN_NON_CONSTRUCTOR, FN
 /// body is allocated from several places.
 #[macro_export]
 macro_rules! js_function_info {
-    (#[realm($path:literal, spec = { length = $length:literal }, emit = metadata)] $body:path, $n:tt; $($m:ident($($a:expr),*)),*; bind $binding:ident, $metadata:ident) => { macro_rules! $metadata { (length) => { $length }; } let $binding = $crate::js_function_info!($body, $n; $($m($($a),*)),*); }; (#[realm($($facts:tt)*)] $($info:tt)*) => { $crate::js_function_info!($($info)*) };     (@ty 0) => { $crate::JsBody0 };
+    (#[realm($path:literal, spec = { length = $length:literal }, emit = metadata)] $body:path, $n:tt; $($m:ident($($a:expr_2021),*)),*; bind $binding:ident, $metadata:ident) => { macro_rules! $metadata { (length) => { $length }; } let $binding = $crate::js_function_info!($body, $n; $($m($($a),*)),*); }; (#[realm($($facts:tt)*)] $($info:tt)*) => { $crate::js_function_info!($($info)*) };     (@ty 0) => { $crate::JsBody0 };
     (@ty 1) => { $crate::JsBody1 };
     (@ty 2) => { $crate::JsBody2 };
     (@ty 3) => { $crate::JsBody3 };
@@ -164,7 +164,7 @@ macro_rules! js_function_info {
     (@ty 14) => { $crate::JsBody14 };
     (@ty 15) => { $crate::JsBody15 };
     (@ty 16) => { $crate::JsBody16 };
-    ($body:path, $n:tt $(; $($m:ident($($a:expr),*)),* $(,)?)?) => {{
+    ($body:path, $n:tt $(; $($m:ident($($a:expr_2021),*)),* $(,)?)?) => {{
         static INFO: $crate::JsFunctionInfo =
             $crate::JsFunctionInfo::of($body as $crate::js_function_info!(@ty $n))
                 $($(.$m($($a),*))*)?;
@@ -346,7 +346,7 @@ mod tests {
 /// original initializer, preserving its static identity and ABI.
 #[macro_export]
 macro_rules! realm_decl {
-    (info_expr $expression:expr; realm { $($facts:tt)* }) => {
+    (info_expr $expression:expr_2021; realm { $($facts:tt)* }) => {
         $expression
     };
     (info $info:item realm { $($facts:tt)* }) => {

@@ -148,10 +148,51 @@ use perry_hir::Stmt;
 use super::loops::{
     emit_js_value_is_number, local_bound_is_loop_invariant, local_has_readable_slot,
     loop_counter_bounds_are_safe, loop_counter_entry_i32_range_is_safe, lower_for_after_init,
-    lower_for_after_init_with_i32_bound, ELEMENT_SHAPE_CLASS_DENYLIST, ELEMENT_SHAPE_PROP_DENYLIST,
+    lower_for_after_init_with_i32_bound,
 };
 use crate::expr::{lower_expr, FnCtx};
 use crate::types::{DOUBLE, I1, I32, I64};
+
+/// Element-shape field access restrictions: property names with dedicated branches in the property-get/set
+/// lowering dispatch ahead of the class-field diamond (`length` header loads,
+/// `errors` runtime call, accessor-ish names, …). A tracked field must not
+/// collide or the fast clone's access would lower through a different —
+/// possibly calling — path, breaking the call-free guarantee.
+const ELEMENT_SHAPE_PROP_DENYLIST: &[&str] = &[
+    "length",
+    "errors",
+    "size",
+    "prototype",
+    "constructor",
+    "__proto__",
+    "caller",
+    "arguments",
+    "name",
+    "message",
+    "stack",
+    "toString",
+    "valueOf",
+];
+
+/// Element-shape field access restrictions: class names with dedicated (builtin-flavored) branches in the
+/// property lowering dispatch; a user class sharing one of these names could
+/// be intercepted before the class-field diamond.
+const ELEMENT_SHAPE_CLASS_DENYLIST: &[&str] = &[
+    "Headers",
+    "URLPattern",
+    "ClientRequest",
+    "Agent",
+    "Socket",
+    "Server",
+    "BlockList",
+    "ReadableStream",
+    "ReadableStreamDefaultReader",
+    "WritableStream",
+    "WritableStreamDefaultWriter",
+    "URL",
+    "URLSearchParams",
+    "Function",
+];
 
 /// Loop bound: a literal, a loop-invariant local / module global that is
 /// materialized to i32 once in the preheader, or the tracked array's own

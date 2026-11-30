@@ -19,7 +19,7 @@ use perry_ffi::{
 
 use crate::{SqliteDbHandle, SqliteStmtHandle};
 
-extern "C" {
+unsafe extern "C" {
     fn js_register_handle_method_dispatch_extension(
         f: unsafe extern "C" fn(i64, *const u8, usize, *const f64, usize, *mut f64) -> i32,
     );

@@ -2,7 +2,7 @@
 
 use super::*;
 
-extern "C" {
+unsafe extern "C" {
     fn js_abort_signal_resolve_ptr(value: f64) -> *mut ObjectHeader;
     fn js_abort_signal_is_aborted(signal: *mut ObjectHeader) -> i32;
     fn js_abort_signal_add_listener(signal: *mut ObjectHeader, event_type: f64, listener: f64);

@@ -3,7 +3,7 @@ use super::*;
 use perry_ffi::{JsThis, RawClosureHeader, TransientRootedAddr};
 use std::ffi::c_void;
 
-extern "C" {
+unsafe extern "C" {
     fn js_value_to_str_ptr_for_ffi(value: f64) -> i64;
 }
 

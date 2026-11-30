@@ -1010,7 +1010,7 @@ pub fn resolve_startup_order(spec: &ComposeSpec) -> Result<Vec<String>> {
 
     let mut queue: std::collections::BTreeSet<String> = in_degree
         .iter()
-        .filter(|(_, &deg)| deg == 0)
+        .filter(|&(_, &deg)| deg == 0)
         .map(|(name, _)| name.clone())
         .collect();
 
@@ -1029,7 +1029,7 @@ pub fn resolve_startup_order(spec: &ComposeSpec) -> Result<Vec<String>> {
     if order.len() != spec.services.len() {
         let cycle_services: Vec<String> = in_degree
             .iter()
-            .filter(|(_, &deg)| deg > 0)
+            .filter(|&(_, &deg)| deg > 0)
             .map(|(name, _)| name.clone())
             .collect();
         return Err(ComposeError::DependencyCycle {

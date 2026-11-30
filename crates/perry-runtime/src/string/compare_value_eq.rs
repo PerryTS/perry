@@ -6,7 +6,7 @@ use super::{js_string_equals, StringHeader};
 /// String operands already own their bytes; comparing them never needs an
 /// interned heap copy. Other values retain the unified helper's coercion and
 /// invalid-pointer behavior. Only that fallback can allocate.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_equals_value(a: f64, b: f64) -> i32 {
     let av = crate::value::JSValue::from_bits(a.to_bits());
     let bv = crate::value::JSValue::from_bits(b.to_bits());

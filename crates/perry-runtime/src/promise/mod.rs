@@ -201,7 +201,7 @@ static FOREIGN_PROMISE_ADAPTER_FN: AtomicPtr<()> = AtomicPtr::new(std::ptr::null
 /// perry-jsruntime uses this to turn a V8 `JS_HANDLE_TAG` Promise into a
 /// native pending `Promise` before native await / Promise combinators inspect
 /// the value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_foreign_promise_adapter(f: ForeignPromiseAdapterFn) {
     FOREIGN_PROMISE_ADAPTER_FN.store(f as *mut (), Ordering::Release);
 }
@@ -320,7 +320,7 @@ pub(crate) fn mt_profile_register() {
         MT_PROFILE_ENABLED.store(enabled, Ordering::Relaxed);
         if enabled {
             unsafe {
-                extern "C" {
+                unsafe extern "C" {
                     fn atexit(cb: extern "C" fn()) -> i32;
                 }
                 atexit(mt_profile_atexit);
@@ -380,7 +380,7 @@ pub static MT_ITER_RESULT_SET_COUNT: AtomicU64 = AtomicU64::new(0);
 /// Write the iter-result scratch slot. Returns `undefined` so callers
 /// can `return js_iter_result_set(v, d)` from the generator's `next()`
 /// state-machine without a separate trailing `return undefined`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_iter_result_set(value: f64, done: i32) -> f64 {
     bump(&MT_ITER_RESULT_SET_COUNT);
     ITER_RESULT.with(|c| {
@@ -393,7 +393,7 @@ pub extern "C" fn js_iter_result_set(value: f64, done: i32) -> f64 {
 
 /// Write a raw numeric iter-result payload. The value half is not a JSValue
 /// root and must not be scanned by GC while the side flag is set.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_iter_result_set_f64(value: f64, done: i32) -> f64 {
     bump(&MT_ITER_RESULT_SET_COUNT);
     ITER_RESULT.with(|c| {
@@ -406,7 +406,7 @@ pub extern "C" fn js_iter_result_set_f64(value: f64, done: i32) -> f64 {
 
 /// Write a raw signed-Int32 iter-result payload. The value half is not a
 /// JSValue root and must not be scanned by GC while the side flag is set.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_iter_result_set_i32(value: i32, done: i32) -> f64 {
     bump(&MT_ITER_RESULT_SET_COUNT);
     ITER_RESULT.with(|c| {
@@ -419,7 +419,7 @@ pub extern "C" fn js_iter_result_set_i32(value: i32, done: i32) -> f64 {
 
 /// Write a raw boolean iter-result payload. The value half is not a JSValue
 /// root and must not be scanned by GC while the side flag is set.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_iter_result_set_i1(value: i32, done: i32) -> f64 {
     bump(&MT_ITER_RESULT_SET_COUNT);
     ITER_RESULT.with(|c| {
@@ -431,7 +431,7 @@ pub extern "C" fn js_iter_result_set_i1(value: i32, done: i32) -> f64 {
 }
 
 /// Read the value half of the iter-result scratch slot.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_iter_result_get_value() -> f64 {
     ITER_RESULT.with(|c| match c.kind.get() {
         // Publish raw Int32 results in canonical f64 number form. Constructor
@@ -446,7 +446,7 @@ pub extern "C" fn js_iter_result_get_value() -> f64 {
 
 /// Read the value half for numeric consumers. Raw-f64 writes return directly;
 /// generic JSValue writes are coerced using ordinary JS number coercion.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_iter_result_get_value_f64() -> f64 {
     let (kind, value, value_i32) =
         ITER_RESULT.with(|c| (c.kind.get(), c.value.get(), c.value_i32.get()));
@@ -459,7 +459,7 @@ pub extern "C" fn js_iter_result_get_value_f64() -> f64 {
 
 /// Read the value half for signed-Int32 consumers. Raw-i32 writes return
 /// directly; generic JSValue and other raw primitive writes use JS ToInt32.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_iter_result_get_value_i32() -> i32 {
     let (kind, value, value_i32) =
         ITER_RESULT.with(|c| (c.kind.get(), c.value.get(), c.value_i32.get()));
@@ -477,7 +477,7 @@ pub extern "C" fn js_iter_result_get_value_i32() -> i32 {
 
 /// Read the value half for boolean consumers. Raw-i1 writes return directly;
 /// generic JSValue and other raw primitive writes use ordinary JS truthiness.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_iter_result_get_value_i1() -> i32 {
     let (kind, value_i32) = ITER_RESULT.with(|c| (c.kind.get(), c.value_i32.get()));
     if kind == ITER_KIND_RAW_I1 {
@@ -489,7 +489,7 @@ pub extern "C" fn js_iter_result_get_value_i1() -> i32 {
 /// Read the done half as a NaN-boxed bool (TAG_TRUE / TAG_FALSE) so it
 /// can flow into any control-flow / property context without a
 /// separate conversion.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_iter_result_get_done() -> f64 {
     const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
@@ -916,7 +916,7 @@ pub(crate) fn set_promise_context_snapshot(promise: *mut Promise, snapshot: Asyn
         (*promise)._shape_word_pad[0] = 1;
         if !snapshot.is_empty() {
             (*promise).callback_context = crate::async_context::alloc_snapshot_holder(snapshot);
-            crate::gc::runtime_write_barrier_gc_slot(
+            crate::gc::runtime_write_barrier_resolved_slot(
                 promise as usize,
                 std::ptr::addr_of_mut!((*promise).callback_context) as usize,
                 (*promise).callback_context as u64,
@@ -1046,7 +1046,7 @@ pub(crate) fn unwind_async_box_execution_refs(depth: usize) {
 /// SAME body iteration that flips the active-handle counter to zero;
 /// the next header check would then exit before the next body's
 /// microtask drain runs.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_microtasks_pending() -> i32 {
     if crate::thread_hook_slots::diagnostics_channel_has_pending_publishes() {
         return 1;

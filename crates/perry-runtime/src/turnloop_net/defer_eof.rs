@@ -63,7 +63,7 @@ struct DeferState {
 }
 
 crate::perry_thread_local! {
-    #[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_tlnet")]
+    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_tlnet"))]
     static DEFER: RefCell<DeferState> = RefCell::new(DeferState::default());
 }
 

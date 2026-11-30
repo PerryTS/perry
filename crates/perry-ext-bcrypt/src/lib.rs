@@ -39,7 +39,7 @@ fn settle_string(promise: JsPromise, outcome: pool::Outcome<Result<String, Strin
 ///
 /// `password_ptr` must be null or point to a Perry-runtime
 /// `StringHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bcrypt_hash(
     password_ptr: *const StringHeader,
     salt_or_rounds: i64,
@@ -73,7 +73,7 @@ pub unsafe extern "C" fn js_bcrypt_hash(
 /// # Safety
 ///
 /// Both pointers must be null or Perry-runtime `StringHeader`s.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bcrypt_compare(
     password_ptr: *const StringHeader,
     hash_ptr: *const StringHeader,
@@ -171,7 +171,7 @@ impl SaltOrRounds {
 }
 
 /// `bcrypt.genSalt(rounds?) -> Promise<string>`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bcrypt_gen_salt(rounds: f64) -> *mut Promise {
     let promise = JsPromise::new();
     let raw = promise.as_raw();
@@ -186,7 +186,7 @@ pub extern "C" fn js_bcrypt_gen_salt(rounds: f64) -> *mut Promise {
 
 /// `bcrypt.genSaltSync(rounds?) -> string`. Returns the raw `StringHeader`
 /// (the dispatch row's `NR_STR` boxes it); null on failure reads as `null`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bcrypt_gen_salt_sync(rounds: f64) -> *mut StringHeader {
     match gen_salt(rounds_or_default(rounds)) {
         Ok(salt) => alloc_string(&salt).as_raw(),
@@ -202,7 +202,7 @@ pub extern "C" fn js_bcrypt_gen_salt_sync(rounds: f64) -> *mut StringHeader {
 /// # Safety
 ///
 /// `password_ptr` must be null or a Perry-runtime `StringHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bcrypt_hash_sync(
     password_ptr: *const StringHeader,
     salt_or_rounds: i64,
@@ -223,7 +223,7 @@ pub unsafe extern "C" fn js_bcrypt_hash_sync(
 /// # Safety
 ///
 /// Both pointers must be null or Perry-runtime `StringHeader`s.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bcrypt_compare_sync(
     password_ptr: *const StringHeader,
     hash_ptr: *const StringHeader,
