@@ -960,7 +960,21 @@ pub(super) fn realm_chain_keys(start: &'static RealmEntry) -> Vec<String> {
     out
 }
 
+/// The realm's declaration `name`: perry's own, then a loaded provider's
+/// (HOSTSURF §2.1). A provider that extends `%Global%` gives the global
+/// object's declaration (perry's own keys, minus those it `replaces`, plus
+/// its globals).
 pub(crate) fn realm_entry(name: &str) -> Option<&'static RealmEntry> {
+    if name == "%Global%" {
+        if let Some(e) = crate::host::current().and_then(|h| h.entry(name)) {
+            return Some(e);
+        }
+    }
+    static_realm_entry(name).or_else(|| crate::host::current()?.entry(name))
+}
+
+/// Perry's own realm declaration `name` (perry_realm_table::REALM).
+pub(crate) fn static_realm_entry(name: &str) -> Option<&'static RealmEntry> {
     let realm = crate::native_effects::realm();
     // The runtime's realm source sorts its declarations by name.
     realm

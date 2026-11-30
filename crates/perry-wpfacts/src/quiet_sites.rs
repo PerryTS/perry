@@ -197,6 +197,10 @@ pub(crate) fn collect(
             Verdict::ProxyTrap => Some("verdict:proxy-trap"),
             // Count-only (R9READ6): no consumer reads it.
             Verdict::PerKind => Some("verdict:per-kind"),
+            // HOSTSURF: no consumer reads a host verdict yet.
+            Verdict::HostMember { .. } | Verdict::HostGet { .. } | Verdict::HostSet { .. } => {
+                Some("verdict:host")
+            }
             Verdict::No(_) => Some("verdict:none"),
         };
         join(

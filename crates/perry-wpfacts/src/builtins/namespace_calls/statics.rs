@@ -110,6 +110,20 @@ pub(in crate::builtins) fn ns_method_inner(
     call: CallId,
     identified: bool,
 ) {
+    // HOSTSURF: a global a provider declares is called as the provider's
+    // member (`host::effects::global_call`), not by perry's model of it.
+    if let (BuiltinNs::Other | BuiltinNs::GlobalThis, Some(n)) = (ns, name) {
+        if crate::host::effects::global_call(m, n, call) {
+            return;
+        }
+    }
+    // A provider's `console` (it replaces perry's): `console.log(x)`, lowered
+    // as `log` on the global sentinel, calls the provider's member.
+    if let (BuiltinNs::Other, Some(n)) = (ns, name) {
+        if crate::host::effects::console_call(m, n, call) {
+            return;
+        }
+    }
     // The step driver of an async function (perry-transform
     // generator/lower/async_step.rs, resume.rs) settles its promise with
     // `GlobalGet(0).reject(e)`. Codegen lowers a `resolve` / `reject` call on

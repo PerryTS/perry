@@ -207,6 +207,7 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `shadow_writes.rs:66` | read/map | read: tests or masks the fact, seeds nothing |
 | `summary/vals.rs:30` | read/map | read: tests or masks the fact, seeds nothing |
 | `trunc_locals.rs:71` | read/map | read: tests or masks the fact, seeds nothing |
+| `host/effects.rs:130` | seed | a provider global the host-surface manifest declares a Number data property (HOSTSURF §2.1): the provider runtime stores it as a plain double; NUM only under a loaded manifest |
 
 ## INT32-box producers claimed by code comments (CWN, P3 B1)
 Two runtime comments claimed live INT32-tagged Number producers. Neither is live: no code path writes an INT32 word for

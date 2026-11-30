@@ -960,6 +960,15 @@ impl Model {
     /// prototypes `t` is born with (`builtins::intrinsic_proto_seeds`), or
     /// at `Object.prototype` where it has none of its own.
     fn seed_chain(&mut self, n: NodeId, t: Tok, objproto: Tok) {
+        // A host singleton whose declaration names a null parent.
+        if let TokKind::Obj(tm, _) = self.toks[t as usize] {
+            if let crate::model::TmplKind::BObj { what, .. } = self.tmpls[tm as usize].kind {
+                if crate::host::effects::singleton_parent(self, what) == Some(None) {
+                    self.add_prim(n, crate::model::prim::NULL);
+                    return;
+                }
+            }
+        }
         let seeds = crate::builtins::intrinsic_proto_seeds(self, t);
         if seeds.is_empty() {
             self.add_tok(n, objproto);
