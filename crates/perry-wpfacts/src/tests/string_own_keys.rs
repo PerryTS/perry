@@ -191,3 +191,27 @@ fn a_key_copy_whose_source_member_is_an_array_stores_onto_no_intrinsic() {
     let pf = assign("{}", "{ aliases: [\"Google Mail\"], tls: { ca: new A() } }");
     assert!(tmpl(&pf, "A").escape.is_none(), "{}", pf.dump_text());
 }
+
+/// Rule EK-ENTRY: a literal written under a Number key and under a key of
+/// known entries (an index name of a string) owns only keys those spell,
+/// none a member name of `Object.prototype`: the read under each of its
+/// own keys finds what was stored, no builtin function. (A read under a
+/// Number key, `o[process.argv.length]`, reaches two builtin objects with
+/// or without this rule, so they are not counted.)
+#[test]
+fn a_literal_written_under_entry_keys_lists_their_entries() {
+    let pf = facts(&format!(
+        "{CLASSES}
+        const s: any = process.argv[2];
+        const o: any = {{ x: new A() }};
+        o[process.argv.length] = new A();
+        Object.keys(s).forEach((k: string) => {{ o[k] = new A(); }});
+        Object.keys(o).forEach((k: string) => {{ console.log(new Out(o[k]).v); }});"
+    ));
+    let v = v_of(&pf);
+    assert!(
+        v.objs.iter().all(|o| o.ends_with(":A")) && v.funcs == 0 && !v.top,
+        "{v:?}\n{}",
+        pf.dump_text()
+    );
+}
