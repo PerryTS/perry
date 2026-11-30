@@ -11,12 +11,15 @@ unsafe extern "C" {
     fn js_web_socket_register_ops(
         connect: extern "C" fn(f64, f64, f64, *mut f64) -> f64,
         ready_state: extern "C" fn(f64) -> f64,
+        buffered_amount: extern "C" fn(f64) -> f64,
         send: extern "C" fn(f64, f64),
         close: extern "C" fn(f64, f64, f64),
     );
     fn js_web_socket_fire_open(target: f64, protocol: f64, extensions: f64);
     fn js_web_socket_fire_message(target: f64, data: f64, origin: f64);
+    fn js_web_socket_fire_binary_message(target: f64, bytes: *const u8, len: usize, origin: f64);
     fn js_web_socket_fire_error(target: f64);
+    fn js_web_socket_retain_buffered_amount(target: f64, amount: f64);
     fn js_web_socket_fire_close(target: f64, was_clean: i32, code: f64, reason: f64);
 }
 
@@ -45,7 +48,7 @@ pub extern "C" fn js_ws_install() {
 }
 
 pub(crate) fn register_ops() {
-    unsafe { js_web_socket_register_ops(connect, ready_state, send, close) };
+    unsafe { js_web_socket_register_ops(connect, ready_state, buffered_amount, send, close) };
 }
 
 /// Node's URL rules for `new WebSocket(url)`: `http:`/`https:` become
@@ -95,8 +98,25 @@ extern "C" fn ready_state(id: f64) -> f64 {
     js_ws_ready_state(id as i64)
 }
 
+extern "C" fn buffered_amount(id: f64) -> f64 {
+    WS_CONNECTIONS
+        .lock()
+        .unwrap()
+        .get(&(id as usize))
+        .map_or(0.0, |c| c.buffered_amount as f64)
+}
+
 extern "C" fn send(id: f64, data: f64) {
-    js_ws_send_value(id as i64, data, f64::from_bits(JsValue::UNDEFINED.bits()));
+    let Some(outgoing) = outgoing_from_value(data) else {
+        return;
+    };
+    let payload = match &outgoing {
+        WsOutgoing::Text(text) => text.len(),
+        WsOutgoing::Binary(bytes) => bytes.len(),
+        WsOutgoing::Ping(_) | WsOutgoing::Pong(_) => 0,
+    };
+    account_buffered(id as usize, payload, true);
+    send_on(id as usize, outgoing);
 }
 
 /// Closing a connection that is not established yet fails it: Node fires
@@ -171,10 +191,21 @@ pub(crate) fn deliver(event: &PendingWsEvent) -> bool {
             let extensions = scope.root_nanbox(string_value(""));
             unsafe { js_web_socket_fire_open(target.get(), protocol.get(), extensions.get()) };
         }
-        PendingWsEvent::Message(_, payload) => {
-            let data = scope.root_nanbox(payload_value(payload));
+        PendingWsEvent::Message(_, WsPayload::Text(text)) => {
+            let data = scope.root_nanbox(string_value(text));
             let origin = scope.root_nanbox(string_value(&origin));
             unsafe { js_web_socket_fire_message(target.get(), data.get(), origin.get()) };
+        }
+        PendingWsEvent::Message(_, WsPayload::Binary(bytes)) => {
+            let origin = scope.root_nanbox(string_value(&origin));
+            unsafe {
+                js_web_socket_fire_binary_message(
+                    target.get(),
+                    bytes.as_ptr(),
+                    bytes.len(),
+                    origin.get(),
+                )
+            };
         }
         PendingWsEvent::Error(_, _) => unsafe { js_web_socket_fire_error(target.get()) },
         PendingWsEvent::Close(_, code, reason) => {
@@ -183,7 +214,12 @@ pub(crate) fn deliver(event: &PendingWsEvent) -> bool {
             unsafe {
                 js_web_socket_fire_close(target.get(), was_clean, f64::from(*code), reason.get())
             };
-            WS_CONNECTIONS.lock().unwrap().remove(&ws_id);
+            let unwritten = WS_CONNECTIONS
+                .lock()
+                .unwrap()
+                .remove(&ws_id)
+                .map_or(0, |c| c.buffered_amount);
+            unsafe { js_web_socket_retain_buffered_amount(target.get(), unwritten as f64) };
             WS_CLIENT_LISTENERS.lock().unwrap().remove(&ws_id);
         }
         _ => {}

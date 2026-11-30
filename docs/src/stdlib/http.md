@@ -217,7 +217,9 @@ The global `WebSocket` (no import) is the WHATWG client Node exposes, with
 its connection served by `perry-ext-ws`: an `EventTarget` that fires `open`,
 `message` (a `MessageEvent`), `error` and `close` (a `CloseEvent`) to both
 `on*` handlers and `addEventListener` listeners, with `url`, `protocol`,
-`extensions` and `readyState`, `send()` and `close(code, reason)`. The
+`extensions`, `readyState`, `bufferedAmount` (payload bytes not yet written),
+`binaryType` (binary messages arrive as a `Blob`, or as an `ArrayBuffer` after
+`binaryType = "arraybuffer"`), `send()` and `close(code, reason)`. The
 `ws`-style `.on()` / `.ping()` / `.terminate()` methods belong to the npm
 package's `WebSocket`, not to the global.
 

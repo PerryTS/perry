@@ -495,6 +495,7 @@ fn keepalive_counts_connecting_clients_but_not_failed_ones() {
         is_closed,
         close_queued: false,
         protocol: None,
+        buffered_amount: 0,
     };
     assert!(
         connection_is_live(&connection(
@@ -545,6 +546,7 @@ fn ready_state_reports_npm_ws_lifecycle() {
             is_closed: false,
             close_queued: false,
             protocol: None,
+            buffered_amount: 0,
         },
     );
 

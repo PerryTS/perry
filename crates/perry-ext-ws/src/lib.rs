@@ -159,6 +159,9 @@ struct WsConnection {
     close_queued: bool,
     /// The subprotocol the server selected in its `101`.
     protocol: Option<String>,
+    /// Payload bytes `send` has accepted that the socket has not written yet:
+    /// the global WebSocket's `bufferedAmount`.
+    buffered_amount: usize,
 }
 
 /// An application message on its way out.
@@ -648,6 +651,7 @@ pub(crate) fn allocate_client_id() -> usize {
             is_closed: false,
             close_queued: false,
             protocol: None,
+            buffered_amount: 0,
         },
     );
     WS_CLIENT_LISTENERS
@@ -749,6 +753,18 @@ pub(crate) fn connection_failed(ws_id: usize, message: &str) {
         codec::CLOSE_ABNORMAL,
         String::new(),
     ));
+}
+
+/// `bytes` more payload is waiting to be written for `ws_id` (`grow`), or has
+/// been written.
+pub(crate) fn account_buffered(ws_id: usize, bytes: usize, grow: bool) {
+    if let Some(c) = WS_CONNECTIONS.lock().unwrap().get_mut(&ws_id) {
+        c.buffered_amount = if grow {
+            c.buffered_amount + bytes
+        } else {
+            c.buffered_amount.saturating_sub(bytes)
+        };
+    }
 }
 
 /// The subprotocol the server selected for `ws_id`.

@@ -85,6 +85,11 @@ struct Client {
     /// An error has been reported for this connection; the terminal close must
     /// not report a second one.
     failed: bool,
+    /// The payload bytes of the frame the next wire write carries.
+    next_payload: usize,
+    /// The payload bytes of each submitted write, in submission order: a
+    /// `NET_WROTE` completion retires the front one from `bufferedAmount`.
+    written_payloads: std::collections::VecDeque<usize>,
 }
 
 fn clients() -> &'static Mutex<HashMap<i64, Client>> {
@@ -166,6 +171,7 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
         tl::NET_CONNECT => on_connect(c.id),
         // SAFETY: same call; the pooled lease outlives it.
         tl::NET_DATA => on_data(c.id, unsafe { c.bytes() }),
+        tl::NET_WROTE => on_wrote(c.id),
         tl::NET_EOF => on_eof(c.id),
         tl::NET_SHUTDOWN => on_shutdown(c.id),
         tl::NET_CLOSED => on_closed(c.id, c.flags & tl::NET_FLAG_TEARDOWN != 0),
@@ -370,11 +376,30 @@ fn write_plain(id: i64, bytes: &[u8]) {
     }
 }
 
+/// The data frame written next for `id` carries `payload` bytes.
+pub(crate) fn expect_payload(id: i64, payload: usize) {
+    with_client(id, |client| client.next_payload = payload);
+}
+
+fn on_wrote(id: i64) {
+    let written = with_client(id, |client| {
+        let payload = client.written_payloads.pop_front().unwrap_or(0);
+        (client.ws_id, payload)
+    });
+    if let Some((ws_id, payload)) = written {
+        crate::account_buffered(ws_id, payload, false);
+    }
+}
+
 /// Put bytes on the wire exactly as given.
 fn write_wire(id: i64, bytes: &[u8]) {
     if bytes.is_empty() {
         return;
     }
+    with_client(id, |client| {
+        let payload = std::mem::take(&mut client.next_payload);
+        client.written_payloads.push_back(payload);
+    });
     if tl::write(id, bytes, 0).is_err() {
         // `on_error`, not `fail`: an adopted connection's failure belongs to
         // the protocol layer, which owes JS an `'error'` and a `'close'`.
@@ -563,6 +588,8 @@ pub(crate) fn connect(
             token: token.take(),
             adopted: false,
             failed: false,
+            next_payload: 0,
+            written_payloads: std::collections::VecDeque::new(),
         },
     );
     // Submitted last: the completion can arrive before this call returns (a

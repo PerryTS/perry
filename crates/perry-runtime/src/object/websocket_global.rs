@@ -18,11 +18,13 @@ const CLOSING: f64 = 2.0;
 /// URL, or `-1` with `*out` the message of the SyntaxError to throw.
 type ConnectOp = extern "C" fn(url: f64, protocols: f64, target: f64, out: *mut f64) -> f64;
 type ReadyStateOp = extern "C" fn(f64) -> f64;
+type BufferedAmountOp = extern "C" fn(f64) -> f64;
 type SendOp = extern "C" fn(f64, f64);
 type CloseOp = extern "C" fn(f64, f64, f64);
 
 static CONNECT_OP: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 static READY_STATE_OP: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+static BUFFERED_AMOUNT_OP: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 static SEND_OP: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 static CLOSE_OP: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 
@@ -31,11 +33,13 @@ static CLOSE_OP: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 pub extern "C" fn js_web_socket_register_ops(
     connect: ConnectOp,
     ready_state: ReadyStateOp,
+    buffered_amount: BufferedAmountOp,
     send: SendOp,
     close: CloseOp,
 ) {
     CONNECT_OP.store(connect as *mut (), Ordering::Release);
     READY_STATE_OP.store(ready_state as *mut (), Ordering::Release);
+    BUFFERED_AMOUNT_OP.store(buffered_amount as *mut (), Ordering::Release);
     SEND_OP.store(send as *mut (), Ordering::Release);
     CLOSE_OP.store(close as *mut (), Ordering::Release);
 }
@@ -153,6 +157,7 @@ pub extern "C" fn js_web_socket_new(url: f64, protocols: f64, argc: u32) -> f64 
     obj.with_mut_ptr(|ptr| state::initialize_target(ptr, false));
     let empty = scope.root_nanbox_f64(string_bits(""));
     let null = f64::from_bits(crate::value::TAG_NULL);
+    let blob = scope.root_nanbox_f64(string_bits("blob"));
     // Every private slot exists from birth: reading an absent one throws.
     obj.with_mut_ptr(|ptr| {
         state::set_slot(
@@ -163,6 +168,9 @@ pub extern "C" fn js_web_socket_new(url: f64, protocols: f64, argc: u32) -> f64 
         state::set_slot(ptr, state::WEB_SOCKET_URL, empty.get_nanbox_f64());
         state::set_slot(ptr, state::WEB_SOCKET_PROTOCOL, empty.get_nanbox_f64());
         state::set_slot(ptr, state::WEB_SOCKET_EXTENSIONS, empty.get_nanbox_f64());
+        state::set_slot(ptr, state::WEB_SOCKET_BINARY_TYPE, blob.get_nanbox_f64());
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        state::set_slot(ptr, state::WEB_SOCKET_CLOSED_BUFFERED, undefined);
         for slot in [
             state::WEB_SOCKET_ONOPEN,
             state::WEB_SOCKET_ONERROR,
@@ -236,6 +244,59 @@ pub extern "C" fn js_web_socket_fire_message(target: f64, data: f64, origin: f64
     dispatch(target.get_nanbox_f64(), event.get_nanbox_f64());
 }
 
+/// A binary message: its `data` is an ArrayBuffer of `len` bytes at `bytes`,
+/// or a Blob of them, as the instance's `binaryType` says.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_web_socket_fire_binary_message(
+    target: f64,
+    bytes: *const u8,
+    len: usize,
+    origin: f64,
+) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target = scope.root_nanbox_f64(target);
+    let origin = scope.root_nanbox_f64(origin);
+    let input = if bytes.is_null() {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(bytes, len) }
+    };
+    let data = scope.root_nanbox_f64(crate::buffer::bytes::from_slice(
+        crate::buffer::bytes::Brand::ArrayBuffer,
+        input,
+    ));
+    let ptr = crate::value::js_nanbox_get_pointer(target.get_nanbox_f64()) as *mut ObjectHeader;
+    let binary_type = to_string(state::get_slot(ptr, state::WEB_SOCKET_BINARY_TYPE));
+    let data = if binary_type == "blob" {
+        let parts = scope.root_raw_mut_ptr(crate::array::js_array_alloc(1));
+        let parts = parts.with_mut_ptr(|array| {
+            let array = crate::array::js_array_push_f64(array, data.get_nanbox_f64());
+            crate::value::js_nanbox_pointer(array as i64)
+        });
+        let blob = scope.root_nanbox_f64(crate::object::builtin_constructor_value("Blob"));
+        scope.root_nanbox_f64(crate::proxy::js_reflect_construct(
+            blob.get_nanbox_f64(),
+            parts,
+            blob.get_nanbox_f64(),
+        ))
+    } else {
+        data
+    };
+    js_web_socket_fire_message(
+        target.get_nanbox_f64(),
+        data.get_nanbox_f64(),
+        origin.get_nanbox_f64(),
+    );
+}
+
+/// The connection is gone with `amount` payload bytes never written:
+/// `bufferedAmount` keeps reporting them, as the spec requires after close.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_web_socket_retain_buffered_amount(target: f64, amount: f64) {
+    let ptr = crate::value::js_nanbox_get_pointer(target) as *mut ObjectHeader;
+    state::set_slot(ptr, state::WEB_SOCKET_CLOSED_BUFFERED, amount);
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn js_web_socket_fire_error(target: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -256,6 +317,43 @@ pub extern "C" fn js_web_socket_fire_close(target: f64, was_clean: i32, code: f6
     dispatch(target.get_nanbox_f64(), event.get_nanbox_f64());
 }
 
+/// A Blob's bytes as an ArrayBuffer. `send()` counts a Blob synchronously, as
+/// Node does, so this relies on `arrayBuffer()` returning an already-fulfilled
+/// promise: Perry's Blobs hold their bytes. A Blob that stops holding them
+/// must change this to send once the promise settles.
+fn blob_bytes(blob: f64) -> f64 {
+    let name = b"arrayBuffer";
+    let promise = unsafe {
+        crate::object::js_native_call_method(
+            blob,
+            name.as_ptr().cast(),
+            name.len(),
+            std::ptr::null(),
+            0,
+        )
+    };
+    let promise = crate::value::js_nanbox_get_pointer(promise) as *const crate::promise::Promise;
+    if !promise.is_null() && unsafe { (*promise).state } == crate::promise::PromiseState::Fulfilled
+    {
+        return unsafe { (*promise).value };
+    }
+    debug_assert!(false, "Blob.arrayBuffer() must settle synchronously");
+    crate::collection_iter::throw_type_error("WebSocket.send: the Blob's bytes are not available")
+}
+
+fn buffered_amount_of(obj: *mut ObjectHeader) -> f64 {
+    let closed = state::get_slot(obj, state::WEB_SOCKET_CLOSED_BUFFERED);
+    if closed.to_bits() != crate::value::TAG_UNDEFINED {
+        return closed;
+    }
+    let op = BUFFERED_AMOUNT_OP.load(Ordering::Acquire);
+    if op.is_null() {
+        return 0.0;
+    }
+    let op: BufferedAmountOp = unsafe { std::mem::transmute(op) };
+    op(connection_id(obj))
+}
+
 pub(super) extern "C" fn web_socket_send_thunk(
     _closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
@@ -268,22 +366,24 @@ pub(super) extern "C" fn web_socket_send_thunk(
     if state == CONNECTING {
         throw_dom_exception("Sent before connected.", "InvalidStateError");
     }
-    // WebIDL `(BufferSource or Blob or USVString)`: anything that is not
-    // bytes is sent as its string conversion (`send(null)` sends "null").
+    // WebIDL `(BufferSource or Blob or USVString)`: a Blob is sent as its
+    // bytes, and anything that is neither bytes nor a string as its string
+    // conversion (`send(null)` sends "null").
     let value = data.get_nanbox_f64();
-    let is_bytes = crate::buffer::bytes::span(value, false).is_ok();
     let blob = scope.root_nanbox_f64(crate::object::builtin_constructor_value("Blob"));
-    let is_blob = crate::object::instanceof::ordinary_has_instance_prototype_walk(
+    let payload = if crate::value::JSValue::from_bits(value.to_bits()).is_any_string()
+        || crate::buffer::bytes::span(value, false).is_ok()
+    {
+        value
+    } else if crate::value::js_is_truthy(crate::object::instanceof::js_instanceof_dynamic(
         value,
         blob.get_nanbox_f64(),
-    );
-    let payload =
-        if crate::value::JSValue::from_bits(value.to_bits()).is_any_string() || is_bytes || is_blob
-        {
-            value
-        } else {
-            crate::value::js_nanbox_string(crate::builtins::js_template_string_coerce(value) as i64)
-        };
+    )) != 0
+    {
+        blob_bytes(value)
+    } else {
+        crate::value::js_nanbox_string(crate::builtins::js_template_string_coerce(value) as i64)
+    };
     let payload = scope.root_nanbox_f64(payload);
     let op = SEND_OP.load(Ordering::Acquire);
     if state < CLOSING && !op.is_null() {
@@ -354,6 +454,11 @@ macro_rules! web_socket_getter {
     };
 }
 web_socket_getter!(ready_state_getter, |obj| ready_state_of(connection_id(obj)));
+web_socket_getter!(buffered_amount_getter, |obj| buffered_amount_of(obj));
+web_socket_getter!(binary_type_getter, |obj| state::get_slot(
+    obj,
+    state::WEB_SOCKET_BINARY_TYPE
+));
 web_socket_getter!(url_getter, |obj| state::get_slot(
     obj,
     state::WEB_SOCKET_URL
@@ -401,6 +506,28 @@ fn set_handler(this: crate::closure::JsThis, slot: u32, event: &[u8], value: f64
     } else {
         let null = f64::from_bits(crate::value::TAG_NULL);
         target.with_mut_ptr(|ptr| state::set_slot(ptr, slot, null));
+    }
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+/// `binaryType` is an enumerated attribute: a value other than "blob" or
+/// "arraybuffer" leaves it unchanged.
+pub(super) extern "C" fn binary_type_setter(
+    _closure: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    value: f64,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target = scope.root_raw_mut_ptr(receiver(this));
+    let text = scope.root_string_ptr(crate::builtins::js_template_string_coerce(value));
+    let name = text.with_const_ptr(|text: *const crate::string::StringHeader| {
+        crate::value::boxed_text::get_string_content(crate::value::js_nanbox_string(text as i64))
+    });
+    if name == "blob" || name == "arraybuffer" {
+        let value = text.with_const_ptr(|text: *const crate::string::StringHeader| {
+            crate::value::js_nanbox_string(text as i64)
+        });
+        target.with_mut_ptr(|ptr| state::set_slot(ptr, state::WEB_SOCKET_BINARY_TYPE, value));
     }
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
@@ -520,6 +647,7 @@ pub(super) fn install_proto_methods(proto_obj: *mut ObjectHeader) {
     }
     use crate::event_target::prototype::accessor;
     accessor(proto_obj, "readyState", crate::fn_info!(#[realm("WebSocket.prototype.readyState.<get>", effects = { returns(prim(num)) })] export crate::object::websocket_global::ready_state_getter, 0; with_name("get readyState")), None, true);
+    accessor(proto_obj, "bufferedAmount", crate::fn_info!(#[realm("WebSocket.prototype.bufferedAmount.<get>", effects = { returns(prim(num)) })] export crate::object::websocket_global::buffered_amount_getter, 0; with_name("get bufferedAmount")), None, true);
     accessor(proto_obj, "url", crate::fn_info!(#[realm("WebSocket.prototype.url.<get>", effects = { returns(prim(str)) })] export crate::object::websocket_global::url_getter, 0; with_name("get url")), None, true);
     accessor(proto_obj, "extensions", crate::fn_info!(#[realm("WebSocket.prototype.extensions.<get>", effects = { returns(prim(str)) })] export crate::object::websocket_global::extensions_getter, 0; with_name("get extensions")), None, true);
     accessor(proto_obj, "protocol", crate::fn_info!(#[realm("WebSocket.prototype.protocol.<get>", effects = { returns(prim(str)) })] export crate::object::websocket_global::protocol_getter, 0; with_name("get protocol")), None, true);
@@ -531,6 +659,8 @@ pub(super) fn install_proto_methods(proto_obj: *mut ObjectHeader) {
         Some(crate::fn_info!(#[realm("WebSocket.prototype.onclose.<set>")] export crate::object::websocket_global::onclose_setter, 1; with_name("set onclose"))), true);
     accessor(proto_obj, "onmessage", crate::fn_info!(#[realm("WebSocket.prototype.onmessage.<get>", effects = { returns(islot(this, onmessage) | prim(null)) })] export crate::object::websocket_global::onmessage_getter, 0; with_name("get onmessage")),
         Some(crate::fn_info!(#[realm("WebSocket.prototype.onmessage.<set>")] export crate::object::websocket_global::onmessage_setter, 1; with_name("set onmessage"))), true);
+    accessor(proto_obj, "binaryType", crate::fn_info!(#[realm("WebSocket.prototype.binaryType.<get>", effects = { returns(prim(str)) })] export crate::object::websocket_global::binary_type_getter, 0; with_name("get binaryType")),
+        Some(crate::fn_info!(#[realm("WebSocket.prototype.binaryType.<set>")] export crate::object::websocket_global::binary_type_setter, 1; with_name("set binaryType"))), true);
 }
 
 #[cfg(test)]

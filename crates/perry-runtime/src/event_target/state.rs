@@ -46,6 +46,8 @@ pub(crate) const ERROR_EVENT_FILENAME: u32 = 43;
 pub(crate) const ERROR_EVENT_LINENO: u32 = 44;
 pub(crate) const ERROR_EVENT_COLNO: u32 = 45;
 pub(crate) const ERROR_EVENT_ERROR: u32 = 46;
+pub(crate) const WEB_SOCKET_BINARY_TYPE: u32 = 47;
+pub(crate) const WEB_SOCKET_CLOSED_BUFFERED: u32 = 48;
 const KEYS: &[(&str, bool)] = &[
     ("type", false),
     ("kTarget", false),
@@ -94,6 +96,8 @@ const KEYS: &[(&str, bool)] = &[
     ("lineno", true),
     ("colno", true),
     ("error", true),
+    ("kWebSocketBinaryType", true),
+    ("kWebSocketClosedBuffered", true),
 ];
 crate::perry_thread_local! {
     static SYMBOLS: RefCell<[u64; KEYS.len()]> = const { RefCell::new([0; KEYS.len()]) };
