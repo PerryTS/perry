@@ -457,10 +457,10 @@ fn lower_with_global_reach(src: &str) -> crate::Module {
         .expect("lowering thread")
 }
 
-/// #12643: under global dynamic reach a namespace call keeps its intrinsic
-/// behind `NamespacePatched`, with the dynamic call as the other arm.
+/// Under global dynamic reach a namespace call binds its intrinsic: dynamic
+/// code writes no builtin namespace member (owner rule 2026-11-29).
 #[test]
-fn reachable_namespace_call_is_guarded() {
+fn reachable_namespace_call_binds_its_intrinsic() {
     let m = lower_with_global_reach(
         r#"
         const r = Math.max(1, 2);
@@ -469,23 +469,14 @@ fn reachable_namespace_call_is_guarded() {
         "#,
     );
     let r = init_of(&m, 0);
-    assert!(
-        r.starts_with("Conditional { condition: NamespacePatched(\"Math\")"),
-        "{r}"
-    );
-    assert!(r.contains("MathMax"), "intrinsic arm: {r}");
-    assert!(r.contains("property: \"max\""), "dynamic arm: {r}");
+    assert!(!r.contains("NamespacePatched") && r.contains("MathMax"), "{r}");
     let k = init_of(&m, 1);
-    assert!(k.contains("NamespacePatched(\"Object\")"), "{k}");
-    let t = init_of(&m, 2);
-    assert!(
-        t.contains("NamespacePatched(\"JSON\")") && t.contains("TypeOf"),
-        "{t}"
-    );
+    assert!(!k.contains("NamespacePatched"), "{k}");
+    assert_eq!(init_of(&m, 2), "String(\"function\")");
 }
 
-/// A definition in the arguments exists once: such a call is the one
-/// dynamic call, and a program write still wins over the guard.
+/// Under global dynamic reach a call with a definition in its arguments
+/// stays the call it was, and a program write still makes the call dynamic.
 #[test]
 fn reachable_namespace_call_with_closure_or_program_write_is_dynamic() {
     let m = lower_with_global_reach(

@@ -133,12 +133,11 @@ pub(crate) fn collect(
     g: &Gen<'_>,
     sites: &[SiteFacts],
     bindings: &mut [ModuleBindings],
-    interpreted: bool,
     sabotage: Option<&str>,
     mut probe: Option<&mut Vec<String>>,
 ) {
     let m = &g.m;
-    if m.aborted || interpreted {
+    if m.aborted {
         return;
     }
     // Instance copies of every summarized node.

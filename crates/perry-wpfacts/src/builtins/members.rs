@@ -875,6 +875,23 @@ pub(super) fn date_inherited(name: &str) -> Option<&'static perry_hir::realm_man
     proto_inherited("Date.prototype", name)
 }
 
+/// `URL.prototype`'s or `URLSearchParams.prototype`'s realm declaration
+/// (`what`: `URL`, `URLSearchParams`) when the object's member `name` is not
+/// one of that prototype's own, as `regexp_inherited`. A URL or
+/// URLSearchParams object has no own property (WHATWG URL 6.1, 6.2: every
+/// member is an interface member on the prototype; perry's URL record slots
+/// are private keys no program operation names).
+pub(super) fn url_inherited(
+    what: &str,
+    name: &str,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    match what {
+        "URL" => proto_inherited("URL.prototype", name),
+        "URLSearchParams" => proto_inherited("URLSearchParams.prototype", name),
+        _ => None,
+    }
+}
+
 /// The realm prototype `proto` when `name` is not one of its own members.
 fn proto_inherited(
     proto: &str,

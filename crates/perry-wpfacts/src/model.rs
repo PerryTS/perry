@@ -1798,6 +1798,23 @@ pub struct FnJoined {
     pub any: Option<NodeId>,
 }
 
+/// A program write onto ⊤ that waits for interpreted code to run
+/// (`Model::top_writes_before_interp`): its `note_write` or
+/// `note_fnproto_write` arguments.
+pub enum TopWrite {
+    Native {
+        key: Option<Key>,
+        what: String,
+        accessor: bool,
+        known: Option<(Tok, bool)>,
+        value: crate::builtins::WriteValue,
+    },
+    FnProto {
+        key: Option<Key>,
+        what: String,
+    },
+}
+
 #[derive(Default)]
 pub struct Model {
     #[cfg(test)]
@@ -2951,6 +2968,11 @@ pub struct Model {
     /// Interpreted code may run: its global writes and its catch of thrown
     /// values are in the solve (`builtins::interpreted_code_runs`).
     pub interp_runs: bool,
+    /// The program's writes onto ⊤ noted while the interpreter is linked and
+    /// before interpreted code may run (`Model::interp_reachable`):
+    /// `builtins::interpreted_code_runs` and the first `Model::note_top_call`
+    /// note them again.
+    pub top_writes_before_interp: Vec<TopWrite>,
     /// Unknown code exists (a value escapes, an unknown function value is
     /// called, interpreted code may run): it holds the whole realm, every
     /// intrinsic object and every intrinsic function, whether or not the
