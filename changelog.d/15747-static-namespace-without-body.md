@@ -1,0 +1,1 @@
+Fix: reading a statically imported module's namespace as a value no longer runs that module's body. In an import cycle the namespace is available before the module has evaluated, and a binding still in its temporal dead zone throws its `ReferenceError` when read, as in Node.
