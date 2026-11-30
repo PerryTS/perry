@@ -465,11 +465,13 @@ pub(crate) fn close(owner: f64, callback: f64) -> f64 {
 }
 
 unsafe extern "C" fn not_running_callback(closure: *const RawClosureHeader, this: JsThis) -> f64 {
-    // The enclosing emitter owns the trap. Nothing owned is live in this
-    // forwarding frame when the user callback throws through it.
-    let callback = perry_ffi::closure_capture_f64(closure, 0);
-    let error = perry_ffi::closure_capture_f64(closure, 1);
-    perry_ffi::call_value(callback, this, &[error])
+    unsafe {
+        // The enclosing emitter owns the trap. Nothing owned is live in this
+        // forwarding frame when the user callback throws through it.
+        let callback = perry_ffi::closure_capture_f64(closure, 0);
+        let error = perry_ffi::closure_capture_f64(closure, 1);
+        perry_ffi::call_value(callback, this, &[error])
+    }
 }
 
 /// `server.address()` as JSON (`null` when not listening), for callers that
