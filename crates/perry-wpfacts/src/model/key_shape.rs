@@ -20,6 +20,11 @@ use perry_hir::{BinaryOp, Expr, Stmt};
 /// The spelling prefix of a `Symbol.for(s)` key (`KeyShape::symbol_for`).
 pub const SF_PREFIX: &str = "@@__perry_sf_";
 
+/// The key `Symbol.for("nodejs.util.inspect.custom")` (`SF_PREFIX` +
+/// its string): the `[util.inspect.custom]` hook's key, which a class
+/// method under `INSPECT_CUSTOM_METHOD` also carries.
+pub const INSPECT_CUSTOM_SF: &str = "@@__perry_sf_nodejs.util.inspect.custom";
+
 /// A union of globs, each glob's pieces `p0*p1*...*pn` (`""` where a
 /// substitution stands first or last); one piece is an exact name. Beside
 /// them the free forms (`free`, rule EXCL-KEY): `(E, s)` is every String
@@ -567,8 +572,14 @@ impl Model {
                 // The `[util.inspect.custom]` hook is a Symbol-keyed entry
                 // or a class method HIR names `INSPECT_CUSTOM_METHOD` (the
                 // class vtable slot perry-runtime formatting.rs reads); a
-                // String key never installs it.
-                crate::model::INSPECT_CUSTOM_METHOD => false,
+                // String key never installs it. Its key is
+                // `Symbol.for("nodejs.util.inspect.custom")` (node's own
+                // definition, HIR lowers `inspect.custom` to it), so the one
+                // shape naming it is that symbol's (`INSPECT_CUSTOM_SF`).
+                crate::model::INSPECT_CUSTOM_METHOD => self.key_shapes[s as usize]
+                    .globs
+                    .iter()
+                    .any(|g| g.len() == 1 && g[0] == INSPECT_CUSTOM_SF),
                 n => self.key_shapes[s as usize].admits(n),
             },
         }
