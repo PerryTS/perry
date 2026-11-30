@@ -200,7 +200,7 @@ database-sqlite = ["dep:rusqlite"]
 # bindings so the well-known flip (#466 Phase 4 step 2) can route them
 # to perry-ext-bcrypt / perry-ext-argon2 without taking the rest of
 # the crypto surface offline.
-crypto = ["dep:getrandom", "dep:sha2", "dep:openssl-sys", "dep:sha1", "dep:shake", "dep:sha3_010", "dep:sha3-utils", "dep:rsa-sha1", "dep:md-5", "dep:perry-hex", "dep:hmac", "dep:aes", "dep:cbc", "dep:ecb", "dep:ctr", "dep:scrypt", "dep:pbkdf2", "dep:perry-base64", "dep:x25519-dalek", "dep:x448", "dep:ed25519-dalek", "dep:ed448-goldilocks", "dep:aes-gcm", "dep:chacha20poly1305", "dep:ghash", "dep:aes-kw", "dep:hkdf", "dep:p256", "dep:p384", "dep:p521", "dep:rsa", "dep:x509-cert", "dep:ml-kem", "dep:ml-dsa", "async-bridge", "ids", "bundled-bcrypt", "bundled-argon2"]
+crypto = ["dep:getrandom", "dep:sha2", "dep:openssl-sys", "dep:sha1", "dep:shake", "dep:sha3_010", "dep:sha3-utils", "dep:md-5", "dep:perry-hex", "dep:hmac", "dep:aes", "dep:cbc", "dep:ecb", "dep:ctr", "dep:scrypt", "dep:pbkdf2", "dep:perry-base64", "dep:x25519-dalek", "dep:x448", "dep:ed25519-dalek", "dep:ed448-goldilocks", "dep:aes-gcm", "dep:chacha20poly1305", "dep:ghash", "dep:aes-kw", "dep:hkdf", "dep:p256", "dep:p384", "dep:p521", "dep:rsa", "dep:pkcs1", "dep:pkcs8", "dep:num-bigint", "dep:x509-cert", "dep:ml-kem", "dep:ml-dsa", "async-bridge", "ids", "bundled-bcrypt", "bundled-argon2"]
 bundled-bcrypt = ["dep:perry-ext-bcrypt", "async-bridge"]
 bundled-argon2 = ["dep:argon2", "async-bridge"]
 
@@ -303,7 +303,6 @@ perry-tls-session = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 http = { workspace = true, optional = true }
 rand = "0.10"  # crypto.randomBytes / randomInt
-rand_core_06 = { package = "rand_core", version = "0.6", features = ["getrandom"] }
 
 # === OPTIONAL DEPENDENCIES ===
 
@@ -339,14 +338,20 @@ sha1 = { version = "0.11", optional = true }
 shake = { version = "0.1", optional = true }
 sha3_010 = { package = "sha3", version = "0.10", optional = true, default-features = false }
 sha3-utils = { version = "0.5", optional = true }
-rsa-sha1 = { package = "sha1", version = "0.10", optional = true }
 md-5 = { version = "0.11", optional = true }
 perry-hex = { workspace = true, optional = true }
 hmac = { version = "0.13", optional = true }
 p256 = { version = "0.14", optional = true, default-features = false, features = ["pkcs8", "pem", "ecdsa", "ecdh"] }
 p384 = { version = "0.14", optional = true, default-features = false, features = ["pkcs8", "pem", "ecdsa", "ecdh"] }
 p521 = { version = "0.14", optional = true, default-features = false, features = ["pkcs8", "pem", "ecdsa", "ecdh"] }
-rsa = { version = "0.9", optional = true, default-features = false, features = ["pem", "pkcs5", "sha2"] }
+# Named only to switch on `getrandom`, which `rsa`'s re-export of `pkcs8` leaves off and
+# `to_pkcs8_encrypted_pem` needs.
+pkcs8 = { version = "0.11", optional = true, default-features = false, features = ["getrandom", "pem"] }
+# Declared for its `pem` feature: rsa 0.10 has none, and PEM key I/O goes through pkcs1/pkcs8.
+pkcs1 = { version = "0.8", optional = true, default-features = false, features = ["pem"] }
+# JWK, DH and prime-search arithmetic; the `rsa` crate carries its own fixed-width integers.
+num-bigint = { version = "0.5.1", optional = true }
+rsa = { version = "0.10", optional = true, default-features = false, features = ["encoding", "pkcs5", "pkcs1v15", "hazmat"] }
 # #1367 node:crypto X509Certificate — DER/PEM cert parsing. x509-cert 0.3 and
 # the direct dependency use DER/SPKI 0.8; jsonwebtoken's current RSA and
 # elliptic-curve dependencies retain their transitive SPKI 0.7 stack.

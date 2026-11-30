@@ -82,7 +82,7 @@ pub unsafe extern "C" fn js_crypto_generate_key_sync(
         _ => return std::ptr::null_mut(),
     };
     let mut bytes = vec![0u8; byte_len];
-    rand_core_06::OsRng.fill_bytes(&mut bytes);
+    getrandom::fill(&mut bytes).expect("OS RNG");
     let buf = perry_runtime::JSValue::from_bits(
         perry_runtime::buffer::bytes::from_slice(
             perry_runtime::buffer::bytes::Brand::SecretKey,
