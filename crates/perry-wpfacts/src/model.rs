@@ -3330,6 +3330,9 @@ pub struct Model {
     /// the runtime's own objects, opaque, when no CommonJS support module
     /// installs the program's (`cjs_cache`, `cjs_ext` hold them as well).
     pub require_parts: Option<(Tok, Tok)>,
+    /// The records the runtime's `link_parent` (`module_require.rs`) links
+    /// to the requiring module's record (`builtins::cjs_linked`).
+    pub cjs_linked: Option<NodeId>,
     /// The realm's `navigator` object (namespace `navigator`, its
     /// [[Prototype]] `Navigator.prototype`), born once per model: what
     /// Node's `get navigator` on the global object returns.

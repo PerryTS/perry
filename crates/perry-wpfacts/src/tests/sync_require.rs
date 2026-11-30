@@ -466,3 +466,50 @@ fn the_cache_through_module_function_values_is_required() {
     cache_reached(r#"import * as Mod from "node:module";
     for (const v of Object.values((Mod as any).Module)) { (v as any)["/abs/k.js"] = { exports: new K() }; }"#);
 }
+
+// REQFALL3: a record the program stores in `require.cache` is touched by
+// the runtime only as `module_require.rs` does (premise 2026-11-23): a
+// computed require returns its `exports` (`cached_record`) and
+// `link_parent` writes `record.parent` (the requiring module's cache entry
+// or a fresh `{ id, children }`) and pushes the record onto the parent's
+// `children`. It does not escape.
+const CACHED_AND_LINKED: &str = r#"
+import * as Mod from "node:module";
+class K { kk = 1; }
+class R { rr = 2; exports = new K(); }
+const rec = new R();
+(Mod as any)._cache["/abs/k.js"] = rec;
+function load(p: any) { return import(p); }
+const m: any = load(process.argv[2]);
+console.log(m.kk);
+const par: any = rec.parent;
+console.log(par.pid);
+const kids: any = par.children;
+console.log(kids[0].rr);
+"#;
+
+#[test]
+fn a_cached_record_is_required_and_linked_by_the_runtime() {
+    let pf = program(CACHED_AND_LINKED, &[], true);
+    let one = |key: &str| {
+        let v = reads(&pf, key);
+        assert_eq!(v.len(), 1, "one {key} site\n{}", pf.dump_text());
+        assert!(!v[0].top, "{key}: top\n{}", pf.dump_text());
+        v[0].receivers.clone()
+    };
+    // The computed require's result is the stored record's exports.
+    assert!(one("kk").iter().any(|r| r.contains('K')), "kk\n{}", pf.dump_text());
+    // The runtime's `parent`: the fresh parent object (or a cache entry).
+    assert!(
+        one("pid").iter().any(|r| r.contains("CjsParent")),
+        "pid\n{}",
+        pf.dump_text()
+    );
+    // The parent's `children` holds the linked record.
+    assert!(
+        one("rr").iter().any(|r| r.contains('R')),
+        "rr\n{}",
+        pf.dump_text()
+    );
+    assert!(tmpl(&pf, "R").escape.is_none(), "R\n{}", pf.dump_text());
+}
