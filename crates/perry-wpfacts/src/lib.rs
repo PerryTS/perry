@@ -190,6 +190,12 @@ pub struct FactsConfig {
     /// (`PERRY_FACTS_JSON_POSITIONS=1`): off, a parse's objects are one
     /// token (BATCHB28: on, the three.js skin solve runs past its bound).
     pub json_positions: bool,
+    /// The program links an approved Node-API addon (the driver's
+    /// `native_addons`): perry installs the runtime's Node-API host
+    /// (`js_runtime_install_node_api_host`) only then, and without it a
+    /// `require` of a `.node` file loads nothing (`node_api_host::hooks::
+    /// load_addon` is `None`).
+    pub node_addons: bool,
     /// Test-only negative control: plant a wrong fact
     /// (`readonly:T.f`, `prefix_stable:T`, `fixed_layout:T`,
     /// `kind:T.f=num|str|bool|obj`, `definite:T.f`).
@@ -625,6 +631,7 @@ fn generate<'a>(
     g.m.optimistic_json_key = cfg.optimistic_json_key;
     g.m.native_externs = cfg.native_externs.clone();
     g.m.json_positions = cfg.json_positions;
+    g.m.node_addons = cfg.node_addons;
     g.name_folds = reach::name_folds() && cfg.sabotage.as_deref() != Some("noreachfolds");
     g.m.reach_new_target =
         reach::new_target() && cfg.sabotage.as_deref() != Some("noreachnewtarget");

@@ -66,17 +66,10 @@ pub(crate) fn solved_namespace_call(module: &str, method: &str) -> Option<&'stat
 /// a computed specifier.
 pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
     let name = spec.map(|a| m.atoms[a as usize].clone());
-    // `require('module')` is the node:module namespace, which hands out
-    // `Module._cache`: the cache reaches code nothing models. A value no
-    // constant spells may name it too.
-    if name
-        .as_deref()
-        .is_none_or(|s| matches!(s, "module" | "node:module"))
-    {
-        let r = m.reason("node:module namespace hands out Module._cache");
-        let cache = m.cjs_cache;
-        m.sink_node(cache, r);
-    }
+    // `require('module')` is the node:module namespace: its `_cache` and
+    // `_extensions` read the program's require cache and extensions
+    // (`loads.rs`, node module objects), so it hands them to program code
+    // only.
     // A compiled module named by a constant path: its exports (the
     // registry record's `exports`, as `require.cache[path]` holds).
     let rec = spec.and_then(|a| m.cjs_paths.get(&a)).copied();
@@ -106,10 +99,12 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
         m.add_prim(ret, prim::UNDEF);
         return;
     }
-    // The runtime loader never interprets code: a specifier no compiled
-    // path resolves names a registered record (its live exports or a raw
-    // publication), a native module namespace, a manifest addon or parsed
-    // JSON. Only the last three are opaque.
+    // The runtime loader never interprets code (`module_require.rs`
+    // `require_thunk` / `require_path`): a specifier no compiled path
+    // resolves names a builtin module, a `require.cache` record, a
+    // registered record (its live exports or a raw publication), an
+    // embedded text module, a JSON file, or a `.node` addon; a
+    // `require.extensions` handler may run on the record; else it throws.
     // All of it only once a specifier reaches the call: a shared loader
     // body no computed specifier reaches yields nothing.
     implicit_args(m, call, "require specifier", Protocol::ToPrimitive);
@@ -134,6 +129,9 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
             .collect(),
         None => builtin_module_names().collect(),
     };
+    // A constant that names a builtin resolves to it before any path
+    // (`supported_require_builtin`).
+    let builtin_only = name.is_some() && !names.is_empty();
     let mods = m.node_l("require: builtin module objects");
     for n in names {
         if let Some(t) = builtin_module_tok(m, n) {
@@ -151,19 +149,147 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
         );
     }
     // It caches the registry records it loads.
-    let r = m.reason("module loaded by a computed specifier");
     let (cache, _) = require_parts(m);
     let fa = m.field_any(cache);
     let reg = m.cjs_union;
     m.edge(reg, fa);
-    if let Some(a0) = m.calls[call as usize].arg(0).copied() {
-        m.cons(
-            a0,
-            Cons::TopIfAny {
-                dst: ret,
-                from: ret,
-                reason: Some(r),
-            },
-        );
+    let Some(a0) = m.calls[call as usize].arg(0).copied() else {
+        return;
+    };
+    if builtin_only {
+        return;
     }
+    // What `require_path` returns besides a registered record, each as
+    // the runtime makes it:
+    let loaded = m.node_l("require: loaded by path");
+    // - a record the program's `require.cache` holds (`cached_record`):
+    //   its `exports`, as the program stored it;
+    let cached = m.node_l("require: require.cache value");
+    let cache_node = m.cjs_cache;
+    m.cons(
+        cache_node,
+        Cons::Load {
+            key: Key::Any(0),
+            dst: cached,
+        },
+    );
+    let ea = m.atom("exports");
+    m.cons(
+        cached,
+        Cons::Load {
+            key: Key::Named(ea),
+            dst: loaded,
+        },
+    );
+    // - an embedded text module (`embedded::lookup_text_module`): its text;
+    // - a `.json` file (`js_require_json_disk`): a parse of its text
+    //   (ECMA-262 25.5.1 ParseJSON: objects, arrays, strings, numbers,
+    //   booleans, null);
+    let made = m.node_l("require: a value the runtime loads and caches");
+    let (j, ja) = json_value(m, call, false, false);
+    m.add_tok(made, j);
+    m.add_tok(made, ja);
+    m.add_prim(made, prim::JSON | prim::STR);
+    m.edge(made, loaded);
+    // - a `.node` addon (`node_api_host::hooks::load_addon`), only where
+    //   perry installed the Node-API host, for a program with an approved
+    //   addon (`Model::node_addons`). Owner 2026-11-29: such an addon is
+    //   like a missing import: it runs no unknown code against program
+    //   values or the global object, and its exports are opaque runtime
+    //   values (no ⊤, no any-key write): the opaque builtin value, which
+    //   holds no program object (`undescribed_member`).
+    if m.node_addons {
+        undescribed_member(m, made);
+    }
+    // `cache_exports`: such a value the runtime caches in the program's
+    // `require.cache` under the file name, in a fresh record `{ id,
+    // filename, exports, loaded: true, children: [] }`.
+    let fresh = fresh_cache_record(m, made);
+    let fresh_n = m.node_l("require: a record the runtime caches");
+    m.add_tok(fresh_n, fresh);
+    let site = m.anon_store_site();
+    m.cons(
+        cache_node,
+        Cons::Store {
+            key: Key::Any(0),
+            src: fresh_n,
+            site,
+            region: m.thrown,
+        },
+    );
+    // `link_parent` links the record it returns the exports of: a cached
+    // one, a registered one or the fresh one (`builtins::cjs_linked`).
+    let linked = cjs_linked(m);
+    m.edge(cached, linked);
+    m.edge(reg, linked);
+    m.edge(fresh_n, linked);
+    m.cons(
+        a0,
+        Cons::TopIfAny {
+            dst: ret,
+            from: loaded,
+            reason: None,
+        },
+    );
+    // `run_custom_extension`: the program's `require.extensions` handler
+    // for the file's extension is called with the record and the file
+    // name (a call of whatever function the program stored there).
+    let handlers = m.node_l("require: require.extensions handler");
+    let ext = m.cjs_ext;
+    m.cons(
+        ext,
+        Cons::Load {
+            key: Key::Any(0),
+            dst: handlers,
+        },
+    );
+    let record = m.node_l("require: record handed to an extension");
+    m.edge(reg, record);
+    m.edge(cached, record);
+    m.edge(fresh_n, record);
+    let file = m.node_l("require: resolved file name");
+    m.add_prim(file, prim::STR);
+    let hret = m.node_l("require: extension handler result");
+    let site = m.calls.len() as CallId;
+    let region = m.calls[call as usize].region;
+    let _ = m.chain_call(
+        call,
+        0,
+        handlers,
+        CallSite {
+            first_arg_fixed: false,
+            spread_pos: None,
+            this: ThisArg::Undef,
+            args: vec![record, file],
+            spread: vec![],
+            ret: hret,
+            site,
+            region,
+            fwd_of: None,
+        },
+        |m, tg, c2| m.cons(tg, Cons::Call { call: c2 }),
+    );
+}
+
+/// The record `module_require.rs` `cache_exports` makes for a value
+/// `exports` holds (one per model): `id` and `filename` the file name,
+/// `exports` the value, `loaded` true, `children` a fresh Array.
+fn fresh_cache_record(m: &mut Model, exports: NodeId) -> Tok {
+    let t = crate::builtins::native_protocol::anon_tmpl(m, "CjsRecord");
+    for k in ["id", "filename"] {
+        let a = m.atom(k);
+        let f = m.field(t, a);
+        m.add_prim(f, prim::STR);
+    }
+    let a = m.atom("exports");
+    let f = m.field(t, a);
+    m.edge(exports, f);
+    let a = m.atom("loaded");
+    let f = m.field(t, a);
+    m.add_prim(f, prim::BOOL);
+    let kids = crate::builtins::native_protocol::anon_arr_tmpl(m, "CjsChildren");
+    let a = m.atom("children");
+    let f = m.field(t, a);
+    m.add_tok(f, kids);
+    t
 }

@@ -89,6 +89,20 @@ pub(crate) fn native_own_load(
             }
             return true;
         }
+        TokKind::BuiltinFn(Native::Member { identity, .. })
+            if declared_own_module_object(identity, &name).is_some() =>
+        {
+            // A member the function's declaration gives as a reference to
+            // a node module object (`Module._cache`, the Module function's
+            // static, module_cjs.rs `attach_module_cjs_constructor_statics`).
+            let ns = declared_own_module_object(identity, &name).expect("guarded");
+            if opaque_written(m, holder, a, NativeMiss::Load(dst)) {
+                opaque_member(m, dst);
+            } else {
+                loads::module_object_value(m, ns, dst);
+            }
+            return true;
+        }
         TokKind::BuiltinFn(Native::Member { .. }) => {
             let property = m.native_property(holder, &name);
             let value = property.and_then(|p| p.native);
@@ -116,4 +130,16 @@ pub(crate) fn native_own_load(
         _ => {}
     }
     false
+}
+
+/// The node module object the realm declaration `identity` gives its own
+/// member `key` as (`ref("node:module._cache")`).
+fn declared_own_module_object(identity: &str, key: &str) -> Option<BuiltinNs> {
+    use perry_hir::realm_manifest::RealmOwnValue as V;
+    let e = members::realm_entry(identity)?;
+    let o = e.own.iter().find(|o| !o.symbol && o.key == key)?;
+    match o.value {
+        V::Reference(r) => crate::builtins::node_module(r),
+        _ => None,
+    }
 }

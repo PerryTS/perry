@@ -370,24 +370,31 @@ impl<'a> Gen<'a> {
                         self.m.add_tok(out, ns);
                     }
                 }
+                // A synchronous CommonJS `require(expr)` (codegen
+                // `lower_dynamic_require`): its no-match fallback is
+                // `js_module_ambient_require_apply`, the require function's
+                // own `require_thunk`, so it resolves as a `require` call of
+                // the specifier does (R-SPEC, `builtins::require_by_spec`).
+                // node's CJS loader returns the target value itself: no
+                // promise, and no `then` adoption. A require that fails
+                // (MODULE_NOT_FOUND, the ambient require's own errors) throws
+                // a realm error at the site.
+                if *synchronous {
+                    let (call, ret) = self.new_call(ThisArg::Undef, vec![a], vec![]);
+                    self.m.cons(a, Cons::RequireSpec { call });
+                    // The path registry may run a lazy module body inside it.
+                    let (lazy, region) = (self.m.lazy_raise, self.m.calls[call as usize].region);
+                    self.m.edge(lazy, region);
+                    self.m.edge(ret, out);
+                    let r = self.region();
+                    self.m.add_tok(r, self.runtime_error);
+                    return out;
+                }
                 // Codegen always emits the no-match fallback (a builtin
                 // namespace, data, a data: URL module, a loader-hook redirect
                 // of any specifier): runtime-made values, never a compiled
                 // module outside `paths`.
                 self.m.add_tok(out, TOP);
-                // A synchronous CommonJS `require(expr)` (codegen
-                // `lower_dynamic_require`) returns the target value itself: no
-                // promise, and no `then` adoption (node's CJS loader never calls
-                // `then` on `module.exports`). The ⊤ fallback stays ⊤; what goes
-                // is a `then(resolve, reject)` call on it, which handed the
-                // program-wide rejecter to unknown code and so made every
-                // `catch` ⊤. A require that fails (MODULE_NOT_FOUND, the ambient
-                // require's own errors) throws a realm error at the site.
-                if *synchronous {
-                    let r = self.region();
-                    self.m.add_tok(r, self.runtime_error);
-                    return out;
-                }
                 self.promise_of(mi, out)
             }
 

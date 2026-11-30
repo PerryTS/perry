@@ -785,11 +785,13 @@ runtime_layout!(
     // `fetch`: its response body stream resolves a pending `read()` from the
     // body bridge (turnloop_bridge::response_chunk), with no ReadableStream
     // constructor in the program.
+    // URLSearchParams: its iterator ends with a done-first result.
     realm = [
         "ReadableStream",
         "fetch",
         "node:sqlite",
-        "node:better-sqlite3"
+        "node:better-sqlite3",
+        "URLSearchParams"
     ]
 );
 
