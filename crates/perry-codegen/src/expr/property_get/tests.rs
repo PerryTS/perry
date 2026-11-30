@@ -670,17 +670,63 @@ mod nested_namespace_members {
             body.contains("load double, ptr @__perry_ns_ns2_ts"),
             "the read must load the target module's namespace object:\n{body}"
         );
-        // The target's init has to run first, or the namespace is read before
-        // it has been populated and every member comes back undefined.
+        // The namespace must exist before it is loaded, or every member comes
+        // back undefined; building it evaluates nothing, as in Node.
         assert!(
-            body.contains("call void @ns2_ts__init()"),
-            "the target's init must run before its namespace is loaded:\n{body}"
+            body.contains("call void @ns2_ts__ns_populate()") && !body.contains("@ns2_ts__init()"),
+            "the target's namespace, not its init, must run before the load:\n{body}"
+        );
+        assert!(
+            ir.contains("declare void @ns2_ts__ns_populate()"),
+            "the foreign populate must be declared:\n{ir}"
         );
         // The global lives in another module, so this one must declare it or
         // LLVM refuses to parse the IR at all.
         assert!(
             ir.contains("@__perry_ns_ns2_ts = external"),
             "the foreign namespace global must be declared, not just referenced:\n{ir}"
+        );
+    }
+
+    fn emit_namespace_value(deferred: bool) -> String {
+        let mut opts = ir_opts(false, None);
+        opts.namespace_imports = vec!["A".to_string()];
+        opts.namespace_source_prefixes
+            .insert("A".to_string(), "nsa_ts".to_string());
+        if deferred {
+            opts.deferred_namespace_imports.insert("A".to_string());
+        }
+        let mut m = Module::new("nsmain.ts");
+        m.init = vec![Stmt::Expr(Expr::ExternFuncRef {
+            name: "A".to_string(),
+            param_types: Vec::new(),
+            return_type: perry_hir::types::Type::Any,
+        })];
+        m.init_kind = ModuleInitKind::Eager;
+        let ir = String::from_utf8(compile_module(&m, opts).unwrap()).unwrap();
+        entry_body(&ir)
+    }
+
+    #[test]
+    fn a_static_namespace_value_builds_the_namespace_without_the_body() {
+        // #11826: in an import cycle the target's body has not run yet, and
+        // reading its namespace must not run it.
+        let body = emit_namespace_value(false);
+        assert!(
+            body.contains("call void @nsa_ts__ns_populate()")
+                && body.contains("load double, ptr @__perry_ns_nsa_ts")
+                && !body.contains("@nsa_ts__init()"),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn a_deferred_namespace_value_keeps_its_cached_identity() {
+        let body = emit_namespace_value(true);
+        assert!(
+            body.contains("call double @nsa_ts__deferred_namespace()")
+                && !body.contains("@nsa_ts__ns_populate()"),
+            "{body}"
         );
     }
 

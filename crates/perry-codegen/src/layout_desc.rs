@@ -1262,13 +1262,7 @@ pub(crate) fn emit_module_layouts(
     // The module's namespace object (ECMA-262 10.4.6): one carried layout,
     // born complete (`js_create_namespace_layout`).
     let triple = llmod.target_triple.clone();
-    if let Some(ns_keys) = namespace_layout(
-        namespace,
-        module_prefix,
-        output_type,
-        &triple,
-        adopts_cjs_exports,
-    ) {
+    if let Some(ns_keys) = namespace_layout(namespace, output_type, &triple, adopts_cjs_exports) {
         let mut keys: Vec<(String, u64, u8)> = ns_keys
             .iter()
             .map(|(k, attrs)| {
@@ -1328,18 +1322,17 @@ pub(crate) fn namespace_desc_symbol(prefix: &str) -> String {
     format!("perry_layout_ns_{prefix}")
 }
 
-/// Whether namespace entry `entry` of module `module_prefix` is a live
-/// binding: its key is an accessor whose getter reads the binding at access
-/// time. A variable's value can change after the namespace is built (and may
-/// be in its TDZ), and `export * as Self from "./self"` names this module's
-/// own namespace, which is stored only after it is built (#10160).
-pub(crate) fn namespace_entry_is_live(entry: &crate::NamespaceEntry, module_prefix: &str) -> bool {
+/// Whether namespace entry `entry` is a live binding: its key is an accessor
+/// whose getter reads the binding at access time. A variable's value can
+/// change after the namespace is built (and may be in its TDZ), and an
+/// `export * as X` names a namespace that may be built only after this one:
+/// this module's own (#10160), or another module's in an import cycle
+/// (#11826).
+pub(crate) fn namespace_entry_is_live(entry: &crate::NamespaceEntry) -> bool {
     match &entry.kind {
         crate::NamespaceEntryKind::LocalVar { .. }
-        | crate::NamespaceEntryKind::ForeignVar { .. } => true,
-        crate::NamespaceEntryKind::NestedNamespace { source_prefix } => {
-            source_prefix == module_prefix
-        }
+        | crate::NamespaceEntryKind::ForeignVar { .. }
+        | crate::NamespaceEntryKind::NestedNamespace { .. } => true,
         _ => false,
     }
 }
@@ -1357,7 +1350,6 @@ pub(crate) fn namespace_entry_is_live(entry: &crate::NamespaceEntry, module_pref
 /// descriptor emitter both ask this one function.
 pub(crate) fn namespace_layout(
     entries: &[crate::NamespaceEntry],
-    module_prefix: &str,
     output_type: &str,
     target_triple: &str,
     adopts_cjs_exports: bool,
@@ -1378,7 +1370,7 @@ pub(crate) fn namespace_layout(
         if !key_is_atom(&entry.name) || !seen.insert(entry.name.as_str()) {
             return None;
         }
-        let attrs = if namespace_entry_is_live(entry, module_prefix) {
+        let attrs = if namespace_entry_is_live(entry) {
             LAYOUT_KEY_ACCESSOR
                 | LAYOUT_KEY_HAS_GET
                 | LAYOUT_KEY_NON_WRITABLE
