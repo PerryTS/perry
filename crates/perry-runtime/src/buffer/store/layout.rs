@@ -703,6 +703,8 @@ pub(crate) fn alloc_foreign(brand: u8, data: *mut u8, length: u32) -> *mut Buffe
         (*ptr).header.capacity = length;
         (*ptr).header.link = 0;
         (*ptr).data = data;
+        #[cfg(feature = "native-host-objects")]
+        std::ptr::write(&mut (*ptr).native_detach_key, None);
         // GC_STORE_AUDIT(POINTER_FREE): Only ForeignBuffer.owned is initialized to Option::None; no child edge is installed by this write.
         std::ptr::write(&mut (*ptr).owned, None);
         {
@@ -799,6 +801,8 @@ pub(crate) unsafe fn drop_owned_backing_at_thread_exit(header: *mut crate::gc::G
     {
         let cell = header.cast::<u8>().add(crate::gc::GC_HEADER_SIZE) as *mut ForeignBuffer;
         drop((*cell).owned.take());
+        #[cfg(feature = "native-host-objects")]
+        drop((*cell).native_detach_key.take());
     }
 }
 
@@ -810,6 +814,8 @@ struct ForeignBuffer {
     data: *mut u8,
     owned: Option<super::super::backing::Backing>,
     finalizer: Option<crate::node_api_host::FinalizerRecord>,
+    #[cfg(feature = "native-host-objects")]
+    native_detach_key: Option<Vec<u16>>,
 }
 
 crate::perry_thread_local! {
@@ -901,6 +907,10 @@ pub(crate) fn is_foreign_backed_buffer(addr: usize) -> bool {
 /// would leak and a recycled address would inherit them (the #6080 ABA class).
 pub(crate) fn finalize_collected_dead_buffer(addr: usize) {
     drop(take_owned_backing(addr));
+    #[cfg(feature = "native-host-objects")]
+    if is_foreign_backed_buffer(addr) {
+        unsafe { drop((*(addr as *mut ForeignBuffer)).native_detach_key.take()) };
+    }
     enqueue_foreign_finalizer(addr);
     CRYPTO_KEY_META_REGISTRY.with(|r| {
         r.borrow_mut().remove(&addr);
@@ -957,7 +967,62 @@ pub(crate) unsafe fn externalize_on_attach_for_test(addr: usize) {
             data,
             owned: Some(backing),
             finalizer: None,
+            #[cfg(feature = "native-host-objects")]
+            native_detach_key: None,
         },
     );
     (*h)._reserved |= crate::codegen_abi::BYTES_OUT_OF_LINE;
+}
+
+// Native detach metadata belongs to the actual byte owner, not its address.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn native_detach_key_present(owner: usize) -> bool {
+    is_foreign_backed_buffer(owner)
+        && unsafe {
+            (*(owner as *const ForeignBuffer))
+                .native_detach_key
+                .is_some()
+        }
+}
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn native_detach_key_matches(owner: usize, key: Option<&[u16]>) -> bool {
+    if !is_foreign_backed_buffer(owner) {
+        return false;
+    }
+    unsafe {
+        (*(owner as *const ForeignBuffer))
+            .native_detach_key
+            .as_deref()
+            == key
+    }
+}
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn native_set_detach_key(owner: usize, key: Vec<u16>) -> bool {
+    if !is_foreign_backed_buffer(owner) {
+        return false;
+    }
+    unsafe {
+        (*(owner as *mut ForeignBuffer)).native_detach_key = Some(key);
+    }
+    true
+}
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn native_replace_backing(
+    owner: usize,
+    backing: super::super::backing::Backing,
+) -> Option<super::super::backing::Backing> {
+    assert!(is_foreign_backed_buffer(owner));
+    assert!(!super::super::bytes::has_pins(owner));
+    let capacity = backing.capacity();
+    let old = unsafe {
+        let cell = &mut *(owner as *mut ForeignBuffer);
+        cell.data = backing.data();
+        cell.header.capacity = capacity;
+        cell.owned.replace(backing)
+    };
+    if let Some(ref old) = old {
+        crate::gc::gc_note_external_side_free(old.capacity() as usize);
+    }
+    crate::gc::gc_note_external_side_alloc(capacity as usize);
+    old
 }
