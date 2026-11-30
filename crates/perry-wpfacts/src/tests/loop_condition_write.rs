@@ -38,13 +38,10 @@ main();
 "#,
     );
     assert!(
-        !r.iter().any(|l| l.contains("rep=f64 prims=0x1 other=0 range=[1,5]")),
+        !r.iter()
+            .any(|l| l.contains("rep=f64 prims=0x1 other=0 range=[1,5]")),
         "a string reaches `s`: {r:#?}"
     );
-}
-
-fn zz_has_numeric_s(src: &str) -> bool {
-    reps(src).iter().any(|l| l.contains("rep=f64 prims=0x1 other=0 range=[1,5]"))
 }
 
 #[test]
@@ -60,7 +57,8 @@ console.log(s);
 "#,
     );
     assert!(
-        !r.iter().any(|l| l.contains("local=0 ") && l.contains("rep=f64")),
+        !r.iter()
+            .any(|l| l.contains("local=0 ") && l.contains("rep=f64")),
         "a string reaches `s`: {r:#?}"
     );
 }
