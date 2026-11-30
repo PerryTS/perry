@@ -1639,6 +1639,7 @@ js_fs_mkdtemp_disposable_sync	f64	f64,f64
 js_fs_mkdtemp_sync	i64	f64
 js_fs_mkdtemp_sync_options	i64	f64,f64
 js_fs_open_as_blob	f64	f64,f64
+js_fs_open_as_blob_sync	f64	f64,f64
 js_fs_open_callback	f64	f64,f64,f64,f64
 js_fs_open_sync	f64	f64,f64
 js_fs_opendir_callback	f64	f64,f64,f64
