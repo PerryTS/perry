@@ -169,7 +169,6 @@ fn snapshot_write_options(options: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
     let copy = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
-    let mut copied_flag = false;
     for field in [
         b"encoding".as_slice(),
         b"signal",
@@ -178,15 +177,10 @@ fn snapshot_write_options(options: f64) -> f64 {
         b"flush",
         b"mode",
     ] {
-        // `flags` is only the fallback spelling of `flag`.
-        if field == b"flags" && copied_flag {
-            continue;
-        }
         let read = unsafe { super::options_field_value(options.get_nanbox_f64(), field) };
         let Some(field_value) = read else {
             continue;
         };
-        copied_flag |= field == b"flag" && !field_value.is_undefined();
         let field_value = scope.root_nanbox_f64(f64::from_bits(field_value.bits()));
         let key = scope.root_string_ptr(crate::string::js_string_from_bytes(
             field.as_ptr(),
