@@ -390,7 +390,7 @@ fn interpreted_code_guards_a_native_member() {
             units,
             &cfg,
         );
-        assert!(pf.interp_guard.is_some(), "units={units}");
+        assert!(pf.interp.is_some(), "units={units}");
         let v = verdicts_in(&pf, 0, "indexOf", true);
         assert!(native(&v), "units={units}: {v:?}");
     }

@@ -97,18 +97,6 @@ pub(crate) extern "C" fn date_time_format_to_parts_thunk(
     date_time_format_to_parts_value(obj, value)
 }
 
-pub(crate) extern "C" fn date_time_format_bound_to_parts_thunk(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-    value: f64,
-) -> f64 {
-    let obj = captured_intl_object(closure, "formatToParts", KIND_DATE_TIME);
-    if let Some(kind) = crate::temporal::temporal_kind(value) {
-        validate_temporal_dtf_overlap(kind, obj);
-    }
-    date_time_format_to_parts_value(obj, value)
-}
-
 fn date_time_format_to_parts_value(obj: *const ObjectHeader, value: f64) -> f64 {
     let temporal_kind = crate::temporal::temporal_kind(value);
     let ms = date_arg_to_clipped_ms(value);
@@ -1388,14 +1376,6 @@ pub(crate) extern "C" fn date_time_format_resolved_options_thunk(
     this: crate::closure::JsThis,
 ) -> f64 {
     let obj = this_intl_object(this, "resolvedOptions", KIND_DATE_TIME);
-    date_time_format_resolved_options_object(obj)
-}
-
-pub(crate) extern "C" fn date_time_format_bound_resolved_options_thunk(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    let obj = captured_intl_object(closure, "resolvedOptions", KIND_DATE_TIME);
     date_time_format_resolved_options_object(obj)
 }
 

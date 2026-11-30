@@ -574,7 +574,6 @@ fn buffer_let(id: u32, name: &str, size: Expr) -> Stmt {
     }
 }
 
-#[allow(dead_code)] // shared HIR-builder vocabulary retained for sibling regressions
 fn typed_array_let(id: u32, name: &str, class_name: &str, kind: u8, length: Expr) -> Stmt {
     Stmt::Let {
         byte_offset: 0,

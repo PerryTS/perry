@@ -1,4 +1,5 @@
-//! Whole-function entry points of the text reader.
+//! Whole-function entry points of the text reader. Only tests call them: they
+//! are the text-path oracle for native-emission debugging.
 
 use anyhow::{anyhow, Result};
 use inkwell::context::Context;
@@ -9,7 +10,6 @@ use super::FnStream;
 
 /// Parse `fn_text` (a complete `define ... { ... }`) and build it into
 /// `module`. Returns the number of instructions constructed.
-#[allow(dead_code)] // retained as the text-path oracle for native-emission debugging
 pub(crate) fn add_function_from_text<'ctx>(
     context: &'ctx Context,
     module: &Module<'ctx>,
@@ -19,7 +19,6 @@ pub(crate) fn add_function_from_text<'ctx>(
 }
 
 /// [`add_function_from_text`] with the module's numbered metadata.
-#[allow(dead_code)]
 pub(crate) fn add_function_from_text_with<'ctx>(
     context: &'ctx Context,
     module: &Module<'ctx>,

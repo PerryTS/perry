@@ -869,6 +869,10 @@ pub struct CallSite {
     /// callee throws reaches this node. A call made outside generation runs
     /// in `Model::thrown`, the shared cell every catch reads.
     pub region: NodeId,
+    /// The call a Proxy forward was made for (`Model::proxy_fwd_call`): the
+    /// root program call of a chain of forwards, so a forward that reaches a
+    /// Proxy of the chain again joins that call's operation class.
+    pub fwd_of: Option<CallId>,
 }
 
 impl CallSite {
@@ -1794,6 +1798,23 @@ pub struct FnJoined {
     pub any: Option<NodeId>,
 }
 
+/// A program write onto ⊤ that waits for interpreted code to run
+/// (`Model::top_writes_before_interp`): its `note_write` or
+/// `note_fnproto_write` arguments.
+pub enum TopWrite {
+    Native {
+        key: Option<Key>,
+        what: String,
+        accessor: bool,
+        known: Option<(Tok, bool)>,
+        value: crate::builtins::WriteValue,
+    },
+    FnProto {
+        key: Option<Key>,
+        what: String,
+    },
+}
+
 #[derive(Default)]
 pub struct Model {
     #[cfg(test)]
@@ -1838,6 +1859,9 @@ pub struct Model {
     /// `FactsConfig::json_positions`: `JSON.parse` results are position
     /// classes (`solve::json_pos`); off, one token per parse.
     pub json_positions: bool,
+    /// `FactsConfig::node_addons`: a computed `require` may load a `.node`
+    /// addon.
+    pub node_addons: bool,
     /// Diagnostic of the optimistic JSON-key rule: the read results and
     /// store sources it applied to (`true`: a store), reported with the
     /// solve profile.
@@ -2944,6 +2968,11 @@ pub struct Model {
     /// Interpreted code may run: its global writes and its catch of thrown
     /// values are in the solve (`builtins::interpreted_code_runs`).
     pub interp_runs: bool,
+    /// The program's writes onto ⊤ noted while the interpreter is linked and
+    /// before interpreted code may run (`Model::interp_reachable`):
+    /// `builtins::interpreted_code_runs` and the first `Model::note_top_call`
+    /// note them again.
+    pub top_writes_before_interp: Vec<TopWrite>,
     /// Unknown code exists (a value escapes, an unknown function value is
     /// called, interpreted code may run): it holds the whole realm, every
     /// intrinsic object and every intrinsic function, whether or not the
@@ -3323,6 +3352,9 @@ pub struct Model {
     /// the runtime's own objects, opaque, when no CommonJS support module
     /// installs the program's (`cjs_cache`, `cjs_ext` hold them as well).
     pub require_parts: Option<(Tok, Tok)>,
+    /// The records the runtime's `link_parent` (`module_require.rs`) links
+    /// to the requiring module's record (`builtins::cjs_linked`).
+    pub cjs_linked: Option<NodeId>,
     /// The realm's `navigator` object (namespace `navigator`, its
     /// [[Prototype]] `Navigator.prototype`), born once per model: what
     /// Node's `get navigator` on the global object returns.
@@ -3333,6 +3365,11 @@ pub struct Model {
     /// objects otherwise, and the main record or `undefined`.
     pub cjs_cache: NodeId,
     pub cjs_ext: NodeId,
+    /// A URL a program `module.registerHooks` resolve hook returns: the
+    /// specifier an async `import()`'s no-match fallback then gets
+    /// (`js_module_dynamic_import_apply_hooks`), any string once a
+    /// `registerHooks` call is reached.
+    pub import_hook_url: NodeId,
     pub cjs_main: NodeId,
     /// The keys of `process` the realm declares as host arrays of strings
     /// (`argv`, `execArgv`) or a host object of strings (`env`): per key,

@@ -49,9 +49,18 @@ fn main() {
             std::path::PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
         };
         let mut build = cc::Build::new();
+        build.cpp(true);
+        // A system include: LLVM's headers trip -Wextra warnings that are not this crate's.
+        match include.to_str() {
+            Some(dir) if !build.get_compiler().is_like_msvc() => {
+                build.flag("-isystem").flag(dir);
+            }
+            // MSVC, or a non-UTF-8 path `flag` cannot take: a plain include.
+            _ => {
+                build.include(&include);
+            }
+        }
         build
-            .cpp(true)
-            .include(include)
             .flag_if_supported("-std=c++17")
             .flag_if_supported("/std:c++17");
         if wasi {

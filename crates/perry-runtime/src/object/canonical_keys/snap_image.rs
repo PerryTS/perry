@@ -9,6 +9,10 @@ use crate::snap_image::format::{self as f, CanonNode, CanonRec, Stop, Val};
 
 /// One node as the baseline saw it: the trie column and its backing owner.
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 struct Fields {
     addr: usize,
     published: bool,
@@ -22,8 +26,16 @@ struct Fields {
     len: u32,
 }
 
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 impl Fields {
     /// The fields a live node changes in place (a publish, a backing, a run, a rewitness).
+    #[cfg(any(
+        test,
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+    ))]
     fn mutable(&self) -> (usize, bool, bool, u32, u32, u32) {
         (
             self.addr,
@@ -42,6 +54,10 @@ impl Fields {
 }
 
 /// The trie as `begin` saw it.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) struct CanonBaseline {
     nodes: Vec<Fields>,
     free: u32,
@@ -50,9 +66,14 @@ pub(crate) struct CanonBaseline {
     heads: Vec<((u32, u64), u32)>,
 }
 
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 impl CanonBaseline {
     /// A copy the replay thread owns: the replay runs on a thread of its own, which cannot
     /// borrow the baseline the capture holds.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     pub(crate) fn copy(&self) -> CanonBaseline {
         CanonBaseline {
             nodes: self.nodes.clone(),
@@ -63,6 +84,10 @@ impl CanonBaseline {
     }
 }
 
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 fn fields(t: &CanonicalTable, id: usize) -> Option<Fields> {
     let n = t.nodes.get(id)?;
     if id >= t.shapes.len {
@@ -82,6 +107,10 @@ fn fields(t: &CanonicalTable, id: usize) -> Option<Fields> {
     })
 }
 
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(super) fn baseline_of(t: &CanonicalTable) -> CanonBaseline {
     let mut nodes = Vec::with_capacity(t.nodes.len());
     for id in 0..t.nodes.len() {
@@ -100,6 +129,7 @@ pub(super) fn baseline_of(t: &CanonicalTable) -> CanonBaseline {
 }
 
 /// The copy `begin` takes of this thread's trie (empty when it is gone).
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) fn snap_image_canon_baseline() -> CanonBaseline {
     try_with_table(|t| baseline_of(t)).unwrap_or(CanonBaseline {
         nodes: Vec::new(),
@@ -111,6 +141,10 @@ pub(crate) fn snap_image_canon_baseline() -> CanonBaseline {
 
 /// The backing address of every node minted or changed since the baseline, and of the
 /// last created list: capture roots, so each backing the record names is an image cell.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(super) fn words_of(t: &CanonicalTable, b: &CanonBaseline, out: &mut dyn FnMut(u64)) {
     for id in 0..t.nodes.len() {
         let Some(now) = fields(t, id) else { continue };
@@ -123,10 +157,15 @@ pub(super) fn words_of(t: &CanonicalTable, b: &CanonBaseline, out: &mut dyn FnMu
     }
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) fn snap_image_canon_words(b: &CanonBaseline, out: &mut dyn FnMut(u64)) {
     let _ = try_with_table(|t| words_of(t, b, out));
 }
 
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 fn node_rec(id: usize, x: &Fields, val: &mut dyn FnMut(usize) -> Val) -> CanonNode {
     CanonNode {
         id: id as u32,
@@ -150,6 +189,10 @@ fn node_rec(id: usize, x: &Fields, val: &mut dyn FnMut(usize) -> Val) -> CanonNo
 /// the record cannot carry: freed nodes (`STOP_CANON_FREE`), a backing that is no image
 /// cell (`STOP_CANON_ADDR`), and nodes whose bucket links say they were not allocated in
 /// id order (`STOP_CANON_ORDER`). `val` classifies an address as the image names it.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(super) fn capture_of(
     t: &CanonicalTable,
     b: &CanonBaseline,
@@ -272,6 +315,7 @@ pub(super) fn capture_of(
 }
 
 /// The record and stops of this thread's trie at the cut, or `None` once the trie is torn down.
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) fn snap_image_canon_capture(
     b: &CanonBaseline,
     val: &mut dyn FnMut(usize) -> Val,
@@ -281,22 +325,38 @@ pub(crate) fn snap_image_canon_capture(
 
 /// Why a replay cannot rebuild the trie the record describes: the node, and what of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) struct CanonReplayError {
     pub(crate) node: u32,
     pub(crate) what: &'static str,
 }
 
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 fn replay_error(node: u32, what: &'static str) -> CanonReplayError {
     CanonReplayError { node, what }
 }
 
 /// Node `id`'s shape entry, or `None` past the column: checked access, so the replay and
 /// its check carry no panic site.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 fn shape_mut(t: &mut CanonicalTable, id: usize) -> Option<&mut NodeShapes> {
     // SAFETY: `id` is below the initialized length.
     (id < t.shapes.len).then(|| unsafe { t.shapes.slot_mut(id) })
 }
 
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 fn shape_of(t: &CanonicalTable, id: usize) -> Option<&NodeShapes> {
     // SAFETY: `id` is below the initialized length.
     (id < t.shapes.len).then(|| unsafe { t.shapes.slot(id) })
@@ -307,6 +367,10 @@ fn shape_of(t: &CanonicalTable, id: usize) -> Option<&NodeShapes> {
 /// prepends in the same order) and must come back under its recorded id; then its backing
 /// column, its run and backing owner are set; then each changed node gets its mutable
 /// fields, then the table scalars. `addr` turns a recorded backing into its address.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(super) fn replay_into(
     t: &mut CanonicalTable,
     rec: &CanonRec,
@@ -381,7 +445,7 @@ pub(super) fn replay_into(
 /// image: the error names the node and the reason, and the restore start-up refuses the
 /// image with it.
 // The restore calls it from the image start-up; until then only the tests do.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn snap_image_canon_replay(
     rec: &CanonRec,
     addr: &mut dyn FnMut(&Val) -> usize,
@@ -392,6 +456,10 @@ pub(crate) fn snap_image_canon_replay(
 
 /// Sets `t` to exactly the baseline's nodes, bucket heads, free list and reaped count, in
 /// place: the table keeps its own allocations, so no other table is built or dropped.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(super) fn reset_to(t: &mut CanonicalTable, b: &CanonBaseline) {
     t.nodes.clear();
     for (id, x) in b.nodes.iter().enumerate() {
@@ -424,12 +492,20 @@ pub(super) fn reset_to(t: &mut CanonicalTable, b: &CanonBaseline) {
 /// A trie as plain values: every node's fields with its backing owner, the bucket heads
 /// sorted, and the free list and scalars.
 #[derive(PartialEq, Eq)]
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) struct TrieView {
     nodes: Vec<(usize, bool, u32, u64, u32, u32, bool, u32, u32, u32)>,
     heads: Vec<((u32, u64), u32)>,
     scalars: (u32, (usize, u32, u32), u64, u64),
 }
 
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(super) fn view_of(t: &CanonicalTable) -> TrieView {
     let mut nodes = Vec::with_capacity(t.nodes.len());
     for (id, n) in t.nodes.iter().enumerate() {
@@ -457,6 +533,10 @@ pub(super) fn view_of(t: &CanonicalTable) -> TrieView {
 }
 
 /// The first node (or `NO_NODE` for a table field) where two tries differ.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(super) fn first_difference(a: &TrieView, b: &TrieView) -> Option<CanonReplayError> {
     for id in 0..a.nodes.len().max(b.nodes.len()) {
         if a.nodes.get(id) != b.nodes.get(id) {
@@ -483,6 +563,7 @@ pub(super) fn first_difference(a: &TrieView, b: &TrieView) -> Option<CanonReplay
 /// thread's trie, so the capture calls it on a thread of its own (whose trie is fresh); that
 /// way the capture builds no second table. `addr` turns a recorded backing back into the
 /// address the capture classified. `None` once the trie is torn down.
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) fn snap_image_canon_replay_apart(
     b: &CanonBaseline,
     rec: &CanonRec,
@@ -496,6 +577,7 @@ pub(crate) fn snap_image_canon_replay_apart(
 }
 
 /// The second half: the replayed trie must be this thread's trie at the cut.
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) fn snap_image_canon_check(
     replayed: Result<TrieView, CanonReplayError>,
 ) -> Option<Result<(), CanonReplayError>> {

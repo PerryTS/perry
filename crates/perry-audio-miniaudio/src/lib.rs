@@ -42,17 +42,9 @@ type MaResult = c_int;
 const MA_SUCCESS: MaResult = 0;
 
 const MA_SOUND_FLAG_STREAM: c_uint = 0x00000001;
-#[allow(dead_code)]
-const MA_SOUND_FLAG_DECODE: c_uint = 0x00000002;
-#[allow(dead_code)]
-const MA_SOUND_FLAG_ASYNC: c_uint = 0x00000004;
-#[allow(dead_code)]
-const MA_SOUND_FLAG_NO_DEFAULT_ATTACHMENT: c_uint = 0x00000010;
 
 unsafe extern "C" {
     fn ma_engine_init(config: *const c_void, engine: *mut c_void) -> MaResult;
-    #[allow(dead_code)]
-    fn ma_engine_uninit(engine: *mut c_void);
     fn ma_engine_set_volume(engine: *mut c_void, volume: c_float) -> MaResult;
     fn ma_engine_start(engine: *mut c_void) -> MaResult;
     fn ma_engine_stop(engine: *mut c_void) -> MaResult;
@@ -196,8 +188,6 @@ struct SoundEntry {
 struct VoiceEntry {
     sound: MaBox<MA_SOUND_SIZE>,
     sound_idx: usize,
-    #[allow(dead_code)]
-    bus_handle: f64,
     is_playing: bool,
     is_paused: bool,
     looping: bool,
@@ -218,10 +208,11 @@ struct BusEntry {
 
 struct Fade {
     handle: f64,
+    // recorded when the fade starts; the tick loop jumps to target_vol without a ramp
     #[allow(dead_code)]
     start_vol: f32,
     target_vol: f32,
-    #[allow(dead_code)]
+    #[allow(dead_code)] // recorded when the fade starts; only ticks_left is read by the tick loop
     ticks_total: u32,
     ticks_left: u32,
     then_stop: bool,
@@ -609,7 +600,6 @@ pub extern "C" fn perry_audio_play(
     let entry = VoiceEntry {
         sound: voice_sound,
         sound_idx,
-        bus_handle: bus_h,
         is_playing: true,
         is_paused: false,
         looping,

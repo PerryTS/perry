@@ -261,7 +261,7 @@ pub(crate) unsafe fn gc_object_meta_slot(user_ptr: usize) -> Option<*mut u64> {
 #[cold]
 #[optimize(size)]
 #[inline(never)]
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) unsafe fn a1_internal_error(obj: *const ObjectHeader, reason: MetaReason) -> ! {
     let family = layout_desc::family_desc_of(obj).map_or(0, |desc| desc.family);
     eprintln!(

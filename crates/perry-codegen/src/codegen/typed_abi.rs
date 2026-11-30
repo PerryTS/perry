@@ -744,41 +744,6 @@ pub(crate) fn typed_string_closure_name(generic_name: &str) -> String {
     format!("{generic_name}$typed_string")
 }
 
-#[allow(dead_code)]
-pub(crate) fn is_typed_f64_function_candidate(function: &Function) -> bool {
-    typed_f64_callable_rejection_reason(function).is_none()
-}
-
-#[allow(dead_code)]
-pub(crate) fn is_typed_i32_function_candidate(function: &Function) -> bool {
-    typed_i32_function_rejection_reason(function).is_none()
-}
-
-#[allow(dead_code)]
-pub(crate) fn is_typed_i1_function_candidate(function: &Function) -> bool {
-    typed_i1_function_rejection_reason_impl(function).is_none()
-}
-
-#[allow(dead_code)]
-pub(crate) fn is_typed_string_function_candidate(function: &Function) -> bool {
-    typed_string_function_rejection_reason(function).is_none()
-}
-
-#[allow(dead_code)]
-pub(crate) fn is_typed_f64_method_candidate(method: &Function) -> bool {
-    typed_f64_callable_rejection_reason(method).is_none()
-}
-
-#[allow(dead_code)]
-pub(crate) fn is_typed_i1_method_candidate(method: &Function) -> bool {
-    typed_i1_function_rejection_reason_impl(method).is_none()
-}
-
-#[allow(dead_code)]
-pub(crate) fn is_typed_string_method_candidate(method: &Function) -> bool {
-    typed_string_method_rejection_reason(method).is_none()
-}
-
 pub(crate) fn typed_f64_function_rejection_reason(
     function: &Function,
 ) -> Option<TypedCloneRejectionReason> {
@@ -882,15 +847,6 @@ pub(crate) fn typed_string_method_rejection_reason(
     typed_string_function_rejection_reason(method)
 }
 
-#[allow(dead_code)]
-pub(crate) fn is_typed_f64_closure_candidate(expr: &Expr) -> bool {
-    typed_f64_closure_rejection_reason(expr).is_none()
-}
-
-pub(crate) fn typed_f64_closure_rejection_reason(expr: &Expr) -> Option<TypedCloneRejectionReason> {
-    typed_f64_closure_rejection_reason_with_types(expr, &HashMap::new())
-}
-
 pub(crate) fn typed_f64_closure_rejection_reason_with_types(
     expr: &Expr,
     module_local_types: &HashMap<u32, Type>,
@@ -946,15 +902,6 @@ pub(crate) fn typed_f64_closure_rejection_reason_with_types(
     }
 
     typed_f64_body_rejection_reason(body, numeric_params)
-}
-
-#[allow(dead_code)]
-pub(crate) fn is_typed_i1_closure_candidate(expr: &Expr) -> bool {
-    typed_i1_closure_rejection_reason(expr).is_none()
-}
-
-pub(crate) fn typed_i1_closure_rejection_reason(expr: &Expr) -> Option<TypedCloneRejectionReason> {
-    typed_i1_closure_rejection_reason_with_types(expr, &HashMap::new())
 }
 
 pub(crate) fn typed_i1_closure_rejection_reason_with_types(
@@ -1073,17 +1020,6 @@ pub(crate) fn typed_i32_closure_rejection_reason_with_types(
     }
 
     typed_i32_body_rejection_reason(body, locals)
-}
-
-#[allow(dead_code)]
-pub(crate) fn is_typed_string_closure_candidate(expr: &Expr) -> bool {
-    typed_string_closure_rejection_reason(expr).is_none()
-}
-
-pub(crate) fn typed_string_closure_rejection_reason(
-    expr: &Expr,
-) -> Option<TypedCloneRejectionReason> {
-    typed_string_closure_rejection_reason_with_types(expr, &HashMap::new())
 }
 
 pub(crate) fn typed_string_closure_rejection_reason_with_types(

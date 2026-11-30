@@ -684,10 +684,6 @@ fn typeof_cache_entries_for_test() -> [(usize, &'static str); 8] {
 /// known arena, rather than survivors of whichever test ran first on this
 /// thread.
 #[cfg(test)]
-// #7277: no callers anywhere in the workspace. Kept rather than deleted because
-// it is the only handle on this cache's reset path, but it is dead today — if
-// nothing adopts it, delete it rather than letting it rot behind this attribute.
-#[allow(dead_code)]
 pub(crate) fn reset_typeof_string_cache_for_test() {
     for (slot, _) in typeof_cache_entries_for_test() {
         TYPEOF_CACHE.with(|cells| cells[slot].set(std::ptr::null_mut()));

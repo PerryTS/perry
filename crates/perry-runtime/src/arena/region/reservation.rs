@@ -291,7 +291,6 @@ impl Snapshot {
     }
 
     #[allow(dead_code)] // Phase 1 lifetime-token API
-
     pub(crate) fn is_current_thread(self) -> bool {
         self.thread == crate::tls_hot::thread_identity()
     }

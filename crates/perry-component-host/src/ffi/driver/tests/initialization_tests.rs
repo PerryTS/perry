@@ -22,23 +22,25 @@ unsafe extern "C" fn initializing(
     args_len: usize,
     out: *mut Buffer,
 ) -> i32 {
-    let frame = &*(context as usize as *const InitFrame);
-    let state = &mut *frame.state;
-    state.calls.push((origin, frame.marker));
-    if state.pending {
-        let args: Value = serde_json::from_slice(bytes(args, args_len).unwrap()).unwrap();
-        state
-            .requests
-            .push(args["$asyncRequest"].as_str().unwrap().parse().unwrap());
-        *out = Buffer::default();
-        return ASYNC_PENDING;
-    }
-    if state.reject {
-        output(out, b"async initialization reached embedding".to_vec());
-        ERROR
-    } else {
-        output(out, b"null".to_vec());
-        OK
+    unsafe {
+        let frame = &*(context as usize as *const InitFrame);
+        let state = &mut *frame.state;
+        state.calls.push((origin, frame.marker));
+        if state.pending {
+            let args: Value = serde_json::from_slice(bytes(args, args_len).unwrap()).unwrap();
+            state
+                .requests
+                .push(args["$asyncRequest"].as_str().unwrap().parse().unwrap());
+            *out = Buffer::default();
+            return ASYNC_PENDING;
+        }
+        if state.reject {
+            output(out, b"async initialization reached embedding".to_vec());
+            ERROR
+        } else {
+            output(out, b"null".to_vec());
+            OK
+        }
     }
 }
 
@@ -53,13 +55,15 @@ impl Drop for Initialized {
     }
 }
 unsafe fn initialize(async_: bool, state: &mut InitState) -> (Initialized, String) {
-    let convention = if async_ { "async " } else { "" };
-    let source =
-        format!("package test:initialization; world plugin {{ import wait: {convention}func(); }}");
-    let world = perry_wit::parse(&source, None).unwrap();
-    let contract = serde_json::to_vec(&world).unwrap();
-    let component = format!(
-        r#"(component
+    unsafe {
+        let convention = if async_ { "async " } else { "" };
+        let source = format!(
+            "package test:initialization; world plugin {{ import wait: {convention}func(); }}"
+        );
+        let world = perry_wit::parse(&source, None).unwrap();
+        let contract = serde_json::to_vec(&world).unwrap();
+        let component = format!(
+            r#"(component
       (import "wait" (func $wait {convention}))
       (core func $wait (canon lower (func $wait) {async_option}))
       (core module $code
@@ -68,33 +72,34 @@ unsafe fn initialize(async_: bool, state: &mut InitState) -> (Initialized, Strin
         (start $start))
       (core instance $code (instantiate $code
         (with "host" (instance (export "wait" (func $wait)))))))"#,
-        async_option = if async_ { "async" } else { "" },
-        result = if async_ { "(result i32)" } else { "" },
-        body = if async_ {
-            "(drop (call $wait))"
-        } else {
-            "(call $wait)"
-        }
-    );
-    let wasm = wat::parse_str(&component).unwrap();
-    let frame = InitFrame { state, marker: 10 };
-    let mut error = Buffer::default();
-    let handle = perry_component_driver_new(
-        wasm.as_ptr(),
-        wasm.len(),
-        contract.as_ptr(),
-        contract.len(),
-        b"{}".as_ptr(),
-        2,
-        Some(initializing),
-        Some(perry_component_host_buffer_drop),
-        None,
-        &frame as *const InitFrame as usize as u64,
-        &mut error,
-    );
-    let message = String::from_utf8_lossy(bytes(error.data, error.len).unwrap()).into_owned();
-    perry_component_host_buffer_drop(error);
-    (Initialized(handle), message)
+            async_option = if async_ { "async" } else { "" },
+            result = if async_ { "(result i32)" } else { "" },
+            body = if async_ {
+                "(drop (call $wait))"
+            } else {
+                "(call $wait)"
+            }
+        );
+        let wasm = wat::parse_str(&component).unwrap();
+        let frame = InitFrame { state, marker: 10 };
+        let mut error = Buffer::default();
+        let handle = perry_component_driver_new(
+            wasm.as_ptr(),
+            wasm.len(),
+            contract.as_ptr(),
+            contract.len(),
+            b"{}".as_ptr(),
+            2,
+            Some(initializing),
+            Some(perry_component_host_buffer_drop),
+            None,
+            &frame as *const InitFrame as usize as u64,
+            &mut error,
+        );
+        let message = String::from_utf8_lossy(bytes(error.data, error.len).unwrap()).into_owned();
+        perry_component_host_buffer_drop(error);
+        (Initialized(handle), message)
+    }
 }
 
 #[test]
@@ -136,21 +141,23 @@ fn ffi_driver_core_start_defers_async_import_failure_to_the_first_poll() {
 }
 
 unsafe fn poll_initializing(handle: *mut c_void, state: &mut InitState, marker: u64) -> Value {
-    let primary = InitFrame { state, marker };
-    let cleanup = InitFrame {
-        state,
-        marker: marker + 1000,
-    };
-    let mut out = Buffer::default();
-    let status = perry_component_driver_poll(
-        handle,
-        &primary as *const InitFrame as usize as u64,
-        &cleanup as *const InitFrame as usize as u64,
-        Some(wake),
-        1,
-        &mut out,
-    );
-    reply(status, out).unwrap()
+    unsafe {
+        let primary = InitFrame { state, marker };
+        let cleanup = InitFrame {
+            state,
+            marker: marker + 1000,
+        };
+        let mut out = Buffer::default();
+        let status = perry_component_driver_poll(
+            handle,
+            &primary as *const InitFrame as usize as u64,
+            &cleanup as *const InitFrame as usize as u64,
+            Some(wake),
+            1,
+            &mut out,
+        );
+        reply(status, out).unwrap()
+    }
 }
 
 #[test]

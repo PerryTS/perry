@@ -17,7 +17,6 @@
 //! This file is the object-model-free core (structures, build, lookup, tree
 //! links, pre-order rebuild, freeing); the glue that lists a prototype's own
 //! keys and the read-path swap live beside the object code.
-#![allow(dead_code)]
 
 use std::alloc::{alloc_zeroed, dealloc, Layout};
 use std::ptr;
@@ -27,10 +26,18 @@ pub(crate) mod act {
     /// Data in an inline list slot: `loc` = list position.
     pub(crate) const DATA_INLINE: u8 = 1;
     /// Data in a lane slot of the given representation (I32/F64/Any): `loc` = list position.
+    // entry kind of the chain layout; the builder emits only DATA_INLINE and ACCESSOR
+    #[allow(dead_code)]
     pub(crate) const DATA_LANE_I32: u8 = 2;
+    // entry kind of the chain layout; the builder emits only DATA_INLINE and ACCESSOR
+    #[allow(dead_code)]
     pub(crate) const DATA_LANE_F64: u8 = 3;
+    // entry kind of the chain layout; the builder emits only DATA_INLINE and ACCESSOR
+    #[allow(dead_code)]
     pub(crate) const DATA_LANE_ANY: u8 = 4;
     /// Data in an overflow entry: `loc` = entry number.
+    // entry kind of the chain layout; the builder emits only DATA_INLINE and ACCESSOR
+    #[allow(dead_code)]
     pub(crate) const DATA_OVF: u8 = 5;
     /// Accessor pair: the getter runs with the ORIGINAL receiver.
     pub(crate) const ACCESSOR: u8 = 6;
@@ -56,6 +63,7 @@ pub(crate) mod store {
 }
 
 /// Overflow-location bit in `ChainEntry::loc`.
+#[allow(dead_code)] // overflow-location bit of ChainEntry::loc; no builder sets it
 pub(crate) const LOC_OVF: u32 = 1 << 31;
 /// The empty bucket's key word: no property key has all-zero bits.
 pub(crate) const EMPTY_KEY: u64 = 0;
@@ -84,17 +92,6 @@ pub(crate) struct ChainEntry {
 // The store byte lives in the padding: an entry stays 32 bytes.
 const _: () = assert!(std::mem::size_of::<ChainEntry>() == 32);
 
-const EMPTY_ENTRY: ChainEntry = ChainEntry {
-    key_bits: EMPTY_KEY,
-    holder: ptr::null_mut(),
-    loc: 0,
-    hash32: 0,
-    load: 0,
-    act: 0,
-    enumerable: false,
-    store: store::WALK,
-};
-
 /// Immutable once published. `entries[mask + 1]` trail the header.
 #[repr(C)]
 pub(crate) struct ChainDesc {
@@ -105,6 +102,16 @@ pub(crate) struct ChainDesc {
     /// `boundary` proves a for-in past the receiver emits nothing. Computed
     /// at build from the holders' own attributes, never by a read.
     pub(crate) enum_count: u32,
+    /// `[[Set]]` of any key but `__proto__` on a receiver that does not own
+    /// it adds an own data property on this chain: the map is complete up to
+    /// the null prototype (`boundary` null), every own entry of this node
+    /// (the `__proto__` key aside) is plain writable data of a holder that is
+    /// not frozen ([`store::ADD`]), and so is every entry of the parent's map
+    /// (its `store_clear`). An ADD entry whose slot is a hole walks on to
+    /// holders that are ADD too or absent, so that walk also adds. Computed
+    /// at build beside `enum_count`, never by a read; every mutation of a
+    /// node on the chain rebuilds it (pre-order) before control returns.
+    pub(crate) store_clear: bool,
     /// First node (this one or an ancestor) whose misses prove nothing; null
     /// when the map is complete up to the null prototype.
     pub(crate) boundary: *mut ChainNode,
@@ -164,6 +171,7 @@ pub(crate) enum Found {
     /// Nearest holder of the key.
     Hit(*const ChainEntry),
     /// A TEXT entry with the same hash: the exact compare decides (cold).
+    #[allow(dead_code)] // callers match on the variant alone; the entry pointer is never read
     Text(*const ChainEntry),
     /// Not on the chain below `boundary`; null boundary = proven absent.
     Miss(*mut ChainNode),
@@ -369,8 +377,27 @@ pub(crate) unsafe fn build(node: *mut ChainNode, own: &[OwnKey]) -> *const Chain
             } else {
                 (*pd).enum_count
             };
+        (*d).store_clear = boundary.is_null()
+            && (pd.is_null() || (*pd).store_clear)
+            && own
+                .iter()
+                .all(|k| k.store == store::ADD || own_key_is_proto(k));
         return d;
     }
+}
+
+/// Is `k` the `__proto__` string key (the Annex-B accessor of
+/// `%Object.prototype%`, which every `store_clear` user excludes before
+/// asking)? Exact: the hash selects, the bytes decide.
+unsafe fn own_key_is_proto(k: &OwnKey) -> bool {
+    if k.hash != crate::object::layout_probe::PROTO_KEY_HASH
+        || k.key_bits & crate::value::TAG_MASK != crate::value::STRING_TAG
+    {
+        return false;
+    }
+    let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    crate::string::js_string_key_bytes(crate::value::JSValue::from_bits(k.key_bits), &mut scratch)
+        .is_some_and(|b| b == b"__proto__")
 }
 
 pub(crate) unsafe fn new_node(obj: u64, exotic: bool) -> *mut ChainNode {
@@ -442,6 +469,7 @@ unsafe fn next_pre_order(n: *mut ChainNode, root: *mut ChainNode) -> *mut ChainN
 /// Rebuild `root` and its whole subtree, ancestor before descendant; each
 /// node's old desc is freed at its swap. `own_keys` lists a node's own keys
 /// (object-model glue). Returns (nodes rebuilt, desc bytes published).
+#[cfg(test)]
 pub(crate) unsafe fn rebuild_subtree(
     root: *mut ChainNode,
     own_keys: impl FnMut(*mut ChainNode, &mut Vec<OwnKey>),

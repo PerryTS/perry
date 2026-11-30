@@ -36,6 +36,22 @@ impl Model {
                 if prim & prim::STR != 0 {
                     s |= prim::STR;
                 }
+                // The pair's strings are computed by whichever operand is
+                // reached last: a value arriving here after a String (or an
+                // object, ToPrimitive) on the other side makes the result a
+                // String too, whatever this side holds. A marker there is no
+                // value (as on this side, above).
+                if other != NO_NODE && (prim != 0 || !toks.is_empty()) {
+                    let o = &self.nodes[other as usize];
+                    if o.prim & prim::STR != 0
+                        || o.pts
+                            .to_sorted()
+                            .into_iter()
+                            .any(|t| !self.beside_values(t))
+                    {
+                        s |= prim::STR;
+                    }
+                }
                 if prim & prim::BIGINT != 0 {
                     k |= big;
                 }

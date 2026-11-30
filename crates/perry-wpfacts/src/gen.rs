@@ -793,6 +793,7 @@ impl<'a> Gen<'a> {
         m.cjs_unknown = cjs_unknown_path;
         m.cjs_cache = m.node_l("CJSCACHE");
         m.cjs_ext = m.node_l("CJSEXT");
+        m.import_hook_url = m.node_l("IMPORTHOOKURL");
         // An ESM entry installs no main record: `require.main` is undefined.
         m.cjs_main = m.node_l("CJSMAIN");
         m.add_prim(m.cjs_main, prim::UNDEF);

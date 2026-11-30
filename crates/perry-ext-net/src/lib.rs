@@ -1,5 +1,6 @@
 //! Ordinary net.Socket and net.Server owners with link-routed transports.
 //! Rust payloads own resources; callbacks and protocol owners are traced JS edges.
+#![deny(unsafe_op_in_unsafe_fn)]
 use perry_ffi::{alloc_buffer, alloc_string, JsValue, StringHeader, TransientRootScope};
 mod bun_tcp;
 mod ip;
@@ -49,7 +50,7 @@ pub unsafe extern "C" fn js_ext_net_socket_connect(
     arg2_f64: f64,
     arg3_f64: f64,
 ) -> i64 {
-    js_net_socket_connect(arg1_f64, arg2_f64, arg3_f64)
+    unsafe { js_net_socket_connect(arg1_f64, arg2_f64, arg3_f64) }
 }
 
 /// # Safety
@@ -119,7 +120,7 @@ pub unsafe extern "C" fn js_ext_net_create_server(
     options_i64: i64,
     connection_listener_i64: i64,
 ) -> i64 {
-    js_net_create_server(options_i64, connection_listener_i64)
+    unsafe { js_net_create_server(options_i64, connection_listener_i64) }
 }
 
 /// # Safety
@@ -168,7 +169,9 @@ pub unsafe extern "C" fn js_ext_net_socket_method_connect(
     arg2: f64,
     arg3: f64,
 ) {
-    js_net_socket_method_connect(handle, arg1, arg2, arg3);
+    unsafe {
+        js_net_socket_method_connect(handle, arg1, arg2, arg3);
+    }
 }
 
 /// # Safety

@@ -3018,6 +3018,7 @@ native	Response.prototype	constructor	Response
 native	Response.prototype	formData	Response.prototype.formData
 native	Response.prototype	json	Response.prototype.json
 native	Response.prototype	text	Response.prototype.text
+native	Response.prototype	textStream	Response.prototype.textStream
 native	Set	@@hasInstance	Function.prototype["@@hasInstance"]
 native	Set	__defineGetter__	Object.prototype.__defineGetter__
 native	Set	__defineSetter__	Object.prototype.__defineSetter__
@@ -4224,6 +4225,7 @@ native	node:crypto	createDiffieHellmanGroup	node:crypto.createDiffieHellmanGroup
 native	node:crypto	createECDH	node:crypto.createECDH
 native	node:crypto	createHash	node:crypto.createHash
 native	node:crypto	createHmac	node:crypto.createHmac
+native	node:crypto	createMac	node:crypto.createMac
 native	node:crypto	createPrivateKey	node:crypto.createPrivateKey
 native	node:crypto	createPublicKey	node:crypto.createPublicKey
 native	node:crypto	createSecretKey	node:crypto.createSecretKey
@@ -4244,10 +4246,12 @@ native	node:crypto	getCurves	node:crypto.getCurves
 native	node:crypto	getDiffieHellman	node:crypto.getDiffieHellman
 native	node:crypto	getFips	node:crypto.getFips
 native	node:crypto	getHashes	node:crypto.getHashes
+native	node:crypto	getMacs	node:crypto.getMacs
 native	node:crypto	getRandomValues	node:crypto.getRandomValues
 native	node:crypto	hash	node:crypto.hash
 native	node:crypto	hkdf	node:crypto.hkdf
 native	node:crypto	hkdfSync	node:crypto.hkdfSync
+native	node:crypto	parsePKCS12	node:crypto.parsePKCS12
 native	node:crypto	pbkdf2	node:crypto.pbkdf2
 native	node:crypto	pbkdf2Sync	node:crypto.pbkdf2Sync
 native	node:crypto	privateDecrypt	node:crypto.privateDecrypt
@@ -4323,6 +4327,7 @@ native	node:crypto.default	createDiffieHellmanGroup	node:crypto.createDiffieHell
 native	node:crypto.default	createECDH	node:crypto.createECDH
 native	node:crypto.default	createHash	node:crypto.createHash
 native	node:crypto.default	createHmac	node:crypto.createHmac
+native	node:crypto.default	createMac	node:crypto.createMac
 native	node:crypto.default	createPrivateKey	node:crypto.createPrivateKey
 native	node:crypto.default	createPublicKey	node:crypto.createPublicKey
 native	node:crypto.default	createSecretKey	node:crypto.createSecretKey
@@ -4343,12 +4348,14 @@ native	node:crypto.default	getCurves	node:crypto.getCurves
 native	node:crypto.default	getDiffieHellman	node:crypto.getDiffieHellman
 native	node:crypto.default	getFips	node:crypto.getFips
 native	node:crypto.default	getHashes	node:crypto.getHashes
+native	node:crypto.default	getMacs	node:crypto.getMacs
 native	node:crypto.default	getRandomValues	node:crypto.getRandomValues
 native	node:crypto.default	hasOwnProperty	Object.prototype.hasOwnProperty
 native	node:crypto.default	hash	node:crypto.hash
 native	node:crypto.default	hkdf	node:crypto.hkdf
 native	node:crypto.default	hkdfSync	node:crypto.hkdfSync
 native	node:crypto.default	isPrototypeOf	Object.prototype.isPrototypeOf
+native	node:crypto.default	parsePKCS12	node:crypto.parsePKCS12
 native	node:crypto.default	pbkdf2	node:crypto.pbkdf2
 native	node:crypto.default	pbkdf2Sync	node:crypto.pbkdf2Sync
 native	node:crypto.default	privateDecrypt	node:crypto.privateDecrypt
@@ -4785,6 +4792,7 @@ native	node:fs	mkdtempDisposableSync	node:fs.mkdtempDisposableSync
 native	node:fs	mkdtempSync	node:fs.mkdtempSync
 native	node:fs	open	node:fs.open
 native	node:fs	openAsBlob	node:fs.openAsBlob
+native	node:fs	openAsBlobSync	node:fs.openAsBlobSync
 native	node:fs	openSync	node:fs.openSync
 native	node:fs	opendir	node:fs.opendir
 native	node:fs	opendirSync	node:fs.opendirSync
@@ -4901,6 +4909,7 @@ native	node:fs.default	mkdtempDisposableSync	node:fs.mkdtempDisposableSync
 native	node:fs.default	mkdtempSync	node:fs.mkdtempSync
 native	node:fs.default	open	node:fs.open
 native	node:fs.default	openAsBlob	node:fs.openAsBlob
+native	node:fs.default	openAsBlobSync	node:fs.openAsBlobSync
 native	node:fs.default	openSync	node:fs.openSync
 native	node:fs.default	opendir	node:fs.opendir
 native	node:fs.default	opendirSync	node:fs.opendirSync
@@ -11151,6 +11160,8 @@ ns	node:crypto.createHash	length
 ns	node:crypto.createHash	name
 ns	node:crypto.createHmac	length
 ns	node:crypto.createHmac	name
+ns	node:crypto.createMac	length
+ns	node:crypto.createMac	name
 ns	node:crypto.createPrivateKey	length
 ns	node:crypto.createPrivateKey	name
 ns	node:crypto.createPublicKey	length
@@ -11193,6 +11204,8 @@ ns	node:crypto.getFips	length
 ns	node:crypto.getFips	name
 ns	node:crypto.getHashes	length
 ns	node:crypto.getHashes	name
+ns	node:crypto.getMacs	length
+ns	node:crypto.getMacs	name
 ns	node:crypto.getRandomValues	length
 ns	node:crypto.getRandomValues	name
 ns	node:crypto.hash	length
@@ -11201,6 +11214,8 @@ ns	node:crypto.hkdf	length
 ns	node:crypto.hkdf	name
 ns	node:crypto.hkdfSync	length
 ns	node:crypto.hkdfSync	name
+ns	node:crypto.parsePKCS12	length
+ns	node:crypto.parsePKCS12	name
 ns	node:crypto.pbkdf2	length
 ns	node:crypto.pbkdf2	name
 ns	node:crypto.pbkdf2Sync	length
@@ -11503,6 +11518,8 @@ ns	node:fs.open	length
 ns	node:fs.open	name
 ns	node:fs.openAsBlob	length
 ns	node:fs.openAsBlob	name
+ns	node:fs.openAsBlobSync	length
+ns	node:fs.openAsBlobSync	name
 ns	node:fs.openSync	length
 ns	node:fs.openSync	name
 ns	node:fs.opendir	length

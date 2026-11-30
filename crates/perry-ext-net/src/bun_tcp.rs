@@ -22,40 +22,42 @@ fn bun_state(owner: f64) -> f64 {
 }
 
 unsafe extern "C" fn event(closure: *const RawClosureHeader, _: JsThis, arg: f64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    let index = perry_ffi::closure_capture_f64(closure, 1) as usize;
-    let arg = scope.root_nanbox(arg);
-    let state = scope.root_nanbox(bun_state(owner.get()));
-    let handlers = scope.root_nanbox(p::own_get(state.get(), "bunHandlers"));
-    let promise = scope.root_nanbox(p::own_get(state.get(), "bunPromise"));
-    if index == 0 || index == 4 {
-        p::own_set(state.get(), "bunPromise", p::undefined());
-        if JsValue::from_bits(promise.get().to_bits()).is_pointer() {
-            let promise = JsPromise::from_raw(p::raw_owner(promise.get()) as *mut Promise);
-            if index == 0 {
-                promise.resolve(JsValue::from_bits(owner.get().to_bits()));
-            } else {
-                promise.reject(JsValue::from_bits(arg.get().to_bits()));
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let index = perry_ffi::closure_capture_f64(closure, 1) as usize;
+        let arg = scope.root_nanbox(arg);
+        let state = scope.root_nanbox(bun_state(owner.get()));
+        let handlers = scope.root_nanbox(p::own_get(state.get(), "bunHandlers"));
+        let promise = scope.root_nanbox(p::own_get(state.get(), "bunPromise"));
+        if index == 0 || index == 4 {
+            p::own_set(state.get(), "bunPromise", p::undefined());
+            if JsValue::from_bits(promise.get().to_bits()).is_pointer() {
+                let promise = JsPromise::from_raw(p::raw_owner(promise.get()) as *mut Promise);
+                if index == 0 {
+                    promise.resolve(JsValue::from_bits(owner.get().to_bits()));
+                } else {
+                    promise.reject(JsValue::from_bits(arg.get().to_bits()));
+                }
             }
         }
-    }
-    let handler = scope.root_nanbox(p::own_get(
-        handlers.get(),
-        if index == 4 && JsValue::from_bits(promise.get().to_bits()).is_pointer() {
-            "connectError"
-        } else {
-            HANDLERS[index]
-        },
-    ));
-    if socket::is_callback(handler.get()) {
-        if index == 1 || index == 4 {
-            events::call(handler.get(), JsThis::UNDEFINED, &[owner.get(), arg.get()]);
-        } else {
-            events::call(handler.get(), JsThis::UNDEFINED, &[owner.get()]);
+        let handler = scope.root_nanbox(p::own_get(
+            handlers.get(),
+            if index == 4 && JsValue::from_bits(promise.get().to_bits()).is_pointer() {
+                "connectError"
+            } else {
+                HANDLERS[index]
+            },
+        ));
+        if socket::is_callback(handler.get()) {
+            if index == 1 || index == 4 {
+                events::call(handler.get(), JsThis::UNDEFINED, &[owner.get(), arg.get()]);
+            } else {
+                events::call(handler.get(), JsThis::UNDEFINED, &[owner.get()]);
+            }
         }
+        p::undefined()
     }
-    p::undefined()
 }
 fn bind_event(owner: f64, index: usize) {
     let scope = TransientRootScope::enter();
@@ -171,38 +173,40 @@ unsafe extern "C" fn write(
     offset: f64,
     length: f64,
 ) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(this.as_f64());
-    let bytes = crate::jsvalue_to_socket_bytes(chunk).unwrap_or_default();
-    let offset = if JsValue::from_bits(offset.to_bits()).is_number() {
-        offset.max(0.0) as usize
-    } else {
-        0
-    }
-    .min(bytes.len());
-    let length = if JsValue::from_bits(length.to_bits()).is_number() {
-        length.max(0.0) as usize
-    } else {
-        bytes.len() - offset
-    }
-    .min(bytes.len() - offset);
-    let queued = socket::get(owner.get(), "writableLength");
-    let count = length.min(socket::HIGH_WATER_MARK.saturating_sub(queued.max(0.0) as usize));
-    if count > 0 {
-        let buffer = perry_ffi::alloc_buffer(&bytes[offset..offset + count]);
-        socket::write(
-            owner.get(),
-            p::boxed_addr(buffer as i64),
-            p::undefined(),
-            p::undefined(),
-        );
-    }
-    if count < length {
-        if let Ok(payload) = p::socket_ptr(socket::link(owner.get())) {
-            (*payload).ext.need_drain = true;
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(this.as_f64());
+        let bytes = crate::jsvalue_to_socket_bytes(chunk).unwrap_or_default();
+        let offset = if JsValue::from_bits(offset.to_bits()).is_number() {
+            offset.max(0.0) as usize
+        } else {
+            0
         }
+        .min(bytes.len());
+        let length = if JsValue::from_bits(length.to_bits()).is_number() {
+            length.max(0.0) as usize
+        } else {
+            bytes.len() - offset
+        }
+        .min(bytes.len() - offset);
+        let queued = socket::get(owner.get(), "writableLength");
+        let count = length.min(socket::HIGH_WATER_MARK.saturating_sub(queued.max(0.0) as usize));
+        if count > 0 {
+            let buffer = perry_ffi::alloc_buffer(&bytes[offset..offset + count]);
+            socket::write(
+                owner.get(),
+                p::boxed_addr(buffer as i64),
+                p::undefined(),
+                p::undefined(),
+            );
+        }
+        if count < length {
+            if let Ok(payload) = p::socket_ptr(socket::link(owner.get())) {
+                (*payload).ext.need_drain = true;
+            }
+        }
+        count as f64
     }
-    count as f64
 }
 unsafe extern "C" fn end(
     c: *const RawClosureHeader,
@@ -211,11 +215,13 @@ unsafe extern "C" fn end(
     offset: f64,
     length: f64,
 ) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(this.as_f64());
-    let n = write(c, this, chunk, offset, length);
-    socket::end(owner.get(), p::undefined(), p::undefined(), p::undefined());
-    n
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(this.as_f64());
+        let n = write(c, this, chunk, offset, length);
+        socket::end(owner.get(), p::undefined(), p::undefined(), p::undefined());
+        n
+    }
 }
 unsafe extern "C" fn close(_: *const RawClosureHeader, this: JsThis) -> f64 {
     socket::end(
@@ -231,10 +237,12 @@ unsafe extern "C" fn terminate(_: *const RawClosureHeader, this: JsThis) -> f64 
     p::undefined()
 }
 unsafe extern "C" fn shutdown(c: *const RawClosureHeader, this: JsThis, graceful: f64) -> f64 {
-    if boolean(graceful) {
-        close(c, this)
-    } else {
-        terminate(c, this)
+    unsafe {
+        if boolean(graceful) {
+            close(c, this)
+        } else {
+            terminate(c, this)
+        }
     }
 }
 unsafe extern "C" fn flush(_: *const RawClosureHeader, this: JsThis) -> f64 {
@@ -289,22 +297,24 @@ unsafe extern "C" fn stop(_: *const RawClosureHeader, this: JsThis, active: f64)
     p::undefined()
 }
 unsafe extern "C" fn connection(closure: *const RawClosureHeader, _: JsThis, child: f64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    let child = scope.root_nanbox(child);
-    let state = scope.root_nanbox(bun_state(owner.get()));
-    let handlers = scope.root_nanbox(p::own_get(state.get(), "bunHandlers"));
-    let options = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
-    p::own_set(options.get(), "socket", handlers.get());
-    let data = scope.root_nanbox(p::own_get(owner.get(), "data"));
-    p::own_set(options.get(), "data", data.get());
-    install(child.get(), options.get());
-    p::own_set(child.get(), "listener", owner.get());
-    let callback = scope.root_nanbox(p::own_get(handlers.get(), "open"));
-    if socket::is_callback(callback.get()) {
-        events::call(callback.get(), JsThis::UNDEFINED, &[child.get()]);
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let child = scope.root_nanbox(child);
+        let state = scope.root_nanbox(bun_state(owner.get()));
+        let handlers = scope.root_nanbox(p::own_get(state.get(), "bunHandlers"));
+        let options = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
+        p::own_set(options.get(), "socket", handlers.get());
+        let data = scope.root_nanbox(p::own_get(owner.get(), "data"));
+        p::own_set(options.get(), "data", data.get());
+        install(child.get(), options.get());
+        p::own_set(child.get(), "listener", owner.get());
+        let callback = scope.root_nanbox(p::own_get(handlers.get(), "open"));
+        if socket::is_callback(callback.get()) {
+            events::call(callback.get(), JsThis::UNDEFINED, &[child.get()]);
+        }
+        p::undefined()
     }
-    p::undefined()
 }
 fn endpoint(options: f64, listen: bool) -> (Option<String>, String, f64) {
     unsafe {
@@ -320,56 +330,60 @@ fn endpoint(options: f64, listen: bool) -> (Option<String>, String, f64) {
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_tcp_nm_install() {
-    unsafe extern "C" {
-        fn js_nm_install_bun();
-        fn js_set_native_bun_tcp_dispatch(
-            f: unsafe extern "C" fn(*const u8, usize, *const f64, usize) -> f64,
-        );
+    unsafe {
+        unsafe extern "C" {
+            fn js_nm_install_bun();
+            fn js_set_native_bun_tcp_dispatch(
+                f: unsafe extern "C" fn(*const u8, usize, *const f64, usize) -> f64,
+            );
+        }
+        js_set_native_bun_tcp_dispatch(js_bun_tcp_native_dispatch);
+        js_nm_install_bun();
     }
-    js_set_native_bun_tcp_dispatch(js_bun_tcp_native_dispatch);
-    js_nm_install_bun();
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_tcp_listen(options: f64) -> i64 {
-    let scope = TransientRootScope::enter();
-    let options = scope.root_nanbox(options);
-    let (path, host, port) = endpoint(options.get(), true);
-    let owner = scope.root_nanbox(server::new_server(
-        crate::payload_io::ROUTE,
-        p::undefined(),
-        p::undefined(),
-    ));
-    install(owner.get(), options.get());
-    let callback = scope.root_addr(perry_ffi::alloc_closure(
-        perry_ffi::js_function_info!(connection, 1; with_flags(perry_ffi::FN_BUILTIN)),
-        1,
-    ) as i64);
-    perry_ffi::set_closure_capture_f64(callback.get() as *mut RawClosureHeader, 0, owner.get());
-    unsafe extern "C" {
-        fn js_node_stream_method_on(owner: i64, event: f64, callback: f64) -> f64;
-    }
-    let name = scope.root_nanbox(events::string("connection"));
-    js_node_stream_method_on(
-        p::raw_owner(owner.get()),
-        name.get(),
-        p::boxed_addr(callback.get()),
-    );
-    if let Some(path) = path {
-        server::listen(
-            owner.get(),
-            events::string(&path),
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let options = scope.root_nanbox(options);
+        let (path, host, port) = endpoint(options.get(), true);
+        let owner = scope.root_nanbox(server::new_server(
+            crate::payload_io::ROUTE,
             p::undefined(),
             p::undefined(),
+        ));
+        install(owner.get(), options.get());
+        let callback = scope.root_addr(perry_ffi::alloc_closure(
+            perry_ffi::js_function_info!(connection, 1; with_flags(perry_ffi::FN_BUILTIN)),
+            1,
+        ) as i64);
+        perry_ffi::set_closure_capture_f64(callback.get() as *mut RawClosureHeader, 0, owner.get());
+        unsafe extern "C" {
+            fn js_node_stream_method_on(owner: i64, event: f64, callback: f64) -> f64;
+        }
+        let name = scope.root_nanbox(events::string("connection"));
+        js_node_stream_method_on(
+            p::raw_owner(owner.get()),
+            name.get(),
+            p::boxed_addr(callback.get()),
         );
-        p::own_set(owner.get(), "unix", events::string(&path));
-    } else {
-        server::listen(owner.get(), port, events::string(&host), p::undefined());
+        if let Some(path) = path {
+            server::listen(
+                owner.get(),
+                events::string(&path),
+                p::undefined(),
+                p::undefined(),
+            );
+            p::own_set(owner.get(), "unix", events::string(&path));
+        } else {
+            server::listen(owner.get(), port, events::string(&host), p::undefined());
+        }
+        let address = scope.root_nanbox(server::address(owner.get()));
+        let port = p::own_get(address.get(), "port");
+        p::own_set(owner.get(), "port", port);
+        p::own_set(owner.get(), "hostname", events::string(&host));
+        p::raw_owner(owner.get())
     }
-    let address = scope.root_nanbox(server::address(owner.get()));
-    let port = p::own_get(address.get(), "port");
-    p::own_set(owner.get(), "port", port);
-    p::own_set(owner.get(), "hostname", events::string(&host));
-    p::raw_owner(owner.get())
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_tcp_connect(options: f64) -> *mut Promise {
@@ -400,18 +414,20 @@ pub unsafe extern "C" fn js_bun_tcp_native_dispatch(
     args: *const f64,
     count: usize,
 ) -> f64 {
-    if name.is_null() {
-        return p::undefined();
-    }
-    let name = std::str::from_utf8(std::slice::from_raw_parts(name, len)).unwrap_or("");
-    let options = if count > 0 && !args.is_null() {
-        *args
-    } else {
-        p::undefined()
-    };
-    match name {
-        "listen" => p::boxed_addr(js_bun_tcp_listen(options)),
-        "connect" => p::boxed_addr(js_bun_tcp_connect(options) as i64),
-        _ => p::undefined(),
+    unsafe {
+        if name.is_null() {
+            return p::undefined();
+        }
+        let name = std::str::from_utf8(std::slice::from_raw_parts(name, len)).unwrap_or("");
+        let options = if count > 0 && !args.is_null() {
+            *args
+        } else {
+            p::undefined()
+        };
+        match name {
+            "listen" => p::boxed_addr(js_bun_tcp_listen(options)),
+            "connect" => p::boxed_addr(js_bun_tcp_connect(options) as i64),
+            _ => p::undefined(),
+        }
     }
 }

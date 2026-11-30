@@ -628,148 +628,156 @@ fn dns_name_matches(pattern: &str, expected: &str) -> bool {
 /// `opts_f64` must be a valid NaN-boxed JS value (any value is accepted;
 /// non-objects yield default options).
 pub(crate) unsafe fn parse_tls_options(opts_f64: f64) -> TlsOptions {
-    let mut tls = TlsOptions::default();
+    unsafe {
+        let mut tls = TlsOptions::default();
 
-    if let Some(opts) = super::parse_options_object(opts_f64) {
-        if let Some(b) = opts.get("rejectUnauthorized").and_then(|v| v.as_bool()) {
-            tls.reject_unauthorized = Some(b);
-        }
-        if let Some(ca) = opts.get("ca") {
-            collect_pems(ca, &mut tls.ca_pems);
-        }
-        let default_passphrase = opts
-            .get("passphrase")
-            .and_then(|value| value.as_str())
-            .unwrap_or("");
-        if let Some(pfx) = opts.get("pfx") {
-            collect_pfx(pfx, default_passphrase, &mut tls.client_pfx);
-        }
-        tls.servername = opts
-            .get("servername")
-            .and_then(|v| v.as_str())
-            .map(String::from);
-        for field in [
-            "cert",
-            "clientCertEngine",
-            "ciphers",
-            "key",
-            "pfx",
-            "minVersion",
-            "maxVersion",
-            "secureProtocol",
-            "crl",
-            "honorCipherOrder",
-            "ecdhCurve",
-            "dhparam",
-            "secureOptions",
-            "sessionIdContext",
-            "sigalgs",
-            "privateKeyIdentifier",
-            "privateKeyEngine",
-        ] {
-            if let Some(value) = opts.get(field) {
-                tls.session_identity.push((
-                    field.to_string(),
-                    serde_json::to_string(value).unwrap_or_default(),
-                ));
+        if let Some(opts) = super::parse_options_object(opts_f64) {
+            if let Some(b) = opts.get("rejectUnauthorized").and_then(|v| v.as_bool()) {
+                tls.reject_unauthorized = Some(b);
+            }
+            if let Some(ca) = opts.get("ca") {
+                collect_pems(ca, &mut tls.ca_pems);
+            }
+            let default_passphrase = opts
+                .get("passphrase")
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            if let Some(pfx) = opts.get("pfx") {
+                collect_pfx(pfx, default_passphrase, &mut tls.client_pfx);
+            }
+            tls.servername = opts
+                .get("servername")
+                .and_then(|v| v.as_str())
+                .map(String::from);
+            for field in [
+                "cert",
+                "clientCertEngine",
+                "ciphers",
+                "key",
+                "pfx",
+                "minVersion",
+                "maxVersion",
+                "secureProtocol",
+                "crl",
+                "honorCipherOrder",
+                "ecdhCurve",
+                "dhparam",
+                "secureOptions",
+                "sessionIdContext",
+                "sigalgs",
+                "privateKeyIdentifier",
+                "privateKeyEngine",
+            ] {
+                if let Some(value) = opts.get(field) {
+                    tls.session_identity.push((
+                        field.to_string(),
+                        serde_json::to_string(value).unwrap_or_default(),
+                    ));
+                }
             }
         }
+
+        // JSON.stringify is only a fallback projection of Node's live options.
+        // In particular, an object entry inside a PFX array can expose `buf` and
+        // `passphrase` through ordinary/prototype property lookup while its JSON
+        // form drops the passphrase. Prefer the live values whenever they are
+        // readable so the private key is decrypted with the caller's password.
+        if let Some(client_pfx) = live_pfx_entries(opts_f64) {
+            tls.client_pfx = client_pfx;
+        }
+
+        tls.check_server_identity_callback = closure_field(opts_f64, "checkServerIdentity");
+        tls.peer_certificate_cn = tls
+            .client_pfx
+            .iter()
+            .find_map(|(der, passphrase)| pfx_common_name(der, passphrase));
+
+        tls
     }
-
-    // JSON.stringify is only a fallback projection of Node's live options.
-    // In particular, an object entry inside a PFX array can expose `buf` and
-    // `passphrase` through ordinary/prototype property lookup while its JSON
-    // form drops the passphrase. Prefer the live values whenever they are
-    // readable so the private key is decrypted with the caller's password.
-    if let Some(client_pfx) = live_pfx_entries(opts_f64) {
-        tls.client_pfx = client_pfx;
-    }
-
-    tls.check_server_identity_callback = closure_field(opts_f64, "checkServerIdentity");
-    tls.peer_certificate_cn = tls
-        .client_pfx
-        .iter()
-        .find_map(|(der, passphrase)| pfx_common_name(der, passphrase));
-
-    tls
 }
 
 unsafe fn live_pfx_entries(options: f64) -> Option<Vec<(Vec<u8>, String)>> {
-    unsafe extern "C" {
-        fn js_array_is_array(value: f64) -> f64;
-        fn js_buffer_is_buffer(ptr: i64) -> i32;
-    }
-
-    fn string_value(value: perry_ffi::JsValue) -> Option<String> {
-        // Heap or inline SSO string (#11519): a short passphrase fits inline.
-        value.to_owned_string()
-    }
-
-    unsafe fn buffer_value(
-        value: perry_ffi::JsValue,
-        is_buffer: unsafe extern "C" fn(i64) -> i32,
-    ) -> Option<Vec<u8>> {
-        if !value.is_pointer() {
-            return None;
+    unsafe {
+        unsafe extern "C" {
+            fn js_array_is_array(value: f64) -> f64;
+            fn js_buffer_is_buffer(ptr: i64) -> i32;
         }
-        let raw = value.as_pointer::<u8>() as i64;
-        if is_buffer(raw) == 0 {
-            return None;
-        }
-        perry_ffi::bytes::no_gc(|scope| {
-            perry_ffi::read_buffer_bytes(raw as *const perry_ffi::BufferHeader, scope)
-                .map(<[u8]>::to_vec)
-        })
-    }
 
-    unsafe fn entry(
-        value: perry_ffi::JsValue,
-        default_passphrase: &str,
-        is_buffer: unsafe extern "C" fn(i64) -> i32,
-    ) -> Option<(Vec<u8>, String)> {
-        if let Some(bytes) = buffer_value(value, is_buffer) {
-            return Some((bytes, default_passphrase.to_string()));
+        fn string_value(value: perry_ffi::JsValue) -> Option<String> {
+            // Heap or inline SSO string (#11519): a short passphrase fits inline.
+            value.to_owned_string()
         }
-        if !value.is_pointer_or_raw() {
-            return None;
-        }
-        let buf = perry_ffi::object_field_by_name(value, "buf");
-        let bytes = buffer_value(buf, is_buffer)?;
-        let passphrase = string_value(perry_ffi::object_field_by_name(value, "passphrase"))
-            .unwrap_or_else(|| default_passphrase.to_string());
-        Some((bytes, passphrase))
-    }
 
-    let options_value = perry_ffi::JsValue::from_bits(options.to_bits());
-    let default_passphrase =
-        string_value(perry_ffi::object_field_by_name(options_value, "passphrase"))
-            .unwrap_or_default();
-    let pfx = perry_ffi::object_field_by_name(options_value, "pfx");
-    if pfx.is_undefined() || pfx.is_null() {
-        return None;
-    }
-
-    let is_array =
-        perry_ffi::JsValue::from_bits(js_array_is_array(f64::from_bits(pfx.bits())).to_bits());
-    let mut entries = Vec::new();
-    if is_array.is_bool() && is_array.to_bool() {
-        let array = pfx.as_pointer::<perry_ffi::ArrayHeader>();
-        if array.is_null() {
-            return None;
-        }
-        for index in 0..perry_ffi::js_array_length(array) {
-            if let Some(value) = entry(
-                perry_ffi::js_array_get(array, index),
-                &default_passphrase,
-                js_buffer_is_buffer,
-            ) {
-                entries.push(value);
+        unsafe fn buffer_value(
+            value: perry_ffi::JsValue,
+            is_buffer: unsafe extern "C" fn(i64) -> i32,
+        ) -> Option<Vec<u8>> {
+            unsafe {
+                if !value.is_pointer() {
+                    return None;
+                }
+                let raw = value.as_pointer::<u8>() as i64;
+                if is_buffer(raw) == 0 {
+                    return None;
+                }
+                perry_ffi::bytes::no_gc(|scope| {
+                    perry_ffi::read_buffer_bytes(raw as *const perry_ffi::BufferHeader, scope)
+                        .map(<[u8]>::to_vec)
+                })
             }
         }
-    } else if let Some(value) = entry(pfx, &default_passphrase, js_buffer_is_buffer) {
-        entries.push(value);
+
+        unsafe fn entry(
+            value: perry_ffi::JsValue,
+            default_passphrase: &str,
+            is_buffer: unsafe extern "C" fn(i64) -> i32,
+        ) -> Option<(Vec<u8>, String)> {
+            unsafe {
+                if let Some(bytes) = buffer_value(value, is_buffer) {
+                    return Some((bytes, default_passphrase.to_string()));
+                }
+                if !value.is_pointer_or_raw() {
+                    return None;
+                }
+                let buf = perry_ffi::object_field_by_name(value, "buf");
+                let bytes = buffer_value(buf, is_buffer)?;
+                let passphrase = string_value(perry_ffi::object_field_by_name(value, "passphrase"))
+                    .unwrap_or_else(|| default_passphrase.to_string());
+                Some((bytes, passphrase))
+            }
+        }
+
+        let options_value = perry_ffi::JsValue::from_bits(options.to_bits());
+        let default_passphrase =
+            string_value(perry_ffi::object_field_by_name(options_value, "passphrase"))
+                .unwrap_or_default();
+        let pfx = perry_ffi::object_field_by_name(options_value, "pfx");
+        if pfx.is_undefined() || pfx.is_null() {
+            return None;
+        }
+
+        let is_array =
+            perry_ffi::JsValue::from_bits(js_array_is_array(f64::from_bits(pfx.bits())).to_bits());
+        let mut entries = Vec::new();
+        if is_array.is_bool() && is_array.to_bool() {
+            let array = pfx.as_pointer::<perry_ffi::ArrayHeader>();
+            if array.is_null() {
+                return None;
+            }
+            for index in 0..perry_ffi::js_array_length(array) {
+                if let Some(value) = entry(
+                    perry_ffi::js_array_get(array, index),
+                    &default_passphrase,
+                    js_buffer_is_buffer,
+                ) {
+                    entries.push(value);
+                }
+            }
+        } else if let Some(value) = entry(pfx, &default_passphrase, js_buffer_is_buffer) {
+            entries.push(value);
+        }
+        (!entries.is_empty()).then_some(entries)
     }
-    (!entries.is_empty()).then_some(entries)
 }
 
 /// Merge Agent-constructor TLS defaults into request-local options. Fields
@@ -931,30 +939,32 @@ pub(crate) unsafe fn check_server_identity_error(
     options: &TlsOptions,
     host: &str,
 ) -> Option<String> {
-    let callback = options.check_server_identity_callback;
-    if callback == 0 {
-        return None;
+    unsafe {
+        let callback = options.check_server_identity_callback;
+        if callback == 0 {
+            return None;
+        }
+        unsafe extern "C" {
+            fn js_error_is_error(value: f64) -> f64;
+            fn js_error_get_message(error: *mut u8) -> *mut perry_ffi::StringHeader;
+        }
+        let scope = perry_ffi::TransientRootScope::enter();
+        let callback = scope.root_addr(callback);
+        let host = scope.root_nanbox(f64::from_bits(
+            perry_ffi::JsValue::from_string_ptr(perry_ffi::alloc_string(host).as_raw()).bits(),
+        ));
+        let cert = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
+        let closure =
+            perry_ffi::JsClosure::from_raw(callback.get() as *const perry_ffi::RawClosureHeader);
+        let result = closure.call2(perry_ffi::JsThis::UNDEFINED, host.get(), cert.get());
+        let is_error = perry_ffi::JsValue::from_bits(js_error_is_error(result).to_bits());
+        if !is_error.is_bool() || !is_error.to_bool() {
+            return None;
+        }
+        let result_value = perry_ffi::JsValue::from_bits(result.to_bits());
+        let message = js_error_get_message(result_value.as_pointer::<u8>());
+        perry_ffi::read_string(perry_ffi::JsString::from_raw(message)).map(String::from)
     }
-    unsafe extern "C" {
-        fn js_error_is_error(value: f64) -> f64;
-        fn js_error_get_message(error: *mut u8) -> *mut perry_ffi::StringHeader;
-    }
-    let scope = perry_ffi::TransientRootScope::enter();
-    let callback = scope.root_addr(callback);
-    let host = scope.root_nanbox(f64::from_bits(
-        perry_ffi::JsValue::from_string_ptr(perry_ffi::alloc_string(host).as_raw()).bits(),
-    ));
-    let cert = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
-    let closure =
-        perry_ffi::JsClosure::from_raw(callback.get() as *const perry_ffi::RawClosureHeader);
-    let result = closure.call2(perry_ffi::JsThis::UNDEFINED, host.get(), cert.get());
-    let is_error = perry_ffi::JsValue::from_bits(js_error_is_error(result).to_bits());
-    if !is_error.is_bool() || !is_error.to_bool() {
-        return None;
-    }
-    let result_value = perry_ffi::JsValue::from_bits(result.to_bits());
-    let message = js_error_get_message(result_value.as_pointer::<u8>());
-    perry_ffi::read_string(perry_ffi::JsString::from_raw(message)).map(String::from)
 }
 
 /// Flatten a JSON `ca` value (string PEM, Node `Buffer` shape, a raw

@@ -4083,4 +4083,6 @@ pub(crate) fn test_enter_catch_foreach(mark: usize) {
 #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) use store::snap_native_index_range;
 
-pub(crate) use store::{image_form, image_keys_derivable, MapStore};
+pub(crate) use store::MapStore;
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+pub(crate) use store::{image_form, image_keys_derivable};

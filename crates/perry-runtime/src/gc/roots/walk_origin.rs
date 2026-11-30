@@ -44,16 +44,8 @@ pub(crate) struct WalkOrigin {
 static OFFERED: Cell<*const WalkOrigin> = Cell::new(core::ptr::null());
 
 /// Offers the entry's caller frame to the collection requests of its body.
-#[cfg_attr(
-    not(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu")),
-    allow(dead_code)
-)]
 pub(crate) struct EntryOrigin<'a>(core::marker::PhantomData<&'a WalkOrigin>);
 
-#[cfg_attr(
-    not(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu")),
-    allow(dead_code)
-)]
 impl<'a> EntryOrigin<'a> {
     /// `origin` lives in the entry's frame for as long as the guard does.
     #[inline]
@@ -76,10 +68,10 @@ impl Drop for EntryOrigin<'_> {
 
 /// The frame the running offering entry passed, if any: where a scan's walk
 /// starts.
-#[cfg_attr(
-    not(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu")),
-    allow(dead_code)
-)]
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 #[inline]
 pub(crate) fn offered() -> Option<WalkOrigin> {
     // SAFETY: non-null only while the guard that set it is alive, and the

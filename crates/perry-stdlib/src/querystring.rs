@@ -38,7 +38,6 @@ use perry_runtime::{
 };
 
 // Suppress unused — `Handle` is re-exported for symmetry with other modules.
-#[allow(dead_code)]
 fn _unused(_: Handle) {}
 
 /// Decode the bytes behind a NaN-boxed string-ish value into a Rust
