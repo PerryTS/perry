@@ -1018,6 +1018,7 @@ mod symbol_identity_is_header {
 }
 
 /// The address range of the persistent-symbol space; empty until it is mapped.
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) fn snap_image_space() -> (usize, usize) {
     space::image_range()
 }

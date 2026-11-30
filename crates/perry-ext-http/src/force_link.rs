@@ -26,7 +26,7 @@
 // so retention there is unaffected. Nothing cargo-depends on this crate, so
 // gating on `test` is sufficient.
 #[cfg(not(test))]
-#[allow(dead_code, clashing_extern_declarations)]
+#[allow(clashing_extern_declarations)]
 mod force_link_http_server {
     unsafe extern "C" {
         // http server + IncomingMessage + ServerResponse entry points.

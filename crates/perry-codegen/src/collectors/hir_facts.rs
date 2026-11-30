@@ -251,7 +251,7 @@ pub(crate) struct MaterializationHazardFacts {
     pub initially_known_hazard_locals: HashSet<u32>,
 }
 
-#[allow(dead_code)]
+#[allow(dead_code)] // accessor set over TypeFacts; each codegen pass reads a subset
 impl TypeFacts {
     pub(crate) fn integer_locals(&self) -> &HashSet<u32> {
         &self.representation.integer_locals
@@ -1083,7 +1083,7 @@ pub(crate) fn collect_native_region_fact_graph_with_spec_params(
 
 // #854: thin wrapper over collect_type_facts, currently only exercised by this
 // module's unit tests; kept as the focused-collector entry point.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn collect_hir_facts(
     stmts: &[Stmt],
     flat_const_ids: &HashSet<u32>,

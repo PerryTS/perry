@@ -52,7 +52,6 @@ static NEXT_COMPLETION_HANDLE: AtomicI64 = AtomicI64::new(1);
 /// UIBackgroundFetchResult enum values. iOS uses these as the argument to
 /// the completion handler block to signal what work was performed.
 const UI_BG_FETCH_NEW_DATA: u64 = 0;
-#[allow(dead_code)]
 const UI_BG_FETCH_NO_DATA: u64 = 1;
 const UI_BG_FETCH_FAILED: u64 = 2;
 

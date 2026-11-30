@@ -4,15 +4,18 @@
 //! trie the canonical key lists name, and before the root words (step 4), which rewrite the
 //! descriptor id cells and the counters with their cut values. The record stores no counter: the
 //! image's changed data words hold each at the cut, and the replay asserts them before step 4.
-#![cfg_attr(not(test), allow(dead_code))]
 
+#[cfg(test)]
 use super::format::{
     MintRec, MINT_ROUTE_DYNAMIC, MINT_ROUTE_LAZY, MINT_ROUTE_RUNTIME, MINT_ROUTE_STATIC,
 };
+#[cfg(test)]
 use crate::object::layout_desc as ld;
+#[cfg(test)]
 use crate::object::shapes as sh;
 
 /// One process counter a mint draws from: name, address, width in bytes and value.
+#[cfg(test)]
 pub(crate) struct Counter {
     pub(crate) name: String,
     pub(crate) addr: usize,
@@ -23,6 +26,7 @@ pub(crate) struct Counter {
 /// What the replay takes besides the records: each record's key list and prototype word resolved
 /// in this process, the start of the data window (`desc_off` is relative to it) and the image's
 /// changed data words as (8-byte aligned address, value).
+#[cfg(test)]
 pub(crate) struct Inputs<'a> {
     pub(crate) keys_at: &'a dyn Fn(usize, &MintRec) -> usize,
     pub(crate) proto_word: &'a dyn Fn(usize, &MintRec) -> u64,
@@ -30,6 +34,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) words: &'a [(usize, u64)],
 }
 
+#[cfg(test)]
 fn read_counter(addr: usize, width: usize) -> u64 {
     use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
     // SAFETY: the address of a process static counter of that width (`snap_image_counter_cells`).
@@ -43,6 +48,7 @@ fn read_counter(addr: usize, width: usize) -> u64 {
 }
 
 /// The counters and their values now.
+#[cfg(test)]
 pub(crate) fn counters_now() -> Vec<Counter> {
     sh::snap_image_counter_cells()
         .into_iter()
@@ -56,6 +62,7 @@ pub(crate) fn counters_now() -> Vec<Counter> {
 }
 
 /// The counter's value in the word list: the bytes of the word that covers it, or None.
+#[cfg(test)]
 fn counter_in_words(c: &Counter, words: &[(usize, u64)]) -> Option<u64> {
     let at = c.addr & !7;
     let w = words.iter().find(|w| w.0 == at)?.1;
@@ -69,6 +76,7 @@ fn counter_in_words(c: &Counter, words: &[(usize, u64)]) -> Option<u64> {
 
 /// F3: after the replay each counter equals its value in the word list, or its value at the
 /// begin (`begin`) when no changed word covers it.
+#[cfg(test)]
 pub(crate) fn snap_image_counters_check(
     begin: &[Counter],
     words: &[(usize, u64)],
@@ -88,6 +96,7 @@ pub(crate) fn snap_image_counters_check(
 
 /// Replay `recs` (blob order is mint order): pass 1 mints each record, pass 2 sets the handles
 /// (their targets are minted by then), then the counters are asserted against the word list.
+#[cfg(test)]
 pub(crate) fn snap_image_mint_replay(recs: &[MintRec], inp: &Inputs) -> Result<(), String> {
     let _gc = crate::gc::GcSuppressScope::new();
     let begin = counters_now();
@@ -101,10 +110,12 @@ pub(crate) fn snap_image_mint_replay(recs: &[MintRec], inp: &Inputs) -> Result<(
     snap_image_counters_check(&begin, inp.words)
 }
 
+#[cfg(test)]
 fn failure(i: usize, r: &MintRec, what: &str) -> String {
     format!("snap image: mint replay: record {i} (id {}): {what}", r.id)
 }
 
+#[cfg(test)]
 fn mint_one(i: usize, r: &MintRec, inp: &Inputs, protos: &mut Vec<u64>) -> Result<(), String> {
     let fail = |what: String| failure(i, r, &what);
     if sh::snap_image_id_present(r.id) {
@@ -158,6 +169,7 @@ fn mint_one(i: usize, r: &MintRec, inp: &Inputs, protos: &mut Vec<u64>) -> Resul
     Ok(())
 }
 
+#[cfg(test)]
 fn fill_handles(i: usize, r: &MintRec) -> Result<(), String> {
     let fail = |what: String| failure(i, r, &what);
     for t in r.handles {

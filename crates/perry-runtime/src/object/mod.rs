@@ -303,7 +303,7 @@ pub(crate) use shapes::layout_probe;
 mod layout_desc_tests;
 pub mod runtime_layouts;
 pub(crate) mod shadow;
-#[cfg_attr(not(feature = "shape-mint-diag"), allow(dead_code))]
+#[cfg(any(test, feature = "shape-mint-diag"))]
 pub(crate) mod shape_mint_census;
 pub(crate) mod shapes;
 pub(crate) mod static_shapes;

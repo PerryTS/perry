@@ -177,7 +177,6 @@ unsafe fn slot_word_value_cold(obj: *const crate::object::ObjectHeader, slot: u3
 ///
 /// # Safety
 /// `obj` is a live ordinary object and `slot` below its live inline bound.
-#[allow(dead_code)] // the accessor entry shape VR-5 shares (module docs)
 pub(crate) unsafe fn slot_get(obj: *const crate::object::ObjectHeader, slot: u32) -> u64 {
     let fields =
         (obj as *const u8).add(std::mem::size_of::<crate::object::ObjectHeader>()) as *const u64;
@@ -190,7 +189,7 @@ pub(crate) unsafe fn slot_get(obj: *const crate::object::ObjectHeader, slot: u32
 ///
 /// # Safety
 /// `obj` is a live ordinary object and `slot` below its live inline bound.
-#[allow(dead_code)] // the accessor entry shape VR-5 shares (module docs)
+#[cfg(test)] // the accessor entry shape VR-5 shares (module docs)
 pub(crate) unsafe fn slot_set(obj: *mut crate::object::ObjectHeader, slot: u32, v: u64) {
     crate::object::slot_store::store_object_field_slot(obj, slot as usize, v);
 }

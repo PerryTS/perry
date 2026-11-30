@@ -95,6 +95,13 @@ pub use signatures::Signature;
 /// Reserved atom for computed-key accessors ("any key").
 pub(crate) const STAR_KEY: &str = "\u{1}*";
 
+/// Reserved atom for a write of the global object under every key the realm
+/// does not declare (`%Global%`): the program's own globals. Interpreted code
+/// holds the global object and writes those, never a realm-declared global
+/// (owner rule 2026-11-29: it writes no builtin member;
+/// `builtins::interpreted_code_runs`).
+pub(crate) const PROGRAM_GLOBAL_KEY: &str = "\u{1}prog";
+
 /// The JS kind of a native-library extern's result as perry's lowering makes
 /// it from the manifest descriptor (perry-codegen `lower_call/extern_func.rs`):
 /// `void` is `undefined`, `string` / `i64_str` a string, `bool` a boolean,

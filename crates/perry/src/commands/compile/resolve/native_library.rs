@@ -210,7 +210,6 @@ pub(crate) fn parse_native_library_manifest(
 
     Ok(Some(NativeLibraryManifest {
         module: module_name.to_string(),
-        package_dir: package_dir.to_path_buf(),
         abi_version,
         functions,
         target_config,

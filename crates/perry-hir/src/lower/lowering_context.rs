@@ -175,7 +175,6 @@ pub struct LoweringContext {
     /// Global variables: name -> (id, type)
     // #854: initialized in `new` but currently unread (globals tracked
     // elsewhere). Retained alongside `next_global_id` for the global table.
-    #[allow(dead_code)]
     pub(crate) globals: Vec<(String, GlobalId, Type)>,
     /// Functions: name -> id
     pub(crate) functions: Vec<(String, FuncId)>,

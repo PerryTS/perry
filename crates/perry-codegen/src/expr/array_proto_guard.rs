@@ -37,11 +37,6 @@ const INDEX_CHAIN_LOCKED: u8 = 1;
 /// runtime's `ARRAY_METHODS_MODIFIED` bit is never set.
 const METHODS_UNWRITTEN: u8 = 2;
 
-#[cfg(test)]
-thread_local! {
-    static TEST_ARRAY_CHAIN_FACTS: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
-}
-
 /// Install the program's array chain facts (driver, after the whole-program
 /// solve, before module codegen).
 pub fn set_program_array_chain_facts(index_locked: bool, methods_unwritten: bool) {
@@ -55,23 +50,8 @@ pub fn program_array_chain_facts_key() -> String {
     chain_facts().to_string()
 }
 
-#[cfg(test)]
-pub(crate) fn with_test_array_chain_facts<R>(bits: u8, f: impl FnOnce() -> R) -> R {
-    let was = TEST_ARRAY_CHAIN_FACTS.with(|c| c.replace(bits));
-    let out = f();
-    TEST_ARRAY_CHAIN_FACTS.with(|c| c.set(was));
-    out
-}
-
 fn chain_facts() -> u8 {
-    #[cfg(test)]
-    {
-        TEST_ARRAY_CHAIN_FACTS.with(|c| c.get())
-    }
-    #[cfg(not(test))]
-    {
-        ARRAY_CHAIN_FACTS.load(std::sync::atomic::Ordering::Relaxed)
-    }
+    ARRAY_CHAIN_FACTS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The i1 "no index on the default chain" half of an element guard: the

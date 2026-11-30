@@ -5,6 +5,7 @@
 //! runtime's `offset_of!`/`size_of` assertions next to each struct refuse to
 //! compile until the number is right — so emitted code can never disagree
 //! with the struct it indexes. No dependencies.
+#![deny(unsafe_op_in_unsafe_fn)]
 
 mod array_type;
 pub mod function_metadata;

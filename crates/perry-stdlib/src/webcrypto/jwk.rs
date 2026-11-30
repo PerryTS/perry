@@ -993,30 +993,7 @@ pub(super) unsafe fn okp_jwk_export_object(
         _ => return None,
     };
     let public_bytes = if mat.kind == KeyKind::Private {
-        match mat.algo {
-            KeyAlgo::Ed25519 => {
-                let secret: [u8; 32] = key_bytes.try_into().ok()?;
-                ed25519_dalek::SigningKey::from_bytes(&secret)
-                    .verifying_key()
-                    .to_bytes()
-                    .to_vec()
-            }
-            KeyAlgo::Ed448 => {
-                let signing_key = ed448_goldilocks::SigningKey::try_from(key_bytes).ok()?;
-                signing_key.verifying_key().to_bytes().to_vec()
-            }
-            KeyAlgo::X25519 => {
-                let secret: [u8; 32] = key_bytes.try_into().ok()?;
-                let secret = x25519_dalek::StaticSecret::from(secret);
-                x25519_dalek::PublicKey::from(&secret).to_bytes().to_vec()
-            }
-            KeyAlgo::X448 => {
-                let secret: [u8; 56] = key_bytes.try_into().ok()?;
-                let secret = x448::StaticSecret::from(secret);
-                x448::PublicKey::from(&secret).as_bytes().to_vec()
-            }
-            _ => return None,
-        }
+        super::public_key::okp_public_bytes(mat.algo, key_bytes)?
     } else {
         key_bytes.to_vec()
     };
@@ -1082,28 +1059,17 @@ pub(super) unsafe fn ec_jwk_export_object(
 ) -> Option<*mut perry_runtime::ObjectHeader> {
     let curve = ec_curve_for_key_algo(mat.algo)?;
     let (public_bytes, private_d) = match (curve, mat.kind) {
-        (EcNamedCurve::P256, KeyKind::Private) => {
-            let secret = P256SecretKey::from_slice(key_bytes).ok()?;
-            let public = secret.public_key().to_sec1_point(false).as_bytes().to_vec();
-            (public, Some(key_bytes.to_vec()))
-        }
+        (_, KeyKind::Private) => (
+            super::public_key::ec_public_point(curve, key_bytes)?,
+            Some(key_bytes.to_vec()),
+        ),
         (EcNamedCurve::P256, _) => {
             let public = P256PublicKey::from_sec1_bytes(key_bytes).ok()?;
             (public.to_sec1_point(false).as_bytes().to_vec(), None)
         }
-        (EcNamedCurve::P384, KeyKind::Private) => {
-            let secret = P384SecretKey::from_slice(key_bytes).ok()?;
-            let public = secret.public_key().to_sec1_point(false).as_bytes().to_vec();
-            (public, Some(key_bytes.to_vec()))
-        }
         (EcNamedCurve::P384, _) => {
             let public = P384PublicKey::from_sec1_bytes(key_bytes).ok()?;
             (public.to_sec1_point(false).as_bytes().to_vec(), None)
-        }
-        (EcNamedCurve::P521, KeyKind::Private) => {
-            let secret = P521SecretKey::from_slice(key_bytes).ok()?;
-            let public = secret.public_key().to_sec1_point(false).as_bytes().to_vec();
-            (public, Some(key_bytes.to_vec()))
         }
         (EcNamedCurve::P521, _) => {
             let public = P521PublicKey::from_sec1_bytes(key_bytes).ok()?;

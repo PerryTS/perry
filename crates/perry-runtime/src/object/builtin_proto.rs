@@ -168,25 +168,6 @@ pub fn pristine_borrowed(family: BuiltinProto) -> bool {
     pristine(family) && pristine(BuiltinProto::Function)
 }
 
-/// What a direct-call site has proven about its receiver: its KIND, so its
-/// methods are `family`'s builtins while [`pristine`]`(family)` holds.
-/// Checking it is one load and one compare: Leaf, NoCollect, NoThrow.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PristineReceiverFact {
-    Intrinsic(BuiltinProto),
-}
-
-impl PristineReceiverFact {
-    /// Does the fact hold now? A hit may take the direct body; a miss must
-    /// take the one generic operation.
-    #[inline(always)]
-    pub fn holds(self) -> bool {
-        match self {
-            PristineReceiverFact::Intrinsic(family) => pristine(family),
-        }
-    }
-}
-
 /// An Array took its own `[[Prototype]]` (`GC_ARRAY_CUSTOM_PROTO`, the
 /// receiver's own proof). No family is withdrawn — every other array still
 /// reads `%Array.prototype%`.
