@@ -5,7 +5,6 @@ use super::super::*;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn finish(
-    app_bundle_id_owned: &Option<String>,
     args: &CompileArgs,
     build_cache_stats: &BuildCacheStats,
     compiled_features: &Vec<String>,
@@ -14,7 +13,6 @@ pub(super) fn finish(
     format: OutputFormat,
     i18n_config: &Option<perry_transform::i18n::I18nConfig>,
     i18n_table: &Option<perry_transform::i18n::I18nStringTable>,
-    input_path_owned: &PathBuf,
     is_harmonyos: bool,
     is_ios: bool,
     is_tvos: bool,
@@ -37,8 +35,8 @@ pub(super) fn finish(
     // For iOS targets, create a .app bundle
     if is_ios {
         let (app_dir, bundle_id) = build_ios_app_bundle(
-            &input_path_owned,
-            app_bundle_id_owned.as_deref(),
+            &args.input,
+            args.app_bundle_id.as_deref(),
             &ctx,
             &exe_path,
             stem,

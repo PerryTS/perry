@@ -287,13 +287,6 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     // exe_path closure below branches on is_dylib/is_staticlib directly,
     // so this aggregate is currently unread.
     let _is_library_output = is_dylib || is_staticlib;
-    // Capture the args fields that helpers downstream of the
-    // `args.output.unwrap_or_else(...)` partial-move still need.
-    // Per the saved feedback note on this file: any helper extracted
-    // from `run_with_parse_cache` after this point must take individual
-    // fields, not `&CompileArgs`.
-    let input_path_owned: PathBuf = args.input.clone();
-    let app_bundle_id_owned: Option<String> = args.app_bundle_id.clone();
     let exe_path = match args.output.clone() {
         // #4771: a user-supplied `-o NAME` without an extension won't launch
         // from PowerShell/cmd on a Windows target (and `.dll`/`.lib` are the
@@ -618,7 +611,6 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     }
 
     let (result_bundle_id, result_app_dir) = bundle::finish(
-        &app_bundle_id_owned,
         &args,
         &build_cache_stats,
         &compiled_features,
@@ -627,7 +619,6 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         format,
         &i18n_config,
         &i18n_table,
-        &input_path_owned,
         is_harmonyos,
         is_ios,
         is_tvos,
