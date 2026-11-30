@@ -640,6 +640,7 @@ pub(super) fn emit_module_artifacts(
             // target costs a load + cmp + cond_br. For Deferred
             // targets it's the only thing that triggers their init.
             llmod.declare_function(&format!("{}__init", prefix), VOID, &[]);
+            llmod.declare_function(&format!("{prefix}__ns_populate"), VOID, &[]);
         }
     }
 

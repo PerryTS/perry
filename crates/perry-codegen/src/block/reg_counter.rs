@@ -213,6 +213,15 @@ impl RegCounter {
         *self.preserve_none_fns.borrow_mut() = Some(fns);
     }
 
+    /// Install `from`'s module-wide registries on this counter, as
+    /// `LlModule::define_function` installs them.
+    pub(crate) fn share_module_state(&self, from: &RegCounter) {
+        *self.preserve_none_fns.borrow_mut() = from.preserve_none_fns.borrow().clone();
+        *self.fn_infos.borrow_mut() = from.fn_infos.borrow().clone();
+        *self.null_guard_symbol.borrow_mut() = from.null_guard_symbol.borrow().clone();
+        *self.gc_effects.borrow_mut() = from.gc_effects.borrow().clone();
+    }
+
     /// Install the module's `JsFunctionInfo` state (`crate::fn_info`).
     pub(crate) fn set_fn_infos(&self, infos: Rc<RefCell<crate::fn_info::FnInfoState>>) {
         *self.fn_infos.borrow_mut() = Some(infos);

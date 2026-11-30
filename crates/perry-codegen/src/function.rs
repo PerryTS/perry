@@ -1015,6 +1015,14 @@ impl LlFunction {
         self.reg_counter.gc_effects()
     }
 
+    /// A new function of the same module, registries shared, for a body a
+    /// lowering context emits outside the function it is lowering.
+    pub(crate) fn sibling(&self, name: impl Into<String>, return_type: LlvmType) -> LlFunction {
+        let f = Self::new_with_fp_flags(name, return_type, Vec::new(), self.fp_flags);
+        f.reg_counter.share_module_state(&self.reg_counter);
+        f
+    }
+
     /// Install the module's `JsFunctionInfo` state (`crate::fn_info`).
     pub(crate) fn set_fn_infos(&self, infos: Rc<RefCell<crate::fn_info::FnInfoState>>) {
         self.reg_counter.set_fn_infos(infos);

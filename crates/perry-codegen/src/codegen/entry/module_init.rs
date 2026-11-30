@@ -67,6 +67,9 @@ pub(super) fn compile_module_init(
         } else {
             llmod.add_internal_global(&done_global, I64, "0");
         }
+        if super::ns_populate::standalone(hir, cross_module) {
+            super::ns_populate::declare_guard(llmod, module_prefix);
+        }
         let init_name = format!("{}__init", module_prefix);
         let init_body_name = format!("{}__init_body", module_prefix);
         let evaluate_name = format!("{}__init_evaluate", module_prefix);
@@ -703,15 +706,30 @@ pub(super) fn compile_module_init(
     let self_namespace_populated = cross_module.namespace_self_import
         && (!cross_module.namespace_entries.is_empty() || cross_module.is_dynamic_import_target)
         && !ctx.block().is_terminated();
-    if self_namespace_populated {
-        emit_namespace_populator(
-            &mut ctx,
+    super::ns_populate::define(
+        &mut ctx,
+        hir,
+        cross_module,
+        namespace_key_globals,
+        module_prefix,
+        output_type,
+    );
+    let ns_standalone = super::ns_populate::standalone(hir, cross_module);
+    let populate = |ctx: &mut FnCtx<'_>| match ns_standalone {
+        true => ctx
+            .block()
+            .call_void(&format!("{module_prefix}__ns_populate"), &[]),
+        false => emit_namespace_populator(
+            ctx,
             &cross_module.namespace_entries,
             namespace_key_globals,
             module_prefix,
             output_type,
             cross_module.namespace_adopts_cjs_exports,
-        );
+        ),
+    };
+    if self_namespace_populated {
+        populate(&mut ctx);
     }
     crate::expr::agent_ptr::begin_activation(&mut ctx);
     stmt::lower_top_level_stmts(&mut ctx, &hir.init)
@@ -738,14 +756,7 @@ pub(super) fn compile_module_init(
         && (!cross_module.namespace_entries.is_empty() || cross_module.is_dynamic_import_target)
         && !ctx.block().is_terminated()
     {
-        emit_namespace_populator(
-            &mut ctx,
-            &cross_module.namespace_entries,
-            namespace_key_globals,
-            module_prefix,
-            output_type,
-            cross_module.namespace_adopts_cjs_exports,
-        );
+        populate(&mut ctx);
     }
 
     if !ctx.block().is_terminated() {

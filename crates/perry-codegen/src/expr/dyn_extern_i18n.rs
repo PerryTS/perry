@@ -65,6 +65,18 @@ pub(crate) fn namespace_value_for_prefix(ctx: &mut FnCtx<'_>, prefix: &str) -> S
     }
 }
 
+/// A static import's namespace: it exists from linking, so reading it
+/// evaluates nothing (`codegen/entry/ns_populate.rs`), unlike `require` and
+/// `import()`, which run the target's init.
+pub(crate) fn static_namespace_value_for_prefix(ctx: &mut FnCtx<'_>, prefix: &str) -> String {
+    if prefix.starts_with("__node_submod__") || prefix.starts_with("__native_mod__") {
+        return namespace_value_for_prefix(ctx, prefix);
+    }
+    let blk = ctx.block();
+    blk.call_void(&format!("{prefix}__ns_populate"), &[]);
+    blk.load(DOUBLE, &format!("@__perry_ns_{prefix}"))
+}
+
 /// A module-owned cached identity, without evaluating its synchronous body.
 pub(crate) fn deferred_namespace_value_for_prefix(ctx: &mut FnCtx<'_>, prefix: &str) -> String {
     ctx.block()
@@ -523,7 +535,7 @@ fn materialize_compiled_namespace(ctx: &mut FnCtx<'_>, name: &str) -> Result<Opt
         return Ok(Some(if ctx.deferred_namespace_imports.contains(name) {
             deferred_namespace_value_for_prefix(ctx, &prefix)
         } else {
-            namespace_value_for_prefix(ctx, &prefix)
+            static_namespace_value_for_prefix(ctx, &prefix)
         }));
     }
 
