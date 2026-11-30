@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 /// Sticky withdrawal of the default typed-view metadata accessor proof.
 /// This carries no heap pointers and needs no GC registration. Mutations are
 /// rare; conservatively withdraw for all views when any relevant owner changes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static PERRY_TYPED_NAMED_PROPS_INVALIDATED: AtomicU8 = AtomicU8::new(0);
 
 #[inline]
@@ -173,7 +173,7 @@ pub(crate) unsafe fn try_get_named(receiver: JSValue, name: &[u8]) -> Option<f64
 /// # Safety
 /// `dir` is the site's shape directory; `handle` as above; `key_bits` a
 /// property atom and `hash` its hash.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_typed_array_proto_get(
     dir: *const u8,
     handle: i64,

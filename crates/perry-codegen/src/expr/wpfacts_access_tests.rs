@@ -83,9 +83,7 @@ fn an_unknown_or_large_receiver_set_is_refused() {
     let mut checked = recv(&[3, 4, 5, 6, 7]);
     checked.checked = true;
     assert!(facts_read(&f, &checked, "x").is_err());
-    let mut interp = facts();
-    interp.interp_guard = true;
-    assert!(facts_read(&interp, &recv(&[3, 4, 5, 6, 7]), "x").is_err());
+    // Interpreted code is no guard (owner rule 2026-11-29).
     // Five classes that disagree on the slot would need a five-way select.
     let mut g = facts();
     g.classes.get_mut(&7).unwrap().fields[0].slot = 1;
@@ -105,10 +103,6 @@ fn every_guarded_verdict_is_not_bare() {
     let mut checked = recv(&[1]);
     checked.checked = true;
     assert_eq!(facts_read(&f, &checked, "x"), Ok(false));
-
-    let mut interp = facts();
-    interp.interp_guard = true;
-    assert_eq!(facts_read(&interp, &recv(&[1]), "x"), Ok(false));
 
     for (declared, reserved) in [(true, false), (false, true)] {
         let mut g = facts();

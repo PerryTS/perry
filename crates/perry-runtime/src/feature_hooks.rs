@@ -120,7 +120,7 @@ static FEATURE_INSTALLER_COUNT: AtomicUsize = AtomicUsize::new(0);
 /// Only records the pointer: it runs before `main`; installing happens from
 /// [`crate::gc::js_gc_init`]. A repeated registration of the same installer is
 /// kept once.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_register_feature_installer(installer: extern "C" fn()) {
     let count = FEATURE_INSTALLER_COUNT.load(Ordering::Acquire);
     if FEATURE_INSTALLERS[..count.min(MAX_FEATURE_INSTALLERS)]
@@ -174,7 +174,7 @@ pub(crate) fn run_feature_installer() {
 
 /// Install every optional runtime feature this archive was compiled with
 /// (its Cargo features).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_compiled() {
     js_runtime_install_async_hooks();
     js_runtime_install_thread();
@@ -234,7 +234,7 @@ pub extern "C" fn js_runtime_install_compiled() {
 
 /// Exact-deadline waits and native IO, selected by the compiler or an owning
 /// module installer. Empty operation slots leave a program with no IO inert.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_turnloop() {
     #[cfg(not(target_arch = "wasm32"))]
     perry_install_once!({
@@ -274,7 +274,7 @@ pub(crate) static NODE_TEST_ROOT_SCANNER: Hook<crate::gc::MutableRootScanner> = 
 /// Node-API addon hosting (#8523): `process.dlopen`, `require` of an
 /// allowlisted `.node` addon, and the addon environment's pump, roots and
 /// shutdown. perry installs it for a program with an approved native addon.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_node_api_host() {
     js_runtime_install_bigint();
     js_runtime_install_turnloop();
@@ -288,7 +288,7 @@ pub extern "C" fn js_runtime_install_node_api_host() {
 /// archive registered its entry points (`js_runtime_set_wasm_host_ops`), which
 /// perry links for a program that uses WebAssembly; otherwise the namespace
 /// keeps its graceful-failure behavior.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_wasm_host() {
     crate::wasm_hook_slots::install();
     js_runtime_install_bigint();
@@ -302,7 +302,7 @@ pub extern "C" fn js_runtime_install_wasm_host() {
 /// installs them for a program that references one. The GC diagnostic
 /// observers install with them; the diagnostic collector body waits for the
 /// program's first snapshot or report (`gc::diagnostic_hooks::install_collector`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_diagnostics() {
     perry_install_once!({
         crate::gc::diagnostic_hooks::install();
@@ -315,7 +315,7 @@ pub extern "C" fn js_runtime_install_diagnostics() {
 /// The diagnostics install for a build compiled with a GC diagnostics knob
 /// (`PERRY_GC_DIAG`, `PERRY_GC_TRACE`, `PERRY_GC_VERIFY_EVACUATION`): the
 /// diagnostic collector body from the first collection on.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_gc_diagnostics() {
     js_runtime_install_diagnostics();
     crate::gc::diagnostic_hooks::install_collector();
@@ -335,7 +335,7 @@ fn process_report_json(trigger: &str, filename: Option<&str>) -> String {
 }
 
 #[cfg(feature = "dyn-eval")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_dyn_eval() {
     perry_install_once!({
         // Interpreted code can obtain a native namespace through a runtime
@@ -347,7 +347,7 @@ pub extern "C" fn js_runtime_install_dyn_eval() {
 }
 
 #[cfg(feature = "bun-cli-utils")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_bun_cli_utils() {
     js_runtime_install_bigint();
     perry_install_once!({
@@ -357,7 +357,7 @@ pub extern "C" fn js_runtime_install_bun_cli_utils() {
 }
 
 #[cfg(feature = "intl-namespace")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_intl_namespace() {
     perry_install_once!({
         crate::intl::install_intl_namespace_feature();
@@ -365,7 +365,7 @@ pub extern "C" fn js_runtime_install_intl_namespace() {
 }
 
 #[cfg(feature = "temporal")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_temporal() {
     js_runtime_install_bigint();
     perry_install_once!({
@@ -374,7 +374,7 @@ pub extern "C" fn js_runtime_install_temporal() {
 }
 
 #[cfg(feature = "intl-datetime")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_intl_datetime() {
     perry_install_once!({
         crate::date::install_compiled_tzdb();
@@ -382,7 +382,7 @@ pub extern "C" fn js_runtime_install_intl_datetime() {
 }
 
 #[cfg(feature = "regex-engine")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_regex_engine() {
     perry_install_once!({
         crate::regex::install_iterator_hooks();
@@ -392,7 +392,7 @@ pub extern "C" fn js_runtime_install_regex_engine() {
 /// Selected independently of the engine: ASCII-only literal programs do not
 /// retain the Unicode membership database through the common regex installer.
 #[cfg(feature = "regex-engine")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_regex_unicode() {
     perex::install_unicode_properties();
 }
@@ -406,7 +406,7 @@ pub(crate) fn install_url_values() {
 }
 
 #[cfg(feature = "url-engine")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_url_engine() {
     perry_install_once!({
         crate::url::install_engine();
@@ -414,14 +414,14 @@ pub extern "C" fn js_runtime_install_url_engine() {
     install_url_values();
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_string_normalize() {
     perry_install_once!({
         crate::string::normalize_hooked::install();
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_intl_segmenter() {
     perry_install_once!({
         crate::intl::install_intl_segmenter_feature();
@@ -429,61 +429,61 @@ pub extern "C" fn js_runtime_install_intl_segmenter() {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_intl_locale() {
     perry_install_once!({
         crate::intl::install_intl_locale_feature();
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_global_math() {
     perry_install_once!({
         crate::object::global_this::web_hooks::install_math();
     });
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_global_json() {
     install_json_engine();
     crate::object::global_this::web_hooks::install_json();
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_global_reflect() {
     perry_install_once!({
         crate::object::global_this::web_hooks::install_reflect();
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_global_atomics() {
     perry_install_once!({
         crate::object::global_this::web_hooks::install_atomics();
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_global_url() {
     perry_install_once!({
         crate::object::global_this::web_hooks::install_url();
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_global_text() {
     perry_install_once!({
         crate::object::global_this::web_hooks::install_text();
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_global_websocket() {
     perry_install_once!({
         crate::object::global_this::web_hooks::install_websocket();
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_global_webcrypto() {
     perry_install_once!({
         crate::object::native_module::constant_getters::webcrypto();
@@ -491,7 +491,7 @@ pub extern "C" fn js_runtime_install_global_webcrypto() {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_global_webfetch() {
     install_json_engine();
     perry_install_once!({
@@ -499,7 +499,7 @@ pub extern "C" fn js_runtime_install_global_webfetch() {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_proc_ipc() {
     js_runtime_install_bigint();
     perry_install_once!({
@@ -508,21 +508,21 @@ pub extern "C" fn js_runtime_install_proc_ipc() {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_mod_dgram() {
     perry_install_once!({
         crate::module_hooks::install_dgram();
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_mod_http2_constants() {
     perry_install_once!({
         crate::module_hooks::install_http2_constants();
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_mod_node_test() {
     perry_install_once!({
         crate::node_submodules::install_node_test();
@@ -549,7 +549,7 @@ mod diagnostics_install_tests {
 }
 
 /// Install the integer operations used by generic value hubs.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_bigint() {
     perry_install_once!({
         crate::bigint_hooks::install();
@@ -561,14 +561,14 @@ pub fn bigint_to_string(value: *const crate::bigint::BigIntHeader) -> *mut crate
     crate::bigint_hooks::js_bigint_to_string(value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_proxy() {
     crate::perry_install_once!({
         crate::proxy_hooks::install();
     });
 }
 /// Formatting can stringify without publishing a JSON namespace.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_json_format() {
     // Cache roots are per thread; the formatting slot is process-global.
     crate::json_hooks::register_roots();
@@ -586,56 +586,56 @@ pub(crate) fn install_json_engine() {
 }
 
 /// Direct JSON operations require the engine without a namespace object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_json_engine() {
     install_json_engine();
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_async_hooks() {
     crate::async_hook_slots::install();
 }
 
 pub(crate) static FS_REGISTER_ROOTS: Hook<fn()> = Hook::empty();
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_thread() {
     crate::thread_hook_slots::install();
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_date() {
     crate::date_hook_slots::install();
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_perf_hooks() {
     crate::perf_hook_slots::install();
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_os() {
     crate::os_hook_slots::install();
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_messaging() {
     crate::messaging_hook_slots::install();
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_event_target() {
     crate::event_target_hook_slots::install();
 }
 
 /// `Navigator.prototype`'s getters (`navigator.rs`), for a program that
 /// reaches navigator.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_navigator() {
     crate::navigator::PROTOTYPE_INSTALL.set(crate::navigator::install_prototype);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_typedarray() {
     crate::typedarray_hook_slots::install();
 }

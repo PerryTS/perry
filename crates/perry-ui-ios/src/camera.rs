@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 use crate::widgets;
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg1: f64, arg2: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
@@ -32,7 +32,7 @@ extern "C" {
 type CVPixelBufferRef = *mut c_void;
 type CVReturn = i32;
 
-extern "C" {
+unsafe extern "C" {
     fn CVPixelBufferLockBaseAddress(pixelBuffer: CVPixelBufferRef, lockFlags: u64) -> CVReturn;
     fn CVPixelBufferUnlockBaseAddress(pixelBuffer: CVPixelBufferRef, lockFlags: u64) -> CVReturn;
     fn CVPixelBufferGetBaseAddress(pixelBuffer: CVPixelBufferRef) -> *mut u8;
@@ -45,7 +45,7 @@ extern "C" {
 }
 
 // ObjC runtime FFI for dynamic class registration
-extern "C" {
+unsafe extern "C" {
     fn objc_allocateClassPair(
         superclass: *const c_void,
         name: *const i8,
@@ -394,7 +394,7 @@ pub fn start(_handle: i64) {
 
         // Create serial dispatch queue for delegate
         let queue_label = c"com.perry.camera.queue";
-        extern "C" {
+        unsafe extern "C" {
             fn dispatch_queue_create(label: *const i8, attr: *const c_void) -> *mut c_void;
         }
         let queue = dispatch_queue_create(queue_label.as_ptr(), std::ptr::null());
@@ -431,10 +431,10 @@ pub fn start(_handle: i64) {
             let _: () = msg_send![session, startRunning];
         });
 
-        extern "C" {
+        unsafe extern "C" {
             fn dispatch_async(queue: *mut c_void, block: *const c_void);
         }
-        extern "C" {
+        unsafe extern "C" {
             fn dispatch_get_global_queue(identifier: i64, flags: u64) -> *mut c_void;
         }
         let global_queue = dispatch_get_global_queue(0, 0); // QOS_CLASS_DEFAULT

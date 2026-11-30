@@ -1058,13 +1058,13 @@ pub(crate) fn ensure_gc_initialized() {
 /// first question any investigation asks; deriving the name from the
 /// registration site keeps the answer from drifting away from the list.
 macro_rules! reg_scanner {
-    ($scanner:expr $(,)?) => {
+    ($scanner:expr_2021 $(,)?) => {
         gc_register_named_mutable_root_scanner(stringify!($scanner), $scanner)
     };
 }
 
 macro_rules! reg_budgeted_scanner {
-    ($scanner:expr, $step:expr, $state:expr, $source:expr $(,)?) => {
+    ($scanner:expr_2021, $step:expr_2021, $state:expr_2021, $source:expr_2021 $(,)?) => {
         gc_register_budgeted_named_mutable_root_scanner_with_source(
             stringify!($scanner),
             $scanner,
@@ -1448,15 +1448,15 @@ fn raise_default_thread_stack_floor() {
     if std::env::var_os("RUST_MIN_STACK").is_some() {
         return;
     }
-    std::env::set_var("RUST_MIN_STACK", FLOOR.to_string());
+    unsafe { std::env::set_var("RUST_MIN_STACK", FLOOR.to_string()) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_init() {
     unsafe { js_gc_init_with_layouts(&crate::object::class_image::runtime_layout_image()) };
 }
 /// The image header must be bound before any runtime state / ShapeTable exists.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_gc_init_with_layouts(
     image: *const crate::codegen_abi::PerryLayoutImageV1,
 ) {
@@ -1540,7 +1540,7 @@ pub unsafe extern "C" fn js_gc_init_with_layouts(
 /// every exit callback (`codegen/entry.rs`), which is the one point in a
 /// compiled program where "what did this run actually exercise" is answerable.
 /// See `emit_schedule_liveness_verdict`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_release_current_thread_collection_side_allocations() {
     // A UI host that runs `main()` on its UI thread and keeps dispatching
     // callbacks there afterwards (Android) is not exiting: keep the thread's
@@ -1782,7 +1782,7 @@ pub(crate) fn env_default_on_enabled(name: &str) -> bool {
 }
 
 /// FFI: get GC stats
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_stats(
     out_collections: *mut u64,
     out_freed: *mut u64,
@@ -1810,7 +1810,7 @@ pub extern "C" fn js_gc_stats(
 /// max pause since thread start, the max and mean over the recent-pause
 /// ring (`GC_RECENT_PAUSE_WINDOW` samples), and how many samples the ring
 /// currently holds. Cheap enough for a UI frame scheduler to poll per tick.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_pause_stats(
     out_max_us: *mut u64,
     out_recent_max_us: *mut u64,

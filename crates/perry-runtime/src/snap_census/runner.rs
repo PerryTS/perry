@@ -3211,7 +3211,7 @@ unsafe extern "C" {
 /// The process's `getenv`, interposed in the instrumented archives so the
 /// census sees every environment read by any code (Rust std, the runtime's
 /// knobs, C libraries), not only the entries that declare `env`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn getenv(name: *const libc::c_char) -> *mut libc::c_char {
     let saved_errno = *libc::__errno_location();
     if name.is_null() {
@@ -5217,7 +5217,7 @@ fn write_env_report(st: &State, f: &mut std::fs::File, rank: &[u64]) {
 
 // Calling the kernel directly also covers libc callers that would otherwise
 // read the vDSO without a syscall visible to the companion native trace.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn clock_gettime(
     clock: libc::clockid_t,
     out: *mut libc::timespec,
@@ -5248,7 +5248,7 @@ pub unsafe extern "C" fn clock_gettime(
     rc
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn gettimeofday(
     out: *mut libc::timeval,
     zone: *mut libc::c_void,
@@ -5275,7 +5275,7 @@ pub unsafe extern "C" fn gettimeofday(
     rc
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn time(out: *mut libc::time_t) -> libc::time_t {
     let rc = libc::syscall(libc::SYS_time, out) as libc::time_t;
     let saved_errno = *libc::__errno_location();
@@ -5293,7 +5293,7 @@ pub unsafe extern "C" fn time(out: *mut libc::time_t) -> libc::time_t {
 
 // Environment mutations have no syscall and must not disappear from native
 // evidence. Resolve the libc operation afresh; this is instruments-only.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn unsetenv(name: *const libc::c_char) -> libc::c_int {
     let saved_errno = *libc::__errno_location();
     if inputs_on() && on_main_thread() {
@@ -5326,7 +5326,7 @@ pub unsafe extern "C" fn unsetenv(name: *const libc::c_char) -> libc::c_int {
     call(name)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn setenv(
     name: *const libc::c_char,
     value: *const libc::c_char,

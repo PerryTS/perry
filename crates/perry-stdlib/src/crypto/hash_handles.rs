@@ -447,12 +447,12 @@ fn throw_digest_already_called() -> ! {
 
 /// `crypto.createHash(alg)` — a new `Hash`. An unsupported algorithm throws
 /// node's `Error: Digest method not supported`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_create_hash(alg_ptr: i64) -> f64 {
     js_crypto_create_hash_options(alg_ptr, UNDEFINED)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_create_hash_options(alg_ptr: i64, options_bits: f64) -> f64 {
     let (state, output_len) = new_hash_state_or_throw(alg_ptr, options_bits);
     digest_object(
@@ -467,7 +467,7 @@ pub unsafe extern "C" fn js_crypto_create_hash_options(alg_ptr: i64, options_bit
 
 /// `crypto.createHmac(alg, key)` — a new `Hmac`. An unsupported algorithm
 /// throws node's `ERR_CRYPTO_INVALID_DIGEST`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_create_hmac(alg_ptr: i64, key_ptr: i64) -> f64 {
     let state = new_hmac_state_or_throw(alg_ptr, key_ptr);
     digest_object(&HMAC_FAMILY, HmacPayload { state: Some(state) }, UNDEFINED)
@@ -989,7 +989,7 @@ unsafe fn emit_callback1(cb: f64, arg: f64) {
     }
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_native_call_method_str_key(
         object: f64,
         name_handle: i64,

@@ -154,7 +154,7 @@ unsafe fn call_string_replace_callback(
 /// moves it. The subject is rooted in a `RuntimeHandleScope` and the `&str`
 /// view is re-derived from the rooted handle after every callback; the
 /// pattern is copied to an owned Rust string up front.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_replace_string_fn(
     s: *const StringHeader,
     pattern: *const StringHeader,
@@ -215,7 +215,7 @@ pub extern "C" fn js_string_replace_string_fn(
 /// positions are computed into an owned Vec BEFORE the first callback — the
 /// old code kept a lazy `match_indices` iterator (a live borrow of the heap
 /// string) running WHILE callbacks executed between its steps.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_replace_all_string_fn(
     s: *const StringHeader,
     pattern: *const StringHeader,
@@ -354,7 +354,7 @@ fn expand_string_pattern_replacement(
 
 /// Replace with a simple string pattern (not regex)
 /// string.replace(pattern, replacement) -> string
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_replace_string(
     s: *const StringHeader,
     pattern: *const StringHeader,
@@ -407,7 +407,7 @@ pub extern "C" fn js_string_replace_string(
 
 /// Replace ALL occurrences with a simple string pattern (not regex)
 /// string.replaceAll(pattern, replacement) -> string
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_replace_all_string(
     s: *const StringHeader,
     pattern: *const StringHeader,
@@ -524,7 +524,7 @@ fn with_receiver_across<A, C, R>(
     f(a, coerced)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_replace_string_dyn(
     s: *const StringHeader,
     pattern: *const StringHeader,
@@ -549,7 +549,7 @@ pub extern "C" fn js_string_replace_string_dyn(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_replace_all_string_dyn(
     s: *const StringHeader,
     pattern: *const StringHeader,
@@ -597,7 +597,7 @@ fn needle_regex_ptr(needle: f64) -> Option<*const crate::regex::RegExpHeader> {
 /// ToString-coerced to "/foo/g" and searched literally — replace silently
 /// became a no-op. Dispatch on the registered-RegExp check, then defer to the
 /// replacement-shape dispatchers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_replace_search_dyn(
     s: *const StringHeader,
     needle: f64,
@@ -615,7 +615,7 @@ pub extern "C" fn js_string_replace_search_dyn(
 }
 
 /// `replaceAll` twin of [`js_string_replace_search_dyn`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_replace_all_search_dyn(
     s: *const StringHeader,
     needle: f64,
@@ -633,7 +633,7 @@ pub extern "C" fn js_string_replace_all_search_dyn(
 }
 
 #[cfg(feature = "regex-engine")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_replace_regex_dyn(
     s: *const StringHeader,
     re: *const crate::regex::RegExpHeader,
@@ -655,7 +655,7 @@ pub extern "C" fn js_string_replace_regex_dyn(
 }
 
 #[cfg(feature = "regex-engine")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_replace_all_regex_dyn(
     s: *const StringHeader,
     re: *const crate::regex::RegExpHeader,
@@ -677,11 +677,11 @@ pub extern "C" fn js_string_replace_all_regex_dyn(
 
 // Engine-disabled builds retain their literal-string implementation. The full
 // runtime exports these boxed entry points from the Perex operation module.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_replace_js(receiver: f64, search: f64, replacement: f64) -> f64 {
     boxed_without_engine(false, receiver, search, replacement)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_replace_all_js(receiver: f64, search: f64, replacement: f64) -> f64 {
     boxed_without_engine(true, receiver, search, replacement)
 }

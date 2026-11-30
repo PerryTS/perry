@@ -10,7 +10,7 @@ use super::*;
 /// first takes the string-hint ToPrimitive path, then stringifies with Perry's
 /// JS string conversion so numeric keys use JS spelling rather than Rust's
 /// default formatting.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_to_property_key(value: f64) -> f64 {
     // An integral Number names the key spelled by its decimal text. That key
     // is the text's property atom, the word every key list compares by
@@ -169,7 +169,7 @@ unsafe fn ordinary_to_primitive_string_key(value: f64) -> Option<f64> {
 /// a stale `value` planted a dangling pointer inside a live object, so the
 /// corruption outlived the call. Root both before the coercion and read them
 /// back through their handles afterwards.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_set_property_key(
     obj_value: f64,
     key_value: f64,
@@ -235,7 +235,7 @@ unsafe fn set_property_key_resolved(obj_value: f64, key: f64, value: f64) -> f64
 ///
 /// #6935: the receiver is rooted across the GC-capable key coercion — see
 /// [`js_object_set_property_key`] for the full reasoning.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_get_property_key(obj_value: f64, key_value: f64) -> f64 {
     if property_key_coercion_is_inert(key_value) {
         return get_property_key_resolved(obj_value, key_value);
@@ -293,7 +293,7 @@ unsafe fn get_property_key_resolved(obj_value: f64, key: f64) -> f64 {
 /// #6935: the home object AND the closure being installed are both rooted
 /// across the GC-capable key coercion — the closure is the "stored value" here,
 /// so a stale one would be written into the object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_set_property_key_method(
     obj_value: f64,
     key_value: f64,
@@ -348,7 +348,7 @@ unsafe fn object_super_prototype_value(home: f64) -> Option<f64> {
 /// home object and original receiver. The actual prototype is read at call
 /// time so `Object.setPrototypeOf(home, proto)` after literal creation is
 /// observed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_super_get(home: f64, key_value: f64, receiver: f64) -> f64 {
     // ToPropertyKey can call user code and collect. Keep the lexical home
     // object and dynamic receiver live while it runs, then look up the home
@@ -395,7 +395,7 @@ pub unsafe extern "C" fn js_object_super_get(home: f64, key_value: f64, receiver
 /// Instance reads follow the home prototype's actual parent edge with the
 /// original receiver, for both compiled and native parents. Static reads use
 /// the parent's constructor properties, including any relinked static chain.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_super_accessor_get(home_class_id: u32, key: f64, receiver: f64) -> f64 {
     // ToPropertyKey can call user code and allocate. Resolve the home edge
     // afterward and keep the key and original receiver live through both.
@@ -431,7 +431,7 @@ pub unsafe extern "C" fn js_super_accessor_get(home_class_id: u32, key: f64, rec
 /// `super[key] = value` for object-literal methods using the captured home
 /// object. The prototype is resolved before the RHS has already been evaluated
 /// by codegen; this helper performs the final ordinary [[Set]].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_super_put_value_set(
     home: f64,
     key_value: f64,
@@ -460,7 +460,7 @@ pub unsafe extern "C" fn js_object_super_put_value_set(
 }
 
 /// Resolve and call `super[key](...)` for object-literal methods.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_super_call(
     home: f64,
     key_value: f64,

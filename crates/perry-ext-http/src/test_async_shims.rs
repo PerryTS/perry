@@ -8,12 +8,12 @@
 use perry_ffi::Promise;
 use std::ffi::c_void;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_promise_new() -> *mut Promise {
     perry_runtime::promise::js_promise_new() as *mut Promise
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_promise_resolve_bits(promise: *mut Promise, bits: u64) {
     perry_runtime::promise::js_promise_resolve(
         promise as *mut perry_runtime::Promise,
@@ -21,7 +21,7 @@ pub extern "C" fn perry_ffi_promise_resolve_bits(promise: *mut Promise, bits: u6
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_promise_reject_bits(promise: *mut Promise, bits: u64) {
     perry_runtime::promise::js_promise_reject(
         promise as *mut perry_runtime::Promise,
@@ -29,7 +29,7 @@ pub extern "C" fn perry_ffi_promise_reject_bits(promise: *mut Promise, bits: u64
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_promise_resolve_deferred(
     promise: *mut Promise,
     ctx: *mut c_void,
@@ -38,7 +38,7 @@ pub extern "C" fn perry_ffi_promise_resolve_deferred(
     perry_ffi_promise_resolve_bits(promise, invoke(ctx));
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_promise_reject_deferred(
     promise: *mut Promise,
     ctx: *mut c_void,
@@ -47,7 +47,7 @@ pub extern "C" fn perry_ffi_promise_reject_deferred(
     perry_ffi_promise_reject_bits(promise, invoke(ctx));
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_spawn_blocking(ctx: *mut c_void, invoke: extern "C" fn(*mut c_void)) {
     invoke(ctx);
 }
@@ -57,7 +57,7 @@ pub extern "C" fn perry_ffi_spawn_blocking(ctx: *mut c_void, invoke: extern "C" 
 // integration tests. Likewise `js_bun_tcp_listen` turns the loop from its
 // bind-poll loop (`perry_ffi::run_pending`), so linking perry-ext-net's object code into
 // this crate's test binaries pulls the extern in with it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_run_pending(_budget_ms: u64) {}
 
 // P5: `perry-ext-net`'s TLS layer holds an `'upgradeToTLS'` promise as a
@@ -67,19 +67,19 @@ pub extern "C" fn perry_ffi_run_pending(_budget_ms: u64) {}
 // ext-net as an ordinary rlib and therefore has to satisfy the same symbols in
 // its own. Synchronous no-ops: nothing in this crate's unit tests settles one.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_new(_flags: u32) -> *mut perry_ffi::NativeAsyncCompletion {
     std::ptr::null_mut()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_promise(
     _token: *mut perry_ffi::NativeAsyncCompletion,
 ) -> *mut perry_ffi::Promise {
     std::ptr::null_mut()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_resolve_bits(
     _token: *mut perry_ffi::NativeAsyncCompletion,
     _bits: u64,
@@ -87,7 +87,7 @@ pub extern "C" fn perry_ffi_native_async_resolve_bits(
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_reject_bits(
     _token: *mut perry_ffi::NativeAsyncCompletion,
     _bits: u64,
@@ -95,7 +95,7 @@ pub extern "C" fn perry_ffi_native_async_reject_bits(
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_reject_string(
     _token: *mut perry_ffi::NativeAsyncCompletion,
     _data: *const u8,
@@ -104,14 +104,14 @@ pub extern "C" fn perry_ffi_native_async_reject_string(
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_cancel(
     _token: *mut perry_ffi::NativeAsyncCompletion,
 ) -> i32 {
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_native_async_attach_handle(
     _token: *mut perry_ffi::NativeAsyncCompletion,
     _handle_bits: u64,
@@ -124,7 +124,7 @@ pub extern "C" fn perry_ffi_native_async_attach_handle(
 // `ensure_gc_scanner_registered` references the Agent's `createConnection`
 // path, which retains perry-ext-net's TLS connect and its host-provided
 // SNI/ALPN preflight hook. Same no-op shim perry-ext-net's own tests use.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_tls_client_preflight(
     _port: f64,
     _servername_ptr: *const u8,

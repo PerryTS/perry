@@ -13,7 +13,8 @@
 //!
 //! **Admission** (`admit`), per class template:
 //! - the switch is on (`PERRY_REST_FIELDS`), the solve is whole-program (not
-//!   unit mode) and no interpreted code can run;
+//!   unit mode); interpreted code writes no prototype member (owner rule
+//!   2026-11-29) and is no gate;
 //! - the template is a class (or object-literal class) that neither escapes
 //!   nor is hard, keeps a fixed layout, adds no key after birth, is not a
 //!   per-evaluation class, and has no heritage either way: no parent (its
@@ -49,9 +50,9 @@
 
 use crate::bindings::Rep;
 use crate::derive::TemplateFacts;
-use crate::gen::Gen;
 use crate::model::{Cons, Key, Model, NodeId, TmplId, Tok, TOP};
 use crate::pts::{FxHashMap, FxHashSet};
+use crate::r#gen::Gen;
 
 /// `PERRY_REST_FIELDS=0` turns the field lanes off.
 pub(crate) fn enabled() -> bool {
@@ -258,12 +259,8 @@ fn tmpl_refusal(
     g: &Gen<'_>,
     t: &TemplateFacts,
     extended: &FxHashSet<u32>,
-    interpreted: bool,
 ) -> Option<&'static str> {
     let m = &g.m;
-    if interpreted {
-        return Some("interpreter");
-    }
     if t.escape.is_some() {
         return Some("escaped");
     }
@@ -323,7 +320,6 @@ fn field_refusal(f: &crate::derive::FieldFacts) -> Option<&'static str> {
 pub(crate) fn admit(
     g: &Gen<'_>,
     templates: &mut [TemplateFacts],
-    interpreted: bool,
 ) -> Vec<String> {
     let m = &g.m;
     if !m.rest_fields || m.aborted || m.unit_mode {
@@ -339,7 +335,7 @@ pub(crate) fn admit(
         if t.class_id.is_none() || !t.fields.iter().any(|f| lane_rep(m, f.rep)) {
             continue;
         }
-        match tmpl_refusal(g, t, &extended, interpreted) {
+        match tmpl_refusal(g, t, &extended) {
             Some(w) => {
                 why.insert(t.id, w.to_string());
             }

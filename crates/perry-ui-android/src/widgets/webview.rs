@@ -21,7 +21,7 @@ use jni::JValue;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_nanbox_string(ptr: i64) -> f64;
@@ -347,7 +347,7 @@ fn next_eval_callback_key() -> i64 {
     NEXT_EVAL_KEY.fetch_add(1, Ordering::Relaxed)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_perry_app_PerryBridge_nativeWebViewShouldNavigate(
     mut env: jni::EnvUnowned,
     _class: jni::objects::JClass,
@@ -393,7 +393,7 @@ pub extern "system" fn Java_com_perry_app_PerryBridge_nativeWebViewShouldNavigat
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_perry_app_PerryBridge_nativeWebViewLoaded(
     mut env: jni::EnvUnowned,
     _class: jni::objects::JClass,
@@ -422,11 +422,11 @@ pub extern "system" fn Java_com_perry_app_PerryBridge_nativeWebViewLoaded(
     });
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg1: f64, arg2: f64) -> f64;
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_perry_app_PerryBridge_nativeWebViewError(
     mut env: jni::EnvUnowned,
     _class: jni::objects::JClass,
@@ -463,7 +463,7 @@ pub extern "system" fn Java_com_perry_app_PerryBridge_nativeWebViewError(
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_perry_app_PerryBridge_nativeWebViewEvalResult(
     mut env: jni::EnvUnowned,
     _class: jni::objects::JClass,
@@ -559,7 +559,7 @@ pub fn set_user_agent(handle: i64, ua_ptr: *const u8) {
 }
 
 pub fn set_allowed_domains(handle: i64, domains_arr_handle: i64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_array_get_length(arr: i64) -> i64;
         fn js_array_get_element_f64(arr: i64, index: i64) -> f64;
         fn js_get_string_pointer_unified(value: f64) -> *const u8;

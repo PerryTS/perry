@@ -20,7 +20,7 @@ use super::*;
 /// `latin1`/`ascii`/`utf16le`/`ucs2` affect the bytes, and an unknown
 /// encoding name throws `TypeError [ERR_UNKNOWN_ENCODING]` — mirroring
 /// `Buffer.from(string, encoding)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_create_secret_key(
     key_ptr: i64,
     encoding_ptr: i64,
@@ -58,7 +58,7 @@ pub unsafe extern "C" fn js_crypto_create_secret_key(
 ///
 /// Node reports secret keys in bytes; AES requires 128/192/256-bit lengths
 /// while HMAC accepts bit lengths and truncates to whole bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_generate_key_sync(
     alg_ptr: i64,
     options_bits: f64,
@@ -135,7 +135,7 @@ pub(super) unsafe fn schedule_node_style_callback3(
     perry_runtime::timer::schedule_native_callback(raw as i64, &[err, a, b], provider_type);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_generate_key_async(
     alg_ptr: i64,
     options_bits: f64,
@@ -156,7 +156,7 @@ pub unsafe extern "C" fn js_crypto_generate_key_async(
     f64::from_bits(JSValue::undefined().bits())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_generate_key_pair_async(
     alg_ptr: i64,
     options_bits: f64,

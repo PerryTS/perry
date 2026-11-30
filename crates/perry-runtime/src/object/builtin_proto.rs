@@ -240,7 +240,10 @@ pub(crate) fn seal_built_intrinsic(family: BuiltinProto, proto: *mut ObjectHeade
 /// phase B of a two-phase realm has born it and before the realm global's
 /// slot names its constructor: the realm seal ran at the end of phase A and
 /// skipped it (its slot was unbound). No-op for any other family.
-#[cfg_attr(target_os = "linux", link_section = ".perry_tail.seal_realm_family_of")]
+#[cfg_attr(
+    target_os = "linux",
+    unsafe(link_section = ".perry_tail.seal_realm_family_of")
+)]
 #[cold]
 #[inline(never)]
 pub(crate) fn seal_realm_family_of(
@@ -1624,7 +1627,7 @@ pub const GENERIC_OBJECT_PROTOTYPE: i32 = 2;
 ///
 /// # Safety
 /// `args` holds `argc` NaN-boxed values (or is null with `argc == 0`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call(
     mode: i32,
     recv: f64,
@@ -1696,7 +1699,7 @@ fn borrowed_object_redirect(name: &[u8], this: f64, args: &[f64]) -> Option<f64>
     unsafe { redirect_borrowed_call(BuiltinProto::Object, this, name, args.as_ptr(), args.len()) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_borrowed_object_to_string(this: f64) -> f64 {
     if let Some(v) = borrowed_object_redirect(b"toString", this, &[]) {
         return v;
@@ -1705,7 +1708,7 @@ pub extern "C-unwind" fn js_borrowed_object_to_string(this: f64) -> f64 {
     unsafe { super::js_object_to_string(this) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_borrowed_object_has_own(this: f64, key: f64) -> f64 {
     if let Some(v) = borrowed_object_redirect(b"hasOwnProperty", this, &[key]) {
         return v;
@@ -1713,7 +1716,7 @@ pub extern "C-unwind" fn js_borrowed_object_has_own(this: f64, key: f64) -> f64 
     super::object_ops::has_own::object_prototype_has_own_property(this, key)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_borrowed_object_property_is_enumerable(this: f64, key: f64) -> f64 {
     if let Some(v) = borrowed_object_redirect(b"propertyIsEnumerable", this, &[key]) {
         return v;
@@ -1721,7 +1724,7 @@ pub extern "C-unwind" fn js_borrowed_object_property_is_enumerable(this: f64, ke
     super::js_object_property_is_enumerable(this, key)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_borrowed_object_define_getter(this: f64, key: f64, getter: f64) -> f64 {
     if let Some(v) = borrowed_object_redirect(b"__defineGetter__", this, &[key, getter]) {
         return v;
@@ -1729,7 +1732,7 @@ pub extern "C-unwind" fn js_borrowed_object_define_getter(this: f64, key: f64, g
     super::js_object_define_getter(this, key, getter)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_borrowed_object_define_setter(this: f64, key: f64, setter: f64) -> f64 {
     if let Some(v) = borrowed_object_redirect(b"__defineSetter__", this, &[key, setter]) {
         return v;
@@ -1737,7 +1740,7 @@ pub extern "C-unwind" fn js_borrowed_object_define_setter(this: f64, key: f64, s
     super::js_object_define_setter(this, key, setter)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_borrowed_object_lookup_getter(this: f64, key: f64) -> f64 {
     if let Some(v) = borrowed_object_redirect(b"__lookupGetter__", this, &[key]) {
         return v;
@@ -1745,7 +1748,7 @@ pub extern "C-unwind" fn js_borrowed_object_lookup_getter(this: f64, key: f64) -
     super::js_object_lookup_getter(this, key)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_borrowed_object_lookup_setter(this: f64, key: f64) -> f64 {
     if let Some(v) = borrowed_object_redirect(b"__lookupSetter__", this, &[key]) {
         return v;
@@ -1757,7 +1760,7 @@ pub extern "C-unwind" fn js_borrowed_object_lookup_setter(this: f64, key: f64) -
 /// `%Array.prototype%` is pristine, else the method actually selected. The
 /// body itself (`js_array_pop_f64`) stays the runtime's, so a saved original
 /// called from a wrapper over it cannot re-enter this lookup.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_pop_f64_site(arr: *mut crate::array::ArrayHeader) -> f64 {
     let mut recv = crate::value::js_nanbox_pointer(arr as i64);
     if !receiver_pristine(recv) {
@@ -1794,13 +1797,13 @@ pub(crate) unsafe fn call_unknown_collection_method(recv: f64, name: &[u8], args
 /// [`js_builtin_proto_generic_call`] for a receiver read with its arguments
 /// in registers: the generic arm of a guarded site then needs no argument
 /// buffer, only the call (#11915 inline-size rule).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call0(recv: f64, method_id: i64) -> f64 {
     js_builtin_proto_generic_call(GENERIC_RECEIVER, recv, method_id, std::ptr::null(), 0)
 }
 
 /// See [`js_builtin_proto_generic_call0`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call1(
     recv: f64,
     method_id: i64,
@@ -1811,7 +1814,7 @@ pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call1(
 }
 
 /// See [`js_builtin_proto_generic_call0`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call2(
     recv: f64,
     method_id: i64,
@@ -1823,7 +1826,7 @@ pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call2(
 }
 
 /// See [`js_builtin_proto_generic_call0`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call3(
     recv: f64,
     method_id: i64,
@@ -1839,7 +1842,7 @@ pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call3(
 /// failed the brand test (codegen `collection_receiver::lower_collection_size`):
 /// an own or inherited `size` (a getter runs with `recv` as `this`),
 /// `undefined`, or node's TypeError for null / undefined.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_collection_size_get(recv: f64) -> f64 {
     let value = crate::value::JSValue::from_bits(recv.to_bits());
     if value.is_undefined() || value.is_null() {
@@ -1864,7 +1867,7 @@ pub extern "C-unwind" fn js_collection_size_get(recv: f64) -> f64 {
 /// `PERRY_CHECK_CONTRACTS`; release code never references it. Defined in
 /// every build (contract builds link the plain runtime, without
 /// `gc-instruments`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_builtin_proto_contract_check(family: u64) {
     if let Some(f) = BuiltinProto::from_index(family as usize) {
         if !pristine(f) {

@@ -68,7 +68,7 @@ fn bind_event(owner: f64, index: usize) {
         let callback = callback_root.get() as *mut RawClosureHeader;
         perry_ffi::set_closure_capture_f64(callback, 0, owner.get());
         perry_ffi::set_closure_capture_f64(callback, 1, index as f64);
-        extern "C" {
+        unsafe extern "C" {
             fn js_node_stream_method_on(owner: i64, event: f64, callback: f64) -> f64;
         }
         let name = scope.root_nanbox(events::string(EVENTS[index]));
@@ -132,7 +132,7 @@ fn install(owner: f64, options: f64) {
             "timeout",
             perry_ffi::js_function_info!(timeout, 1; with_flags(perry_ffi::FN_BUILTIN)),
         );
-        extern "C" {
+        unsafe extern "C" {
             fn js_object_define_getter(owner: f64, key: f64, callback: f64) -> f64;
         }
         // The numeric Bun surface is an own accessor; the canonical Socket
@@ -318,9 +318,9 @@ fn endpoint(options: f64, listen: bool) -> (Option<String>, String, f64) {
         )
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_tcp_nm_install() {
-    extern "C" {
+    unsafe extern "C" {
         fn js_nm_install_bun();
         fn js_set_native_bun_tcp_dispatch(
             f: unsafe extern "C" fn(*const u8, usize, *const f64, usize) -> f64,
@@ -329,7 +329,7 @@ pub unsafe extern "C" fn js_bun_tcp_nm_install() {
     js_set_native_bun_tcp_dispatch(js_bun_tcp_native_dispatch);
     js_nm_install_bun();
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_tcp_listen(options: f64) -> i64 {
     let scope = TransientRootScope::enter();
     let options = scope.root_nanbox(options);
@@ -345,7 +345,7 @@ pub unsafe extern "C" fn js_bun_tcp_listen(options: f64) -> i64 {
         1,
     ) as i64);
     perry_ffi::set_closure_capture_f64(callback.get() as *mut RawClosureHeader, 0, owner.get());
-    extern "C" {
+    unsafe extern "C" {
         fn js_node_stream_method_on(owner: i64, event: f64, callback: f64) -> f64;
     }
     let name = scope.root_nanbox(events::string("connection"));
@@ -371,7 +371,7 @@ pub unsafe extern "C" fn js_bun_tcp_listen(options: f64) -> i64 {
     p::own_set(owner.get(), "hostname", events::string(&host));
     p::raw_owner(owner.get())
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_tcp_connect(options: f64) -> *mut Promise {
     let scope = TransientRootScope::enter();
     let options = scope.root_nanbox(options);
@@ -393,7 +393,7 @@ pub unsafe extern "C" fn js_bun_tcp_connect(options: f64) -> *mut Promise {
     }
     promise.get() as *mut Promise
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_tcp_native_dispatch(
     name: *const u8,
     len: usize,

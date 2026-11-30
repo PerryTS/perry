@@ -11,7 +11,7 @@
 //! every ⊤ creation is recorded, and `record` computes FwdReach from the
 //! seeds over the model's edges (`succ`) and the result rules' dsts.
 use super::*;
-use crate::gen::Gen;
+use crate::r#gen::Gen;
 use crate::model::{Cons, Model, NodeId, TOP};
 use std::cell::RefCell;
 use std::collections::BTreeMap;

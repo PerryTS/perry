@@ -1191,12 +1191,12 @@ mod native_shader_tool_tests {
         });
 
         let old = std::env::var_os("PERRY_XCRUN");
-        std::env::set_var("PERRY_XCRUN", &fake_xcrun);
+        unsafe { std::env::set_var("PERRY_XCRUN", &fake_xcrun) };
         let result =
             compile_metallib_for_bundle(&ctx, Some("ios-simulator"), &app_dir, OutputFormat::Json);
         match old {
-            Some(value) => std::env::set_var("PERRY_XCRUN", value),
-            None => std::env::remove_var("PERRY_XCRUN"),
+            Some(value) => unsafe { std::env::set_var("PERRY_XCRUN", value) },
+            None => unsafe { std::env::remove_var("PERRY_XCRUN") },
         }
 
         result.expect("compile metallib");
@@ -1241,8 +1241,8 @@ mod native_shader_tool_tests {
 
         let old_xcrun = std::env::var_os("PERRY_XCRUN");
         let old_log = std::env::var_os("PERRY_FAKE_XCRUN_LOG");
-        std::env::set_var("PERRY_XCRUN", &fake_xcrun);
-        std::env::set_var("PERRY_FAKE_XCRUN_LOG", &log_path);
+        unsafe { std::env::set_var("PERRY_XCRUN", &fake_xcrun) };
+        unsafe { std::env::set_var("PERRY_FAKE_XCRUN_LOG", &log_path) };
         let result = compile_metallib_for_bundle(
             &ctx,
             Some("visionos-simulator"),
@@ -1250,12 +1250,12 @@ mod native_shader_tool_tests {
             OutputFormat::Json,
         );
         match old_xcrun {
-            Some(value) => std::env::set_var("PERRY_XCRUN", value),
-            None => std::env::remove_var("PERRY_XCRUN"),
+            Some(value) => unsafe { std::env::set_var("PERRY_XCRUN", value) },
+            None => unsafe { std::env::remove_var("PERRY_XCRUN") },
         }
         match old_log {
-            Some(value) => std::env::set_var("PERRY_FAKE_XCRUN_LOG", value),
-            None => std::env::remove_var("PERRY_FAKE_XCRUN_LOG"),
+            Some(value) => unsafe { std::env::set_var("PERRY_FAKE_XCRUN_LOG", value) },
+            None => unsafe { std::env::remove_var("PERRY_FAKE_XCRUN_LOG") },
         }
 
         result.expect("compile visionOS metallib");

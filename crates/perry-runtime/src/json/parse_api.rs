@@ -12,7 +12,7 @@ use crate::{js_string_from_bytes, JSValue, StringHeader};
 /// `123` → "123", `true` → "true", etc.), but — unlike `String(x)` — throws a
 /// TypeError for a Symbol argument, matching `ToString(symbol)`. Used by the
 /// `JSON.parse` codegen arm. (#4578)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_json_text_to_string(value: f64) -> *mut StringHeader {
     if unsafe { crate::symbol::js_is_symbol(value) != 0 } {
         crate::collection_iter::throw_type_error("Cannot convert a Symbol value to a string");
@@ -21,7 +21,7 @@ pub extern "C" fn js_json_text_to_string(value: f64) -> *mut StringHeader {
 }
 
 // Anchor so the auto-optimize bitcode rebuild doesn't dead-strip this
-// codegen-only `#[no_mangle]` (see KEEP_RAW_JSON in json/raw_json.rs).
+// codegen-only `#[unsafe(no_mangle)]` (see KEEP_RAW_JSON in json/raw_json.rs).
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_JSON_TEXT_TO_STRING: extern "C" fn(f64) -> *mut StringHeader = js_json_text_to_string;
@@ -38,7 +38,7 @@ static KEEP_JSON_TEXT_TO_STRING: extern "C" fn(f64) -> *mut StringHeader = js_js
 /// # Safety
 ///
 /// `text_ptr` must be null or a Perry-runtime `StringHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_json_parse_or_null(text_ptr: *const StringHeader) -> JSValue {
     if text_ptr.is_null() {
         return JSValue::null();
@@ -516,7 +516,7 @@ pub(crate) fn tape_route_eligible(len: usize, bytes: &[u8]) -> bool {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_json_parse(text_ptr: *const StringHeader) -> JSValue {
     if text_ptr.is_null() {
         throw_syntax_error("Unexpected end of JSON input");
@@ -909,7 +909,7 @@ unsafe fn try_parse_via_tape(text_root: usize, len: usize) -> Option<JSValue> {
 /// On input shape mismatch (top-level isn't an array, records aren't
 /// objects), also falls through to the generic parser. No user-
 /// visible difference from `JSON.parse(blob) as T[]`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_json_parse_typed_array(
     text_ptr: *const StringHeader,
     packed_keys: *const u8,

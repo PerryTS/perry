@@ -4,7 +4,7 @@ use perry_ffi::TransientRootScope;
 /// Drain the pending HTTP-event queue and fire user callbacks. Events remain
 /// in the shared queue until selected so re-entrant event-loop pumps can make
 /// progress on later response chunks (#5783).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_process_pending() -> i32 {
     let owner = perry_ffi::agent_post::current_agent();
     let mut count = 0i32;

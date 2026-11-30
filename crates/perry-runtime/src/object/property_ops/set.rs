@@ -1320,7 +1320,7 @@ pub(crate) fn receiver_super_parent_class_id(receiver: f64) -> Option<u32> {
 
 /// `super[key] = value` for class methods. The property lookup starts at the
 /// parent prototype, but writes use the current `this` as Receiver.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_super_put_value_set(
     parent_class_id: u32,
     key: f64,

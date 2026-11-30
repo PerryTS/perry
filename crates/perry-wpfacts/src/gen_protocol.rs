@@ -4,8 +4,8 @@
 //! and GetIterator contribute to the model. Split from `gen_expr.rs` (file
 //! size cap); the methods stay on `Gen`.
 
-use crate::gen::{Fx, Gen};
 use crate::model::*;
+use crate::r#gen::{Fx, Gen};
 
 impl<'a> Gen<'a> {
     /// `await v` / promise adoption: the value itself (non-thenables), the

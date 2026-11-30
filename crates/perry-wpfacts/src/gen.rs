@@ -151,9 +151,9 @@ pub(crate) enum PendingWalk<'a> {
     ),
     Fields(u32, &'a perry_hir::Class),
     /// A closure's body (its emitted definition) in its creation context.
-    Closure(crate::gen::Fx, &'a perry_hir::Expr),
+    Closure(crate::r#gen::Fx, &'a perry_hir::Expr),
     #[cfg(test)]
-    OwnedClosure(crate::gen::Fx, Box<perry_hir::Expr>),
+    OwnedClosure(crate::r#gen::Fx, Box<perry_hir::Expr>),
     /// A module only `import()` loads: its body runs once an `import()`
     /// site a body that can run holds names it (or a module it loads
     /// imports it).
@@ -793,6 +793,7 @@ impl<'a> Gen<'a> {
         m.cjs_unknown = cjs_unknown_path;
         m.cjs_cache = m.node_l("CJSCACHE");
         m.cjs_ext = m.node_l("CJSEXT");
+        m.import_hook_url = m.node_l("IMPORTHOOKURL");
         // An ESM entry installs no main record: `require.main` is undefined.
         m.cjs_main = m.node_l("CJSMAIN");
         m.add_prim(m.cjs_main, prim::UNDEF);
@@ -1089,8 +1090,13 @@ impl<'a> Gen<'a> {
                 // is another unit.
                 // A module the realm declares (`builtin_module_tok`: its
                 // namespace object) is no unseen code either.
+                // An unresolved import (UNRES-IMPORT) is no module at all: no
+                // file backs it, nothing loads one at run time, so it runs no
+                // code and writes no global; its binding is the value the
+                // compiled program binds (`unresolved_import_value`).
                 if target.is_none()
                     && !self.m.unit_mode
+                    && !self.unresolved_import(imp)
                     && !crate::builtins::is_builtin_module(&imp.source)
                     && crate::builtins::builtin_module_tok(&mut self.m, &imp.source).is_none()
                 {
@@ -1163,7 +1169,12 @@ impl<'a> Gen<'a> {
                             self.m.edge(v, n);
                             (local.clone(), n)
                         }
-                        // Native / unresolved modules: ⊤ values.
+                        (ImportSpecifier::Namespace { local }, None)
+                            if self.unresolved_import(imp) =>
+                        {
+                            (local.clone(), self.unresolved_import_value(local))
+                        }
+                        // Native modules and files outside the program: ⊤ values.
                         (ImportSpecifier::Namespace { local }, None) => {
                             let why =
                                 format!("import from native/unresolved module {}", imp.source);

@@ -448,7 +448,7 @@ pub(super) fn attach_module_cjs_constructor_statics(module_value: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let module = scope.root_nanbox_f64(module_value);
     macro_rules! set_static {
-        ($name:expr, $value:expr) => {{
+        ($name:expr_2021, $value:expr_2021) => {{
             let property = scope.root_nanbox_f64($value);
             crate::closure::closure_set_dynamic_prop(
                 crate::value::js_nanbox_get_pointer(module.get_nanbox_f64()) as usize,

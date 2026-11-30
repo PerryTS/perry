@@ -55,7 +55,7 @@
 use std::os::raw::c_int;
 
 #[cfg(target_vendor = "apple")]
-extern "C" {
+unsafe extern "C" {
     /// `_setjmp(3)` — the fast, signal-state-skipping variant. The
     /// Mach-O linker symbol is `__setjmp` (the leading `_` is the
     /// C ABI prefix that Rust adds automatically on Apple). Verified
@@ -66,7 +66,7 @@ extern "C" {
 
 #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
 #[link(name = "libvcruntime")]
-extern "C" {
+unsafe extern "C" {
     /// MSVC implements ARM64 `setjmp` as a compiler intrinsic. Clang lowers
     /// the public `_setjmp` spelling to `__intrinsic_setjmpex`, passing the
     /// current frame as a hidden second argument. Rust does not perform that
@@ -87,7 +87,7 @@ extern "C" {
     not(target_vendor = "apple"),
     not(all(target_os = "windows", target_arch = "aarch64"))
 ))]
-extern "C" {
+unsafe extern "C" {
     /// `setjmp(3)`. On glibc Linux this already doesn't save the
     /// signal mask, so it's the same fast path we want.
     ///

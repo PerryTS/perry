@@ -51,7 +51,7 @@ pub mod widgets;
 pub mod window;
 pub mod ws;
 
-// `pub use` re-exports keep every `#[no_mangle]` symbol on the same final
+// `pub use` re-exports keep every `#[unsafe(no_mangle)]` symbol on the same final
 // linker name as before the topical split. The exports themselves live in
 // `ffi/*.rs` — see each submodule for the original section grouping.
 pub use ffi::*;
@@ -60,7 +60,7 @@ pub use ffi::*;
 // JNI lifecycle
 // =============================================================================
 
-extern "C" {
+unsafe extern "C" {
     fn __android_log_print(prio: i32, tag: *const u8, fmt: *const u8, ...) -> i32;
     fn mallopt(param: i32, value: i32) -> i32;
 }
@@ -78,7 +78,7 @@ extern "C" {
 /// `M_BIONIC_SET_HEAP_TAGGING_LEVEL = -204`, level `0` = no tagging.
 #[cfg(target_os = "android")]
 #[used]
-#[link_section = ".init_array"]
+#[unsafe(link_section = ".init_array")]
 static PERRY_DISABLE_MTE_CTOR: extern "C" fn() = {
     extern "C" fn ctor() {
         unsafe {
@@ -142,7 +142,7 @@ pub(crate) fn catch_panic_void(name: &str, f: impl FnOnce() + std::panic::Unwind
 /// `console.log`, `console.error` and the runtime's own warnings vanish.
 /// Pipe both into logcat (tag "Perry", one line per entry).
 fn redirect_stdio_to_logcat() {
-    extern "C" {
+    unsafe extern "C" {
         fn pipe(fds: *mut i32) -> i32;
         fn dup2(old: i32, new: i32) -> i32;
         fn read(fd: i32, buf: *mut std::ffi::c_void, n: usize) -> isize;
@@ -188,7 +188,7 @@ fn redirect_stdio_to_logcat() {
 }
 
 /// Called by the JVM when the native library is loaded via System.loadLibrary().
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn JNI_OnLoad(
     vm: *mut jni::sys::JavaVM,
     _reserved: *mut std::ffi::c_void,
@@ -237,7 +237,7 @@ pub extern "C" fn JNI_OnLoad(
 
 /// Called from PerryActivity after the native library is loaded.
 /// Initializes the JNI cache on the calling thread.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInit(
     mut env: jni::EnvUnowned,
     _class: jni::objects::JClass,
@@ -259,7 +259,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInit(
 }
 
 /// Called from PerryActivity when the Activity is being destroyed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeShutdown(
     _env: jni::EnvUnowned,
     _class: jni::objects::JClass,
@@ -272,13 +272,13 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeShutdown(
 /// `onLowMemory` and the severe `onTrimMemory` levels map to `2` (full
 /// collect + trigger clamp), lighter trims to `1` (minor collect). Runs on
 /// the Activity's main thread, which owns the JS arena.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeMemoryPressure(
     _env: jni::EnvUnowned,
     _class: jni::objects::JClass,
     level: jni::sys::jint,
 ) {
-    extern "C" {
+    unsafe extern "C" {
         // perry-runtime's OS-memory-pressure entry point: level 1 =
         // collect-if-safe (minor), level 2+ = full collect + clamp trigger.
         fn js_gc_memory_pressure(level: u32) -> u32;
@@ -289,14 +289,14 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeMemoryPressure(
 }
 
 #[cfg(not(test))]
-extern "C" {
+unsafe extern "C" {
     fn main() -> i32;
 }
 
 // js_stdlib_init_dispatch and js_stdlib_process_pending — now provided by perry-runtime
 
 #[cfg(not(test))]
-extern "C" {
+unsafe extern "C" {
     fn perry_host_keeps_thread_after_main();
 }
 
@@ -304,7 +304,7 @@ extern "C" {
 /// This wraps the compiler-generated `main()` function as a JNI method on PerryBridge,
 /// so the Activity doesn't need its own native method (which would require package-specific JNI names).
 #[cfg(not(test))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeMain(
     _env: jni::EnvUnowned,
     _class: jni::objects::JClass,

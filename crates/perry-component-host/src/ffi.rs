@@ -121,7 +121,7 @@ fn respond(out: *mut Buffer, result: Result<Vec<u8>>) -> i32 {
 /// still owned by the caller and not previously freed. No references to its
 /// bytes may be used after this call.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_buffer_drop(buffer: Buffer) {
     if !buffer.data.is_null() {
         drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(
@@ -137,7 +137,7 @@ pub unsafe extern "C" fn perry_component_host_buffer_drop(buffer: Buffer) {
 /// must be null or aligned, exclusively writable `Buffer` storage. Release any
 /// returned buffer exactly once with `perry_component_host_buffer_drop`.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_run_command(
     wasm: *const u8,
     wasm_len: usize,
@@ -176,7 +176,7 @@ impl Drop for Reply {
 /// unwind across the C boundary. Use the returned handle on its owning thread
 /// (except interrupt) and release it exactly once with the matching drop entry.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_new(
     wasm: *const u8,
     wasm_len: usize,
@@ -379,7 +379,7 @@ unsafe fn bridge<'a>(handle: *mut c_void) -> Result<&'a Bridge> {
 /// exclusively writable `Buffer` storage. Callback context must be live. Free
 /// a returned buffer exactly once through this engine's buffer-drop entry.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_call(
     handle: *mut c_void,
     interface: *const u8,
@@ -415,7 +415,7 @@ pub unsafe extern "C" fn perry_component_host_call(
 /// valid through disposal. `out` must be null or aligned, exclusively writable
 /// `Buffer` storage; release returned buffers through this engine.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_dispose(
     handle: *mut c_void,
     context: u64,
@@ -465,7 +465,7 @@ pub unsafe extern "C" fn perry_component_host_dispose(
 /// for `len` bytes, and callback context must be live. `out` must be null or
 /// aligned, exclusively writable `Buffer` storage; free replies through this engine.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_resource_drop(
     handle: *mut c_void,
     token: *const u8,
@@ -498,7 +498,7 @@ pub unsafe extern "C" fn perry_component_host_resource_drop(
 /// allocated until this call returns. This entry may run concurrently with
 /// execution; it must not race bridge destruction.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_interrupt(handle: *mut c_void) {
     if let Ok(bridge) = bridge(handle) {
         bridge.interrupt.interrupt();
@@ -513,7 +513,7 @@ pub unsafe extern "C" fn perry_component_host_interrupt(handle: *mut c_void) {
 /// for `len` bytes and callback context must be live. `out` must be null or
 /// aligned, exclusively writable `Buffer` storage; free replies through this engine.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_resource_collect(
     handle: *mut c_void,
     request: *const u8,
@@ -553,7 +553,7 @@ pub unsafe extern "C" fn perry_component_host_resource_collect(
 /// Call on its owning thread only after all calls and interrupts have returned.
 /// No pointer to the bridge may be used after this call.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_drop(handle: *mut c_void) {
     if !handle.is_null() {
         let bridge = Box::from_raw(handle.cast::<Bridge>());
@@ -589,12 +589,12 @@ perry_abi::component_host_entry_points!(ops);
 mod tests;
 
 #[cfg(not(test))]
-extern "C" {
+unsafe extern "C" {
     fn js_runtime_set_component_host_ops(ops: *const ComponentHostOps);
     fn js_runtime_component_io_ops() -> *const perry_abi::component_io::Ops;
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_component_host_register() {
     #[cfg(not(test))]
     unsafe {

@@ -67,11 +67,11 @@ const fn fixture() -> RealmFixture {
 }
 
 #[used]
-#[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_realm")]
-#[cfg_attr(target_os = "windows", link_section = ".perryrealm$m")]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_realm"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryrealm$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows")),
-    link_section = "perry_realm"
+    unsafe(link_section = "perry_realm")
 )]
 static mut FIXTURE: RealmFixture = fixture();
 
@@ -88,11 +88,11 @@ struct KeyListFixture {
 }
 
 #[used]
-#[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_realm")]
-#[cfg_attr(target_os = "windows", link_section = ".perryrealm$m")]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_realm"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryrealm$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows")),
-    link_section = "perry_realm"
+    unsafe(link_section = "perry_realm")
 )]
 static mut KEY_LIST: KeyListFixture = KeyListFixture {
     gc: GcHeader {

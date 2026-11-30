@@ -800,14 +800,14 @@ fn write_gc_step_result(out: *mut JsGcStepResult, result: JsGcStepResult) -> u32
     result.status
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_step_work_units(work_units: u64, out: *mut JsGcStepResult) -> u32 {
     let work_units = usize::try_from(work_units).unwrap_or(usize::MAX);
     let result = gc_budgeted_step_work_units_inner(work_units).with_debt();
     write_gc_step_result(out, result)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_step_us(budget_us: u64, out: *mut JsGcStepResult) -> u32 {
     crate::snap_funnel!(Gc);
     if budget_us == 0 {
@@ -825,13 +825,13 @@ pub extern "C" fn js_gc_step_us(budget_us: u64, out: *mut JsGcStepResult) -> u32
     write_gc_step_result(out, result.with_debt())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_step_status(out: *mut JsGcStepResult) -> u32 {
     let result = gc_budgeted_status_result().with_debt();
     write_gc_step_result(out, result)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_safepoint(out: *mut JsGcStepResult) -> u32 {
     let result = gc_runtime_safepoint();
     write_gc_step_result(out, result)

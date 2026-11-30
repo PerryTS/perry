@@ -103,7 +103,7 @@ pub(crate) fn bear(birth: &ClosureBirth, sources: BirthSources<'_>) -> Option<*m
 /// Bear `count` closures and store each into its scope slot,
 /// `dest_slot` of the scope object in source `dest_source`, with the write
 /// barrier a scope store takes (`scope_env::access::write_bits`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_closure_births_to_scope(
     births: *const ClosureBirth,
     count: u32,

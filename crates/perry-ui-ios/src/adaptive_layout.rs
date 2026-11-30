@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicI64, Ordering};
 
-extern "C" {
+unsafe extern "C" {
     fn js_object_alloc(class_id: u32, field_count: u32) -> *mut c_void;
     fn js_object_set_field_by_name(
         obj: *mut c_void,
@@ -401,7 +401,7 @@ pub(crate) fn notify_if_changed() {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ios_get_layout_environment() -> i64 {
     let snapshot = current_snapshot().unwrap_or(LayoutSnapshot {
         width: 0.0,
@@ -425,7 +425,7 @@ pub extern "C" fn perry_ios_get_layout_environment() -> i64 {
     unsafe { snapshot_object(&snapshot) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ios_on_layout_change(callback: f64) -> i64 {
     let id = NEXT_LISTENER_ID.fetch_add(1, Ordering::Relaxed);
     LISTENERS.with(|listeners| {
@@ -437,7 +437,7 @@ pub extern "C" fn perry_ios_on_layout_change(callback: f64) -> i64 {
     id
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ios_off_layout_change(subscription: f64) {
     if subscription.is_finite() && subscription > 0.0 {
         LISTENERS.with(|listeners| {

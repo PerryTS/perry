@@ -3,7 +3,7 @@
 use super::payload_transport::{boxed_addr, raw_owner, undefined};
 use perry_ffi::{JsThis, JsValue, RawClosureHeader, TransientRootScope};
 
-extern "C" {
+unsafe extern "C" {
     fn js_perry_event_emit_span_rooted(
         scope: usize,
         resource: usize,

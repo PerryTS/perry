@@ -693,7 +693,7 @@ pub fn repl_mode_strict() -> f64 {
     repl_mode_symbol("nodejs.repl.mode.strict")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_repl_start(options: f64) -> f64 {
     js_repl_repl_server_new(options)
 }
@@ -706,7 +706,7 @@ pub extern "C" fn js_repl_start(options: f64) -> f64 {
 /// `context` lookups, and a single `+`. Perry is AOT-compiled, so a
 /// real eval loop would need an embedded interpreter; until that
 /// exists this stays flagged `stub: true` in the API manifest.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_repl_repl_server_new(options: f64) -> f64 {
     crate::error::stub_warn_or_throw(
         "repl.start",
@@ -776,7 +776,7 @@ pub extern "C" fn js_repl_repl_server_new(options: f64) -> f64 {
     server_value
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_repl_recoverable_new(err: f64) -> f64 {
     let empty = crate::string::js_string_from_bytes(b"".as_ptr(), 0);
     let recoverable = crate::error::js_syntaxerror_new(empty);

@@ -1077,7 +1077,7 @@ pub(super) fn promote_cpu_baseline_env(args: &CompileArgs) {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        std::env::set_var("PERRY_TARGET_CPU", march);
+        unsafe { std::env::set_var("PERRY_TARGET_CPU", march) };
         return;
     }
     if std::env::var_os("PERRY_TARGET_CPU").is_some() {
@@ -1101,7 +1101,7 @@ pub(super) fn promote_cpu_baseline_env(args: &CompileArgs) {
             Some(if tuning { "native" } else { "generic" }.to_string())
         });
     if let Some(march) = march {
-        std::env::set_var("PERRY_TARGET_CPU", march);
+        unsafe { std::env::set_var("PERRY_TARGET_CPU", march) };
     }
 }
 

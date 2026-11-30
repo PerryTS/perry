@@ -1268,7 +1268,9 @@ fn bigint_number_parts_exact(
 /// paid only by calls that actually asked for a locale or options.
 pub(crate) fn number_to_locale_string(value: f64, locales: f64, options: f64) -> *mut StringHeader {
     let nf_obj_value = make_instance(std::ptr::null(), KIND_NUMBER, locales, options);
-    let nf_obj = object_ptr_from_value(nf_obj_value).expect("make_instance returns a valid object");
+    let nf_obj = slot_holder(
+        object_ptr_from_value(nf_obj_value).expect("make_instance returns a valid object"),
+    );
     let out = format_number_instance(nf_obj, nf_coerce_number(value));
     js_string_from_bytes(out.as_ptr(), out.len() as u32)
 }
@@ -1283,7 +1285,9 @@ pub(crate) fn bigint_to_locale_string(value: f64, locales: f64, options: f64) ->
     let abs_digits = digits.strip_prefix('-').unwrap_or(digits).to_string();
 
     let nf_obj_value = make_instance(std::ptr::null(), KIND_NUMBER, locales, options);
-    let nf_obj = object_ptr_from_value(nf_obj_value).expect("make_instance returns a valid object");
+    let nf_obj = slot_holder(
+        object_ptr_from_value(nf_obj_value).expect("make_instance returns a valid object"),
+    );
     let r = nf_load(nf_obj);
 
     let out = if r.style == "decimal" && r.notation == "standard" {
@@ -1431,30 +1435,12 @@ pub(crate) extern "C" fn number_format_resolved_options_thunk(
     number_format_resolved_options_object(obj)
 }
 
-pub(crate) extern "C" fn number_format_bound_resolved_options_thunk(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    let obj = captured_intl_object(closure, "resolvedOptions", KIND_NUMBER);
-    number_format_resolved_options_object(obj)
-}
-
 pub(crate) extern "C" fn number_format_to_parts_thunk(
     _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
     value: f64,
 ) -> f64 {
     let obj = this_intl_object(this, "formatToParts", KIND_NUMBER);
-    let number = nf_coerce_number(value);
-    parts_to_js_array(&number_instance_parts(obj, number))
-}
-
-pub(crate) extern "C" fn number_format_bound_to_parts_thunk(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-    value: f64,
-) -> f64 {
-    let obj = captured_intl_object(closure, "formatToParts", KIND_NUMBER);
     let number = nf_coerce_number(value);
     parts_to_js_array(&number_instance_parts(obj, number))
 }

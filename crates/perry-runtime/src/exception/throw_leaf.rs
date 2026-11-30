@@ -163,7 +163,7 @@ pub fn throw_program_value(v: f64) -> ! {
 // C ABI (`perry_ffi::throw_program_value`). `C-unwind` for the same reason as
 // `js_throw`: the throw may leave through the system unwinder.
 crate::fn_info!(#[realm(throws = passes(0))] declare
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_throw_program_value(v: f64) -> ! {
     throw_program_value(v)
 }

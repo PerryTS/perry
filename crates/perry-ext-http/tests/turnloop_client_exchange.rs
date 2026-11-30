@@ -57,7 +57,7 @@ mod test_async_shims;
 /// `#[cfg(test)]` for the lib test binary; an integration binary links the
 /// non-test lib, so it supplies the same stubs here. Nothing in this test
 /// reaches the Bun server.
-#[no_mangle]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn js_bun_http_request_from_json(
     _snapshot: *const perry_ffi::StringHeader,
 ) -> f64 {
@@ -65,7 +65,7 @@ unsafe extern "C" fn js_bun_http_request_from_json(
     f64::from_bits(0x7FFC_0000_0000_0001)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn js_bun_http_response_snapshot_json(
     _response_handle: f64,
 ) -> *mut perry_ffi::StringHeader {
@@ -73,7 +73,7 @@ unsafe extern "C" fn js_bun_http_response_snapshot_json(
 }
 
 // All requests and Agents below use their actual public app records.
-extern "C" {
+unsafe extern "C" {
     fn js_http_agent_new(options: f64) -> i64;
 }
 fn undefined() -> f64 {

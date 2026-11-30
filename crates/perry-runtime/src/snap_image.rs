@@ -105,7 +105,7 @@ fn executable_tls_size() -> (usize, usize) {
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_snap_image_begin(
     _tls_data_lo: usize,
     _tls_data_hi: usize,
@@ -138,7 +138,7 @@ pub extern "C" fn js_snap_image_begin(
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[unsafe(naked)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_snap_image_cut() {
     crate::gc::offering_entry_asm!(0, js_snap_image_cut_from)
 }

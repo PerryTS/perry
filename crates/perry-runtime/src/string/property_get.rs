@@ -2,7 +2,7 @@
 use super::{canonical_string_index, js_string_index_get, short_string_index_get};
 use crate::value::JSValue;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_index_get_boxed(value: f64, key: f64) -> f64 {
     let receiver = JSValue::from_bits(value.to_bits());
     if !receiver.is_any_string() {

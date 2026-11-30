@@ -47,7 +47,7 @@ fn is_site_receiver(recv: f64) -> bool {
 ///
 /// # Safety
 /// `args_ptr` holds `argc` values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub unsafe extern "C-unwind" fn js_method_call_slow(
     site_id: u64,
@@ -117,7 +117,7 @@ pub unsafe extern "C-unwind" fn js_method_call_slow(
 /// # Safety
 /// `dir` is this agent's ordinary directory or `PERRY_EMPTY_SHAPE_DIR`;
 /// `key_bits`/`hash` are the site's key atom and its hash.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_method_lookup(
     dir: *const u8,
     recv: f64,
@@ -163,7 +163,7 @@ pub unsafe extern "C-unwind" fn js_method_lookup(
 ///
 /// # Safety
 /// `id` is a dispatch id or a NaN-boxed key.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_method_prepare(recv: f64, id: i64) -> f64 {
     prepare(recv, id)
 }
@@ -275,7 +275,7 @@ unsafe fn prepare(recv: f64, method_id: i64) -> f64 {
 ///
 /// # Safety
 /// `args_ptr` holds `argc` values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_method_call_split(
     value: f64,
     site_id: u64,
@@ -516,7 +516,7 @@ unsafe fn primitive_chain_has_accessor(recv: f64, name: &[u8]) -> bool {
 ///
 /// # Safety
 /// `args_ptr` holds `argc` values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_method_call_value(
     func: f64,
     recv: f64,
@@ -567,7 +567,7 @@ pub unsafe extern "C-unwind" fn js_method_call_value(
 ///
 /// # Safety
 /// `args` is null or a live array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_method_call_value_apply(func: f64, recv: f64, args: i64) -> f64 {
     let arr = args as *const crate::array::ArrayHeader;
     let len = if arr.is_null() {
@@ -751,7 +751,7 @@ unsafe fn function_receiver_inherited_get(
 /// Arguments must be order-free and `argc <= 2`. The receiver's existing
 /// Array shape proves no own method or custom prototype; every other case
 /// retains the ordinary dispatcher in this one shared operation helper.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_array_slice_method(
     recv: f64,
     start: f64,

@@ -495,6 +495,32 @@ fn unborn_lazy_child_constructor_reports_its_parent() {
     }
 }
 
+/// An unborn lazy interface child's `__proto__` and its parent's statics read
+/// through the link its birth makes, as `Object.getPrototypeOf` does.
+#[test]
+fn unborn_lazy_child_reads_reach_its_parent() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    js_get_global_this();
+    let read = |name: &str, key: &str| {
+        let ctor = js_get_global_this_builtin_value(name.as_ptr(), name.len());
+        js_object_get_field_by_name_f64(
+            crate::value::js_nanbox_get_pointer(ctor) as *const ObjectHeader,
+            crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32),
+        )
+    };
+    let event = js_get_global_this_builtin_value("Event".as_ptr(), 5);
+    assert_eq!(
+        read("CustomEvent", "AT_TARGET"),
+        2.0,
+        "CustomEvent.AT_TARGET"
+    );
+    assert_eq!(
+        read("MessageEvent", "__proto__").to_bits(),
+        event.to_bits(),
+        "MessageEvent.__proto__ === Event"
+    );
+}
+
 /// Two-phase realm, stage 1: the "realm complete" predicate is false on a
 /// thread without a realm and true once `js_get_global_this` returned (the
 /// two phases run back to back); the complete entry returns the one global.

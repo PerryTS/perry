@@ -8,7 +8,7 @@ mod keyed;
 mod radix;
 pub use keyed::js_array_sort_key_order;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_sort_numeric_order(
     arr: *mut ArrayHeader,
     comparator: *const ClosureHeader,

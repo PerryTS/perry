@@ -2,8 +2,8 @@
 //! results, property definition, descriptors, JSON values, error objects,
 //! runtime glue, CommonJS factory slots).
 
-use crate::gen::{Fx, Gen};
 use crate::model::*;
+use crate::r#gen::{Fx, Gen};
 use perry_hir::Expr;
 
 impl<'a> Gen<'a> {
@@ -379,7 +379,7 @@ impl<'a> Gen<'a> {
             // A fresh plain Array of exactly its arguments, in order: what
             // codegen lowers the glue to (`js_array_record_literal` allocates
             // an Array and pushes each value), so it is `Expr::Array` of the
-            // arguments (gen_expr.rs), its elements the array's field_any.
+            // arguments (gen_expr/literals.rs), its elements the array's field_any.
             "arrayRecordLiteral" => self.new_dense_arr_from(fx.module, "record", &args),
             "iteratorNextMethod" => {
                 let Some(it) = arg(0) else {
@@ -606,6 +606,11 @@ impl<'a> Gen<'a> {
                     // cell every CommonJS unit would read every unit's
                     // registry writes for a field its code rarely reads
                     // (opencode: 14879 units, 1929 writes each).
+                    // The rest of the link, the parent being whatever the
+                    // program's cache holds under the requiring path, and
+                    // the push onto its `children`: `builtins::cjs_linked`.
+                    let linked = crate::builtins::cjs_linked(&mut self.m);
+                    self.m.edge(record, linked);
                     let pa = self.m.atom("parent");
                     let (_, stand_in) = self.bobj(fx.module, "CjsParent");
                     if self.unit_in.is_some() {

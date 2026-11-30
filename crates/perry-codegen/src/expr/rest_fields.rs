@@ -243,7 +243,7 @@ fn class_lane_mask(ctx: &FnCtx<'_>, cid: u32) -> Option<u32> {
     names.extend(
         ctx.class_ids
             .iter()
-            .filter(|(name, &id)| id == cid && ctx.classes.contains_key(*name))
+            .filter(|&(ref name, &id)| id == cid && ctx.classes.contains_key(*name))
             .map(|(name, _)| name.clone()),
     );
     let mut mask: Option<u32> = None;
@@ -724,7 +724,7 @@ fn class_guard(ctx: &FnCtx<'_>, property: &str) -> Option<(Vec<u32>, u32)> {
         let name = wpfacts_access::class_name_of(ctx, cid).or_else(|| {
             ctx.class_ids
                 .iter()
-                .find(|(name, &id)| id == cid && ctx.classes.contains_key(*name))
+                .find(|&(ref name, &id)| id == cid && ctx.classes.contains_key(*name))
                 .map(|(name, _)| name.clone())
         })?;
         let class = ctx.classes.get(&name)?;

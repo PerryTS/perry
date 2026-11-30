@@ -9,7 +9,7 @@ use super::*;
 
 /// Lower `src` the way the compiler does (the patched-builtins scan
 /// first), then solve the whole program.
-fn solved(src: &str) -> crate::gen::Gen<'static> {
+fn solved(src: &str) -> crate::r#gen::Gen<'static> {
     let ast = Box::leak(Box::new(
         perry_parser::parse_typescript(src, "t.ts").expect("parses"),
     ));
@@ -19,7 +19,7 @@ fn solved(src: &str) -> crate::gen::Gen<'static> {
     let hir = perry_hir::lower_module(ast, "t", "t.ts");
     perry_hir::clear_patched_builtins();
     let hir = Box::leak(Box::new(hir.expect("lowers")));
-    let mut g = crate::gen::Gen::new(vec![("t.ts", &*hir)], false, false);
+    let mut g = crate::r#gen::Gen::new(vec![("t.ts", &*hir)], false, false);
     g.m.max_work = 50_000_000;
     g.register_all();
     g.link_exports();

@@ -175,7 +175,7 @@ fn target_callable_at_creation(target: f64) -> bool {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_proxy_new(target: f64, handler: f64) -> f64 {
     #[cfg(perry_contract_checks)]
     crate::contracts::hard_value(target, "new Proxy");
@@ -237,7 +237,7 @@ pub extern "C" fn js_proxy_new(target: f64, handler: f64) -> f64 {
 /// become null) so the graphs they root can be collected; every trap path
 /// throws the revoked-proxy TypeError off the `revoked` flag before reading
 /// either slot. Idempotent.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_proxy_revoke(proxy_boxed: f64) {
     if let Some(id) = lookup(proxy_boxed) {
         unsafe {
@@ -258,7 +258,7 @@ pub extern "C" fn js_proxy_revoke(proxy_boxed: f64) {
 }
 
 /// Query whether `proxy_boxed` is a currently-revoked proxy. Returns 1 if so.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_proxy_is_revoked(proxy_boxed: f64) -> i32 {
     if let Some(id) = lookup(proxy_boxed) {
         return entry(id)
@@ -269,7 +269,7 @@ pub extern "C" fn js_proxy_is_revoked(proxy_boxed: f64) -> i32 {
 }
 
 /// Query whether the given NaN-boxed value is a Proxy instance. Returns 1/0.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_proxy_is_proxy(value: f64) -> i32 {
     if lookup(value).is_some() {
         1
@@ -316,7 +316,7 @@ pub(crate) fn proxy_wraps_callable(value: f64) -> bool {
 /// Return the proxy's target (for Proxy.revocable.proxy revocation checks).
 /// A revoked proxy's target slot is detached (0 bits) — report it as
 /// `undefined`, the same "no target" convention non-proxies get.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_proxy_target(proxy_boxed: f64) -> f64 {
     if let Some(id) = lookup(proxy_boxed) {
         return entry(id)
@@ -329,7 +329,7 @@ pub extern "C" fn js_proxy_target(proxy_boxed: f64) -> f64 {
 
 /// Return the proxy's handler for `util.inspect(..., { showProxy: true })`.
 /// A revoked proxy's handler slot is detached (0 bits) — report `undefined`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_proxy_handler(proxy_boxed: f64) -> f64 {
     if let Some(id) = lookup(proxy_boxed) {
         return entry(id)
@@ -439,7 +439,7 @@ pub(crate) fn proxy_target_class_id(mut value: f64) -> Option<u32> {
 /// Unlike the destructuring fast-path in `stmt.rs`, this builds a real heap
 /// object so `typeof rec.revoke === "function"`, `rec.proxy.a` forwards, and
 /// the revoke function can be stored/aliased and still work.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_proxy_revocable(target: f64, handler: f64) -> f64 {
     // Reuse `js_proxy_new` so the same object-argument validation applies.
     let proxy = js_proxy_new(target, handler);
@@ -481,7 +481,7 @@ pub extern "C" fn js_proxy_revocable(target: f64, handler: f64) -> f64 {
 static KEEP_PROXY_REVOCABLE: extern "C" fn(f64, f64) -> f64 = js_proxy_revocable;
 
 // #2762: retention anchors for the Reflect-specific extensibility entry points.
-// These `#[no_mangle]` fns are emitted only by codegen (no Rust caller in the
+// These `#[unsafe(no_mangle)]` fns are emitted only by codegen (no Rust caller in the
 // crate graph), so the auto-optimize whole-program LLVM bitcode rebuild would
 // otherwise internalize and dead-strip them. See node_stream_keepalive.rs.
 #[cfg(feature = "keepalive-anchors")]

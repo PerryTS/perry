@@ -37,12 +37,12 @@
 //! `%IteratorPrototype%[@@iterator]` (27.1.4.1), which returns the generator
 //! itself, or GetIterator throws: the object is never born, and what the
 //! site returns is the source's value, which reaches the local as itself.
-//! With interpreted code in the program nothing is claimed.
+//! Interpreted code is no gate (owner rule 2026-11-29).
 
 use crate::bindings::ModuleBindings;
-use crate::gen::Gen;
 use crate::model::{Model, NodeId, TmplKind, Tok, TokKind, TOP};
 use crate::pts::{FxHashMap, FxHashSet};
+use crate::r#gen::Gen;
 
 const UNDEF: u16 = crate::model::prim::UNDEF;
 const NULL: u16 = crate::model::prim::NULL;
@@ -153,12 +153,11 @@ fn unborn_iterator(
 pub(crate) fn collect(
     g: &Gen<'_>,
     bindings: &mut [ModuleBindings],
-    interpreted: bool,
     sabotage: bool,
     mut probe: Option<&mut Vec<String>>,
 ) {
     let m = &g.m;
-    if !enabled() || m.aborted || m.unit_mode || interpreted {
+    if !enabled() || m.aborted || m.unit_mode {
         return;
     }
     // A marker stands for values that are not in the node that holds it.

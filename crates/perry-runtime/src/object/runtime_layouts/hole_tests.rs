@@ -18,8 +18,8 @@ fn fail(line: u32, what: String, note: &str) {
     FAILURES.with(|f| f.borrow_mut().push(msg));
 }
 macro_rules! soft_eq {
-    ($a:expr, $b:expr) => { soft_eq!($a, $b, "") };
-    ($a:expr, $b:expr, $($m:tt)+) => {{
+    ($a:expr_2021, $b:expr_2021) => { soft_eq!($a, $b, "") };
+    ($a:expr_2021, $b:expr_2021, $($m:tt)+) => {{
         let (a, b) = (&$a, &$b);
         if a != b {
             fail(line!(), format!("{:?} != {:?}", a, b), &format!($($m)+));
@@ -27,8 +27,8 @@ macro_rules! soft_eq {
     }};
 }
 macro_rules! soft_ne {
-    ($a:expr, $b:expr) => { soft_ne!($a, $b, "") };
-    ($a:expr, $b:expr, $($m:tt)+) => {{
+    ($a:expr_2021, $b:expr_2021) => { soft_ne!($a, $b, "") };
+    ($a:expr_2021, $b:expr_2021, $($m:tt)+) => {{
         let (a, b) = (&$a, &$b);
         if a == b {
             fail(line!(), format!("{:?} == {:?}", a, b), &format!($($m)+));
@@ -36,8 +36,8 @@ macro_rules! soft_ne {
     }};
 }
 macro_rules! soft {
-    ($c:expr) => { soft!($c, "") };
-    ($c:expr, $($m:tt)+) => {{
+    ($c:expr_2021) => { soft!($c, "") };
+    ($c:expr_2021, $($m:tt)+) => {{
         if !$c {
             fail(line!(), stringify!($c).to_string(), &format!($($m)+));
         }
@@ -93,11 +93,14 @@ runtime_layout!(
 
 // Same key schema, carried by a compiler-owned class family.
 #[used(linker)]
-#[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_layouts")]
-#[cfg_attr(target_os = "windows", link_section = ".perrylay$m")]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__DATA,__perry_layouts")
+)]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perrylay$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
-    link_section = "perry_layouts"
+    unsafe(link_section = "perry_layouts")
 )]
 static mut CLASS_HOLEY: PerryLayoutDesc = PerryLayoutDesc {
     image_keys: std::ptr::null_mut(),
@@ -146,11 +149,14 @@ runtime_layout!(
 
 // Identical key geometry in an ordinary runtime layout is not family authority.
 #[used(linker)]
-#[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_litlay")]
-#[cfg_attr(target_os = "windows", link_section = ".perrylit$m")]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__DATA,__perry_litlay")
+)]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perrylit$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
-    link_section = "perry_literal_layouts"
+    unsafe(link_section = "perry_literal_layouts")
 )]
 static mut LITERAL_FAMILY: PerryLayoutDesc = PerryLayoutDesc {
     image_keys: std::ptr::null_mut(),
@@ -884,11 +890,14 @@ mod first_birth {
     static INDEX: [u32; 4] = layout_index(&ATOMS);
 
     #[used(linker)]
-    #[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_litlay")]
-    #[cfg_attr(target_os = "windows", link_section = ".perrylit$m")]
+    #[cfg_attr(
+        target_vendor = "apple",
+        unsafe(link_section = "__DATA,__perry_litlay")
+    )]
+    #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrylit$m"))]
     #[cfg_attr(
         not(any(target_vendor = "apple", target_os = "windows")),
-        link_section = "perry_literal_layouts"
+        unsafe(link_section = "perry_literal_layouts")
     )]
     static mut LITERAL: PerryLayoutDesc = PerryLayoutDesc {
         image_keys: std::ptr::null_mut(),

@@ -17,7 +17,7 @@ pub fn unbox_buffer_ptr(bits: u64) -> usize {
 }
 
 /// Compare two buffers for equality
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_equals(
     buf1_ptr: *const BufferHeader,
     buf2_ptr: *const BufferHeader,
@@ -42,7 +42,7 @@ pub extern "C" fn js_buffer_equals(
 
 /// Lexicographic compare of two buffers (Buffer.compare semantics).
 /// Returns -1, 0, or 1 (i32).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_compare(a: *const BufferHeader, b: *const BufferHeader) -> i32 {
     let pa = unbox_buffer_ptr(a as u64) as *const BufferHeader;
     let pb = unbox_buffer_ptr(b as u64) as *const BufferHeader;
@@ -66,7 +66,7 @@ pub extern "C" fn js_buffer_compare(a: *const BufferHeader, b: *const BufferHead
 
 /// Lexicographic compare over Node's range-argument form:
 /// `buf.compare(target, targetStart, targetEnd, sourceStart, sourceEnd)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_compare_range(
     a: *const BufferHeader,
     b: *const BufferHeader,
@@ -254,12 +254,12 @@ fn buffer_search_needle(buf: *const BufferHeader, needle: f64) -> Option<Vec<u8>
 
 /// `buf.indexOf(needle, start?)` where `needle` is a string, buffer,
 /// or numeric byte value (NaN-boxed value).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_index_of(buf_ptr: f64, needle: f64, start: i32) -> i32 {
     js_buffer_index_of_enc(buf_ptr, needle, start, 0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_index_of_enc(
     buf_ptr: f64,
     needle: f64,
@@ -319,7 +319,7 @@ pub extern "C" fn js_buffer_index_of_enc(
 
 /// `buf.lastIndexOf(needle, start?)` where `needle` is a string, buffer,
 /// or numeric byte value (NaN-boxed value).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_last_index_of(buf_ptr: f64, needle: f64, start: i32) -> i32 {
     let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *const BufferHeader;
     let Some(bytes) = buffer_search_needle(buf, needle) else {
@@ -328,7 +328,7 @@ pub extern "C" fn js_buffer_last_index_of(buf_ptr: f64, needle: f64, start: i32)
     buffer_last_index_of_bytes(buf, &bytes, start)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_last_index_of_enc(
     buf_ptr: f64,
     needle: f64,
@@ -343,7 +343,7 @@ pub extern "C" fn js_buffer_last_index_of_enc(
 }
 
 /// `buf.includes(needle, start?)` — boolean i32.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_includes(buf_ptr: f64, needle: f64, start: i32) -> i32 {
     if js_buffer_index_of(buf_ptr, needle, start) >= 0 {
         1
@@ -352,7 +352,7 @@ pub extern "C" fn js_buffer_includes(buf_ptr: f64, needle: f64, start: i32) -> i
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_includes_enc(
     buf_ptr: f64,
     needle: f64,
@@ -366,7 +366,7 @@ pub extern "C" fn js_buffer_includes_enc(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_to_json(buf_ptr: f64) -> f64 {
     let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *const BufferHeader;
     let source = (!buf.is_null()).then(|| {

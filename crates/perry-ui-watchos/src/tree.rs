@@ -273,22 +273,22 @@ pub fn set_hidden(handle: i64, hidden: bool) {
 // FFI query functions — called from PerryWatchApp.swift
 // =========================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_root_node() -> i64 {
     ROOT_NODE.with(|r| r.get())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_tree_version() -> u64 {
     TREE_VERSION.with(|v| v.get())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_kind(id: i64) -> i32 {
     with_node(id, |n| n.kind as i32).unwrap_or(-1)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_text(id: i64) -> *const std::ffi::c_char {
     NODES.with(|n| {
         let nodes = n.borrow();
@@ -302,33 +302,33 @@ pub extern "C" fn perry_watchos_node_text(id: i64) -> *const std::ffi::c_char {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_accessibility_label(id: i64) -> *const std::ffi::c_char {
     with_node(id, |n| n.accessibility_label.as_ref().map(|s| s.as_ptr()))
         .flatten()
         .unwrap_or(std::ptr::null())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_child_count(id: i64) -> i32 {
     with_node(id, |n| n.children.len() as i32).unwrap_or(0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_child(id: i64, index: i32) -> i64 {
     with_node(id, |n| n.children.get(index as usize).copied().unwrap_or(0)).unwrap_or(0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_has_action(id: i64) -> bool {
     with_node(id, |n| n.action_closure.is_some()).unwrap_or(false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_handle_action(id: i64) {
     let closure = with_node(id, |n| n.action_closure).flatten();
     if let Some(closure_f64) = closure {
-        extern "C" {
+        unsafe extern "C" {
             fn js_nanbox_get_pointer(value: f64) -> i64;
             fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
         }
@@ -339,37 +339,37 @@ pub extern "C" fn perry_watchos_handle_action(id: i64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_hidden(id: i64) -> bool {
     with_node(id, |n| n.hidden).unwrap_or(false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_enabled(id: i64) -> bool {
     with_node(id, |n| n.enabled).unwrap_or(true)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_opacity(id: i64) -> f64 {
     with_node(id, |n| n.opacity).unwrap_or(1.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_spacing(id: i64) -> f64 {
     with_node(id, |n| n.spacing).unwrap_or(0.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_font_size(id: i64) -> f64 {
     with_node(id, |n| n.font_size.unwrap_or(-1.0)).unwrap_or(-1.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_font_weight(id: i64) -> f64 {
     with_node(id, |n| n.font_weight.unwrap_or(-1.0)).unwrap_or(-1.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_color(id: i64, component: i32) -> f64 {
     with_node(id, |n| {
         if let Some((r, g, b, a)) = n.color {
@@ -387,12 +387,12 @@ pub extern "C" fn perry_watchos_node_color(id: i64, component: i32) -> f64 {
     .unwrap_or(-1.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_has_color(id: i64) -> bool {
     with_node(id, |n| n.color.is_some()).unwrap_or(false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_bg_color(id: i64, component: i32) -> f64 {
     with_node(id, |n| {
         if let Some((r, g, b, a)) = n.bg_color {
@@ -410,62 +410,62 @@ pub extern "C" fn perry_watchos_node_bg_color(id: i64, component: i32) -> f64 {
     .unwrap_or(-1.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_has_bg_color(id: i64) -> bool {
     with_node(id, |n| n.bg_color.is_some()).unwrap_or(false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_corner_radius(id: i64) -> f64 {
     with_node(id, |n| n.corner_radius.unwrap_or(-1.0)).unwrap_or(-1.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_frame_width(id: i64) -> f64 {
     with_node(id, |n| n.frame_width.unwrap_or(-1.0)).unwrap_or(-1.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_frame_height(id: i64) -> f64 {
     with_node(id, |n| n.frame_height.unwrap_or(-1.0)).unwrap_or(-1.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_padding(id: i64) -> f64 {
     with_node(id, |n| n.padding.unwrap_or(-1.0)).unwrap_or(-1.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_slider_value(id: i64) -> f64 {
     with_node(id, |n| n.slider_value).unwrap_or(0.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_slider_min(id: i64) -> f64 {
     with_node(id, |n| n.slider_min).unwrap_or(0.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_slider_max(id: i64) -> f64 {
     with_node(id, |n| n.slider_max).unwrap_or(1.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_toggle_on(id: i64) -> bool {
     with_node(id, |n| n.toggle_on).unwrap_or(false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_progress_value(id: i64) -> f64 {
     with_node(id, |n| n.progress_value).unwrap_or(0.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_picker_count(id: i64) -> i32 {
     with_node(id, |n| n.picker_items.len() as i32).unwrap_or(0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_picker_item(id: i64, index: i32) -> *const std::ffi::c_char {
     NODES.with(|n| {
         let nodes = n.borrow();
@@ -479,22 +479,22 @@ pub extern "C" fn perry_watchos_node_picker_item(id: i64, index: i32) -> *const 
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_picker_selected(id: i64) -> i64 {
     with_node(id, |n| n.picker_selected).unwrap_or(0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_text_wraps(id: i64) -> bool {
     with_node(id, |n| n.text_wraps).unwrap_or(false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_has_edge_insets(id: i64) -> bool {
     with_node(id, |n| n.edge_insets.is_some()).unwrap_or(false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_edge_inset(id: i64, side: i32) -> f64 {
     with_node(id, |n| {
         if let Some((top, left, bottom, right)) = n.edge_insets {
@@ -512,22 +512,22 @@ pub extern "C" fn perry_watchos_node_edge_inset(id: i64, side: i32) -> f64 {
     .unwrap_or(0.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_image_width(id: i64) -> f64 {
     with_node(id, |n| n.image_width.unwrap_or(-1.0)).unwrap_or(-1.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_image_height(id: i64) -> f64 {
     with_node(id, |n| n.image_height.unwrap_or(-1.0)).unwrap_or(-1.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_has_image_tint(id: i64) -> bool {
     with_node(id, |n| n.image_tint.is_some()).unwrap_or(false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_image_tint(id: i64, component: i32) -> f64 {
     with_node(id, |n| {
         if let Some((r, g, b, a)) = n.image_tint {
@@ -546,7 +546,7 @@ pub extern "C" fn perry_watchos_node_image_tint(id: i64, component: i32) -> f64 
 }
 
 /// Called from Swift when slider value changes
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_slider_changed(id: i64, value: f64) {
     let closure = with_node_mut(id, |n| {
         n.slider_value = value;
@@ -554,7 +554,7 @@ pub extern "C" fn perry_watchos_slider_changed(id: i64, value: f64) {
     })
     .flatten();
     if let Some(closure_f64) = closure {
-        extern "C" {
+        unsafe extern "C" {
             fn js_nanbox_get_pointer(value: f64) -> i64;
             fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
         }
@@ -566,7 +566,7 @@ pub extern "C" fn perry_watchos_slider_changed(id: i64, value: f64) {
 }
 
 /// Called from Swift when toggle state changes
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_toggle_changed(id: i64, on: bool) {
     let closure = with_node_mut(id, |n| {
         n.toggle_on = on;
@@ -574,7 +574,7 @@ pub extern "C" fn perry_watchos_toggle_changed(id: i64, on: bool) {
     })
     .flatten();
     if let Some(closure_f64) = closure {
-        extern "C" {
+        unsafe extern "C" {
             fn js_nanbox_get_pointer(value: f64) -> i64;
             fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
         }
@@ -590,7 +590,7 @@ pub extern "C" fn perry_watchos_toggle_changed(id: i64, on: bool) {
 }
 
 /// Called from Swift when picker selection changes
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_picker_changed(id: i64, index: i64) {
     let closure = with_node_mut(id, |n| {
         n.picker_selected = index;
@@ -598,7 +598,7 @@ pub extern "C" fn perry_watchos_picker_changed(id: i64, index: i64) {
     })
     .flatten();
     if let Some(closure_f64) = closure {
-        extern "C" {
+        unsafe extern "C" {
             fn js_nanbox_get_pointer(value: f64) -> i64;
             fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
         }
@@ -610,9 +610,9 @@ pub extern "C" fn perry_watchos_picker_changed(id: i64, index: i64) {
 }
 
 /// Called from Swift when textarea content changes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_textarea_changed(id: i64, text_ptr: *const std::ffi::c_char) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_nanbox_get_pointer(value: f64) -> i64;
         fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
         fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
@@ -646,37 +646,37 @@ pub extern "C" fn perry_watchos_textarea_changed(id: i64, text_ptr: *const std::
 // MapView node FFI getters (issue #517) — read by PerryWatchApp.swift.
 // =========================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_map_lat(id: i64) -> f64 {
     with_node(id, |n| n.map_lat).unwrap_or(0.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_map_lon(id: i64) -> f64 {
     with_node(id, |n| n.map_lon).unwrap_or(0.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_map_lat_span(id: i64) -> f64 {
     with_node(id, |n| n.map_lat_span).unwrap_or(0.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_map_lon_span(id: i64) -> f64 {
     with_node(id, |n| n.map_lon_span).unwrap_or(0.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_map_type(id: i64) -> i64 {
     with_node(id, |n| n.map_type).unwrap_or(0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_map_pin_count(id: i64) -> i32 {
     with_node(id, |n| n.map_pins.len() as i32).unwrap_or(0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_map_pin_lat(id: i64, idx: i32) -> f64 {
     with_node(id, |n| {
         n.map_pins
@@ -687,7 +687,7 @@ pub extern "C" fn perry_watchos_node_map_pin_lat(id: i64, idx: i32) -> f64 {
     .unwrap_or(0.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_map_pin_lon(id: i64, idx: i32) -> f64 {
     with_node(id, |n| {
         n.map_pins
@@ -698,31 +698,31 @@ pub extern "C" fn perry_watchos_node_map_pin_lon(id: i64, idx: i32) -> f64 {
     .unwrap_or(0.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_text_number_of_lines(id: i64) -> i64 {
     with_node(id, |n| n.text_number_of_lines).unwrap_or(0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_text_truncation_mode(id: i64) -> i64 {
     with_node(id, |n| n.text_truncation_mode).unwrap_or(0)
 }
 
 /// Issue #3621 — horizontal text alignment introspection for the SwiftUI
 /// host. 0=left, 1=right, 2=center, 3=justified, 4=natural.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_text_alignment(id: i64) -> i64 {
     with_node(id, |n| n.text_alignment).unwrap_or(0)
 }
 
 /// Issue #710 — AttributedText introspection. Each run is read field-by-
 /// field by the SwiftUI host: count, then per-run text/flags/font/color.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_attr_run_count(id: i64) -> i32 {
     with_node(id, |n| n.attributed_runs.len() as i32).unwrap_or(0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_attr_run_text(id: i64, idx: i32) -> *const std::ffi::c_char {
     with_node(id, |n| {
         n.attributed_runs
@@ -733,7 +733,7 @@ pub extern "C" fn perry_watchos_node_attr_run_text(id: i64, idx: i32) -> *const 
     .unwrap_or(std::ptr::null())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_attr_run_bold(id: i64, idx: i32) -> bool {
     with_node(id, |n| {
         n.attributed_runs
@@ -744,7 +744,7 @@ pub extern "C" fn perry_watchos_node_attr_run_bold(id: i64, idx: i32) -> bool {
     .unwrap_or(false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_attr_run_italic(id: i64, idx: i32) -> bool {
     with_node(id, |n| {
         n.attributed_runs
@@ -755,7 +755,7 @@ pub extern "C" fn perry_watchos_node_attr_run_italic(id: i64, idx: i32) -> bool 
     .unwrap_or(false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_attr_run_underline(id: i64, idx: i32) -> bool {
     with_node(id, |n| {
         n.attributed_runs
@@ -766,7 +766,7 @@ pub extern "C" fn perry_watchos_node_attr_run_underline(id: i64, idx: i32) -> bo
     .unwrap_or(false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_attr_run_font_size(id: i64, idx: i32) -> f64 {
     with_node(id, |n| {
         n.attributed_runs
@@ -779,7 +779,7 @@ pub extern "C" fn perry_watchos_node_attr_run_font_size(id: i64, idx: i32) -> f6
 
 /// Color component: 0=r, 1=g, 2=b, 3=a. Returns 0.0 for missing runs;
 /// alpha=0 means "inherit" (omit the color modifier in SwiftUI).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_attr_run_color(id: i64, idx: i32, component: i32) -> f64 {
     with_node(id, |n| {
         n.attributed_runs
@@ -796,7 +796,7 @@ pub extern "C" fn perry_watchos_node_attr_run_color(id: i64, idx: i32, component
     .unwrap_or(0.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_map_pin_title(id: i64, idx: i32) -> *const std::ffi::c_char {
     NODES.with(|n| {
         let nodes = n.borrow();

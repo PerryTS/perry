@@ -123,7 +123,7 @@ impl ShapeRecord {
                 .map(|i| (i.slot, i.info))
                 .collect(),
             handles: self.owned_handles().map(|w| w.0),
-            family_desc: self.family_desc_index_plus_one,
+            family_desc: self.family_desc_index_plus_one(),
             edges,
             route: crate::object::shapes::snap_image_mint_route(
                 self.shape_id.0,

@@ -9,7 +9,7 @@ use perry_runtime::{js_array_alloc, js_array_push_f64, js_nanbox_pointer, ArrayH
 /// `js_class_method_bind` retains the name pointer in the closure, so make a
 /// non-static forwarded property slice impossible to pass accidentally.
 unsafe fn bind_static_handle_method(handle: Handle, method: &'static [u8]) -> f64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_class_method_bind(
             instance: f64,
             method_name_ptr: *const u8,
@@ -187,12 +187,12 @@ pub unsafe fn dispatch_bun_sqlite_statement_property(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_sqlite_is_database_handle(handle: Handle) -> i32 {
     i32::from(get_handle::<BunSqliteDbHandle>(handle).is_some())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_sqlite_is_statement_handle(handle: Handle) -> i32 {
     i32::from(get_handle::<BunSqliteStmtHandle>(handle).is_some())
 }

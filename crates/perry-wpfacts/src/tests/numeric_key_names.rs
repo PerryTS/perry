@@ -28,7 +28,7 @@ fn verdict(recv: &str, body: &str) -> Verdict {
 }
 
 macro_rules! case {
-    ($name:ident, $escapes:expr, $recv:expr, $body:expr) => {
+    ($name:ident, $escapes:expr_2021, $recv:expr_2021, $body:expr_2021) => {
         #[test]
         fn $name() {
             let v = verdict($recv, $body);

@@ -562,12 +562,12 @@ pub fn ensure_mime_classes() {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_mime_type_new(input: f64) -> f64 {
     ptr_value(create_mime_type_object(&value_to_string(input)))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_mime_params_new() -> f64 {
     ptr_value(create_mime_params_object(Vec::new()))
 }
@@ -602,7 +602,7 @@ fn optional_port(value: f64) -> Option<i64> {
     None
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_extend(target: f64, source: f64) -> f64 {
     let Some(source_obj) = object_ptr_from_value(source) else {
         return target;
@@ -633,7 +633,7 @@ pub extern "C" fn js_util_extend(target: f64, source: f64) -> f64 {
     target
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_errno_exception(err: f64, syscall: f64, original: f64) -> f64 {
     let code = crate::util_syserr::validate_system_error_code(err);
     let code_name = crate::util_syserr::system_error_name_for_code(code);
@@ -645,7 +645,7 @@ pub extern "C" fn js_util_errno_exception(err: f64, syscall: f64, original: f64)
     build_system_error(code, &syscall, message)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_exception_with_host_port(
     err: f64,
     syscall: f64,

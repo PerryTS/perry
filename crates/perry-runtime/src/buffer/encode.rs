@@ -6,7 +6,7 @@ use super::*;
 ///
 /// `encoding`: 0 = utf8 (default), 1 = hex, 2 = base64, 3 = base64url,
 /// 4 = latin1/binary, 5 = ascii, 6 = utf16le/ucs2.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_to_string_range(
     buf_ptr: *const BufferHeader,
     encoding: i32,
@@ -43,7 +43,7 @@ pub extern "C" fn js_buffer_to_string_range(
 /// Convert a buffer to a string
 /// encoding: 0 = utf8 (default), 1 = hex, 2 = base64, 3 = base64url,
 /// 4 = latin1/binary, 5 = ascii, 6 = utf16le/ucs2.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_to_string(
     buf_ptr: *const BufferHeader,
     encoding: i32,
@@ -215,7 +215,7 @@ fn encodes_on_to_string(addr: usize) -> bool {
 ///
 /// `enc_tag` is the i32 produced by `js_encoding_tag_from_value` or a
 /// compile-time-folded literal; see `js_buffer_to_string` for the tag table.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_value_to_string_with_encoding(value: f64, enc_tag: i32) -> *mut StringHeader {
     let bits = value.to_bits();
     let top16 = bits >> 48;
@@ -244,7 +244,7 @@ pub extern "C" fn js_value_to_string_with_encoding(value: f64, enc_tag: i32) -> 
 /// type, so codegen passes both the pre-parsed encoding `enc_tag` and the raw
 /// NaN-boxed `arg` value. Buffers use the encoding; numbers/bigints use the
 /// radix; everything else falls back to plain stringification.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_value_to_string_with_encoding_or_radix(
     value: f64,
     enc_tag: i32,
@@ -281,7 +281,7 @@ static KEEP_VALUE_TO_STRING_ENCODING_OR_RADIX: extern "C" fn(f64, i32, f64) -> *
     js_value_to_string_with_encoding_or_radix;
 
 /// Print a buffer in Node.js `<Buffer xx xx ...>` format to stdout
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_print(buf_ptr: *const BufferHeader) {
     if buf_ptr.is_null() {
         println!("<Buffer >");
@@ -308,7 +308,7 @@ pub extern "C" fn js_buffer_print(buf_ptr: *const BufferHeader) {
 }
 
 /// Get the length of a buffer
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_length(buf_ptr: *const BufferHeader) -> i32 {
     // Strip NaN-boxing tags if present (POINTER_TAG-boxed buffer pointers).
     let buf_ptr = {

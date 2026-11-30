@@ -6,7 +6,7 @@ use crate::server::http2_server::{
 use crate::server::request::handle_to_pointer_f64;
 use crate::server::types::TAG_UNDEFINED;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http2_stream_dispatch_property(
     handle: i64,
     property_ptr: *const u8,

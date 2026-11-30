@@ -6,29 +6,29 @@ use crate::*;
 // =============================================================================
 
 /// Request one-shot location.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_request_location(callback: f64) {
     location::request_location(callback);
 }
 
 // ---- Geolocation + image picker (issue #552) ----
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_geolocation_get_current(on_success: f64, on_error: f64) {
     geolocation::get_current(on_success, on_error);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_geolocation_watch(callback: f64) -> f64 {
     geolocation::watch(callback)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_geolocation_stop_watch(id: f64) {
     geolocation::stop_watch(id);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_geolocation_request_permission(callback: f64) {
     geolocation::request_permission(callback);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_image_picker_pick(
     max_count: f64,
     allow_multiple: f64,
@@ -41,7 +41,7 @@ pub extern "C" fn perry_system_image_picker_pick(
 /// Capture the key window as a PNG and return a base64-encoded string.
 /// Returns an empty string (interned via `js_string_from_bytes`) if no key
 /// window is available (e.g. headless CLI builds) or capture fails.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_take_screenshot() -> i64 {
     use perry_base64::Engine as _;
     unsafe {
@@ -61,34 +61,34 @@ pub extern "C" fn perry_system_take_screenshot() -> i64 {
 /// #1475 — safe-area insets. macOS windows have no status bar / home
 /// indicator, so report all-zero insets. Keeps the symbol present so
 /// `getSafeAreaInsets()` links on the host build.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_safe_area_insets() -> f64 {
-    extern "C" {
+    unsafe extern "C" {
         fn perry_safe_area_insets_make(top: f64, right: f64, bottom: f64, left: f64) -> f64;
     }
     unsafe { perry_safe_area_insets_make(0.0, 0.0, 0.0, 0.0) }
 }
 
 // ---- Network reachability (issue #582) ----
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_network_get_status(callback: f64) {
     network::get_status(callback);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_network_on_change(callback: f64) -> f64 {
     network::on_change(callback)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_network_stop_on_change(id: f64) {
     network::stop_on_change(id);
 }
 
 // ---- Deep links (issue #583) ----
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_on_open_url(callback: f64) {
     deeplinks::set_handler(callback);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_get_launch_url() -> i64 {
     let s = deeplinks::launch_url();
     let bytes = s.as_bytes();
@@ -96,11 +96,11 @@ pub extern "C" fn perry_system_app_get_launch_url() -> i64 {
 }
 
 // ---- perry/background (issue #538) — NSBackgroundActivityScheduler ----
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_background_register_task(identifier_ptr: i64, handler: f64) {
     background::register_task(identifier_ptr as *const u8, handler);
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_background_schedule(
     identifier_ptr: i64,
     kind_ptr: i64,
@@ -116,7 +116,7 @@ pub extern "C" fn perry_background_schedule(
         requires_charging,
     );
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_background_cancel(identifier_ptr: i64) {
     background::cancel(identifier_ptr as *const u8);
 }
@@ -126,37 +126,37 @@ pub extern "C" fn perry_background_cancel(identifier_ptr: i64) {
 // =============================================================================
 
 /// Start audio capture. Returns 1 on success, 0 on failure.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_start() -> i64 {
     audio::start()
 }
 
 /// Stop audio capture.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_stop() {
     audio::stop()
 }
 
 /// Get current smoothed dB(A) level.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_get_level() -> f64 {
     audio::get_level()
 }
 
 /// Get current peak sample amplitude.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_get_peak() -> f64 {
     audio::get_peak()
 }
 
 /// Get recent dB samples for waveform rendering.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_get_waveform(count: f64) -> f64 {
     audio::get_waveform(count)
 }
 
 /// Get device model identifier string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_device_model() -> i64 {
     audio::get_device_model()
 }
@@ -166,7 +166,7 @@ pub extern "C" fn perry_system_get_device_model() -> i64 {
 /// which returns a human-readable form like `"Version 14.5
 /// (Build 23F79)"` — preserved as-is so triage can grep the build
 /// number too. Returned as a Perry-managed string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_os_version() -> i64 {
     unsafe {
         let cls = objc2::runtime::AnyClass::get(c"NSProcessInfo").unwrap();
@@ -192,7 +192,7 @@ pub extern "C" fn perry_system_get_os_version() -> i64 {
 }
 
 /// Set output filename for audio recording.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_set_output_filename(filename_ptr: i64) {
     use perry_ffi::copy_string_from_raw as str_from_header;
     let filename = unsafe { str_from_header(filename_ptr as *const u8) };
@@ -200,24 +200,24 @@ pub extern "C" fn perry_system_audio_set_output_filename(filename_ptr: i64) {
 }
 
 /// Start audio recording.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_start_recording() {
     audio::start_recording();
 }
 
 /// Stop audio recording and save to file.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_stop_recording() {
     audio::stop_recording();
 }
 
 /// Get the icon for a file/application at the given path. Returns a widget handle (NSImageView).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_app_icon(path_ptr: i64) -> i64 {
     app::get_app_icon(path_ptr as *const u8)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_locale() -> i64 {
     unsafe {
         let ns_locale: *mut objc2::runtime::AnyObject = objc2::msg_send![

@@ -237,7 +237,7 @@ pub(crate) unsafe fn account_server(link: OwnerLink) {
     np::link_set_external_bytes(link, &SERVER, bytes);
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_event_emitter_subclass_init(owner: f64, options: f64) -> f64;
     fn js_object_set_field_by_name(
         object: *mut ObjectHeader,

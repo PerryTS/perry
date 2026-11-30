@@ -84,7 +84,7 @@ pub fn set_size(window_handle: i64, width: f64, height: f64) {
 
 /// Register a callback for focus loss.
 pub fn on_focus_lost(window_handle: i64, callback: f64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_nanbox_get_pointer(value: f64) -> i64;
         fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     }

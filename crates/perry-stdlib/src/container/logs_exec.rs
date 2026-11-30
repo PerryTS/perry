@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 
 /// Get logs from a container
 /// FFI: js_container_logs(id: *const StringHeader, tail: i32) -> *mut Promise
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_logs(id_ptr: *const StringHeader, tail: i32) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
 
@@ -53,7 +53,7 @@ pub unsafe extern "C" fn js_container_logs(id_ptr: *const StringHeader, tail: i3
 
 /// Execute a command in a container
 /// FFI: js_container_exec(id: *const StringHeader, cmd_json: *const StringHeader, env_json: *const StringHeader, workdir: *const StringHeader) -> *mut Promise
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_exec(
     id_ptr: *const StringHeader,
     cmd_json_ptr: *const StringHeader,

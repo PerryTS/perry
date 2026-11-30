@@ -611,7 +611,7 @@ impl Drop for RuntimeScope {
 /// evaluation that starts next is the entry body (design §2.3). Emitted by
 /// census compiles only, right before the entry module's `__init`.
 #[cfg(perry_gc_instruments)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_snap_entry_module(worker: i32) {
     crate::effect!(pure);
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
@@ -627,7 +627,7 @@ pub extern "C" fn js_snap_entry_module(worker: i32) {
 /// before and after the program objects (`.tdata` and `.tbss` each). Only
 /// these pages are protected; runtime thread-locals stay outside them.
 #[cfg(perry_gc_instruments)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_snap_tls_program(
     data_begin: *const u8,
     data_end: *const u8,
@@ -647,7 +647,7 @@ pub extern "C" fn js_snap_tls_program(
 }
 
 #[cfg(perry_gc_instruments)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_snap_entry_body() {
     crate::effect!(pure);
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
@@ -734,7 +734,7 @@ pub(crate) fn env_has(name: &str, present: bool) {
 /// property, an element or a literal; 0 otherwise. Kept for the frame's
 /// next `js_getenv`.
 #[cfg(perry_gc_instruments)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_snap_env_site(kind: i32) {
     crate::effect!(pure);
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
@@ -802,7 +802,7 @@ impl Drop for HostValueScope {
 /// enclosing block, in the instrumented Linux cohort only.
 #[macro_export]
 macro_rules! snap_host_value {
-    ($what:expr) => {
+    ($what:expr_2021) => {
         #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
         let _snap_host_value = $crate::snap_census::HostValueScope::enter($what);
     };
@@ -823,7 +823,7 @@ macro_rules! snap_funnel {
 /// 3 `!=`) of `left` and `right`; `literal` bit 0/1: that side is a string
 /// literal.
 #[cfg(perry_gc_instruments)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_snap_compare_literal(op: i32, left: f64, right: f64, literal: i32) {
     crate::effect!(pure);
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -840,7 +840,7 @@ pub extern "C" fn js_snap_compare_literal(op: i32, left: f64, right: f64, litera
 /// 0 = any other use (the whole array escapes). Kept for the next
 /// `js_process_argv_value` on this thread.
 #[cfg(perry_gc_instruments)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_snap_argv_site(kind: i32, index: i64) {
     crate::effect!(pure);
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
@@ -901,7 +901,7 @@ pub(crate) fn pc_check(pcs: &[usize], js_text: (usize, usize)) {
 /// edge), not by `import()`: it is no member of a dynamic subgraph (design
 /// §2.10.7). A missing mark costs precision, never soundness.
 #[cfg(perry_gc_instruments)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_snap_require_edge(on: i32) {
     crate::effect!(pure);
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]

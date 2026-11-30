@@ -332,7 +332,7 @@ pub(crate) fn select(
     triple: &str,
 ) {
     let facts = cm.wpfacts.clone();
-    if facts.interp_guard || facts.signatures.is_empty() {
+    if facts.signatures.is_empty() {
         return;
     }
     let reached: HashSet<u32> = facts.typed_calls.values().copied().collect();
@@ -480,7 +480,7 @@ pub(crate) fn select_methods(
     class_ids: &std::collections::HashMap<String, u32>,
 ) {
     let facts = cm.wpfacts.clone();
-    if facts.interp_guard || facts.signatures.is_empty() {
+    if facts.signatures.is_empty() {
         return;
     }
     let reached: HashSet<u32> = facts.typed_calls.values().copied().collect();
@@ -820,7 +820,6 @@ pub(crate) fn try_emit_typed_call(
 ) -> Option<String> {
     let offset = DIRECT_CALL.with(|s| s.get())?;
     if ctx.wpfacts_off
-        || ctx.wpfacts.interp_guard
         || ctx.wpfacts.typed_calls.get(&offset) != Some(&fid)
     {
         return None;
@@ -888,7 +887,7 @@ pub(crate) fn try_lower_typed_method_call(
         return Ok(None);
     };
     let offset = *byte_offset;
-    if ctx.wpfacts_off || ctx.wpfacts.interp_guard {
+    if ctx.wpfacts_off {
         return Ok(None);
     }
     let Some(&mid) = ctx.wpfacts.typed_calls.get(&offset) else {

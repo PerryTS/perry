@@ -38,7 +38,7 @@ type CGImageRef = *mut c_void;
 type CGImageSourceRef = *mut c_void;
 type CGFloat = f64;
 
-extern "C" {
+unsafe extern "C" {
     fn CGContextSaveGState(c: CGContextRef);
     fn CGContextClearRect(c: CGContextRef, rect: CGRect);
     fn CGContextRestoreGState(c: CGContextRef);
@@ -246,7 +246,7 @@ thread_local! {
 
 static NEXT_IMAGE_HANDLE: AtomicI64 = AtomicI64::new(1);
 
-extern "C" {
+unsafe extern "C" {
     fn js_object_get_field_by_name_f64(obj: *mut c_void, key: *const c_void) -> f64;
     fn js_nanbox_string(ptr: i64) -> f64;
     fn js_promise_rejected(reason: f64) -> *mut c_void;
@@ -1222,7 +1222,7 @@ mod tests {
 
     #[test]
     fn fill_text_inks_above_its_baseline_only() {
-        extern "C" {
+        unsafe extern "C" {
             fn CGBitmapContextCreate(
                 data: *mut c_void,
                 width: usize,

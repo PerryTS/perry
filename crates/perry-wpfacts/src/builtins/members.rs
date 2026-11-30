@@ -83,7 +83,7 @@ const FUNCTION: &[(&str, Mem)] = &[
     ("toString", Mem::Fn),
     (WK_HAS_INSTANCE, Mem::Fn),
     // %Function.prototype%'s `arguments` and `caller` accessors, whose
-    // getter and setter are %ThrowTypeError% (ECMA-262 10.2.4
+    // getter and setter always throw (ECMA-262 10.2.4
     // AddRestrictedFunctionProperties): a getter the model lists as a
     // method (`loads::family_member` runs its declaration).
     ("arguments", Mem::Fn),
@@ -700,7 +700,7 @@ pub(super) fn bobj_family(what: &str) -> Family {
         }
         "Promise" => Family::Promise,
         "Error" => Family::Error,
-        "IterResult" | "settledRecord" | "CjsParent" | "require.cache" | "require.extensions" => {
+        "IterResult" | "settledRecord" | "CjsParent" | "CjsRecord" | "require.cache" | "require.extensions" => {
             Family::Object
         }
         "primbox" | "arraybox" | "keys" | "json" | "descriptor" | "descriptors" | "groups"
@@ -873,6 +873,23 @@ pub(super) fn regexp_inherited(
 /// one of its own (21.4.4), as `regexp_inherited`.
 pub(super) fn date_inherited(name: &str) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
     proto_inherited("Date.prototype", name)
+}
+
+/// `URL.prototype`'s or `URLSearchParams.prototype`'s realm declaration
+/// (`what`: `URL`, `URLSearchParams`) when the object's member `name` is not
+/// one of that prototype's own, as `regexp_inherited`. A URL or
+/// URLSearchParams object has no own property (WHATWG URL 6.1, 6.2: every
+/// member is an interface member on the prototype; perry's URL record slots
+/// are private keys no program operation names).
+pub(super) fn url_inherited(
+    what: &str,
+    name: &str,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    match what {
+        "URL" => proto_inherited("URL.prototype", name),
+        "URLSearchParams" => proto_inherited("URLSearchParams.prototype", name),
+        _ => None,
+    }
 }
 
 /// The realm prototype `proto` when `name` is not one of its own members.
@@ -1368,7 +1385,7 @@ pub(super) fn is_host(ns: BuiltinNs) -> bool {
 /// `Error.stackTraceLimit`) and the Promise combinators' `C.resolve`
 /// (GetPromiseResolve). `@@species` is no such static: SpeciesConstructor
 /// and ArraySpeciesCreate read `O.constructor` and then its `@@species` as
-/// loads (`collections::species_link`, `typed_array_methods::species`, the
+/// loads (`collections::species::species_link`, `typed_array_methods::species`, the
 /// regexp's), and a constructor that owns `@@species` owns a getter without
 /// a setter, which an ordinary store does not change. Operand protocols, a
 /// pattern's symbol methods and the formatter's hook are loads and calls on

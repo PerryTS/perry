@@ -64,7 +64,7 @@ fn enqueue_completion(work: Arc<AsyncWorkInner>) {
     crate::event_pump::js_notify_main_thread();
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_create_async_work(
     env: NapiEnv,
     async_resource: NapiValue,
@@ -123,7 +123,7 @@ pub unsafe extern "C" fn napi_create_async_work(
     ok(env)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_queue_async_work(env: NapiEnv, handle: NapiAsyncWork) -> NapiStatus {
     let Some(work) = work(env, handle) else {
         return set_status(env, NapiStatus::InvalidArg, "async work is unknown");
@@ -223,7 +223,7 @@ fn finish_async_work(work: Option<Arc<AsyncWorkInner>>) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_cancel_async_work(env: NapiEnv, handle: NapiAsyncWork) -> NapiStatus {
     let Some(work) = work(env, handle) else {
         return set_status(env, NapiStatus::InvalidArg, "async work is unknown");
@@ -248,7 +248,7 @@ pub unsafe extern "C" fn napi_cancel_async_work(env: NapiEnv, handle: NapiAsyncW
     ok(env)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_delete_async_work(env: NapiEnv, handle: NapiAsyncWork) -> NapiStatus {
     let Some(work) = work(env, handle) else {
         return set_status(env, NapiStatus::InvalidArg, "async work is unknown");

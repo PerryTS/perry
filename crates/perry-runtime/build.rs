@@ -821,7 +821,7 @@ fn emit_stub(out: &mut String, stub: &perry_runtime_manifest::Stub) {
         rust_opt_str_lit(stub.issue),
     );
 
-    writeln!(out, "#[no_mangle]").unwrap();
+    writeln!(out, "#[unsafe(no_mangle)]").unwrap();
     match ret_ty {
         Some(ty) => {
             writeln!(

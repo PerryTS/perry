@@ -20,7 +20,7 @@ use crate::value::JSValue;
 // they're deferred until Perry's stream stub tracks direction.
 // ─────────────────────────────────────────────────────────────────
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_is_disturbed(stream: f64) -> f64 {
     // Node: `readableDidRead || readableAborted` (#11212).
     if get_hidden_value(stream, hidden_disturbed_key())
@@ -33,7 +33,7 @@ pub extern "C" fn js_node_stream_is_disturbed(stream: f64) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_is_errored(stream: f64) -> f64 {
     if readable_hidden_error(stream).is_some() {
         f64::from_bits(TAG_TRUE)
@@ -47,7 +47,7 @@ pub extern "C" fn js_node_stream_is_errored(stream: f64) -> f64 {
 /// Writable), `false` once the readable side has ended or errored, and
 /// `true` while it's still readable. Perry tracks the readable-direction
 /// flag at construction and the ended/errored bits as methods run.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_is_readable(stream: f64) -> f64 {
     if get_hidden_value(stream, hidden_readable_flag_key()).is_none() {
         return f64::from_bits(TAG_NULL);
@@ -67,7 +67,7 @@ pub extern "C" fn js_node_stream_is_readable(stream: f64) -> f64 {
 /// `isReadable` for the writable side: `null` for a stream with no
 /// writable side (a bare Readable), `false` once it has ended (`.end()`)
 /// or errored, `true` otherwise. A Duplex answers for its writable side.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_is_writable(stream: f64) -> f64 {
     if get_hidden_value(stream, hidden_writable_flag_key()).is_none() {
         return f64::from_bits(TAG_NULL);
@@ -83,7 +83,7 @@ pub extern "C" fn js_node_stream_is_writable(stream: f64) -> f64 {
 
 /// #2685: `stream.isDestroyed(s)`. Node returns `null` for non-streams and a
 /// boolean for real stream instances.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_is_destroyed(stream: f64) -> f64 {
     if !is_classic_stream_instance_value(stream) {
         return f64::from_bits(TAG_NULL);
@@ -114,7 +114,7 @@ fn stream_value_addr(value: f64) -> Option<usize> {
 
 /// #2685: `stream._isArrayBufferView(value)` aliases Node's stream-local
 /// helper semantics, where Buffer counts as an ArrayBuffer view.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_is_array_buffer_view(value: f64) -> f64 {
     let Some(addr) = stream_value_addr(value) else {
         return f64::from_bits(TAG_FALSE);
@@ -130,7 +130,7 @@ pub extern "C" fn js_node_stream_is_array_buffer_view(value: f64) -> f64 {
 
 /// #2685: `stream._isUint8Array(value)` returns true for Buffer as well as
 /// Uint8Array instances, matching Node's internal type predicate.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_is_uint8_array(value: f64) -> f64 {
     let Some(addr) = stream_value_addr(value) else {
         return f64::from_bits(TAG_FALSE);
@@ -164,7 +164,7 @@ fn stream_byte_view_bytes(value: f64) -> Vec<u8> {
 
 /// #2685: `stream._uint8ArrayToBuffer(view)` returns a Buffer containing the
 /// bytes visible through the passed ArrayBuffer view.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_uint8_array_to_buffer(value: f64) -> f64 {
     buffer_value_from_bytes(&stream_byte_view_bytes(value))
 }
@@ -172,7 +172,7 @@ pub extern "C" fn js_node_stream_uint8_array_to_buffer(value: f64) -> f64 {
 /// #1537: `stream.getDefaultHighWaterMark(objectMode)` returns the current
 /// platform-default highWaterMark — 65536 for byte streams, 16 for
 /// objectMode (both settable via `setDefaultHighWaterMark`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_get_default_hwm(object_mode: f64) -> f64 {
     default_hwm(crate::value::js_is_truthy(object_mode) != 0)
 }
@@ -181,7 +181,7 @@ pub extern "C" fn js_node_stream_get_default_hwm(object_mode: f64) -> f64 {
 /// per-mode default returned by `getDefaultHighWaterMark` and inherited by
 /// streams constructed without an explicit `highWaterMark`. Returns
 /// `undefined`, matching Node.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_set_default_hwm(object_mode: f64, value: f64) -> f64 {
     let n = jsvalue_as_f64(value).unwrap_or(0.0);
     if crate::value::js_is_truthy(object_mode) != 0 {
@@ -222,7 +222,7 @@ pub(crate) fn attach_abort_signal(signal: f64, stream: f64) {
 /// #1541: `stream.addAbortSignal(signal, stream)` — wire an AbortSignal so
 /// aborting it destroys the stream with an AbortError, then return the same
 /// stream for chaining.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_add_abort_signal(signal: f64, stream: f64) -> f64 {
     attach_abort_signal(signal, stream);
     stream

@@ -22,7 +22,7 @@ struct ColdArgs {
 /// guard with an existing nonnegative integer key proof. Tagged scratch must
 /// name aligned, writable `ColdArgs`; its output is published after getter GC.
 #[cfg(all(target_arch = "x86_64", not(target_os = "windows")))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[unsafe(naked)]
 pub unsafe extern "C" fn perry_array_read_cold_shared(
     receiver: f64,
@@ -61,7 +61,7 @@ pub unsafe extern "C" fn perry_array_read_cold_shared(
 }
 
 #[cfg(not(all(target_arch = "x86_64", not(target_os = "windows"))))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub unsafe extern "C" fn perry_array_read_cold_shared(
     receiver: f64,

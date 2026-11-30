@@ -27,9 +27,9 @@
 //! record holder are within `undefined`); two literal sites of one interface
 //! are two templates and their join rejects.
 use crate::derive::{SiteFacts, TemplateFacts};
-use crate::gen::Gen;
 use crate::model::*;
 use crate::pts::{FxHashMap, FxHashSet};
+use crate::r#gen::Gen;
 use std::fmt;
 
 /// The largest record in JSValue words (§8): a fact about the type, in the
@@ -325,6 +325,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         Cons::TopSink { .. }
         | Cons::TopIfAny { .. }
         | Cons::RequireSpec { .. }
+        | Cons::ImportSpec { .. }
         | Cons::Hard { .. }
         | Cons::DeleteEnum { .. }
         | Cons::Miss { .. }
@@ -481,6 +482,7 @@ fn array_use(c: &Cons, m: &Model) -> Use {
         Cons::TopSink { .. }
         | Cons::TopIfAny { .. }
         | Cons::RequireSpec { .. }
+        | Cons::ImportSpec { .. }
         | Cons::Hard { .. }
         | Cons::DeleteEnum { .. } => Use::Reject(R6ArrayHolder(c.kind_name().into())),
         _ => op(c.kind_name().into()),
@@ -496,7 +498,6 @@ fn node_at(m: &Model, n: NodeId) -> String {
 fn static_rules(
     g: &Gen,
     tf: &TemplateFacts,
-    interp_guard: Option<&str>,
     ignore_r2: bool,
 ) -> Option<Result<RecordLayout, Rejected>> {
     use RecordReject::*;
@@ -513,9 +514,6 @@ fn static_rules(
         _ => return None,
     }
     let r = |why| Some(Err(Rejected::new(why, "")));
-    if let Some(i) = interp_guard {
-        return r(R0Interp(i.to_string()));
-    }
     if m.foreign.contains_key(&tf.id) {
         return r(R0Foreign);
     }
@@ -609,7 +607,6 @@ pub(crate) fn derive(
     g: &Gen,
     templates: &mut [TemplateFacts],
     sites: &[SiteFacts],
-    interp_guard: Option<&str>,
     sabotage: Option<&str>,
 ) -> Vec<RecordArray> {
     let m = &g.m;
@@ -621,7 +618,7 @@ pub(crate) fn derive(
     let ignore_r2 = sabotage == Some("vrwrite");
     let mut verdict: FxHashMap<TmplId, Result<RecordLayout, Rejected>> = FxHashMap::default();
     for tf in templates.iter() {
-        if let Some(v) = static_rules(g, tf, interp_guard, ignore_r2) {
+        if let Some(v) = static_rules(g, tf, ignore_r2) {
             verdict.insert(tf.id, v);
         }
     }

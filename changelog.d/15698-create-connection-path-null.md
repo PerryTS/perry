@@ -1,0 +1,1 @@
+- **Agent `createConnection` overrides.** An `http.Agent` `createConnection` or `createSocket` override receives `path: null`, as in Node, instead of the request path. A wrapper that delegates to the original `createConnection` connects over TCP again instead of hanging on an IPC dial.

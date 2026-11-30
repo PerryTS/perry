@@ -112,13 +112,22 @@ pub(crate) fn local_server_session_event_ready(server_session_handle: i64) -> bo
     ready
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http2_connect(
     authority_f64: f64,
     options_f64: f64,
     listener: i64,
 ) -> i64 {
     ensure_gc_scanner_registered();
+    // node's `assertIsObject(authority, 'authority', ['string', 'Object', 'URL'])`.
+    let value = perry_ffi::JsValue::from_bits(authority_f64.to_bits());
+    if !(value.is_undefined() || value.is_any_string() || value.is_pointer()) {
+        perry_ffi::throw_with_code(
+            "The \"authority\" argument must be of type string or an instance of Object or URL.",
+            "ERR_INVALID_ARG_TYPE",
+            perry_ffi::ErrorKind::TypeError,
+        );
+    }
     let authority =
         jsvalue_to_owned_string(authority_f64).unwrap_or_else(|| "http://localhost:80".to_string());
     let callback = if listener != 0 {
@@ -287,7 +296,7 @@ unsafe fn client_ca_material(options: f64) -> Vec<Vec<u8>> {
 }
 
 unsafe fn is_js_array(value: JsValue) -> bool {
-    extern "C" {
+    unsafe extern "C" {
         fn js_array_is_array(value: f64) -> f64;
     }
     JsValue::from_bits(js_array_is_array(f64::from_bits(value.bits())).to_bits()).to_bool()

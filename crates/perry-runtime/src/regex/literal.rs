@@ -19,7 +19,7 @@ pub(crate) struct LiteralSite {
     pub(crate) data: u64,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_regexp_literal(site: i64) -> *mut RegExpHeader {
     let site = site as *mut LiteralSite;
     let word = unsafe { std::ptr::addr_of_mut!((*site).data) };

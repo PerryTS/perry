@@ -29,7 +29,7 @@ type CGImageRef = *mut c_void;
 type CGImageSourceRef = *mut c_void;
 type CGFloat = f64;
 
-extern "C" {
+unsafe extern "C" {
     fn UIGraphicsGetCurrentContext() -> CGContextRef;
     fn CGContextSaveGState(c: CGContextRef);
     fn CGContextRestoreGState(c: CGContextRef);
@@ -248,7 +248,7 @@ static NEXT_IMAGE_HANDLE: AtomicI64 = AtomicI64::new(1);
 
 const JS_TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 
-extern "C" {
+unsafe extern "C" {
     fn js_object_alloc(class_id: u32, field_count: u32) -> *mut c_void;
     fn js_object_set_field_by_name(obj: *mut c_void, key: *const c_void, value: f64);
     fn js_object_get_field_by_name_f64(obj: *mut c_void, key: *const c_void) -> f64;

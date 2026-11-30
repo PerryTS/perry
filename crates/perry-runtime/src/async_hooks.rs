@@ -362,17 +362,17 @@ pub fn trigger_async_id_u64() -> u64 {
     CURRENT_TRIGGER_ID.with(Cell::get)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_hooks_execution_async_id() -> f64 {
     async_id_to_js_number(execution_async_id_u64())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_hooks_trigger_async_id() -> f64 {
     async_id_to_js_number(trigger_async_id_u64())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_hooks_execution_async_resource() -> f64 {
     let scheduled = CURRENT_EXECUTION_RESOURCE.with(Cell::get);
     if scheduled != crate::value::TAG_UNDEFINED {
@@ -710,7 +710,7 @@ fn callbacks_from_options(options: f64) -> (HookCallbacks, bool) {
     (callbacks, track_promises)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_hooks_create_hook(options: f64) -> f64 {
     validate_create_hook_options(options);
     let (callbacks, track_promises) = callbacks_from_options(options);
@@ -824,7 +824,7 @@ fn ensure_async_hook_index(receiver: i64) -> Option<usize> {
     Some(index)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_hook_enable(receiver: i64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(receiver));
@@ -886,7 +886,7 @@ fn retire_hook(index: usize) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_hook_disable(receiver: i64) -> f64 {
     let Some(index) = unsafe { hook_payload(receiver) }.map(|payload| payload.index) else {
         return crate::value::js_nanbox_pointer(receiver);
@@ -1371,7 +1371,7 @@ pub fn drain_gc_destroy_queue() -> i32 {
     count
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_resource_new(type_value: f64, options: f64) -> f64 {
     new_async_resource_with_public_value(type_value, options, None)
 }
@@ -1455,7 +1455,7 @@ fn new_async_resource_with_public_value(
 /// Initialize the native backing for a source-compiled
 /// `class X extends AsyncResource` while keeping the public subclass object as
 /// the resource passed to hooks and returned by `executionAsyncResource()`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_resource_subclass_init(
     this_value: f64,
     type_value: f64,
@@ -1498,12 +1498,12 @@ pub fn set_async_resource_event_emitter(resource: i64, event_emitter: i64) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_resource_set_event_emitter(handle: i64, event_emitter: i64) {
     set_async_resource_event_emitter(handle, event_emitter);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_resource_async_id(handle: i64) -> f64 {
     let Some(handle) = resolve_async_resource_handle(handle) else {
         return TAG_UNDEFINED_F64;
@@ -1526,7 +1526,7 @@ pub extern "C" fn js_async_resource_runtime_async_id(handle: i64) -> u64 {
         .unwrap_or(0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_resource_trigger_async_id(handle: i64) -> f64 {
     let Some(handle) = resolve_async_resource_handle(handle) else {
         return TAG_UNDEFINED_F64;
@@ -1536,7 +1536,7 @@ pub extern "C" fn js_async_resource_trigger_async_id(handle: i64) -> f64 {
         .unwrap_or(TAG_UNDEFINED_F64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_resource_emit_destroy(handle: i64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(handle));
@@ -1549,7 +1549,7 @@ pub extern "C" fn js_async_resource_emit_destroy(handle: i64) -> f64 {
     receiver.get_nanbox_f64()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_resource_run_in_async_scope(
     handle: i64,
     callback_value: f64,
@@ -1679,7 +1679,7 @@ fn register_bind_trampoline_once() {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_resource_bind(handle: i64, callback_value: f64, this_arg: f64) -> i64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver_handle = scope.root_raw_mut_ptr(handle as *mut ObjectHeader);
@@ -1730,7 +1730,7 @@ pub extern "C" fn js_async_resource_bind(handle: i64, callback_value: f64, this_
     closure_handle.get_raw_mut_ptr::<ClosureHeader>() as i64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_resource_static_bind(callback: i64, type_value: f64) -> i64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let callback_handle = scope.root_raw_const_ptr(callback as *const ClosureHeader);
@@ -1798,7 +1798,7 @@ pub extern "C" fn js_async_resource_static_bind_value(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_resource_static_bind_direct(
     callback_value: f64,
     type_value: f64,
@@ -1828,7 +1828,7 @@ pub extern "C" fn js_async_local_storage_static_bind_method(
     js_async_resource_static_bind_value(callback_value, TAG_UNDEFINED_F64, TAG_UNDEFINED_F64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_local_storage_static_bind_direct(
     callback_value: f64,
     _rest: i64,

@@ -9,14 +9,14 @@ use super::externals::*;
 #[allow(unused_imports)]
 use super::*;
 
-extern "C" {
+unsafe extern "C" {
     fn js_runtime_set_wasm_host_ops(ops: *const WasmHostOps);
 }
 
 macro_rules! host_ops {
     ($($name:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {
         WasmHostOps {
-            // Each entry point is this crate's `#[no_mangle]` function of the
+            // Each entry point is this crate's `#[unsafe(no_mangle)]` function of the
             // same name. Their handle parameters are typed pointers here and
             // `*mut c_void` in the table; the two are the same C ABI.
             $($name: unsafe {
@@ -31,7 +31,7 @@ macro_rules! host_ops {
 /// Register this archive's entry points with the runtime. perry's link step
 /// calls it from the static constructor of the object it generates for a
 /// program that uses WebAssembly; it only stores a pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_register() {
     static OPS: std::sync::OnceLock<WasmHostOps> = std::sync::OnceLock::new();
     let ops = OPS.get_or_init(|| perry_abi::wasm_host_entry_points!(host_ops));

@@ -650,7 +650,7 @@ pub fn note_global_holder(m: &mut Model, t: Tok) {
 /// member, the module's own `require` and the global object are not members
 /// it replaces (owner decisions 2026-11-18, closed world 11-14).
 fn realm_replaced(m: &Model, np: Tok, a: Atom) -> bool {
-    if !m.realm_held {
+    if !m.unseen_builtin_writer() {
         return false;
     }
     // A built-in family's own prototype (`Buffer.prototype`,
@@ -773,7 +773,7 @@ pub fn note_native_data_write(
 /// write (`settle_native_given`) ask this before they report a change;
 /// without it each pass of the fixpoint found the same write new again.
 fn write_covered(m: &Model, t: Tok, k: Option<Atom>, accessor: bool, value: WriteValue) -> bool {
-    if t == TOP && !m.foreign_code() {
+    if t == TOP && !m.top_may_be_intrinsic() {
         return true;
     }
     let covers = |x: &crate::model::NativeWrite| {
@@ -790,6 +790,25 @@ fn write_covered(m: &Model, t: Tok, k: Option<Atom>, accessor: bool, value: Writ
         .any(|w| m.native_writes.get(w).is_some_and(covers))
 }
 
+/// Note again the program writes onto ⊤ that waited for interpreted code
+/// to run (`Model::top_may_be_intrinsic`): now one may reach an intrinsic.
+pub(crate) fn note_top_writes_before_interp(m: &mut Model) {
+    for w in std::mem::take(&mut m.top_writes_before_interp) {
+        match w {
+            crate::model::TopWrite::Native {
+                key,
+                what,
+                accessor,
+                known,
+                value,
+            } => note_write(m, TOP, key, &what, accessor, known, value),
+            crate::model::TopWrite::FnProto { key, what } => {
+                m.note_fnproto_write(TOP, key, &what)
+            }
+        }
+    }
+}
+
 fn note_write(
     m: &mut Model,
     t: Tok,
@@ -800,8 +819,19 @@ fn note_write(
     value: WriteValue,
 ) {
     // P-N1 (owner 2026-11-23): whole program, a value the analysis does not
-    // model is no intrinsic, so a write onto ⊤ writes none of them.
-    if t == TOP && !m.foreign_code() {
+    // model is no intrinsic, so a write onto ⊤ writes none of them. Unless
+    // interpreted code may have handed the program one: a program write
+    // onto ⊤ then stays exact (`Model::top_may_be_intrinsic`).
+    if t == TOP && !m.top_may_be_intrinsic() {
+        if m.interp_linked {
+            m.top_writes_before_interp.push(crate::model::TopWrite::Native {
+                key,
+                what: what.to_string(),
+                accessor,
+                known,
+                value,
+            });
+        }
         return;
     }
     if t != TOP
@@ -1652,14 +1682,115 @@ pub(super) fn navigator_object(m: &mut Model) -> Tok {
     t
 }
 
+/// The records `module_require.rs` `link_parent` links, once per model:
+/// a record the runtime requires through `require_path` (a record the
+/// program's `require.cache` holds, a registered record, a record the
+/// runtime caches for a loaded value) or whose wrapper a runtime `require()`
+/// ran (`js_link_path_module_parent`). Callers add their records to the
+/// node. Per record, as the runtime writes (only when `record.parent` is
+/// still `undefined`):
+/// - the parent is the requiring module's entry in the program's
+///   `require.cache` (whatever the program stored there) or a fresh object
+///   `{ id, children: [] }` it makes when the cache has none;
+/// - `record.parent = parent`;
+/// - the parent's `children`: when it is no Array, a fresh Array it stores
+///   as `parent.children`; it then pushes the record onto that Array and
+///   stores the same Array back (a no-op for the model).
+/// The runtime touches no other key of the records or the parent.
+pub fn cjs_linked(m: &mut Model) -> NodeId {
+    if let Some(n) = m.cjs_linked {
+        return n;
+    }
+    let linked = m.node_l("require: records the runtime links to a parent");
+    m.cjs_linked = Some(linked);
+    let parents = m.node_l("require: a linked record's parent");
+    let cache = m.cjs_cache;
+    m.cons(
+        cache,
+        Cons::Load {
+            key: Key::Any(0),
+            dst: parents,
+        },
+    );
+    let stand_in = anon_tmpl(m, "CjsParent");
+    let id = m.atom("id");
+    let idf = m.field(stand_in, id);
+    m.add_prim(idf, prim::STR);
+    m.add_tok(parents, stand_in);
+    let pa = m.atom("parent");
+    let site = m.anon_store_site();
+    m.cons(
+        linked,
+        Cons::Store {
+            key: Key::Named(pa),
+            src: parents,
+            site,
+            region: m.thrown,
+        },
+    );
+    let fresh = anon_arr_tmpl(m, "CjsChildren");
+    let fresh_n = m.node_l("require: a parent's fresh children Array");
+    m.add_tok(fresh_n, fresh);
+    let ca = m.atom("children");
+    let site = m.anon_store_site();
+    m.cons(
+        parents,
+        Cons::Store {
+            key: Key::Named(ca),
+            src: fresh_n,
+            site,
+            region: m.thrown,
+        },
+    );
+    let kids = m.node_l("require: a parent's children");
+    m.edge(fresh_n, kids);
+    m.cons(
+        parents,
+        Cons::Load {
+            key: Key::Named(ca),
+            dst: kids,
+        },
+    );
+    let ek = m.elem_key();
+    let site = m.anon_store_site();
+    m.cons(
+        kids,
+        Cons::Store {
+            key: ek,
+            src: linked,
+            site,
+            region: m.thrown,
+        },
+    );
+    linked
+}
+
 pub(super) fn anon_tmpl(m: &mut Model, what: &'static str) -> Tok {
+    anon_tmpl_kind(m, what, false)
+}
+
+/// A runtime-born ordinary Array (`TmplKind::Arr`), one per model.
+pub(super) fn anon_arr_tmpl(m: &mut Model, what: &'static str) -> Tok {
+    anon_tmpl_kind(m, what, true)
+}
+
+fn anon_tmpl_kind(m: &mut Model, what: &'static str, arr: bool) -> Tok {
     let site = m.anon_birth_site(what);
     let tm = m.tmpls.len() as TmplId;
     m.tmpls.push(Template {
-        kind: TmplKind::BObj {
-            module: u32::MAX,
-            site,
-            what,
+        kind: if arr {
+            TmplKind::Arr {
+                module: u32::MAX,
+                site,
+                hole_free: false,
+                plain: false,
+            }
+        } else {
+            TmplKind::BObj {
+                module: u32::MAX,
+                site,
+                what,
+            }
         },
         display: what.to_string(),
         birth_keys: vec![],
@@ -2172,6 +2303,7 @@ pub(super) fn native_method(
                     ret,
                     site: call2,
                     region: m.calls[call as usize].region,
+                    fwd_of: None,
                 },
                 move |m, tg, call2| m.cons(tg, Cons::Call { call: call2 }),
             );
@@ -2361,7 +2493,7 @@ fn chain_writes(
     holder: &dyn Fn(Tok) -> bool,
     keyed: &dyn Fn(Option<Atom>) -> bool,
 ) -> Option<String> {
-    if m.realm_held {
+    if m.unseen_builtin_writer() {
         return Some("unknown code holds the realm".to_string());
     }
     // An `ObjectProto` entry counts only where the write may land on
@@ -2380,7 +2512,7 @@ fn chain_writes(
     let first = m
         .native_writes
         .iter()
-        .filter(|(&(t, k), _)| !op(t) && holder(t) && keyed(k))
+        .filter(|&(&(t, k), _)| !op(t) && holder(t) && keyed(k))
         .map(|(_, w)| w.reason)
         .chain(direct)
         .min();

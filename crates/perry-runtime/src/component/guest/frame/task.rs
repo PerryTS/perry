@@ -44,7 +44,7 @@ impl Frame {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_component_frame_task_new() -> *mut c_void {
     let mut frame = Box::new(Frame::allocate_guest_frame());
     let saved = als::alloc_snapshot_holder(als::capture_context());
@@ -61,7 +61,7 @@ pub extern "C" fn perry_component_frame_task_new() -> *mut c_void {
 /// # Safety
 /// `pointer` is an open task frame on its creating agent; slots and immutable
 /// export indices belong to that frame and its generated contract.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_task_call(
     pointer: *mut c_void,
     interface: u32,
@@ -75,7 +75,7 @@ pub unsafe extern "C" fn perry_component_frame_task_call(
 /// foreign native I/O are not driven. Returns -1 with the original frame error.
 /// # Safety
 /// `pointer` is an open task frame on its creating agent, exclusively borrowed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_task_checkpoint(pointer: *mut c_void) -> i32 {
     let owner = frame(pointer);
     let count = owner.task_guard(|_| crate::promise::microtasks::guest_task_checkpoint());
@@ -91,7 +91,7 @@ pub unsafe extern "C" fn perry_component_frame_task_checkpoint(pointer: *mut c_v
 /// Readiness does not replace a canonical waitable or establish task EXIT.
 /// # Safety
 /// `pointer` is an open task frame on its creating agent, exclusively borrowed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_task_ready(pointer: *mut c_void) -> i32 {
     let owner = frame(pointer);
     let ready = owner.guard(|owner| {
@@ -123,7 +123,7 @@ pub unsafe extern "C" fn perry_component_frame_task_ready(pointer: *mut c_void) 
 /// # Safety
 /// `pointer` is an open task frame on its creating agent, exclusively borrowed;
 /// no task call/checkpoint/resume may still be active on the C stack.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_task_cancel(pointer: *mut c_void) -> i32 {
     let owner = frame(pointer);
     owner.guard(|owner| {
@@ -148,7 +148,7 @@ pub unsafe extern "C" fn perry_component_frame_task_cancel(pointer: *mut c_void)
 /// `pointer` is an open task frame on its creating agent. A non-null callback
 /// and `data` are valid for this synchronous invocation. The callback must not
 /// reenter any frame API with `pointer`, drop it, or canonically suspend.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_task_resume(
     pointer: *mut c_void,
     callback: Option<unsafe extern "C" fn(*mut c_void)>,
