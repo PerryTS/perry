@@ -27,6 +27,17 @@ pub(super) fn count_bytes(bytes: &[u8]) -> u32 {
     }
 }
 
+/// UTF-16 length of `bytes` if they are well-formed UTF-8 (one SIMD
+/// validation, then [`count`]), or `None`.
+#[inline]
+pub(super) fn count_valid_utf8(bytes: &[u8]) -> Option<usize> {
+    if !super::provenance::is_utf8(bytes) {
+        return None;
+    }
+    // SAFETY: `is_utf8` just validated these bytes.
+    Some(count(unsafe { std::str::from_utf8_unchecked(bytes) }))
+}
+
 #[inline]
 pub(super) fn count(s: &str) -> usize {
     if s.len() < 64 {
