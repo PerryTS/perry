@@ -1,0 +1,374 @@
+//! HOSTSURF H2: host-surface manifests in the solve, on a test provider
+//! (`host_surface/t-dom.json`: no feather). The native-click shape proves
+//! its member sites `host:*`; the soundness fixtures F1-F5 (HOSTSURF §5)
+//! keep a written chain generic; a replaced global is the provider's;
+//! an `open` member is unknown code; a timer runs its callback with the
+//! global object and the spread arguments.
+
+use super::*;
+
+const T_DOM: &str = include_str!("host_surface/t-dom.json");
+
+fn host_facts(src: &str) -> ProgramFacts {
+    let host =
+        crate::host::load(&[("t-dom.json", T_DOM)], "macos").expect("the test provider loads");
+    let mut cfg = FactsConfig {
+        host: Some(host),
+        ..FactsConfig::default()
+    };
+    cfg.max_work.get_or_insert(50_000_000);
+    let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
+    let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+    compute(&[("t.ts".to_string(), &hir)], &cfg)
+}
+
+fn verdict(v: &Verdict) -> String {
+    match v {
+        Verdict::HostMember { nullable } => {
+            format!("host:member{}", if *nullable { "?" } else { "" })
+        }
+        Verdict::HostGet { nullable } => format!("host:get{}", if *nullable { "?" } else { "" }),
+        Verdict::HostSet { nullable } => format!("host:set{}", if *nullable { "?" } else { "" }),
+        v => format!("{v:?}"),
+    }
+}
+
+/// (key, call, verdict) of every site with one of `keys`, in source order.
+fn sites(pf: &ProgramFacts, keys: &[&str]) -> Vec<(String, bool, String)> {
+    let mut v: Vec<_> = pf
+        .sites
+        .iter()
+        .filter(|s| keys.contains(&s.key.as_str()))
+        .collect();
+    v.sort_by_key(|s| s.byte_offset);
+    v.iter()
+        .map(|s| (s.key.clone(), s.is_call, verdict(&s.verdict)))
+        .collect()
+}
+
+const NATIVE_CLICK: &str = r#"
+const doc = globalThis.document;
+const increment = doc.getElementById('increment');
+const update = doc.getElementById('update');
+const reorder = doc.getElementById('reorder');
+const rebuild = doc.getElementById('rebuild');
+const status = doc.getElementById('status');
+const benchmarkState = doc.getElementById('benchmark-state');
+const records = doc.getElementById('records');
+const rows: any[] = [];
+const cells: any[] = [];
+let count = 0;
+increment.addEventListener('click', () => { count++; status.textContent = 'count ' + count; });
+update.addEventListener('click', () => {
+  for (let k = 0; k < cells.length; k++) { cells[k].textContent = 'u' + k; }
+  benchmarkState.textContent = 'updated';
+});
+reorder.addEventListener('click', () => { for (let i = rows.length - 1; i >= 0; i--) { records.appendChild(rows[i]); } });
+rebuild.addEventListener('click', () => {
+  for (let i = 0; i < rows.length; i++) { records.removeChild(rows[i]); }
+  rows.length = 0;
+  cells.length = 0;
+  for (let i = 0; i < 10; i++) {
+    const row = doc.createElement('article');
+    const cell = doc.createElement('p');
+    row.appendChild(cell);
+    cell.textContent = 'r' + i;
+    rows.push(row);
+    cells.push(cell);
+    records.appendChild(row);
+  }
+});
+for (let i = 0; i < 10; i++) {
+  const row = doc.createElement('article');
+  const cell = doc.createElement('p');
+  row.appendChild(cell);
+  cell.textContent = 'c' + i;
+  rows.push(row);
+  cells.push(cell);
+}
+for (let i = 0; i < rows.length; i++) { records.appendChild(rows[i]); }
+"#;
+
+const MEMBERS: &[&str] = &[
+    "document",
+    "getElementById",
+    "createElement",
+    "appendChild",
+    "removeChild",
+    "addEventListener",
+];
+
+/// HOSTSURF §4 on the test provider: 22 member sites, 21 host:member (the
+/// receivers of getElementById results are nullable) + 1 host:get; the 5
+/// textContent stores are host:set.
+#[test]
+fn the_native_click_shape_proves_its_host_sites() {
+    let pf = host_facts(NATIVE_CLICK);
+    let all = sites(&pf, MEMBERS);
+    let dump = || pf.dump_text();
+    assert_eq!(all.len(), 22, "{all:#?}\n{}", dump());
+    let get: Vec<_> = all.iter().filter(|s| s.2 == "host:get").collect();
+    assert_eq!(get.len(), 1, "{all:#?}");
+    assert_eq!(get[0].0, "document");
+    let member = all
+        .iter()
+        .filter(|s| s.2.starts_with("host:member"))
+        .count();
+    assert_eq!(member, 21, "{all:#?}\n{}", dump());
+    let sets = sites(&pf, &["textContent"]);
+    assert_eq!(sets.len(), 5, "{sets:#?}");
+    assert!(
+        sets.iter().all(|s| s.2.starts_with("host:set")),
+        "{sets:#?}\n{}",
+        dump()
+    );
+}
+
+/// No manifest: the same program proves no host site (perry's realm has no
+/// `document`).
+#[test]
+fn without_a_manifest_no_site_is_host() {
+    let module = perry_parser::parse_typescript(NATIVE_CLICK, "t.ts").expect("parses");
+    let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+    let mut cfg = FactsConfig::default();
+    cfg.max_work.get_or_insert(50_000_000);
+    let pf = compute(&[("t.ts".to_string(), &hir)], &cfg);
+    assert!(sites(&pf, MEMBERS)
+        .iter()
+        .all(|s| !s.2.starts_with("host:")));
+}
+
+/// F1: a program method on `HTMLElement.prototype` (through the interface
+/// object, and through Object.getPrototypeOf twice): no appendChild site of
+/// an HTMLElement receiver is the host's member; the program's body runs.
+#[test]
+fn f1_a_program_method_on_a_host_prototype_is_no_host_member() {
+    for set in [
+        "HTMLElement.prototype.appendChild = append;",
+        "Object.getPrototypeOf(Object.getPrototypeOf(doc.createElement('p'))).appendChild = append;",
+    ] {
+        let src = format!(
+            r#"
+const doc = globalThis.document;
+let logged = 0;
+function append(n: any) {{ logged++; return n; }}
+{set}
+const records = doc.getElementById('records');
+const row = doc.createElement('article');
+const cell = doc.createElement('p');
+row.appendChild(cell);
+records.appendChild(row);
+console.log(logged);
+"#
+        );
+        let pf = host_facts(&src);
+        let s = sites(&pf, &["appendChild"]);
+        assert!(s.iter().filter(|s| s.1).all(|s| !s.2.starts_with("host:")), "{set}: {s:#?}\n{}", pf.dump_text());
+    }
+}
+
+/// F2: a store under an unknown key onto a host prototype: every host
+/// verdict over that chain drops.
+#[test]
+fn f2_an_unknown_key_store_onto_a_host_prototype_drops_its_chain() {
+    let pf = host_facts(
+        r#"
+const doc = globalThis.document;
+const k = String(Math.random());
+(Object.getPrototypeOf(doc) as any)[k] = function () { return 1; };
+const a = doc.getElementById('a');
+const b = doc.createElement('p');
+"#,
+    );
+    let s = sites(&pf, &["getElementById", "createElement"]);
+    assert_eq!(s.len(), 2);
+    assert!(
+        s.iter().all(|s| !s.2.starts_with("host:")),
+        "{s:#?}\n{}",
+        pf.dump_text()
+    );
+}
+
+/// F3: an own expando on one instance: that receiver's site takes the
+/// program function; another instance's site stays the host's member.
+#[test]
+fn f3_an_own_expando_moves_one_instance_only() {
+    let pf = host_facts(
+        r#"
+const doc = globalThis.document;
+const mine = doc.createElement('p');
+const other = doc.createElement('p');
+mine.appendChild = function (n: any) { return n; };
+const c = doc.createElement('p');
+mine.appendChild(c);
+other.appendChild(c);
+"#,
+    );
+    let s: Vec<_> = sites(&pf, &["appendChild"])
+        .into_iter()
+        .filter(|s| s.1)
+        .collect();
+    assert_eq!(s.len(), 2, "{s:#?}");
+    assert!(!s[0].2.starts_with("host:"), "{s:#?}");
+    assert_eq!(s[1].2, "host:member", "{s:#?}\n{}", pf.dump_text());
+}
+
+/// F4: `Object.setPrototypeOf(row, other)`: no host verdict on the row.
+#[test]
+fn f4_a_relinked_instance_has_no_host_verdict() {
+    let pf = host_facts(
+        r#"
+const doc = globalThis.document;
+const row = doc.createElement('p');
+Object.setPrototypeOf(row, { appendChild(n: any) { return n; } });
+row.appendChild(doc.createElement('p'));
+"#,
+    );
+    let s: Vec<_> = sites(&pf, &["appendChild"])
+        .into_iter()
+        .filter(|s| s.1)
+        .collect();
+    assert!(s.iter().all(|s| !s.2.starts_with("host:")), "{s:#?}");
+}
+
+/// F5: a listener stores a program object into a cell's expando; read back
+/// through getElementById (the pool keeps the appended cell), the value is
+/// there: no value is lost.
+#[test]
+fn f5_a_value_kept_on_a_host_object_flows_through_the_pool() {
+    let pf = host_facts(
+        r#"
+const doc = globalThis.document;
+const records = doc.getElementById('records');
+const cell = doc.createElement('p');
+records.appendChild(cell);
+records.addEventListener('click', () => { (cell as any).data = { tag: 7 }; });
+const back = doc.getElementById('cell');
+console.log((back as any).data.tag);
+"#,
+    );
+    let tag = pf
+        .sites
+        .iter()
+        .find(|s| s.key == "tag")
+        .expect("the .tag read");
+    assert!(
+        tag.receivers.iter().any(|r| r.contains("__AnonShape_")),
+        "{:?}\n{}",
+        tag.receivers,
+        pf.dump_text()
+    );
+    assert!(!matches!(tag.verdict, Verdict::Dead), "{:?}", tag.verdict);
+}
+
+/// Decision (a): `console` replaced by the provider: `console.log` is the
+/// provider's member (open: unknown code), not perry's Console model.
+#[test]
+fn a_replaced_console_is_the_providers() {
+    let pf = host_facts("console.log('x');\n");
+    let s = sites(&pf, &["log"]);
+    assert!(!s.is_empty());
+    assert!(s.iter().all(|s| s.2 != "NativeMember"), "{s:#?}");
+}
+
+/// §2.5 / decision (d): a program call reaching an open member is a ⊤
+/// seed; the stop names the member.
+#[test]
+fn an_open_member_is_unknown_code_named_by_the_stop() {
+    let module = perry_parser::parse_typescript("const o = { k: 1 };\nconsole.log(o);\n", "t.ts")
+        .expect("parses");
+    let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+    let host = crate::host::load(&[("t-dom.json", T_DOM)], "macos").unwrap();
+    let mut cfg = FactsConfig {
+        host: Some(host),
+        ..FactsConfig::default()
+    };
+    cfg.max_work.get_or_insert(50_000_000);
+    crate::topstop::capture_on();
+    let _ = compute(&[("t.ts".to_string(), &hir)], &cfg);
+    let blocks = crate::topstop::take_captured();
+    assert!(
+        blocks.iter().any(|b| b.contains("t-dom:console.log")),
+        "{blocks:#?}"
+    );
+}
+
+/// Decisions (b), (c): `setTimeout(f, t, a, b)` with the provider's timer:
+/// f runs with the global object as `this` and a, b as its parameters.
+#[test]
+fn a_provider_timer_calls_back_with_global_and_spread() {
+    let pf = host_facts(
+        r#"
+const a = { ka: 1 };
+const b = { kb: 2 };
+setTimeout(function (this: any, x: any, y: any) { console.log(x.ka, y.kb, this.document); }, 0, a, b);
+"#,
+    );
+    let ka = pf
+        .sites
+        .iter()
+        .find(|s| s.key == "ka" && !s.receivers.is_empty());
+    let kb = pf
+        .sites
+        .iter()
+        .find(|s| s.key == "kb" && !s.receivers.is_empty());
+    assert!(ka.is_some() && kb.is_some(), "{}", pf.dump_text());
+    assert!(!ka.unwrap().top && !kb.unwrap().top, "{}", pf.dump_text());
+    let doc = pf
+        .sites
+        .iter()
+        .find(|s| s.key == "document")
+        .expect("this.document");
+    assert_eq!(verdict(&doc.verdict), "host:get", "{}", pf.dump_text());
+}
+
+/// A manifest for another target is refused (decision f).
+#[test]
+fn a_manifest_of_another_target_is_refused() {
+    let e = crate::host::load(&[("t-dom.json", T_DOM)], "ios").unwrap_err();
+    assert!(e.iter().any(|e| e.contains("not for target ios")), "{e:#?}");
+}
+
+/// Feather's step-3 manifest, when `PERRY_HOST_SURFACE_STEP3` names it
+/// (`target` from `PERRY_HOST_SURFACE_TARGET`, default macos): loaded
+/// against perry's own realm table; the errors are printed.
+#[test]
+fn feather_step3_loads_against_perrys_realm() {
+    let Some(path) = std::env::var_os("PERRY_HOST_SURFACE_STEP3") else {
+        return;
+    };
+    let target = std::env::var("PERRY_HOST_SURFACE_TARGET").unwrap_or_else(|_| "macos".into());
+    let text = std::fs::read_to_string(&path).unwrap();
+    match crate::host::load(&[(path.to_str().unwrap(), &text)], &target) {
+        Ok(_) => eprintln!("STEP3 {target}: 0 errors"),
+        Err(es) => {
+            eprintln!("STEP3 {target}: {} errors", es.len());
+            for e in &es {
+                eprintln!("STEP3ERR {e}");
+            }
+        }
+    }
+}
+
+/// An interface object's [[Prototype]] is the parent its declaration
+/// names (`Function.prototype`), not its own `prototype` object.
+#[test]
+fn an_interface_objects_prototype_is_its_declared_parent() {
+    let pf = host_facts("const D = globalThis.Document;\nObject.getPrototypeOf(D).xx;\n");
+    let xx = pf
+        .sites
+        .iter()
+        .find(|s| s.key == "xx")
+        .expect("the .xx read");
+    assert!(
+        xx.receivers.iter().any(|r| r == "native:Function"),
+        "{:?}\n{}",
+        xx.receivers,
+        pf.dump_text()
+    );
+    assert!(
+        xx.receivers.iter().all(|r| !r.contains("Document")),
+        "{:?}",
+        xx.receivers
+    );
+}
