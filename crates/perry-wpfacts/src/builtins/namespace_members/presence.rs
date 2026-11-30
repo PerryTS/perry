@@ -180,7 +180,7 @@ pub(crate) fn builtin_fn_proto_method(m: &Model, t: Tok, a: Atom) -> bool {
 /// (an own key, a touched value, unknown code holding the realm,
 /// interpreted code).
 pub(crate) fn program_fn_chain_member(m: &Model, t: Tok, a: Atom) -> Option<bool> {
-    if m.unit_mode || m.realm_held || m.interp_runs || m.is_private_atom(a) {
+    if m.unit_mode || m.unseen_builtin_writer() || m.is_private_atom(a) {
         return None;
     }
     let root = bound_root(m, t);
