@@ -80,7 +80,7 @@ unsafe fn advance(iter: *mut ObjectHeader, target: IterResultTarget) -> f64 {
     let index = field(iter, INDEX) as u32;
     let kind = field(iter, KIND) as i32;
     let Some((name, value)) = super::search_params::stored_pair_at(params, index) else {
-        return emit_iter_result(target, IterResultOrder::ValueDone, JSValue::undefined(), true);
+        return emit_iter_result(target, IterResultOrder::DoneValue, JSValue::undefined(), true);
     };
     js_object_set_field(iter, INDEX, JSValue::number(f64::from(index + 1)));
     let result = match kind {
@@ -90,7 +90,7 @@ unsafe fn advance(iter: *mut ObjectHeader, target: IterResultTarget) -> f64 {
     };
     emit_iter_result(
         target,
-        IterResultOrder::ValueDone,
+        IterResultOrder::DoneValue,
         JSValue::from_bits(result.to_bits()),
         false,
     )
