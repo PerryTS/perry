@@ -333,8 +333,19 @@ fn fs_read_stream_id(value: f64) -> Option<usize> {
 
 /// Whether `data` is a source writeFile accepts; node rejects anything else
 /// before it opens the file.
+/// A source node's promise-form writeFile reads from JS: a symbol iterable
+/// (`isCustomIterable`). A bare `next` method is rejected before the open.
 pub(crate) fn is_write_file_data_source(data: f64) -> bool {
-    write_file_data_has_source(data)
+    if fs_read_stream_id(data).is_some() {
+        return true;
+    }
+    if is_direct_write_data(data) || write_file_raw_ptr_from_value(data) == 0 {
+        return false;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let data = scope.root_nanbox_f64(data);
+    well_known_iterator_method(data.get_nanbox_f64(), "asyncIterator").is_some()
+        || well_known_iterator_method(data.get_nanbox_f64(), "iterator").is_some()
 }
 
 /// node's `flush: true`: the write waits for its open, then fsyncs.
@@ -358,10 +369,11 @@ pub(crate) fn direct_write_data_len(data: f64, options: f64) -> Option<usize> {
         .map(|bytes| bytes.len())
 }
 
-/// The abort check writeFile runs before it opens the file: `Err` with the
-/// `AbortError` when `options.signal` is already aborted.
-pub(crate) fn check_write_file_options_signal(options: f64) -> Result<(), f64> {
-    check_write_file_aborted(write_file_signal_from_options(options)?)
+/// `options.signal` is already aborted: the check writeFile runs before it
+/// submits its first request.
+pub(crate) fn write_file_signal_aborted(options: f64) -> bool {
+    matches!(write_file_signal_from_options(options), Ok(Some(signal))
+        if crate::event_target_hook_slots::js_abort_signal_is_aborted(signal) != 0)
 }
 
 fn consume_write_file_input<F>(data: f64, options: f64, mut write_chunk: F) -> Result<(), f64>

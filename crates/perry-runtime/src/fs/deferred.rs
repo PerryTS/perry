@@ -19,7 +19,10 @@ const CAP_DATA: u32 = 1;
 const CAP_OPTIONS: u32 = 2;
 const CAP_SINK: u32 = 3;
 const CAP_MODE: u32 = 4;
-const CAPTURE_COUNT: u32 = 5;
+/// A write whose signal was aborted when it was submitted never queued a
+/// request; a later abort leaves the submitted one in place.
+const CAP_ABORTED_AT_SUBMIT: u32 = 5;
+const CAPTURE_COUNT: u32 = 6;
 
 const MODE_APPEND_PROMISE: f64 = 0.0;
 const MODE_WRITE_PROMISE: f64 = 1.0;
@@ -105,12 +108,15 @@ fn park(path: f64, data: f64, options: f64, sink: f64, mode: f64, provider: &'st
     let data_handle = scope.root_nanbox_f64(data);
     let options_handle = scope.root_nanbox_f64(options);
     let sink_handle = scope.root_nanbox_f64(sink);
+    let aborted = is_write_mode(mode)
+        && super::stream::write_file_signal_aborted(options_handle.get_nanbox_f64());
     let closure = js_closure_alloc(crate::fn_info!(perform_deferred_fs_op, 0), CAPTURE_COUNT);
     js_closure_set_capture_f64(closure, CAP_PATH, path_handle.get_nanbox_f64());
     js_closure_set_capture_f64(closure, CAP_DATA, data_handle.get_nanbox_f64());
     js_closure_set_capture_f64(closure, CAP_OPTIONS, options_handle.get_nanbox_f64());
     js_closure_set_capture_f64(closure, CAP_SINK, sink_handle.get_nanbox_f64());
     js_closure_set_capture_f64(closure, CAP_MODE, mode);
+    js_closure_set_capture_f64(closure, CAP_ABORTED_AT_SUBMIT, f64::from(u8::from(aborted)));
     // Zero delay: the operation runs on the next turn of whichever loop is
     // driving — the generated event loop, or the poll loop an `await` spins.
     // A pending callback timer is a live event source, so a program that ends
@@ -356,8 +362,9 @@ fn perform_at_exit(handle: &crate::gc::RuntimeHandle<'_>) -> Result<(), f64> {
             capture(CAP_OPTIONS),
         );
     }
-    // An aborted signal stops the write before its first request, as on a turn.
-    super::stream::check_write_file_options_signal(capture(CAP_OPTIONS))?;
+    if capture(CAP_ABORTED_AT_SUBMIT) != 0.0 {
+        return Ok(());
+    }
     // A file descriptor has no open: node's first request is the write itself.
     let to_fd = super::numeric_fd_value(capture(CAP_PATH)).is_some();
     let open_only =
