@@ -647,6 +647,13 @@ pub(in crate::builtins) fn ns_method_inner(
         // runs, nothing is handed on, the realm is not held.
         (BuiltinNs::TypedArray | BuiltinNs::TypedArrayKind(_), "from" | "of")
             if this_no_constructor(m, call) => {}
+        // `process.nextTick` called as its function value (`const nt =
+        // process.nextTick; nt(cb, x)`, a member call the HIR does not lower
+        // to `Expr::ProcessNextTick`): the native's contract, the job
+        // scheduler rule of `timer_call`. A call by name on a process token
+        // is the [[Get]] of the key first (the arm below), which reads this
+        // value or what the program stored there.
+        (BuiltinNs::Process, "nextTick") if identified => timer_call(m, call, "nextTick"),
         // A host object no namespace model describes (`ns_statics` lists no
         // members: the global object, `process`, `require`, a host namespace
         // or node module object such as `Atomics`, `Intl`, `node:fs`), under
