@@ -1285,7 +1285,8 @@ fn advance_fades() {
 
 #[cfg(test)]
 mod tests {
-    use super::fade_volume;
+    use super::{cancel_fade, fade_volume, Fade, FADES};
+    use std::time::Instant;
 
     #[test]
     fn a_fade_ramps_linearly_from_start_to_target() {
@@ -1305,5 +1306,21 @@ mod tests {
     fn a_non_finite_duration_ends_the_fade_at_once() {
         assert_eq!(fade_volume(1.0, 0.25, 0.0, f64::NAN), (0.25, true));
         assert_eq!(fade_volume(1.0, 0.25, 0.0, f64::INFINITY), (0.25, true));
+    }
+
+    #[test]
+    fn a_direct_set_cancels_only_that_handles_fade() {
+        let fade = |handle| Fade {
+            handle,
+            start_vol: 1.0,
+            target_vol: 0.0,
+            started: Instant::now(),
+            duration_ms: 400.0,
+            then_stop: false,
+        };
+        FADES.with(|f| f.borrow_mut().extend([fade(0.0), fade(2.0)]));
+        cancel_fade(0.0);
+        let left: Vec<f64> = FADES.with(|f| f.borrow().iter().map(|fade| fade.handle).collect());
+        assert_eq!(left, vec![2.0]);
     }
 }
