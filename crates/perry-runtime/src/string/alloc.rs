@@ -155,6 +155,34 @@ pub extern "C" fn js_string_from_bytes_with_capacity(
     ptr
 }
 
+/// Heap string of `bytes` if they are well-formed UTF-8: `Some(Ok(s))`, or
+/// `Some(Err(()))` without allocating when the text is longer than
+/// `max_units` UTF-16 units. `None` for ill-formed input, which the caller
+/// decodes lossily.
+///
+/// One SIMD validation and one UTF-16 count; the header equals what
+/// `js_string_from_bytes` writes for the same bytes.
+pub(crate) fn js_string_from_utf8_if_valid(
+    bytes: &[u8],
+    max_units: usize,
+) -> Option<Result<*mut StringHeader, ()>> {
+    let units = super::utf16_count::count_valid_utf8(bytes)?;
+    if units > max_units {
+        return Some(Err(()));
+    }
+    // `units <= max_units` bounds the byte length to 4 * MAX_STRING_LENGTH,
+    // which fits a u32.
+    let len = bytes.len() as u32;
+    let (ptr, data_ptr) = string_storage_alloc(len);
+    unsafe {
+        init_string_header(ptr, units as u32, len, len, 0, STRING_FLAG_WTF8_VALIDATED);
+        if len > 0 {
+            ptr::copy_nonoverlapping(bytes.as_ptr(), data_ptr, len as usize);
+        }
+    }
+    Some(Ok(ptr))
+}
+
 /// Create a StringHeader from WTF-8 bytes (may contain lone-surrogate sequences).
 /// Sets STRING_FLAG_HAS_LONE_SURROGATES so isWellFormed()/toWellFormed() work correctly.
 #[unsafe(no_mangle)]
