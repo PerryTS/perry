@@ -506,9 +506,9 @@ impl RealmManifest {
                 | O::Namespace(_)
                 | O::Bound
                 | O::Json
-                | O::Never => {
-                    false
-                }
+                | O::Never
+                | O::Is { .. }
+                | O::FreshByTag { .. } => false,
             }
         }
         let decl = |name: &str| self.declarations.iter().find(|d| d.name == name);
