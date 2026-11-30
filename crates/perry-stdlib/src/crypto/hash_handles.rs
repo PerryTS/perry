@@ -704,12 +704,23 @@ extern "C" fn mac_error_tick(closure: *const ClosureHeader, _this: JsThis) -> f6
             closure, 1,
         ));
         let state = native_payload::js_state(this.get_nanbox_f64(), &MAC_FAMILY, false);
-        if !JSValue::from_bits(state.to_bits()).is_pointer() {
-            return UNDEFINED;
+        let state = scope.root_nanbox_f64(state);
+        let listening = JSValue::from_bits(state.get_nanbox_u64()).is_pointer();
+        let listeners = if listening {
+            state_list(state.get_nanbox_f64(), &listener_key("error"))
+        } else {
+            Vec::new()
+        };
+        // An `error` nobody listens for is uncaught, as an EventEmitter's is.
+        if listeners.is_empty() {
+            perry_runtime::exception::throw_open(error.get_nanbox_f64());
         }
-        let listeners = state_list(state, &listener_key("error"));
         for cb in scope.root_nanbox_f64_slice(&listeners).iter() {
             emit_callback1(cb.get_nanbox_f64(), error.get_nanbox_f64());
+        }
+        let close = state_list(state.get_nanbox_f64(), &listener_key("close"));
+        for cb in scope.root_nanbox_f64_slice(&close).iter() {
+            emit_callback0(cb.get_nanbox_f64());
         }
     }
     UNDEFINED

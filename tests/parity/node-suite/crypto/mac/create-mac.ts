@@ -92,6 +92,9 @@ try {
 }
 report("key type", () => crypto.createMac("nope", 1 as any));
 report("key string", () => crypto.createMac("hmac", "abc" as any, { digest: "sha256" }));
+const pair = crypto.generateKeyPairSync("ed25519");
+report("private KeyObject key", () => crypto.createMac("hmac", pair.privateKey as any, { digest: "sha256" }));
+report("public KeyObject key", () => crypto.createMac("hmac", pair.publicKey as any, { digest: "sha256" }));
 report("options type", () => crypto.createMac("nope", key, 1 as any));
 report("digest type", () => crypto.createMac("nope", key, { digest: 1 as any }));
 report("iv type", () => crypto.createMac("GMAC", key16, { cipher: "AES-128-GCM", iv: "x" as any }));
@@ -137,5 +140,6 @@ setTimeout(() => {
   const finished = crypto.createMac("hmac", key, { digest: "sha256" });
   finished.final();
   finished.on("error", (e: any) => console.log("write after final error", e.code, e.message));
+  finished.on("close", () => console.log("close after error"));
   console.log("write after final:", finished.write("x"));
 }, 10);

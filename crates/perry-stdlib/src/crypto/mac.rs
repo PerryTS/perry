@@ -128,11 +128,7 @@ unsafe fn validated_arguments(
     perry_runtime::validators::validate_string(algorithm, "algorithm");
     let name = validate_provider_name(algorithm, "algorithm");
     let Some(key_bytes) = buffer_source_bytes(key) else {
-        perry_runtime::validators::throw_invalid_arg_type(
-            "key",
-            "an instance of ArrayBuffer, Buffer, TypedArray, DataView, or KeyObject",
-            key,
-        );
+        throw_invalid_mac_key(key);
     };
     let mut given = Vec::new();
     if JSValue::from_bits(options.to_bits()).is_undefined() {
@@ -172,6 +168,35 @@ unsafe fn validated_arguments(
         given.push((option, value));
     }
     (name, key_bytes, given)
+}
+
+const MAC_KEY: &str = "an instance of ArrayBuffer, Buffer, TypedArray, DataView, or KeyObject";
+
+/// An asymmetric `KeyObject` is a branded string holding its key material, so
+/// it is named by its class, as node does, and never echoed.
+unsafe fn throw_invalid_mac_key(key: f64) -> ! {
+    let bits = key.to_bits();
+    let is_heap_string = JSValue::from_bits(bits).is_any_string() && (bits >> 48) as u16 == 0x7FFF;
+    let asymmetric = is_heap_string
+        .then(|| {
+            perry_runtime::buffer::asymmetric_key_meta((bits & 0x0000_FFFF_FFFF_FFFF) as usize)
+        })
+        .flatten()
+        .map(|(kind, _)| kind);
+    match asymmetric {
+        Some(kind) => perry_runtime::fs::validate::throw_type_error_with_code(
+            &format!(
+                "The \"key\" argument must be {MAC_KEY}. Received an instance of {}",
+                if kind == 2 {
+                    "PrivateKeyObject"
+                } else {
+                    "PublicKeyObject"
+                }
+            ),
+            "ERR_INVALID_ARG_TYPE",
+        ),
+        None => perry_runtime::validators::throw_invalid_arg_type("key", MAC_KEY, key),
+    }
 }
 
 fn throw_mac_option(option: &str, reason: &str) -> ! {

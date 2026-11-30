@@ -78,12 +78,14 @@ mod openssl_backend {
     use openssl_sys as ffi;
     use std::ffi::{c_char, c_long, c_void};
 
-    unsafe fn certificate_der(cert: *mut ffi::X509) -> Vec<u8> {
+    unsafe fn certificate_der(cert: *mut ffi::X509) -> Option<Vec<u8>> {
         let len = ffi::i2d_X509(cert, std::ptr::null_mut());
-        let mut der = vec![0u8; len.max(0) as usize];
+        if len <= 0 {
+            return None;
+        }
+        let mut der = vec![0u8; len as usize];
         let mut out = der.as_mut_ptr();
-        ffi::i2d_X509(cert, &mut out);
-        der
+        (ffi::i2d_X509(cert, &mut out) == len).then_some(der)
     }
 
     /// Ed25519 and X25519 keys use Perry's surrogate encodings; every other
@@ -110,6 +112,9 @@ mod openssl_backend {
 
     unsafe fn private_key_pem(key: *mut ffi::EVP_PKEY) -> Option<String> {
         let bio = ffi::BIO_new(ffi::BIO_s_mem());
+        if bio.is_null() {
+            return None;
+        }
         let written = ffi::PEM_write_bio_PKCS8PrivateKey(
             bio,
             key,
@@ -161,17 +166,15 @@ mod openssl_backend {
                 "Failed to parse PKCS#12 structure",
             ));
         }
-        let mut parts = Parts {
-            private_key: (!key.is_null()).then(|| private_key_text(key)).flatten(),
-            certificate_der: (!cert.is_null()).then(|| certificate_der(cert)),
-            additional_der: Vec::new(),
-        };
+        // Every part present in the bundle must convert: a key or certificate
+        // that cannot be exported fails the call instead of reading as absent.
+        let private_key = (!key.is_null()).then(|| private_key_text(key));
+        let certificate = (!cert.is_null()).then(|| certificate_der(cert));
+        let mut additional_der = Vec::new();
         if !ca.is_null() {
             let stack = ca.cast::<ffi::OPENSSL_STACK>();
             for i in 0..ffi::OPENSSL_sk_num(stack) {
-                parts
-                    .additional_der
-                    .push(certificate_der(ffi::OPENSSL_sk_value(stack, i).cast()));
+                additional_der.push(certificate_der(ffi::OPENSSL_sk_value(stack, i).cast()));
             }
             ffi::OPENSSL_sk_pop_free(stack, Some(free_certificate));
         }
@@ -181,7 +184,21 @@ mod openssl_backend {
         if !cert.is_null() {
             ffi::X509_free(cert);
         }
-        parts
+        let complete = private_key.as_ref().is_none_or(Option::is_some)
+            && certificate.as_ref().is_none_or(Option::is_some)
+            && additional_der.iter().all(Option::is_some);
+        if !complete {
+            ffi::ERR_clear_error();
+            perry_runtime::fs::validate::throw_error_with_code(
+                "Failed to export the contents of the PKCS#12 structure",
+                "ERR_CRYPTO_OPERATION_FAILED",
+            );
+        }
+        Parts {
+            private_key: private_key.flatten(),
+            certificate_der: certificate.flatten(),
+            additional_der: additional_der.into_iter().flatten().collect(),
+        }
     }
 
     unsafe extern "C" fn free_certificate(cert: *mut c_void) {
