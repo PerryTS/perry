@@ -725,6 +725,11 @@ pub fn lower_module_full_with_platform_globals(
         .then(|| crate::lower_decl::class_field_assign::declare_uninitialized_statics(ast_module))
         .flatten();
     let ast_module = declared_statics.as_ref().unwrap_or(ast_module);
+    let private_statics =
+        crate::lower_decl::unobservable_private_statics::rewrite_unobservable_private_statics(
+            ast_module,
+        );
+    let ast_module = private_statics.as_ref().unwrap_or(ast_module);
     // #7177: salt on the module NAME (checkout-invariant), not the absolute
     // source path, so the same source compiled from two directories emits the
     // same `__perry_cap_*` symbols.
