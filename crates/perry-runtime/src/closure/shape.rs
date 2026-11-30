@@ -238,6 +238,45 @@ pub(crate) fn is_plain_base_shape(id: LayoutWord) -> bool {
     id == function_base_shape(FunctionProtoKind::Function) || id == function_non_constructor_shape()
 }
 
+/// The family rows whose word is the whole shape of a compiled body's
+/// function object: the constructing plain family (0), async (1),
+/// generator (2), async generator (3) and the non-constructing plain family
+/// (arrows and methods). On such a word the family record lists every own
+/// key (`length`, `name`, a constructing family's `prototype`) and names the
+/// [[Prototype]]: an own key added, redefined or deleted moves the function
+/// to a keyed or dictionary word (`refresh_closure_shape`). The dictionary
+/// (4), bound (5-7) and class (8) rows answer from the object.
+const COMPILED_FAMILY_ROWS: u32 = 0b1111 | 1 << crate::codegen_abi::NON_CONSTRUCTOR_FAMILY_INDEX;
+
+/// Is `word` one of the [`COMPILED_FAMILY_ROWS`] words?
+#[inline(always)]
+pub(crate) fn is_compiled_family_word(word: u32) -> bool {
+    let row = word.wrapping_sub(crate::codegen_abi::FUNCTION_LAYOUT_WORD);
+    row <= crate::codegen_abi::NON_CONSTRUCTOR_FAMILY_INDEX && COMPILED_FAMILY_ROWS >> row & 1 != 0
+}
+
+/// Is `closure` a compiled body's function object on its family word
+/// ([`is_compiled_family_word`], `FN_COMPILED_BODY`: never a builtin, bound,
+/// native-module or class function)? Its own keys are its family record's,
+/// with values from its info and its `prototype` slot; its bag holds no key.
+///
+/// # Safety
+/// `closure` is a live closure cell.
+#[inline(always)]
+pub(crate) unsafe fn closure_on_compiled_family(closure: *const ClosureHeader) -> bool {
+    if !is_compiled_family_word((*closure).shape_id.0) {
+        return false;
+    }
+    let info = (*closure).info;
+    let on = !info.is_null() && (*info).flags & crate::codegen_abi::FN_COMPILED_BODY != 0;
+    debug_assert!(
+        !on || (*closure).props.is_null()
+            || crate::object::object_keys((*closure).props).count() == 0,
+        "a function on its family word has no key in its bag"
+    );
+    on
+}
+
 /// The base word of `closure`: its body's birth word, or the non-constructing
 /// family for a builtin the runtime marked non-constructable.
 ///
