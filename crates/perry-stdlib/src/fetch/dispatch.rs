@@ -20,7 +20,7 @@ use perry_runtime::{js_get_string_pointer_unified, js_jsvalue_to_string};
 
 /// Clear metadata left by an earlier Response whose init evaluation threw
 /// before `js_response_new` could consume it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_response_body_init_reset() -> f64 {
     reset_pending_fetch_body_init();
     f64::from_bits(TAG_UNDEFINED)
@@ -40,7 +40,7 @@ pub extern "C" fn js_response_body_init_reset() -> f64 {
 /// A binary body (Buffer / typed array / ArrayBuffer / Blob / IncomingMessage)
 /// returns null and leaves its bytes in `PENDING_FETCH_BODY_BYTES` for the
 /// constructor, so a body over the maximum string length is still accepted.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_response_body_init_ptr(value: f64) -> i64 {
     let _fetch_roots = lifecycle::pin_handles(&[value]);
     set_pending_fetch_body_bytes(None);
@@ -79,13 +79,14 @@ pub extern "C" fn js_response_body_init_ptr(value: f64) -> i64 {
     }
     // Only a stream-band handle can be a stream; skip the registry probe for
     // everything else.
-    if let Some(id) = perry_runtime::object::stream_handle_id(value) {
-        // kind == 1 ⇒ live ReadableStream. Stash it for the constructor that
-        // requested the body-init conversion: Request drains it to bytes, while
-        // Response preserves it lazily because transformed SSR streams often
-        // produce data only when the downstream consumer pulls.
-        if crate::streams::is_readable_stream(crate::streams::RsRef(id)) {
-            PENDING_FETCH_BODY_STREAM_ID.with(|pending| pending.set(id));
+    {
+        // A live ReadableStream object. Stash it (its value, traced by the
+        // fetch scanner) for the constructor that requested the body-init
+        // conversion: Request drains it to bytes, while Response preserves it
+        // lazily because transformed SSR streams often produce data only when
+        // the downstream consumer pulls.
+        if crate::streams::is_readable_stream(crate::streams::RsRef::from_value(value)) {
+            PENDING_FETCH_BODY_STREAM.with(|pending| pending.set(value.to_bits()));
             return 0;
         }
     }
@@ -278,7 +279,7 @@ fn form_data_bound_method_value(form_id: usize, method_name: &'static str) -> f6
         return f64::from_bits(bits);
     }
 
-    extern "C" {
+    unsafe extern "C" {
         fn js_write_barrier_root_nanbox(value_bits: u64);
     }
 
@@ -313,7 +314,7 @@ fn form_data_bound_method_value(form_id: usize, method_name: &'static str) -> f6
 /// needed to tell it apart from the other fetch-family handles by id alone.
 /// Lives here (not `mod.rs`) to keep that file under the 2,000-line lint
 /// gate.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fetch_handle_kind(id: usize) -> u8 {
     if FETCH_RESPONSES.lock().unwrap().contains_key(&id) {
         return 1;
@@ -373,7 +374,7 @@ pub fn dispatch_request_property(req_id: usize, prop: &str) -> Option<f64> {
     ) {
         // Membership check first so a non-Request id falls through.
         REQUEST_REGISTRY.lock().unwrap().get(&req_id)?;
-        extern "C" {
+        unsafe extern "C" {
             fn js_class_method_bind(
                 instance: f64,
                 method_name_ptr: *const u8,
@@ -524,10 +525,10 @@ pub fn dispatch_response_property(resp_id: usize, prop: &str) -> Option<f64> {
     }
     if matches!(
         prop,
-        "text" | "json" | "arrayBuffer" | "blob" | "bytes" | "formData" | "clone"
+        "text" | "json" | "arrayBuffer" | "blob" | "bytes" | "formData" | "clone" | "textStream"
     ) {
         FETCH_RESPONSES.lock().unwrap().get(&resp_id)?;
-        extern "C" {
+        unsafe extern "C" {
             fn js_class_method_bind(
                 instance: f64,
                 method_name_ptr: *const u8,
@@ -542,6 +543,7 @@ pub fn dispatch_response_property(resp_id: usize, prop: &str) -> Option<f64> {
             "bytes" => b"bytes",
             "formData" => b"formData",
             "clone" => b"clone",
+            "textStream" => b"textStream",
             _ => unreachable!(),
         };
         return Some(unsafe {
@@ -640,6 +642,7 @@ pub fn dispatch_response_method(resp_id: usize, method: &str, _args: &[f64]) -> 
                 Some(f64::from_bits(JSValue::pointer(promise as *mut u8).bits()))
             }
             "clone" => Some(js_response_clone(resp_f64)),
+            "textStream" => Some(js_response_text_stream(resp_f64)),
             _ => None,
         }
     }
@@ -751,7 +754,7 @@ pub fn dispatch_blob_property(blob_id: usize, prop: &str) -> Option<f64> {
         return None;
     }
     if matches!(prop, "text" | "arrayBuffer" | "bytes" | "slice") {
-        extern "C" {
+        unsafe extern "C" {
             fn js_class_method_bind(
                 instance: f64,
                 method_name_ptr: *const u8,

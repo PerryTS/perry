@@ -1,6 +1,9 @@
 //! Number-key writes retain their key range on every property holder.
 //! The solver's NUM value fact is the producer; annotations and numeric-looking
 //! strings do not narrow an arbitrary key. Numeric reads retain the value.
+//! The probe `mutate` defines an accessor under `x` on its argument (a
+//! delete would keep `x` own data or absent, OWNABS1): a read of `q.x` that
+//! `mutate` may reach is refused.
 use super::*;
 
 fn one(src: &str) -> ProgramFacts {
@@ -29,7 +32,7 @@ fn check(src: &str, want_proven: bool) {
 
 fn program(key: &str, value: &str, member: &str) -> String {
     format!(
-        "function mutate(z: any) {{ delete z.x; }}
+        "function mutate(z: any) {{ Object.defineProperty(z, 'x', {{ get() {{ return 2; }} }}); }}
         function main() {{
           (Object as any)[{key}] = {value};
           const q: any = {{x: 1}};
@@ -72,7 +75,7 @@ fn strings_mixed_values_symbols_and_annotations_do_not_prove_a_number_key() {
         check(&program(key, "mutate", "'z1'"), false);
     }
     check(
-        "function mutate(z: any) { delete z.x; }
+        "function mutate(z: any) { Object.defineProperty(z, 'x', { get() { return 2; } }); }
         const j: number = process.argv[2] as any;
         (Object as any)[j + 1] = mutate;
         const q: any = {x:1}; const f: any = (Object as any).z1;
@@ -85,7 +88,7 @@ fn strings_mixed_values_symbols_and_annotations_do_not_prove_a_number_key() {
 fn object_keys_still_run_to_property_key_and_stay_arbitrary() {
     check(
         "const q: any = {x:1};
-        const k: any = {toString() { delete q.x; return '0'; }};
+        const k: any = {toString() { Object.defineProperty(q, 'x', { get() { return 2; } }); return '0'; }};
         (Object as any)[k] = 1; console.log(q.x);",
         false,
     );
@@ -100,7 +103,7 @@ fn numeric_range_flows_through_spread_without_becoming_every_name() {
     for (member, proven) in [("'zz'", true), ("'0'", false)] {
         check(
             &format!(
-                "function mutate(z: any) {{ delete z.x; }}
+                "function mutate(z: any) {{ Object.defineProperty(z, 'x', {{ get() {{ return 2; }} }}); }}
             const a: any = {{}}; a[+process.argv[2]] = mutate;
             const b: any = {{...a}};
             const q: any = {{x:1}}; const f: any = b[{member}];
@@ -114,14 +117,14 @@ fn numeric_range_flows_through_spread_without_becoming_every_name() {
 #[test]
 fn exact_numeric_keys_remain_distinct_and_array_values_remain_visible() {
     check(
-        "function mutate(z: any) { delete z.x; }
+        "function mutate(z: any) { Object.defineProperty(z, 'x', { get() { return 2; } }); }
         const a: any = {}; a['0'] = mutate;
         const q: any = {x:1}; const f: any = a['1'];
         if (typeof f === 'function') f(q); console.log(q.x);",
         true,
     );
     check(
-        "function mutate(z: any) { delete z.x; }
+        "function mutate(z: any) { Object.defineProperty(z, 'x', { get() { return 2; } }); }
         const a: any = []; a[+process.argv[2]] = mutate;
         const q: any = {x:1}; const f: any = a[+process.argv[3]];
         if (typeof f === 'function') f(q); console.log(q.x);",
@@ -132,7 +135,7 @@ fn exact_numeric_keys_remain_distinct_and_array_values_remain_visible() {
 #[test]
 fn descriptor_stores_and_arbitrary_constructor_writes_are_unchanged() {
     check(
-        "function mutate(z: any) { delete z.x; }
+        "function mutate(z: any) { Object.defineProperty(z, 'x', { get() { return 2; } }); }
         Object.defineProperty(Object, 'zz', {value:mutate, writable:true, configurable:true});
         const q: any = {x:1}; const f: any = (Object as any).zz;
         if (typeof f === 'function') f(q); console.log(q.x);",

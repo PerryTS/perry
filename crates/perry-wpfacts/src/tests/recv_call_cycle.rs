@@ -1,6 +1,6 @@
 //! A builtin method's Invoke of a member of its receiver
 //! (`Array.prototype.toString`'s `this.join()`, `toLocaleString`'s of each
-//! element) is one call per (receiver, member) (`collections::recv_call`),
+//! element) is one call per (receiver, member) (`collections::calls::recv_call`),
 //! not one per call that ran the method: when the member is the method
 //! itself the solve still settles, and a member that is not keeps its result.
 use super::*;

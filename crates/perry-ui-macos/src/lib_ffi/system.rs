@@ -10,7 +10,7 @@ use crate::*;
 /// dropped on macOS (Cocoa's picker derives its label from the
 /// item type); kept in the signature for cross-platform symmetry
 /// with iOS/Android. Both args are Perry string pointers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_share_text(text_ptr: i64, _title_ptr: i64) {
     use perry_ffi::copy_string_from_raw as str_from_header;
     let text = unsafe { str_from_header(text_ptr as *const u8) };
@@ -29,7 +29,7 @@ pub extern "C" fn perry_system_share_text(text_ptr: i64, _title_ptr: i64) {
 /// #917 — system share sheet (URL). Same shape as `shareText` but
 /// wraps the value as `NSURL` so the picker offers
 /// Safari / Reading List / Add to Bookmarks alongside Messages / Mail.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_share_url(url_ptr: i64, _title_ptr: i64) {
     use perry_ffi::copy_string_from_raw as str_from_header;
     let url_str = unsafe { str_from_header(url_ptr as *const u8) };
@@ -102,7 +102,7 @@ unsafe fn present_sharing_picker(items: *mut objc2::runtime::AnyObject) {
 fn app_group_suite() -> objc2::rc::Retained<objc2_foundation::NSString> {
     // Avoid depending on perry-runtime for the suite name; reach it through
     // the C-ABI shim instead.
-    extern "C" {
+    unsafe extern "C" {
         fn perry_app_group_suite_name(out_len: *mut i32) -> *const u8;
     }
     let baked = unsafe {
@@ -131,7 +131,7 @@ unsafe fn app_group_defaults() -> *mut objc2::runtime::AnyObject {
 }
 
 /// #675 — set a key in the App Group's `NSUserDefaults` suite.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_group_set(key_ptr: i64, value_ptr: i64) {
     let key = unsafe { perry_ffi::copy_string_from_raw(key_ptr as *const u8) };
     let value = unsafe { perry_ffi::copy_string_from_raw(value_ptr as *const u8) };
@@ -153,7 +153,7 @@ pub extern "C" fn perry_system_app_group_set(key_ptr: i64, value_ptr: i64) {
 /// #675 — read a key from the App Group suite. Returns the empty
 /// string when the key is absent (matches the contract documented in
 /// the issue: "" if absent).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_group_get(key_ptr: i64) -> i64 {
     let empty = || unsafe { js_string_from_bytes(std::ptr::null(), 0) as i64 };
     let key = unsafe { perry_ffi::copy_string_from_raw(key_ptr as *const u8) };
@@ -185,7 +185,7 @@ pub extern "C" fn perry_system_app_group_get(key_ptr: i64) -> i64 {
 }
 
 /// #675 — remove a key from the App Group suite.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_group_delete(key_ptr: i64) {
     let key = unsafe { perry_ffi::copy_string_from_raw(key_ptr as *const u8) };
     if key.is_empty() {
@@ -203,7 +203,7 @@ pub extern "C" fn perry_system_app_group_delete(key_ptr: i64) {
 }
 
 /// Open a URL in the default browser/app.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_open_url(url_ptr: i64) {
     use perry_ffi::copy_string_from_raw as str_from_header;
     let url_str = unsafe { str_from_header(url_ptr as *const u8) };
@@ -222,7 +222,7 @@ pub extern "C" fn perry_system_open_url(url_ptr: i64) {
 }
 
 /// Check if dark mode is active. Returns 1 if dark, 0 if light.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_is_dark_mode() -> i64 {
     unsafe {
         // Method 1: NSUserDefaults — works before the window exists and for
@@ -259,10 +259,10 @@ pub extern "C" fn perry_system_is_dark_mode() -> i64 {
 }
 
 /// Set a preference value (UserDefaults). Supports strings and numbers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_preferences_set(key_ptr: i64, value: f64) {
     use perry_ffi::copy_string_from_raw as str_from_header;
-    extern "C" {
+    unsafe extern "C" {
         fn js_nanbox_get_pointer(value: f64) -> i64;
     }
     let key = unsafe { str_from_header(key_ptr as *const u8) };
@@ -288,10 +288,10 @@ pub extern "C" fn perry_system_preferences_set(key_ptr: i64, value: f64) {
 }
 
 /// Get a preference value (UserDefaults). Returns NaN-boxed string, number, or TAG_UNDEFINED.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_preferences_get(key_ptr: i64) -> f64 {
     use perry_ffi::copy_string_from_raw as str_from_header;
-    extern "C" {
+    unsafe extern "C" {
         fn js_nanbox_string(ptr: i64) -> f64;
     }
     let key = unsafe { str_from_header(key_ptr as *const u8) };
@@ -337,7 +337,7 @@ pub extern "C" fn perry_system_preferences_get(key_ptr: i64) -> f64 {
 /// Pattern raw values verified against the macOS 26.5 SDK's
 /// `AppKit/NSHapticFeedback.h`: Generic=0, Alignment=1, LevelChange=2.
 /// PerformanceTime: Default=0, Now=1, DrawCompleted=2.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_haptic_play(type_ptr: i64) {
     use perry_ffi::copy_string_from_raw as str_from_header;
     let name = unsafe { str_from_header(type_ptr as *const u8) };
@@ -364,7 +364,7 @@ pub extern "C" fn perry_system_haptic_play(type_ptr: i64) {
 }
 
 /// Set the font family on a Text widget.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_font_family(handle: i64, family_ptr: i64) {
     use perry_ffi::copy_string_from_raw as str_from_header;
     let family = unsafe { str_from_header(family_ptr as *const u8) };

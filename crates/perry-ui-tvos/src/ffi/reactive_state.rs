@@ -8,24 +8,24 @@ use crate::*;
 // Phase 4: Advanced Reactive UI
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_bind_slider(state_handle: i64, slider_handle: i64) {
     state::bind_slider(state_handle, slider_handle);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_bind_toggle(state_handle: i64, toggle_handle: i64) {
     state::bind_toggle(state_handle, toggle_handle);
 }
 
 /// Set an existing Toggle's on/off state (issue #5076). `on` is 0 for
 /// off, non-zero for on.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_toggle_set_state(handle: i64, on: i64) {
     widgets::toggle::set_state(handle, on);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_bind_text_template(
     text_handle: i64,
     num_parts: i32,
@@ -40,7 +40,7 @@ pub extern "C" fn perry_ui_state_bind_text_template(
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_state_bind_visibility(
     state_handle: i64,
     show_handle: i64,
@@ -49,12 +49,12 @@ pub extern "C" fn perry_ui_state_bind_visibility(
     state::bind_visibility(state_handle, show_handle, hide_handle);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_set_widget_hidden(handle: i64, hidden: i64) {
     widgets::set_hidden(handle, hidden != 0);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_for_each_init(
     container_handle: i64,
     state_handle: i64,
@@ -63,7 +63,7 @@ pub extern "C" fn perry_ui_for_each_init(
     state::for_each_init(container_handle, state_handle, render_closure);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_clear_children(handle: i64) {
     widgets::clear_children(handle);
 }

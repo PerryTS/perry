@@ -326,6 +326,25 @@ unsafe fn own_keys_why(n: *mut ChainNode, out: &mut Vec<OwnKey>) -> u8 {
         crate::array::array_elements_ptr((*r).keys as usize as *const _) as *const u64
     };
     let start = out.len();
+    // The store answer of each own key (`chain_desc::store`), from the key
+    // entries that carry its attributes: a holder whose attributes do not
+    // live there walks, and a frozen one whose entry still reads writable
+    // (the integrity flags, not yet re-attributed) walks too.
+    let attrs = if count == 0
+        || (*r).summary()
+            & (crate::object::key_attrs::SUMMARY_BLOCKS_STORE
+                | crate::object::key_attrs::SUMMARY_PRIVATE)
+            == 0
+    {
+        None
+    } else {
+        Some((*r).keys as usize as *const crate::array::ArrayHeader)
+    };
+    let frozen = (*crate::gc::header_from_trusted_user_ptr(o.cast()))._reserved
+        & crate::gc::OBJ_FLAG_FROZEN
+        != 0;
+    let in_keys =
+        count == 0 || crate::object::key_attrs::attrs_live_in_keys_of_bits(POINTER_TAG | o as u64);
     for i in 0..count {
         let kb = *list.add(i as usize);
         let Some(hash) = key_word_hash(kb) else {
@@ -350,6 +369,14 @@ unsafe fn own_keys_why(n: *mut ChainNode, out: &mut Vec<OwnKey>) -> u8 {
                             pos,
                         ) & crate::object::key_attrs::ENTRY_NON_ENUMERABLE
                             == 0),
+                store: if in_keys {
+                    store_byte(
+                        attrs.map_or(0, |k| crate::object::key_attrs::keys_entry(k, pos)),
+                        frozen,
+                    )
+                } else {
+                    cd::store::WALK
+                },
             }),
             Err(_) => {
                 out.truncate(start);
@@ -359,6 +386,240 @@ unsafe fn own_keys_why(n: *mut ChainNode, out: &mut Vec<OwnKey>) -> u8 {
     }
     (*n).exotic = false;
     0
+}
+
+/// The store answer (`chain_desc::store`) of an own key whose entry is
+/// `entry` (OrdinarySet steps 2-3 at its holder): an accessor names its pair,
+/// non-writable data rejects, plain writable data is shadowed by the add; a
+/// private entry, or writable data of a frozen holder, walks.
+#[inline]
+fn store_byte(entry: u8, frozen: bool) -> u8 {
+    use crate::object::key_attrs::{ENTRY_ACCESSOR, ENTRY_NON_WRITABLE, ENTRY_PRIVATE};
+    if entry & ENTRY_PRIVATE != 0 {
+        cd::store::WALK
+    } else if entry & ENTRY_ACCESSOR != 0 {
+        cd::store::PAIR
+    } else if entry & ENTRY_NON_WRITABLE != 0 {
+        cd::store::REJECT
+    } else if frozen {
+        cd::store::WALK
+    } else {
+        cd::store::ADD
+    }
+}
+
+/// What `[[Set]]` of a key the receiver does not own does on its chain, by
+/// the desc of the receiver's [[Prototype]] ([`store_answer`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StoreAnswer {
+    /// Nothing on the chain intercepts: the receiver takes an own data
+    /// property (a plain writable holder is shadowed).
+    Add,
+    /// The nearest holder is non-writable data or an accessor without a
+    /// setter: `[[Set]]` returns false.
+    Reject,
+    /// The nearest holder is an accessor: its setter closure's bits.
+    Setter(u64),
+    /// The desc does not settle it: the existing walk from this hop answers.
+    Walk(*const ObjectHeader),
+}
+
+/// The store leaf: `next` is the receiver's [[Prototype]] and `d` its node's
+/// desc, the receiver's own list proved the key absent. One exact lookup;
+/// the setter is read from the holder's slot now (the desc holds no value).
+/// `__proto__` never asks the desc. GC leaf: reads only.
+#[inline(always)]
+pub(crate) unsafe fn store_answer(
+    dir: *const u8,
+    next: *const ObjectHeader,
+    d: *const ChainDesc,
+    key_bits: u64,
+    hash: u64,
+) -> StoreAnswer {
+    if hash == super::write::PROTO_KEY_HASH {
+        return StoreAnswer::Walk(next);
+    }
+    match ChainDesc::lookup_first(d, key_bits, hash) {
+        Some(Found::Miss(b)) if b.is_null() => StoreAnswer::Add,
+        f => store_rest(dir, next, d, f, key_bits, hash),
+    }
+}
+
+/// [`store_answer`] past a first-bucket absence: the rest of the probe, the
+/// holder's hit, a boundary.
+#[inline(never)]
+unsafe fn store_rest(
+    dir: *const u8,
+    next: *const ObjectHeader,
+    d: *const ChainDesc,
+    f: Option<Found>,
+    key_bits: u64,
+    hash: u64,
+) -> StoreAnswer {
+    let f = match f {
+        Some(f) => f,
+        None => ChainDesc::lookup_rest(d, key_bits, hash),
+    };
+    let e = match f {
+        Found::Hit(e) => e,
+        Found::Text(_) => return StoreAnswer::Walk(next),
+        Found::Miss(b) if b.is_null() => return StoreAnswer::Add,
+        Found::Miss(b) => return miss_below(dir, b),
+    };
+    let h = if (*e).holder == (*d).node {
+        next
+    } else {
+        obj_of((*e).holder)
+    };
+    let (store, loc, load) = ((*e).store, (*e).loc, (*e).load);
+    let r = record_of(dir, LayoutWord((*h).parent_class_id));
+    if r.is_null() {
+        return StoreAnswer::Walk(h);
+    }
+    match store {
+        cd::store::ADD | cd::store::REJECT => {
+            // A hole slot is the key's absence at the holder: the walk
+            // goes on from it.
+            let v = if load != NO_LOAD {
+                *((h as *const u8).add(std::mem::size_of::<ObjectHeader>() + load as usize * 8)
+                    as *const u64)
+            } else {
+                value_at(h, r, loc).to_bits()
+            };
+            if v == TAG_HOLE {
+                StoreAnswer::Walk(h)
+            } else if store == cd::store::ADD {
+                StoreAnswer::Add
+            } else {
+                StoreAnswer::Reject
+            }
+        }
+        cd::store::PAIR => match accessor_slot_bits(h, r, loc)
+            .and_then(|bits| crate::object::accessor_pair::pair_of_value(bits))
+        {
+            // A class entry half is invoked by its own protocol: the walk.
+            Some(a) if a.raw_get | a.raw_set | a.static_get | a.static_set == 0 => {
+                if a.set != 0 {
+                    StoreAnswer::Setter(a.set)
+                } else {
+                    StoreAnswer::Reject
+                }
+            }
+            _ => StoreAnswer::Walk(h),
+        },
+        _ => StoreAnswer::Walk(h),
+    }
+}
+
+/// A miss below boundary node `b`. An exotic `b` holds own keys the desc
+/// does not list: the walk starts at it. Any other `b` is open above (its
+/// [[Prototype]] has no node, or is a link the probe does not follow) and
+/// its own keys are the desc's, so the miss proves the key absent at `b`
+/// too: the walk starts at the [[Prototype]] of `b`.
+#[inline(never)]
+unsafe fn miss_below(dir: *const u8, b: *mut ChainNode) -> StoreAnswer {
+    let o = obj_of(b);
+    if (*b).exotic {
+        return StoreAnswer::Walk(o);
+    }
+    let r = record_of(dir, LayoutWord((*o).parent_class_id));
+    if r.is_null() || !inherited::walks_from(o, r) {
+        return StoreAnswer::Walk(o);
+    }
+    match inherited::prototype_of(dir, o, r) {
+        inherited::Next::Object(p) => StoreAnswer::Walk(p),
+        inherited::Next::End => StoreAnswer::Add,
+        inherited::Next::Unknown => StoreAnswer::Walk(o),
+    }
+}
+
+/// The store answer for receiver `obj_bits` and key `key_bits` (an atom or a
+/// symbol, `hash` its hash) when the receiver's own layout proves the key
+/// absent (an ordinary record whose list names every own key, no overflow,
+/// the key not listed or a hole) and its [[Prototype]] has a desc; `None`
+/// otherwise (the caller's existing path). Receiver-side state (frozen,
+/// sealed, non-extensible) is the caller's: an inherited setter or rejection
+/// does not depend on it, an `Add` still needs the receiver's admission.
+/// GC leaf: reads only.
+pub(crate) unsafe fn inherited_store_answer(
+    dir: *const u8,
+    obj_bits: u64,
+    key_bits: u64,
+    hash: u64,
+) -> Option<StoreAnswer> {
+    if obj_bits & TAG_MASK != POINTER_TAG || hash == super::write::PROTO_KEY_HASH {
+        return None;
+    }
+    let payload = (obj_bits & POINTER_MASK) as usize;
+    if payload < perry_abi::RECEIVER_HANDLE_FLOOR {
+        return None;
+    }
+    let obj = payload as *const ObjectHeader;
+    let word = (*obj).parent_class_id;
+    let r = record_of(dir, LayoutWord(word));
+    if r.is_null() || !(*r).kind_is(super::super::ShapeObjectKind::Ordinary) {
+        return None;
+    }
+    // The list names every own key once the probe word is derived with
+    // `PROBE_ATOMS` (derived here on the record's first probe, as the read
+    // probe does).
+    let pw = probe_word(r);
+    if pw & (PROBE_READY | PROBE_DECLINE | PROBE_ATOMS) != PROBE_READY | PROBE_ATOMS
+        || !inherited::walks_from(obj, r)
+    {
+        return None;
+    }
+    if word & crate::object::overflow::SHADOW_BIT != 0 {
+        // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
+        let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
+        if !meta.is_null() && (*meta).overflow != 0 {
+            return None;
+        }
+    }
+    match own_position(r, key_bits, hash) {
+        Err(true) => {}
+        Ok(pos) if plain_data_at(r, pos) && value_at(obj, r, pos).to_bits() == TAG_HOLE => {}
+        _ => return None,
+    }
+    let inherited::Next::Object(next) = inherited::prototype_of(dir, obj, r) else {
+        return None;
+    };
+    let d = desc_of(next);
+    if d.is_null() {
+        return None;
+    }
+    Some(store_answer(dir, next, d, key_bits, hash))
+}
+
+/// [`inherited_store_answer`] for a property key value (`key`, as
+/// `[[Set]]` receives it): its atom or symbol word first (`None` for a key
+/// no atom names, an index text, a number).
+pub(crate) unsafe fn inherited_store_answer_for_key(
+    receiver: u64,
+    key: u64,
+) -> Option<StoreAnswer> {
+    let (key_bits, hash) = super::computed::computed_key(key)?;
+    inherited_store_answer(super::super::ordinary_dir_addr(), receiver, key_bits, hash)
+}
+
+/// [`store_answer`] at the holder `holder` (a recorded prototype word's
+/// object): its desc, `None` when it has none.
+pub(crate) unsafe fn holder_store_answer(
+    holder: *const ObjectHeader,
+    key: u64,
+) -> Option<StoreAnswer> {
+    let d = desc_of(holder);
+    if d.is_null() {
+        return None;
+    }
+    let (key_bits, hash) = super::computed::computed_key(key)?;
+    Some(store_answer(
+        super::super::ordinary_dir_addr(),
+        holder,
+        d,
+        key_bits,
+        hash,
+    ))
 }
 
 /// The read leaf: `next` is the receiver's [[Prototype]] (the link of
@@ -513,11 +774,24 @@ pub(super) unsafe fn has(
     }
 }
 
-/// GC: every node's `obj` word, rewritten like the shape identity words.
-pub(crate) unsafe fn for_each_node_obj(mut f: impl FnMut(*mut u64)) {
+/// GC: every node's `obj` word and every key word of its desc, rewritten like
+/// the shape identity words. A desc copies its keys from the holders' lists;
+/// a symbol key is a heap pointer that moves with its symbol (its hash, the
+/// symbol id, does not, so the entry keeps its bucket).
+pub(crate) unsafe fn for_each_node_word(mut f: impl FnMut(*mut u64)) {
     let mut n = ALL.with(|a| a.get());
     while !n.is_null() {
         f(std::ptr::addr_of_mut!((*n).obj));
+        let d = (*n).desc;
+        if !d.is_null() {
+            let es = ChainDesc::entries(d) as *mut cd::ChainEntry;
+            for i in 0..=(*d).mask as usize {
+                let key = std::ptr::addr_of_mut!((*es.add(i)).key_bits);
+                if *key != cd::EMPTY_KEY {
+                    f(key);
+                }
+            }
+        }
         n = (*n).all_next;
     }
 }
@@ -738,3 +1012,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "store_desc_tests.rs"]
+mod store_desc_tests;

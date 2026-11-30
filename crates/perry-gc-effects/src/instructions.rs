@@ -4,7 +4,7 @@ use crate::graph::Node;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 macro_rules! rx {
-    ($s:expr) => {{
+    ($s:expr_2021) => {{
         static RX: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
         RX.get_or_init(|| regex::Regex::new($s).expect("constant instruction regex"))
     }};

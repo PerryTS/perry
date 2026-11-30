@@ -30,8 +30,8 @@ mod in_flight;
 #[cfg(test)]
 pub(crate) use in_flight::InFlightRequest;
 pub(crate) use in_flight::{
-    finalize_or_park_request, finalize_request_handles_deferred, has_in_flight_requests,
-    reap_in_flight_requests, response_writable_ended, retire_response,
+    abort_disconnected_requests, finalize_or_park_request, finalize_request_handles_deferred,
+    has_in_flight_requests, reap_in_flight_requests, response_writable_ended, retire_response,
 };
 pub(crate) mod deferred_events;
 pub use deferred_events::ListenError;
@@ -389,7 +389,7 @@ pub(crate) fn signal_connections_close(server_handle: i64, only_idle: bool) {
 // ============================================================================
 
 /// `http.createServer(handler)` — register an `HttpServer` handle.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_create_server(handler: i64) -> i64 {
     ensure_gc_scanner_registered();
     register_handle(HttpServer::with_handler(handler))
@@ -400,7 +400,7 @@ pub extern "C" fn js_node_http_create_server(handler: i64) -> i64 {
 /// values so this entry can normalize Node's overloads:
 /// `createServer(handler, options)`, `createServer(options, handler)`,
 /// `createServer(options)`, and `createServer(handler)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_create_server_with_options(
     first_arg: f64,
     second_arg: f64,
@@ -477,7 +477,7 @@ pub(crate) fn apply_server_options(server: &mut HttpServer, options_f64: f64) {
     let scope = perry_ffi::TransientRootScope::enter();
     let options = scope.root_nanbox(options_f64);
     let json = perry_ffi::json_stringify(v);
-    extern "C" {
+    unsafe extern "C" {
         fn js_is_truthy(value: f64) -> i32;
     }
     let class = perry_ffi::object_field_by_name(
@@ -560,7 +560,7 @@ pub(crate) fn apply_server_options(server: &mut HttpServer, options_f64: f64) {
 
 macro_rules! server_getter {
     ($name:ident, $field:ident) => {
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn $name(handle: i64) -> f64 {
             get_handle::<HttpServer>(handle)
                 .map(|s| s.$field)
@@ -571,7 +571,7 @@ macro_rules! server_getter {
 
 macro_rules! server_setter {
     ($name:ident, $field:ident) => {
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn $name(handle: i64, value: f64) -> f64 {
             if let Some(s) = get_handle_mut::<HttpServer>(handle) {
                 s.$field = value;
@@ -603,7 +603,7 @@ server_getter!(js_node_http_server_request_timeout, request_timeout);
 /// This keeps the in-flight reaper's `grace_ms as u64` cast from
 /// overflowing on `Infinity`/oversized values regardless of which
 /// setter path (constructor option or this property) wrote the field.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_set_request_timeout(handle: i64, value: f64) -> f64 {
     let sanitized = sanitize_request_timeout(value);
     if let Some(s) = get_handle_mut::<HttpServer>(handle) {
@@ -629,7 +629,7 @@ server_setter!(
 /// `'timeout'` listener; we store the raw closure handle and let the
 /// existing listener-firing path emit it once Phase 2 wires up the
 /// idle-detector. Returns the server handle for chaining.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_set_timeout_method(
     handle: i64,
     msecs: f64,
@@ -652,7 +652,7 @@ pub extern "C" fn js_node_http_server_set_timeout_method(
 /// `server.ref().listen(...)` work. #5011 — without this row the call
 /// fell through to a generic handler that returned the handle as a raw
 /// number, so `s.ref() === s` was false and chaining broke.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_ref(handle: i64) -> i64 {
     if let Some(s) = get_handle_mut::<HttpServer>(handle) {
         s.set_refed(true);
@@ -664,7 +664,7 @@ pub extern "C" fn js_node_http_server_ref(handle: i64) -> i64 {
 /// return the receiver handle (Node returns `this`). Clearing `refed`
 /// drops the server out of `server_is_active`, so the event loop can
 /// exit even while the server is still bound. #5011.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_unref(handle: i64) -> i64 {
     if let Some(s) = get_handle_mut::<HttpServer>(handle) {
         s.set_refed(false);
@@ -682,7 +682,7 @@ pub extern "C" fn js_node_http_server_unref(handle: i64) -> i64 {
 /// `parse_listen_args` resolves Node's variadic overloads by value type — a
 /// bare numeric/options/path first arg, an optional standalone host string,
 /// and the (single) function callback wherever it lands. Issue #2041.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_listen(server_handle: i64, args_array: i64) -> i64 {
     listen_http_server(
         server_handle,
@@ -912,7 +912,7 @@ fn finish_listen(server_handle: i64) {
 
 /// `server.close(cb?)` — stop accepting; `'close'` fires once every connection
 /// has closed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_close(server_handle: i64, callback: i64) {
     // P5: stop accepting. In-flight connections finish, which is Node's
     // contract; the idle ones are destroyed by `signal_connections_close`
@@ -934,7 +934,7 @@ pub unsafe extern "C" fn js_node_http_server_close(server_handle: i64, callback:
 
 /// `server.closeAllConnections()` — destroy every tracked connection
 /// of this server, including ones with an in-flight request (#4905).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_close_all_connections(handle: i64) {
     signal_connections_close(handle, false);
     // Parked async requests on the destroyed connections can never flush
@@ -966,14 +966,14 @@ pub extern "C" fn js_node_http_server_close_all_connections(handle: i64) {
 
 /// `server.closeIdleConnections()` — destroy connections with no
 /// in-flight request (idle keep-alive sockets) (#4905).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_close_idle_connections(handle: i64) {
     signal_connections_close(handle, true);
 }
 
 /// `server.address()` — returns `{ port, address, family }` as a
 /// JSON-stringified object. TS-side wrapper parses with `JSON.parse`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_address_json(handle: i64) -> *mut StringHeader {
     let s = get_handle::<HttpServer>(handle)
         .map(|s| {
@@ -998,7 +998,7 @@ pub extern "C" fn js_node_http_server_address_json(handle: i64) -> *mut StringHe
 }
 
 /// `server.listening` getter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_listening(handle: i64) -> i32 {
     get_handle::<HttpServer>(handle)
         .map(|s| if s.listening { 1 } else { 0 })
@@ -1006,7 +1006,7 @@ pub extern "C" fn js_node_http_server_listening(handle: i64) -> i32 {
 }
 
 /// `server.listening` getter as a JS boolean value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_listening_value(handle: i64) -> f64 {
     f64::from_bits(
         JsValue::from_bool(
@@ -1021,7 +1021,7 @@ pub extern "C" fn js_node_http_server_listening_value(handle: i64) -> f64 {
 /// `server.on(event, cb)` — register a listener. Standard event names:
 /// `'request'`, `'connection'`, `'close'`, `'listening'`, `'error'`,
 /// `'upgrade'`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_on(
     handle: i64,
     event_name_ptr: *const StringHeader,
@@ -1041,7 +1041,7 @@ pub unsafe extern "C" fn js_node_http_server_on(
 ///
 /// # Safety
 /// FFI entry; `event_name_ptr` is either null or a valid StringHeader.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_remove_all_listeners(
     handle: i64,
     event_name_ptr: *const StringHeader,
@@ -1067,7 +1067,7 @@ pub unsafe extern "C" fn js_node_http_server_remove_all_listeners(
 ///
 /// # Safety
 /// FFI entry; pointers must be valid.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_remove_listener(
     handle: i64,
     event_name_ptr: *const StringHeader,
@@ -1134,7 +1134,7 @@ pub unsafe extern "C" fn js_node_http_server_remove_listener(
 /// Registered as a runtime keepalive contributor so the codegen-emitted main
 /// loop cannot exit before the accept loop has a chance to push the first
 /// request through the channel.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_has_active() -> i32 {
     let mut active = i32::from(activity::has_active_servers());
     if active == 0 && crate::server::http2_server::has_active_h2_clients() {
@@ -1156,7 +1156,7 @@ pub extern "C" fn js_node_http_server_has_active() -> i32 {
 /// Async handlers return to the event loop without blocking other requests.
 /// Their request/response handles remain in the in-flight owner until the
 /// response ends or its transport is destroyed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_process_pending() -> i32 {
     let mut count = 0i32;
 

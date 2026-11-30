@@ -860,16 +860,9 @@
     },
     {
       "file": "crates/perry-runtime/src/promise/microtasks.rs",
-      "name": "ASYNC_BOX_EXECUTION_REF_BASES",
+      "name": "RUNNER_BASES",
       "verdict": "not_a_gc_pointer",
-      "why": "Vec<u32> of checked length snapshots from ASYNC_BOX_EXECUTION_REFS. Every entry comes only from Vec::len() and is used only as a later Vec drain boundary; no address or JS value can enter this vector, and entries are never dereferenced or decoded."
-    },
-    {
-      "file": "crates/perry-runtime/src/promise/microtasks.rs",
-      "name": "CURRENT_MICROTASK_VALUE",
-      "verdict": "covered_elsewhere",
-      "scanner": "promise::scan_promise_roots_mut (promise/scanners.rs:66, visit_cell_f64_slot) plus its budgeted step twin scan_current_microtask_value_step (scanners.rs:420); registered via reg_budgeted_scanner! at gc/mod.rs:833-838",
-      "why": "Declared in promise/microtasks.rs, scanned from promise/scanners.rs. The scanners.rs:786/913 sites are the mutator-side save/clear the scanner exists to protect, not the coverage mechanism."
+      "why": "Vec<RunnerBase> of two checked length snapshots per runner: ASYNC_BOX_EXECUTION_REFS and RUNNING_JOBS depths. Every field comes only from Vec::len() and is used only as a later Vec drain/truncate boundary; no address or JS value can enter this vector, and entries are never dereferenced or decoded."
     },
     {
       "file": "crates/perry-runtime/src/promise/microtasks/empty.rs",
@@ -3154,7 +3147,7 @@
       "file": "crates/perry-runtime/src/object/layout_probe/chain_glue.rs",
       "name": "WAIT",
       "verdict": "not_a_gc_pointer",
-      "why": "Head of the intrusive waiting list of native ChainNode allocations (cd::new_node), not GC cells. Every waiting node is also linked on ALL, whose obj words for_each_node_obj rewrites during collection, and prune takes a dead node off WAIT before freeing it."
+      "why": "Head of the intrusive waiting list of native ChainNode allocations (cd::new_node), not GC cells. Every waiting node is also linked on ALL, whose obj and desc key words for_each_node_word rewrites during collection, and prune takes a dead node off WAIT before freeing it."
     },
     {
       "file": "crates/perry-stdlib/src/fetch/mod.rs",
@@ -3922,6 +3915,11 @@
     },
     {
       "file": "crates/perry-runtime/src/object/iterator_prototypes.rs",
+      "name": "URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR_SLOT",
+      "scanner": "scan_object_cache_roots_mut"
+    },
+    {
+      "file": "crates/perry-runtime/src/object/iterator_prototypes.rs",
       "name": "STRING_ITERATOR_PROTOTYPE_PTR_SLOT",
       "scanner": "scan_object_cache_roots_mut"
     },
@@ -4123,18 +4121,6 @@
     },
     {
       "file": "crates/perry-runtime/src/promise/microtasks.rs",
-      "name": "CURRENT_MICROTASK_CALLBACK"
-    },
-    {
-      "file": "crates/perry-runtime/src/promise/microtasks.rs",
-      "name": "CURRENT_MICROTASK_NEXT"
-    },
-    {
-      "file": "crates/perry-runtime/src/promise/microtasks.rs",
-      "name": "CURRENT_MICROTASK_PROMISE"
-    },
-    {
-      "file": "crates/perry-runtime/src/promise/microtasks.rs",
       "name": "ESM_EVAL_CHECKPOINT_PENDING"
     },
     {
@@ -4310,10 +4296,6 @@
     {
       "file": "crates/perry-stdlib/src/fetch/mod.rs",
       "name": "PENDING_FETCH_BODY_CONTENT_TYPE"
-    },
-    {
-      "file": "crates/perry-stdlib/src/fetch/mod.rs",
-      "name": "PENDING_FETCH_BODY_STREAM_ID"
     },
     {
       "file": "crates/perry-stdlib/src/readline/mod.rs",

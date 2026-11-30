@@ -447,7 +447,7 @@ mod tests {
     #[test]
     fn owned_provider_keeps_rust_identity_and_exported_symbol() {
         let path = PathBuf::from("/crates/perry-runtime/src/lib.rs");
-        let files=vec![(path.clone(),r#"realm_decl! { module_provider #[no_mangle] pub extern "C" fn provider() {} realm { "node:sample", members={}; } }"#.into())];
+        let files=vec![(path.clone(),r#"realm_decl! { module_provider #[unsafe(no_mangle)] pub extern "C" fn provider() {} realm { "node:sample", members={}; } }"#.into())];
         let sources = Sources::new(&files, Path::new("/crates")).unwrap();
         assert_eq!(
             sources.provider_body("provider", &path).unwrap(),
@@ -481,7 +481,7 @@ mod tests {
     fn resolves_exports_imported_bodies_and_path_modules() {
         let files=vec![
             (PathBuf::from("/crates/perry-runtime/src/lib.rs"), "#[path=\"shifted.rs\"] mod actual; mod plain;".into()),
-            (PathBuf::from("/crates/perry-runtime/src/shifted.rs"), "pub fn imported() {} #[no_mangle] pub extern \"C\" fn exported() {} mod inline { fn child() {} }".into()),
+            (PathBuf::from("/crates/perry-runtime/src/shifted.rs"), "pub fn imported() {} #[unsafe(no_mangle)] pub extern \"C\" fn exported() {} mod inline { fn child() {} }".into()),
             (PathBuf::from("/crates/perry-runtime/src/plain.rs"), "fn caller() {}".into()),
         ];
         let sources = Sources::new(&files, Path::new("/crates")).unwrap();

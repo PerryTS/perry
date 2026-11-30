@@ -402,7 +402,7 @@ unsafe fn reflected_prototype_to_string_tag_symbol_property(
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_get_symbol_property(obj_f64: f64, sym_f64: f64) -> f64 {
     js_object_get_symbol_property_with_receiver(obj_f64, sym_f64, obj_f64)
 }

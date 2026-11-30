@@ -109,7 +109,7 @@ pub(crate) unsafe fn fetch_subclass_handle_id(obj: usize) -> Option<i64> {
 /// to pass that object address to `js_fetch_response_*`, where it could never
 /// resolve in the stdlib registry.  Recover and re-box the backing handle so
 /// typed and dynamic property access share the same record.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fetch_unwrap_handle(value: f64) -> f64 {
     let js_value = crate::value::JSValue::from_bits(value.to_bits());
     if !js_value.is_pointer() {
@@ -317,8 +317,8 @@ pub(crate) use class_object_props::{
     define_class_object_own_properties,
 };
 pub(crate) use crypto_key::{
-    crypto_key_property_value, CLASS_ID_BOXED_BIGINT, CLASS_ID_BOXED_BOOLEAN,
-    CLASS_ID_BOXED_NUMBER, CLASS_ID_BOXED_STRING, CLASS_ID_BOXED_SYMBOL,
+    asymmetric_key_string_property, crypto_key_property_value, CLASS_ID_BOXED_BIGINT,
+    CLASS_ID_BOXED_BOOLEAN, CLASS_ID_BOXED_NUMBER, CLASS_ID_BOXED_STRING, CLASS_ID_BOXED_SYMBOL,
 };
 pub(crate) use enumeration::{
     canonical_array_index, canonical_array_index_bytes, ecma_own_key_order,

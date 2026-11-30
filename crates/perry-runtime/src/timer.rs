@@ -60,7 +60,7 @@ pub use mock::{
     MOCK_TIMERS_API_SET_INTERVAL, MOCK_TIMERS_API_SET_TIMEOUT,
 };
 
-extern "C" {
+unsafe extern "C" {
     fn js_stdlib_has_active_handles() -> i32;
 }
 
@@ -104,7 +104,7 @@ pub(crate) fn loop_now(origin: Instant) -> Instant {
 }
 
 /// Get current time in milliseconds since program start
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_timer_now() -> f64 {
     ensure_initialized();
     let st = START_TIME.lock().unwrap();
@@ -116,19 +116,19 @@ pub extern "C" fn js_timer_now() -> f64 {
 
 /// Schedule a timer that resolves a promise after delay_ms milliseconds
 /// Returns the promise that will be resolved
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_timeout(delay_ms: f64) -> *mut Promise {
     schedule_promise_timer(delay_ms, 0.0, true)
 }
 
 /// Schedule a timer with a specific resolve value
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_timeout_value(delay_ms: f64, value: f64) -> *mut Promise {
     schedule_promise_timer(delay_ms, value, true)
 }
 
 /// Schedule a promise timer with explicit event-loop liveness.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_timeout_value_ref(
     delay_ms: f64,
     value: f64,
@@ -180,14 +180,14 @@ fn should_run_unref_promise_timers() -> bool {
 
 /// Run the timers phase: every due promise timer, `setTimeout` and
 /// `setInterval` callback, in deadline order.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_timer_tick() -> i32 {
     crate::promise::bump(&PROFILE_PROMISE_TIMER_TICKS);
     phases::run_timers_phase()
 }
 
 /// The generated event loop's timers phase.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_event_loop_timers_phase() -> i32 {
     crate::promise::bump(&PROFILE_PROMISE_TIMER_TICKS);
     phases::run_timers_phase()
@@ -196,14 +196,14 @@ pub extern "C" fn js_event_loop_timers_phase() -> i32 {
 /// The callback half of the generated event loop's poll phase: the native
 /// completion callbacks (`fs`, `dns`, `crypto`), which run after the I/O pump
 /// and before the check phase.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_event_loop_poll_callbacks() -> i32 {
     phases::run_poll_callbacks()
 }
 
 /// The generated event loop's check phase (`setImmediate`), which runs AFTER
 /// the poll phase.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_event_loop_check_phase() -> i32 {
     crate::promise::bump(&PROFILE_CALLBACK_TIMER_TICKS);
     phases::run_check_phase()
@@ -211,7 +211,7 @@ pub extern "C" fn js_event_loop_check_phase() -> i32 {
 
 /// Timers phase, then the poll callbacks, then the check phase — the whole
 /// iteration's callback work, for a host that has no phases of its own.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_callback_timer_tick() -> i32 {
     crate::promise::bump(&PROFILE_CALLBACK_TIMER_TICKS);
     phases::run_timers_phase() + phases::run_poll_callbacks() + phases::run_check_phase()
@@ -219,14 +219,14 @@ pub extern "C" fn js_callback_timer_tick() -> i32 {
 
 /// Timers phase. Kept as its own symbol for the native-UI hosts, which call it
 /// after `js_callback_timer_tick`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_interval_timer_tick() -> i32 {
     crate::promise::bump(&PROFILE_INTERVAL_TIMER_TICKS);
     phases::run_timers_phase()
 }
 
 /// Compatibility entry used by generated startup drains.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_timer_tick_if_refed() -> i32 {
     js_timer_tick()
 }
@@ -240,7 +240,7 @@ pub extern "C" fn js_timer_tick_if_refed() -> i32 {
 /// Suspend the guard for this round: callbacks fired here still enter/leave the
 /// dispatch depth themselves, so a *plain* nested phase inside one of them stays
 /// guarded exactly as before.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_await_loop_tick_timers() -> i32 {
     let saved = TIMER_CALLBACK_DISPATCH_DEPTH.with(|depth| {
         let v = depth.get();
@@ -258,20 +258,20 @@ pub extern "C" fn js_await_loop_tick_timers() -> i32 {
 // ── Liveness and deadlines ──────────────────────────────────────────────────
 
 /// Does a ref'd timers-phase entry keep this agent's event loop alive?
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_timer_has_pending() -> i32 {
     i32::from(store::has_refed_timers())
 }
 
 /// Does a ref'd check-phase entry keep this agent's event loop alive?
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_callback_timer_has_pending() -> i32 {
     i32::from(store::has_refed_check())
 }
 
 /// Same question as `js_timer_has_pending`; the generated loop's liveness
 /// disjunction still asks all three.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_interval_timer_has_pending() -> i32 {
     i32::from(store::has_refed_timers())
 }
@@ -281,7 +281,7 @@ pub extern "C" fn js_interval_timer_has_pending() -> i32 {
 /// The event loop must not park while this is true: Node computes a zero poll
 /// timeout whenever the immediate queue is non-empty, so an immediate queued by
 /// a check callback runs on the very next turn instead of after a park.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_immediate_has_pending() -> i32 {
     // A parked EOF or a queued socket close is check-phase work too: a parked
     // EOF is delivered when the next check phase ends, a queued close when the
@@ -329,7 +329,7 @@ fn whole_ms_until(at: Option<Instant>, now: Instant) -> f64 {
 }
 
 /// Get the time until the next timer fires (in ms), or -1 if none.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_timer_next_deadline() -> f64 {
     // The clock is read only when there is a deadline to measure against.
     match next_timer_deadline() {
@@ -340,13 +340,13 @@ pub extern "C" fn js_timer_next_deadline() -> f64 {
 
 /// Same value as `js_timer_next_deadline`; kept so `js_wait_for_event` and
 /// embedders that ask per class keep resolving.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_callback_timer_next_deadline() -> f64 {
     js_timer_next_deadline()
 }
 
 /// Same value as `js_timer_next_deadline`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_interval_timer_next_deadline() -> f64 {
     js_timer_next_deadline()
 }
@@ -376,7 +376,7 @@ pub(crate) fn release_timers_in_freed_ranges(freed: &crate::arena::thread_exit::
 
 /// Sleep for the specified number of milliseconds.
 /// This is a blocking sleep - use sparingly
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sleep_ms(ms: f64) {
     if ms > 0.0 {
         std::thread::sleep(Duration::from_millis(ms as u64));
@@ -683,7 +683,7 @@ fn record_timer_ref_state(id: i64, has_ref: bool) {
 // now and its prototype owns a real `constructor`, so that read is an ordinary
 // property lookup and the per-read allocation is gone with it.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_timer_has_ref(timer_id: i64) -> i32 {
     // Node's `Timeout.hasRef()` returns the current ref state, which is
     // `true` by default and stays `true` after `clearTimeout` unless the
@@ -693,12 +693,12 @@ pub extern "C" fn js_timer_has_ref(timer_id: i64) -> i32 {
     ref_states::timer_has_ref_state(timer_id) as i32
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_timer_ref(timer_id: i64) {
     set_timer_ref_state(timer_id, true);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_timer_unref(timer_id: i64) {
     set_timer_ref_state(timer_id, false);
 }
@@ -707,7 +707,7 @@ pub extern "C" fn js_timer_unref(timer_id: i64) {
 /// `Timeout.refresh()` semantics. For intervals, resets the next-deadline
 /// cursor to one full interval from now. The handle's ref state is left alone —
 /// Node's `refresh()` re-inserts the timer and never re-refs it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_timer_refresh(timer_id: i64) {
     let now = loop_now(ensure_initialized());
     if store::with_current(|timers| timers.refresh(timer_id, now)) {
@@ -727,7 +727,7 @@ pub extern "C" fn js_timer_refresh(timer_id: i64) {
 /// Returns the raw closure pointer (extracted via `unbox_to_i64`) for
 /// the callable case so the codegen can pass it straight to the
 /// scheduling entry without a second unbox.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_timer_validate_callback(value: f64, fn_name_idx: i32) -> i64 {
     const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
     const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
@@ -805,7 +805,7 @@ fn raw_closure_pointer(bits: u64) -> Option<usize> {
     }
     crate::closure::is_closure_ptr(ptr).then_some(ptr)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_timeout_callback(callback: i64, delay_ms: f64) -> i64 {
     schedule_js_timer(
         callback,
@@ -817,7 +817,7 @@ pub extern "C" fn js_set_timeout_callback(callback: i64, delay_ms: f64) -> i64 {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_immediate_callback(callback: i64) -> i64 {
     crate::effect!(host_write, timer);
     schedule_js_timer(
@@ -982,7 +982,7 @@ fn schedule_callback_timer_inner(
 
 /// JS-style setTimeout that takes a callback function, delay, and a buffer
 /// of trailing arguments (`setTimeout(resolve, delay, res)`; refs #665).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_set_timeout_callback_args(
     callback: i64,
     delay_ms: f64,
@@ -999,7 +999,7 @@ pub unsafe extern "C" fn js_set_timeout_callback_args(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_set_immediate_callback_args(
     callback: i64,
     args_ptr: *const f64,
@@ -1078,6 +1078,22 @@ pub fn schedule_native_turn(callback: i64, provider_type: &'static str) -> i64 {
     .0
 }
 
+/// Remove the queued native turns whose closure runs `body`, in the order they
+/// were scheduled, and return their closures; those turns never run. Nothing
+/// allocates between the removal and the return, so a caller roots the closures
+/// before its next allocation.
+pub(crate) fn take_native_turns(body: *const u8) -> Vec<i64> {
+    store::with_current(|timers| {
+        timers.take_where(|entry| {
+            entry.callback != 0
+                && crate::closure::js_closure_get_func(entry.callback as *const _) == body
+        })
+    })
+    .into_iter()
+    .map(|entry| entry.callback)
+    .collect()
+}
+
 /// The timers-phase sibling of [`schedule_native_immediate`]: an internal
 /// node `Timeout` (an abort-signal or socket timeout), so its delay is
 /// normalized as `setTimeout`'s is.
@@ -1094,7 +1110,7 @@ pub fn schedule_native_timeout(callback: i64, delay_ms: f64, provider_type: &'st
 
 /// [`schedule_native_timeout`] for extension crates (an http client request
 /// timeout: node arms the socket's internal `Timeout`). Returns the timer id.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_schedule_native_timeout(callback: i64, delay_ms: f64) -> i64 {
     schedule_native_timeout(callback, delay_ms, "Timeout")
 }
@@ -1148,7 +1164,7 @@ pub(crate) fn schedule_interval_callback(callback: i64, interval_ms: f64) -> i64
 }
 
 /// JS-style setInterval that takes a callback function and interval.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn setInterval(callback: i64, interval_ms: f64) -> i64 {
     // node names an interval handle `Timeout` too, and `clearTimeout` /
     // `clearInterval` are interchangeable on it.
@@ -1162,7 +1178,7 @@ pub extern "C" fn setInterval(callback: i64, interval_ms: f64) -> i64 {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_set_interval_callback_args(
     callback: i64,
     interval_ms: f64,
@@ -1202,7 +1218,7 @@ fn clear_entry(timer_id: i64, accept: fn(Class) -> bool) {
 /// Clear a Timeout by ID. Also clears intervals so Node's interchangeable
 /// `clearTimeout(intervalHandle)` shape works. Immediate handles are distinct
 /// and are only canceled by `clearImmediate`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn clearTimeout(timer_id: i64) {
     mock_clear_timeout(timer_id);
     clear_entry(timer_id, |class| {
@@ -1212,7 +1228,7 @@ pub extern "C" fn clearTimeout(timer_id: i64) {
 
 /// Clear an interval timer by ID. Also clears Timeout callback timers so
 /// Node's interchangeable `clearInterval(timeoutHandle)` shape works.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn clearInterval(interval_id: i64) {
     mock_clear_interval(interval_id);
     clear_entry(interval_id, |class| {
@@ -1222,7 +1238,7 @@ pub extern "C" fn clearInterval(interval_id: i64) {
 
 /// Clear an Immediate by ID. Timeout/Interval handles are distinct and are not
 /// canceled by `clearImmediate`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn clearImmediate(timer_id: i64) {
     mock_clear_immediate(timer_id);
     // A native completion callback shares the `Immediate` handle kind, so an
@@ -1262,7 +1278,7 @@ fn arg_to_timer_id(arg: f64) -> Option<i64> {
 }
 
 /// `clearTimeout(handleOrId)` — accepts the handle or its numeric id (#1213).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_clear_timeout_value(arg: f64) {
     if let Some(id) = arg_to_timer_id(arg) {
         clearTimeout(id);
@@ -1270,7 +1286,7 @@ pub extern "C" fn js_clear_timeout_value(arg: f64) {
 }
 
 /// `clearInterval(handleOrId)` — accepts the handle or its numeric id (#1213).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_clear_interval_value(arg: f64) {
     if let Some(id) = arg_to_timer_id(arg) {
         clearInterval(id);
@@ -1278,7 +1294,7 @@ pub extern "C" fn js_clear_interval_value(arg: f64) {
 }
 
 /// `clearImmediate(handleOrId)` — accepts the Immediate handle or primitive id.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_clear_immediate_value(arg: f64) {
     if let Some(id) = arg_to_timer_id(arg) {
         clearImmediate(id);

@@ -853,7 +853,7 @@ unsafe fn entry_load(table: *const KeyIndex, entry: u32, i: u32) -> u32 {
 /// `dir` is this agent's ordinary directory or `PERRY_EMPTY_SHAPE_DIR`;
 /// `obj_biased` a POINTER payload above the handle band, minus the floor;
 /// `key_bits` a property atom (STRING-tagged) or a symbol; `hash` its hash.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_probe_get(
     dir: *const u8,
     obj_biased: i64,
@@ -878,7 +878,7 @@ pub unsafe extern "C" fn perry_probe_get(
 ///
 /// # Safety
 /// As [`perry_probe_get`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_probe_get_binding(
     dir: *const u8,
     obj_biased: i64,
@@ -903,7 +903,7 @@ pub unsafe extern "C" fn perry_probe_get_binding(
 ///
 /// # Safety
 /// As [`perry_probe_get`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_probe_get_length(
     dir: *const u8,
     obj_biased: i64,
@@ -1682,7 +1682,7 @@ pub(crate) unsafe fn own_private_value(
 /// # Safety
 /// `dir` is this agent's ordinary directory or `PERRY_EMPTY_SHAPE_DIR`;
 /// `key_bits` a STRING-tagged property atom; `recv` any value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_probe_own_method(
     dir: *const u8,
     recv: f64,
@@ -1750,14 +1750,17 @@ pub(crate) use has::probe_has_walk;
 /// a key add (the canonical tree or the overflow), a setter or a
 /// non-writable property along the chain, a hole slot (an absent key, per
 /// the key view), a frozen, exotic or per-object receiver, a slot whose
-/// representation the value would widen.
+/// representation the value would widen. Returns 2
+/// (`write::ADD_INTERCEPTED`) for an absent key whose add the desc of the
+/// receiver's [[Prototype]] settled as that holder's store: an inherited
+/// setter, or a non-writable or setter-less holder.
 ///
 /// GC leaf: no allocation on the heap, no collection, no user code.
 ///
 /// # Safety
 /// `dir` as for [`perry_probe_get`]; `obj_bits` any NaN-boxed value;
 /// `key_bits` a property atom or a symbol; `hash` its hash.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_probe_set(
     dir: *const u8,
     obj_bits: u64,
@@ -1826,7 +1829,7 @@ unsafe fn probe_set_rest(
 ) -> i32 {
     match set_plan(dir, obj_bits, key_bits, hash, value) {
         SetPlan::Stored(stored) => stored,
-        SetPlan::Add(obj, r, bits) => i32::from(probe_add(dir, obj, r, key_bits, hash, bits)),
+        SetPlan::Add(obj, r, bits) => probe_add(dir, obj, r, key_bits, hash, bits),
     }
 }
 
@@ -1846,8 +1849,9 @@ unsafe fn probe_set_hole(
 ) -> i32 {
     let obj = (obj_bits & POINTER_MASK) as usize as *mut ObjectHeader;
     let keys = (*r).keys as usize as *const crate::array::ArrayHeader;
-    if !hole_fill_admitted(dir, obj, r, keys, at as u32, key_bits, hash) {
-        return 0;
+    let verdict = write::hole_fill_verdict(dir, obj, r, keys, at as u32, key_bits, hash);
+    if verdict != write::ADD_ADMITTED {
+        return verdict;
     }
     store_target::checked_slot(obj, r, (at >> 32) as u32, store_bits(value))
 }
@@ -1868,7 +1872,7 @@ unsafe fn probe_set_add(
         return probe_set_rest(dir, obj_bits, key_bits, hash, value);
     }
     let obj = (obj_bits & POINTER_MASK) as usize as *mut ObjectHeader;
-    i32::from(probe_add(dir, obj, r, key_bits, hash, store_bits(value)))
+    probe_add(dir, obj, r, key_bits, hash, store_bits(value))
 }
 
 /// Does record `r`'s own list name every own key of its receivers by atom
@@ -2189,7 +2193,7 @@ unsafe fn own_store_slot(
 ///
 /// # Safety
 /// As for [`perry_probe_set`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_store_or_put(
     dir: *const u8,
     obj_bits: u64,
@@ -2198,10 +2202,45 @@ pub unsafe extern "C" fn perry_store_or_put(
     value: f64,
     strict: i32,
 ) -> f64 {
-    if perry_probe_set(dir, obj_bits, key_bits, hash, value) != 0 {
-        return value;
+    match perry_probe_set(dir, obj_bits, key_bits, hash, value) {
+        1 => value,
+        write::ADD_INTERCEPTED => store_intercepted(obj_bits, key_bits, value, strict),
+        _ => {
+            let obj = f64::from_bits(obj_bits);
+            crate::object::property_ops::put_value::js_put_value_set(
+                obj,
+                f64::from_bits(key_bits),
+                value,
+                obj,
+                strict,
+            )
+        }
     }
+}
+
+/// [`perry_store_or_put`] for a store the probe found intercepted
+/// ([`write::ADD_INTERCEPTED`]): the desc's answer for the holder, asked
+/// again here so that the probe's hot path keeps no word of it. An inherited
+/// setter is called with the receiver, a sloppy store to a non-writable or
+/// setter-less holder is the rejected `[[Set]]`'s no-op; a strict rejection
+/// (its message) and anything the desc does not answer is the complete
+/// `[[Set]]`.
+#[inline(never)]
+unsafe fn store_intercepted(obj_bits: u64, key_bits: u64, value: f64, strict: i32) -> f64 {
+    use chain_glue::StoreAnswer;
     let obj = f64::from_bits(obj_bits);
+    match chain_glue::inherited_store_answer_for_key(obj_bits, key_bits) {
+        Some(StoreAnswer::Setter(setter)) => {
+            // The setter may collect: the assignment's value is read back
+            // from its root (the call roots receiver and value itself).
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let v = scope.root_nanbox_f64(value);
+            crate::object::property_ops::set::call_setter_with_receiver(setter, obj, value);
+            return v.get_nanbox_f64();
+        }
+        Some(StoreAnswer::Reject) if strict == 0 => return value,
+        _ => {}
+    }
     crate::object::property_ops::put_value::js_put_value_set(
         obj,
         f64::from_bits(key_bits),

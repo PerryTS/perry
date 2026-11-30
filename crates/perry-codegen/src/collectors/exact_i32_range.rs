@@ -27,8 +27,9 @@
 //!   is not provably inside i32 but can only leave it UPWARD, past a guard
 //!   `i < B` / `i <= B` whose bound is an int32: there the exact value fails
 //!   the guard, so the loop exits, and the counter (scoped to the loop) is
-//!   never observed again. `stmt/loops.rs` lowers such a counter's init and
-//!   step with overflow-checked arithmetic and leaves the loop on overflow,
+//!   never observed again. `stmt/loops/overflow_exit/lower.rs` lowers such a
+//!   counter's init and step with overflow-checked arithmetic and leaves the
+//!   loop on overflow,
 //!   so the slot holds the exact value at every point the program reads it.
 //!
 //! Anything unproven keeps the boxed double, which is always exact.
@@ -469,7 +470,7 @@ fn local_gets(e: &Expr, out: &mut Vec<u32>) {
 
 /// Range of a loop-guard bound. A `.length` read is a typed-array, buffer or
 /// array length; perry's i32 loop lowering already materialises those as i32
-/// (`stmt/loops.rs` hoists `arr.length` into an `icmp slt i32` bound), so the
+/// (`stmt/loops/length_hoist/` hoists `arr.length` into an `icmp slt i32` bound), so the
 /// bound is `[0, i32::MAX]`. That is a model assumption shared with the hoist:
 /// typed arrays and buffers cannot be longer, but a sparse JS array whose
 /// `length` is set past `2^31 - 1` is outside it for both.
@@ -681,7 +682,8 @@ pub(crate) fn is_nonneg_exit_init(
 /// int32 and whose init either fits i32 or is one non-negative `+`/`*`
 /// ([`is_nonneg_exit_init`]). Every exact value it can take that leaves i32
 /// is above `i32::MAX >= B`, so the guard is false for it: the overflow-exit
-/// lowering (`stmt/loops.rs`) leaves the loop instead of storing it.
+/// lowering (`stmt/loops/overflow_exit/lower.rs::lower_overflow_exit_for`)
+/// leaves the loop instead of storing it.
 ///
 /// Only a counter declared by the loop's own `let` qualifies — it is not
 /// observable after the loop — and nothing but the update may write it.

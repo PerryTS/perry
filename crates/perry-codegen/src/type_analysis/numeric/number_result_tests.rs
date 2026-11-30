@@ -6,7 +6,7 @@ use crate::{
 };
 use std::sync::Arc;
 
-fn body(with_facts: bool, checked: bool, interp: bool, kind: u16) -> String {
+fn body(with_facts: bool, checked: bool, kind: u16) -> String {
     let source = "class Cell { x: number; constructor(x: number) { this.x = x; } } function run(o: Cell, a: number[]) { a.push((o.x + 1) % 10); return (o.x + 1) % 10; }";
     let mut cache = perry_diagnostics::SourceCache::new();
     let parsed =
@@ -48,7 +48,6 @@ fn body(with_facts: bool, checked: bool, interp: bool, kind: u16) -> String {
             },
         );
     }
-    facts.interp_guard = interp;
     let ir = String::from_utf8(
         compile_module(
             &m,
@@ -74,7 +73,7 @@ fn body(with_facts: bool, checked: bool, interp: bool, kind: u16) -> String {
 
 #[test]
 fn canonical_field_result_flows_through_add_remainder_and_push() {
-    let ir = body(true, false, false, 1);
+    let ir = body(true, false, 1);
     assert!(
         ir.contains("fadd double") && ir.contains("@perry_checked_number_remainder("),
         "live arithmetic subject: {ir}"
@@ -96,12 +95,11 @@ fn canonical_field_result_flows_through_add_remainder_and_push() {
 #[test]
 fn incomplete_field_contracts_keep_dynamic_value_exits() {
     for args in [
-        (false, false, false, 1),
-        (true, true, false, 1),
-        (true, false, true, 1),
-        (true, false, false, 3),
+        (false, false, 1),
+        (true, true, 1),
+        (true, false, 3),
     ] {
-        let ir = body(args.0, args.1, args.2, args.3);
+        let ir = body(args.0, args.1, args.2);
         assert!(
             ir.contains("call double @js_dynamic_string_or_number_add("),
             "unproved field may concatenate {args:?}: {ir}"

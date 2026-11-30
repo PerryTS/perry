@@ -26,7 +26,7 @@ const SHIM_MARKER: &str = "[shim] raise returned a garbage status";
 
 /// The real unwinder, with the garbage status of the failing libgcc build
 /// substituted for whatever a raise that returns reports.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(non_snake_case)]
 pub unsafe extern "C-unwind" fn _Unwind_RaiseException(exception: *mut c_void) -> i32 {
     type Raise = unsafe extern "C-unwind" fn(*mut c_void) -> i32;

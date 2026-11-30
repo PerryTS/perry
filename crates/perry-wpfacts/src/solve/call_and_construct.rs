@@ -385,7 +385,7 @@ impl Model {
         // −0 tolerance: unknown code receives the arguments.
         self.zs_call_args(call);
         if t == TOP {
-            self.top_calls += 1;
+            self.note_top_call();
         }
         let foreign = self.foreign_calls.contains(&call) || (t == TOP && self.foreign_fn_value);
         let r = if foreign && t == TOP && self.diagnostic.is_some() {
@@ -514,10 +514,25 @@ impl Model {
         }
         let f = f as usize;
         let c = call as usize;
-        let rest = self.funcs[f].rest;
-        let args_all = self.funcs[f]
+        // Rule ARGS-POS (ECMA-262 10.4.4.6 / 10.4.4.7 CreateDataProperty(obj,
+        // ToString(index), args[index])): the `arguments` object holds this
+        // call's argument `i` at index `i` when no spread hides the
+        // positions; otherwise any argument at any index. A store either
+        // way: an exact object's slot, or its elements, which end its
+        // exactness (`index_slots_merge`). The HIR lowers `arguments` as the
+        // rest local when the function has no rest parameter of its own:
+        // it is no rest array then.
+        let args_obj = self.funcs[f]
             .has_arguments
-            .then_some(self.funcs[f].args_all);
+            .then_some(self.funcs[f].arguments)
+            .flatten()
+            .map(|a| a.0);
+        let rest = self.funcs[f].rest.filter(|&r| Some(r) != args_obj);
+        let args_any = match args_obj {
+            Some(o) if !self.calls[c].spread.is_empty() => Some(self.rest_elem_node(o, None)),
+            _ => None,
+        };
+        let args_all = args_obj.and(args_any);
         let nparams = self.funcs[f].params.len();
         let nargs = self.calls[c].args.len();
         // A hidden capture parameter holds its class environment slot,
@@ -535,8 +550,13 @@ impl Model {
                 let fa = self.rest_elem_node(rest, exact.then_some((i - nparams) as u32));
                 self.edge(a, fa);
             }
-            if let Some(args_all) = args_all {
-                self.edge(a, args_all);
+            match (args_obj, args_all) {
+                (_, Some(args_all)) => self.edge(a, args_all),
+                (Some(o), None) => {
+                    let d = self.rest_elem_node(o, Some(i as u32));
+                    self.edge(a, d);
+                }
+                (None, None) => {}
             }
         }
         // Missing arguments are undefined.
@@ -561,10 +581,16 @@ impl Model {
                     dst: elems,
                 },
             );
-            for i in 0..nparams {
-                if caps[i].is_none() {
-                    let p = self.funcs[f].params[i];
-                    self.edge(elems, p);
+            let pos: Vec<(usize, NodeId)> = (0..nparams)
+                .filter(|&i| caps[i].is_none())
+                .map(|i| (i, self.funcs[f].params[i]))
+                .collect();
+            match self.calls[c].spread_pos.filter(|_| nspread == 1) {
+                Some(sp) => self.spread_pos_bind(s, sp, &pos),
+                None => {
+                    for (_, p) in pos {
+                        self.edge(elems, p);
+                    }
                 }
             }
             if let Some(rest) = rest {
@@ -640,10 +666,6 @@ impl Model {
         }
         let c = self.calls[call as usize].clone();
         let (target, bthis, bargs) = self.bound[b as usize].clone();
-        let all_args = self.node_l("bound-args");
-        for &a in bargs.iter().chain(c.args.iter()).chain(c.spread.iter()) {
-            self.edge(a, all_args);
-        }
         let mut args: Vec<NodeId> = bargs.clone();
         args.extend(c.args.iter().copied());
         let Some(call2) = self.solver_call_keyed(
@@ -652,27 +674,27 @@ impl Model {
             None,
             CallSite {
                 first_arg_fixed: false,
+                spread_pos: None,
                 this: ThisArg::Node(bthis),
                 args,
                 spread: c.spread.clone(),
                 ret: c.ret,
                 site: c.site,
                 region: self.calls[call as usize].region,
+                fwd_of: None,
             },
         ) else {
             return;
         };
         self.bound_synth.insert(call2);
         self.rel(|| format!("boundcall {call2} {call} {b}"));
-        // Positions shift when the bound args are not a prefix of the
-        // target's params; the conservative cover: every arg to every
-        // param, done by spreading `all_args` as an array.
-        let arr = self.node_l("bound-arr");
-        let holder = self.tok(TokKind::Bound(b));
-        let fa = self.field_any(holder);
-        self.edge(all_args, fa);
-        self.add_tok(arr, holder);
-        self.calls[call2 as usize].spread.push(arr);
+        // PRIMB1: the argument list is `boundArgs ++ argumentsList`
+        // (ECMA-262 10.4.1.1 step 4): the bound arguments are a prefix, so
+        // each argument keeps its position shifted by the bound count and
+        // the call's spreads stay spreads after them. Nothing else reaches
+        // the target's parameters (no spread of the bound value itself,
+        // whose computed read is its own `name`/`length` and
+        // `Function.prototype`, not its arguments).
         self.cons(target, Cons::Call { call: call2 });
     }
 
@@ -694,6 +716,7 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: if k != 0 {
                 ThisArg::Undef
             } else {
@@ -704,6 +727,7 @@ impl Model {
             ret,
             site: 0,
             region: self.thrown,
+            fwd_of: None,
         });
         self.bound_merged.insert((b, k), call);
         self.bound_synth.insert(call);
@@ -798,16 +822,23 @@ impl Model {
                 // No spread leads the list: `args[0]` is still the call's
                 // own first argument, and the view says so.
                 first_arg_fixed: fixed == 1,
+                spread_pos: None,
                 this: c.this.clone(),
                 args,
                 spread: c.spread.clone(),
                 ret: c.ret,
                 site: c.site,
                 region: c.region,
+                fwd_of: None,
             },
         );
         self.spread_view.insert(call, v);
         self.spread_view.insert(v, v);
+        // A view of a solver-made bound call is solver-made too: a bound
+        // value it reaches joins the merged call instead of nesting another.
+        if self.bound_synth.contains(&call) {
+            self.bound_synth.insert(v);
+        }
         v
     }
 
@@ -837,6 +868,44 @@ impl Model {
         self.cons(s, Cons::Load { key, dst: e });
         self.spread_elems.insert(s, e);
         e
+    }
+
+    /// Rule SPREAD-POS (ECMA-262 13.3.8.1 ArgumentListEvaluation with
+    /// 23.1.5.1): the one spread `s` of a call, its last argument after
+    /// `sp.fixed` plain ones (`SpreadPosArgs`, carried by the call).
+    /// Parameter `fixed + k` takes the `k`th value the spread's iteration
+    /// yields: of a value whose iteration is the intrinsic one (`sp.src`),
+    /// its read under the constant index `k`; of every other value, what
+    /// iterating it yields (`sp.joined`); a parameter before the spread takes
+    /// nothing from it. A token on `s` other than the call's own List
+    /// (`Cons::SpreadForeign`) gives its elements to every parameter.
+    /// `params`: (position, node) of each bound parameter.
+    pub(crate) fn spread_pos_bind(&mut self, s: NodeId, sp: crate::model::SpreadPosArgs, params: &[(usize, NodeId)]) {
+        let other = self.node_l("spread-foreign");
+        self.cons(s, Cons::SpreadForeign { tm: sp.tm, dst: other });
+        let elems = self.node_l("spread-elems");
+        let ek = self.elem_key();
+        self.cons(other, Cons::Load { key: ek, dst: elems });
+        for &(_, p) in params {
+            self.edge(elems, p);
+        }
+        for &(i, p) in params {
+            let Some(k) = (i as u32).checked_sub(sp.fixed) else {
+                continue;
+            };
+            self.edge(sp.joined, p);
+            let idx = self.index_literal(k);
+            self.cons(
+                sp.src,
+                Cons::IdxLoad {
+                    idx,
+                    dst: p,
+                    shape: 0,
+                    enumerable: false,
+                    kept: false,
+                },
+            );
+        }
     }
 
     pub(crate) fn field_any_node_of_node(&mut self, arr_node: NodeId) -> NodeId {
@@ -1070,7 +1139,7 @@ impl Model {
             }
             TokKind::Top | TokKind::BuiltinFn(_) => {
                 if t == TOP {
-                    self.top_calls += 1;
+                    self.note_top_call();
                 }
                 if !self.realm_held && self.prov.is_some() {
                     self.why_hold(
@@ -1129,12 +1198,14 @@ impl Model {
                     None,
                     CallSite {
                         first_arg_fixed: false,
+                        spread_pos: None,
                         this: ThisArg::Undef,
                         args,
                         spread: c.spread.clone(),
                         ret: c.ret,
                         site: c.site,
                         region: self.calls[call as usize].region,
+                        fwd_of: None,
                     },
                 ) else {
                     return;
@@ -1178,12 +1249,14 @@ impl Model {
                     None,
                     CallSite {
                         first_arg_fixed: false,
+                        spread_pos: None,
                         this: ThisArg::Undef,
                         args,
                         spread: c.spread.clone(),
                         ret: c.ret,
                         site: c.site,
                         region: self.calls[call as usize].region,
+                        fwd_of: None,
                     },
                 ) else {
                     return;

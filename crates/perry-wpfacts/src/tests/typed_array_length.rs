@@ -33,7 +33,7 @@ fn proven(v: &Verdict) -> bool {
 }
 
 macro_rules! case {
-    ($name:ident, $escapes:expr, $body:expr) => {
+    ($name:ident, $escapes:expr_2021, $body:expr_2021) => {
         #[test]
         fn $name() {
             let v = verdict($body);
@@ -49,7 +49,7 @@ macro_rules! case {
 // inherited accessor), and the model's typed-array template does not keep
 // its kind. The assertion is ECMA-262's answer for a Float32Array.
 macro_rules! lock_case {
-    ($name:ident, $body:expr) => {
+    ($name:ident, $body:expr_2021) => {
         #[test]
         #[ignore = "runtime lock: a BufferHeader view makes an own length on [[Set]]; kind not tracked"]
         fn $name() {

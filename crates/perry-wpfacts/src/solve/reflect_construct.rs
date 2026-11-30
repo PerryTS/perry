@@ -93,12 +93,14 @@ impl Model {
                 None,
                 CallSite {
                     first_arg_fixed: false,
+                    spread_pos: None,
                     this: ThisArg::Undef,
                     args,
                     spread: c.spread.clone(),
                     ret: c.ret,
                     site: c.site,
                     region: self.calls[call as usize].region,
+                    fwd_of: None,
                 },
             ) else {
                 return;

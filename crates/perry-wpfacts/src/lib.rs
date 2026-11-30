@@ -37,7 +37,7 @@ mod element_keys;
 pub mod family_reach;
 pub mod field_read_calls;
 mod fill_births;
-mod gen;
+mod r#gen;
 mod gen_call;
 mod gen_cjs;
 mod gen_const;
@@ -72,6 +72,7 @@ mod summary;
 #[cfg(test)]
 mod tests;
 pub mod topstop;
+mod trunc_locals;
 mod units;
 mod unksrc;
 mod zero_sign;
@@ -80,7 +81,7 @@ pub use bindings::{
     ArrRep, BindingFacts, BodyRef, ElemRep, ElementRead, Enc, ModuleBindings, RecRep, Rep,
 };
 pub use derive::dispatch::{elide_enabled, MethodCallCertificate};
-pub use derive::native_calls::native_member_calls_of;
+pub use derive::native_calls::{native_member_calls_of, url_getter_reads_of};
 pub use derive::{
     Access, DispatchObligation, ElementFacts, ElementKey, ElementOp, FieldFacts, KindFact,
     ReceiverValue, SiteFacts, TemplateFacts, Verdict,
@@ -189,6 +190,12 @@ pub struct FactsConfig {
     /// (`PERRY_FACTS_JSON_POSITIONS=1`): off, a parse's objects are one
     /// token (BATCHB28: on, the three.js skin solve runs past its bound).
     pub json_positions: bool,
+    /// The program links an approved Node-API addon (the driver's
+    /// `native_addons`): perry installs the runtime's Node-API host
+    /// (`js_runtime_install_node_api_host`) only then, and without it a
+    /// `require` of a `.node` file loads nothing (`node_api_host::hooks::
+    /// load_addon` is `None`).
+    pub node_addons: bool,
     /// Test-only negative control: plant a wrong fact
     /// (`readonly:T.f`, `prefix_stable:T`, `fixed_layout:T`,
     /// `kind:T.f=num|str|bool|obj`, `definite:T.f`).
@@ -207,7 +214,7 @@ pub struct FactsConfig {
     /// The driver knows the program can run interpreted code (a deferred
     /// `new Function`/`eval` site or `node:vm`). Not a kill (decision 150):
     /// interpreted code is the ⊤ summary node; see
-    /// [`ProgramFacts::interp_guard`].
+    /// [`ProgramFacts::interp`].
     pub dynamic_code: Option<String>,
     /// The program imports a computed `data:text/javascript,` URL
     /// (`uses_data_url_dynamic_import`): the driver resolves the module
@@ -275,6 +282,8 @@ pub struct Stats {
     pub solver_calls: u64,
     /// Closure contexts made (design §14.2).
     pub contexts: u64,
+    /// Rule REQLIT: summary runs of one Number literal.
+    pub num_runs: u64,
     /// Solve work done (see `FactsConfig::max_work`).
     pub work: u64,
     /// The solve hit its budget: no facts were claimed.
@@ -384,22 +393,19 @@ pub struct ProgramFacts {
     /// not publish values whose token/template ids belong to separate solves.
     pub elements: Vec<ElementFacts>,
     pub stats: Stats,
-    /// Interpreted code can run (decision 150), and why. It is no kill: its
-    /// data flow is the ⊤ summary node (everything it can receive already
-    /// escapes there). What the analysis cannot see is interpreted code
-    /// writing an intrinsic prototype (an accessor or method under any key
-    /// on `Object.prototype`, `Array.prototype` …): that runs it with the
-    /// receiver of any lookup reaching that prototype, and a setter there
-    /// keeps a constructor's assignment from defining its birth field. The
-    /// runtime records exactly that (`PERRY_INTERP_PROTO_WRITTEN`, set-only),
-    /// so with this set every proof is GUARDED: the site tests the word and
-    /// takes its complete generic operation once it is set.
-    pub interp_guard: Option<String>,
+    /// Interpreted code can run (decision 150), and why: a report, never a
+    /// gate. Its data flow is the ⊤ summary node (everything it can receive
+    /// already escapes there). Owner rule 2026-11-29: interpreted code is a
+    /// second-class citizen and never a blocker to fact proving; it writes
+    /// no prototype member of any builtin or program class or object, and
+    /// anything else it could do that would break a fact is a program design
+    /// flaw. No fact reads this and no proof is guarded on it.
+    pub interp: Option<String>,
     /// Compiled code may write `%Function.prototype%.bind` (or the
     /// `name`/`length` bind reads), and why; `None`: it is the builtin's own
     /// data property for the whole run as far as compiled code goes (an
-    /// aborted solve answers `Some`). Interpreted code is
-    /// [`ProgramFacts::interp_guard`]'s.
+    /// aborted solve answers `Some`). Interpreted code writes none (owner
+    /// rule 2026-11-29).
     pub fnproto_bind_written: Option<String>,
     /// ASSUMED (`FactsConfig::native_externs`): the extern call sites
     /// (module path, the call's byte offset; `None`: a spread call) modeled
@@ -408,14 +414,14 @@ pub struct ProgramFacts {
     pub native_extern_sites: Vec<(String, Option<u32>)>,
     /// #13645: an array's `@@iterator` may not be the builtin, and why
     /// (`Model::array_iteration_writes`); `None`: compiled code never
-    /// changes it. Interpreted code is [`ProgramFacts::interp_guard`]'s.
+    /// changes it. Interpreted code writes none (owner rule 2026-11-29).
     pub array_iteration_written: Option<String>,
     /// GUARDS1: compiled code may write a typed view's metadata accessors
     /// (`length`, `byteLength`, `byteOffset`, `buffer`) on a typed-array or
     /// Buffer prototype or change such a prototype's [[Prototype]], and why
     /// (`builtins::typed_metadata_writes`); `None`: it never does, and the
     /// runtime's `PERRY_TYPED_NAMED_PROPS_INVALIDATED` stays clear for compiled
-    /// code. Interpreted code is [`ProgramFacts::interp_guard`]'s.
+    /// code. Interpreted code writes none (owner rule 2026-11-29).
     pub typed_metadata_written: Option<String>,
     /// GUARDS1: compiled code may modify `%Array.prototype%` or
     /// `%Object.prototype%` (any key, or the [[Prototype]]), and why
@@ -512,12 +518,12 @@ fn generate<'a>(
     act: Option<model::Act>,
     hold: Hold,
     t0: std::time::Instant,
-) -> (gen::Gen<'a>, f64, std::time::Instant) {
+) -> (r#gen::Gen<'a>, f64, std::time::Instant) {
     let loud = act.as_ref().is_none_or(|a| a.fixed || a.inert);
     // Node IDs name the final observed model. Never apply its diagnostic
     // suppression selector to intermediate liveness models with other IDs.
     let birth_census = cfg.diagnostics && loud && cfg.birth_census;
-    let mut g = gen::Gen::new_observed(
+    let mut g = r#gen::Gen::new_observed(
         sorted.to_vec(),
         cfg.relations && loud,
         cfg.explain && loud,
@@ -592,9 +598,9 @@ fn generate<'a>(
     g.m.key_sign_sabotage = cfg.sabotage.as_deref() == Some("keysign");
     g.m.wide_keys = element_keys::wide_enabled();
     g.m.slice_births = builtins::slice_births_enabled();
-    g.m.inbounds_store = gen::in_bounds::enabled();
+    g.m.inbounds_store = r#gen::in_bounds::enabled();
     g.m.inbounds_sabotage = cfg.sabotage.as_deref() == Some("inbounds");
-    gen::in_bounds::configure_read(&mut g.m, cfg.sabotage.as_deref());
+    r#gen::in_bounds::configure_read(&mut g.m, cfg.sabotage.as_deref());
     g.m.no_hole_sabotage = cfg.sabotage.as_deref() == Some("nohole");
     g.m.slice_birth_sabotage = cfg.sabotage.as_deref() == Some("slicebirth");
     g.m.wide_key_sabotage = cfg.sabotage.as_deref() == Some("widekey");
@@ -622,6 +628,7 @@ fn generate<'a>(
     g.m.optimistic_json_key = cfg.optimistic_json_key;
     g.m.native_externs = cfg.native_externs.clone();
     g.m.json_positions = cfg.json_positions;
+    g.m.node_addons = cfg.node_addons;
     g.name_folds = reach::name_folds() && cfg.sabotage.as_deref() != Some("noreachfolds");
     g.m.reach_new_target =
         reach::new_target() && cfg.sabotage.as_deref() != Some("noreachnewtarget");
@@ -1143,12 +1150,12 @@ fn compute_act<'a>(
     // program-wide kill. Every value it can receive (arguments and results
     // of ⊤ calls, globals (E20), the scope object of a direct eval) already
     // escapes to ⊤; a ⊤ call that may be the Function constructor only
-    // connects already-⊤ values. Its writes to intrinsic prototypes are the
-    // runtime's guard word (`ProgramFacts::interp_guard`).
-    let mut interp_guard = None;
+    // connects already-⊤ values. It writes no prototype member (owner rule
+    // 2026-11-29); `ProgramFacts::interp` only reports that it may run.
+    let mut interp = None;
     if let Some(linked) = &cfg.dynamic_code {
         if g.m.interp_runs || g.m.dyn_eval.is_some() || g.m.top_calls > 0 {
-            interp_guard = Some(format!(
+            interp = Some(format!(
                 "E14 interpreter linked ({linked}) and reachable ({})",
                 g.m.dyn_eval.clone().unwrap_or_else(|| format!(
                     "{} calls of unknown function values",
@@ -1157,7 +1164,7 @@ fn compute_act<'a>(
             ));
         }
     }
-    if cfg.dynamic_code_reach.globals && interp_guard.is_none() {
+    if cfg.dynamic_code_reach.globals && interp.is_none() {
         let first = cfg
             .dynamic_code_reach
             .sites
@@ -1165,7 +1172,7 @@ fn compute_act<'a>(
             .next()
             .cloned()
             .unwrap_or_default();
-        interp_guard = Some(format!("E14 dynamic_code_reach: {first}"));
+        interp = Some(format!("E14 dynamic_code_reach: {first}"));
     }
     let t2 = std::time::Instant::now();
     g.resolve_param_guards();
@@ -1199,7 +1206,6 @@ fn compute_act<'a>(
         &g,
         &mut templates,
         &sites,
-        interp_guard.as_deref(),
         cfg.sabotage.as_deref(),
     );
     g.m.records = templates
@@ -1229,11 +1235,22 @@ fn compute_act<'a>(
     // I32 at rest (PR B): the at-rest templates, which `ArrRep::at_rest`
     // (`bindings::collect`) reads. After demand: an element rep reads it.
     if !g.m.aborted {
-        let (rest, refused) = rest_elems::admit(&g, interp_guard.is_some());
+        let (rest, refused) = rest_elems::admit(&g);
         (g.m.rest_tmpls, g.m.rest_refused) = (rest, refused);
         rest_elems::mark_fields(&g.m, &mut templates);
     }
     let mut bindings = bindings::collect(&g);
+    // NXETAG1: TRUNC-ONLY locals take the facts of the program whose
+    // writes of them are `| 0` (`trunc_locals`); before every pass that
+    // reads a binding's representation.
+    let mut trunc_probe = Vec::new();
+    if !g.m.aborted && g.int_ranges {
+        trunc_locals::collect(
+            &g.modules,
+            &mut bindings,
+            cfg.diagnostics.then_some(&mut trunc_probe),
+        );
+    }
     rest_elems::export(&g, &mut bindings);
     records::export(&g, &mut bindings);
     fill_births::export(&g.m, &mut bindings);
@@ -1242,12 +1259,13 @@ fn compute_act<'a>(
     let rest_lanes = if g.m.aborted {
         Vec::new()
     } else {
-        rest_fields::admit(&g, &mut templates, interp_guard.is_some())
+        rest_fields::admit(&g, &mut templates)
     };
     rest_fields::export_reads(&g, &templates, &mut bindings);
     let mut rep_probe = if cfg.diagnostics && !g.m.aborted {
         let mut p = bindings::rep_probe(&g);
         p.extend(rest_lanes);
+        p.extend(std::mem::take(&mut trunc_probe));
         p.extend(literal_strings::probe(&g, &templates));
         p.extend(booleans::probe(&g, &templates));
         if g.m.zero_sign {
@@ -1262,7 +1280,6 @@ fn compute_act<'a>(
             &g,
             &sites,
             &mut bindings,
-            interp_guard.is_some(),
             cfg.sabotage.as_deref() == Some("fieldreadcall"),
             cfg.sabotage.as_deref() == Some("arrb1"),
         );
@@ -1294,21 +1311,18 @@ fn compute_act<'a>(
     held_lengths::collect(
         &g,
         &mut bindings,
-        interp_guard.is_some(),
         cfg.sabotage.as_deref() == Some("heldlen"),
         cfg.diagnostics.then_some(&mut rep_probe),
     );
     named_lengths::collect(
         &g,
         &mut bindings,
-        interp_guard.is_some(),
         cfg.sabotage.as_deref() == Some("namedlen"),
         cfg.diagnostics.then_some(&mut rep_probe),
     );
     gen_sources::collect(
         &g,
         &mut bindings,
-        interp_guard.is_some(),
         cfg.sabotage.as_deref() == Some("gensrc"),
         cfg.diagnostics.then_some(&mut rep_probe),
     );
@@ -1316,28 +1330,25 @@ fn compute_act<'a>(
         &g,
         &sites,
         &mut bindings,
-        interp_guard.is_some(),
         cfg.sabotage.as_deref(),
         cfg.diagnostics.then_some(&mut rep_probe),
     );
     method_sites::collect(
         &g,
         &mut bindings,
-        interp_guard.is_some(),
         cfg.sabotage.as_deref(),
         cfg.diagnostics.then_some(&mut rep_probe),
     );
     element_keys::collect(&g, &mut bindings);
     element_keys::collect_signs(&g, &mut bindings);
     element_keys::collect_wide(&g, &mut bindings);
-    gen::in_bounds::collect(&g, &mut bindings);
-    gen::in_bounds::collect_reads(&g, &mut bindings);
+    r#gen::in_bounds::collect(&g, &mut bindings);
+    r#gen::in_bounds::collect_reads(&g, &mut bindings);
     if !g.m.aborted && signatures::enabled() {
         signatures::collect(
             &g,
             &sites,
             &mut bindings,
-            interp_guard.is_some(),
             cfg.sabotage.as_deref(),
             cfg.diagnostics.then_some(&mut rep_probe),
         );
@@ -1382,6 +1393,7 @@ fn compute_act<'a>(
         composed: g.m.sum.ncomposed as u64,
         solver_calls: g.m.solver_made,
         contexts: g.m.sum.ctx_nodes.len() as u64,
+        num_runs: g.m.sum.insts.iter().filter(|i| g.m.num_run_of(i.f, i.val).is_some()).count() as u64,
         work: g.m.work.get(),
         aborted: g.m.aborted,
         widened: g.m.widened,
@@ -1570,7 +1582,7 @@ fn compute_act<'a>(
         .is_some()
         .then(|| family_reach::derive_dispatch(&g, cfg));
     let member_ops = match native_dispatch {
-        Some(_) => derive::member_op_facts(&g, &bindings, interp_guard.is_some()),
+        Some(_) => derive::member_op_facts(&g, &bindings),
         None => Vec::new(),
     };
     let mut pf = ProgramFacts {
@@ -1599,7 +1611,7 @@ fn compute_act<'a>(
         sites,
         elements,
         stats,
-        interp_guard,
+        interp,
         dynamic_code_reach: cfg.dynamic_code_reach.clone(),
         sabotage: cfg.sabotage.clone(),
         relations: {
@@ -1663,7 +1675,7 @@ pub fn enabled_from_env() -> bool {
 }
 
 /// A contract function's name and, when it is closed, its closed key.
-pub(crate) fn fn_contract_name(g: &gen::Gen, f: model::FnIdx) -> (String, Option<String>) {
+pub(crate) fn fn_contract_name(g: &r#gen::Gen, f: model::FnIdx) -> (String, Option<String>) {
     let fi = &g.m.funcs[f as usize];
     let fid = fi.func_id;
     let closed = g.view.and_then(|v| {

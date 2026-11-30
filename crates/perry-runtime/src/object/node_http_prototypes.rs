@@ -163,7 +163,19 @@ fn method_info(name: &str) -> *const crate::closure::JsFunctionInfo {
     if !ptr.is_null()
         && matches!(
             name,
-            "setHeader" | "writeHead" | "write" | "end" | "_addHeaderLine"
+            "setHeader"
+                | "writeHead"
+                | "write"
+                | "end"
+                | "_addHeaderLine"
+                | "getHeader"
+                | "hasHeader"
+                | "removeHeader"
+                | "appendHeader"
+                | "getHeaders"
+                | "getHeaderNames"
+                | "setHeaders"
+                | "flushHeaders"
         )
     {
         let dispatch: crate::value::JsNativeHttpDispatchFn = unsafe { std::mem::transmute(ptr) };
@@ -183,7 +195,7 @@ fn method_info(name: &str) -> *const crate::closure::JsFunctionInfo {
             return info as *const crate::closure::JsFunctionInfo;
         }
     }
-    crate::fn_info!(#[realm(realm_decl! { "node:http.IncomingMessage.prototype._addHeaderLineDistinct", capture = property_key, constructible = true; "node:http.OutgoingMessage.prototype._send", capture = property_key, constructible = true; "node:http.OutgoingMessage.prototype._writeRaw", capture = property_key, constructible = true; "node:http.IncomingMessage.prototype._addHeaderLines", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_incomingmessage_prototype_addheaderlines_metadata); "node:http.IncomingMessage.prototype._dumpAndCloseReadable", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_incomingmessage_prototype_dumpandclosereadable_metadata); "node:http.IncomingMessage.prototype.setTimeout", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_incomingmessage_prototype_settimeout_metadata); "node:http.OutgoingMessage.prototype._finish", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_finish_metadata); "node:http.OutgoingMessage.prototype._flush", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_flush_metadata); "node:http.OutgoingMessage.prototype._flushOutput", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_outgoingmessage_prototype_flushoutput_metadata); "node:http.OutgoingMessage.prototype._implicitHeader", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_implicitheader_metadata); "node:http.OutgoingMessage.prototype._isLenientHeaderValidation", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_islenientheadervalidation_metadata); "node:http.OutgoingMessage.prototype._renderHeaders", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_renderheaders_metadata); "node:http.OutgoingMessage.prototype._storeHeader", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_outgoingmessage_prototype_storeheader_metadata); "node:http.OutgoingMessage.prototype.addTrailers", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_outgoingmessage_prototype_addtrailers_metadata); "node:http.OutgoingMessage.prototype.appendHeader", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_outgoingmessage_prototype_appendheader_metadata); "node:http.OutgoingMessage.prototype.cork", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_cork_metadata); "node:http.OutgoingMessage.prototype.destroy", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_outgoingmessage_prototype_destroy_metadata); "node:http.OutgoingMessage.prototype.flushHeaders", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_flushheaders_metadata); "node:http.OutgoingMessage.prototype.getHeader", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_outgoingmessage_prototype_getheader_metadata); "node:http.OutgoingMessage.prototype.getHeaderNames", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_getheadernames_metadata); "node:http.OutgoingMessage.prototype.getHeaders", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_getheaders_metadata); "node:http.OutgoingMessage.prototype.getRawHeaderNames", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_getrawheadernames_metadata); "node:http.OutgoingMessage.prototype.hasHeader", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_outgoingmessage_prototype_hasheader_metadata); "node:http.OutgoingMessage.prototype.pipe", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_pipe_metadata); "node:http.OutgoingMessage.prototype.removeHeader", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_outgoingmessage_prototype_removeheader_metadata); "node:http.OutgoingMessage.prototype.setHeaders", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_outgoingmessage_prototype_setheaders_metadata); "node:http.OutgoingMessage.prototype.setTimeout", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_outgoingmessage_prototype_settimeout_metadata); "node:http.OutgoingMessage.prototype.uncork", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_uncork_metadata); "node:http.ServerResponse.prototype._finish", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_serverresponse_prototype_finish_metadata); "node:http.ServerResponse.prototype._implicitHeader", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_serverresponse_prototype_implicitheader_metadata); "node:http.ServerResponse.prototype.assignSocket", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_serverresponse_prototype_assignsocket_metadata); "node:http.ServerResponse.prototype.detachSocket", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_serverresponse_prototype_detachsocket_metadata); "node:http.ServerResponse.prototype.writeContinue", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_serverresponse_prototype_writecontinue_metadata); "node:http.ServerResponse.prototype.writeEarlyHints", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_serverresponse_prototype_writeearlyhints_metadata); "node:http.ServerResponse.prototype.writeInformation", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_serverresponse_prototype_writeinformation_metadata); "node:http.ServerResponse.prototype.writeProcessing", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_serverresponse_prototype_writeprocessing_metadata); "node:http.IncomingMessage.prototype[\"@runtime:kAttachAbortSignal\"]", capture = public_name, constructible = true, spec = {name = "kAttachAbortSignal", length = 0}, emit = metadata(realm_http_symbol_attach_public); "node:http.IncomingMessage.prototype[\"@runtime:kDetachAbortSignal\"]", capture = public_name, constructible = true, spec = {name = "kDetachAbortSignal", length = 0}, emit = metadata(realm_http_symbol_detach_public); "node:http.OutgoingMessage.prototype[\"@runtime:nodejs.rejection\"]", capture = public_name, constructible = true, spec = {name = "destroy", length = 0}, emit = metadata(realm_http_symbol_rejection_public); })] export crate::object::node_http_prototypes::js_node_http_method_fallback, 3; with_declared(3))
+    crate::fn_info!(#[realm(realm_decl! { "node:http.IncomingMessage.prototype._addHeaderLineDistinct", capture = property_key, constructible = true; "node:http.OutgoingMessage.prototype._send", capture = property_key, constructible = true; "node:http.OutgoingMessage.prototype._writeRaw", capture = property_key, constructible = true; "node:http.IncomingMessage.prototype._addHeaderLines", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_incomingmessage_prototype_addheaderlines_metadata); "node:http.IncomingMessage.prototype._dumpAndCloseReadable", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_incomingmessage_prototype_dumpandclosereadable_metadata); "node:http.IncomingMessage.prototype.setTimeout", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_incomingmessage_prototype_settimeout_metadata); "node:http.OutgoingMessage.prototype._finish", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_finish_metadata); "node:http.OutgoingMessage.prototype._flush", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_flush_metadata); "node:http.OutgoingMessage.prototype._flushOutput", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_outgoingmessage_prototype_flushoutput_metadata); "node:http.OutgoingMessage.prototype._implicitHeader", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_implicitheader_metadata); "node:http.OutgoingMessage.prototype._isLenientHeaderValidation", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_islenientheadervalidation_metadata); "node:http.OutgoingMessage.prototype._renderHeaders", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_renderheaders_metadata); "node:http.OutgoingMessage.prototype._storeHeader", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_outgoingmessage_prototype_storeheader_metadata); "node:http.OutgoingMessage.prototype.addTrailers", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_outgoingmessage_prototype_addtrailers_metadata); "node:http.OutgoingMessage.prototype.cork", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_cork_metadata); "node:http.OutgoingMessage.prototype.destroy", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_outgoingmessage_prototype_destroy_metadata); "node:http.OutgoingMessage.prototype.getRawHeaderNames", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_getrawheadernames_metadata); "node:http.OutgoingMessage.prototype.pipe", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_pipe_metadata); "node:http.OutgoingMessage.prototype.setTimeout", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_outgoingmessage_prototype_settimeout_metadata); "node:http.OutgoingMessage.prototype.uncork", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_outgoingmessage_prototype_uncork_metadata); "node:http.ServerResponse.prototype._finish", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_serverresponse_prototype_finish_metadata); "node:http.ServerResponse.prototype._implicitHeader", capture = property_key, constructible = true, spec = {length = 0}, emit = metadata(realm_node_http_serverresponse_prototype_implicitheader_metadata); "node:http.ServerResponse.prototype.assignSocket", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_serverresponse_prototype_assignsocket_metadata); "node:http.ServerResponse.prototype.detachSocket", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_serverresponse_prototype_detachsocket_metadata); "node:http.ServerResponse.prototype.writeContinue", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_serverresponse_prototype_writecontinue_metadata); "node:http.ServerResponse.prototype.writeEarlyHints", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_serverresponse_prototype_writeearlyhints_metadata); "node:http.ServerResponse.prototype.writeInformation", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_node_http_serverresponse_prototype_writeinformation_metadata); "node:http.ServerResponse.prototype.writeProcessing", capture = property_key, constructible = true, spec = {length = 1}, emit = metadata(realm_node_http_serverresponse_prototype_writeprocessing_metadata); "node:http.IncomingMessage.prototype[\"@runtime:kAttachAbortSignal\"]", capture = public_name, constructible = true, spec = {name = "kAttachAbortSignal", length = 0}, emit = metadata(realm_http_symbol_attach_public); "node:http.IncomingMessage.prototype[\"@runtime:kDetachAbortSignal\"]", capture = public_name, constructible = true, spec = {name = "kDetachAbortSignal", length = 0}, emit = metadata(realm_http_symbol_detach_public); "node:http.OutgoingMessage.prototype[\"@runtime:nodejs.rejection\"]", capture = public_name, constructible = true, spec = {name = "destroy", length = 0}, emit = metadata(realm_http_symbol_rejection_public); })] export crate::object::node_http_prototypes::js_node_http_method_fallback, 3; with_declared(3))
 }
 
 /// Build `kind`'s prototype for `constructor`: born on its layout, every slot
@@ -260,14 +272,14 @@ fn method_info(name: &str) -> *const crate::closure::JsFunctionInfo {
                 ("_writeRaw", 3),
                 ("_storeHeader", realm_node_http_outgoingmessage_prototype_storeheader_metadata!(length)),
                 ("setHeader", realm_http_set_header_public!(length)),
-                ("setHeaders", realm_node_http_outgoingmessage_prototype_setheaders_metadata!(length)),
-                ("appendHeader", realm_node_http_outgoingmessage_prototype_appendheader_metadata!(length)),
-                ("getHeader", realm_node_http_outgoingmessage_prototype_getheader_metadata!(length)),
-                ("getHeaderNames", realm_node_http_outgoingmessage_prototype_getheadernames_metadata!(length)),
+                ("setHeaders", realm_http_set_headers_public!(length)),
+                ("appendHeader", realm_http_append_header_public!(length)),
+                ("getHeader", realm_http_get_header_public!(length)),
+                ("getHeaderNames", realm_http_get_header_names_public!(length)),
                 ("getRawHeaderNames", realm_node_http_outgoingmessage_prototype_getrawheadernames_metadata!(length)),
-                ("getHeaders", realm_node_http_outgoingmessage_prototype_getheaders_metadata!(length)),
-                ("hasHeader", realm_node_http_outgoingmessage_prototype_hasheader_metadata!(length)),
-                ("removeHeader", realm_node_http_outgoingmessage_prototype_removeheader_metadata!(length)),
+                ("getHeaders", realm_http_get_headers_public!(length)),
+                ("hasHeader", realm_http_has_header_public!(length)),
+                ("removeHeader", realm_http_remove_header_public!(length)),
                 ("_implicitHeader", realm_node_http_outgoingmessage_prototype_implicitheader_metadata!(length)),
             ] {
                 method(name, length);
@@ -282,7 +294,7 @@ fn method_info(name: &str) -> *const crate::closure::JsFunctionInfo {
                 ("_finish", realm_node_http_outgoingmessage_prototype_finish_metadata!(length)),
                 ("_flush", realm_node_http_outgoingmessage_prototype_flush_metadata!(length)),
                 ("_flushOutput", realm_node_http_outgoingmessage_prototype_flushoutput_metadata!(length)),
-                ("flushHeaders", realm_node_http_outgoingmessage_prototype_flushheaders_metadata!(length)),
+                ("flushHeaders", realm_http_flush_headers_public!(length)),
                 ("pipe", realm_node_http_outgoingmessage_prototype_pipe_metadata!(length)),
             ] {
                 method(name, length);
@@ -407,7 +419,7 @@ fn native_receiver(receiver: f64) -> Option<f64> {
 /// checks the exact payload vtable before dereferencing Rust response data.
 /// Method lookup already chose the body, and the operation keeps its normal
 /// observable reads. No prototype chain or key list is searched here.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_response_layout_receiver(receiver: f64) -> i32 {
     let Some(obj) = crate::object::field_get_set::runtime_read_site::object_receiver(receiver)
     else {
@@ -438,7 +450,7 @@ unsafe fn captured_name(closure: *const ClosureHeader) -> (*const u8, usize) {
 /// Complete fallback for HTTP methods whose receiver is outside the direct
 /// response layout: dispatch by name to the native object `this` carries. Chainable methods return the receiver, as
 /// node returns `this`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_method_fallback(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -490,7 +502,7 @@ pub extern "C" fn js_node_http_method_fallback(
 /// Calling it runs the native method on its `this`
 /// ([`js_node_http_method_fallback`] for a handle), never the receiver's own
 /// replacement. `undefined` when neither prototype defines `name` as a method.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_response_prototype_method(
     outgoing_only: i32,
     name_ptr: *const u8,
@@ -889,7 +901,7 @@ extern "C" fn http_setter_thunk(
 ///
 /// # Safety
 /// FFI entry: `this` and `req` are live JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_response_init(this: f64, req: f64) {
     message_init(this, Some(req));
 }
@@ -901,7 +913,7 @@ pub unsafe extern "C" fn js_node_http_server_response_init(this: f64, req: f64) 
 ///
 /// # Safety
 /// FFI entry: `this` is a live JS value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_outgoing_message_init(this: f64) {
     message_init(this, None);
 }
@@ -914,7 +926,7 @@ pub unsafe extern "C" fn js_node_http_outgoing_message_init(this: f64) {
 ///
 /// # Safety
 /// `this` and `socket` are live JavaScript values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_incoming_message_init(this: f64, socket: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(this);
@@ -1278,14 +1290,29 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
     let f = bool_value(false);
     let t = bool_value(true);
     let null = f64::from_bits(crate::value::TAG_NULL);
-    // EventEmitter.init.
+    // OutgoingMessage presets `_events` (`this._events ??= { ... }`), so
+    // EventEmitter.init leaves `_eventsCount` to the first listener.
     if on_layout() {
-        let events = crate::node_stream::new_events_object();
+        let events = crate::node_stream::new_outgoing_message_events_object();
         put(emitter_slot::EVENTS, b"_events", events);
-        put(emitter_slot::EVENTS_COUNT, b"_eventsCount", 0.0);
         put(emitter_slot::MAX_LISTENERS, b"_maxListeners", undefined());
     } else {
-        crate::node_stream::init_event_emitter_state(this.get_nanbox_f64());
+        // SAFETY: a live receiver and a static key.
+        let current = unsafe {
+            crate::runtime_state_key::js_runtime_state_key_get(
+                this.get_nanbox_f64(),
+                b"_events".as_ptr(),
+                7,
+            )
+        };
+        let current = JSValue::from_bits(current.to_bits());
+        if current.is_undefined() || current.is_null() {
+            let events = crate::node_stream::new_outgoing_message_events_object();
+            put(emitter_slot::EVENTS, b"_events", events);
+        }
+        // The shape-mode bit waits for the native payload (it holds the
+        // state record): `js_node_http_response_enter_shape_mode`.
+        crate::node_stream::init_event_emitter_fields(this.get_nanbox_f64(), None);
     }
     // OutgoingMessage's fields, in its constructor's order.
     let output = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
@@ -1408,7 +1435,7 @@ fn string_text(value: f64) -> Option<String> {
 ///
 /// # Safety
 /// FFI entry: `proto` and `req` are live JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_response_birth(proto: f64, req: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let req = scope.root_nanbox_f64(req);
@@ -1439,7 +1466,7 @@ pub unsafe extern "C" fn js_node_http_server_response_birth(proto: f64, req: f64
 ///
 /// # Safety
 /// FFI entry: every argument is a live JS value; `raw_headers` is an array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_incoming_message_create(proto: f64) -> f64 {
     let proto = if JSValue::from_bits(proto.to_bits()).is_pointer() {
         proto
@@ -1463,7 +1490,7 @@ pub unsafe extern "C" fn js_node_http_incoming_message_create(proto: f64) -> f64
 ///
 /// # Safety
 /// FFI entry: every argument is a live JS value; `raw_headers` is an array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_incoming_message_birth(
     this: f64,
     socket: f64,
@@ -1523,7 +1550,7 @@ pub unsafe extern "C" fn js_node_http_incoming_message_birth(
 /// node's `IncomingMessage.prototype.signal` getter: `this[kAbortController]`,
 /// created on first read, and its signal.
 fn message_signal(receiver: f64) -> f64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_abort_controller_new() -> *mut ObjectHeader;
         fn js_abort_controller_signal(controller: *mut ObjectHeader) -> *mut ObjectHeader;
     }
@@ -1566,9 +1593,9 @@ fn message_signal(receiver: f64) -> f64 {
 ///
 /// # Safety
 /// FFI entry: `this` is a live JS value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_incoming_message_abort_signal(this: f64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_abort_controller_abort(controller: *mut ObjectHeader);
     }
     if crate::object::field_get_set::runtime_read_site::object_receiver(this).is_none() {

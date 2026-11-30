@@ -178,13 +178,13 @@ core::arch::global_asm!(
 // in `crates/perry-codegen/src/runtime_decls.rs` (caller register
 // agreement). Returns TAG_UNDEFINED for f64 returns, 0 for i64 returns.
 #[cfg(not(target_os = "macos"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_load_module(_path_ptr: i64, _path_len: i64) -> i64 {
     0
 }
 
 #[cfg(not(target_os = "macos"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_call_function(
     _module_handle: i64,
     _name_ptr: i64,
@@ -196,27 +196,27 @@ pub extern "C" fn js_call_function(
 }
 
 #[cfg(not(target_os = "macos"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_get_export(_module: i64, _name_ptr: i64, _name_len: i64) -> f64 {
     f64::from_bits(_UNDEF_BITS)
 }
 
 #[cfg(not(target_os = "macos"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_property(_obj: f64, _key_ptr: i64, _key_len: i64, _value: f64) {}
 
 #[cfg(not(target_os = "macos"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_init() {}
 
 #[cfg(not(target_os = "macos"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_new_from_handle(_constructor: f64, _args_ptr: i64, _args_len: i64) -> f64 {
     f64::from_bits(_UNDEF_BITS)
 }
 
 #[cfg(not(target_os = "macos"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_new_instance(
     _class_ptr: i64,
     _name_ptr: i64,
@@ -228,13 +228,13 @@ pub extern "C" fn js_new_instance(
 }
 
 #[cfg(not(target_os = "macos"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_create_callback(_func_ptr: i64, _closure_env: i64, _param_count: i64) -> f64 {
     f64::from_bits(_UNDEF_BITS)
 }
 
 #[cfg(not(target_os = "macos"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_await_js_promise(_promise: f64) -> f64 {
     f64::from_bits(_UNDEF_BITS)
 }
@@ -243,19 +243,19 @@ pub extern "C" fn js_await_js_promise(_promise: f64) -> f64 {
 // AOT stubs for unconditionally-declared extern functions
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_argon2_hash_options() -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_negate() -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_quality() -> i64 {
     0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_to_format() -> i64 {
     0
 }

@@ -1,0 +1,196 @@
+//! Namespace natives: which runtime function a namespace or host member
+//! stands for, and whether a store replaced it.
+
+use crate::builtins::*;
+
+/// Constructibility is the realm declaration's object shape, independent
+/// of whether this solver has a specialized constructor call model.
+pub(crate) fn native_constructible(m: &Model, t: Tok) -> bool {
+    m.native_coordinates(t).is_some_and(|c| c.constructible)
+}
+
+/// Does builtin namespace object `t` hold `a` as an own property
+/// (ECMA-262 10.1.8.1 OrdinaryGet: a lookup ends at it, its prototype is
+/// not read)? A static the realm declares on the object itself
+/// (`native_property`, data or accessor) or the namespace's own static
+/// table (`Promise.all`, 27.2.4.1), not its chain's member. A store that
+/// may replace or delete it is the namespace's own written key
+/// (`native_written` of `t`), which `ns_load` replays. The global object
+/// is not one: its own keys are the program's globals (`global_value_written`).
+pub(crate) fn namespace_owns(m: &Model, t: Tok, a: Atom) -> bool {
+    let TokKind::Builtin(ns) = m.toks[t as usize] else {
+        return false;
+    };
+    if m.unit_mode || global_object(m, t) {
+        return false;
+    }
+    let name = m.atoms[a as usize].as_str();
+    m.native_property(t, name).is_some() || members::ns_own_member(ns, name)
+}
+
+/// Read the function reference from this receiver's declared property shape.
+pub(crate) fn namespace_native(m: &Model, t: Tok, ns: BuiltinNs, name: &str) -> Option<Native> {
+    if let Some(identity) = m.native_property(t, name).and_then(|p| p.native) {
+        return Some(Native::Member {
+            identity,
+            holder: None,
+        });
+    }
+    matches!(members::ns_member(ns, name), Some(Some(Mem::Fn)))
+        .then(|| member_native(m, members::ns_chain(ns), None, name))
+        .flatten()
+}
+
+/// REALM-PRESENT: is key `a` of builtin object `t` a property the realm
+/// creates (ECMA-262 9.1.1.4, 19.1-19.4: the global object's own
+/// properties, its constructors and namespaces; 21.3.2 and the like: a
+/// namespace's or constructor's own function properties), whose read
+/// `tok_load` answers with the realm's value, and with every primitive and
+/// ⊤ once a write or delete may reach the key? Then the read is never
+/// `undefined` by absence. The unknown-code half is the model's write
+/// record: for a global, `global_value_written` (`native_protocol::
+/// written_by`: an unmodeled writer, an accessor, a write under any key,
+/// the global object in ⊤) with its replay `NativeMiss::Global`
+/// (`loads::declared_global_load`), and a program store is in the
+/// global's field, which the read takes; for a namespace member,
+/// `opaque_written` (`native_written`) with its replay `NativeMiss::Load`
+/// (`loads::ns_load`). A unit sees no other unit's writes
+/// (`declared_global_load` tracks none in unit mode): never there.
+pub(crate) fn declared_present(m: &Model, t: Tok, a: Atom) -> bool {
+    if m.unit_mode {
+        return false;
+    }
+    let n = m.atoms[a as usize].as_str();
+    match m.toks[t as usize] {
+        TokKind::Builtin(BuiltinNs::Other) => ns_by_name(n).is_some(),
+        TokKind::Builtin(BuiltinNs::GlobalThis) => {
+            !global_user_key(m, n) && ns_by_name(n).is_some()
+        }
+        TokKind::Builtin(
+            BuiltinNs::Require
+            | BuiltinNs::Process
+            | BuiltinNs::Module(_)
+            | BuiltinNs::ObjectProtoMethod
+            | BuiltinNs::ObjectProtoOwn(_),
+        ) => false,
+        TokKind::Builtin(ns) => {
+            !n.starts_with("@@")
+                && n != "prototype"
+                && n != "constructor"
+                && namespace_native(m, t, ns, n).is_some()
+                && !namespace_receiver_getter(m, t, n)
+        }
+        _ => false,
+    }
+}
+
+/// The function value carries its canonical namespace call coordinates.
+/// It runs on the receiver token `this_tok` the call is made for (a method
+/// call binds one per receiver value), else on the call's own `this`: what
+/// the namespace's model does to its receiver is decided per token, as for
+/// a call by name on that token (`own_method`). A bare `fetch(u)` is made
+/// on the unresolved-global sentinel, the namespace's own object, which
+/// the native gives to no one (`unknown_method_proto`'s `own`).
+pub(crate) fn native_namespace_call(
+    m: &mut Model,
+    t: Tok,
+    call: CallId,
+    this_tok: Option<Tok>,
+) -> bool {
+    if m.unit_mode {
+        return false;
+    }
+    let Some((ns, name)) = m.native_coordinates(t).and_then(|c| c.namespace) else {
+        return false;
+    };
+    if m.bind_done
+        .insert((call, t, this_tok.unwrap_or(u32::MAX - 6)))
+    {
+        m.diagnostic_callee(call, t);
+        let prev = std::mem::replace(&mut m.cur_this, this_tok);
+        m.with_native(call, |m, call| {
+            ns_method_inner(m, ns, Some(name), call, true)
+        });
+        m.cur_this = prev;
+    }
+    true
+}
+
+/// The host object a member access on a token of `ns` under `name` reads:
+/// a member of `console` or a stdio stream the host owns, and `console` for
+/// a call of one of its own methods on the global sentinel (`console.log(x)`
+/// lowers to a call on `GlobalGet(0)`; the console lowering takes the names
+/// `perry_hir::method_call::console_method_name` accepts). A key the host's
+/// description places on its chain (`console.toString`, `Object.prototype`'s)
+/// or declares absent (`console[Symbol.toPrimitive]`) is no host member: it
+/// reads as on any described namespace. A stream key its description does
+/// not list may be on its undeclared TTY layout: the host's.
+pub(crate) fn host_of(ns: BuiltinNs, name: &str, call: bool) -> Option<BuiltinNs> {
+    match ns {
+        BuiltinNs::Other
+            if call
+                && perry_hir::method_call::console_method_name(name)
+                && members::ns_own_fn(BuiltinNs::Console, name) =>
+        {
+            Some(BuiltinNs::Console)
+        }
+        ns if members::is_host(ns)
+            && (members::ns_own_member(ns, name) || members::ns_member(ns, name).is_none()) =>
+        {
+            Some(ns)
+        }
+        _ => None,
+    }
+}
+
+/// DECISIONS 255 store funnel on a host object: may the program (or code
+/// holding the object as ⊤) have stored into host `h` under key `a`? Until
+/// then a described member is the runtime's own. The solver's host calls
+/// and loads and `derive`'s site verdict read this one predicate.
+pub(crate) fn host_written(m: &Model, h: BuiltinNs, a: Atom) -> bool {
+    let t = m
+        .tok_index
+        .get(&TokKind::Builtin(h))
+        .copied()
+        .unwrap_or(TOP);
+    native_written(m, t, a)
+}
+
+/// The site verdict's half of [`host_written`]: member `a` of host `h` is
+/// described as a function (any access) or a data member (a read), and
+/// unwritten.
+pub(crate) fn host_native(m: &Model, h: BuiltinNs, a: Atom, call: bool) -> bool {
+    let described = match members::ns_member(h, &m.atoms[a as usize]) {
+        Some(Some(Mem::Fn)) => true,
+        Some(Some(Mem::Prim(_))) => !call,
+        _ => false,
+    };
+    described && !host_written(m, h, a)
+}
+
+/// BNSRECV: the site verdict's half of `loads::ns_load` on a builtin
+/// namespace or constructor that is no host object. Key `a` of namespace
+/// token `t` reads the realm's own value (ECMA-262 9.3.2 CreateIntrinsics:
+/// an own property the realm gives the object): its native function
+/// (`namespace_native`), a described primitive, or for `prototype` the
+/// family's prototype object, and no write the solve sees reached the key
+/// (`native_written`: a store of the key, a computed-key store, a write
+/// through ⊤). No namespace object is a lock holder (perry-abi lock.rs
+/// `LockHolder`): the runtime admits every replacement, so the caller adds
+/// that no unknown or interpreted code runs. Whole-program solves only.
+pub(crate) fn ns_native(m: &Model, t: Tok, ns: BuiltinNs, a: Atom, call: bool) -> bool {
+    if m.unit_mode || members::is_host(ns) {
+        return false;
+    }
+    let name = &m.atoms[a as usize];
+    if m.native_property(t, name).is_some_and(|p| p.get.is_some()) {
+        return false;
+    }
+    let own = match members::ns_member(ns, name) {
+        Some(Some(Mem::Fn)) => namespace_native(m, t, ns, name).is_some(),
+        Some(Some(Mem::Prim(_))) => !call,
+        Some(Some(Mem::Proto)) => !call && name == "prototype",
+        _ => false,
+    };
+    own && !native_written(m, t, a)
+}

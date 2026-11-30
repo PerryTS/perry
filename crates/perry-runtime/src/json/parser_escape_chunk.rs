@@ -16,14 +16,14 @@ impl DirectParser<'_> {
         let mut pos = self.pos;
         let limit = pos + 52;
         macro_rules! invalid {
-            ($at:expr) => {{
+            ($at:expr_2021) => {{
                 self.pos = pos;
                 self.mark_invalid_at($at);
                 return None;
             }};
         }
         macro_rules! put {
-            ($byte:expr) => {{
+            ($byte:expr_2021) => {{
                 unsafe {
                     // GC_STORE_AUDIT(POINTER_FREE): JSON byte-buffer payload.
                     output.add(written).write($byte);

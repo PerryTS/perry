@@ -84,7 +84,7 @@ mod shapes_evaluation_brand;
 #[path = "shapes_slot_list.rs"]
 mod shapes_slot_list;
 #[path = "shapes_store.rs"]
-mod shapes_store;
+pub(crate) mod shapes_store;
 pub(crate) use shapes_evaluation_brand::{
     evaluation_copy_birth_edges, evaluation_holder_slot, object_evaluation_brand,
     prepare_evaluation_holder, stamp_evaluation_holder, EVALUATION_HOLDER_BRAND,
@@ -558,7 +558,7 @@ impl ShapeRecordRef {
     /// (`shapes_linked_birth::evaluation_family_desc_index_plus_one`).
     #[inline]
     pub(crate) fn family_desc_index_plus_one(self) -> u32 {
-        unsafe { (*self.0.as_ptr()).family_desc_index_plus_one }
+        unsafe { (*self.0.as_ptr()).family_desc_index_plus_one() }
     }
 
     pub(crate) fn summary(self) -> u8 {
@@ -3342,7 +3342,7 @@ pub(crate) fn rotate_old_carrier_epoch_after_full_trace() {
 /// the result beside `@perry_class_keys_*`. It deliberately takes a raw u64
 /// rather than `*const ArrayHeader`: Perry's textual LLVM ABI represents the
 /// rooted keys global as an integer heap word on every target.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_layout_for_keys(keys: u64, key_count: u32) -> u32 {
     let id = layout_for_keys_ensure(keys as usize as *const ArrayHeader, key_count);
     // SAFETY: `id` was resolved from this agent's live slab record above.
@@ -3355,7 +3355,7 @@ pub extern "C" fn js_object_layout_for_keys(keys: u64, key_count: u32) -> u32 {
 /// and the birth `rep` (charter step 5, T1): `F64` for exactly the slots the
 /// class's typed layout declares raw-f64 at allocation. The rep is codegen's
 /// decision, made once from the class source; the runtime never re-derives it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_layout_for_class_keys(
     keys: u64,
     key_count: u32,
@@ -3380,7 +3380,7 @@ pub extern "C" fn js_object_layout_for_class_keys(
 /// constructor that adds keys (`lower_call::new_alloc`). The inline allocator
 /// stamps it on an object with exactly `max(live, INLINE_SLOT_FLOOR)` slots,
 /// and the outlined one matches it for any allocation of that width.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_layout_for_class_keys_live(
     keys: u64,
     key_count: u32,
@@ -3509,7 +3509,7 @@ pub(crate) fn final_shape_ensure_constfn(
 /// keys array, and returns. The walk is bounded by the physically present key
 /// slots (`length.min(capacity)`), which is why a corrupted or forwarded keys
 /// array costs a short scan and a `-1` rather than a spin.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_shape_ordinary_inline_slot_for_key(shape_id: u32, key_bits: u64) -> i32 {
     let shape_id = LayoutWord(shape_id);
     let Some(descriptor) = shape_descriptor_for_word(shape_id) else {
@@ -3659,7 +3659,7 @@ const REGION_GUARD_SLOT_BITS: u32 = 6;
 /// sets [`REGION_LOOP_WORD_VALUE_TEST`]: the guard then tests the value.
 /// A layout whose keys may hold the hole sets
 /// [`REGION_LOOP_WORD_PRESENCE_TEST`]: the guard then tests each key's slot.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn js_region_loop_pack(
     shape_id: u32,
@@ -3880,7 +3880,7 @@ pub const REGION_LOOP_WORD_PRESENCE_TEST: u64 = 1 << 62;
 /// # Safety
 ///
 /// `word` must be null or point to a live, 8-byte-aligned `AtomicU64`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_region_loop_prime(
     word: *const core::sync::atomic::AtomicU64,
     shape_id: u32,
@@ -7225,11 +7225,11 @@ pub(crate) unsafe fn published_static_request(
 fn identity_of_published_word(word: LayoutWord) -> u32 {
     shape_record_for_word(word).map_or(0, |r| unsafe { ((*r.0.as_ptr()).shape_id).0 })
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_shape_id_for_keys(keys: u64, count: u32) -> u32 {
     identity_of_published_word(LayoutWord(js_object_layout_for_keys(keys, count)))
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_shape_id_for_class_keys(
     keys: u64,
     count: u32,
@@ -7240,7 +7240,7 @@ pub extern "C" fn js_object_shape_id_for_class_keys(
         keys, count, class_id, rep,
     )))
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_shape_id_for_class_keys_live(
     keys: u64,
     count: u32,

@@ -8,7 +8,7 @@
     feature = "alloc-mimalloc"
 ))]
 mod linux {
-    extern "C" {
+    unsafe extern "C" {
         fn perry_retain_memory_profile_init();
         #[cfg(test)]
         fn perry_memory_profile_allow_thp() -> libc::c_long;

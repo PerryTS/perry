@@ -24,7 +24,7 @@ fn extract_ffi_symbols(source: &str) -> HashSet<String> {
 
 /// Extract native FFI symbols from a platform crate's whole `src` tree.
 ///
-/// The native UI crates now split linker-visible `#[no_mangle]` FFI exports
+/// The native UI crates now split linker-visible `#[unsafe(no_mangle)]` FFI exports
 /// across topical modules under `src/ffi*/` or `src/lib_ffi/`, so scanning
 /// only `lib.rs` misses the actual exported surface.
 fn extract_native_crate_symbols(src_dir: &Path) -> HashSet<String> {
@@ -335,7 +335,7 @@ fn check_platform(
 fn ffi_signature_parser_ignores_comments_and_handles_multiline_definitions() {
     let source = r#"
 // pub extern "C" fn perry_ui_not_a_definition(value: i64) -> i64 {
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_real(
     widget: i64,
     callback: f64,
@@ -358,7 +358,7 @@ pub extern "C" fn perry_ui_real(
 // ── Platform Tests ───────────────────────────────────────────────────────────
 
 macro_rules! native_platform_test {
-    ($test_name:ident, $platform_name:expr, $src_path:expr, $field:ident) => {
+    ($test_name:ident, $platform_name:expr_2021, $src_path:expr_2021, $field:ident) => {
         #[test]
         fn $test_name() {
             let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));

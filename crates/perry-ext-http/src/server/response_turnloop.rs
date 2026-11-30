@@ -160,7 +160,17 @@ pub(crate) fn alloc_http1_server_response_for_turnloop(
 /// of the server's `ServerResponse` option taking over its connection (node's
 /// `new server[kServerResponse](req, options)`).
 pub(crate) fn exchange_response(server_handle: i64, req: f64, response: f64) -> f64 {
-    extern "C-unwind" {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let response = scope.root_nanbox(taken_over_response(server_handle, req, response));
+    let handle = (response.get().to_bits() & PTR_MASK) as i64;
+    if crate::server::response_payload::is_response(handle) {
+        crate::server::response_payload::listen_res_on_finish(handle);
+    }
+    response.get()
+}
+
+fn taken_over_response(server_handle: i64, req: f64, response: f64) -> f64 {
+    unsafe extern "C-unwind" {
         fn js_new_function_construct(class: f64, args: *const f64, len: usize) -> f64;
     }
     let class = crate::server::server::with_base_server(server_handle, |s| s.response_class)
@@ -225,7 +235,7 @@ pub(crate) fn stream_receiver_gone(handle: i64) -> bool {
 /// #5080: nothing is automatic once a `'checkContinue'` listener has taken
 /// the request over — that listener IS the decision — so the call reaches the
 /// wire here.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_write_continue(handle: i64) {
     if let Some((conn, seq)) = response_state(handle).and_then(|sr| sr.turnloop) {
         crate::server::turnloop_route::send_interim(
@@ -237,7 +247,7 @@ pub extern "C" fn js_node_http_res_write_continue(handle: i64) {
 }
 
 /// `res.writeProcessing()` — emits an HTTP/1.1 102-Processing. Stub.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_write_processing(handle: i64) {
     if let Some((conn, seq)) = response_state(handle).and_then(|sr| sr.turnloop) {
         crate::server::turnloop_route::send_interim(

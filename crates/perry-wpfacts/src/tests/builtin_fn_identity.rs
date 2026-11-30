@@ -392,7 +392,7 @@ fn linked_dynamic_code_keeps_global_function_value_unproven() {
 // checks below also require the callback body to receive the program value.
 fn timer_callback_constraints(direct: bool) -> Vec<(Vec<u32>, Vec<u32>, Vec<String>)> {
     use crate::model::{BuiltinNs, CallSite, Cons, Key, Native, ThisArg, TokKind};
-    let mut m = crate::gen::Gen::new(Vec::new(), false, false).m;
+    let mut m = crate::r#gen::Gen::new(Vec::new(), false, false).m;
     m.max_work = 50_000_000;
     let cb = m.node_l("callback");
     let delay = m.node_l("delay");
@@ -400,12 +400,14 @@ fn timer_callback_constraints(direct: bool) -> Vec<(Vec<u32>, Vec<u32>, Vec<Stri
     let ret = m.node_l("return");
     m.calls.push(CallSite {
         first_arg_fixed: false,
+        spread_pos: None,
         this: ThisArg::Undef,
         args: vec![cb, delay, extra],
         spread: vec![],
         ret,
         site: 0,
         region: m.thrown,
+        fwd_of: None,
     });
     let g = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
     let recv = m.node_l("receiver");

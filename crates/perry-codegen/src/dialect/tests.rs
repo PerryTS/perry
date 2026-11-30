@@ -725,7 +725,7 @@ use inkwell::values::AnyValue;
 fn emitted_constant_forms() -> Vec<(LlvmType, String)> {
     let mut forms: Vec<(LlvmType, String)> = Vec::new();
     macro_rules! push {
-        ($ty:expr, $toks:expr $(,)?) => {
+        ($ty:expr_2021, $toks:expr_2021 $(,)?) => {
             forms.extend($toks.iter().map(|t: &&str| ($ty, t.to_string())))
         };
     }

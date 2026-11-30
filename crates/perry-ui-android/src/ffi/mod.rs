@@ -1,6 +1,6 @@
 //! FFI exports for the Android UI surface.
 //!
-//! Each submodule groups `#[no_mangle] pub extern "C"` symbols by topic
+//! Each submodule groups `#[unsafe(no_mangle)] pub extern "C"` symbols by topic
 //! (basic widgets, text/scroll/clipboard, menus & dialogs, state bindings,
 //! canvas/picker, image/navigation, system APIs, layout, embed/audio/camera,
 //! and the issue-#553 follow-ups). Splitting the original `lib.rs` (~2.8k

@@ -28,7 +28,6 @@ pub(super) fn candidate(ctx: &FnCtx<'_>, callee: &Expr, argc: usize) -> Option<P
         return None;
     };
     if ctx.wpfacts_off
-        || ctx.wpfacts.interp_guard
         || ctx.target_triple.contains("wasm")
         || !ctx.locals.contains_key(id)
         || ctx.boxed_vars.contains(id)

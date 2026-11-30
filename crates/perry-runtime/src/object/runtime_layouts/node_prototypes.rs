@@ -377,14 +377,14 @@ pub(crate) use node_prototype_atoms::*;
 
 /// `Symbol.asyncIterator` as a layout key (a well-known symbol atom).
 #[used(linker)]
-#[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_atoms")]
-#[cfg_attr(target_os = "windows", link_section = ".perryatm$m")]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
-    link_section = "perry_atoms"
+    unsafe(link_section = "perry_atoms")
 )]
 #[linkage = "weak_odr"]
-#[export_name = "perry_atom_well_known_asyncIterator"]
+#[unsafe(export_name = "perry_atom_well_known_asyncIterator")]
 pub(crate) static NP_ATOM_SYMBOL_ASYNC_ITERATOR: StaticAtom = StaticAtom {
     hash: crate::codegen_abi::well_known_symbol_atom_hash(1),
     string: std::ptr::null(),
@@ -400,14 +400,14 @@ const _: () = assert!(
 
 /// `Symbol.asyncDispose` as a layout key (a well-known symbol atom).
 #[used(linker)]
-#[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_atoms")]
-#[cfg_attr(target_os = "windows", link_section = ".perryatm$m")]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
-    link_section = "perry_atoms"
+    unsafe(link_section = "perry_atoms")
 )]
 #[linkage = "weak_odr"]
-#[export_name = "perry_atom_well_known_asyncDispose"]
+#[unsafe(export_name = "perry_atom_well_known_asyncDispose")]
 pub(crate) static NP_ATOM_SYMBOL_ASYNC_DISPOSE: StaticAtom = StaticAtom {
     hash: crate::codegen_abi::well_known_symbol_atom_hash(14),
     string: std::ptr::null(),
@@ -441,7 +441,7 @@ macro_rules! runtime_symbol_atom {
         }
         // Compiler-emitted descriptors name this atom by its number: the
         // runtime binds a kind-2 atom by address (`runtime_symbol_of_atom`).
-        #[export_name = concat!("perry_runtime_symbol_atom_", $n)]
+        #[unsafe(export_name = concat!("perry_runtime_symbol_atom_", $n))]
         pub(crate) static $name: StaticAtom = StaticAtom {
             hash: $name::HASH,
             string: std::ptr::addr_of!($name::IMAGE.string),

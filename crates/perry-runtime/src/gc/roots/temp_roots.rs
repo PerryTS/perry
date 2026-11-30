@@ -119,7 +119,7 @@ a live slot. Reported once per process."
 /// The slot belongs to the caller's frame (`caller_frame_mark`): a compiled
 /// frame's own landing pads keep it (the frame closes its open brackets with
 /// a pad action), every pad above the frame drops it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn js_gc_temp_root_push(value: u64) -> u32 {
     temp_root_push_at(value, crate::exception::caller_frame_mark())
@@ -147,7 +147,7 @@ pub(crate) fn temp_root_push_at(value: u64, mark: usize) -> u32 {
 
 /// Read slot `idx` back. Generated code must use this value, not the register
 /// it pushed: an evacuating cycle rewrites the slot in place.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_temp_root_get(idx: u32) -> u64 {
     unsafe {
         let s = &*hot_temp_roots();
@@ -157,7 +157,7 @@ pub extern "C" fn js_gc_temp_root_get(idx: u32) -> u64 {
 
 /// Overwrite slot `idx`, for producers that hand back a possibly-reallocated
 /// pointer (`js_array_push_f64`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_temp_root_set(idx: u32, value: u64) {
     unsafe {
         let s = &mut *hot_temp_roots();
@@ -171,7 +171,7 @@ pub extern "C" fn js_gc_temp_root_set(idx: u32, value: u64) {
 }
 
 /// Drop slot `base` and every slot above it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_temp_root_truncate(base: u32) {
     unsafe {
         let s = &mut *hot_temp_roots();
@@ -190,7 +190,7 @@ pub extern "C" fn js_gc_temp_root_truncate(base: u32) {
 /// three-call form would triple that traffic for no added safety. `value` is
 /// rooted by `js_array_push_f64` itself (its grow path takes a
 /// `RuntimeHandleScope`), so only the accumulator needs the slot.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_push_f64_temp_rooted(idx: u32, value: f64) {
     let arr = (js_gc_temp_root_get(idx) & POINTER_MASK) as *mut crate::array::ArrayHeader;
     let arr = crate::array::js_array_push_f64(arr, value);

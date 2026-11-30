@@ -8,7 +8,7 @@ use perry_ffi::{ArrayHeader, JsThis, JsValue, RawClosureHeader, TransientRootSco
 
 pub(crate) const HIGH_WATER_MARK: usize = 64 * 1024;
 
-extern "C" {
+unsafe extern "C" {
     fn js_value_is_closure(bits: i64) -> i32;
     fn js_net_validate_connect_port(port: f64);
     fn js_node_stream_method_once(owner: i64, event: f64, callback: f64) -> f64;
@@ -1940,7 +1940,7 @@ pub(crate) fn get(owner: f64, key: &str) -> f64 {
     }
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_net_validate_socket_timeout(value: f64);
     fn js_net_validate_tos(value: f64) -> i32;
 }

@@ -43,7 +43,8 @@
 //!
 //! No fact for a site means its receiver may be anything, and the site is
 //! the ordinary method call (a real `Get` and `Call`). There is no fact at
-//! all in an aborted or per-unit solve or when interpreted code can run.
+//! all in an aborted or per-unit solve. Interpreted code is no gate (owner
+//! rule 2026-11-29).
 //!
 //! `PERRY_FACTS_TYPED_ARRAY_SITES=0` exports no typed-array fact (codegen
 //! then trusts the annotation, as before); `PERRY_FACTS_ARRAY_METHOD_SITES=0`
@@ -58,8 +59,8 @@
 //! array_member=1|0(<why>)` (a fact that is switched off prints `-`).
 
 use crate::bindings::ModuleBindings;
-use crate::gen::Gen;
 use crate::model::{Model, NodeId, TmplKind, TokKind, TOP};
+use crate::r#gen::Gen;
 use perry_hir::folded_call::Site;
 use std::collections::BTreeMap;
 
@@ -168,7 +169,7 @@ fn not_array_member(m: &Model, key: crate::model::Atom, recvs: &[NodeId]) -> Opt
     if !set.toks.iter().all(|&t| crate::derive::exact_array(m, t)) {
         return why("receiver:not-array");
     }
-    let site = crate::gen::ReadSite {
+    let site = crate::r#gen::ReadSite {
         global_get: false,
         access: crate::derive::Access::Read,
         module: 0,
@@ -193,12 +194,10 @@ fn site_text(site: Site) -> String {
     }
 }
 
-/// Fill the method-site list of every module (module docs). `interpreted`:
-/// interpreted code can run (`ProgramFacts::interp_guard`).
+/// Fill the method-site list of every module (module docs).
 pub(crate) fn collect(
     g: &Gen<'_>,
     bindings: &mut [ModuleBindings],
-    interpreted: bool,
     sabotage: Option<&str>,
     mut probe: Option<&mut Vec<String>>,
 ) {
@@ -208,7 +207,7 @@ pub(crate) fn collect(
     let sabotage_typed_array = sabotage == Some("tasite");
     let sabotage_array_member = sabotage == Some("arraysite");
     let sabotage_collection = sabotage == Some("collsite");
-    if !(typed || array || collection) || m.aborted || m.unit_mode || interpreted {
+    if !(typed || array || collection) || m.aborted || m.unit_mode {
         return;
     }
     // A summarized body's node has one copy per instance (`Inst::fresh`):

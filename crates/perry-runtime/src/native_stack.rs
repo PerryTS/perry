@@ -98,7 +98,7 @@ fn main_thread_bounds() -> Option<(usize, usize)> {
 /// also present in a static glibc, and no lookup is needed to read it).
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn live_stack_address() -> usize {
-    extern "C" {
+    unsafe extern "C" {
         static __libc_stack_end: *mut libc::c_void;
     }
     // SAFETY: written once by the loader before any user code runs.

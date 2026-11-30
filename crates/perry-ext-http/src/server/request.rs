@@ -156,7 +156,7 @@ impl IncomingMessage {
     }
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_abort_controller_new() -> *mut perry_ffi::ObjectHeader;
     fn js_abort_controller_signal(
         controller: *mut perry_ffi::ObjectHeader,
@@ -216,7 +216,7 @@ fn abort_signal(im: &mut IncomingMessage) {
 // ============================================================================
 
 /// `req.method` — returns the uppercase HTTP method string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_method(handle: i64) -> *mut StringHeader {
     if let Some(s) = crate::server::request_payload::get_str(handle, b"method") {
         return s;
@@ -228,7 +228,7 @@ pub extern "C" fn js_node_http_im_method(handle: i64) -> *mut StringHeader {
 }
 
 /// `req.url` — path + optional query string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_url(handle: i64) -> *mut StringHeader {
     if let Some(s) = crate::server::request_payload::get_str(handle, b"url") {
         return s;
@@ -238,7 +238,7 @@ pub extern "C" fn js_node_http_im_url(handle: i64) -> *mut StringHeader {
 }
 
 /// `req.httpVersion` — `"1.0"` / `"1.1"` / `"2.0"`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_http_version(handle: i64) -> *mut StringHeader {
     if let Some(s) = crate::server::request_payload::get_str(handle, b"httpVersion") {
         return s;
@@ -250,7 +250,7 @@ pub extern "C" fn js_node_http_im_http_version(handle: i64) -> *mut StringHeader
 }
 
 /// `req.httpVersionMajor` — numeric major half of `httpVersion`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_http_version_major(handle: i64) -> f64 {
     if let Some(v) = crate::server::request_payload::get(handle, b"httpVersionMajor") {
         return v;
@@ -259,7 +259,7 @@ pub extern "C" fn js_node_http_im_http_version_major(handle: i64) -> f64 {
 }
 
 /// `req.httpVersionMinor` — numeric minor half of `httpVersion`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_http_version_minor(handle: i64) -> f64 {
     if let Some(v) = crate::server::request_payload::get(handle, b"httpVersionMinor") {
         return v;
@@ -294,7 +294,7 @@ pub(crate) fn incoming_http_version_part(handle: i64, minor: bool) -> f64 {
 /// at the binding wrapper. (Returning a runtime ObjectHeader directly
 /// would require building shape metadata for an arbitrary key set;
 /// JSON round-trip is simpler and same approach perry-ext-axios uses.)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_headers_json(handle: i64) -> *mut StringHeader {
     let s = message(handle)
         .map(|im| combined_headers_json(&im.raw_headers, Some(&im.headers)))
@@ -386,7 +386,7 @@ fn combined_headers_json(
 
 /// `req.rawHeaders` — JSON-stringify the original-case `[name, value, ...]`
 /// flat list (alternating). TS-side reconstructs an array of strings.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_raw_headers_json(handle: i64) -> *mut StringHeader {
     let s = message(handle)
         .map(|im| {
@@ -403,7 +403,7 @@ pub extern "C" fn js_node_http_im_raw_headers_json(handle: i64) -> *mut StringHe
 
 /// `req.headersDistinct` — lowercase keys mapped to arrays of values,
 /// preserving duplicates from `rawHeaders`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_headers_distinct_json(handle: i64) -> *mut StringHeader {
     let s = message(handle)
         .map(|im| {
@@ -421,7 +421,7 @@ pub extern "C" fn js_node_http_im_headers_distinct_json(handle: i64) -> *mut Str
 }
 
 /// `req.trailers` — JSON-stringify the lowercase-keyed trailer map.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_trailers_json(handle: i64) -> *mut StringHeader {
     let s = message(handle)
         .map(|im| {
@@ -434,13 +434,13 @@ pub extern "C" fn js_node_http_im_trailers_json(handle: i64) -> *mut StringHeade
 
 /// `req.rawTrailers` — flat original-case trailer list. Trailers are not
 /// collected yet, so this is currently the Node-compatible empty array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_raw_trailers_json(_handle: i64) -> *mut StringHeader {
     alloc_string("[]").as_raw()
 }
 
 /// `req.trailersDistinct` — lowercase trailer keys mapped to arrays.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_trailers_distinct_json(handle: i64) -> *mut StringHeader {
     let s = message(handle)
         .map(|im| {
@@ -459,7 +459,7 @@ pub extern "C" fn js_node_http_im_trailers_distinct_json(handle: i64) -> *mut St
 
 /// `req.complete` — `true` once body has been fully received +
 /// emitted to listeners.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_complete(handle: i64) -> i32 {
     if let Some(v) = crate::server::request_payload::get_flag(handle, b"complete") {
         return v;
@@ -470,7 +470,7 @@ pub extern "C" fn js_node_http_im_complete(handle: i64) -> i32 {
 }
 
 /// `req.aborted` — `true` if the underlying connection was reset.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_aborted(handle: i64) -> i32 {
     if let Some(v) = crate::server::request_payload::get_flag(handle, b"aborted") {
         return v;
@@ -481,7 +481,7 @@ pub extern "C" fn js_node_http_im_aborted(handle: i64) -> i32 {
 }
 
 /// `req.destroyed` — `true` after `.destroy()` was called.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_destroyed(handle: i64) -> i32 {
     if let Some(v) = crate::server::request_payload::get_flag(handle, b"destroyed") {
         return v;
@@ -497,7 +497,7 @@ pub extern "C" fn js_node_http_im_destroyed(handle: i64) -> i32 {
 /// aliases the request handle, so `on-finished`'s `isFinished()` consults
 /// `socket.readable` through this; returning `true` up front keeps express
 /// body-parser from treating an unread POST body as already finished.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_readable(handle: i64) -> i32 {
     message(handle)
         .map(|im| {
@@ -522,7 +522,7 @@ pub extern "C" fn js_node_http_im_readable(handle: i64) -> i32 {
 /// resolve to the real body instead of an empty/garbage value. Returns an empty
 /// Buffer when there is no body (harmless: node-server only consults it for
 /// non-GET/HEAD methods).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_raw_body(handle: i64) -> f64 {
     let bytes = message(handle)
         .map(|im| im.body_bytes.clone())
@@ -558,7 +558,7 @@ pub(crate) unsafe extern "C" fn incoming_body_reader(value: f64) -> f64 {
 }
 
 /// `req.signal` — lazily-created AbortSignal for the request lifetime.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_signal(handle: i64) -> f64 {
     message_mut(handle)
         .map(ensure_signal)
@@ -566,7 +566,7 @@ pub extern "C" fn js_node_http_im_signal(handle: i64) -> f64 {
 }
 
 /// `req.socket.remoteAddress` — peer IP as a dotted string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_remote_address(handle: i64) -> *mut StringHeader {
     let s = message(handle)
         .map(|im| im.remote_address.clone())
@@ -575,7 +575,7 @@ pub extern "C" fn js_node_http_im_remote_address(handle: i64) -> *mut StringHead
 }
 
 /// `req.socket.remotePort` — peer ephemeral port.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_remote_port(handle: i64) -> f64 {
     message(handle)
         .map(|im| im.remote_port as f64)
@@ -585,7 +585,7 @@ pub extern "C" fn js_node_http_im_remote_port(handle: i64) -> f64 {
 /// `req.pause()` — record the paused flag. Phase 1 only honors it for
 /// the synthetic single-shot data emit (a paused request defers its
 /// `'data'` event until the next `resume()` or `read()`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_pause(handle: i64) {
     if crate::client_surface::js_http_is_incoming_message(handle) != 0 {
         crate::client_incoming_read::pause(handle);
@@ -600,7 +600,7 @@ pub extern "C" fn js_node_http_im_pause(handle: i64) {
 /// `res.pause().on(...)` keeps flowing. Returns the receiver handle (boxed
 /// as a pointer via the `NR_PTR` row) instead of `undefined`/a raw number.
 /// Mirrors `js_node_http_res_set_header_self` (#5011/#2129 self-return).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_pause_self(handle: i64) -> i64 {
     if let Some(v) = crate::server::request_payload::call(handle, b"pause", &[]) {
         return (v.to_bits() & crate::server::request_payload::PTR_MASK) as i64;
@@ -612,7 +612,7 @@ pub extern "C" fn js_node_http_im_pause_self(handle: i64) -> i64 {
 /// `req.resume()` — clear the paused flag. If a `'data'` listener was
 /// registered while paused and we still have body bytes to emit,
 /// the event-loop iterator will pick the request up on its next pass.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_resume(handle: i64) {
     if crate::client_surface::js_http_is_incoming_message(handle) != 0 {
         crate::client_incoming_read::resume(handle);
@@ -667,7 +667,7 @@ pub extern "C" fn js_node_http_im_resume(handle: i64) {
 /// Returns the receiver handle (boxed as a pointer via the `NR_PTR` row)
 /// instead of `undefined`/a raw number. Mirrors
 /// `js_node_http_res_set_header_self` (#5011/#2129 self-return).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_resume_self(handle: i64) -> i64 {
     if let Some(v) = crate::server::request_payload::call(handle, b"resume", &[]) {
         return (v.to_bits() & crate::server::request_payload::PTR_MASK) as i64;
@@ -677,7 +677,7 @@ pub extern "C" fn js_node_http_im_resume_self(handle: i64) -> i64 {
 }
 
 /// Destroy a request handle, or the transport behind an accepted socket.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_destroy(handle: i64) {
     if crate::server::request_payload::call(handle, b"destroy", &[]).is_some() {
         return;
@@ -728,7 +728,7 @@ pub unsafe fn js_node_http_im_pipe(handle: i64, dest: f64, options: f64) -> f64 
         _ => (None, None),
     };
     let end_dest = if JsValue::from_bits(options.get().to_bits()).is_pointer() {
-        extern "C" {
+        unsafe extern "C" {
             fn js_object_get_field_by_name(
                 obj: *const perry_ffi::ObjectHeader,
                 key: *const StringHeader,
@@ -761,7 +761,7 @@ pub unsafe fn js_node_http_im_pipe(handle: i64, dest: f64, options: f64) -> f64 
 /// canonical Express body-collection pattern resolves on its
 /// microtask. `'close'` and `'error'` listeners are stored but not
 /// emitted by Phase 1 (no streaming error path yet).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_im_on(
     handle: i64,
     event_name_ptr: *const StringHeader,
@@ -806,7 +806,7 @@ pub unsafe extern "C" fn js_node_http_im_on(
                 // Without this, client `res.on('end', cb)` was a
                 // silent no-op and the `'end'` event never fired,
                 // even with the new Buffer-shaped data dispatch.
-                extern "C" {
+                unsafe extern "C" {
                     fn js_http_on(
                         handle: i64,
                         event_ptr: *const StringHeader,
@@ -923,7 +923,7 @@ pub unsafe extern "C" fn js_node_http_im_on(
 }
 
 /// `IncomingMessage#once` for both server requests and client responses.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_im_once(
     handle: i64,
     event_name_ptr: *const StringHeader,
@@ -940,7 +940,7 @@ pub unsafe extern "C" fn js_node_http_im_once(
         return v;
     }
     if message_mut(handle).is_none() {
-        extern "C" {
+        unsafe extern "C" {
             fn js_http_once(handle: i64, event_ptr: *const StringHeader, callback: i64) -> i64;
         }
         let _ = js_http_once(handle, event_name_ptr, callback);
@@ -1031,7 +1031,7 @@ extern "C" fn im_once_wrapper(
 
 /// `req.setEncoding(encoding)` — switch future `'data'` events from Buffer
 /// chunks to decoded string chunks. Returns the receiver for chaining.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_im_set_encoding(
     handle: i64,
     encoding_ptr: *const StringHeader,
@@ -1045,7 +1045,7 @@ pub unsafe extern "C" fn js_node_http_im_set_encoding(
 
 /// `req.setTimeout(msecs[, callback])` — timeout scheduling is transport-owned
 /// for now; expose Node's chainable shape.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_set_timeout(handle: i64, _msecs: f64, _callback: i64) -> i64 {
     if let Some(v) = crate::server::request_payload::call(
         handle,
@@ -1063,7 +1063,7 @@ pub extern "C" fn js_node_http_im_set_timeout(handle: i64, _msecs: f64, _callbac
 /// `req.read()` — return a buffered chunk as a string, or null if
 /// nothing left. Phase 1 returns the full body on first call, then
 /// `null` thereafter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_read(handle: i64) -> f64 {
     if let Some(v) = crate::server::request_payload::call(handle, b"read", &[]) {
         return v;
@@ -1179,7 +1179,7 @@ pub(crate) fn emit_data_to_listeners(listeners: &[i64], body: &[u8], encoding: O
 /// Emit 'readable' on a later turn (a next-tick job, as Node's emitReadable; a JS timer would birth the Timeout layout the program's realm may not reach), then 'end' once the
 /// listeners have read the body (or at once for an empty body).
 fn schedule_readable_turn(handle: i64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_queue_next_tick(callback: i64);
     }
     let scope = perry_ffi::TransientRootScope::enter();
@@ -1384,7 +1384,7 @@ pub(crate) fn handle_to_pointer_f64(handle: i64) -> f64 {
 /// attached to any live connection. Node keeps the constructor argument
 /// verbatim on `req.socket` / `req.connection` and leaves the parse-state
 /// fields empty.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_incoming_message_standalone_new(socket: f64) -> i64 {
     crate::server::ensure_gc_scanner_registered();
     let mut im = IncomingMessage::new(
@@ -1493,14 +1493,14 @@ fn header_value_to_string(value: f64) -> String {
 /// internal-by-convention API exercised directly by Node's own tests and by
 /// userland HTTP shims (#4904). Mutates `dest` in place per the
 /// `matchKnownFields` flag.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_im_add_header_line(
     _handle: i64,
     field: f64,
     value: f64,
     dest: f64,
 ) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_object_get_field_by_name(
             obj: *const perry_ffi::ObjectHeader,
             key: *const StringHeader,

@@ -11,13 +11,13 @@ use super::descriptor_helpers::value_is_callable;
 /// Installs an accessor with the given getter and `enumerable: true,
 /// configurable: true`. A non-callable getter throws a TypeError. Returns
 /// `undefined`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_define_getter(this: f64, key: f64, getter: f64) -> f64 {
     unsafe { define_accessor_annexb(this, key, getter, true) }
 }
 
 /// `Object.prototype.__defineSetter__(key, setter)` (Annex B §B.2.2.3).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_define_setter(this: f64, key: f64, setter: f64) -> f64 {
     unsafe { define_accessor_annexb(this, key, setter, false) }
 }
@@ -57,13 +57,13 @@ unsafe fn define_accessor_annexb(this: f64, key: f64, func: f64, is_getter: bool
 /// `Object.prototype.__lookupGetter__(key)` (Annex B §B.2.2.4). Walks the
 /// receiver's own + prototype chain; returns the getter of the first own
 /// accessor property found (or `undefined`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_lookup_getter(this: f64, key: f64) -> f64 {
     unsafe { lookup_accessor_annexb(this, key, true) }
 }
 
 /// `Object.prototype.__lookupSetter__(key)` (Annex B §B.2.2.5).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_lookup_setter(this: f64, key: f64) -> f64 {
     unsafe { lookup_accessor_annexb(this, key, false) }
 }
@@ -116,7 +116,7 @@ unsafe fn lookup_accessor_annexb(this: f64, key: f64, want_getter: bool) -> f64 
 /// initialize or consult Rust/TLS storage, but raw system allocation cannot
 /// arm Perry's collector. This is `extern "C"` (not `C-unwind`) and contains no
 /// explicit panic/throw path, so it cannot unwind back into generated code.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_own_field_or_undef(
     obj_value: f64,
     name_ptr: *const u8,

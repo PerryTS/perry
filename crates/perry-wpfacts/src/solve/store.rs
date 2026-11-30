@@ -617,8 +617,29 @@ impl Model {
             Key::Named(a) => self.index_slot_atom(a),
             _ => None,
         };
-        let key = if slot.is_some() { self.elem_key() } else { key };
-        let slot = slot.filter(|_| self.is_rest_arr(t));
+        // Rule REQLIT: on an ordinary object (no array-like, no String
+        // wrapper, no rest array) the one index is the own property its
+        // canonical numeric String names (ECMA-262 7.1.19, 10.1.9.2
+        // OrdinarySetWithOwnDescriptor: CreateDataProperty of that key).
+        let named_index = match slot {
+            Some(i)
+                if t != TOP
+                    && !self.is_marker(t)
+                    && !self.is_index_exact(t)
+                    && !self.is_array_like(t)
+                    && !self.may_wrap_string(t) =>
+            {
+                Some(self.atom(&i.to_string()))
+            }
+            _ => None,
+        };
+        let slot = slot.filter(|_| named_index.is_none());
+        let key = match (named_index, slot) {
+            (Some(a), _) => Key::Named(a),
+            (None, Some(_)) => self.elem_key(),
+            (None, None) => key,
+        };
+        let slot = slot.filter(|_| self.is_index_exact(t));
         // A class private field: what its class's code stores (`private_field`);
         // on an object of this unit, its own field too.
         if let Key::Named(a) = key {
@@ -684,6 +705,15 @@ impl Model {
         // The key names a number only: the numeric range's field.
         let num_only = elem || digits_other;
         let key = if elem { Key::any() } else { key };
+        // Rule NUM-ACC (store side): a Number-or-BigInt key is a numeric
+        // name (7.1.19 ToPropertyKey, 6.1.6.1.20 / 6.1.6.2.21 ToString), and
+        // OrdinarySetWithOwnDescriptor (10.1.9.2) meets a setter only under
+        // that name or one defined under a computed key: the setter walks
+        // run under the Number key's shape (`number_key_shape`).
+        let walk_key = match num_only {
+            true => Key::Any(self.number_key_shape()),
+            false => key,
+        };
         // ECMA-262 10.4.5.5 / 10.4.5.16: an integer-indexed exotic object's
         // [[Set]] under a numeric key (an element-key store is one: a Number
         // key, an index string, an append) runs TypedArraySetElement, which
@@ -868,7 +898,7 @@ impl Model {
                     self.accessor_walk(
                         self.store_recv.unwrap_or(t),
                         t,
-                        key,
+                        walk_key,
                         ChainAct::Store(src, self.store_region.unwrap_or(self.thrown)),
                     );
                     let region = self.store_region.unwrap_or(self.thrown);
@@ -1238,6 +1268,25 @@ impl Model {
                 false => self.arr_written(t),
             }
         }
+        // Rule ARGS-POS: an exact `arguments` object (no Array, so none of
+        // the above): a store under one fixed index writes that index's slot
+        // too; any other store (a computed key, a name, `length`) ends its
+        // exactness (`index_slots_merge`).
+        if self.is_args_exact(t) {
+            let fixed = match key {
+                Key::Named(a) => self.atoms[a as usize]
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|i| i.to_string() == self.atoms[a as usize]),
+                _ => None,
+            };
+            if let Some(i) = fixed {
+                let s = self.index_slot(t, i);
+                self.edge(src, s);
+            } else if slot.is_none() {
+                self.index_slots_merge(t);
+            }
+        }
         // An index past the end, a computed key or a `length` store may
         // leave a hole; an append (`elem`) never does (`hole`).
         let index = match key {
@@ -1400,7 +1449,7 @@ impl Model {
             self.accessor_walk(
                 self.store_recv.unwrap_or(t),
                 t,
-                key,
+                walk_key,
                 ChainAct::Store(src, self.store_region.unwrap_or(self.thrown)),
             );
             let region = self.store_region.unwrap_or(self.thrown);

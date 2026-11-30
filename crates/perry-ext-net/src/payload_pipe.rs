@@ -3,7 +3,7 @@
 use super::{payload_events as events, payload_socket as socket, payload_transport as p};
 use perry_ffi::{ArrayHeader, JsThis, JsValue, RawClosureHeader, TransientRootScope};
 
-extern "C" {
+unsafe extern "C" {
     fn js_perry_event_get(owner: f64, key: f64) -> f64;
     fn js_node_stream_method_on(owner: i64, event: f64, callback: f64) -> f64;
     fn js_node_stream_method_remove_listener(owner: i64, event: f64, callback: f64) -> f64;

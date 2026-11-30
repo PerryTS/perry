@@ -3,10 +3,10 @@
 //! called inactive (`BodyReach::inactive`). Off restores the solve without
 //! the rule.
 
-use crate::gen::{Fx, Gen};
 use crate::model::{
     prim, CallId, CallSite, Cons, IdentityRoute, Key, Model, NodeId, Protocol, ThisArg, TmplId, Tok,
 };
+use crate::r#gen::{Fx, Gen};
 use perry_hir::Expr;
 
 /// `PERRY_FACTS_REACH_FOLDS=0`: a name-keyed fold (`Expr::WeakRefDeref`,
@@ -226,12 +226,14 @@ impl Model {
                 call,
                 CallSite {
                     first_arg_fixed: false,
+                    spread_pos: None,
                     this,
                     args,
                     spread: vec![],
                     ret,
                     site: id,
                     region: thrown,
+                    fwd_of: None,
                 },
             );
             match callee {

@@ -11,7 +11,8 @@ use crate::model::{Model, TmplKind, Tok, TokKind};
 ///    an Array exotic object ([`exact_array`]), or every object a
 ///    collection of one kind, or every object a RegExp, or every object a
 ///    native Promise, or every primitive a Number and no object, or every
-///    object a Buffer (a method `Buffer.prototype` owns); closed markers are skipped (their callers'
+///    object a Buffer (a method `Buffer.prototype` owns), or every object a
+///    URL (a `URL.prototype` member); closed markers are skipped (their callers'
 ///    values are beside them), ⊤ and other markers are none.
 /// 2. The family's intrinsic chain defines the key: a function for a call,
 ///    a function or a data member for a read (`builtins::native_described`).
@@ -24,7 +25,7 @@ use crate::model::{Model, TmplKind, Tok, TokKind};
 ///    replayed into the same facts (`SharedWrite`).
 pub(crate) fn native_member(
     m: &Model,
-    s: &crate::gen::ReadSite,
+    s: &crate::r#gen::ReadSite,
     toks: &[Tok],
     prim: u16,
 ) -> Result<Vec<String>, Option<String>> {
@@ -71,6 +72,13 @@ pub(crate) fn native_member(
                     TmplKind::BObj {
                         what: "TypedArray", ..
                     } => NativeFamily::TypedArray,
+                    // A `new URL` birth: its [[Prototype]] is `%URL.prototype%`,
+                    // a declared realm prototype (whole-program only).
+                    TmplKind::BObj { what: "URL", .. }
+                        if crate::builtins::declared_family(m, "URL.prototype") =>
+                    {
+                        NativeFamily::Declared("URL.prototype")
+                    }
                     TmplKind::BObj { what, .. } if crate::builtins::declared_family(m, what) => {
                         NativeFamily::Declared(what)
                     }
@@ -111,7 +119,7 @@ pub(crate) fn native_member(
 /// object or a primitive flows.
 pub(super) fn host_member(
     m: &Model,
-    s: &crate::gen::ReadSite,
+    s: &crate::r#gen::ReadSite,
     toks: &[Tok],
     prim: u16,
 ) -> Option<Result<Vec<String>, String>> {
@@ -150,15 +158,18 @@ pub(super) fn host_member(
     if !native {
         return Some(Err("host member undescribed or written".into()));
     }
-    // Interpreted code (DEC 150) or an unseen module names every global and
-    // may write the key; no namespace object is a lock holder, so nothing
-    // refuses the write. Unknown code that merely holds the realm
+    // An unseen module names every global and may write the key; no
+    // namespace object is a lock holder, so nothing refuses the write.
+    // Interpreted code (DEC 150) names every global too but writes no
+    // builtin member (INTERP PREMISE, owner 2026-11-29). Unknown code that merely holds the realm
     // (`realm_held`) does not: under the closed world (owner 2026-11-14) it
     // is the runtime's natives, which replace no member of a namespace (owner
     // decision 2026-11-18, R-GLOBAL step 3; `realm_replaced`).
-    if m.interp_runs || m.unseen_module_runs {
+    // INTERP PREMISE (owner 2026-11-29): interpreted code writes no member
+    // of a namespace or host object; an unseen module may.
+    if m.unseen_module_runs {
         return Some(Err(
-            "namespace member: interpreted code may write the key".into()
+            "namespace member: an unseen module may write the key".into()
         ));
     }
     receivers.sort();

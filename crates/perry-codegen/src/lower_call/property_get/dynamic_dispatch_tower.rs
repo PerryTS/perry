@@ -89,8 +89,8 @@ pub(super) fn tower_pshape_route(
 /// freeze or seal reaches an instance, in any module the facts cover) and
 /// that no store ever gives a key beyond its birth keys. Then the dynamic
 /// recheck of [`emit_tower_pshape_call`] has nothing left to catch. It is
-/// kept in a contract build (which checks the facts at run time), with
-/// interpreted code present (`interp_guard`), and for every class the facts
+/// kept in a contract build (which checks the facts at run time) and for
+/// every class the facts
 /// do not list as fixed.
 ///
 /// `fixed_layout` speaks of the layout an instance is born with. A class with
@@ -102,7 +102,6 @@ pub(super) fn tower_pshape_route(
 /// [`births_match_clone_layout`]: crate::lower_call::direct_method_guard::births_match_clone_layout
 pub(super) fn tower_layout_proven(ctx: &FnCtx<'_>, owner: &str, cid: u32) -> bool {
     let proved = !ctx.wpfacts_off
-        && !ctx.wpfacts.interp_guard
         && !crate::codegen::helpers::check_contracts()
         && ctx
             .wpfacts
@@ -266,4 +265,31 @@ pub(super) fn emit_tower_pshape_call(
             (v_generic.as_str(), generic_end.as_str()),
         ],
     )
+}
+
+/// CALL-ONE site count (`PERRY_FACTS_REPORT`): a refused call site (no
+/// proven receiver) with `cases` class-switch arms, of which `routed` call a
+/// class's `$pshape` body and `dropped` do so with no recheck. A site with a
+/// dropped recheck is counted `checked:call-one`, never proven: its class
+/// switch still decides at run time and a miss takes the generic body. The
+/// other refused tower sites are listed as `refused-tower`.
+pub(super) fn report_call_one(
+    ctx: &FnCtx<'_>,
+    member: &Expr,
+    property: &str,
+    (dropped, routed): (usize, usize),
+    cases: usize,
+) {
+    if cases == 0 || std::env::var_os("PERRY_FACTS_REPORT").is_none() {
+        return;
+    }
+    let kind = if dropped > 0 { "call-one" } else { "refused-tower" };
+    let offset = match member {
+        Expr::PropertyGet { byte_offset, .. } => *byte_offset,
+        _ => 0,
+    };
+    eprintln!(
+        "# checked_method_call kind={kind} module={} offset={offset} key={property} arms={dropped}/{routed}/{cases}",
+        ctx.module_slug
+    );
 }

@@ -245,7 +245,7 @@ fn declared_parent_class_object(
 
 /// Perform ordinary `.prototype` assignment, then synchronize the synthetic
 /// class metadata used when a class extends a function (#711, #9365).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_prototype_property(receiver: f64, value: f64, strict: i32) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
@@ -269,7 +269,7 @@ pub extern "C" fn js_set_prototype_property(receiver: f64, value: f64, strict: i
 
 /// Legacy ABI: store the function's prototype in its owned property bag.
 /// There is no synthetic function class identity; the unused result is zero.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_function_prototype(func: f64, proto: f64) -> u32 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let func = scope.root_nanbox_f64(func);

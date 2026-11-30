@@ -36,7 +36,7 @@ use crate::server::types::{
     js_value_is_closure, jsvalue_to_owned_string, PTR_MASK, STRING_TAG, TAG_NULL, TAG_UNDEFINED,
 };
 
-extern "C" {
+unsafe extern "C" {
     fn js_json_parse(text_ptr: *const StringHeader) -> u64;
     fn js_class_method_bind(
         instance: f64,
@@ -56,7 +56,7 @@ pub(crate) use controls::{
     numeric_value, queue_session_goaway, queue_session_ping, queue_session_settings,
 };
 pub(crate) use pump::{
-    has_active_h2_clients, process_pending_h2, process_pending_h2_events,
+    emit_session_close, has_active_h2_clients, process_pending_h2, process_pending_h2_events,
     try_recv_pending_h2_nonblocking,
 };
 #[cfg(test)]
@@ -68,13 +68,14 @@ pub(crate) use session::{
 };
 pub(crate) use turnloop_glue::{
     bind_turnloop_client_port, bind_turnloop_session, bind_turnloop_stream_id,
-    complete_turnloop_ping, complete_turnloop_settings, mark_turnloop_client_connected,
-    mark_turnloop_session_closed, mark_turnloop_settings_acked, mark_turnloop_stream_closed,
-    queue_turnloop_client_body, queue_turnloop_client_response, queue_turnloop_goaway,
-    queue_turnloop_remote_settings, queue_turnloop_session_error, queue_turnloop_session_tls_error,
-    queue_turnloop_stream_cancel, queue_turnloop_stream_error, queue_turnloop_stream_reset,
-    register_turnloop_server_session, register_turnloop_stream_handle, server_has_stream_listener,
-    socket_of_session, turnloop_conn_of_session, turnloop_target_of_stream,
+    complete_turnloop_ping, complete_turnloop_settings, detach_turnloop_session,
+    mark_turnloop_client_connected, mark_turnloop_session_closed, mark_turnloop_session_ended,
+    mark_turnloop_settings_acked, mark_turnloop_stream_closed, queue_turnloop_client_body,
+    queue_turnloop_client_response, queue_turnloop_goaway, queue_turnloop_remote_settings,
+    queue_turnloop_session_error, queue_turnloop_session_tls_error, queue_turnloop_stream_cancel,
+    queue_turnloop_stream_error, queue_turnloop_stream_reset, register_turnloop_server_session,
+    register_turnloop_stream_handle, server_has_stream_listener, socket_of_session,
+    turnloop_conn_of_session, turnloop_target_of_stream,
 };
 
 pub(crate) static H2_PENDING_EVENTS: std::sync::LazyLock<Mutex<Vec<Http2PendingEvent>>> =
@@ -115,8 +116,7 @@ pub(crate) fn scan_h2_pending_event_roots(visitor: &mut perry_ffi::GcRootVisitor
     ) {
         for event in events {
             match event {
-                Http2PendingEvent::ClientClose { callback, .. }
-                | Http2PendingEvent::SessionSettingsCallback { callback, .. }
+                Http2PendingEvent::SessionSettingsCallback { callback, .. }
                 | Http2PendingEvent::SessionPingCallback { callback, .. } => {
                     if *callback != 0 {
                         visitor.visit_i64_slot(callback);
@@ -210,6 +210,8 @@ pub struct Http2SessionHandle {
     pub local_window_size: i64,
     pub listeners: HashMap<String, Vec<i64>>,
     pub close_callbacks: Vec<i64>,
+    /// `'close'` has been emitted; a session emits it once.
+    pub close_emitted: bool,
     pub pending_callbacks: Vec<i64>,
     /// When each PING still awaiting its acknowledgement was sent, oldest
     /// first; the ack measures the round trip from it.
@@ -276,9 +278,9 @@ pub(crate) enum Http2PendingEvent {
     ClientStreamClose {
         stream_handle: i64,
     },
+    /// The `'close'` of a session whose transport never reports its close.
     ClientClose {
         session_handle: i64,
-        callback: i64,
     },
     SessionSettingsEvent {
         session_handle: i64,
@@ -465,7 +467,7 @@ pub(crate) fn call3(callback: i64, arg0: f64, arg1: f64, arg2: f64) {
 /// PEM strings + the usual handler closure. ALPN advertises both
 /// `h2` and `http/1.1` so non-HTTP/2 clients are still served (matches
 /// Node's behavior with `allowHTTP1: true`, default in Node 14+).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handler: i64) -> i64 {
     ensure_gc_scanner_registered();
 
@@ -502,7 +504,7 @@ pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handl
 }
 
 /// `http2.createServer([options][, handler])` — plaintext h2c server.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg: f64) -> i64 {
     ensure_gc_scanner_registered();
     let first_bits = first_arg.to_bits();
@@ -534,7 +536,7 @@ pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg:
 /// `http2SecureServer.listen(port?, host?, backlog?, cb?)`. `args_array`
 /// carries the variadic `listen()` arguments; see `js_node_http_server_listen`
 /// / `parse_listen_args` for the overload resolution. Issue #2041.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http2_server_listen(server_handle: i64, args_array: i64) -> i64 {
     listen_http2_server(
         server_handle,

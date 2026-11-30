@@ -42,7 +42,7 @@ pub fn scan_process_module_loader_roots_mut(visitor: &mut crate::gc::RuntimeRoot
 /// `module.builtinModules` — Node exposes this as an Array of builtin module
 /// specifiers. Perry's supported subset is smaller, but the public inventory
 /// shape should still match Node's module API.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_builtin_modules() -> f64 {
     crate::object::module_builtin_modules_value()
 }
@@ -50,7 +50,7 @@ pub extern "C" fn js_module_builtin_modules() -> f64 {
 /// Minimal `module.constants` shape. The compile-cache status values are not
 /// backed by an actual bytecode cache in Perry, but Node exposes the enum as
 /// stable process state for feature detection.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_constants() -> f64 {
     crate::object::module_constants_value()
 }
@@ -97,7 +97,7 @@ fn module_null() -> f64 {
 /// `new Module(id)` — CommonJS module record constructor shape. Perry does not
 /// execute CJS modules through this object yet; this mirrors Node's observable
 /// constructor fields and leaves loading to the resolver helpers below.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_module_new(id: f64, parent: f64) -> f64 {
     // The instance's `.constructor` resolves through an armed hook so the
     // generic field-read path does not retain the `node:module` exports; arm
@@ -351,7 +351,7 @@ fn module_throw_not_found(request: &str) -> ! {
 }
 
 /// `Module._nodeModulePaths(from)` — directory ancestry search order.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_node_module_paths(from: f64) -> f64 {
     let from = module_value_to_string(from).unwrap_or_else(|| ".".to_string());
     module_cjs_string_array(module_node_module_paths_vec(&from))
@@ -360,7 +360,7 @@ pub extern "C" fn js_module_node_module_paths(from: f64) -> f64 {
 /// `Module._resolveLookupPaths(request, parent)` — builtin requests return
 /// `null`; local paths return the parent directory; package requests return
 /// the parent's `paths` array (or a generated node_modules ancestry).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_resolve_lookup_paths(request: f64, parent: f64) -> f64 {
     let Some(request) = module_value_to_string(request) else {
         return module_cjs_string_array(Vec::new());
@@ -386,7 +386,7 @@ pub extern "C" fn js_module_resolve_lookup_paths(request: f64, parent: f64) -> f
 
 /// `Module._resolveFilename(request, parent, isMain, options)` — deterministic
 /// builtin and local-file resolver subset.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_resolve_filename(
     request: f64,
     parent: f64,
@@ -408,7 +408,7 @@ pub extern "C" fn js_module_resolve_filename(
 /// `Module._findPath(request, paths, isMain)` — search explicit lookup
 /// directories for the same deterministic file cases `_resolveFilename`
 /// supports.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_find_path(request: f64, paths: f64, _is_main: f64) -> f64 {
     let Some(request) = module_value_to_string(request) else {
         return module_bool_value(false);
@@ -430,13 +430,13 @@ pub extern "C" fn js_module_find_path(request: f64, paths: f64, _is_main: f64) -
     module_bool_value(false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_init_paths() -> f64 {
     let _ = crate::object::module_cjs_global_paths_value();
     module_undefined()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_preload_modules(_modules: f64) -> f64 {
     module_undefined()
 }
@@ -444,7 +444,7 @@ pub extern "C" fn js_module_preload_modules(_modules: f64) -> f64 {
 /// `Module._load(request, parent, isMain)` — currently implements the safe
 /// builtin path used by feature detection. Non-builtin CJS execution remains
 /// outside this compatibility cut.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_load(request: f64, _parent: f64, _is_main: f64) -> f64 {
     let Some(request) = module_value_to_string(request) else {
         return module_undefined();
@@ -506,7 +506,7 @@ pub extern "C" fn js_module_instance_load(this: crate::closure::JsThis, filename
 }
 
 /// Module.isBuiltin(id) -> boolean
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_is_builtin(id: f64) -> f64 {
     let value = JSValue::from_bits(id.to_bits());
     let mut sso_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
@@ -540,7 +540,7 @@ pub extern "C" fn js_module_is_builtin(id: f64) -> f64 {
 ///   * `base` that is not a string/URL (number, null, …) →
 ///     `TypeError [ERR_INVALID_ARG_TYPE]`
 ///   * no enclosing `package.json` → `undefined`
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_find_package_json(specifier: f64, base: f64, arg_count: f64) -> f64 {
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
 
@@ -685,7 +685,7 @@ fn find_nearest_package_json(specifier: &str, base: &str) -> Option<String> {
 /// whose source actually calls `getBuiltinModule`. The plain
 /// `js_process_get_builtin_module` (pinned by the runtime process method table in
 /// every program) stays free of that reference, preserving per-module stripping.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_get_builtin_module_devirt(id: f64) -> f64 {
     crate::object::js_nm_enable_install_all();
     crate::node_submodules::js_node_submod_enable_install_all();
@@ -693,7 +693,7 @@ pub extern "C" fn js_process_get_builtin_module_devirt(id: f64) -> f64 {
 }
 
 /// process.getBuiltinModule(id) -> module namespace | undefined
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_get_builtin_module(id: f64) -> f64 {
     let value = JSValue::from_bits(id.to_bits());
     let mut sso_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
@@ -730,7 +730,7 @@ fn module_undefined() -> f64 {
 
 /// `process.sourceMapsEnabled` getter — returns the current toggle as a
 /// NaN-boxed boolean.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_source_maps_enabled() -> f64 {
     let on = SOURCE_MAPS_ENABLED.load(Ordering::Relaxed);
     f64::from_bits(if on {
@@ -744,7 +744,7 @@ pub extern "C" fn js_process_source_maps_enabled() -> f64 {
 /// boolean (else `TypeError [ERR_INVALID_ARG_TYPE]`), stores it, and returns
 /// `undefined`. Receives the full NaN-boxed value so missing/null/numeric/
 /// string/object arguments are rejected exactly as Node does.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_set_source_maps_enabled(value: f64) -> f64 {
     let jv = JSValue::from_bits(value.to_bits());
     if !jv.is_bool() {
@@ -761,7 +761,7 @@ pub extern "C" fn js_process_set_source_maps_enabled(value: f64) -> f64 {
 /// `module.getSourceMapsSupport()` mirrors Node's state object. Perry does not
 /// consume source maps during AOT execution, but the helper state is observable
 /// through `node:module` and shares the enabled flag with `process`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_get_source_maps_support() -> f64 {
     crate::object::runtime_layouts::runtime_record!(obj, RECORD_Q448_0);
     obj.set(
@@ -785,7 +785,7 @@ pub extern "C" fn js_module_get_source_maps_support() -> f64 {
     module_object_value(obj.finish())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_set_source_maps_support(enabled: f64, options: f64) -> f64 {
     let enabled_value = JSValue::from_bits(enabled.to_bits());
     if !enabled_value.is_bool() {
@@ -823,7 +823,7 @@ pub extern "C" fn js_module_set_source_maps_support(enabled: f64, options: f64) 
     module_undefined()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_get_compile_cache_dir() -> f64 {
     let guard = MODULE_COMPILE_CACHE_DIR
         .lock()
@@ -834,7 +834,7 @@ pub extern "C" fn js_module_get_compile_cache_dir() -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_enable_compile_cache(cache_dir: f64) -> f64 {
     let requested_dir = {
         let value = JSValue::from_bits(cache_dir.to_bits());
@@ -873,7 +873,7 @@ pub extern "C" fn js_module_enable_compile_cache(cache_dir: f64) -> f64 {
     module_object_value(obj.finish())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_flush_compile_cache() -> f64 {
     module_undefined()
 }
@@ -928,7 +928,7 @@ fn module_hooks_deregister_prototype(id: u64) -> *mut crate::object::ObjectHeade
 /// `module.registerHooks(options)` — synchronous loader customization entry
 /// surface. Perry records Node-compatible hook handles and validation, while
 /// dynamic import resolution/loading still follows Perry's compile-time graph.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_register_hooks(hooks: f64) -> f64 {
     let _record_roots = crate::gc::RuntimeHandleScope::new();
     let hooks = _record_roots.root_nanbox_f64(hooks);
@@ -1141,7 +1141,7 @@ fn module_loader_build_hook_chain(
 /// resolve/load callback participation and deregistration; arbitrary new
 /// runtime-loaded modules and load-hook source replacement remain outside
 /// Perry's static import model.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_dynamic_import_apply_hooks(specifier: f64) -> f64 {
     let entries = MODULE_LOADER_HOOKS.with(|hooks| {
         hooks
@@ -1224,7 +1224,7 @@ fn module_register_invalid_specifier(specifier: &str) -> bool {
 /// customization modules into the resolver pipeline yet; this entry point
 /// matches Node's observable return value for accepted registrations and
 /// deterministic invalid specifier errors.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_register(specifier: f64, _parent_url: f64, _options: f64) -> f64 {
     let Some(specifier_str) = module_value_to_string(specifier) else {
         return module_undefined();
@@ -1705,7 +1705,7 @@ fn module_invalid_option_received(value: f64) -> String {
     crate::fs::validate::describe_received(value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_strip_typescript_types(code: f64, options: f64) -> f64 {
     let Some(source) = module_value_to_string(code) else {
         let message = format!(

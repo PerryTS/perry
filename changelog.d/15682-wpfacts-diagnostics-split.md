@@ -1,0 +1,1 @@
+Whole-program facts' dump-data file `crates/perry-wpfacts/src/diagnostics.rs` becomes a module tree under `diagnostics/` (the explain trace, the birth census, the recorded HIR sites, the JSONL collection, and the `PERRY_WPF_KEYREAD=1` read-outs), with `diagnostics.rs` keeping only the re-exports and the JSON helpers and no change to what a solve computes or the dump prints.

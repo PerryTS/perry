@@ -1,6 +1,6 @@
 //! PROXY2: `new Proxy( t, h )` (ECMA-262 10.5.14 ProxyCreate) is a Proxy
 //! exotic object: `TokKind::Proxy`, one per birth context of the call (as a
-//! bound function, `builtins/collections.rs`). Its target and handler are
+//! bound function, `builtins/collections/function_proto.rs`). Its target and handler are
 //! its own nodes, which every call that makes it feeds.
 //!
 //! The token reaches no rule but `proxy_apply` (the one hook in
@@ -95,6 +95,9 @@ pub enum ProxyOp {
     /// Rule PXAPPLY: the [[Construct]] of one call site with its newTarget
     /// node (`NO_NODE`: `new`, the Proxy itself; else Reflect.construct's).
     Construct(CallId, NodeId),
+    /// The [[Construct]] a forward of root call `CallId` (`CallSite::fwd_of`)
+    /// makes here: the node of every newTarget those forwards pass.
+    ConstructFwd(CallId),
     /// Rule PXNEWT: GetPrototypeFromConstructor(p) (10.1.14): the objects
     /// p.[[Get]]("prototype") returns, or the realm's default prototype.
     NtProto,
@@ -334,12 +337,14 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: true,
+            spread_pos: None,
             this: ThisArg::Node(h),
             args,
             spread: vec![],
             ret,
             site: 0,
             region,
+            fwd_of: None,
         });
         if let Some(k) = key {
             let sh = match k {
@@ -709,6 +714,7 @@ impl Model {
                 &Cons::HasProp {
                     key: Key::Named(a),
                     idx: NO_NODE,
+                    dst: NO_NODE,
                 },
                 p,
             );
@@ -771,12 +777,14 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Tok(t),
             args: vec![arg; 4],
             spread: vec![],
             ret,
             site: 0,
             region: throw,
+            fwd_of: None,
         });
         self.protocol_calls.insert(call);
         self.why_mint(call, Some(t), reason);
@@ -816,12 +824,14 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Tok(t),
             args: vec![arg; 4],
             spread: vec![],
             ret,
             site: 0,
             region: throw,
+            fwd_of: None,
         });
         self.protocol_calls.insert(call);
         self.why_mint(call, Some(t), reason);
@@ -1286,6 +1296,7 @@ impl Model {
                 Cons::HasProp {
                     key: Key::Named(a),
                     idx: NO_NODE,
+                    dst: NO_NODE,
                 },
             );
             self.cons(
@@ -1362,12 +1373,14 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Tok(t),
             args: vec![arg; 4],
             spread: vec![],
             ret,
             site: 0,
             region: throw,
+            fwd_of: None,
         });
         self.protocol_calls.insert(call);
         self.why_mint(call, Some(t), reason);
@@ -1499,12 +1512,14 @@ impl Model {
         let call2 = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: c.first_arg_fixed,
+            spread_pos: c.spread_pos,
             this,
             args: c.args,
             spread: c.spread,
             ret,
             site: c.site,
             region: c.region,
+            fwd_of: Some(c.fwd_of.unwrap_or(call)),
         });
         self.why_mint(call2, None, u32::MAX);
         call2
@@ -1519,6 +1534,8 @@ impl Model {
     /// One class per call (`ProxyOp::Apply`: its `this` node, which every
     /// `this` the call binds joins).
     fn proxy_invoke(&mut self, p: u32, call: CallId, this: ThisArg) {
+        // A forward reaching a Proxy of its chain is its root call's [[Call]].
+        let call = self.calls[call as usize].fwd_of.unwrap_or(call);
         let th = match self.proxies[p as usize].ops.get(&ProxyOp::Apply(call)) {
             Some(&th) => th,
             None => {
@@ -1552,7 +1569,35 @@ impl Model {
     /// of `Reflect.construct( p, args, newTarget )`, whose omitted
     /// argument (undefined) is p itself (28.1.2 step 2); `NO_NODE` for
     /// `new p(...)`, whose newTarget is p. Once per (call, given).
-    fn proxy_construct(&mut self, p: u32, call: CallId, given: NodeId) {
+    fn proxy_construct(&mut self, p: u32, call: CallId, mut given: NodeId) {
+        // A forward reaching a Proxy of its chain joins the one [[Construct]]
+        // its root call makes here; only its newTarget is new.
+        if let Some(root) = self.calls[call as usize].fwd_of {
+            let fresh = !self.proxies[p as usize]
+                .ops
+                .contains_key(&ProxyOp::ConstructFwd(root));
+            let nts = match self.proxies[p as usize].ops.get(&ProxyOp::ConstructFwd(root)) {
+                Some(&g) => g,
+                None => {
+                    let g = self.node_l("proxy-fwd-new-target");
+                    self.proxies[p as usize]
+                        .ops
+                        .insert(ProxyOp::ConstructFwd(root), g);
+                    g
+                }
+            };
+            match given {
+                NO_NODE => {
+                    let pt = self.tok(TokKind::Proxy(p));
+                    self.add_tok(nts, pt);
+                }
+                g => self.edge(g, nts),
+            }
+            if !fresh {
+                return;
+            }
+            given = nts;
+        }
         if self.proxy_made(p, ProxyOp::Construct(call, given)) {
             return;
         }
@@ -1993,7 +2038,12 @@ impl Model {
                 recv,
             } => self.proxy_set(p, key, src, site, region, recv),
             // [[HasProperty]] (10.5.7): trap `has( t, key )`.
-            Cons::HasProp { key, idx } => {
+            Cons::HasProp { key, idx, dst } => {
+                // Rule R-IN: the trap's result, ToBoolean'd (10.5.7 step
+                // 9), or the target's answer: either.
+                if dst != NO_NODE {
+                    self.add_prim(dst, prim::BOOL);
+                }
                 if self.proxy_made(p, ProxyOp::Has(key, idx)) {
                     return;
                 }
@@ -2002,7 +2052,14 @@ impl Model {
                 let ret = self.node_l("proxy-has-ret");
                 self.proxy_trap(p, "has", Some(key), vec![t, k], ret);
                 self.proxy_inv(p, Some((key, idx)), true);
-                self.cons(t, Cons::HasProp { key, idx });
+                self.cons(
+                    t,
+                    Cons::HasProp {
+                        key,
+                        idx,
+                        dst: NO_NODE,
+                    },
+                );
             }
             // [[GetOwnProperty]] (10.5.5): trap `getOwnPropertyDescriptor( t,
             // key )`. ToPropertyDescriptor reads the returned object's fields
@@ -2118,6 +2175,9 @@ impl Model {
             | Cons::NotNull { .. }
  | Cons::RecordEntry { .. }
  | Cons::ArrayRecordEntry { .. }
+ | Cons::SpreadOther { .. }
+ | Cons::SpreadPosSrc { .. }
+ | Cons::SpreadForeign { .. }
             | Cons::TypeIs { .. }
             | Cons::Falsy { .. }
             | Cons::Objects { .. }
@@ -2796,6 +2856,7 @@ impl Model {
             | Cons::ProtoKeySet { .. }
             | Cons::RegExpPattern { .. }
             | Cons::RequireSpec { .. }
+            | Cons::ImportSpec { .. }
             | Cons::ShareBuffer { .. }
             | Cons::StoreOut { .. }
             | Cons::SuperCtor { .. }

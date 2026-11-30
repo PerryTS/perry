@@ -664,7 +664,7 @@ pub fn once(owner: f64, event: &str, callback: f64) {
     let owner = scope.root_nanbox(owner);
     let callback = scope.root_nanbox(callback);
     let event = scope.root_nanbox(crate::payload_events::string(event));
-    extern "C" {
+    unsafe extern "C" {
         fn js_node_stream_method_once(owner: i64, event: f64, callback: f64) -> f64;
     }
     unsafe {
@@ -685,7 +685,7 @@ pub fn remove_listener(owner: f64, event: &str, callback: f64) {
     let owner = scope.root_nanbox(owner);
     let callback = scope.root_nanbox(callback);
     let event = scope.root_nanbox(crate::payload_events::string(event));
-    extern "C" {
+    unsafe extern "C" {
         fn js_node_stream_method_remove_listener(owner: i64, event: f64, callback: f64) -> f64;
     }
     unsafe {

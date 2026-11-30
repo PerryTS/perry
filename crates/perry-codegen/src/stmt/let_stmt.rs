@@ -320,7 +320,7 @@ pub(crate) fn lower_let(
                     .then_some(perry_hir::types::Type::Number)
             })
             .unwrap_or_else(|| ty.clone())
-    } else if matches!(ty, perry_hir::types::Type::Array(ref elem) if matches!(**elem, perry_hir::types::Type::Any))
+    } else if matches!(ty, perry_hir::types::Type::Array(elem) if matches!(**elem, perry_hir::types::Type::Any))
     {
         // Also refine Array<Any> when the init provides more
         // specific element type info. Object.keys() returns

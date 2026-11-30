@@ -495,7 +495,7 @@ pub fn module_has_any_entries(module: &str) -> bool {
 }
 
 /// Iterate entries on a specific module. Useful for the docs serializer.
-pub fn entries_for_module(module: &str) -> impl Iterator<Item = &'static ApiEntry> {
+pub fn entries_for_module(module: &str) -> impl Iterator<Item = &'static ApiEntry> + use<> {
     let module = module.strip_prefix("node:").unwrap_or(module).to_string();
     API_MANIFEST
         .iter()

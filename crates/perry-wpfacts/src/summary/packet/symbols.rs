@@ -48,8 +48,8 @@ impl Model {
             Cons::IndexKept => format!("IndexKept"),
             Cons::Identity { route } => format!("Identity route={}", route.name()),
             Cons::Detached => format!("Detached"),
-            Cons::HasProp { key, idx } => {
-                format!("HasProp key={:?} idx={idx}", self.packet_key(key))
+            Cons::HasProp { key, idx, dst } => {
+                format!("HasProp key={:?} idx={idx} dst={dst}", self.packet_key(key))
             }
             Cons::OwnProp { key, idx } => {
                 format!("OwnProp key={:?} idx={idx}", self.packet_key(key))
@@ -150,6 +150,9 @@ impl Model {
                 reason.and_then(|r| self.reasons.get(r as usize))
             ),
             Cons::RequireSpec { call } => format!("RequireSpec call={:?}", call),
+            Cons::ImportSpec { call, loaders } => {
+                format!("ImportSpec call={:?} loaders={}", call, loaders)
+            }
             Cons::TopIfTop { dst, reason } => format!(
                 "TopIfTop dst={:?} reason={:?}",
                 dst,
@@ -169,6 +172,11 @@ impl Model {
             Cons::NotNull { dst } => format!("NotNull dst={:?}", dst),
             Cons::RecordEntry { dst } => format!("RecordEntry dst={:?}", dst),
             Cons::ArrayRecordEntry { dst } => format!("ArrayRecordEntry dst={:?}", dst),
+            Cons::SpreadOther { dst } => format!("SpreadOther dst={:?}", dst),
+            Cons::SpreadPosSrc { dst } => format!("SpreadPosSrc dst={:?}", dst),
+            Cons::SpreadForeign { tm, dst } => {
+                format!("SpreadForeign tm={tm} dst={:?}", dst)
+            }
             Cons::TypeIs { mask, dst } => format!("TypeIs mask={mask:#x} dst={:?}", dst),
             Cons::ProtoObjects { dst } => format!("ProtoObjects dst={:?}", dst),
             Cons::NotRegExp { dst } => format!("NotRegExp dst={:?}", dst),

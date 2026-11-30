@@ -97,7 +97,7 @@ fn kinds(ir: &str, hook: &str) -> Vec<String> {
 /// observe env reads and whole-array argv reads.
 #[test]
 fn env_argv_kinds_never_cross_reads() {
-    std::env::set_var("PERRY_SNAP_CENSUS", "1");
+    unsafe { std::env::set_var("PERRY_SNAP_CENSUS", "1") };
     for round in 0..8 {
         let mut a = Module::new("k2d_a");
         for i in 0..16u32 {
@@ -139,7 +139,7 @@ fn env_argv_kinds_never_cross_reads() {
     c.init.push(local(2, argv_at(2)));
     c.init.push(local(3, concat(Expr::ProcessArgv)));
     let ir_c = ir_of(&c);
-    std::env::remove_var("PERRY_SNAP_CENSUS");
+    unsafe { std::env::remove_var("PERRY_SNAP_CENSUS") };
     assert_eq!(
         kinds(&ir_c, "js_snap_env_site"),
         ["i32 1)", "i32 0)"],

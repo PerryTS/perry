@@ -13,7 +13,7 @@ use crate::codegen_abi::LayoutWord;
 ///
 /// Returns NaN-boxed undefined if the name isn't one of the populated
 /// built-ins or the singleton hasn't been initialized yet.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_get_global_this_builtin_value(name_ptr: *const u8, name_len: usize) -> f64 {
     if name_ptr.is_null() || name_len == 0 {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
@@ -103,7 +103,7 @@ fn builtin_value_in(global: f64, name: &str) -> f64 {
 }
 
 /// Object.create(proto) — create an empty object with an owner-traced prototype.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_create(proto_value: f64) -> f64 {
     #[cfg(perry_contract_checks)]
     crate::contracts::object_create(proto_value);
@@ -187,7 +187,7 @@ pub extern "C" fn js_object_create(proto_value: f64) -> f64 {
 ///   makes that chain produce `value.constructor` as Node would.
 /// - Other receivers — null.
 /// Refs #420 / #618 followup.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_prototype_of(obj_value: f64) -> f64 {
     // A default-link proof returns the realm's Object.prototype. It cannot
     // expose an iterator-family prototype, so it needs no exposure probes.
@@ -757,6 +757,8 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                 // no static prototype is recorded, return null to break
                 // the would-be `getPrototypeOf(cls) === cls` self-cycle.
                 if (*gc).obj_type == crate::gc::GC_TYPE_CLOSURE {
+                    // An unborn lazy builtin constructor links to its parent in its birth.
+                    crate::object::birth_unborn_family_of(raw_addr as usize);
                     if let Some(proto_bits) =
                         crate::closure::closure_static_prototype(raw_addr as usize)
                     {
@@ -1010,6 +1012,7 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
             // prototype if any, else null to break the chain-walk
             // self-cycle.
             if (*gc).obj_type == crate::gc::GC_TYPE_CLOSURE {
+                crate::object::birth_unborn_family_of(bits as usize);
                 if let Some(proto_bits) = crate::closure::closure_static_prototype(bits as usize) {
                     return f64::from_bits(proto_bits);
                 }

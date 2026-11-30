@@ -183,12 +183,14 @@ fn method_call(m: &mut Model, by: CallId, recv: NodeId, key: &str, args: Vec<Nod
         recv,
         CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Node(recv),
             args,
             spread: vec![],
             ret,
             site: call,
             region: m.calls[by as usize].region,
+            fwd_of: None,
         },
         move |m, tg, call| {
             m.cons(
@@ -867,12 +869,14 @@ fn construct(m: &mut Model, by: CallId, ctor: NodeId, args: Vec<NodeId>) -> Node
         ctor,
         CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Undef,
             args,
             spread: vec![],
             ret,
             site: call,
             region: m.calls[by as usize].region,
+            fwd_of: None,
         },
         move |m, tg, call| m.cons(tg, Cons::New { call }),
     );

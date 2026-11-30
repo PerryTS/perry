@@ -95,7 +95,7 @@ pub(crate) fn registered_class_keys_array(
 /// `Object.getPrototypeOf` (and every other reader of the link) answers null. A runtime record born here is not marked
 /// ordinary (a namespace, scope, resource or internal state record); a plain
 /// dictionary result uses [`js_object_alloc_null_proto_ordinary`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_alloc_null_proto(class_id: u32, field_count: u32) -> *mut ObjectHeader {
     super::alloc_basic::object_alloc_null_proto(class_id, field_count)
 }
@@ -105,7 +105,7 @@ pub extern "C" fn js_object_alloc_null_proto(class_id: u32, field_count: u32) ->
 /// `util.parseEnv`, `getHeaders()`): born ordinary, so its shape is the
 /// `Ordinary` kind with `PROTO_ID_NULL`, the same birth as
 /// `Object.create(null)`. Every key it ever holds is an own data property.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_alloc_null_proto_ordinary(field_count: u32) -> *mut ObjectHeader {
     super::alloc_basic::object_alloc_ordinary_null_proto(field_count)
 }
@@ -118,7 +118,7 @@ pub extern "C" fn js_object_alloc_null_proto_ordinary(field_count: u32) -> *mut 
 /// # Safety
 /// Each input array has `count` entries; every key is a valid distinct UTF-8
 /// byte span. Values are live NaN-boxed JS values on entry.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_alloc_null_proto_entries(
     keys: *const *const u8,
     key_lengths: *const usize,
@@ -536,7 +536,7 @@ pub(super) fn object_alloc_class_inline_keys_impl(
 /// header length IS the list (an exclusively owned or exact one). Runtime
 /// callers that hold a class's keys as a view — the class memo, a JSON shape
 /// hint — call [`alloc_class_instance_with_keys`] with the view's count.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_alloc_class_inline_keys(
     class_id: u32,
     parent_class_id: u32,
@@ -572,7 +572,7 @@ pub(crate) fn alloc_class_instance_with_keys(
 /// while making a fresh class instance immediately usable by ShapeId guards.
 /// ShapeId exhaustion fail-stops during module initialization; no newborn can
 /// be published with a pointer/count fallback identity.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_alloc_class_inline_keys_stamped(
     class_id: u32,
     parent_class_id: u32,
@@ -610,7 +610,7 @@ pub extern "C" fn js_object_alloc_class_inline_keys_stamped(
 /// (`js_object_alloc_class_with_keys`, the runtime construct path through
 /// `alloc_plain::class_keys_birth_rep`) gets the birth rep, never an all-`Any`
 /// twin of the class's shape.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_build_class_keys_array(
     class_id: u32,
     field_count: u32,
@@ -679,7 +679,7 @@ pub extern "C" fn js_build_class_keys_array(
 /// letting LLVM constant-fold the SHAPE_INLINE_CACHE slot index when
 /// `class_id` is a compile-time constant (which it always is at the
 /// `new ClassName()` call site).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_alloc_class_with_keys(
     class_id: u32,
     parent_class_id: u32,
@@ -787,7 +787,7 @@ pub extern "C" fn js_object_alloc_class_with_keys(
 /// to the own-only layout (`js_object_alloc_class_with_keys`) when no dynamic
 /// parent / parent keys are registered (e.g. the parent is a builtin or a
 /// not-yet-initialized module).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_alloc_class_dynamic_parent(
     class_id: u32,
     own_field_count: u32,
@@ -895,7 +895,7 @@ static KEEP_JS_OBJECT_ALLOC_CLASS_DYNAMIC_PARENT: extern "C" fn(
 /// First call per shape_id creates the keys array from packed_keys (null-separated key names);
 /// subsequent calls reuse the cached pointer. This eliminates per-object key string allocation
 /// and array construction for repeated object literals with the same shape.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_alloc_with_shape(
     shape_id: u32,
     field_count: u32,
@@ -1014,7 +1014,7 @@ pub extern "C" fn js_object_alloc_with_shape(
 /// The returned object's `field_count` equals the source's field_count (NOT src + extra),
 /// but the physical allocation reserves enough slots so subsequent
 /// `js_object_set_field_by_name` calls have somewhere to append.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_clone_with_extra(
     src_f64: f64,
     extra_count: u32,
@@ -1161,7 +1161,7 @@ pub unsafe extern "C" fn js_object_clone_with_extra(
 /// semantics (overwrite existing, append new). Used for multi-spread object literals like
 /// `{...a, ...b}` to apply each additional spread after the first has been cloned via
 /// `js_object_clone_with_extra`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_copy_own_fields(dst_i64: i64, src_f64: f64) {
     // Extract dst pointer (may be NaN-boxed or raw)
     let dst_bits = dst_i64 as u64;

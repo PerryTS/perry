@@ -278,12 +278,14 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Tok(g),
             args: vec![],
             spread: vec![],
             ret,
             site: call,
             region: self.thrown,
+            fwd_of: None,
         });
         self.why_mint(call, Some(g), u32::MAX);
         self.cons(d.get, Cons::Call { call });
@@ -344,12 +346,14 @@ impl Model {
                 let call = self.calls.len() as CallId;
                 self.calls.push(CallSite {
                     first_arg_fixed: false,
+                    spread_pos: None,
                     this: ThisArg::Tok(g),
                     args: vec![],
                     spread: vec![],
                     ret,
                     site: call,
                     region: self.thrown,
+                    fwd_of: None,
                 });
                 self.why_mint(call, Some(g), u32::MAX);
                 self.cons(d.get, Cons::Call { call });

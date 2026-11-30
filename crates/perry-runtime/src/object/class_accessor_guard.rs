@@ -17,7 +17,7 @@ use super::{class_value::class_decl_prototype_link, ObjectHeader};
 /// `receiver` is a JS value; `chain` names `len` compiler-emitted words. A
 /// matching birth word proves an ordinary receiver with no own shadow and
 /// its class-implied prototype. This helper never allocates or enters JS.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_class_accessor_shape_guard(
     receiver: f64,
     expected: u32,

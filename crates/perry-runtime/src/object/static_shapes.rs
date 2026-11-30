@@ -37,7 +37,7 @@ use crate::array::ArrayHeader;
 /// `requested` whenever this is the first mint of these facts in this agent,
 /// which class registration guarantees. `rep` is the class's birth rep
 /// (charter step 5, T1), part of the facts the static id names.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_shape_id_for_class_keys_static(
     keys: u64,
     key_count: u32,
@@ -77,7 +77,7 @@ use crate::codegen_abi::{LayoutWord, ShapeId};
 /// transitions (each claim is a canonical keys edge, each brand a brand
 /// transition, each lane the key-add rule), so a completed instance carries
 /// this id. Only facts are minted here; no object is stamped.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn js_object_final_shape_id_for_class_keys_static_private(
     keys: u64,
@@ -189,7 +189,7 @@ pub extern "C" fn js_object_final_shape_id_for_class_keys_static_private(
 /// Mint final class/literal facts without stamping an object. Class
 /// registration seeds these facts separately from its Any/F64 allocation
 /// shape, after all prototype registrations; `requested == 0` requests a dynamic id.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn js_object_final_shape_id_for_class_keys_static_constfn(
     keys: u64,
@@ -222,7 +222,7 @@ pub extern "C" fn js_object_final_shape_id_for_class_keys_static_constfn(
 /// ConstFn shape. Refusals leave the receiver untouched. Return the refreshed
 /// object handle because minting/setup may move it. Keys, body infos and the
 /// requested id are compiler-owned permanent-image facts.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn js_object_finalize_constfn_static(
     object: u64,
@@ -615,7 +615,7 @@ fn print_static_request(path: &str, requested: u32, got: u32) {
 /// seed whose canonical key list is an image cell is linked into the agent's
 /// trie and published without allocating; one whose keys the driver could
 /// not image is minted from its names.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_shape_run_static_seed() {
     // Canonical image atoms must precede the seeds: an image list is linked
     // under its atoms, and a by-names mint stores the atoms the pools find.
@@ -941,7 +941,7 @@ fn publish_layout_facts(
     census_layout_request(path, static_request, (word).0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_layout_for_class_keys_static(
     keys: u64,
     key_count: u32,
@@ -1050,7 +1050,7 @@ pub(crate) fn seed_plain_constfn_by_names(
         entry_count,
     )
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn js_object_final_layout_for_class_keys_static_constfn(
     keys: u64,
@@ -1109,7 +1109,7 @@ fn final_layout_constfn(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn js_object_final_layout_for_class_keys_static_private(
     keys: u64,

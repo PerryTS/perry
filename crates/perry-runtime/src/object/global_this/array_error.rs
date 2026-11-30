@@ -63,7 +63,7 @@ pub(in crate::object) unsafe fn has_own_property_call(target: f64, args: &[f64])
 /// construction aliases.
 // Codegen names this body by its symbol to dispatch `f.call(..)` on the
 // value found (`emit_call_lane`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn js_function_prototype_call_body(
     _closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
@@ -339,7 +339,7 @@ pub(crate) extern "C" fn date_prototype_to_string_thunk(
 // Codegen names this body by its symbol: `hasOwnProperty.call(o, k)` that
 // found this body and `Function.prototype.call`'s enters
 // `js_object_prototype_has_own_property_call` (`emit_call_lane`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub(crate) extern "C" fn object_prototype_has_own_property_thunk(
     _closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
@@ -628,7 +628,7 @@ pub(crate) unsafe fn generic_array_like_to_vec(args_array: f64) -> Vec<f64> {
 }
 
 /// Codegen entry for a statically known proxy's `call` / `apply` invocation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_function_apply_proxy(
     target: f64,
     receiver: f64,
@@ -665,7 +665,7 @@ pub(crate) unsafe fn function_apply_proxy(target: f64, receiver: f64, args_array
 
 // Codegen names this body by its symbol to dispatch `f.apply(..)` on the
 // value found (`emit_apply_lane`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub(crate) extern "C" fn function_prototype_apply_thunk(
     _closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,

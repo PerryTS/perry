@@ -22,7 +22,7 @@ pub enum NativeCommand {
     ///
     /// Creates a directory with package.json (perry.nativeLibrary
     /// manifest), src/index.ts (TypeScript surface), Cargo.toml,
-    /// src/lib.rs (one example #[no_mangle] entry), README, LICENSE,
+    /// src/lib.rs (one example #[unsafe(no_mangle)] entry), README, LICENSE,
     /// and a release.yml that prebuilds staticlibs for every
     /// supported target on tag.
     Init(init::InitArgs),

@@ -500,14 +500,14 @@ pub fn handle_prototype_dispatch() -> Option<HandlePrototypeDispatchFn> {
 }
 
 /// Register a function to handle method calls on handle-based objects.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_handle_method_dispatch(f: HandleMethodDispatchFn) {
     HANDLE_METHOD_DISPATCH_PTR.store(f as *mut (), Ordering::Release);
 }
 
 /// Register an extension method dispatcher. External native crates use this
 /// when their handles must coexist with the default stdlib dispatcher.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_handle_method_dispatch_extension(
     f: HandleMethodDispatchExtensionFn,
 ) {
@@ -553,7 +553,7 @@ pub fn stream_handle_id(value: f64) -> Option<usize> {
 }
 
 /// #1545: register the Web Streams handle probe (called by the stdlib at init).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_stream_handle_probe(f: StreamHandleProbeFn) {
     STREAM_HANDLE_PROBE_PTR.store(f as *mut (), Ordering::Release);
 }
@@ -570,7 +570,7 @@ pub fn stream_expando_set() -> Option<StreamExpandoSetFn> {
 }
 
 /// #5437: register the Web Streams expando-set hook (called by the stdlib at init).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_stream_expando_set(f: StreamExpandoSetFn) {
     STREAM_EXPANDO_SET_PTR.store(f as *mut (), Ordering::Release);
 }
@@ -587,7 +587,7 @@ pub fn stream_handle_kind_probe() -> Option<StreamHandleKindProbeFn> {
 }
 
 /// #1545: register the Web Streams kind probe (called by the stdlib at init).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_stream_handle_kind_probe(f: StreamHandleKindProbeFn) {
     STREAM_HANDLE_KIND_PROBE_PTR.store(f as *mut (), Ordering::Release);
 }
@@ -604,7 +604,7 @@ pub fn fetch_handle_kind_probe() -> Option<FetchHandleKindProbeFn> {
 }
 
 /// Register the fetch-handle kind probe (called by the stdlib at init).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_fetch_handle_kind_probe(f: FetchHandleKindProbeFn) {
     FETCH_HANDLE_KIND_PROBE_PTR.store(f as *mut (), Ordering::Release);
 }
@@ -619,7 +619,7 @@ pub fn net_socket_handle_probe() -> Option<NetSocketHandleProbeFn> {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_net_socket_handle_probe(f: NetSocketHandleProbeFn) {
     NET_SOCKET_HANDLE_PROBE_PTR.store(f as *mut (), Ordering::Release);
 }
@@ -644,7 +644,7 @@ pub fn tls_handle_kind_probe() -> Option<TlsHandleKindProbeFn> {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_http_agent_handle_probe(f: HttpAgentHandleProbeFn) {
     HTTP_AGENT_HANDLE_PROBE_PTR.store(f as *mut (), Ordering::Release);
 }
@@ -680,7 +680,7 @@ pub fn http_server_handle_kind_probe() -> Option<HttpServerHandleKindProbeFn> {
 /// the same function user code reads as `http2.Http2ServerResponse` (etc.),
 /// so `res.constructor === Http2ServerResponse` (#13802). `undefined` for an
 /// unknown kind.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_http_server_handle_constructor(kind: u8) -> f64 {
     match HttpServerHandleKind::from_probe(kind) {
         Some(kind) => {
@@ -694,7 +694,7 @@ pub extern "C" fn js_http_server_handle_constructor(kind: u8) -> f64 {
 /// Register perry-ext-http's server handle classifier (#13802). The extension
 /// registers it directly, so it works whether or not the linked stdlib was
 /// built with the external http-server pump.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_http_server_handle_kind_probe(f: HttpServerHandleKindProbeFn) {
     // The handles' property read compares inherited members with the stream
     // and emitter intrinsics (`http_handle_prototype::field`).
@@ -704,14 +704,14 @@ pub unsafe extern "C" fn js_register_http_server_handle_kind_probe(f: HttpServer
 
 /// Query the registered bundled/external net.Socket probe without creating a
 /// link-time dependency on either implementation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_is_registered_net_socket_handle(handle: i64) -> i32 {
     net_socket_handle_probe()
         .map(|probe| unsafe { probe(handle) } as i32)
         .unwrap_or(0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_tls_handle_kind_probe(f: TlsHandleKindProbeFn) {
     TLS_HANDLE_KIND_PROBE_PTR.store(f as *mut (), Ordering::Release);
 }
@@ -737,7 +737,7 @@ pub fn ffi_handle_exists(id: i64) -> bool {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_ffi_handle_exists_probe(f: FfiHandleExistsProbeFn) {
     FFI_HANDLE_EXISTS_PROBE_PTR.store(f as *mut (), Ordering::Release);
 }
@@ -745,18 +745,18 @@ pub unsafe extern "C" fn js_register_ffi_handle_exists_probe(f: FfiHandleExistsP
 /// Query the registered `perry-ffi` handle probe from extension crates that
 /// need to recognize handle-backed EventEmitter implementations without a
 /// direct dependency on the owning wrapper.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_is_registered_ffi_handle(handle: i64) -> i32 {
     ffi_handle_exists(handle) as i32
 }
 
 /// Register a function to handle property access on handle-based objects.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_handle_property_dispatch(f: HandlePropertyDispatchFn) {
     HANDLE_PROPERTY_DISPATCH_PTR.store(f as *mut (), Ordering::Release);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_handle_property_dispatch_extension(
     f: HandlePropertyDispatchExtensionFn,
 ) {
@@ -764,12 +764,12 @@ pub unsafe extern "C" fn js_register_handle_property_dispatch_extension(
 }
 
 /// Register a function to handle property set on handle-based objects.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_handle_property_set_dispatch(f: HandlePropertySetDispatchFn) {
     HANDLE_PROPERTY_SET_DISPATCH_PTR.store(f as *mut (), Ordering::Release);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_handle_property_set_dispatch_extension(
     f: HandlePropertySetDispatchExtensionFn,
 ) {
@@ -777,7 +777,7 @@ pub unsafe extern "C" fn js_register_handle_property_set_dispatch_extension(
 }
 
 /// Register a function to report own property names on handle-backed objects.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_handle_own_property_names_dispatch(
     f: HandleOwnPropertyNamesDispatchFn,
 ) {
@@ -785,7 +785,7 @@ pub unsafe extern "C" fn js_register_handle_own_property_names_dispatch(
 }
 
 /// Register a function to resolve prototypes for handle-backed objects.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_handle_prototype_dispatch(f: HandlePrototypeDispatchFn) {
     HANDLE_PROTOTYPE_DISPATCH_PTR.store(f as *mut (), Ordering::Release);
 }
@@ -798,7 +798,7 @@ mod extension_tests;
 /// zero reads it; operation one replaces it. An unknown owner returns false.
 pub type NativePropertyBagDispatchFn = unsafe extern "C" fn(i64, u32, u64, *mut u64) -> bool;
 static NATIVE_PROPERTY_BAG_DISPATCH_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_native_property_bag_dispatch(f: NativePropertyBagDispatchFn) {
     NATIVE_PROPERTY_BAG_DISPATCH_PTR.store(f as *mut (), Ordering::Release);
 }

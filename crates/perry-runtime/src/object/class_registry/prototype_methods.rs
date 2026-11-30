@@ -5,7 +5,7 @@ const CLASS_LEXICAL_BINDING_KEY: &str = "#<perry:private-class-lexical-binding>"
 /// Read/write storage for the outer mutable binding introduced by a class
 /// declaration.  The class body's same-spelled inner binding is lowered
 /// directly to its ClassRef and never reaches these helpers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_lexical_binding_get(class_ref: f64) -> f64 {
     let Some(class_id) = class_ref_id(class_ref) else {
         return class_ref;
@@ -13,7 +13,7 @@ pub extern "C" fn js_class_lexical_binding_get(class_ref: f64) -> f64 {
     class_own_static_field_value(class_id, CLASS_LEXICAL_BINDING_KEY).unwrap_or(class_ref)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_lexical_binding_set(class_ref: f64, value: f64) -> f64 {
     if let Some(class_id) = class_ref_id(class_ref) {
         class_dynamic_prop_root_store(class_id, CLASS_LEXICAL_BINDING_KEY, value);
@@ -29,7 +29,7 @@ pub extern "C" fn js_class_lexical_binding_set(class_ref: f64, value: f64) -> f6
 /// later computed/member write can update the cell used by direct reads.
 /// Refs #420 / #618 followup / #9526. Static-field values are stored in
 /// CLASS_DYNAMIC_PROPS keyed by class_id.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_class_register_static_field(
     class_id: u32,
     name_ptr: *const u8,
@@ -53,7 +53,7 @@ pub unsafe extern "C" fn js_class_register_static_field(
 
 /// Define a static PRIVATE field as an `ENTRY_PRIVATE` slot of the class
 /// function's bag. It never has a corresponding public property or alias.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_class_register_static_private_field(
     class_id: u32,
     name_ptr: *const u8,
@@ -77,7 +77,7 @@ pub unsafe extern "C" fn js_class_register_static_private_field(
 
 /// Define a static PRIVATE field of a fresh class evaluation on its class
 /// object, directly in the private namespace of its own shape.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_class_object_define_static_private(
     class_object: *mut crate::object::ObjectHeader,
     key: *const crate::StringHeader,
@@ -96,7 +96,7 @@ pub unsafe extern "C" fn js_class_object_define_static_private(
 /// Read a computed instance-field key resolved at ClassDefinitionEvaluation.
 /// Fresh class values carry the hidden slot on their heap class object; plain
 /// class references use the class-id static side table.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_class_computed_field_key(
     receiver: f64,
     class_id: u32,
@@ -152,7 +152,7 @@ pub(crate) fn class_prototype_set_bytes(class_id: u32, name: &[u8], value_bits: 
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_prototype_method(
     class_id: u32,
     name_ptr: *const u8,
@@ -167,7 +167,7 @@ pub unsafe extern "C" fn js_register_prototype_method(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_get_function_prototype_method(
     func_value: f64,
     name_ptr: *const u8,
@@ -183,7 +183,7 @@ pub unsafe extern "C" fn js_get_function_prototype_method(
     super::super::field_get_set::get_field_by_name_of_value(proto.get_nanbox_f64(), key)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_function_prototype_method(
     func_value: f64,
     name_ptr: *const u8,

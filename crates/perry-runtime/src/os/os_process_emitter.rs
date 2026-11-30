@@ -392,31 +392,31 @@ pub(crate) fn emit_process_event(event: &str, args: &[f64]) -> bool {
 /// routes both through `NA_JSV`) so the event name is coerced with
 /// `ToString` and a non-callable listener throws `ERR_INVALID_ARG_TYPE`
 /// (#3047), matching Node's EventEmitter argument handling.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_on(event_bits: i64, listener_bits: i64) -> f64 {
     crate::effect!(host_write, listener);
     register_process_listener(event_bits, listener_bits, false, false)
 }
 
 /// process.addListener(event, listener) — alias for on().
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_add_listener(event_bits: i64, listener_bits: i64) -> f64 {
     register_process_listener(event_bits, listener_bits, false, false)
 }
 
 /// process.once(event, listener) — one-shot listener (Node parity).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_once(event_bits: i64, listener_bits: i64) -> f64 {
     crate::effect!(host_write, listener);
     register_process_listener(event_bits, listener_bits, true, false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_prepend_listener(event_bits: i64, listener_bits: i64) -> f64 {
     register_process_listener(event_bits, listener_bits, false, true)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_prepend_once_listener(event_bits: i64, listener_bits: i64) -> f64 {
     register_process_listener(event_bits, listener_bits, true, true)
 }
@@ -427,7 +427,7 @@ pub extern "C" fn js_process_prepend_once_listener(event_bits: i64, listener_bit
 /// this hook *only* when the event loop is exiting on its own; an explicit
 /// `process.exit()` skips it. Perry's `js_process_exit` calls `libc::_exit`
 /// directly without going through this hook, so that contract is preserved.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_emit_before_exit(code: f64) {
     let _ = emit_process_event("beforeExit", &[code]);
 }
@@ -478,7 +478,7 @@ pub(crate) fn install_exit_tls_resolver() {
 /// Prefer `crate::process::run_process_exit_sequence`, which also publishes
 /// the code as `process.exitCode` and reports the — possibly reassigned —
 /// final status. This entry point exists for it and for tests.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_emit_exit(code: f64) {
     if PROCESS_EXIT_EVENT_EMITTED.with(|emitted| emitted.replace(true)) {
         return;
@@ -519,7 +519,7 @@ pub extern "C" fn js_process_signal_has_active() -> i32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_emit(event_bits: i64, args: *const ArrayHeader) -> f64 {
     let Some(event) = coerce_event_name(event_bits) else {
         return boxed_bool(false);
@@ -528,7 +528,7 @@ pub extern "C" fn js_process_emit(event_bits: i64, args: *const ArrayHeader) -> 
     boxed_bool(emit_process_event(&event, &values))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_remove_listener(event_bits: i64, listener_bits: i64) -> f64 {
     let handler = listener_lookup_ptr(listener_bits);
     if let Some(event) = coerce_event_name(event_bits) {
@@ -549,12 +549,12 @@ pub extern "C" fn js_process_remove_listener(event_bits: i64, listener_bits: i64
     process_namespace_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_off(event_bits: i64, listener_bits: i64) -> f64 {
     js_process_remove_listener(event_bits, listener_bits)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_remove_all_listeners(event_bits: i64) -> f64 {
     // `removeAllListeners()` / `removeAllListeners(undefined)` clears every
     // event. Node treats a missing or `undefined`/`null` argument as
@@ -596,7 +596,7 @@ pub extern "C" fn js_process_remove_all_listeners(event_bits: i64) -> f64 {
     process_namespace_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_listener_count(event_bits: i64, listener_bits: i64) -> f64 {
     let handler = listener_lookup_ptr(listener_bits);
     let Some(event) = coerce_event_name(event_bits) else {
@@ -618,17 +618,17 @@ pub extern "C" fn js_process_listener_count(event_bits: i64, listener_bits: i64)
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_listeners(event_bits: i64) -> *mut ArrayHeader {
     listener_array(event_bits, false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_raw_listeners(event_bits: i64) -> *mut ArrayHeader {
     listener_array(event_bits, true)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_event_names() -> *mut ArrayHeader {
     let names = PROCESS_EMITTER.with(|emitter| emitter.borrow().event_order.clone());
     let mut arr = crate::array::js_array_alloc(names.len() as u32);
@@ -639,7 +639,7 @@ pub extern "C" fn js_process_event_names() -> *mut ArrayHeader {
     arr
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_set_max_listeners(value: f64) -> f64 {
     // #3049 — share the EventEmitter setter validation: non-numbers throw
     // TypeError [ERR_INVALID_ARG_TYPE]; NaN/negative throw RangeError
@@ -653,7 +653,7 @@ pub extern "C" fn js_process_set_max_listeners(value: f64) -> f64 {
     process_namespace_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_get_max_listeners() -> f64 {
     PROCESS_EMITTER.with(|emitter| emitter.borrow().max_listeners)
 }

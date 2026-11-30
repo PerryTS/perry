@@ -78,9 +78,9 @@
 //! plain doubles may be admitted.
 
 use crate::bindings::{owner_metadata_written, tok_arr_rep, ElemRep, ModuleBindings};
-use crate::gen::Gen;
 use crate::model::{Cons, Model, NodeId, SiteId, TmplId, TmplKind, Tok, TOP};
 use crate::pts::{FxHashMap, FxHashSet};
+use crate::r#gen::Gen;
 
 /// `PERRY_REST_ELEMS=0` turns the storage kind off.
 pub(crate) fn enabled() -> bool {
@@ -279,6 +279,9 @@ fn use_of(m: &Model, c: &Cons, fill_recv: bool, reads: &FxHashSet<NodeId>) -> Op
         | Cons::NotNull { .. }
         | Cons::RecordEntry { .. }
         | Cons::ArrayRecordEntry { .. }
+        | Cons::SpreadOther { .. }
+        | Cons::SpreadPosSrc { .. }
+        | Cons::SpreadForeign { .. }
         | Cons::TypeIs { .. }
         | Cons::NotUndefined { .. }
         | Cons::Falsy { .. }
@@ -363,10 +366,9 @@ fn only(m: &Model, n: NodeId, cand: &FxHashSet<TmplId>, buf: &mut Vec<Tok>) -> b
 }
 
 /// The templates admitted at rest, and why each other candidate was refused
-/// (module docs). `interpreted`: interpreted code can run.
+/// (module docs).
 pub(crate) fn admit(
     g: &Gen<'_>,
-    interpreted: bool,
 ) -> (FxHashSet<TmplId>, FxHashMap<TmplId, String>) {
     let m = &g.m;
     let mut refused: FxHashMap<TmplId, String> = FxHashMap::default();
@@ -399,9 +401,7 @@ pub(crate) fn admit(
         // template's own token beside its birth-site tokens) holds no Array.
         let mut toks = m.tmpl_toks(tm);
         toks.retain(|t| m.all_fields.contains_key(t));
-        let refusal = if interpreted {
-            Some("interpreter")
-        } else if toks.is_empty() {
+        let refusal = if toks.is_empty() {
             Some("no token")
         } else {
             toks.iter().find_map(|&t| tok_refusal(m, t, tm))

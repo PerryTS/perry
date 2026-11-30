@@ -240,7 +240,7 @@ fn index_below(key: f64, len: u32) -> Option<u32> {
 
 /// The birth of an at-rest Array: encode the words a native fill wrote,
 /// mark the header (module docs). Returns `arr`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_rest_encode(arr: f64) -> f64 {
     let a = handle(arr);
     if a.is_null() {
@@ -268,7 +268,7 @@ pub extern "C" fn js_array_rest_encode(arr: f64) -> f64 {
 /// The birth of an at-rest Array whose length may move (module docs):
 /// reserve `cap` slots, then [`js_array_rest_encode`] on the head that has
 /// them. Returns that head. May collect (the replacement arm allocates).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_rest_reserve(arr: f64, cap: u32) -> f64 {
     let a = handle(arr);
     if a.is_null() {
@@ -294,7 +294,7 @@ pub extern "C" fn js_array_rest_reserve(arr: f64, cap: u32) -> f64 {
 /// A value that is no int32 Number, an append at or past `len`, and an
 /// Array that is neither empty nor I32 layout are false proofs; the generic
 /// store or append follows.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_rest_push(
     arr: *mut ArrayHeader,
     value: f64,
@@ -347,7 +347,7 @@ unsafe fn reserve(a: *mut ArrayHeader, cap: u32) -> *mut ArrayHeader {
 /// The cold read of an at-rest element site: an element by its index (a
 /// hole is the shared cold read's miss), any other key through the generic
 /// `Get`, whose INT32 word (an element named by a string key) is decoded.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_rest_get(arr: f64, key: f64) -> f64 {
     let a = handle(arr);
     if !a.is_null() {
@@ -387,7 +387,7 @@ pub extern "C" fn js_array_rest_get(arr: f64, key: f64) -> f64 {
 /// stands (the capacity reservation, module docs); any other key through
 /// the generic `Set`. No index at or past the capacity reaches here on a
 /// proven program.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_rest_set(arr: f64, key: f64, value: f64) {
     let a = handle(arr);
     if !a.is_null() {
@@ -449,7 +449,7 @@ fn object_of(v: f64) -> Option<*mut crate::object::ObjectHeader> {
 /// The read of an unproven site whose key some class stores at rest (PR C):
 /// the complete read (no site memo), with an I32 word decoded to its
 /// canonical double.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_rest_get(obj: f64, key: f64) -> f64 {
     let key_ptr = (key.to_bits() & crate::value::POINTER_MASK) as *const crate::StringHeader;
     let v =
@@ -461,7 +461,7 @@ pub extern "C" fn js_object_rest_get(obj: f64, key: f64) -> f64 {
 /// (PR C): the complete `PutValue` with the receiver, whose own-slot store
 /// goes through the checked store funnel (encoded for an I32 lane). Returns
 /// `value`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_rest_set(obj: f64, key: f64, value: f64, strict: i32) -> f64 {
     crate::object::property_ops::put_value::js_put_value_set(obj, key, value, obj, strict);
     value
@@ -470,7 +470,7 @@ pub extern "C" fn js_object_rest_set(obj: f64, key: f64, value: f64, strict: i32
 /// The I32 lanes of a class born keyless (PR C): after its field definitions
 /// (`field_rep_store::install_i32_lanes`). `mask` has one bit per slot.
 /// Returns `obj`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_rest_lanes(obj: f64, mask: i32) -> f64 {
     if let Some(o) = object_of(obj) {
         if unsafe { crate::object::object_is_shaped(o) } {

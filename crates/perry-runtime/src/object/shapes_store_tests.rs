@@ -344,10 +344,7 @@ fn the_record_geometry_is_bounded_and_facts_key_is_o1() {
         std::mem::offset_of!(ShapeRecord, keys_node_and_element_kind),
         72
     );
-    assert_eq!(
-        std::mem::offset_of!(ShapeRecord, family_desc_index_plus_one),
-        76
-    );
+    assert_eq!(std::mem::offset_of!(ShapeRecord, family_and_enum), 76);
     assert_eq!(std::mem::offset_of!(ShapeRecord, probe), 80);
     assert_eq!(std::mem::offset_of!(ShapeRecord, colour_mask), 88);
     assert_eq!(std::mem::offset_of!(ShapeRecord, colour_store_mask), 104);
@@ -1232,4 +1229,28 @@ fn constfn_lane_past_word_zero_is_identity_and_deprecates() {
     assert!(far.deprecate_special_to_any(300));
     assert_eq!(far.tail_deprecation(8), 1 << (300 % 32));
     unsafe { far.release_extras() };
+}
+
+#[test]
+fn family_index_write_keeps_the_enum_facts_byte() {
+    let mut record = ShapeRecord::new(0, 0, 0, 0, ShapeObjectKind::Ordinary, 0);
+    record.set_enum_facts(0x5a);
+    record.set_family_desc_index_plus_one(0x00ab_cdef);
+    assert_eq!(record.enum_facts(), 0x5a);
+    assert_eq!(record.family_desc_index_plus_one(), 0x00ab_cdef);
+    record.set_enum_facts(0);
+    assert_eq!(record.family_desc_index_plus_one(), 0x00ab_cdef);
+    record.set_enum_facts(0xff);
+    record.set_family_desc_index_plus_one(1);
+    assert_eq!(
+        (record.enum_facts(), record.family_desc_index_plus_one()),
+        (0xff, 1)
+    );
+}
+
+#[test]
+#[should_panic(expected = "family descriptor index out of range")]
+fn family_index_write_asserts_its_range() {
+    let mut record = ShapeRecord::new(0, 0, 0, 0, ShapeObjectKind::Ordinary, 0);
+    record.set_family_desc_index_plus_one(1 << 24);
 }

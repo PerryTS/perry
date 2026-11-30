@@ -311,7 +311,7 @@ pub(crate) fn subclass_backing_for_default_iteration(value: f64) -> Option<Colle
 /// `super()` for a `class X extends Map | Set`. `kind`: 0 = Map, 1 = Set.
 /// `iterable` is the (optional) first constructor argument; `undefined`/`null`
 /// seed an empty collection.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_set_subclass_init(this: f64, kind: i32, iterable: f64) -> f64 {
     let obj = match unsafe { instance_object_ptr(this) } {
         Some(o) => o,

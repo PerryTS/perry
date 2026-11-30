@@ -489,12 +489,14 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Tok(t),
             args,
             spread: vec![],
             ret,
             site: 0,
             region: throw,
+            fwd_of: None,
         });
         self.protocol_calls.insert(call);
         self.why_mint(call, Some(t), reason);

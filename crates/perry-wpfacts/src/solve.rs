@@ -9,14 +9,17 @@
 //! design section 3.2; `scripts/wpfacts_recompute.py` re-implements them.
 
 mod accessor_lookup;
+mod accessors;
 mod copy;
 mod define;
 mod lookup;
 pub(crate) mod map_vals;
 mod not_error;
 mod own_read;
+mod proto_first;
 mod range_inputs;
 mod record_entry;
+mod shadow;
 pub(crate) use range_inputs::{grow_crange, grow_range, grow_rule_range};
 
 use crate::builtins;
@@ -25,13 +28,14 @@ mod call_and_construct;
 mod native_value;
 mod reflect_construct;
 mod shared;
+mod this_bind;
 use crate::delta::Tokens;
 use crate::model::*;
 
-#[path = "solve/apply.rs"]
 mod apply;
 mod arr_len;
 mod builtin_fields;
+mod chain;
 pub(crate) mod proxy;
 
 #[path = "solve/store.rs"]
@@ -39,6 +43,7 @@ mod store;
 
 mod escape;
 mod fields;
+mod has_prop;
 mod json_pos;
 pub(crate) mod json_rt;
 mod shaped_keys;
@@ -386,6 +391,9 @@ impl Model {
                 | Cons::NotNull { .. }
                 | Cons::RecordEntry { .. }
                 | Cons::ArrayRecordEntry { .. }
+                | Cons::SpreadOther { .. }
+                | Cons::SpreadPosSrc { .. }
+                | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
                 | Cons::Objects { .. }
                 | Cons::NotUndefined { .. }

@@ -1,6 +1,6 @@
 use super::validate;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_to_unix_timestamp(time_value: f64) -> f64 {
     let js_value = crate::value::JSValue::from_bits(time_value.to_bits());
 

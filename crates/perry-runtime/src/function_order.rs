@@ -34,7 +34,7 @@ fn open_output() -> Option<File> {
 /// # Safety
 /// `record` points at a generated record: a writable flag byte followed by a
 /// NUL-terminated name.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_function_order_first_call(record: *mut u8) {
     let flag = &*(record as *const AtomicU8);
     if flag.load(Ordering::Relaxed) != 0 || flag.swap(1, Ordering::Relaxed) != 0 {
@@ -66,7 +66,7 @@ mod tests {
         let _ = std::fs::remove_file(&out);
         // The output is resolved once per process; this is the only test that
         // sets it.
-        std::env::set_var("PERRY_FUNCTION_ORDER_OUT", &out);
+        unsafe { std::env::set_var("PERRY_FUNCTION_ORDER_OUT", &out) };
         let mut a = *b"\0perry_fn_a\0";
         let mut b = *b"\0perry_fn_b\0";
         unsafe {

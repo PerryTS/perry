@@ -32,7 +32,7 @@ extern "C" fn bun_glob_match(
 
 /// `new Bun.Glob(pattern)`. The returned object owns the pattern through each
 /// method closure, so it remains valid across arbitrary intervening GC.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_bun_glob_new(pattern: f64) -> f64 {
     if !is_string_value(pattern) {
         let message = b"Bun.Glob constructor requires a string pattern";
