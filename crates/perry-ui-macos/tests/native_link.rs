@@ -18,7 +18,7 @@ fn main() {
         let url = unsafe { perry_ffi::copy_string_from_raw(url_ptr as *const u8) };
         OPENED.with(|opened| opened.borrow_mut().push(url));
     }
-    extern "C" {
+    unsafe extern "C" {
         fn js_closure_call0(closure: *const u8, this: JsThis) -> f64;
         fn js_nanbox_get_pointer(value: f64) -> i64;
     }

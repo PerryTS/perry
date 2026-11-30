@@ -379,7 +379,7 @@ pub(crate) fn microtask_job_drain_active() -> bool {
 
 /// Called once from the compiled entry (before top-level statements) when the
 /// entry module uses import/export syntax — i.e. Node would load it as ESM.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_mark_entry_module_esm() {
     ESM_EVAL_CHECKPOINT_PENDING.with(|c| c.set(true));
 }
@@ -401,7 +401,7 @@ fn reaction_ids(async_id: u64, trigger_async_id: u64) -> (u64, u64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_run_microtasks() -> i32 {
     run_microtasks(MicrotaskDrainMode::AllowTimers)
 }
@@ -418,7 +418,7 @@ pub extern "C" fn js_promise_run_microtasks() -> i32 {
 /// `for await` over a stream, `fs.cp`, `perry_poll` — drain microtasks with a
 /// suspended JS frame on the stack, where a `.catch` two lines further down the
 /// same synchronous stretch has simply not run yet.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_run_microtasks_event_loop() -> i32 {
     // `nodeTiming.loopStart` stops being the "not started" sentinel at the
     // first event-loop turn. The callback-timer tick used to stamp it, which
@@ -432,7 +432,7 @@ pub extern "C" fn js_promise_run_microtasks_event_loop() -> i32 {
 /// The entry's checkpoint after beforeExit. Finish ticks, promise jobs, and
 /// rejection reporting before deciding whether the listener created another
 /// event-loop turn. Leave timers and foreign completions for that turn.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_run_before_exit_checkpoint() -> i32 {
     let mut ran = 0;
     loop {
@@ -466,7 +466,7 @@ static KEEP_PROMISE_RUN_MICROTASKS_EVENT_LOOP: extern "C" fn() -> i32 =
 /// reentrant. Timers are driven separately by `js_await_loop_tick_timers`,
 /// which the codegen await loop calls right after this — see
 /// `MicrotaskDrainMode::AwaitLoop`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_run_microtasks_await_loop() -> i32 {
     run_microtasks(MicrotaskDrainMode::AwaitLoop)
 }
@@ -517,7 +517,7 @@ pub(crate) fn guest_task_checkpoint() -> i32 {
 /// before execution continues, but ticks queued in the same synchronous
 /// stretch wait for the next real tick boundary (event-loop / entry flush) —
 /// Node runs them only after the microtask checkpoint completes (#788).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_run_promise_jobs() -> i32 {
     run_microtasks(MicrotaskDrainMode::PromiseJobsOnly)
 }

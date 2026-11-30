@@ -1013,22 +1013,22 @@ pub(super) fn default_promise_ctor() -> f64 {
 // intrinsic Promise. The codegen direct-call path supplies the real Promise
 // constructor via the `*_iterable` entries in `combinators.rs`.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_all_spec(this_ctor: f64, iterable: f64) -> f64 {
     run_combinator(CombinatorKind::All, this_ctor, iterable)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_all_settled_spec(this_ctor: f64, iterable: f64) -> f64 {
     run_combinator(CombinatorKind::AllSettled, this_ctor, iterable)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_race_spec(this_ctor: f64, iterable: f64) -> f64 {
     run_combinator(CombinatorKind::Race, this_ctor, iterable)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_any_spec(this_ctor: f64, iterable: f64) -> f64 {
     run_combinator(CombinatorKind::Any, this_ctor, iterable)
 }
@@ -1052,7 +1052,7 @@ fn is_object_value(value: f64) -> bool {
 /// capability via `NewPromiseCapability(C)` (so a custom/subclass constructor's
 /// executor runs and a non-constructor `this` throws), then
 /// `Call(capability.[[Reject]], undefined, «r»)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_reject_spec(this_ctor: f64, reason: f64) -> f64 {
     // #7497: `is_default_promise_constructor` reaches `globalThis.Promise`, which
     // allocates a key string on every call — so neither argument may be carried
@@ -1077,7 +1077,7 @@ pub extern "C" fn js_promise_reject_spec(this_ctor: f64, reason: f64) -> f64 {
 /// require C to be an Object, short-circuit when `x` is already a promise whose
 /// `constructor` is C, else `NewPromiseCapability(C)` +
 /// `Call(capability.[[Resolve]], undefined, «x»)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_resolve_spec(this_ctor: f64, value: f64) -> f64 {
     // #7497, and this is THE hot one: `Promise.all` calls this once per element,
     // and `is_default_promise_constructor` below reaches `globalThis.Promise`
@@ -1124,7 +1124,7 @@ pub extern "C" fn js_promise_resolve_spec(this_ctor: f64, value: f64) -> f64 {
 /// `NewPromiseCapability(C)` then return `{ promise, resolve, reject }`. Honors a
 /// subclass / custom constructor `this`; a non-constructor `this` throws from the
 /// capability flow (test262 `withResolvers/newpromisecapability-this-value`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_with_resolvers_spec(this_ctor: f64) -> f64 {
     // #7497: see `js_promise_resolve_spec` — `is_default_promise_constructor`
     // allocates, and the three capability slots below outlive the record
@@ -1150,7 +1150,7 @@ pub extern "C" fn js_promise_with_resolvers_spec(this_ctor: f64) -> f64 {
 /// `NewPromiseCapability(C)`, call the callback synchronously, then resolve with
 /// its return value or reject with the thrown completion. Honors a subclass /
 /// custom constructor `this`; a non-object `this` throws.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_promise_try_spec(this_ctor: f64, callback: f64, rest: f64) -> f64 {
     // #7497: see `js_promise_resolve_spec` — `is_default_promise_constructor`
     // allocates, and `callback` / `rest` are dereferenced after it.

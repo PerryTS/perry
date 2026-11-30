@@ -408,7 +408,7 @@ pub(crate) fn dump_unread(receiver: f64) {
 ///
 /// # Safety
 /// FFI entry: `this` is a live JS value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_incoming_message_dump_unread(this: f64) {
     if crate::object::field_get_set::runtime_read_site::object_receiver(this).is_some() {
         dump_unread(this);

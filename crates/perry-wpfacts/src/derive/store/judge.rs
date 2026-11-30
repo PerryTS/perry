@@ -11,7 +11,7 @@ use super::*;
 pub(in crate::derive) fn judge_store(
     m: &Model,
     by_id: &FxHashMap<TmplId, &TemplateFacts>,
-    s: &crate::gen::ReadSite,
+    s: &crate::r#gen::ReadSite,
     key: &str,
     toks: &[Tok],
     prim: u16,

@@ -869,6 +869,10 @@ pub struct CallSite {
     /// callee throws reaches this node. A call made outside generation runs
     /// in `Model::thrown`, the shared cell every catch reads.
     pub region: NodeId,
+    /// The call a Proxy forward was made for (`Model::proxy_fwd_call`): the
+    /// root program call of a chain of forwards, so a forward that reaches a
+    /// Proxy of the chain again joins that call's operation class.
+    pub fwd_of: Option<CallId>,
 }
 
 impl CallSite {
@@ -3033,10 +3037,10 @@ pub struct Model {
     /// makes for every call of that root, and the node its callee
     /// constraint sits on (`Model::solver_call_keyed`).
     pub solver_keyed: FxHashMap<(CallId, u8, u32, u32, u32, u32), (CallId, Option<NodeId>)>,
-    /// (receiver, member, getter) → the one call a builtin method makes of
-    /// that member of the receiver (`collections::recv_call`), or, with
-    /// `true`, the one run of the member's declared getter on the receiver
-    /// that every load of the key reads (`collections::getter_call`).
+    /// (receiver, member, getter) → the one run of the member's declared
+    /// getter (`true`) or setter (`false`) on the receiver, which every load
+    /// or store of the key shares (`collections::getter_call`,
+    /// `collections::setter_call`).
     pub recv_calls: FxHashMap<(Tok, Atom, bool), CallId>,
     /// (chain root, code position, discriminator, argument count, spread
     /// count, `this` undefined) → the one call natives make there while

@@ -30,7 +30,7 @@ fn timer_handle_id(value: f64) -> Option<i64> {
     crate::timer::timer_handle_parts(value).map(|(id, _)| id)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_ref(value: f64) -> f64 {
     if let Some(id) = timer_handle_id(value) {
         crate::timer::js_timer_ref(id);
@@ -38,7 +38,7 @@ pub extern "C" fn js_process_ref(value: f64) -> f64 {
     undefined_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_unref(value: f64) -> f64 {
     if let Some(id) = timer_handle_id(value) {
         crate::timer::js_timer_unref(id);
@@ -54,12 +54,12 @@ fn throw_uncaught_capture_callback_type_error(value: f64) -> ! {
     crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_has_uncaught_exception_capture_callback() -> f64 {
     bool_value(PROCESS_UNCAUGHT_CAPTURE_CALLBACK_SET.load(Ordering::SeqCst))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_set_uncaught_exception_capture_callback(callback: f64) -> f64 {
     let jv = JSValue::from_bits(callback.to_bits());
     if jv.is_null() {
@@ -73,7 +73,7 @@ pub extern "C" fn js_process_set_uncaught_exception_capture_callback(callback: f
     undefined_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_add_uncaught_exception_capture_callback(callback: f64) -> f64 {
     if !is_function_value(callback) {
         throw_uncaught_capture_callback_type_error(callback);
@@ -85,7 +85,7 @@ pub extern "C" fn js_process_add_uncaught_exception_capture_callback(callback: f
 /// process.exit(code?: number | string | null) -> never
 /// Uses libc::_exit() to bypass cleanup handlers that can cause SIGILL
 /// during async event loop drain and V8 isolate destruction.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_exit(code: f64) {
     crate::effect!(host_write, exit);
     // #3041 — match Node's `parseAndValidateExitCode`:
@@ -154,7 +154,7 @@ pub(crate) fn run_process_exit_sequence(publish: Option<i32>) -> i32 {
 /// generated event-loop epilogue after `beforeExit` and its microtask drain.
 /// The epilogue re-reads `js_process_pending_exit_code` for its `ret`, so the
 /// resolved status is returned there rather than here.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_run_exit_sequence() {
     let _ = run_process_exit_sequence(None);
 }
@@ -181,7 +181,7 @@ fn terminate_without_atexit(exit_code: i32) -> ! {
     }
     #[cfg(windows)]
     {
-        extern "system" {
+        unsafe extern "system" {
             fn ExitProcess(uExitCode: u32) -> !;
         }
         unsafe {
@@ -318,7 +318,7 @@ fn throw_exit_code_range_error(n: f64) -> ! {
 
 /// process.abort() -> never. Raises SIGABRT (no clean shutdown). Matches
 /// Node's behavior — atexit handlers and other shutdown logic are skipped.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_abort() {
     crate::process::worker_restrictions::ensure_worker_operation_allowed("abort");
     #[cfg(unix)]
@@ -333,7 +333,7 @@ pub extern "C" fn js_process_abort() {
 /// libuv handles currently keeping the loop alive (TLSWrap, Timeout,
 /// TCPSERVERWRAP, ...). Perry reports its active timeout/interval handles as
 /// "Timeout", matching the resource name Node uses for both timer families.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_active_resources_info() -> f64 {
     let timeout_count = crate::timer::active_timeout_resource_count();
     let mut arr = crate::array::js_array_alloc(timeout_count as u32);
@@ -349,17 +349,17 @@ fn empty_array_value() -> f64 {
     f64::from_bits(JSValue::array_ptr(arr).bits())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_binding(_name: f64) -> f64 {
     empty_object_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_linked_binding(_name: f64) -> f64 {
     empty_object_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_dlopen(module: f64, filename: f64, flags: f64) -> f64 {
     if let Some(exports) = crate::node_api_host::hooks::dlopen(module, filename, flags) {
         return exports;
@@ -370,64 +370,64 @@ pub extern "C" fn js_process_dlopen(module: f64, filename: f64, flags: f64) -> f
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_raw_debug() -> f64 {
     undefined_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_debug_process() -> f64 {
     crate::process::worker_restrictions::ensure_worker_operation_allowed("_debugProcess");
     undefined_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_debug_end() -> f64 {
     crate::process::worker_restrictions::ensure_worker_operation_allowed("_debugEnd");
     undefined_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_start_profiler_idle_notifier() -> f64 {
     undefined_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_stop_profiler_idle_notifier() -> f64 {
     undefined_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_really_exit() -> f64 {
     undefined_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_fatal_exception(_err: f64, _from_promise: f64) -> f64 {
     bool_value(false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_tick_callback() -> f64 {
     undefined_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_get_active_handles() -> f64 {
     empty_array_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_get_active_requests() -> f64 {
     empty_array_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_open_stdin() -> f64 {
     undefined_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_internal_kill() -> f64 {
     undefined_value()
 }
@@ -436,7 +436,7 @@ pub extern "C" fn js_process_internal_kill() -> f64 {
 /// Reads CPU time consumed by the process via getrusage(RUSAGE_SELF) on
 /// unix. With a `prior` object, returns the diff from that sample.
 /// Non-unix targets return `{ user: 0, system: 0 }`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_cpu_usage(prior: f64) -> f64 {
     // #3040 — validate the previous-value object and its user/system
     // fields like Node. `undefined`/`null` fall through to a baseline read;
@@ -705,7 +705,7 @@ pub(crate) fn schedule_warning(warning: f64, label: &str, code: &str, msg: &str,
 /// and `code` and then ignores both, and the default reporter titles the
 /// warning from the error's own `name`, adds `[code]` / `detail` from the
 /// error's own fields, and emits the very same object to `warning` listeners.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_emit_warning(warning: f64, type_name: f64, code: f64) {
     // #3662 — Node validates the optional `type` (when supplied as a non-object
     // positional) and then the `warning` argument before building the warning,
@@ -800,7 +800,7 @@ pub extern "C" fn js_process_emit_warning(warning: f64, type_name: f64, code: f6
 /// process.availableMemory() -> number. Free system memory available to
 /// the process in bytes. Delegates to `js_os_freemem`'s host-statistics
 /// path on macOS/iOS, sysinfo on Linux, GlobalMemoryStatusEx on Windows.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_available_memory() -> f64 {
     crate::os::js_os_freemem()
 }
@@ -810,7 +810,7 @@ pub extern "C" fn js_process_available_memory() -> f64 {
 /// effective limit applies — Node also returns 0 in that case. macOS and
 /// Windows have no per-process equivalent we read here, so they always
 /// return 0.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_constrained_memory() -> f64 {
     #[cfg(target_os = "linux")]
     {
@@ -847,7 +847,7 @@ pub extern "C" fn js_process_constrained_memory() -> f64 {
 
 /// Get an environment variable by name (takes JS string pointer)
 /// Returns a string pointer, or null (0) if not found
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_getenv(name_ptr: *const StringHeader) -> *mut StringHeader {
     // Reads the env: the census records a cell or a guard member
     // (`snap_census::env_var`, design §2.10), not a host read.
@@ -887,7 +887,7 @@ pub extern "C" fn js_getenv(name_ptr: *const StringHeader) -> *mut StringHeader 
 /// A var that IS set to the empty string still returns `""` (a valid,
 /// non-null string), which is falsy but not nullish — also matching
 /// Node, so `??` won't clobber a legitimately empty value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_getenv_value(name_ptr: *const StringHeader) -> f64 {
     // The env read is `js_getenv`'s (`snap_census::env_var`).
     let ptr = js_getenv(name_ptr);
@@ -914,7 +914,7 @@ thread_local! {
 
 /// `process.exitCode` value-read. Returns the last value assigned, or
 /// `undefined` if nothing has been set.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_exit_code_get() -> f64 {
     let bits = PROCESS_EXIT_CODE.with(|c| c.get());
     f64::from_bits(bits)
@@ -935,7 +935,7 @@ pub extern "C" fn js_process_exit_code_get() -> f64 {
 /// setter's coercion, so `(process.exitCode = "2") === "2"`. That also keeps
 /// the codegen path uniform with other `js_*` runtime helpers that return
 /// f64 — see `lower_call/extern_func.rs:330` for the direct-call path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_exit_code_set(value: f64) -> f64 {
     match validate_exit_code(value) {
         Some(code) => PROCESS_EXIT_CODE.with(|c| c.set(JSValue::number(code as f64).bits())),
@@ -956,7 +956,7 @@ pub extern "C" fn js_process_exit_code_set(value: f64) -> f64 {
 /// `i32` mirrors what `_exit()` does with the value; the OS then reduces it
 /// to the 0-255 wait-status byte, matching Node's modulo-256 (e.g.
 /// `process.exitCode = 257` → status 1, `= -1` → 255).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_pending_exit_code() -> i32 {
     let jv = JSValue::from_bits(PROCESS_EXIT_CODE.with(|c| c.get()));
     if jv.is_undefined() || jv.is_null() {
@@ -984,7 +984,7 @@ static KEEP_PROCESS_PENDING_EXIT_CODE: extern "C" fn() -> i32 = js_process_pendi
 /// it lowers the delete to `process.env.X = undefined` — the empty
 /// SAFE-EMPTY-STRING vs unset distinction is handled by
 /// `js_removeenv` below, which the delete path can call directly).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_setenv(name_ptr: *const StringHeader, value: f64) {
     crate::effect!(host_write, env);
     use crate::value::js_jsvalue_to_string;
@@ -1051,7 +1051,7 @@ pub extern "C" fn js_setenv(name_ptr: *const StringHeader, value: f64) {
 
 // #1344: `js_setenv` / `js_removeenv` are emitted by codegen for
 // `process.env.X = v` and `delete process.env.X`, but nothing in the Rust
-// crate graph references them. The default `.a` staticlib keeps `#[no_mangle]`
+// crate graph references them. The default `.a` staticlib keeps `#[unsafe(no_mangle)]`
 // exports via staticlib-export semantics, but the auto-optimize build round-
 // trips the runtime through whole-program LLVM bitcode and is free to
 // internalize + dead-strip an unreferenced symbol — leaving the codegen call
@@ -1134,7 +1134,7 @@ static KEEP_JS_MODULE_RESOLVE_LOOKUP_PATHS: extern "C" fn(f64, f64) -> f64 =
     js_module_resolve_lookup_paths;
 
 /// Unset an environment variable. Backs `delete process.env.X` (#1344).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_removeenv(name_ptr: *const StringHeader) {
     crate::effect!(host_write, env);
     unsafe {
@@ -1177,7 +1177,7 @@ pub extern "C" fn js_removeenv(name_ptr: *const StringHeader) {
 ///
 /// Returns an f64 NaN-boxed POINTER_TAG value so the codegen can hand
 /// it straight to subsequent PropertyGet dispatch.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_env() -> f64 {
     // SNAP census: the env object and the IPC probe are the runtime's own
     // population (init 0); the program taking the object is
@@ -1594,7 +1594,7 @@ fn js_process_env_impl() -> f64 {
 /// CPU time consumed by the current thread. Uses CLOCK_THREAD_CPUTIME_ID
 /// (available on macOS 10.12+ and Linux). Platforms without the clock get
 /// 0.0 for both fields.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_thread_cpu_usage(prior: f64) -> f64 {
     let (mut user_us, mut system_us) = read_thread_cpu_micros();
     if let Some((prev_user, prev_system)) = validate_cpu_usage_prior(prior) {
@@ -1610,7 +1610,7 @@ pub extern "C" fn js_process_thread_cpu_usage(prior: f64) -> f64 {
 
 /// process.memoryUsage() -> object { rss, heapTotal, heapUsed, external, arrayBuffers }
 /// Returns memory usage information matching Node.js API
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_memory_usage() -> f64 {
     let mut heap_used: u64 = 0;
     let mut heap_total: u64 = 0;
@@ -1727,7 +1727,7 @@ mod env_object_tests {
 
     #[test]
     fn aliased_env_object_routes_get_set_has_and_delete_to_the_os() {
-        std::env::remove_var(TEST_KEY);
+        unsafe { std::env::remove_var(TEST_KEY) };
 
         let env = js_process_env();
         let obj = crate::value::js_nanbox_get_pointer(env) as *mut crate::ObjectHeader;

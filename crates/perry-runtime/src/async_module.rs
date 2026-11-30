@@ -67,7 +67,7 @@ fn promise_ptr(value: f64) -> *mut Promise {
 /// # Safety
 /// All addresses are emitted by the compiler; record storage lives for the
 /// lifetime of this thread's module globals and starts zero-initialized.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_async_module_configure(
     addr: i64,
     body: i64,
@@ -221,7 +221,7 @@ unsafe fn inner(w: *mut Walk, m: *mut AsyncModule) {
 /// One [[RequestedModules]] edge, emitted in source order by codegen.
 /// # Safety
 /// The walk is the live InnerModuleEvaluation stack; both records are emitted.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_async_module_visit(w: i64, parent: i64, dependency: i64) {
     let w = w as *mut Walk;
     let parent = parent as *mut AsyncModule;
@@ -419,7 +419,7 @@ callback_info!(IMPORT_REJECTED, import_rejected);
 
 /// # Safety
 /// `addr` is the target module's emitted record, returned by its accessor.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_async_module_import(addr: i64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let result = scope.root_nanbox_f64(js_nanbox_pointer(promise::js_promise_new() as i64));
@@ -439,7 +439,7 @@ unsafe fn settled(m: *mut AsyncModule) -> bool {
 
 /// # Safety
 /// `addr` is the compiled entry module's record.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_async_module_entry(addr: i64) {
     #[cfg(perry_gc_instruments)]
     let walk = {
@@ -479,7 +479,7 @@ pub unsafe extern "C" fn js_async_module_entry(addr: i64) {
 
 /// # Safety
 /// `addr` is the required compiled module's record.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_async_module_require(addr: i64) {
     let m = addr as *mut AsyncModule;
     if (*m).flags & 2 != 0 {

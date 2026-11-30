@@ -290,7 +290,7 @@ fn split_email_local_part(domain: &str) -> (Option<&str>, &str) {
 
 // ── C-ABI runtime entry points (NaN-boxed string in/out) ──
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_punycode_decode(value: f64) -> f64 {
     match decode(&get_string_content(value)) {
         Ok(decoded) => create_string_f64(&decoded),
@@ -298,17 +298,17 @@ pub extern "C" fn js_punycode_decode(value: f64) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_punycode_encode(value: f64) -> f64 {
     create_string_f64(&encode(&get_string_content(value)))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_punycode_to_ascii(value: f64) -> f64 {
     create_string_f64(&to_ascii(&get_string_content(value)))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_punycode_to_unicode(value: f64) -> f64 {
     match to_unicode(&get_string_content(value)) {
         Ok(decoded) => create_string_f64(&decoded),
@@ -409,7 +409,7 @@ fn value_to_code_point_number(value: f64) -> f64 {
 /// `punycode.ucs2.decode(string)` — split a JS string's UTF-16 code units into
 /// code points, preserving lone surrogate code units like Node's bundled
 /// punycode.js helper.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_punycode_ucs2_decode(value: f64) -> f64 {
     let jsval = JSValue::from_bits(value.to_bits());
     if jsval.is_undefined() {
@@ -449,7 +449,7 @@ pub extern "C" fn js_punycode_ucs2_decode(value: f64) -> f64 {
 
 /// `punycode.ucs2.encode(codePoints)` — build a string from an array of code
 /// points, preserving surrogate code units using Perry's WTF-8 string storage.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_punycode_ucs2_encode(value: f64) -> f64 {
     let jsval = crate::value::JSValue::from_bits(value.to_bits());
     if jsval.is_undefined() {

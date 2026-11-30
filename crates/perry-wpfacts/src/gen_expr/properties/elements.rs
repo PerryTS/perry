@@ -1,7 +1,7 @@
 //! Element reads, stores and updates (`o[k]`, typed arrays and buffers).
 
-use crate::gen::{Fx, Gen};
 use crate::model::*;
+use crate::r#gen::{Fx, Gen};
 use perry_hir::Expr;
 
 impl<'a> Gen<'a> {
@@ -21,7 +21,7 @@ impl<'a> Gen<'a> {
             | Expr::PutValueSet { element_offset, .. } => *element_offset,
             _ => 0,
         };
-        let site = crate::gen::ElementSite {
+        let site = crate::r#gen::ElementSite {
             module: fx.module,
             byte_offset,
             op,

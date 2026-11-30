@@ -94,7 +94,7 @@ fn with_exception_state<R>(f: impl FnOnce(*mut ExceptionState) -> R) -> R {
 /// circuit breaker (#2780) resets here: valid JS that throws and catches a
 /// non-callable many times must not trip the abort meant for runaway
 /// *uncaught* throw loops.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_eh_pad_enter(sp: *const u8, handle_height: u64) {
     #[cfg(debug_assertions)]
     with_exception_state(|s| unsafe { (*s).in_pad_enter = true });
@@ -114,7 +114,7 @@ pub extern "C" fn js_eh_pad_enter(sp: *const u8, handle_height: u64) {
 /// entered and in the trap shim before its `invoke`; the scope's pads pass it
 /// back to [`js_eh_pad_enter`] (see `marks`). `u64` on
 /// every target so the generated declaration has one shape.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_eh_handle_height() -> u64 {
     crate::gc::runtime_handle_stack_len() as u64
 }
@@ -128,7 +128,7 @@ pub type TrapBody = unsafe extern "C-unwind" fn(*mut core::ffi::c_void);
 // listing only the shim call) makes every OTHER call site in it a terminate
 // site, so a throw passing through such a frame failed phase 1 with
 // `_URC_FATAL_PHASE1_ERROR` (gap test_gap_7911, run_combinator).
-extern "C" {
+unsafe extern "C" {
     /// The landing-pad shim (`src/ffi/perry_trap.ll`, compiled by build.rs):
     /// `invoke body(ctx)` under a catch-all pad with Perry's personality,
     /// whose first call is [`js_eh_pad_enter`]. Returns 0 when `body`
@@ -239,7 +239,7 @@ fn trap_with<const BASE: bool, R, F: FnOnce() -> R>(f: F) -> Option<R> {
 ///
 /// # Safety
 /// `body` must be safe to call with `ctx`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_trap_call(body: TrapBody, ctx: *mut core::ffi::c_void) -> i32 {
     i32::from(!trap_raw::<false>(body, ctx))
 }
@@ -419,7 +419,7 @@ fn trace_throw(value: f64, kind: ThrowKind) {
 /// Runtime Rust code throws through the typed leaves instead
 /// ([`throw_core`], [`rethrow_caught`], [`throw_program_value`],
 /// [`throw_open`]).
-#[no_mangle]
+#[unsafe(no_mangle)]
 extern "C-unwind" fn js_throw(value: f64) -> ! {
     raise_thrown(value, ThrowKind::Compiled)
 }
@@ -436,7 +436,7 @@ pub(crate) fn test_throw(value: f64) -> ! {
 /// block that pad continues at. No frame is abandoned, so nothing is
 /// transported; everything else a throw does happens exactly as in
 /// [`raise_thrown`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_throw_local(value: f64) {
     set_thrown(value, ThrowKind::Compiled);
 }
@@ -522,13 +522,13 @@ pub(crate) fn exit_uncaught_pending() -> ! {
 }
 
 /// Get the current exception value
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_get_exception() -> f64 {
     with_exception_state(|s| unsafe { (*s).current_exception })
 }
 
 /// Check if there's an active exception
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_has_exception() -> i32 {
     with_exception_state(|s| unsafe {
         if (*s).has_exception {
@@ -540,7 +540,7 @@ pub extern "C" fn js_has_exception() -> i32 {
 }
 
 /// Clear the current exception
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_clear_exception() {
     with_exception_state(|s| unsafe {
         (*s).has_exception = false;
@@ -550,13 +550,13 @@ pub extern "C" fn js_clear_exception() {
 
 /// A `catch` clause's entry: take the pending exception and clear it.
 /// Lexical handlers require no registration to pop.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_catch_enter() -> f64 {
     take_exception()
 }
 
 /// Mark entering a finally block
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_enter_finally() {
     with_exception_state(|s| unsafe {
         (*s).in_finally = true;
@@ -564,7 +564,7 @@ pub extern "C" fn js_enter_finally() {
 }
 
 /// Mark leaving a finally block
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_leave_finally() {
     with_exception_state(|s| unsafe {
         (*s).in_finally = false;

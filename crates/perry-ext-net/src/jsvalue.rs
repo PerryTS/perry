@@ -25,7 +25,7 @@ pub(crate) unsafe fn string_from_header_i64(ptr: i64) -> Option<String> {
 
 // Runtime entrypoints provided by perry-runtime (declared as extern so
 // perry-ext-net doesn't need to depend on the perry-runtime rlib).
-extern "C" {
+unsafe extern "C" {
     fn js_string_from_bytes(data: *const u8, len: u32) -> *mut StringHeader;
     fn js_object_get_field_by_name_f64(obj: *const ObjectHeader, key: *const StringHeader) -> f64;
     /// Issue #1131 — returns 1 if `ptr` is a registered Buffer /

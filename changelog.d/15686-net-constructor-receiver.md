@@ -1,0 +1,1 @@
+`net.Socket` and `net.Server` called on a receiver that is already an instance (`Socket.call(this)` in a function constructor whose prototype inherits from `Socket.prototype`, `Reflect.apply(Server, this, [])`) initialize that receiver, as node does, instead of returning a new instance and leaving `this` without its native state.

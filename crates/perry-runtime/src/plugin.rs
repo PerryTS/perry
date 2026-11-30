@@ -466,7 +466,7 @@ unsafe fn call_closure_1(handler_bits: u64, arg: f64) -> f64 {
 // ============================================================================
 
 /// Register a hook handler (default: priority=10, mode=filter)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_register_hook(api_handle: i64, hook_name: f64, handler: f64) -> f64 {
     perry_plugin_register_hook_ex(
         api_handle,
@@ -480,7 +480,7 @@ pub extern "C" fn perry_plugin_register_hook(api_handle: i64, hook_name: f64, ha
 /// Register a hook handler with explicit priority and mode
 /// priority: lower number = runs first (default 10)
 /// mode: 0=filter (chain), 1=action (fire-and-forget), 2=waterfall (first result wins)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_register_hook_ex(
     api_handle: i64,
     hook_name: f64,
@@ -506,7 +506,7 @@ pub extern "C" fn perry_plugin_register_hook_ex(
 }
 
 /// Register a tool with name, description, and handler closure
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_register_tool(
     api_handle: i64,
     name: f64,
@@ -528,7 +528,7 @@ pub extern "C" fn perry_plugin_register_tool(
 }
 
 /// Register a service with start/stop functions
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_register_service(
     api_handle: i64,
     name: f64,
@@ -549,7 +549,7 @@ pub extern "C" fn perry_plugin_register_service(
 }
 
 /// Register an HTTP route handler
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_register_route(api_handle: i64, path: f64, handler: f64) -> f64 {
     let route_path = unsafe { extract_string(path) };
     let mut reg = REGISTRY.lock().unwrap();
@@ -564,7 +564,7 @@ pub extern "C" fn perry_plugin_register_route(api_handle: i64, path: f64, handle
 }
 
 /// Get a config value by key
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_get_config(_api_handle: i64, key: f64) -> f64 {
     let key_str = unsafe { extract_string(key) };
     let reg = REGISTRY.lock().unwrap();
@@ -575,7 +575,7 @@ pub extern "C" fn perry_plugin_get_config(_api_handle: i64, key: f64) -> f64 {
 }
 
 /// Log a message from a plugin
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_log(_api_handle: i64, level: i64, message: f64) -> f64 {
     let msg = unsafe { extract_string(message) };
     let level_str = match level {
@@ -590,7 +590,7 @@ pub extern "C" fn perry_plugin_log(_api_handle: i64, level: i64, message: f64) -
 }
 
 /// Set plugin metadata (name, version, description)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_set_metadata(
     api_handle: i64,
     name: f64,
@@ -614,7 +614,7 @@ pub extern "C" fn perry_plugin_set_metadata(
 }
 
 /// Subscribe to an event (plugin-side event bus)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_on(api_handle: i64, event: f64, handler: f64) -> f64 {
     let event_name = unsafe { extract_string(event) };
     let mut reg = REGISTRY.lock().unwrap();
@@ -631,7 +631,7 @@ pub extern "C" fn perry_plugin_on(api_handle: i64, event: f64, handler: f64) -> 
 }
 
 /// Emit an event from a plugin (dispatches to all subscribers)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_emit(api_handle: i64, event: f64, data: f64) -> f64 {
     let _ = api_handle; // plugin_id available if needed for filtering
     perry_plugin_emit_event(event, data)
@@ -640,7 +640,7 @@ pub extern "C" fn perry_plugin_emit(api_handle: i64, event: f64, data: f64) -> f
 /// Unregister a previously-registered hook handler. Removes the entry whose
 /// closure bits match `handler` (closure-identity match). No-op if the
 /// caller is not the registering plugin or no such entry exists.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_unregister_hook(
     api_handle: i64,
     hook_name: f64,
@@ -664,7 +664,7 @@ pub extern "C" fn perry_plugin_unregister_hook(
 }
 
 /// Unregister a tool by name. No-op if the caller didn't register it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_unregister_tool(api_handle: i64, name: f64) -> f64 {
     let tool_name = unsafe { extract_string(name) };
     let mut reg = REGISTRY.lock().unwrap();
@@ -677,7 +677,7 @@ pub extern "C" fn perry_plugin_unregister_tool(api_handle: i64, name: f64) -> f6
 
 /// Unregister a service by name. The service's `stopFn` is invoked before
 /// the entry is removed (matches the lifecycle contract of `registerService`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_unregister_service(api_handle: i64, name: f64) -> f64 {
     let svc_name = unsafe { extract_string(name) };
     let mut reg = REGISTRY.lock().unwrap();
@@ -710,7 +710,7 @@ pub extern "C" fn perry_plugin_unregister_service(api_handle: i64, name: f64) ->
 }
 
 /// Unregister a route by path. No-op if the caller didn't register it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_unregister_route(api_handle: i64, path: f64) -> f64 {
     let route_path = unsafe { extract_string(path) };
     let mut reg = REGISTRY.lock().unwrap();
@@ -723,7 +723,7 @@ pub extern "C" fn perry_plugin_unregister_route(api_handle: i64, path: f64) -> f
 
 /// Unsubscribe a previously-registered event handler. Removes the entry
 /// whose closure bits match `handler`. No-op otherwise.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_off(api_handle: i64, event: f64, handler: f64) -> f64 {
     let event_name = unsafe { extract_string(event) };
     let target_bits = handler.to_bits();
@@ -753,7 +753,7 @@ pub extern "C" fn perry_plugin_off(api_handle: i64, event: f64, handler: f64) ->
 /// `LoadLibraryW` (Win32). Both paths converge through the
 /// `open_library` / `lookup_symbol` / `close_library` / `last_load_error`
 /// helpers above, so the activate/deactivate orchestration is shared.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_load(path_val: f64) -> i64 {
     let path_str = unsafe { extract_string(path_val) };
 
@@ -838,7 +838,7 @@ pub extern "C" fn perry_plugin_load(path_val: f64) -> i64 {
 }
 
 /// Unload a plugin by its ID. Cross-platform: see `perry_plugin_load`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_unload(plugin_id_val: i64) {
     let plugin_id = plugin_id_val as u64;
 
@@ -880,7 +880,7 @@ pub extern "C" fn perry_plugin_unload(plugin_id_val: i64) {
 
 /// Emit a hook — calls all registered handlers for the given hook name
 /// Respects priority ordering and hook modes (filter/action/waterfall)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_emit_hook(hook_name: f64, context: f64) -> f64 {
     let name = unsafe { extract_string(hook_name) };
 
@@ -929,7 +929,7 @@ pub extern "C" fn perry_plugin_emit_hook(hook_name: f64, context: f64) -> f64 {
 
 /// Emit an event on the event bus (host-side)
 /// Calls all subscribers for the event, returns undefined
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_emit_event(event: f64, data: f64) -> f64 {
     let event_name = unsafe { extract_string(event) };
 
@@ -951,7 +951,7 @@ pub extern "C" fn perry_plugin_emit_event(event: f64, data: f64) -> f64 {
 
 /// Invoke a registered tool by name
 /// Returns the tool handler's return value, or undefined if not found
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_invoke_tool(name: f64, args: f64) -> f64 {
     let tool_name = unsafe { extract_string(name) };
 
@@ -973,7 +973,7 @@ pub extern "C" fn perry_plugin_invoke_tool(name: f64, args: f64) -> f64 {
 }
 
 /// Set a config value (host-side, before or after loading plugins)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_set_config(key: f64, value: f64) -> f64 {
     let key_str = unsafe { extract_string(key) };
     let mut reg = REGISTRY.lock().unwrap();
@@ -983,7 +983,7 @@ pub extern "C" fn perry_plugin_set_config(key: f64, value: f64) -> f64 {
 
 /// Discover plugin files in a directory
 /// Returns a NaN-boxed array of string paths
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_discover(dir_path: f64) -> f64 {
     let dir = unsafe { extract_string(dir_path) };
 
@@ -1023,7 +1023,7 @@ pub extern "C" fn perry_plugin_discover(dir_path: f64) -> f64 {
 }
 
 /// List loaded plugins — returns array of objects with {id, name, version, description}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_list_plugins() -> f64 {
     let plugins: Vec<(u64, String, String, String)> = {
         let reg = crate::gc::lock_gc_root_registry(&*REGISTRY);
@@ -1098,7 +1098,7 @@ pub extern "C" fn perry_plugin_list_plugins() -> f64 {
 }
 
 /// List registered hook names — returns array of strings
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_list_hooks() -> f64 {
     let hook_names: Vec<String> = {
         let reg = crate::gc::lock_gc_root_registry(&*REGISTRY);
@@ -1122,7 +1122,7 @@ pub extern "C" fn perry_plugin_list_hooks() -> f64 {
 }
 
 /// List registered tools — returns array of objects with {name, description, pluginId}
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_list_tools() -> f64 {
     let tools: Vec<(String, String, u64)> = {
         let reg = crate::gc::lock_gc_root_registry(&*REGISTRY);
@@ -1174,14 +1174,14 @@ pub extern "C" fn perry_plugin_list_tools() -> f64 {
 }
 
 /// Get number of loaded plugins
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_count() -> i64 {
     let reg = REGISTRY.lock().unwrap();
     reg.plugins.len() as i64
 }
 
 /// Initialize the plugin system (called from host's main)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_plugin_init() {
     let _reg = REGISTRY.lock().unwrap();
 }

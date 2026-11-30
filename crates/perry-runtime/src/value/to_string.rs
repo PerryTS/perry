@@ -26,7 +26,7 @@ crate::perry_thread_local! {
 
 /// Coerce a NaN-boxed value to a `*const StringHeader` suitable for FFI calls
 /// that expect string/JSON input.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_value_to_str_ptr_for_ffi(value: f64) -> i64 {
     let jsval = JSValue::from_bits(value.to_bits());
     if jsval.is_string() {
@@ -60,7 +60,7 @@ unsafe fn object_field_to_owned_string(
 }
 
 /// Convert a NaN-boxed f64 value to a string pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_jsvalue_to_string(value: f64) -> *mut crate::string::StringHeader {
     js_jsvalue_to_string_impl(value, false)
 }
@@ -425,7 +425,7 @@ pub(crate) fn js_jsvalue_to_string_impl(
 /// nullish base and must throw a `TypeError`. For every non-nullish value this
 /// delegates to `js_jsvalue_to_string`, so ordinary `.toString()` behaviour is
 /// unchanged.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_jsvalue_to_string_method(value: f64) -> *mut crate::string::StringHeader {
     // `n.toString()` on a plain number is `Number::toString(n)` and nothing
     // else, but it reached that answer through four frames:
@@ -455,7 +455,7 @@ pub extern "C" fn js_jsvalue_to_string_method(value: f64) -> *mut crate::string:
 /// could not carry SSO bits. Every other receiver — nullish (which throws),
 /// strings, objects, regexes — takes `js_jsvalue_to_string_method` unchanged
 /// and is boxed the way codegen boxed it before.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_jsvalue_to_string_method_box(value: f64) -> f64 {
     if JSValue::from_bits(value.to_bits()).is_number() {
         return crate::string::number_to_string_box(value);
@@ -539,7 +539,7 @@ fn to_string_method_impl(value: f64, skip_to_primitive: bool) -> *mut crate::str
 /// is `"undefined"` and `ToString(null)` is `"null"`. For every other value it
 /// defers to the method path so object receivers dispatch their own
 /// `toString`/`valueOf` (and a throwing one propagates).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_jsvalue_to_string_coerce(value: f64) -> *mut crate::string::StringHeader {
     let jsval = JSValue::from_bits(value.to_bits());
     if jsval.is_undefined() {
@@ -560,7 +560,7 @@ pub extern "C" fn js_jsvalue_to_string_coerce(value: f64) -> *mut crate::string:
 /// 2. NaN-boxed strings (STRING_TAG)
 /// 3. JS handle strings (from process.env)
 /// Returns the string pointer as i64.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ensure_string_ptr(value: f64) -> i64 {
     let bits = value.to_bits();
 

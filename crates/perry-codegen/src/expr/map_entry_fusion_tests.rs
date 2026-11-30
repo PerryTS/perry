@@ -180,13 +180,13 @@ fn a_call_in_the_value_computation_zeroes_the_slot_before_it() {
 #[test]
 fn sabotage_skipping_the_call_edge_zeroing_is_caught() {
     let _g = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
-    std::env::set_var("PERRY_PIP_SABOTAGE", "map_entry_call_edge");
+    unsafe { std::env::set_var("PERRY_PIP_SABOTAGE", "map_entry_call_edge") };
     let mut stmts = prologue();
     stmts.push(local(CUR, false, get(M, K)));
     stmts.push(Stmt::Expr(Expr::MapClear(Box::new(Expr::LocalGet(M)))));
     stmts.push(Stmt::Expr(set(M, K, plus_one(Expr::LocalGet(CUR)))));
     let ir = ir_for("pip_sabotage", stmts);
-    std::env::remove_var("PERRY_PIP_SABOTAGE");
+    unsafe { std::env::remove_var("PERRY_PIP_SABOTAGE") };
     let span = between(&ir, "js_map_clear");
     assert!(
         !span.contains("store i64 0, ptr"),

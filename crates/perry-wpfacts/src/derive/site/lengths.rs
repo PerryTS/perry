@@ -39,7 +39,7 @@ pub(in crate::derive) fn own_length(m: &Model, toks: &[Tok], prim: u16) -> Optio
 /// families, as OwnLength is over Arrays and Strings.
 pub(in crate::derive) fn indexed_length(
     m: &Model,
-    s: &crate::gen::ReadSite,
+    s: &crate::r#gen::ReadSite,
     toks: &[Tok],
     prim: u16,
 ) -> Option<Vec<String>> {

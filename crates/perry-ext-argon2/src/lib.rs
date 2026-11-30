@@ -19,7 +19,7 @@ use rand_core::OsRng;
 /// # Safety
 ///
 /// `password_ptr` must be null or a Perry-runtime `StringHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_argon2_hash(password_ptr: *const StringHeader) -> *mut Promise {
     let promise = JsPromise::new();
     let raw = promise.as_raw();
@@ -53,7 +53,7 @@ pub unsafe extern "C" fn js_argon2_hash(password_ptr: *const StringHeader) -> *m
 /// # Safety
 ///
 /// `password_ptr` must be null or a Perry-runtime `StringHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_argon2_hash_sync(
     password_ptr: *const StringHeader,
 ) -> *mut StringHeader {
@@ -74,7 +74,7 @@ pub unsafe extern "C" fn js_argon2_hash_sync(
 /// # Safety
 ///
 /// Both pointers must be null or Perry-runtime `StringHeader`s.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_argon2_verify(
     hash_ptr: *const StringHeader,
     password_ptr: *const StringHeader,
@@ -116,7 +116,7 @@ pub unsafe extern "C" fn js_argon2_verify(
 /// # Safety
 ///
 /// Both pointers must be null or Perry-runtime `StringHeader`s.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_argon2_verify_sync(
     hash_ptr: *const StringHeader,
     password_ptr: *const StringHeader,
@@ -150,7 +150,7 @@ pub unsafe extern "C" fn js_argon2_verify_sync(
 /// # Safety
 ///
 /// `hash_ptr` must be null or a Perry-runtime `StringHeader`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_argon2_needs_rehash(hash_ptr: *const StringHeader) -> i32 {
     let handle = JsString::from_raw(hash_ptr as *mut StringHeader);
     let Some(hash_str) = read_string(handle) else {

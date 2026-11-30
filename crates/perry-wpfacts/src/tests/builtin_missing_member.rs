@@ -305,7 +305,7 @@ fn namespace_symbol_iterator_absent_runs_nothing() {
 /// the call on what it added (the generator yields an unknown value).
 #[test]
 fn namespace_symbol_iterator_program_added_is_called() {
-    let gen = "function* () { yield unknown(); }";
+    let r#gen = "function* () { yield unknown(); }";
     for setup in [
         format!("(Object as any)[Symbol.iterator] = {gen};"),
         format!("(Object as any)[process.argv[3]] = {gen};"),

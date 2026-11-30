@@ -521,7 +521,7 @@ fn eof_owner_matches(owner: f64, link: OwnerLink, snapshot: &tl::HandleSnapshot)
         && matches(link, snapshot)
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_queue_next_tick(callback: i64);
 }
 
@@ -951,7 +951,7 @@ fn queue_close_job(owner: f64, record: f64, info: &'static perry_ffi::JsFunction
         let ptr = job.get() as *mut RawClosureHeader;
         perry_ffi::set_closure_capture_f64(ptr, 0, owner.get());
         perry_ffi::set_closure_capture_f64(ptr, 1, record.get());
-        extern "C" {
+        unsafe extern "C" {
             fn js_queue_next_tick(job: i64);
         }
         js_queue_next_tick(job.get());

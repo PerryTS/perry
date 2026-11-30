@@ -167,7 +167,7 @@ fn register_thunks_once() {
 }
 
 /// `util.promisify(fn)` — returns a wrapper closure as a NaN-boxed f64.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_promisify(fn_value: f64) -> f64 {
     validate_original_function(fn_value);
 
@@ -247,7 +247,7 @@ fn function_length(value: f64) -> u32 {
 
 /// `util.deprecate(fn, msg, code)` — returns a wrapper named `deprecated` that
 /// emits one `DeprecationWarning` on first invocation, then forwards all calls.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_deprecate(fn_value: f64, msg: f64, code: f64) -> f64 {
     validate_deprecate_target(fn_value);
 
@@ -286,7 +286,7 @@ pub extern "C" fn js_util_deprecate(fn_value: f64, msg: f64, code: f64) -> f64 {
 }
 
 /// `util.callbackify(fn)` — returns a wrapper closure as a NaN-boxed f64.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_callbackify(fn_value: f64) -> f64 {
     validate_original_function(fn_value);
 

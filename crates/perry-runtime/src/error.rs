@@ -178,7 +178,7 @@ pub(crate) fn replace_runtime_source_location(
 /// # Safety
 /// `file_ptr` must point to `file_len` valid bytes, or be null with
 /// `file_len == 0`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_set_call_location(file_ptr: *const u8, file_len: usize, line: u32) {
     if line == 0 || file_ptr.is_null() || file_len == 0 {
         CURRENT_CALL_LOCATION.with(|c| c.set(None));
@@ -371,13 +371,13 @@ pub(crate) unsafe fn error_set_errors(
 }
 
 /// Create a new Error with no message
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_error_new() -> *mut ErrorHeader {
     unsafe { alloc_error(ERROR_KIND_ERROR, b"Error", std::ptr::null_mut(), false) }
 }
 
 /// Create a new Error with a message
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_error_new_with_message(message: *mut StringHeader) -> *mut ErrorHeader {
     unsafe { alloc_error(ERROR_KIND_ERROR, b"Error", message, true) }
 }
@@ -401,7 +401,7 @@ pub(crate) fn js_error_new_with_name_message_bytes(
 }
 
 /// Create a new Error with a message and a cause (raw f64 NaN-boxed)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_error_new_with_cause(
     message: *mut StringHeader,
     cause: f64,
@@ -414,13 +414,13 @@ pub extern "C" fn js_error_new_with_cause(
 }
 
 /// Create a new TypeError with a message
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typeerror_new(message: *mut StringHeader) -> *mut ErrorHeader {
     unsafe { alloc_error(ERROR_KIND_TYPE_ERROR, b"TypeError", message, true) }
 }
 
 /// Create a new TypeError with a message and a cause (raw f64 NaN-boxed).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typeerror_new_with_cause(
     message: *mut StringHeader,
     cause: f64,
@@ -435,7 +435,7 @@ pub extern "C" fn js_typeerror_new_with_cause(
 }
 
 /// Create a new RangeError with a message
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_rangeerror_new(message: *mut StringHeader) -> *mut ErrorHeader {
     unsafe { alloc_error(ERROR_KIND_RANGE_ERROR, b"RangeError", message, true) }
 }
@@ -452,7 +452,7 @@ pub(crate) fn throw_allocation_failed() -> ! {
 }
 
 /// Create a new ReferenceError with a message
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_referenceerror_new(message: *mut StringHeader) -> *mut ErrorHeader {
     unsafe { alloc_error(ERROR_KIND_REFERENCE_ERROR, b"ReferenceError", message, true) }
 }
@@ -490,7 +490,7 @@ fn intern_error_code(code: &str) -> &'static str {
 /// # Safety
 /// `msg_ptr` must point to `msg_len` valid bytes; `code_ptr` must point to
 /// `code_len` valid bytes or be null with `code_len == 0`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_error_value_with_code(
     msg_ptr: *const u8,
     msg_len: usize,
@@ -664,7 +664,7 @@ impl CoreError {
 ///
 /// # Safety
 /// Same pointer validity requirements as [`js_error_value_with_code`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_throw_error_with_code(
     msg_ptr: *const u8,
     msg_len: usize,
@@ -693,7 +693,7 @@ pub unsafe extern "C" fn js_throw_error_with_code(
 /// # Safety
 /// `msg_ptr`/`code_ptr`/`syscall_ptr` must each point to the corresponding
 /// `*_len` valid bytes, or be null with their length `0`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_system_error_value(
     msg_ptr: *const u8,
     msg_len: usize,
@@ -793,25 +793,25 @@ pub fn stub_warn_or_throw(api: &'static str, reason: &'static str, issue: Option
 }
 
 /// Create a new SyntaxError with a message
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_syntaxerror_new(message: *mut StringHeader) -> *mut ErrorHeader {
     unsafe { alloc_error(ERROR_KIND_SYNTAX_ERROR, b"SyntaxError", message, true) }
 }
 
 /// Create a new EvalError with a message
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_evalerror_new(message: *mut StringHeader) -> *mut ErrorHeader {
     unsafe { alloc_error(ERROR_KIND_EVAL_ERROR, b"EvalError", message, true) }
 }
 
 /// Create a new URIError with a message
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_urierror_new(message: *mut StringHeader) -> *mut ErrorHeader {
     unsafe { alloc_error(ERROR_KIND_URI_ERROR, b"URIError", message, true) }
 }
 
 /// Create a new AggregateError with an errors array and a message
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_aggregateerror_new(
     errors: *mut crate::array::ArrayHeader,
     message: *mut StringHeader,
@@ -871,7 +871,7 @@ unsafe fn apply_cause_from_options(error: *mut ErrorHeader, options: f64) {
 /// matching Node's `InstallErrorCause`. Mirrors `apply_cause_from_options`:
 /// reads `options.cause` via the generic getter (works for object literals
 /// and runtime-held options alike) and is a no-op for non-object options.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_error_apply_cause_to_object(
     obj: *mut crate::object::ObjectHeader,
     options: f64,
@@ -899,7 +899,7 @@ pub extern "C" fn js_error_apply_cause_to_object(
 /// #2836: allocate an Error (or native subclass) carrying a `{ cause }`
 /// option read from an arbitrary runtime options value. `kind` selects the
 /// ERROR_KIND_* discriminant so `instanceof TypeError`/etc. keep working.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_error_new_kind_with_options(
     kind: u32,
     message: *mut StringHeader,
@@ -957,12 +957,12 @@ fn coerce_error_message_value(value: f64) -> Option<*mut StringHeader> {
     Some(crate::builtins::js_string_coerce(value))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_error_new_from_value(value: f64) -> *mut ErrorHeader {
     js_error_new_kind_from_value(ERROR_KIND_ERROR, value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_error_new_kind_from_value(kind: u32, value: f64) -> *mut ErrorHeader {
     let (name, resolved_kind) = error_kind_name(kind);
     unsafe {
@@ -973,7 +973,7 @@ pub extern "C" fn js_error_new_kind_from_value(kind: u32, value: f64) -> *mut Er
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_error_new_with_cause_from_value(value: f64, cause: f64) -> *mut ErrorHeader {
     unsafe {
         let ptr = js_error_new_from_value(value);
@@ -982,7 +982,7 @@ pub extern "C" fn js_error_new_with_cause_from_value(value: f64, cause: f64) -> 
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_error_new_kind_with_options_from_value(
     kind: u32,
     value: f64,
@@ -1013,7 +1013,7 @@ pub extern "C" fn js_error_new_kind_with_options_from_value(
 /// codegen-masked `*StringHeader`, which turned an inline SSO message
 /// (`new AggregateError(e, String(n))`) into a garbage address (#11519); it is
 /// now coerced here like every other Error constructor's message.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_aggregateerror_new_full(
     errors: f64,
     message: f64,
@@ -1049,7 +1049,7 @@ pub extern "C" fn js_aggregateerror_new_full(
 /// only for genuine Error instances (any kind: base Error, TypeError, …,
 /// AggregateError, and AssertionError-style objects registered as extending
 /// Error). Plain objects, primitives, and null/undefined return `false`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_error_is_error(value: f64) -> f64 {
     let jsval = crate::value::JSValue::from_bits(value.to_bits());
     if !jsval.is_pointer() {
@@ -1070,7 +1070,7 @@ pub extern "C" fn js_error_is_error(value: f64) -> f64 {
 }
 
 /// Get the message property of an Error
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_error_get_message(error: *mut ErrorHeader) -> *mut StringHeader {
     unsafe {
         if error.is_null() {
@@ -1081,7 +1081,7 @@ pub extern "C" fn js_error_get_message(error: *mut ErrorHeader) -> *mut StringHe
 }
 
 /// Get the name property of an Error
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_error_get_name(error: *mut ErrorHeader) -> *mut StringHeader {
     unsafe {
         if error.is_null() {
@@ -1132,7 +1132,7 @@ pub(crate) unsafe fn js_error_delete_builtin_own_property(error: *mut ErrorHeade
 ///
 /// This is the single choke point: nothing else may read `(*error).stack`
 /// directly, because before this runs it is null.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_error_get_stack(error: *mut ErrorHeader) -> *mut StringHeader {
     unsafe {
         if error.is_null() {
@@ -1148,17 +1148,17 @@ fn throw_builtin_not_constructor(name: &'static str) -> ! {
     crate::exception::throw_core(crate::error::CoreError::type_error(msg))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_throw_symbol_constructor_type_error() -> f64 {
     throw_builtin_not_constructor("Symbol")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_throw_bigint_constructor_type_error() -> f64 {
     throw_builtin_not_constructor("BigInt")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_throw_strict_eval_arguments_syntax_error() -> f64 {
     let message = b"Unexpected eval or arguments in strict mode";
     let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
@@ -1167,7 +1167,7 @@ pub extern "C" fn js_throw_strict_eval_arguments_syntax_error() -> f64 {
 
 /// PerformEval early errors (super outside its context / undeclared private
 /// name in eval code) — a SyntaxError thrown when the eval call evaluates.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_throw_eval_syntax_error(message: f64) -> f64 {
     let message = value_to_lossy_string(message);
     let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
@@ -1179,7 +1179,7 @@ pub extern "C" fn js_throw_eval_syntax_error(message: f64) -> f64 {
 #[used(compiler)]
 static KEEP_JS_THROW_EVAL_SYNTAX_ERROR: extern "C" fn(f64) -> f64 = js_throw_eval_syntax_error;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_throw_restricted_function_property_assignment() -> f64 {
     crate::fs::validate::throw_type_error_with_code(
         "Restricted function property assignment",
@@ -1193,17 +1193,17 @@ pub extern "C" fn js_throw_restricted_function_property_assignment() -> f64 {
 static KEEP_JS_THROW_RESTRICTED_FN_PROP_ASSIGN: extern "C" fn() -> f64 =
     js_throw_restricted_function_property_assignment;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_throw_math_constructor_type_error() -> f64 {
     throw_builtin_not_constructor("Math")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_throw_json_constructor_type_error() -> f64 {
     throw_builtin_not_constructor("JSON")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_throw_illegal_constructor_type_error() -> f64 {
     // Node: `TypeError [ERR_ILLEGAL_CONSTRUCTOR]: Illegal constructor`. The
     // code is a static string: the registered-code throw every runtime coded
@@ -1226,7 +1226,7 @@ fn value_to_lossy_string(value: f64) -> String {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_throw_type_error_const_assignment(name: f64) -> f64 {
     let name = value_to_lossy_string(name);
     let msg = if name.is_empty() {
@@ -1238,7 +1238,7 @@ pub extern "C" fn js_throw_type_error_const_assignment(name: f64) -> f64 {
     crate::exception::throw_core(crate::error::CoreError::type_error(msg_str))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_throw_reference_error_unresolvable_assignment(name: f64) -> f64 {
     let name = value_to_lossy_string(name);
     let msg = if name.is_empty() {
@@ -1262,7 +1262,7 @@ fn throw_reference_error_message(message: &'static [u8]) -> ! {
 /// for legacy unnamed box reads).
 /// Message matches V8/Node byte-for-byte: `Cannot access 'x' before
 /// initialization`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_throw_reference_error_tdz(name: f64) -> f64 {
     let unnamed = name.to_bits() == crate::value::TAG_UNDEFINED;
     let name = value_to_lossy_string(name);
@@ -1281,7 +1281,7 @@ pub extern "C" fn js_throw_reference_error_tdz(name: f64) -> f64 {
 #[used(compiler)]
 static KEEP_JS_THROW_REFERENCE_ERROR_TDZ: extern "C" fn(f64) -> f64 = js_throw_reference_error_tdz;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_throw_reference_error_unresolved_get() -> f64 {
     throw_reference_error_message(b"identifier is not defined")
 }
@@ -1292,7 +1292,7 @@ pub use global_ref::{
     js_global_update,
 };
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_throw_reference_error_unresolved_assignment() -> f64 {
     throw_reference_error_message(b"assignment to undeclared variable")
 }
@@ -1303,7 +1303,7 @@ pub extern "C" fn js_throw_reference_error_unresolved_assignment() -> f64 {
 /// `Reference.[[Base]]` carries `thisValue` with `IsSuperReference` true, so
 /// the `delete` algorithm throws before attempting the delete). The args are
 /// evaluated for their side effects first by codegen.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_throw_reference_error_super_delete() -> f64 {
     throw_reference_error_message(b"Unsupported reference to 'super'")
 }
@@ -1312,7 +1312,7 @@ pub extern "C" fn js_throw_reference_error_super_delete() -> f64 {
 /// uninitialized; the implicit `return this` (or any `this` access) throws a
 /// ReferenceError per ECMAScript. Refs class/subclass/builtin-objects/*/
 /// super-must-be-called.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_throw_reference_error_this_before_super() -> f64 {
     throw_reference_error_message(
         b"Must call super constructor in derived class before accessing 'this' or returning from derived constructor",
@@ -1471,7 +1471,7 @@ use capture_stack::install_lazy_stack_accessor;
 ///
 /// Capture the source frames at this call and install a non-enumerable lazy
 /// accessor. Formatting and `Error.prepareStackTrace` lookup happen on read.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_error_capture_stack_trace(target: f64, _constructor_opt: f64) -> f64 {
     #[cfg(perry_contract_checks)]
     crate::contracts::runtime_write_named(
@@ -1521,7 +1521,7 @@ unsafe fn read_string_header_owned(ptr: *const StringHeader) -> String {
 /// `"{name}: {message}"`. Previously errors fell back to `Object.prototype`'s
 /// `"[object Object]"` for both explicit `e.toString()` and string coercion
 /// (`String(e)`, template literals), diverging from Node byte-for-byte (#2135).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_error_to_string(error: *mut ErrorHeader) -> *mut StringHeader {
     unsafe {
         // Each property read allocates its key, and `error` is a bare pointer.
@@ -1565,7 +1565,7 @@ unsafe fn error_to_string_part(
 }
 
 /// Get the cause property of an Error (raw f64 NaN-boxed value)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_error_get_cause(error: *mut ErrorHeader) -> f64 {
     unsafe {
         const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -1595,7 +1595,7 @@ pub extern "C" fn js_error_get_cause(error: *mut ErrorHeader) -> f64 {
 /// `POINTER_TAG` re-tag reconstitutes the real array — or a null receiver that
 /// `for…of` rejects as not-iterable, exactly as the dynamic property read
 /// would have.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_error_get_errors(error: *mut ErrorHeader) -> *mut crate::array::ArrayHeader {
     unsafe {
         if error.is_null() {
@@ -1632,7 +1632,7 @@ pub extern "C" fn js_error_get_errors(error: *mut ErrorHeader) -> *mut crate::ar
 }
 
 /// Get the error kind discriminator (TypeError, RangeError, etc.)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_error_get_kind(error: *mut ErrorHeader) -> u32 {
     unsafe {
         if error.is_null() {
@@ -1660,7 +1660,7 @@ pub extern "C" fn js_error_get_kind(error: *mut ErrorHeader) -> u32 {
 /// `prop_name_ptr` / `prop_name_len` carry the static property name.
 /// `C-unwind` is required because `js_throw` may use the system-unwinder
 /// fallback to reach generated code's landing pad.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_throw_type_error_property_access(
     receiver_is_null: u32,
     prop_name_ptr: *const u8,
@@ -1707,7 +1707,7 @@ pub extern "C-unwind" fn js_throw_type_error_property_access(
 /// `receiver_kind_*` carries a short label (`"string"` / `"number"` /
 /// `"boolean"` / `"bigint"`) used for the diagnostic; pass null/0
 /// to omit it. `prop_name_*` carries the called method name.
-#[no_mangle]
+#[unsafe(no_mangle)]
 // This helper is called both directly from generated code and from the native
 // method-dispatch tower. A generated `try` catches its TypeError through the
 // system unwinder when the fast exception walker declines across separately
@@ -1760,7 +1760,7 @@ pub extern "C-unwind" fn js_throw_type_error_not_a_function(
 /// `C-unwind` is required because this generated-code boundary can propagate
 /// that catchable exception through the system unwinder. Plain `extern "C"`
 /// turns the throw into `panic_cannot_unwind` with the debug runtime.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_throw_not_a_constructor() -> f64 {
     let msg = b"is not a constructor";
     let msg_str = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
@@ -1784,7 +1784,7 @@ const _: extern "C-unwind" fn() -> f64 = js_throw_not_a_constructor;
 ///   0 → "Cannot assign to read only property '<key>' of object" (writable:false / frozen overwrite)
 ///   1 → "Cannot add property '<key>', object is not extensible"  (sealed / preventExtensions / frozen new key)
 ///   2 → "Cannot delete property '<key>' of #<Object>"             (sealed / frozen delete)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_throw_type_error_immutable_write(
     kind: u32,
     key_ptr: *const u8,
@@ -1813,7 +1813,7 @@ pub extern "C" fn js_throw_type_error_immutable_write(
 
 /// Convenience wrapper for the runtime — accepts the key as a
 /// Rust `&str` and re-routes through the FFI throw helper above. Not
-/// `#[no_mangle]` because callers are runtime modules, not codegen.
+/// `#[unsafe(no_mangle)]` because callers are runtime modules, not codegen.
 pub(crate) fn throw_immutable_write(kind: u32, key: &str) -> ! {
     js_throw_type_error_immutable_write(kind, key.as_ptr(), key.len())
 }
@@ -1876,7 +1876,7 @@ unsafe fn constructor_display_name(obj: *const crate::ObjectHeader) -> Option<St
 }
 
 // #2836/#2838/#2904: keep the codegen-emitted error FFIs alive through the
-// auto-optimize whole-program-bitcode link. These `#[no_mangle]` fns are
+// auto-optimize whole-program-bitcode link. These `#[unsafe(no_mangle)]` fns are
 // reachable only from generated `.o`; without `#[used]` anchors the
 // internalize+dead-strip pass drops them and the default `perry file.ts -o`
 // link fails (see project_auto_optimize_keepalive_3320).

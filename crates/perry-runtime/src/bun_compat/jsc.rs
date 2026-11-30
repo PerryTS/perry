@@ -32,7 +32,7 @@ fn nested(target: &RuntimeHandle<'_>, name: &str, value: &RuntimeHandle<'_>) {
 
 /// Bun's optional compatibility argument is accepted and ignored. Taking a
 /// snapshot does not collect; users can call `Bun.gc(true)` before comparing.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_jsc_heap_stats(_compatibility: f64) -> f64 {
     let stats = crate::gc::heap_stats();
     let scope = RuntimeHandleScope::new();

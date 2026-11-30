@@ -435,7 +435,7 @@ fn a_packet_birth_names_a_plain_array() {
     let ast = perry_parser::parse_typescript(src, "t.ts").unwrap();
     let hir = perry_hir::lower_module(&ast, "t", "t.ts").unwrap();
     let id = hir.functions.iter().find(|f| f.name == "make").unwrap().id;
-    let mut g = crate::gen::Gen::new(vec![("t.ts", &hir)], false, false);
+    let mut g = crate::r#gen::Gen::new(vec![("t.ts", &hir)], false, false);
     g.m.packets_enabled = true;
     g.m.array_reps = true;
     g.register_all();

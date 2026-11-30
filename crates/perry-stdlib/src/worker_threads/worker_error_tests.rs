@@ -1,7 +1,7 @@
 use super::*;
 use perry_runtime::gc::RuntimeHandleScope;
 
-extern "C" {
+unsafe extern "C" {
     fn js_shape_run_static_seed();
 }
 

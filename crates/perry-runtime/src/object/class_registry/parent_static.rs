@@ -53,7 +53,7 @@ pub(crate) fn register_class(class_id: u32, parent_class_id: u32) {
 /// Codegen now emits one call to this function per inheriting class
 /// in the entry-block init prelude (after `__perry_init_strings_*`),
 /// so the registry chain is fully populated before any user code runs.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_class_parent(class_id: u32, parent_class_id: u32) {
     if parent_class_id != 0 {
         register_class(class_id, parent_class_id);
@@ -111,7 +111,7 @@ pub(crate) fn dynamic_value_class_id(value: f64) -> u32 {
 /// Self-registration (`parent_cid == class_id`) is rejected so a
 /// recursive helper that returns its receiver can't create a cycle — and the
 /// VALUE stash below applies the same rejection (`is_self_heritage_value`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_class_parent_dynamic(class_id: u32, parent_value: f64) {
     register_class_parent_dynamic(class_id, parent_value, true);
     // ClassDefinitionEvaluation fixes the instance prototype edge now,
@@ -479,7 +479,7 @@ pub(crate) fn class_object_owns_key_bytes(
 /// like `_suffix` in `extends _suffix.default` is not in scope). Returns
 /// `undefined` when nothing was stashed for this class id — the caller then
 /// falls back to re-evaluating its extends expression.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_get_dynamic_parent_value(class_id: u32) -> f64 {
     // #9364: while a per-evaluation class OBJECT's constructor is being
     // replayed, THAT evaluation's pinned heritage is the answer. The stash
@@ -537,7 +537,7 @@ pub(crate) fn template_dynamic_parent_value(class_id: u32) -> f64 {
 /// mirror this also used to write; the descriptor kind is the only record.
 /// Called by codegen right after `js_object_alloc` in the `ClassExprFresh`
 /// lowering.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_mark_class(obj: i64) {
     if obj != 0 {
         unsafe {
@@ -616,7 +616,7 @@ pub fn is_class_object_value(value: f64) -> bool {
 /// #1788: register a class STATIC method (`perry_static_*`, no `this` param)
 /// in `CLASS_STATIC_METHODS`, keyed by the (template) class_id. Emitted by
 /// codegen at module init alongside the instance-method vtable registration.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_class_static_method(
     class_id: i64,
     name_ptr: *const u8,
@@ -654,7 +654,7 @@ pub unsafe extern "C" fn js_register_class_static_method(
 /// Its arity, length and strictness are facts of that info; its name and source
 /// were registered on the code.
 /// Emitted at module init after `js_register_class_static_method`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_class_static_method_entry(
     class_id: i64,
     name_ptr: *const u8,
@@ -729,7 +729,7 @@ fn property_key_bytes(property_key: f64) -> Option<Vec<u8>> {
 /// method like any other: `entry` is the `JsFunctionInfo` of its
 /// closure-convention entry (`<body>__clo`), the body of its own function object, whose `name` is the
 /// key.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn js_register_class_computed_method(
     class_id: i64,
@@ -883,7 +883,7 @@ pub unsafe extern "C" fn js_register_class_computed_method(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_class_computed_accessor(
     class_id: i64,
     key: f64,
@@ -1354,7 +1354,7 @@ pub(crate) unsafe fn nm_static_buffer_proto_chain(
 /// the method. On miss returns the
 /// receiver unchanged — preserving the prior "yield the class ref for a
 /// chained call during module init" behavior for genuinely-absent methods.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_class_static_method_call(
     receiver: f64,
     name_ptr: *const u8,

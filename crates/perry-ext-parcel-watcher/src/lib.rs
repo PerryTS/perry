@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, Once};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-extern "C" {
+unsafe extern "C" {
     fn js_get_string_pointer_unified(value: f64) -> i64;
 }
 
@@ -587,7 +587,7 @@ fn fire_error(id: u64, message: &str) -> bool {
 }
 
 /// Drain OS watcher events and invoke subscription callbacks on the JS thread.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_parcel_watcher_process_pending() -> i32 {
     let now = Instant::now();
     let ready = {
@@ -670,7 +670,7 @@ pub extern "C" fn js_parcel_watcher_process_pending() -> i32 {
 }
 
 /// Return non-zero while a live subscription owns an OS watcher.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_parcel_watcher_has_active() -> i32 {
     SUBSCRIPTIONS
         .lock()
@@ -679,7 +679,7 @@ pub extern "C" fn js_parcel_watcher_has_active() -> i32 {
 }
 
 /// Test/gate probe proving events came from notify's native backend.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_parcel_watcher_native_event_count() -> f64 {
     NATIVE_EVENT_COUNT.load(Ordering::Relaxed) as f64
 }
@@ -690,7 +690,7 @@ pub extern "C" fn js_parcel_watcher_native_event_count() -> f64 {
 ///
 /// `dir` must be null or point to a live Perry string header, and `callback`
 /// and `options` must be values produced by the Perry runtime.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_parcel_watcher_subscribe(
     dir: *const StringHeader,
     callback: i64,
@@ -781,7 +781,7 @@ pub unsafe extern "C" fn js_parcel_watcher_subscribe(
 ///
 /// `dir` must be null or point to a live Perry string header, and `callback`
 /// and `options` must be values produced by the Perry runtime.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_parcel_watcher_unsubscribe(
     dir: *const StringHeader,
     callback: i64,
@@ -837,7 +837,7 @@ fn snapshot_options(options: f64) -> Result<(WatchOptionsKey, IgnoreMatcher), St
 ///
 /// Both string pointers must be null or point to live Perry string headers,
 /// and `options` must be a value produced by the Perry runtime.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_parcel_watcher_write_snapshot(
     dir: *const StringHeader,
     snapshot_path: *const StringHeader,
@@ -878,7 +878,7 @@ pub unsafe extern "C" fn js_parcel_watcher_write_snapshot(
 ///
 /// Both string pointers must be null or point to live Perry string headers,
 /// and `options` must be a value produced by the Perry runtime.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_parcel_watcher_get_events_since(
     dir: *const StringHeader,
     snapshot_path: *const StringHeader,

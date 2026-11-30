@@ -164,7 +164,7 @@ thread_local! { static VALUE: std::cell::Cell<i32> = const { std::cell::Cell::ne
 perry-runtime = { path = "../perry-runtime" }
 "#,
         r#"
-#[no_mangle] pub extern "C" fn runtime_set(value: i32) { perry_runtime::set(value); }
+#[unsafe(no_mangle)] pub extern "C" fn runtime_set(value: i32) { perry_runtime::set(value); }
 "#,
     );
     write_crate(
@@ -177,7 +177,7 @@ perry-runtime = { path = "../perry-runtime" }
 perry-runtime = { path = "../perry-runtime", features = ["stdlib"] }
 "#,
         r#"
-#[no_mangle] pub extern "C" fn stdlib_get() -> i32 { perry_runtime::get() }
+#[unsafe(no_mangle)] pub extern "C" fn stdlib_get() -> i32 { perry_runtime::get() }
 "#,
     );
     write_crate(

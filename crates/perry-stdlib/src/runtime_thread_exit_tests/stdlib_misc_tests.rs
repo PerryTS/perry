@@ -59,7 +59,7 @@ fn thread_exit_releases_the_threads_tls_server_listener_and_once_entries() {
 #[cfg(feature = "crypto")]
 #[test]
 fn thread_exit_releases_the_threads_crypto_key_entries() {
-    extern "C" {
+    unsafe extern "C" {
         fn perry_test_11471_register_crypto_key() -> usize;
         fn perry_test_11471_crypto_key_registered(buf_addr: usize) -> bool;
     }

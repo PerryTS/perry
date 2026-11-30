@@ -10,8 +10,8 @@
 //! - builtin data structures (arrays, maps, sets, promises …): modeled flows;
 //! - everything else fails closed (operands escape, result ⊤).
 
-use crate::gen::{variant_name, Fx, Gen};
 use crate::model::*;
+use crate::r#gen::{variant_name, Fx, Gen};
 use perry_hir::{Expr, Stmt};
 
 #[path = "gen/accessor_descriptor.rs"]

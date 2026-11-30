@@ -5,7 +5,7 @@ use super::*;
 /// Supports HMAC and ECDSA NIST curves. HMAC reads the hash from the
 /// CryptoKey's stored material; ECDSA expects a private key produced by
 /// `generateKey` or `importKey`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_webcrypto_sign(
     algo_bits: f64,
     key_bits: f64,
@@ -228,7 +228,7 @@ pub unsafe extern "C" fn js_webcrypto_sign(
 }
 
 /// `crypto.subtle.verify(algorithm, key, signature, data)` → Promise<boolean>
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_webcrypto_verify(
     algo_bits: f64,
     key_bits: f64,

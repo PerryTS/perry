@@ -282,7 +282,7 @@ pub(crate) fn boxed_primitive_to_string_tag(value: f64) -> Option<&'static str> 
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_boxed_number_new(value: f64) -> f64 {
     let obj = crate::object::js_object_alloc(CLASS_ID_BOXED_NUMBER, 0);
     // `new Number()` (no args) is spec'd to box +0, not NaN, but `Number(undefined)`
@@ -304,7 +304,7 @@ pub extern "C" fn js_boxed_number_new(value: f64) -> f64 {
 /// still box to `"undefined"`, distinct from the no-arg `""` default. Both
 /// would otherwise collapse to the same NaN-boxed `undefined` bits and be
 /// indistinguishable here.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_boxed_string_new(value: f64, has_arg: i32) -> f64 {
     let obj = crate::object::js_object_alloc(CLASS_ID_BOXED_STRING, 0);
     // #6949(b): both branches below allocate — `js_string_from_bytes` for the
@@ -345,7 +345,7 @@ pub extern "C" fn js_boxed_string_new(value: f64, has_arg: i32) -> f64 {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_boxed_boolean_new(value: f64) -> f64 {
     let obj = crate::object::js_object_alloc(CLASS_ID_BOXED_BOOLEAN, 0);
     let boxed =
@@ -355,7 +355,7 @@ pub extern "C" fn js_boxed_boolean_new(value: f64) -> f64 {
     crate::value::js_nanbox_pointer(obj as i64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_boxed_bigint_new(value: f64) -> f64 {
     let obj = crate::object::js_object_alloc(CLASS_ID_BOXED_BIGINT, 0);
     register_boxed_primitive_payload(obj, value);
@@ -363,7 +363,7 @@ pub extern "C" fn js_boxed_bigint_new(value: f64) -> f64 {
     crate::value::js_nanbox_pointer(obj as i64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_boxed_symbol_new(value: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);

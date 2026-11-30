@@ -2172,6 +2172,7 @@ pub(super) fn native_method(
                     ret,
                     site: call2,
                     region: m.calls[call as usize].region,
+                    fwd_of: None,
                 },
                 move |m, tg, call2| m.cons(tg, Cons::Call { call: call2 }),
             );
@@ -2380,7 +2381,7 @@ fn chain_writes(
     let first = m
         .native_writes
         .iter()
-        .filter(|(&(t, k), _)| !op(t) && holder(t) && keyed(k))
+        .filter(|&(&(t, k), _)| !op(t) && holder(t) && keyed(k))
         .map(|(_, w)| w.reason)
         .chain(direct)
         .min();

@@ -428,7 +428,7 @@ fn process_exec_argv_value() -> f64 {
     static EXEC_ARGV: OnceLock<Vec<String>> = OnceLock::new();
     let values = crate::once_init::get_or_init(&EXEC_ARGV, || {
         let raw = std::env::var("PERRY_PROCESS_EXEC_ARGV").unwrap_or_else(|_| "[]".to_string());
-        std::env::remove_var("PERRY_PROCESS_EXEC_ARGV");
+        unsafe { std::env::remove_var("PERRY_PROCESS_EXEC_ARGV") };
         serde_json::from_str(&raw).unwrap_or_default()
     });
     crate::realm_decl! { birth crate::array::realm_string_array(&values.iter().map(String::as_str).collect::<Vec<_>>(), false); realm { process.execArgv, value = dynamic, elements = string; "node:process.execArgv", value = dynamic, elements = string; } }
@@ -567,7 +567,7 @@ pub(crate) fn get_rss_bytes() -> u64 {
     ))]
     {
         use std::mem;
-        extern "C" {
+        unsafe extern "C" {
             fn mach_task_self() -> u32;
             fn task_info(
                 target_task: u32,
@@ -640,7 +640,7 @@ pub(crate) fn get_rss_bytes() -> u64 {
             pagefile_usage: usize,
             peak_pagefile_usage: usize,
         }
-        extern "system" {
+        unsafe extern "system" {
             fn GetCurrentProcess() -> isize;
             fn K32GetProcessMemoryInfo(
                 process: isize,

@@ -237,11 +237,11 @@ fn every_verdict_reason_has_a_cause() {
 }
 
 macro_rules! cause_test {
-    (unseen $name:ident, $cause:literal, $kind:literal, $key:literal, $src:expr) => {
+    (unseen $name:ident, $cause:literal, $kind:literal, $key:literal, $src:expr_2021) => {
         // The program loads an unseen module: `hostFn` is its function.
         cause_test!($name, $cause, $kind, $key, &unseen($src));
     };
-    ($name:ident, $cause:literal, $kind:literal, $key:literal, $src:expr) => {
+    ($name:ident, $cause:literal, $kind:literal, $key:literal, $src:expr_2021) => {
         #[test]
         fn $name() {
             let pf = whole($src);
@@ -258,7 +258,7 @@ macro_rules! cause_test {
 
 /// A legacy verdict names the failed obligation (its operands are known).
 macro_rules! verdict_test {
-    ($name:ident, $cause:ident, $key:literal, $src:expr) => {
+    ($name:ident, $cause:ident, $key:literal, $src:expr_2021) => {
         #[test]
         fn $name() {
             let pf = whole($src);

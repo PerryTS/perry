@@ -197,7 +197,7 @@ thread_local! {
 macro_rules! per_test_global {
     ($(
         $(#[$attr:meta])*
-        $vis:vis static $name:ident : $ty:ty = $init:expr
+        $vis:vis static $name:ident : $ty:ty = $init:expr_2021
     );+ $(;)?) => {$(
         #[cfg(not(test))]
         $(#[$attr])*

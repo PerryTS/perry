@@ -301,11 +301,14 @@ const CHECKED_PARENT: u32 = 60_282;
 static EMPTY_KEYS: [crate::object::layout_desc::PerryLayoutKey; 0] = [];
 static EMPTY_INDEX: [u32; 1] = [u32::MAX];
 #[used(linker)]
-#[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_layouts")]
-#[cfg_attr(target_os = "windows", link_section = ".perrylay$m")]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__DATA,__perry_layouts")
+)]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perrylay$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
-    link_section = "perry_layouts"
+    unsafe(link_section = "perry_layouts")
 )]
 static mut CHECKED_LAYOUT: crate::object::layout_desc::PerryLayoutDesc =
     crate::object::layout_desc::PerryLayoutDesc {

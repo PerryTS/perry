@@ -134,7 +134,7 @@ fn crc32_bytes_with_seed(data: &[u8], seed: u32) -> u32 {
 /// Buffer/TypedArray); the pointer is recovered via `js_get_string_pointer_unified`.
 /// `opts` is the raw NaN-boxed options value (or `undefined`); an out-of-range
 /// `{ level }` throws `RangeError` before any compression runs (#2935).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_gzip_sync(data_bits: i64, opts: f64) -> f64 {
     stream::js_zlib_validate_options(opts, 9); // gzip needs windowBits >= 9 (#3662)
     stream::js_zlib_validate_buffer_arg(data_bits); // options validate before the buffer
@@ -150,7 +150,7 @@ pub unsafe extern "C" fn js_zlib_gzip_sync(data_bits: i64, opts: f64) -> f64 {
 /// # Safety
 ///
 /// See `js_zlib_gunzip_sync_options` for the data argument contract.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_gunzip_sync(data_bits: i64) -> f64 {
     js_zlib_gunzip_sync_options(
         data_bits,
@@ -163,7 +163,7 @@ pub unsafe extern "C" fn js_zlib_gunzip_sync(data_bits: i64) -> f64 {
 /// # Safety
 ///
 /// `data_bits` is the raw NaN-box bit pattern of the data argument (#2935).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_gunzip_sync_options(data_bits: i64, opts: f64) -> f64 {
     let roots = perry_ffi::TransientRootScope::enter();
     let data = roots.root_nanbox(f64::from_bits(data_bits as u64));
@@ -186,7 +186,7 @@ pub unsafe extern "C" fn js_zlib_gunzip_sync_options(data_bits: i64, opts: f64) 
 /// `data_bits` is the raw NaN-box bit pattern of the data argument; `opts` is
 /// the raw NaN-boxed options value. An out-of-range `{ level }` throws
 /// `RangeError` before any compression runs (#2935).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_deflate_sync(data_bits: i64, opts: f64) -> f64 {
     let roots = perry_ffi::TransientRootScope::enter();
     let data = roots.root_nanbox(f64::from_bits(data_bits as u64));
@@ -216,7 +216,7 @@ pub unsafe extern "C" fn js_zlib_deflate_sync(data_bits: i64, opts: f64) -> f64 
 /// # Safety
 ///
 /// `data_bits` is the raw NaN-box bit pattern of the data argument (#2935).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_inflate_sync(data_bits: i64, opts: f64) -> f64 {
     let roots = perry_ffi::TransientRootScope::enter();
     let data = roots.root_nanbox(f64::from_bits(data_bits as u64));
@@ -250,7 +250,7 @@ pub unsafe extern "C" fn js_zlib_inflate_sync(data_bits: i64, opts: f64) -> f64 
 /// cleanly and misread the argument.
 ///
 /// #4917: honor `options.level`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_deflate_raw_sync(data_value: f64, opts: f64) -> f64 {
     stream::js_zlib_validate_options(opts, 8);
     let data_bits = data_value.to_bits() as i64;
@@ -267,7 +267,7 @@ pub unsafe extern "C" fn js_zlib_deflate_raw_sync(data_value: f64, opts: f64) ->
 /// # Safety
 ///
 /// See `js_zlib_inflate_raw_sync_options` for the data argument contract.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_inflate_raw_sync(data_value: f64) -> f64 {
     js_zlib_inflate_raw_sync_options(
         data_value,
@@ -280,7 +280,7 @@ pub unsafe extern "C" fn js_zlib_inflate_raw_sync(data_value: f64) -> f64 {
 /// # Safety
 ///
 /// See `js_zlib_deflate_raw_sync` on the `DOUBLE` ABI.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_inflate_raw_sync_options(data_value: f64, opts: f64) -> f64 {
     let roots = perry_ffi::TransientRootScope::enter();
     let data = roots.root_nanbox(data_value);
@@ -301,7 +301,7 @@ pub unsafe extern "C" fn js_zlib_inflate_raw_sync_options(data_value: f64, opts:
 /// # Safety
 ///
 /// `data_value` must be a valid NaN-boxed string, Buffer, or TypedArray value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_unzip_sync(data_value: f64) -> f64 {
     let data_bits = data_value.to_bits() as i64;
     stream::js_zlib_validate_buffer_arg(data_bits);
@@ -317,9 +317,9 @@ pub unsafe extern "C" fn js_zlib_unzip_sync(data_value: f64) -> f64 {
 /// # Safety
 ///
 /// Both arguments must be valid NaN-boxed JavaScript values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_crc32(data_value: f64, seed: f64) -> f64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_zlib_validate_crc32_args(data: f64, seed: f64) -> u32;
     }
     let roots = perry_ffi::TransientRootScope::enter();
@@ -342,7 +342,7 @@ pub unsafe extern "C" fn js_zlib_crc32(data_value: f64, seed: f64) -> f64 {
 ///
 /// # Safety
 /// `data_value` and `callback_value` are raw NaN-boxed JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_gzip(data_value: f64, options: f64, callback_value: f64) {
     stream::queue_one_shot_callback(data_value, options, callback_value, stream::Codec::Gzip);
 }
@@ -351,7 +351,7 @@ pub unsafe extern "C" fn js_zlib_gzip(data_value: f64, options: f64, callback_va
 ///
 /// # Safety
 /// `data_value` and `callback_value` are raw NaN-boxed JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_gunzip(data_value: f64, options: f64, callback_value: f64) {
     stream::queue_one_shot_callback(data_value, options, callback_value, stream::Codec::Gunzip);
 }
@@ -360,7 +360,7 @@ pub unsafe extern "C" fn js_zlib_gunzip(data_value: f64, options: f64, callback_
 ///
 /// # Safety
 /// `data_value` and `callback_value` are raw NaN-boxed JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_deflate(data_value: f64, options: f64, callback_value: f64) {
     stream::queue_one_shot_callback(data_value, options, callback_value, stream::Codec::Deflate);
 }
@@ -369,7 +369,7 @@ pub unsafe extern "C" fn js_zlib_deflate(data_value: f64, options: f64, callback
 ///
 /// # Safety
 /// `data_value` and `callback_value` are raw NaN-boxed JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_inflate(data_value: f64, options: f64, callback_value: f64) {
     stream::queue_one_shot_callback(data_value, options, callback_value, stream::Codec::Inflate);
 }
@@ -378,7 +378,7 @@ pub unsafe extern "C" fn js_zlib_inflate(data_value: f64, options: f64, callback
 ///
 /// # Safety
 /// `data_value` and `callback_value` are raw NaN-boxed JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_deflate_raw(data_value: f64, options: f64, callback_value: f64) {
     stream::queue_one_shot_callback(
         data_value,
@@ -392,7 +392,7 @@ pub unsafe extern "C" fn js_zlib_deflate_raw(data_value: f64, options: f64, call
 ///
 /// # Safety
 /// `data_value` and `callback_value` are raw NaN-boxed JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_inflate_raw(data_value: f64, options: f64, callback_value: f64) {
     stream::queue_one_shot_callback(
         data_value,
@@ -406,7 +406,7 @@ pub unsafe extern "C" fn js_zlib_inflate_raw(data_value: f64, options: f64, call
 ///
 /// # Safety
 /// `data_value` and `callback_value` are raw NaN-boxed JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_unzip(data_value: f64, options: f64, callback_value: f64) {
     stream::queue_one_shot_callback(data_value, options, callback_value, stream::Codec::Unzip);
 }
@@ -420,7 +420,7 @@ pub unsafe extern "C" fn js_zlib_unzip(data_value: f64, options: f64, callback_v
 /// # Safety
 /// `name` must be valid for `name_len` bytes; `owner` is the subclass
 /// instance and `opts` a raw NaN-boxed JS value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_zlib_subclass_init(
     name: *const u8,
     name_len: usize,
@@ -461,7 +461,7 @@ pub unsafe extern "C" fn js_ext_zlib_subclass_init(
 /// # Safety
 /// `method` and `args` must be valid for their corresponding lengths. Every
 /// argument is a raw NaN-boxed JS value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_zlib_native_dispatch(
     method: *const u8,
     method_len: usize,

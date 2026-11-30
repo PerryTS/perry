@@ -521,7 +521,7 @@ fn apply_styles(text: &str, styles: &[AnsiStyle]) -> String {
     out
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_style_text(format: f64, text: f64, options: f64) -> f64 {
     let styles = format_styles(format);
     let Some(text) = js_string_content(text) else {

@@ -20,7 +20,7 @@ pub(crate) fn scan_macos_button_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<
     });
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
 }
@@ -101,7 +101,7 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
         let handle = super::register_widget(view);
         #[cfg(feature = "geisterhand")]
         {
-            extern "C" {
+            unsafe extern "C" {
                 fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
             }
             perry_geisterhand_register(handle, 0, 0, on_press, label_ptr);

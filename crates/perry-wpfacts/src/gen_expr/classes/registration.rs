@@ -1,7 +1,7 @@
 //! What a class definition registers: its dynamic parent, its captures and its computed members.
 
-use crate::gen::{Fx, Gen};
 use crate::model::*;
+use crate::r#gen::{Fx, Gen};
 use perry_hir::Expr;
 
 impl<'a> Gen<'a> {
@@ -150,9 +150,9 @@ impl<'a> Gen<'a> {
                 // of the key value when the class is defined.
                 let key_value = self.expr(fx, key_expr);
                 self.to_property_key(key_value);
-                // Under a constant key it is that key's accessor, installed
-                // with the class (`Gen::named_computed`).
-                let named = !*is_static && self.const_key(mi, key_expr).is_some();
+                // Under a key that names one property key it is that key's
+                // accessor, installed with the class (`Gen::named_computed`).
+                let named = self.accessor_key(mi, key_expr).is_some();
                 let publish = |g: &mut Self| {
                     if let (false, Some(tm)) = (named, g.resolve_class_name(mi, class_name)) {
                         g.computed_accessor(mi, tm, *is_static, getter_name, setter_name);

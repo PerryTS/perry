@@ -59,7 +59,7 @@ unsafe fn block_list<'a>(handle: i64) -> &'a mut BlockListState {
 
 fn throw_miss<T>(miss: PayloadMiss) -> T {
     #[cfg(panic = "abort")]
-    extern "C" {
+    unsafe extern "C" {
         fn js_throw_error_with_code(
             msg: *const u8,
             msg_len: usize,
@@ -69,7 +69,7 @@ fn throw_miss<T>(miss: PayloadMiss) -> T {
         ) -> !;
     }
     #[cfg(not(panic = "abort"))]
-    extern "C-unwind" {
+    unsafe extern "C-unwind" {
         fn js_throw_error_with_code(
             msg: *const u8,
             msg_len: usize,
@@ -85,7 +85,7 @@ fn throw_miss<T>(miss: PayloadMiss) -> T {
     unsafe { js_throw_error_with_code(text.as_ptr(), text.len(), std::ptr::null(), 0, 1) }
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_get_string_pointer_unified(value: f64) -> i64;
     fn js_array_is_array(value: f64) -> f64;
     fn js_json_parse(text: *const StringHeader) -> JsValue;
@@ -374,7 +374,7 @@ fn parse_ip_string(value: &str, family: Option<&str>) -> Option<IpAddr> {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_block_list_new() -> i64 {
     handle_from_value(unsafe {
         np::alloc_in(
@@ -388,12 +388,12 @@ pub unsafe extern "C" fn js_net_block_list_new() -> i64 {
     .unwrap_or(0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ext_net_is_block_list_handle(handle: i64) -> i32 {
     np::lifecycle(boxed_handle(handle), &BLOCK_LIST).is_ok() as i32
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_block_list_is_block_list(value: f64) -> f64 {
     js_bool(np::lifecycle(value, &BLOCK_LIST).is_ok())
 }
@@ -401,7 +401,7 @@ pub extern "C" fn js_net_block_list_is_block_list(value: f64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_block_list_add_address(
     handle: i64,
     address_ptr: i64,
@@ -416,7 +416,7 @@ pub unsafe extern "C" fn js_net_block_list_add_address(
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_block_list_add_range(
     handle: i64,
     start_ptr: i64,
@@ -433,7 +433,7 @@ pub unsafe extern "C" fn js_net_block_list_add_range(
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_block_list_add_subnet(
     handle: i64,
     address_ptr: i64,
@@ -483,7 +483,7 @@ unsafe fn socket_address_ip(value: f64) -> Option<IpAddr> {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_block_list_check(
     handle: i64,
     address_ptr: i64,
@@ -554,12 +554,12 @@ unsafe fn block_list_check_boxed(receiver: f64, address: f64, family: f64) -> f6
     block_list_check_ip(handle_from_value(receiver.get()).unwrap_or(0), ip)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_block_list_to_json(handle: i64) -> f64 {
     f64::from_bits(JsValue::from_object_ptr(block_list_rules_array(handle)).bits())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_block_list_rules(handle: i64) -> *mut ArrayHeader {
     block_list_rules_array(handle)
 }
@@ -567,7 +567,7 @@ pub extern "C" fn js_net_block_list_rules(handle: i64) -> *mut ArrayHeader {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_block_list_from_json(handle: i64, value: f64) -> f64 {
     let scope = TransientRootScope::enter();
     let receiver = scope.root_addr(handle);
@@ -649,7 +649,7 @@ fn socket_address_new(address: IpAddr, port: u16, flowlabel: u32) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_address_new(options: f64) -> i64 {
     let scope = TransientRootScope::enter();
     let options = scope.root_nanbox(options);
@@ -703,12 +703,12 @@ pub unsafe extern "C" fn js_net_socket_address_new(options: f64) -> i64 {
 // Check the boxed JS value before touching its payload; numbers must never
 // be converted into addresses. This shares the family/lifecycle admission
 // used by BlockList without changing the internal raw-handle ABI.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_socket_address_is_socket_address(value: f64) -> f64 {
     js_bool(np::lifecycle(value, &SOCKET_ADDRESS).is_ok())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ext_net_is_socket_address_handle(handle: i64) -> i32 {
     np::lifecycle(boxed_handle(handle), &SOCKET_ADDRESS).is_ok() as i32
 }
@@ -716,7 +716,7 @@ pub extern "C" fn js_ext_net_is_socket_address_handle(handle: i64) -> i32 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_address_parse(input_ptr: i64) -> f64 {
     let Some(input) = string_from_header_i64(input_ptr) else {
         return undefined();
@@ -763,7 +763,7 @@ fn with_socket_address<T>(handle: i64, _default: T, f: impl FnOnce(&SocketAddres
     f(state)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_socket_address_get_address(handle: i64) -> *mut StringHeader {
     alloc_string(&with_socket_address(handle, String::new(), |s| {
         s.address.to_string()
@@ -771,7 +771,7 @@ pub extern "C" fn js_net_socket_address_get_address(handle: i64) -> *mut StringH
     .as_raw()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_socket_address_get_family(handle: i64) -> *mut StringHeader {
     let family = with_socket_address(handle, "ipv4", |s| {
         if s.address.is_ipv6() {
@@ -783,12 +783,12 @@ pub extern "C" fn js_net_socket_address_get_family(handle: i64) -> *mut StringHe
     alloc_string(family).as_raw()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_socket_address_get_port(handle: i64) -> f64 {
     with_socket_address(handle, 0, |s| s.port) as f64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_socket_address_get_flowlabel(handle: i64) -> f64 {
     with_socket_address(handle, 0, |s| s.flowlabel) as f64
 }
@@ -796,15 +796,15 @@ pub extern "C" fn js_net_socket_address_get_flowlabel(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_address_parse_value(input: f64) -> f64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_net_validate_socket_address_parse_input(input: f64) -> i64;
     }
     js_net_socket_address_parse(js_net_validate_socket_address_parse_input(input))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_socket_address_to_json(handle: i64) -> f64 {
     let state = with_socket_address(handle, None, |s| Some(s.clone())).unwrap();
     let scope = TransientRootScope::enter();

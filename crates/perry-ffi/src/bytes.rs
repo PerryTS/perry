@@ -15,7 +15,7 @@ const fn layout_digest() -> u64 {
         | (offset_of!(PerryBytes, pin) as u64) << 16
         | 1
 }
-extern "C" {
+unsafe extern "C" {
     #[cfg(debug_assertions)]
     fn js_perry_bytes_scope_enter();
     #[cfg(debug_assertions)]

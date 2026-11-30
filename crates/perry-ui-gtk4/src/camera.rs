@@ -13,7 +13,7 @@ thread_local! {
     static GST_INITIALIZED: RefCell<bool> = RefCell::new(false);
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call3(
         closure: *const u8,
         this: perry_ffi::JsThis,

@@ -98,7 +98,7 @@ macro_rules! fn_info {
     };
     (@ty $n:tt) => { $crate::codegen_abi::fn_info!(@ty $crate::closure::ClosureHeader, $n) };
     (@uty $n:tt) => { $crate::codegen_abi::fn_info!(@uty $crate::closure::ClosureHeader, $n) };
-    ($(#[realm($($facts:tt)*)])? native_args $body:path, $declared:tt $(; $($m:ident($($a:expr),*)),* $(,)?)?) => {{
+    ($(#[realm($($facts:tt)*)])? native_args $body:path, $declared:tt $(; $($m:ident($($a:expr_2021),*)),* $(,)?)?) => {{
         static OWNER: $crate::codegen_abi::FunctionMetadataOwner = $crate::codegen_abi::FunctionMetadataOwner::native();
         static INFO: $crate::codegen_abi::NativeFunctionInfo = $crate::codegen_abi::NativeFunctionInfo::new(
             $crate::closure::JsFunctionInfo::of_native_args(
@@ -108,14 +108,14 @@ macro_rules! fn_info {
                 $($(.$m($($a),*))*)?, &OWNER);
         &INFO.info as *const $crate::closure::JsFunctionInfo
     }};
-    ($(#[realm($($facts:tt)*)])? unwind_in_tests $body:path, $n:tt $(; $($m:ident($($a:expr),*)),* $(,)?)?) => {{
+    ($(#[realm($($facts:tt)*)])? unwind_in_tests $body:path, $n:tt $(; $($m:ident($($a:expr_2021),*)),* $(,)?)?) => {{
         #[cfg(panic = "abort")]
         let info = $crate::fn_info!($body, $n $(; $($m($($a),*)),*)?);
         #[cfg(not(panic = "abort"))]
         let info = $crate::fn_info!(unwind $body, $n $(; $($m($($a),*)),*)?);
         info
     }};
-    ($(#[realm($($facts:tt)*)])? unwind $body:path, $n:tt $(; $($m:ident($($a:expr),*)),* $(,)?)?) => {{
+    ($(#[realm($($facts:tt)*)])? unwind $body:path, $n:tt $(; $($m:ident($($a:expr_2021),*)),* $(,)?)?) => {{
         static OWNER: $crate::codegen_abi::FunctionMetadataOwner = $crate::codegen_abi::FunctionMetadataOwner::native();
         static INFO: $crate::codegen_abi::NativeFunctionInfo = $crate::codegen_abi::NativeFunctionInfo::new(
             $crate::closure::JsFunctionInfo::of($body as $crate::fn_info!(@uty $n))
@@ -124,7 +124,7 @@ macro_rules! fn_info {
     }};
     // A record that names itself (`with_name("text")` first) keeps the JS-visible
     // name in the same static: no run-time naming call, no owner state.
-    ($(#[realm($($facts:tt)*)])? $body:path, $n:tt; with_name($name:literal) $(, $m:ident($($a:expr),*))* $(,)?) => {{
+    ($(#[realm($($facts:tt)*)])? $body:path, $n:tt; with_name($name:literal) $(, $m:ident($($a:expr_2021),*))* $(,)?) => {{
         static OWNER: $crate::codegen_abi::FunctionMetadataOwner = $crate::codegen_abi::FunctionMetadataOwner::native();
         const NAME: &str = $name;
         static INFO: $crate::codegen_abi::NamedNativeFunctionInfo<{ NAME.len() }> = $crate::codegen_abi::NamedNativeFunctionInfo::new(
@@ -132,14 +132,14 @@ macro_rules! fn_info {
                 $(.$m($($a),*))*, &OWNER, NAME);
         &INFO.info as *const $crate::closure::JsFunctionInfo
     }};
-    ($(#[realm($($facts:tt)*)])? $body:path, $n:tt $(; $($m:ident($($a:expr),*)),* $(,)?)?) => {{
+    ($(#[realm($($facts:tt)*)])? $body:path, $n:tt $(; $($m:ident($($a:expr_2021),*)),* $(,)?)?) => {{
         static OWNER: $crate::codegen_abi::FunctionMetadataOwner = $crate::codegen_abi::FunctionMetadataOwner::native();
         static INFO: $crate::codegen_abi::NativeFunctionInfo = $crate::codegen_abi::NativeFunctionInfo::new(
             $crate::closure::JsFunctionInfo::of($body as $crate::fn_info!(@ty $n))
                 $($(.$m($($a),*))*)?, &OWNER);
         &INFO.info as *const $crate::closure::JsFunctionInfo
     }};
-    (#[realm($($facts:tt)*)] $body:path, $n:tt; $($m:ident($($a:expr),*)),*; bind $binding:ident, $metadata:ident) => { $crate::realm_fn_info_bind!($binding, $metadata, $crate::fn_info!($body, $n; $($m($($a),*)),*); $($facts)*); };
+    (#[realm($($facts:tt)*)] $body:path, $n:tt; $($m:ident($($a:expr_2021),*)),*; bind $binding:ident, $metadata:ident) => { $crate::realm_fn_info_bind!($binding, $metadata, $crate::fn_info!($body, $n; $($m($($a),*)),*); $($facts)*); };
 }
 
 /// Reinterpret a validated, non-sentinel body code pointer as a callable
@@ -150,7 +150,7 @@ macro_rules! fn_info {
 /// `code` must be a JS body whose declared JS parameter count is at most the
 /// number of tokens (over-application is safe, see the module docs).
 macro_rules! js_body_fn {
-    ($code:expr; $($x:tt),* $(,)?) => {
+    ($code:expr_2021; $($x:tt),* $(,)?) => {
         ::std::mem::transmute::<*const u8, $crate::closure::body_call::js_body_fn_ty!($($x),*)>($code)
     };
 }
@@ -164,7 +164,7 @@ macro_rules! js_body_fn {
 #[cfg(not(panic = "abort"))]
 macro_rules! js_body_fn_unwind {
     (@f64 $x:tt) => { f64 };
-    ($code:expr; $($x:tt),* $(,)?) => {
+    ($code:expr_2021; $($x:tt),* $(,)?) => {
         ::std::mem::transmute::<
             *const u8,
             unsafe extern "C-unwind" fn(
@@ -182,7 +182,7 @@ macro_rules! js_body_fn_unwind {
 /// # Safety
 /// As [`js_body_fn!`]; `callee` is the function object whose body `code` is.
 macro_rules! js_body_call {
-    ($code:expr, $callee:expr, $this:expr $(, $a:expr)* $(,)?) => {{
+    ($code:expr_2021, $callee:expr_2021, $this:expr_2021 $(, $a:expr_2021)* $(,)?) => {{
         let f = $crate::closure::body_call::js_body_fn!($code; $($a),*);
         f($callee, $this $(, $a)*)
     }};
@@ -194,7 +194,7 @@ macro_rules! js_body_call {
 /// identical to [`js_body_call!`].
 macro_rules! js_body_call_unwind {
     (@f64 $x:tt) => { f64 };
-    ($code:expr, $callee:expr, $this:expr $(, $a:expr)* $(,)?) => {{
+    ($code:expr_2021, $callee:expr_2021, $this:expr_2021 $(, $a:expr_2021)* $(,)?) => {{
         #[cfg(panic = "abort")]
         let f = $crate::closure::body_call::js_body_fn!($code; $($a),*);
         #[cfg(not(panic = "abort"))]
@@ -218,7 +218,7 @@ macro_rules! js_body_call_unwind {
 /// `code` must be a method body declaring at most the passed argument count.
 macro_rules! js_method_body_fn {
     (@f64 $x:tt) => { f64 };
-    ($code:expr; $($x:tt),* $(,)?) => {
+    ($code:expr_2021; $($x:tt),* $(,)?) => {
         ::std::mem::transmute::<
             *const u8,
             extern "C" fn(f64 $(, $crate::closure::body_call::js_method_body_fn!(@f64 $x))*) -> f64,
@@ -231,7 +231,7 @@ macro_rules! js_method_body_fn {
 /// # Safety
 /// As [`js_method_body_fn!`].
 macro_rules! js_method_body_call {
-    ($code:expr, $this:expr $(, $a:expr)* $(,)?) => {{
+    ($code:expr_2021, $this:expr_2021 $(, $a:expr_2021)* $(,)?) => {{
         let f = $crate::closure::body_call::js_method_body_fn!($code; $($a),*);
         f($this $(, $a)*)
     }};
@@ -244,7 +244,7 @@ macro_rules! js_method_body_call {
 /// `code` must be a bare body declaring at most the passed argument count.
 macro_rules! js_bare_body_fn {
     (@f64 $x:tt) => { f64 };
-    ($code:expr; $($x:tt),* $(,)?) => {
+    ($code:expr_2021; $($x:tt),* $(,)?) => {
         ::std::mem::transmute::<
             *const u8,
             extern "C" fn($($crate::closure::body_call::js_bare_body_fn!(@f64 $x)),*) -> f64,
@@ -261,7 +261,7 @@ macro_rules! js_bare_body_fn {
 /// As [`js_bare_body_fn!`].
 macro_rules! js_bare_body_fn_unwind {
     (@f64 $x:tt) => { f64 };
-    ($code:expr; $($x:tt),* $(,)?) => {{
+    ($code:expr_2021; $($x:tt),* $(,)?) => {{
         #[cfg(panic = "abort")]
         let f = $crate::closure::body_call::js_bare_body_fn!($code; $($x),*);
         #[cfg(not(panic = "abort"))]
@@ -389,9 +389,9 @@ pub(crate) extern "C" fn native_noop0(
 /// Source-owned realm facts; an owned body-info item passes through unchanged.
 #[macro_export]
 macro_rules! realm_decl {
-    (@native_compare $property:expr; $key:literal) => { $property == $key };
-    (@native_compare $property:expr; $first:literal | $($key:literal)|+) => { matches!($property, $first | $($key)|+) };
-    (native_nonconstructors($module:expr, $property:expr); $($($owner:literal)|+ => [$($key:literal)|+]),* $(,)?) => { match $module { $($($owner)|+ => $crate::realm_decl!(@native_compare $property; $($key)|+),)* _ => false, } }; (info $info:item realm { $($facts:tt)* }) => { $info }; (info_expr $info:expr; realm { $($facts:tt)* }) => { $info }; (native_key $key:literal; realm { $($facts:tt)* }) => { $key }; (module_provider $provider:item realm { $($facts:tt)* }) => { $provider }; (record $builder:ident, $layout:ident; realm { $($facts:tt)* }) => { $crate::object::runtime_layouts::runtime_record!($builder, $layout); }; (birth $birth:expr; realm { $($facts:tt)* }) => { $birth }; (object $name:literal, $object:ident; $($members:tt)*) => { $crate::realm_native_object!($object; $($members)*); }; ($($facts:tt)*) => {};
+    (@native_compare $property:expr_2021; $key:literal) => { $property == $key };
+    (@native_compare $property:expr_2021; $first:literal | $($key:literal)|+) => { matches!($property, $first | $($key)|+) };
+    (native_nonconstructors($module:expr_2021, $property:expr_2021); $($($owner:literal)|+ => [$($key:literal)|+]),* $(,)?) => { match $module { $($($owner)|+ => $crate::realm_decl!(@native_compare $property; $($key)|+),)* _ => false, } }; (info $info:item realm { $($facts:tt)* }) => { $info }; (info_expr $info:expr_2021; realm { $($facts:tt)* }) => { $info }; (native_key $key:literal; realm { $($facts:tt)* }) => { $key }; (module_provider $provider:item realm { $($facts:tt)* }) => { $provider }; (record $builder:ident, $layout:ident; realm { $($facts:tt)* }) => { $crate::object::runtime_layouts::runtime_record!($builder, $layout); }; (birth $birth:expr_2021; realm { $($facts:tt)* }) => { $birth }; (object $name:literal, $object:ident; $($members:tt)*) => { $crate::realm_native_object!($object; $($members)*); }; ($($facts:tt)*) => {};
 }
 
 /// Bind ABI metadata and a local macro projecting public spec overrides at their
@@ -399,7 +399,7 @@ macro_rules! realm_decl {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! realm_fn_info_bind {
-    ($binding:ident, $metadata:ident, $info:expr; $path:literal, spec = { name = $name:expr, length = $length:expr }, emit = metadata $(, $($facts:tt)*)?) => {
+    ($binding:ident, $metadata:ident, $info:expr_2021; $path:literal, spec = { name = $name:expr_2021, length = $length:expr_2021 }, emit = metadata $(, $($facts:tt)*)?) => {
         macro_rules! $metadata {
             (name) => {
                 $name
@@ -410,7 +410,7 @@ macro_rules! realm_fn_info_bind {
         }
         let $binding = $info;
     };
-    ($binding:ident, $metadata:ident, $info:expr; $($path:ident).+, spec = { name = $name:expr, length = $length:expr }, emit = metadata $(, $($facts:tt)*)?) => {
+    ($binding:ident, $metadata:ident, $info:expr_2021; $($path:ident).+, spec = { name = $name:expr_2021, length = $length:expr_2021 }, emit = metadata $(, $($facts:tt)*)?) => {
         macro_rules! $metadata {
             (name) => {
                 $name
@@ -421,7 +421,7 @@ macro_rules! realm_fn_info_bind {
         }
         let $binding = $info;
     };
-    ($binding:ident, $metadata:ident, $info:expr; $path:literal, spec = { name = $value:expr }, emit = metadata $(, $($facts:tt)*)?) => {
+    ($binding:ident, $metadata:ident, $info:expr_2021; $path:literal, spec = { name = $value:expr_2021 }, emit = metadata $(, $($facts:tt)*)?) => {
         macro_rules! $metadata {
             (name) => {
                 $value
@@ -429,7 +429,7 @@ macro_rules! realm_fn_info_bind {
         }
         let $binding = $info;
     };
-    ($binding:ident, $metadata:ident, $info:expr; $path:literal, spec = { length = $value:expr }, emit = metadata $(, $($facts:tt)*)?) => {
+    ($binding:ident, $metadata:ident, $info:expr_2021; $path:literal, spec = { length = $value:expr_2021 }, emit = metadata $(, $($facts:tt)*)?) => {
         macro_rules! $metadata {
             (length) => {
                 $value
@@ -437,7 +437,7 @@ macro_rules! realm_fn_info_bind {
         }
         let $binding = $info;
     };
-    ($binding:ident, $metadata:ident, $info:expr; $($path:ident).+, spec = { name = $value:expr }, emit = metadata $(, $($facts:tt)*)?) => {
+    ($binding:ident, $metadata:ident, $info:expr_2021; $($path:ident).+, spec = { name = $value:expr_2021 }, emit = metadata $(, $($facts:tt)*)?) => {
         macro_rules! $metadata {
             (name) => {
                 $value
@@ -445,7 +445,7 @@ macro_rules! realm_fn_info_bind {
         }
         let $binding = $info;
     };
-    ($binding:ident, $metadata:ident, $info:expr; $($path:ident).+, spec = { length = $value:expr }, emit = metadata $(, $($facts:tt)*)?) => {
+    ($binding:ident, $metadata:ident, $info:expr_2021; $($path:ident).+, spec = { length = $value:expr_2021 }, emit = metadata $(, $($facts:tt)*)?) => {
         macro_rules! $metadata {
             (length) => {
                 $value

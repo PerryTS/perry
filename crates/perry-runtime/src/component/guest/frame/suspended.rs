@@ -14,7 +14,7 @@ pub(super) struct SuspendedImport {
 /// # Safety
 /// `pointer` is a heap import frame on its creating agent, retained by its C
 /// owner. It is not a task frame and must not have begun another import.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_import_begin(pointer: *mut c_void) -> u32 {
     frame(pointer).guard(|owner| {
         if owner.task.is_some() || owner.suspended.is_some() {
@@ -104,7 +104,7 @@ unsafe fn settle(pointer: *mut c_void, value: u32, reject: bool) -> i32 {
 /// # Safety
 /// `pointer` is an open deferred heap import frame on its creating agent;
 /// `value` is a slot in that frame. C retains it until canonical child cleanup.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_import_resolve(
     pointer: *mut c_void,
     value: u32,
@@ -115,7 +115,7 @@ pub unsafe extern "C" fn perry_component_frame_import_resolve(
 /// Reject once with the original rooted JS reason, under the originating task.
 /// # Safety
 /// The frame, agent and slot requirements are the same as import_resolve.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_import_reject(
     pointer: *mut c_void,
     value: u32,

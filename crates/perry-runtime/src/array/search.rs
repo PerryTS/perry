@@ -43,7 +43,7 @@ unsafe fn array_element_get_value(elements_ptr: *const f64, index: usize) -> f64
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_indexOf_f64(arr: *const ArrayHeader, value: f64) -> i32 {
     let arr = normalize_array_receiver(arr);
     if arr.is_null() {
@@ -147,7 +147,7 @@ fn forward_start_index(length: i64, from_index: f64, has_from: i32) -> Option<i6
 /// Specialized scan for `indexOf`/`includes` over a proven-numeric dense
 /// array (#10092). The generic per-element loop routes every candidate
 /// through `js_jsvalue_equals`/`js_jsvalue_same_value_zero` — both
-/// `#[no_mangle] extern "C"` functions the optimizer cannot inline, each
+/// `#[unsafe(no_mangle)] extern "C"` functions the optimizer cannot inline, each
 /// re-deriving the element's type (raw-pointer normalization, NaN checks,
 /// string/BigInt dispatch a numeric array never needs) on every slot. When
 /// every slot is proven `RawF64` (dense: no holes, no NaN-boxed pointers —
@@ -211,7 +211,7 @@ unsafe fn numeric_raw_f64_search(
 /// indexOf for arrays, using jsvalue comparison (handles NaN-boxed strings
 /// correctly). `from_index` / `has_from` implement the optional ECMA-262
 /// `fromIndex` argument (#2804); `has_from == 0` searches from index 0.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_indexOf_jsvalue(
     arr: *const ArrayHeader,
     value: f64,
@@ -292,7 +292,7 @@ pub extern "C" fn js_array_indexOf_jsvalue(
 /// no `fromIndex` argument (default: `length - 1`); otherwise `from_index` is
 /// the caller's `fromIndex` with the spec's clamping. Uses `jsvalue` equality
 /// so SSO/heap string elements compare by content (mirrors `indexOf`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_last_index_of_jsvalue(
     arr: *const ArrayHeader,
     value: f64,
@@ -395,7 +395,7 @@ pub extern "C" fn js_array_last_index_of_jsvalue(
 
 /// Check if an array includes a value
 /// Returns 1 if found, 0 if not
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_includes_f64(arr: *const ArrayHeader, value: f64) -> i32 {
     if js_array_indexOf_f64(arr, value) >= 0 {
         1
@@ -409,7 +409,7 @@ pub extern "C" fn js_array_includes_f64(arr: *const ArrayHeader, value: f64) -> 
 /// `from_index` / `has_from` implement the optional ECMA-262 `fromIndex`
 /// argument (#2804); `has_from == 0` searches from index 0.
 /// Returns 1 if found, 0 if not.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_includes_jsvalue(
     arr: *const ArrayHeader,
     value: f64,

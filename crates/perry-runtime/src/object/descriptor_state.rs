@@ -188,6 +188,9 @@ pub(crate) unsafe fn class_instance_set_may_intercept(
             if p == 0 {
                 return false;
             }
+            if crate::value::addr_class::is_proxy_cell(p) {
+                return true;
+            }
             p
         } else if top16 == 0 && bits >= (crate::gc::GC_HEADER_SIZE as u64) + 0x1000 {
             bits as usize

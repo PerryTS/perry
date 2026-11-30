@@ -358,23 +358,23 @@ impl Drop for ClaimGuard {
 }
 
 crate::perry_thread_local! {
-    #[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_loop")]
+    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_loop"))]
     static STATE: Cell<LoopState> = const { Cell::new(LoopState::Unset) };
-    #[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_loop")]
+    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_loop"))]
     static AGENT_LOOP: RefCell<Option<AgentLoop>> = const { RefCell::new(None) };
     /// This thread's route slot, from the claim to thread exit. See
     /// [`ClaimGuard`].
-    #[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_loop")]
+    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_loop"))]
     static CLAIM: RefCell<Option<ClaimGuard>> = const { RefCell::new(None) };
     /// Completions moved out of the driver by [`AgentLoop::record`] and not
     /// yet routed. Owned by this thread, drained in FIFO order by
     /// [`dispatch_staged`] once no borrow on `AGENT_LOOP` is held.
-    #[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_loop")]
+    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_loop"))]
     static STAGED: RefCell<Vec<turnloop::Completion>> = const { RefCell::new(Vec::new()) };
     /// Handle closes the generated loop's poll phase received, waiting for
     /// its close phase ([`run_close_phase`]): libuv runs every `uv_close`
     /// callback in `uv__run_closing_handles`, after check.
-    #[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_loop")]
+    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_loop"))]
     static CLOSING: RefCell<Vec<turnloop::Completion>> = const { RefCell::new(Vec::new()) };
 }
 

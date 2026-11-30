@@ -878,7 +878,7 @@ pub(crate) fn utf8_stream_write_value(stream_value: f64, data: f64) -> Option<f6
     utf8_stream_id_from_value(stream_value).map(|id| utf8_stream_write_by_id(id, data))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_utf8_stream_write(stream_value: f64, data: f64) -> f64 {
     utf8_stream_write_value(stream_value, data).unwrap_or_else(undefined_value)
 }
@@ -969,7 +969,7 @@ pub(crate) extern "C" fn utf8_stream_flush_impl(
     utf8_stream_flush_by_id(stream_id_of(closure), callback)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_utf8_stream_flush(stream_value: f64, callback: f64) -> f64 {
     match utf8_stream_id_from_value(stream_value) {
         Some(id) => utf8_stream_flush_by_id(id, callback),
@@ -1011,7 +1011,7 @@ pub(crate) extern "C" fn utf8_stream_flush_sync_impl(
     utf8_stream_flush_sync_by_id(stream_id_of(closure))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_utf8_stream_flush_sync(stream_value: f64) -> f64 {
     match utf8_stream_id_from_value(stream_value) {
         Some(id) => utf8_stream_flush_sync_by_id(id),
@@ -1115,7 +1115,7 @@ pub(crate) fn utf8_stream_end_value(stream_value: f64, chunk: f64) -> Option<f64
     Some(utf8_stream_end_by_id(id))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_utf8_stream_end(stream_value: f64, chunk: f64) -> f64 {
     utf8_stream_end_value(stream_value, chunk).unwrap_or_else(undefined_value)
 }
@@ -1139,7 +1139,7 @@ pub(crate) fn utf8_stream_destroy_value(stream_value: f64) -> Option<f64> {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_utf8_stream_destroy(stream_value: f64) -> f64 {
     utf8_stream_destroy_value(stream_value).unwrap_or_else(undefined_value)
 }
@@ -1239,7 +1239,7 @@ pub(crate) extern "C" fn utf8_stream_reopen_impl(
     utf8_stream_reopen_by_id(stream_id_of(closure), file_value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_utf8_stream_reopen(stream_value: f64, file_value: f64) -> f64 {
     match utf8_stream_id_from_value(stream_value) {
         Some(id) => utf8_stream_reopen_by_id(id, file_value),
@@ -1391,32 +1391,32 @@ pub(crate) fn utf8_stream_emit_value(stream_value: f64, event: f64, arg: f64) ->
     Some(bool_value(true))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_utf8_stream_on(stream_value: f64, event: f64, cb: f64) -> f64 {
     utf8_stream_on_value(stream_value, event, cb, false).unwrap_or(stream_value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_utf8_stream_once(stream_value: f64, event: f64, cb: f64) -> f64 {
     utf8_stream_on_value(stream_value, event, cb, true).unwrap_or(stream_value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_utf8_stream_off(stream_value: f64, event: f64, cb: f64) -> f64 {
     utf8_stream_off_value(stream_value, event, cb).unwrap_or(stream_value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_utf8_stream_remove_all(stream_value: f64, event: f64) -> f64 {
     utf8_stream_remove_all_value(stream_value, event).unwrap_or(stream_value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_utf8_stream_listener_count(stream_value: f64, event: f64) -> f64 {
     utf8_stream_listener_count_value(stream_value, event).unwrap_or(0.0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_utf8_stream_emit(stream_value: f64, event: f64, arg: f64) -> f64 {
     utf8_stream_emit_value(stream_value, event, arg).unwrap_or_else(|| bool_value(false))
 }
