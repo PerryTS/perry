@@ -421,6 +421,39 @@ impl Model {
         v
     }
 
+    /// Rule EK-ENTRY: the String entries that spell exactly the keys the
+    /// computed-key shape `s` admits (`model/key_shape.rs`): an exact name
+    /// itself, glob `p*` its prefix entry, `*s` its suffix entry, `*c*` its
+    /// infix entry, a free form `X + s` its exclusion entry, the numeric
+    /// form the Number-key names (`number_key_atoms`). `None` when a part
+    /// has no entry form (an except form, another glob): any String.
+    pub(crate) fn shape_entry_atoms(&mut self, s: KeyShapeId) -> Option<Vec<Atom>> {
+        let shape = self.key_shapes[s as usize].clone();
+        if !shape.except.is_empty() {
+            return None;
+        }
+        let mut out = Vec::new();
+        if shape.numeric {
+            out.extend(self.number_key_atoms());
+        }
+        for g in &shape.globs {
+            let a = match g.as_slice() {
+                [x] => self.atom(x),
+                [p, x] if x.is_empty() && !p.is_empty() => self.prefix_atom(p),
+                [x, sfx] if x.is_empty() && !sfx.is_empty() => self.suffix_atom(sfx),
+                [x, c, y] if x.is_empty() && y.is_empty() && c.chars().count() == 1 => {
+                    self.infix_atom(c.chars().next().expect("one char"))
+                }
+                _ => return None,
+            };
+            out.push(a);
+        }
+        for (e, sfx) in &shape.free {
+            out.push(self.excl_atom(*e, sfx)?);
+        }
+        Some(out)
+    }
+
     /// May the key node `n` hold a reflective own key
     /// (`reflective_key_strs`)?
     pub(crate) fn key_may_be_reflective(&mut self, n: NodeId) -> bool {

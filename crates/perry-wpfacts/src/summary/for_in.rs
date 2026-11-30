@@ -165,7 +165,7 @@ impl Model {
         let keys = match list {
             KeyList::ForIn => self.enum_keys(t)?,
             KeyList::OwnKeys if t != TOP && self.own_props_modelled(t) => {
-                self.own_enum_keys(t)?
+                self.own_enum_keys(t, true)?
             }
             KeyList::OwnKeys => return None,
             KeyList::OwnNames if t != TOP => self.proto_names(t)?,
@@ -183,7 +183,7 @@ impl Model {
     /// as the solve knows them now (`for_in_keys` without its body's
     /// defines): `None` when they are not known.
     pub(crate) fn enum_keys(&self, t: Tok) -> Option<Vec<Atom>> {
-        self.literal_enum_keys(t, false)
+        self.literal_enum_keys(t, false, true)
     }
 
     /// The enumerable String keys of literal `t`: its own ones
@@ -196,7 +196,12 @@ impl Model {
     /// hold another object, nor a program write onto its class's
     /// prototype (`proto_writers`) changes them. Only a for-in
     /// (14.7.5.9 EnumerateObjectProperties) visits the chain's keys.
-    fn literal_enum_keys(&self, t: Tok, own_only: bool) -> Option<Vec<Atom>> {
+    ///
+    /// `strict`: `None` also when it was written under a key no name lists
+    /// (`enum_any_written`); else only under a key of unknown String
+    /// (`unknown_key_written`), the entries of its shaped and numeric
+    /// stores then being listed by `own_keys_of` (rule EK-ENTRY).
+    fn literal_enum_keys(&self, t: Tok, own_only: bool, strict: bool) -> Option<Vec<Atom>> {
         let TokKind::Obj(tm, _) = self.toks[t as usize] else {
             return None;
         };
@@ -214,7 +219,7 @@ impl Model {
             || !self.enum_subject(t)
             || self.is_escaped(t)
             || self.hard.contains_key(&t)
-            || self.enum_any_written(t)
+            || self.written_unlisted(t, strict)
             || (!own_only && self.object_proto_written())
         {
             return None;
@@ -298,12 +303,12 @@ impl Model {
     /// The own enumerable String keys of `t` as far as the solve knows
     /// them now: a literal's (`enum_keys`) or an intrinsic's
     /// (`intrinsic_enum_keys`).
-    fn own_enum_keys(&self, t: Tok) -> Option<Vec<Atom>> {
+    fn own_enum_keys(&self, t: Tok, strict: bool) -> Option<Vec<Atom>> {
         match self.toks[t as usize] {
             TokKind::ObjectProto | TokKind::Builtin(_) | TokKind::BuiltinFn(_) => {
-                self.intrinsic_enum_keys(t)
+                self.intrinsic_enum_keys(t, strict)
             }
-            _ => self.literal_enum_keys(t, true),
+            _ => self.literal_enum_keys(t, true, strict),
         }
     }
 
@@ -320,8 +325,8 @@ impl Model {
     /// no name lists (`enum_any_written`, a `native_writes` entry of every
     /// key), or holds a key a solver rule made (`spelled_atoms`, as
     /// `enum_keys`).
-    fn intrinsic_enum_keys(&self, t: Tok) -> Option<Vec<Atom>> {
-        if self.hard.contains_key(&t) || self.enum_any_written(t) {
+    fn intrinsic_enum_keys(&self, t: Tok, strict: bool) -> Option<Vec<Atom>> {
+        if self.hard.contains_key(&t) || self.written_unlisted(t, strict) {
             return None;
         }
         let writes: Vec<Atom> = self
@@ -370,8 +375,14 @@ impl Model {
         } else if array {
             self.array_enum_names(t)
         } else {
-            self.own_enum_keys(t)
+            self.own_enum_keys(t, false)
         };
+        // Rule EK-ENTRY: the entries its shaped and numeric stores wrote.
+        let entries = match keys {
+            Some(_) => self.unlisted_entries(t),
+            None => Some(Vec::new()),
+        };
+        let keys = keys.filter(|_| entries.is_some());
         let before = (self.nodes[dst as usize].prim, self.nodes[dst as usize].strs);
         match keys {
             // P-PROTOKEY: the keys of a descriptors object are its source's
@@ -393,6 +404,7 @@ impl Model {
                     let set = self.run_born(set);
                     self.add_s(dst, &[], prim::STR, set);
                 }
+                v.extend(entries.into_iter().flatten());
                 if !v.is_empty() {
                     v.sort_unstable();
                     v.dedup();
@@ -403,6 +415,59 @@ impl Model {
             }
         }
         before != (self.nodes[dst as usize].prim, self.nodes[dst as usize].strs)
+    }
+
+    /// Was `t` written under a key its key list cannot name: with `strict`
+    /// any key no name lists (`enum_any_written`), else a key of unknown
+    /// String only (`unknown_key_written`).
+    fn written_unlisted(&self, t: Tok, strict: bool) -> bool {
+        match strict {
+            true => self.enum_any_written(t),
+            false => self.unknown_key_written(t),
+        }
+    }
+
+    /// Was `t` written under a key of unknown String: its any-key field
+    /// (`named_any` of an Array) holds a value. A shaped store (a key of
+    /// known entries, `key_store_node`) and a Number-key store
+    /// (`numeric_field`) write keys their entries spell (EK-ENTRY).
+    fn unknown_key_written(&self, t: Tok) -> bool {
+        let any = match self.is_elem_array(t) {
+            true => self.named_any.get(&t),
+            false => self.field_any.get(&t),
+        };
+        any.is_some_and(|&n| self.node_held(n))
+    }
+
+    /// Rule EK-ENTRY: the keys `t` was written under beside the names its
+    /// fields list, as String entries: each held shaped store's shape
+    /// (`shape_entry_atoms`; ECMA-262 10.1.9 OrdinarySet creates the own
+    /// property under exactly the key the store names, so its own keys
+    /// gain only names the store's key may spell) and, when its numeric
+    /// field holds a value, the Number-key names (`number_key_atoms`).
+    /// `None` when a shape has no entry form.
+    fn unlisted_entries(&mut self, t: Tok) -> Option<Vec<Atom>> {
+        let mut out = Vec::new();
+        let shaped: Vec<KeyShapeId> = self
+            .shaped_of
+            .get(&t)
+            .into_iter()
+            .flatten()
+            .filter(|&&(_, n, store)| store && self.node_held(n))
+            .map(|&(s, _, _)| s)
+            .collect();
+        for s in shaped {
+            out.extend(self.shape_entry_atoms(s)?);
+        }
+        let numeric = self
+            .atom_index
+            .get(crate::model::NUM_KEY)
+            .and_then(|&a| self.fields.get(&(t, a)))
+            .is_some_and(|&n| self.node_held(n));
+        if numeric {
+            out.extend(self.number_key_atoms());
+        }
+        Some(out)
     }
 
     /// Is `t` an Array the program made (`TmplKind::Arr`, not a marker)?
@@ -422,12 +487,12 @@ impl Model {
     /// (`number_key_atoms`, added by `own_keys_of`), none a member name of
     /// `Array.prototype`. This gives the written names (`Node::enum_key`
     /// fields, accessor keys); `None` (any String) when
-    /// it is escaped or HARD, was written under a String key no name lists
-    /// (`any_key_written`: a key of unknown String or a shaped key) or
-    /// holds a key a solver rule made (`spelled_atoms`, as `enum_keys`)
-    /// or `__proto__`.
+    /// it is escaped or HARD, was written under a key of unknown String
+    /// (`unknown_key_written`; a shaped store's entries are listed by
+    /// `own_keys_of`, rule EK-ENTRY) or holds a key a solver rule made
+    /// (`spelled_atoms`, as `enum_keys`) or `__proto__`.
     fn array_enum_names(&self, t: Tok) -> Option<Vec<Atom>> {
-        if self.is_escaped(t) || self.hard.contains_key(&t) || self.any_key_written(t) {
+        if self.is_escaped(t) || self.hard.contains_key(&t) || self.unknown_key_written(t) {
             return None;
         }
         let written = self.field_keys.get(&t).into_iter().flatten().filter(|&&a| {
