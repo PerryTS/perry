@@ -128,6 +128,11 @@ impl Model {
             // `this` and one result, which every such run already shares.
             None => by,
         };
+        // ROOTKEY: the run is the program call's own (no chain holds
+        // `by`): the shared call it makes is the root of the calls below
+        // it. A run for a call that is itself a root (`chain_root[by] ==
+        // by`) keys under it and is no new root.
+        let prog_run = root == by && !self.chain_root.contains_key(&by);
         let undef = matches!(cs.this, crate::model::ThisArg::Undef);
         let k = (
             root,
@@ -177,7 +182,7 @@ impl Model {
                     },
                 );
                 self.chain_calls.insert(k, (id, tg));
-                if root == TOUCH_ROOT || root == by {
+                if root == TOUCH_ROOT || prog_run {
                     // The shared call is the root of the calls below it.
                     self.chain_root.insert(id, id);
                 }
