@@ -213,6 +213,9 @@ pub(super) unsafe fn construct(
                 args,
             ));
         }
+        BuiltinConstructorIdentity::CloseEvent => {
+            return Some(crate::event_target_hook_slots::construct_close_event(args));
+        }
         BuiltinConstructorIdentity::Event => {
             let event_type = args
                 .first()

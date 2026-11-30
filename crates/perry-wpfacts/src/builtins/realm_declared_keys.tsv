@@ -102,6 +102,12 @@ accessor	Buffer	arguments	Function.prototype.arguments.<get>	Function.prototype.
 accessor	Buffer	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
 accessor	Buffer.prototype	offset	Buffer.prototype.offset.<get>
 accessor	Buffer.prototype	parent	Buffer.prototype.parent.<get>
+accessor	CloseEvent	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	CloseEvent	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
+accessor	CloseEvent	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	CloseEvent.prototype	code	CloseEvent.prototype.code.<get>
+accessor	CloseEvent.prototype	reason	CloseEvent.prototype.reason.<get>
+accessor	CloseEvent.prototype	wasClean	CloseEvent.prototype.wasClean.<get>
 accessor	CompressionStream	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	CompressionStream	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	CompressionStream	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
@@ -929,6 +935,7 @@ global	%Global%	Blob
 global	%Global%	Boolean
 global	%Global%	BroadcastChannel
 global	%Global%	Buffer
+global	%Global%	CloseEvent
 global	%Global%	CompressionStream
 global	%Global%	Crypto
 global	%Global%	CryptoKey
@@ -1144,6 +1151,7 @@ native	%Global%	Blob	Blob
 native	%Global%	Boolean	Boolean
 native	%Global%	BroadcastChannel	BroadcastChannel
 native	%Global%	Buffer	Buffer
+native	%Global%	CloseEvent	CloseEvent
 native	%Global%	CompressionStream	CompressionStream
 native	%Global%	Crypto	Crypto
 native	%Global%	CryptoKey	CryptoKey
@@ -1729,6 +1737,22 @@ native	Buffer.prototype	writeUint32LE	Buffer.prototype.writeUint32LE
 native	Buffer.prototype	writeUint8	Buffer.prototype.writeUint8
 native	Buffer.prototype	writeUintBE	Buffer.prototype.writeUintBE
 native	Buffer.prototype	writeUintLE	Buffer.prototype.writeUintLE
+native	CloseEvent	@@hasInstance	Function.prototype["@@hasInstance"]
+native	CloseEvent	__defineGetter__	Object.prototype.__defineGetter__
+native	CloseEvent	__defineSetter__	Object.prototype.__defineSetter__
+native	CloseEvent	__lookupGetter__	Object.prototype.__lookupGetter__
+native	CloseEvent	__lookupSetter__	Object.prototype.__lookupSetter__
+native	CloseEvent	apply	Function.prototype.apply
+native	CloseEvent	bind	Function.prototype.bind
+native	CloseEvent	call	Function.prototype.call
+native	CloseEvent	constructor	Function
+native	CloseEvent	hasOwnProperty	Object.prototype.hasOwnProperty
+native	CloseEvent	isPrototypeOf	Object.prototype.isPrototypeOf
+native	CloseEvent	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	CloseEvent	toLocaleString	Object.prototype.toLocaleString
+native	CloseEvent	toString	Function.prototype.toString
+native	CloseEvent	valueOf	Object.prototype.valueOf
+native	CloseEvent.prototype	constructor	CloseEvent
 native	CompressionStream	@@hasInstance	Function.prototype["@@hasInstance"]
 native	CompressionStream	__defineGetter__	Object.prototype.__defineGetter__
 native	CompressionStream	__defineSetter__	Object.prototype.__defineSetter__
@@ -3148,8 +3172,21 @@ native	SubtleCrypto	valueOf	Object.prototype.valueOf
 native	SubtleCrypto.prototype	constructor	SubtleCrypto
 native	SubtleCrypto.prototype	decapsulateBits	SubtleCrypto.prototype.decapsulateBits
 native	SubtleCrypto.prototype	decapsulateKey	SubtleCrypto.prototype.decapsulateKey
+native	SubtleCrypto.prototype	decrypt	SubtleCrypto.prototype.decrypt
+native	SubtleCrypto.prototype	deriveBits	SubtleCrypto.prototype.deriveBits
+native	SubtleCrypto.prototype	deriveKey	SubtleCrypto.prototype.deriveKey
+native	SubtleCrypto.prototype	digest	SubtleCrypto.prototype.digest
 native	SubtleCrypto.prototype	encapsulateBits	SubtleCrypto.prototype.encapsulateBits
 native	SubtleCrypto.prototype	encapsulateKey	SubtleCrypto.prototype.encapsulateKey
+native	SubtleCrypto.prototype	encrypt	SubtleCrypto.prototype.encrypt
+native	SubtleCrypto.prototype	exportKey	SubtleCrypto.prototype.exportKey
+native	SubtleCrypto.prototype	generateKey	SubtleCrypto.prototype.generateKey
+native	SubtleCrypto.prototype	getPublicKey	SubtleCrypto.prototype.getPublicKey
+native	SubtleCrypto.prototype	importKey	SubtleCrypto.prototype.importKey
+native	SubtleCrypto.prototype	sign	SubtleCrypto.prototype.sign
+native	SubtleCrypto.prototype	unwrapKey	SubtleCrypto.prototype.unwrapKey
+native	SubtleCrypto.prototype	verify	SubtleCrypto.prototype.verify
+native	SubtleCrypto.prototype	wrapKey	SubtleCrypto.prototype.wrapKey
 native	SuppressedError	@@hasInstance	Function.prototype["@@hasInstance"]
 native	SuppressedError	__defineGetter__	Object.prototype.__defineGetter__
 native	SuppressedError	__defineSetter__	Object.prototype.__defineSetter__
@@ -4384,14 +4421,27 @@ native	node:crypto.subtle	__lookupSetter__	Object.prototype.__lookupSetter__
 native	node:crypto.subtle	constructor	SubtleCrypto
 native	node:crypto.subtle	decapsulateBits	SubtleCrypto.prototype.decapsulateBits
 native	node:crypto.subtle	decapsulateKey	SubtleCrypto.prototype.decapsulateKey
+native	node:crypto.subtle	decrypt	SubtleCrypto.prototype.decrypt
+native	node:crypto.subtle	deriveBits	SubtleCrypto.prototype.deriveBits
+native	node:crypto.subtle	deriveKey	SubtleCrypto.prototype.deriveKey
+native	node:crypto.subtle	digest	SubtleCrypto.prototype.digest
 native	node:crypto.subtle	encapsulateBits	SubtleCrypto.prototype.encapsulateBits
 native	node:crypto.subtle	encapsulateKey	SubtleCrypto.prototype.encapsulateKey
+native	node:crypto.subtle	encrypt	SubtleCrypto.prototype.encrypt
+native	node:crypto.subtle	exportKey	SubtleCrypto.prototype.exportKey
+native	node:crypto.subtle	generateKey	SubtleCrypto.prototype.generateKey
+native	node:crypto.subtle	getPublicKey	SubtleCrypto.prototype.getPublicKey
 native	node:crypto.subtle	hasOwnProperty	Object.prototype.hasOwnProperty
+native	node:crypto.subtle	importKey	SubtleCrypto.prototype.importKey
 native	node:crypto.subtle	isPrototypeOf	Object.prototype.isPrototypeOf
 native	node:crypto.subtle	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	node:crypto.subtle	sign	SubtleCrypto.prototype.sign
 native	node:crypto.subtle	toLocaleString	Object.prototype.toLocaleString
 native	node:crypto.subtle	toString	Object.prototype.toString
+native	node:crypto.subtle	unwrapKey	SubtleCrypto.prototype.unwrapKey
 native	node:crypto.subtle	valueOf	Object.prototype.valueOf
+native	node:crypto.subtle	verify	SubtleCrypto.prototype.verify
+native	node:crypto.subtle	wrapKey	SubtleCrypto.prototype.wrapKey
 native	node:crypto.webcrypto	__defineGetter__	Object.prototype.__defineGetter__
 native	node:crypto.webcrypto	__defineSetter__	Object.prototype.__defineSetter__
 native	node:crypto.webcrypto	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -10379,6 +10429,9 @@ ns	Buffer	name
 ns	Buffer	of
 ns	Buffer	poolSize
 ns	Buffer	prototype
+ns	CloseEvent	length
+ns	CloseEvent	name
+ns	CloseEvent	prototype
 ns	CompressionStream	length
 ns	CompressionStream	name
 ns	CompressionStream	prototype

@@ -979,7 +979,12 @@ pub unsafe extern "C" fn js_new_function_construct_with_new_target(
                     | BuiltinConstructorIdentity::BigInt64Array
                     | BuiltinConstructorIdentity::BigUint64Array
             );
-            let deferred = typed || identity == BuiltinConstructorIdentity::MessageEvent;
+            let deferred = typed
+                || matches!(
+                    identity,
+                    BuiltinConstructorIdentity::MessageEvent
+                        | BuiltinConstructorIdentity::CloseEvent
+                );
             let proto = if deferred {
                 None
             } else {

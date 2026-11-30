@@ -10,6 +10,7 @@ use crate::{
 mod birth_tests;
 #[cfg(test)]
 mod broadcast_channel_tests;
+pub(crate) mod close_event;
 pub(crate) mod message_event;
 #[cfg(test)]
 mod message_event_tests;
