@@ -7,8 +7,8 @@ use super::{
     js_writable_stream_abort_inner, maybe_pull, native, read_high_water_mark,
     read_queuing_strategy_size, reject_type_error, rs_rec, settle_stream_action_promise,
     stream_action_promise, stream_id, stream_object_field, stream_value, tee, throw_type_error,
-    transform_writable_for_readable, try_call_stream_action, with_rs, AcquireError, JSValue,
-    Promise, ReadableState, RsRef, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED,
+    throw_type_error_with_code, transform_writable_for_readable, try_call_stream_action, with_rs,
+    AcquireError, JSValue, Promise, ReadableState, RsRef, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED,
 };
 use super::{state, ClosureHeader};
 
@@ -213,7 +213,10 @@ pub unsafe extern "C" fn js_readable_stream_get_reader_with_options(
     ensure_gc_registered();
     match acquire_reader(RsRef(id), byob_requested) {
         Ok(reader) => reader.value(),
-        Err(AcquireError::Locked) => throw_type_error("ReadableStream is locked"),
+        Err(AcquireError::Locked) => throw_type_error_with_code(
+            "Invalid state: ReadableStream is locked",
+            "ERR_INVALID_STATE",
+        ),
         Err(AcquireError::Missing) => f64::from_bits(TAG_UNDEFINED),
     }
 }

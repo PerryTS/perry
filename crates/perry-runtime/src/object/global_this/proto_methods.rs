@@ -1327,7 +1327,12 @@ fn make_proto_member_enumerable(proto_obj: *mut ObjectHeader, name: &str) {
         | "ReadableStreamDefaultReader"
         | "ReadableByteStreamController"
         | "ReadableStreamBYOBReader"
-        | "ReadableStreamBYOBRequest" => {
+        | "ReadableStreamBYOBRequest"
+        | "WritableStream"
+        | "WritableStreamDefaultController"
+        | "WritableStreamDefaultWriter"
+        | "TransformStream"
+        | "TransformStreamDefaultController" => {
             unsafe { install_web_builtin_to_string_tag(proto_obj, builtin_name) };
         }
         "AbortController" | "AbortSignal" | "EventTarget" | "Event" | "CustomEvent"

@@ -702,6 +702,15 @@ pub(super) struct WritableStreamData {
     pub(super) transform_pending_writes: usize,
     /// #6607: the close-request promise deferred until those jobs drain.
     pub(super) transform_pending_close: Option<*mut Promise>,
+    /// `controller.error(e)` while a write is in flight: the stream errors
+    /// with `e` once that write settles (WritableStreamStartErroring, then
+    /// WritableStreamFinishErroring when nothing is in flight).
+    pub(super) pending_error: Option<u64>,
+    /// The controller's [[abortController]] (NaN-boxed object bits, 0 until
+    /// `controller.signal` is first read); `abort()` signals it.
+    pub(super) abort_controller: u64,
+    /// `abort(reason)` reached this stream (the signal is born aborted after).
+    pub(super) aborted: bool,
     pub(super) expando: Expandos,
 }
 
@@ -735,6 +744,9 @@ impl WritableStreamData {
             owner_transform: None,
             transform_pending_writes: 0,
             transform_pending_close: None,
+            pending_error: None,
+            abort_controller: 0,
+            aborted: false,
             expando: Vec::new(),
         }
     }
@@ -769,6 +781,12 @@ impl WritableStreamData {
         }
         if let Some(promise) = self.transform_pending_close.as_mut() {
             visitor.visit_raw_mut_ptr_slot(promise);
+        }
+        if let Some(error) = self.pending_error.as_mut() {
+            visit_stream_value_slot(visitor, error);
+        }
+        if self.abort_controller != 0 {
+            visit_stream_value_slot(visitor, &mut self.abort_controller);
         }
         trace_expandos(visitor, &mut self.expando);
     }
@@ -1157,6 +1175,29 @@ pub(super) fn attach_rs_to(this: f64, data: ReadableStreamData, algorithms: [i64
 pub(crate) fn transform_controller_transform(id: usize) -> usize {
     if (STREAM_HANDLE_ID_START + STREAM_CONTROLLER_BIT..STREAM_HANDLE_ID_END).contains(&id) {
         id & !STREAM_CONTROLLER_BIT
+    } else {
+        0
+    }
+}
+
+/// A WritableStream's WritableStreamDefaultController: like the transform
+/// controller, a band value of its (not yet converted) family, `stream id |
+/// STREAM_CONTROLLER_BIT`, so it needs no registry of its own.
+#[inline]
+pub(crate) fn writable_controller_value(id: usize) -> f64 {
+    perry_runtime::value::js_nanbox_handle((id | STREAM_CONTROLLER_BIT) as i64)
+}
+
+/// The writable stream a WritableStreamDefaultController value controls (0
+/// for any other value).
+pub(crate) fn writable_controller_stream(value: f64) -> usize {
+    let Some(id) = perry_runtime::object::stream_handle_id(value) else {
+        return 0;
+    };
+    // The same band half as a transform controller: the bit strips the same way.
+    let stream = transform_controller_transform(id);
+    if stream != 0 && ws_exists(WsRef(stream)) {
+        stream
     } else {
         0
     }

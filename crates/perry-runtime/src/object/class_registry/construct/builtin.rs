@@ -1,5 +1,37 @@
 use super::*;
 
+/// Is `name` a constructible Web Streams family (`new F(stream)` acquires a
+/// reader or writer)? Their instances are stream handles, so a subclass's
+/// instance is an ordinary object holding one ([`construct_stream_family`]).
+pub(crate) fn is_constructible_stream_family(name: BuiltinConstructorIdentity) -> bool {
+    matches!(
+        name,
+        BuiltinConstructorIdentity::ReadableStreamDefaultReader
+            | BuiltinConstructorIdentity::ReadableStreamBYOBReader
+            | BuiltinConstructorIdentity::WritableStreamDefaultWriter
+    )
+}
+
+/// AcquireReadableStreamDefaultReader / AcquireReadableStreamBYOBReader /
+/// AcquireWritableStreamDefaultWriter for `new F(stream)`, by the streams
+/// provider. `receiver` is a subclass instance the acquired handle is held by
+/// (returned), else `undefined` (the handle is the instance).
+pub(crate) unsafe fn construct_stream_family(
+    name: BuiltinConstructorIdentity,
+    args: &[f64],
+    receiver: f64,
+) -> f64 {
+    crate::external_family::construct(name, args, receiver).unwrap_or_else(|| {
+        // No provider linked: nothing can be a stream.
+        let message = if name == BuiltinConstructorIdentity::WritableStreamDefaultWriter {
+            "The \"stream\" argument must be an instance of WritableStream."
+        } else {
+            "The \"stream\" argument must be an instance of ReadableStream."
+        };
+        crate::fs::validate::throw_type_error_with_code(message, "ERR_INVALID_ARG_TYPE")
+    })
+}
+
 /// The single intrinsic factory switch. Both implicit and explicit new.target
 /// paths consume the same already-loaded constructor identity.
 pub(super) unsafe fn construct(
@@ -51,25 +83,24 @@ pub(super) unsafe fn construct(
         // WHATWG: the `AbortSignal` constructor throws; signals come from an
         // `AbortController` or the static factories. A direct `new`, a value
         // `new` and a live `super()` of a subclass all reach this switch.
-        // The two constructible reader families: the provider (the stdlib's
-        // streams install) checks the stream argument.
+        // The constructible stream families (the two readers, the writer):
+        // the provider (the stdlib's streams install) checks the stream.
         BuiltinConstructorIdentity::ReadableStreamDefaultReader
-        | BuiltinConstructorIdentity::ReadableStreamBYOBReader => {
-            return Some(
-                crate::external_family::construct(name, args).unwrap_or_else(|| {
-                    // No provider linked: nothing can be a ReadableStream.
-                    crate::fs::validate::throw_type_error_with_code(
-                        "The \"stream\" argument must be an instance of ReadableStream.",
-                        "ERR_INVALID_ARG_TYPE",
-                    )
-                }),
-            );
+        | BuiltinConstructorIdentity::ReadableStreamBYOBReader
+        | BuiltinConstructorIdentity::WritableStreamDefaultWriter => {
+            return Some(construct_stream_family(
+                name,
+                args,
+                f64::from_bits(crate::value::TAG_UNDEFINED),
+            ));
         }
         BuiltinConstructorIdentity::Navigator
         | BuiltinConstructorIdentity::AbortSignal
         | BuiltinConstructorIdentity::ReadableStreamDefaultController
         | BuiltinConstructorIdentity::ReadableByteStreamController
-        | BuiltinConstructorIdentity::ReadableStreamBYOBRequest => {
+        | BuiltinConstructorIdentity::ReadableStreamBYOBRequest
+        | BuiltinConstructorIdentity::WritableStreamDefaultController
+        | BuiltinConstructorIdentity::TransformStreamDefaultController => {
             return Some(crate::error::js_throw_illegal_constructor_type_error());
         }
         BuiltinConstructorIdentity::Iterator => {

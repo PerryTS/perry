@@ -999,6 +999,27 @@ global_atom!(
     "perry_image_literal_0_5265616461626c6553747265616d42594f4252657175657374",
     "perry_atom_5265616461626c6553747265616d42594f4252657175657374"
 );
+global_atom!(
+    G133,
+    GA133,
+    "WritableStreamDefaultController",
+    "perry_image_literal_0_5772697461626c6553747265616d44656661756c74436f6e74726f6c6c6572",
+    "perry_atom_5772697461626c6553747265616d44656661756c74436f6e74726f6c6c6572"
+);
+global_atom!(
+    G134,
+    GA134,
+    "WritableStreamDefaultWriter",
+    "perry_image_literal_0_5772697461626c6553747265616d44656661756c74577269746572",
+    "perry_atom_5772697461626c6553747265616d44656661756c74577269746572"
+);
+global_atom!(
+    G135,
+    GA135,
+    "TransformStreamDefaultController",
+    "perry_image_literal_0_5472616e73666f726d53747265616d44656661756c74436f6e74726f6c6c6572",
+    "perry_atom_5472616e73666f726d53747265616d44656661756c74436f6e74726f6c6c6572"
+);
 
 // The global object's own builtin keys in their enumeration (populate) order,
 // each with its attribute byte: 2 = writable, configurable (not enumerable);
@@ -1065,7 +1086,10 @@ runtime_layout!(GLOBAL_OBJECT, 0x5254_0012, 0, crate::object::layout_desc::LAYOU
     GA131 => 2,
     GA132 => 2,
     GA49 => 2,
+    GA133 => 2,
+    GA134 => 2,
     GA50 => 2,
+    GA135 => 2,
     GA51 => 2,
     GA52 => 2,
     GA53 => 2,

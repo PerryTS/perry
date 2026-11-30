@@ -1,8 +1,11 @@
 //! RSTREAM R5: the members of `ReadableStream.prototype`,
 //! `ReadableStreamDefaultController.prototype` and
-//! `ReadableStreamDefaultReader.prototype` and the byte-stream families
+//! `ReadableStreamDefaultReader.prototype`, the byte-stream families
 //! (`ReadableByteStreamController`, `ReadableStreamBYOBReader`,
-//! `ReadableStreamBYOBRequest`) are real functions. Each probes
+//! `ReadableStreamBYOBRequest`), the writable families (`WritableStream`,
+//! `WritableStreamDefaultWriter`, `WritableStreamDefaultController`) and the
+//! transform families (`TransformStream`, `TransformStreamDefaultController`)
+//! are real functions. Each probes
 //! `this` through the stream registry: the right kind runs the stream
 //! operation, any other receiver gets Node's error (operations that return a
 //! promise reject, the rest throw). The three families are the runtime's
@@ -18,6 +21,11 @@ const DEFAULT_READER: u8 = Family::ReadableStreamDefaultReader as u8;
 const BYTE_CONTROLLER: u8 = Family::ReadableByteStreamController as u8;
 const BYOB_READER: u8 = Family::ReadableStreamBYOBReader as u8;
 const BYOB_REQUEST: u8 = Family::ReadableStreamBYOBRequest as u8;
+const WRITABLE_STREAM: u8 = Family::WritableStream as u8;
+const WRITABLE_CONTROLLER: u8 = Family::WritableStreamDefaultController as u8;
+const WRITER: u8 = Family::WritableStreamDefaultWriter as u8;
+const TRANSFORM_STREAM: u8 = Family::TransformStream as u8;
+const TRANSFORM_CONTROLLER: u8 = Family::TransformStreamDefaultController as u8;
 
 // The runtime's generic define primitives, through the stable C ABI: this
 // archive carries its own copy of the runtime's Rust items, so a direct call
@@ -26,7 +34,7 @@ const BYOB_REQUEST: u8 = Family::ReadableStreamBYOBRequest as u8;
 unsafe extern "C" {
     fn js_runtime_provide_external_families(
         birth: extern "C" fn(u8, *mut ObjectHeader),
-        construct: extern "C" fn(u8, f64) -> f64,
+        construct: extern "C" fn(u8, f64, f64) -> f64,
     );
     fn js_builtin_define_method(
         target: *mut ObjectHeader,
@@ -98,6 +106,11 @@ mod protos {
             BYTE_CONTROLLER => "ReadableByteStreamController",
             BYOB_READER => "ReadableStreamBYOBReader",
             BYOB_REQUEST => "ReadableStreamBYOBRequest",
+            WRITABLE_STREAM => "WritableStream",
+            WRITABLE_CONTROLLER => "WritableStreamDefaultController",
+            WRITER => "WritableStreamDefaultWriter",
+            TRANSFORM_STREAM => "TransformStream",
+            TRANSFORM_CONTROLLER => "TransformStreamDefaultController",
             _ => return None,
         };
         let value = unsafe {
@@ -113,19 +126,30 @@ mod protos {
 }
 
 const KIND_READABLE: u8 = 1;
+const KIND_WRITABLE: u8 = 2;
 const KIND_READER: u8 = 3;
+const KIND_WRITER: u8 = 4;
+const KIND_TRANSFORM: u8 = 5;
 const KIND_DEFAULT_CONTROLLER: u8 = 6;
+const KIND_TRANSFORM_CONTROLLER: u8 = 7;
 const KIND_BYTE_CONTROLLER: u8 = 8;
 const KIND_BYOB_READER: u8 = 9;
 const KIND_BYOB_REQUEST: u8 = 10;
+const KIND_WRITABLE_CONTROLLER: u8 = 11;
 
 fn kind_of(this: f64) -> u8 {
     js_stream_handle_kind(stream_id(this))
 }
 
+/// The stream handle a receiver stands for: itself, or the one a subclass
+/// instance (`class W extends WritableStreamDefaultWriter`) holds.
+unsafe fn handle_of(this: JsThis) -> f64 {
+    super::subclass::js_stream_unwrap_handle(this.as_f64())
+}
+
 /// `this` when it is a stream handle of `kind`, else Node's `ERR_INVALID_THIS`.
 unsafe fn receiver(this: JsThis, kind: u8, interface: &str) -> f64 {
-    let this = this.as_f64();
+    let this = handle_of(this);
     if kind_of(this) != kind {
         throw_type_error_with_code(
             &format!("Value of \"this\" must be of type {interface}"),
@@ -137,7 +161,7 @@ unsafe fn receiver(this: JsThis, kind: u8, interface: &str) -> f64 {
 
 /// A promise operation's receiver check: a rejected promise on a wrong `this`.
 unsafe fn promise_op(this: JsThis, kind: u8, interface: &str, op: impl FnOnce(f64) -> f64) -> f64 {
-    let this = this.as_f64();
+    let this = handle_of(this);
     if kind_of(this) == kind {
         return op(this);
     }
@@ -156,7 +180,7 @@ unsafe fn call(this: f64, method: &str, args: &[f64]) -> f64 {
 
 /// The controller's receiver check: Node throws a plain TypeError there.
 unsafe fn controller(this: JsThis) -> f64 {
-    let this = this.as_f64();
+    let this = handle_of(this);
     if kind_of(this) != KIND_DEFAULT_CONTROLLER {
         throw_type_error("Value of \"this\" must be of type ReadableStreamDefaultController");
     }
@@ -318,6 +342,126 @@ extern "C" fn req_respond_with_new_view(_: *const ClosureHeader, this: JsThis, v
     unsafe { super::byob::byob_request_respond_with_new_view(request_stream(this), view) }
 }
 
+const WS: &str = "WritableStream";
+const WSDW: &str = "WritableStreamDefaultWriter";
+const WSDC: &str = "WritableStreamDefaultController";
+const TS: &str = "TransformStream";
+const TSDC: &str = "TransformStreamDefaultController";
+
+extern "C" fn ws_locked(_: *const ClosureHeader, this: JsThis) -> f64 {
+    unsafe { super::writable::js_writable_stream_locked(receiver(this, KIND_WRITABLE, WS)) }
+}
+extern "C" fn ws_abort(_: *const ClosureHeader, this: JsThis, reason: f64) -> f64 {
+    unsafe {
+        promise_op(this, KIND_WRITABLE, WS, |s| {
+            box_promise(super::writable::js_writable_stream_abort(s, reason))
+        })
+    }
+}
+extern "C" fn ws_close(_: *const ClosureHeader, this: JsThis) -> f64 {
+    unsafe {
+        promise_op(this, KIND_WRITABLE, WS, |s| {
+            box_promise(super::writable::js_writable_stream_close(s))
+        })
+    }
+}
+extern "C" fn ws_get_writer(_: *const ClosureHeader, this: JsThis) -> f64 {
+    unsafe { super::writable::js_writable_stream_get_writer(receiver(this, KIND_WRITABLE, WS)) }
+}
+
+extern "C" fn writer_closed(_: *const ClosureHeader, this: JsThis) -> f64 {
+    unsafe {
+        promise_op(this, KIND_WRITER, WSDW, |w| {
+            box_promise(super::writable::js_writer_closed(w))
+        })
+    }
+}
+extern "C" fn writer_desired_size(_: *const ClosureHeader, this: JsThis) -> f64 {
+    unsafe { super::writable::js_writer_desired_size(receiver(this, KIND_WRITER, WSDW)) }
+}
+extern "C" fn writer_ready(_: *const ClosureHeader, this: JsThis) -> f64 {
+    unsafe {
+        promise_op(this, KIND_WRITER, WSDW, |w| {
+            box_promise(super::writable::js_writer_ready(w))
+        })
+    }
+}
+extern "C" fn writer_abort(_: *const ClosureHeader, this: JsThis, reason: f64) -> f64 {
+    unsafe {
+        promise_op(this, KIND_WRITER, WSDW, |w| {
+            box_promise(super::writable::js_writer_abort(w, reason))
+        })
+    }
+}
+extern "C" fn writer_close(_: *const ClosureHeader, this: JsThis) -> f64 {
+    unsafe {
+        promise_op(this, KIND_WRITER, WSDW, |w| {
+            box_promise(super::writable::js_writer_close(w))
+        })
+    }
+}
+extern "C" fn writer_release_lock(_: *const ClosureHeader, this: JsThis) -> f64 {
+    unsafe { super::writable::js_writer_release_lock(receiver(this, KIND_WRITER, WSDW)) }
+}
+extern "C" fn writer_write(_: *const ClosureHeader, this: JsThis, chunk: f64) -> f64 {
+    unsafe {
+        promise_op(this, KIND_WRITER, WSDW, |w| {
+            box_promise(super::writable::js_writer_write(w, chunk))
+        })
+    }
+}
+
+/// The writable stream a WritableStreamDefaultController receiver controls.
+unsafe fn writable_controlled(this: JsThis) -> usize {
+    state::writable_controller_stream(receiver(this, KIND_WRITABLE_CONTROLLER, WSDC))
+}
+extern "C" fn wctl_signal(_: *const ClosureHeader, this: JsThis) -> f64 {
+    unsafe { super::writable::writable_controller_signal(writable_controlled(this)) }
+}
+extern "C" fn wctl_error(_: *const ClosureHeader, this: JsThis, reason: f64) -> f64 {
+    unsafe { super::writable::writable_controller_error(writable_controlled(this), reason) }
+}
+
+extern "C" fn ts_readable(_: *const ClosureHeader, this: JsThis) -> f64 {
+    unsafe { js_transform_stream_readable(receiver(this, KIND_TRANSFORM, TS)) }
+}
+extern "C" fn ts_writable(_: *const ClosureHeader, this: JsThis) -> f64 {
+    unsafe { js_transform_stream_writable(receiver(this, KIND_TRANSFORM, TS)) }
+}
+
+extern "C" fn tctl_desired_size(_: *const ClosureHeader, this: JsThis) -> f64 {
+    unsafe {
+        js_readable_stream_controller_desired_size(receiver(this, KIND_TRANSFORM_CONTROLLER, TSDC))
+    }
+}
+extern "C" fn tctl_enqueue(_: *const ClosureHeader, this: JsThis, chunk: f64) -> f64 {
+    unsafe {
+        call(
+            receiver(this, KIND_TRANSFORM_CONTROLLER, TSDC),
+            "enqueue",
+            &[chunk],
+        )
+    }
+}
+extern "C" fn tctl_error(_: *const ClosureHeader, this: JsThis, reason: f64) -> f64 {
+    unsafe {
+        call(
+            receiver(this, KIND_TRANSFORM_CONTROLLER, TSDC),
+            "error",
+            &[reason],
+        )
+    }
+}
+extern "C" fn tctl_terminate(_: *const ClosureHeader, this: JsThis) -> f64 {
+    unsafe {
+        call(
+            receiver(this, KIND_TRANSFORM_CONTROLLER, TSDC),
+            "terminate",
+            &[],
+        )
+    }
+}
+
 /// The runtime's lazy birth of one family prototype, in Node's key order.
 extern "C" fn install(family: u8, proto: *mut ObjectHeader) {
     match family {
@@ -370,28 +514,77 @@ extern "C" fn install(family: u8, proto: *mut ObjectHeader) {
             protos::method(proto, "respond", perry_runtime::fn_info!(#[realm("ReadableStreamBYOBRequest.prototype.respond", effects = { returns(prim(undefined)) })] export crate::streams::prototypes::req_respond, 1; with_declared(1)), 1);
             protos::method(proto, "respondWithNewView", perry_runtime::fn_info!(#[realm("ReadableStreamBYOBRequest.prototype.respondWithNewView", effects = { stores(arg(0) -> islot(islot(this, stream), filledView)); returns(prim(undefined)) })] export crate::streams::prototypes::req_respond_with_new_view, 1; with_declared(1)), 1);
         }
+        WRITABLE_STREAM => {
+            protos::getter(proto, "locked", perry_runtime::fn_info!(#[realm("WritableStream.prototype.locked.<get>", effects = { returns(prim(bool)) })] export crate::streams::prototypes::ws_locked, 0; with_name("get locked"), with_declared(0)));
+            protos::method(proto, "abort", perry_runtime::fn_info!(#[realm("WritableStream.prototype.abort")] export crate::streams::prototypes::ws_abort, 1; with_declared(1)), 0);
+            protos::method(proto, "close", perry_runtime::fn_info!(#[realm("WritableStream.prototype.close")] export crate::streams::prototypes::ws_close, 0; with_declared(0)), 0);
+            protos::method(proto, "getWriter", perry_runtime::fn_info!(#[realm("WritableStream.prototype.getWriter")] export crate::streams::prototypes::ws_get_writer, 0; with_declared(0)), 0);
+        }
+        WRITER => {
+            protos::getter(proto, "closed", perry_runtime::fn_info!(#[realm("WritableStreamDefaultWriter.prototype.closed.<get>")] export crate::streams::prototypes::writer_closed, 0; with_name("get closed"), with_declared(0)));
+            protos::getter(proto, "desiredSize", perry_runtime::fn_info!(#[realm("WritableStreamDefaultWriter.prototype.desiredSize.<get>", effects = { returns(prim(num | null)) })] export crate::streams::prototypes::writer_desired_size, 0; with_name("get desiredSize"), with_declared(0)));
+            protos::getter(proto, "ready", perry_runtime::fn_info!(#[realm("WritableStreamDefaultWriter.prototype.ready.<get>")] export crate::streams::prototypes::writer_ready, 0; with_name("get ready"), with_declared(0)));
+            protos::method(proto, "abort", perry_runtime::fn_info!(#[realm("WritableStreamDefaultWriter.prototype.abort")] export crate::streams::prototypes::writer_abort, 1; with_declared(1)), 0);
+            protos::method(proto, "close", perry_runtime::fn_info!(#[realm("WritableStreamDefaultWriter.prototype.close")] export crate::streams::prototypes::writer_close, 0; with_declared(0)), 0);
+            protos::method(proto, "releaseLock", perry_runtime::fn_info!(#[realm("WritableStreamDefaultWriter.prototype.releaseLock", effects = { returns(prim(undefined)) })] export crate::streams::prototypes::writer_release_lock, 0; with_declared(0)), 0);
+            protos::method(proto, "write", perry_runtime::fn_info!(#[realm("WritableStreamDefaultWriter.prototype.write")] export crate::streams::prototypes::writer_write, 1; with_declared(1)), 0);
+        }
+        WRITABLE_CONTROLLER => {
+            protos::getter(proto, "signal", perry_runtime::fn_info!(#[realm("WritableStreamDefaultController.prototype.signal.<get>")] export crate::streams::prototypes::wctl_signal, 0; with_name("get signal"), with_declared(0)));
+            protos::method(proto, "error", perry_runtime::fn_info!(#[realm("WritableStreamDefaultController.prototype.error", effects = { returns(prim(undefined)) })] export crate::streams::prototypes::wctl_error, 1; with_declared(1)), 0);
+        }
+        TRANSFORM_STREAM => {
+            protos::getter(proto, "readable", perry_runtime::fn_info!(#[realm("TransformStream.prototype.readable.<get>")] export crate::streams::prototypes::ts_readable, 0; with_name("get readable"), with_declared(0)));
+            protos::getter(proto, "writable", perry_runtime::fn_info!(#[realm("TransformStream.prototype.writable.<get>")] export crate::streams::prototypes::ts_writable, 0; with_name("get writable"), with_declared(0)));
+        }
+        TRANSFORM_CONTROLLER => {
+            protos::getter(proto, "desiredSize", perry_runtime::fn_info!(#[realm("TransformStreamDefaultController.prototype.desiredSize.<get>", effects = { returns(prim(num | null)) })] export crate::streams::prototypes::tctl_desired_size, 0; with_name("get desiredSize"), with_declared(0)));
+            protos::method(proto, "enqueue", perry_runtime::fn_info!(#[realm("TransformStreamDefaultController.prototype.enqueue")] export crate::streams::prototypes::tctl_enqueue, 1; with_declared(1)), 0);
+            protos::method(proto, "error", perry_runtime::fn_info!(#[realm("TransformStreamDefaultController.prototype.error")] export crate::streams::prototypes::tctl_error, 1; with_declared(1)), 0);
+            protos::method(proto, "terminate", perry_runtime::fn_info!(#[realm("TransformStreamDefaultController.prototype.terminate")] export crate::streams::prototypes::tctl_terminate, 0; with_declared(0)), 0);
+        }
         _ => {}
     }
 }
 
-/// `new ReadableStreamDefaultReader(stream)` and
-/// `new ReadableStreamBYOBReader(stream)` (the constructible families).
-extern "C" fn construct_reader(family: u8, stream: f64) -> f64 {
+/// The constructor steps of the constructible families:
+/// `new ReadableStreamDefaultReader(stream)`, `new ReadableStreamBYOBReader(stream)`
+/// (AcquireReadableStream*Reader) and `new WritableStreamDefaultWriter(stream)`
+/// (AcquireWritableStreamDefaultWriter; a locked stream throws). A subclass's
+/// construction hands its instance as `receiver`: it holds the acquired handle
+/// and is the result; otherwise the handle is.
+extern "C" fn construct_family(family: u8, stream: f64, receiver: f64) -> f64 {
     unsafe {
-        if kind_of(stream) != KIND_READABLE {
-            throw_invalid_arg_type(
-                "The \"stream\" argument must be an instance of ReadableStream.",
-            );
+        let stream = super::subclass::js_stream_unwrap_handle(stream);
+        let handle = if family == WRITER {
+            if kind_of(stream) != KIND_WRITABLE {
+                throw_invalid_arg_type(
+                    "The \"stream\" argument must be an instance of WritableStream.",
+                );
+            }
+            super::writable::js_writable_stream_get_writer(stream)
+        } else {
+            if kind_of(stream) != KIND_READABLE {
+                throw_invalid_arg_type(
+                    "The \"stream\" argument must be an instance of ReadableStream.",
+                );
+            }
+            if family == BYOB_READER {
+                super::byob::js_readable_stream_get_byob_reader(stream)
+            } else {
+                js_readable_stream_get_reader(stream)
+            }
+        };
+        if receiver.to_bits() == TAG_UNDEFINED {
+            return handle;
         }
-        if family == BYOB_READER {
-            return super::byob::js_readable_stream_get_byob_reader(stream);
-        }
-        js_readable_stream_get_reader(stream)
+        super::subclass::attach_handle_to_this(receiver, stream_id(handle));
+        receiver
     }
 }
 
 pub(crate) fn install_stream_prototypes() {
-    unsafe { js_runtime_provide_external_families(install, construct_reader) };
+    unsafe { js_runtime_provide_external_families(install, construct_family) };
 }
 
 /// The member a stream handle reads off its interface's prototype
@@ -405,6 +598,11 @@ pub(crate) fn prototype_member(kind: u8, name: &str) -> Option<f64> {
         KIND_BYTE_CONTROLLER => BYTE_CONTROLLER,
         KIND_BYOB_READER => BYOB_READER,
         KIND_BYOB_REQUEST => BYOB_REQUEST,
+        KIND_WRITABLE => WRITABLE_STREAM,
+        KIND_WRITER => WRITER,
+        KIND_TRANSFORM => TRANSFORM_STREAM,
+        KIND_TRANSFORM_CONTROLLER => TRANSFORM_CONTROLLER,
+        KIND_WRITABLE_CONTROLLER => WRITABLE_CONTROLLER,
         _ => return None,
     };
     protos::family_member(family, name)
@@ -415,7 +613,8 @@ mod tests {
     use super::protos::family_member;
     use super::{
         BYOB_READER, BYOB_REQUEST, BYTE_CONTROLLER, DEFAULT_CONTROLLER, DEFAULT_READER,
-        READABLE_STREAM,
+        READABLE_STREAM, TRANSFORM_CONTROLLER, TRANSFORM_STREAM, WRITABLE_CONTROLLER,
+        WRITABLE_STREAM, WRITER,
     };
 
     /// After the streams install, each family prototype holds its own
@@ -441,12 +640,19 @@ mod tests {
             (BYTE_CONTROLLER, &["close", "enqueue", "error"][..]),
             (BYOB_READER, &["cancel", "read", "releaseLock"][..]),
             (BYOB_REQUEST, &["respond", "respondWithNewView"][..]),
+            (WRITABLE_STREAM, &["abort", "close", "getWriter"][..]),
+            (WRITER, &["abort", "close", "releaseLock", "write"][..]),
+            (WRITABLE_CONTROLLER, &["error"][..]),
+            (TRANSFORM_STREAM, &[][..]),
+            (TRANSFORM_CONTROLLER, &["enqueue", "error", "terminate"][..]),
         ];
         for (family, keys) in rows {
             for key in keys {
                 assert!(family_member(family, key).is_some(), "{family:?}.{key}");
             }
-            let owns_enqueue = family == DEFAULT_CONTROLLER || family == BYTE_CONTROLLER;
+            let owns_enqueue = family == DEFAULT_CONTROLLER
+                || family == BYTE_CONTROLLER
+                || family == TRANSFORM_CONTROLLER;
             assert_eq!(
                 family_member(family, "enqueue").is_some(),
                 owns_enqueue,

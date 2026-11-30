@@ -44,6 +44,7 @@ pub(crate) use compiled_function::{
     forget_birth_record_of_class, ordinary_compiled_function_has_instance, OrdinaryInstanceof,
 };
 mod builtin;
+pub(crate) use builtin::construct_stream_family;
 pub(in crate::object) use builtin::{
     web_text_construct, web_url_construct, web_webcrypto_construct, web_webfetch_construct,
 };
@@ -951,9 +952,31 @@ pub unsafe extern "C" fn js_new_function_construct_with_new_target(
                 | BuiltinConstructorIdentity::ReadableByteStreamController
                 | BuiltinConstructorIdentity::ReadableStreamBYOBReader
                 | BuiltinConstructorIdentity::ReadableStreamBYOBRequest
+                | BuiltinConstructorIdentity::WritableStreamDefaultController
+                | BuiltinConstructorIdentity::WritableStreamDefaultWriter
+                | BuiltinConstructorIdentity::TransformStreamDefaultController
                 | BuiltinConstructorIdentity::MessagePort
                 | BuiltinConstructorIdentity::Storage
         ) {
+            // A subclass of a constructible stream family: the instance is an
+            // ordinary object born from newTarget (its prototype, its class)
+            // that holds the acquired reader/writer handle.
+            if builtin::is_constructible_stream_family(identity)
+                && nt.to_bits() != func_value.to_bits()
+            {
+                let scope = crate::gc::RuntimeHandleScope::new();
+                let nt = scope.root_nanbox_f64(nt);
+                let args: Vec<_> = args.iter().map(|&v| scope.root_nanbox_f64(v)).collect();
+                let proto = new_target_custom_object_prototype(nt.get_nanbox_f64());
+                let receiver = scope
+                    .root_nanbox_f64(ordinary_object_from_new_target(nt.get_nanbox_f64(), proto));
+                let values: Vec<_> = args.iter().map(|h| h.get_nanbox_f64()).collect();
+                return builtin::construct_stream_family(
+                    identity,
+                    &values,
+                    receiver.get_nanbox_f64(),
+                );
+            }
             if let Some(result) = builtin::construct(identity, func_value, args) {
                 return result;
             }
