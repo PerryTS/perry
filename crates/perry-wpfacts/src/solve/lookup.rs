@@ -21,9 +21,24 @@ impl Model {
     /// method call `call` on object `t` under `key`: it calls what [[Get]]
     /// of the key on `t` reads, with `t` as `this`.
     pub(crate) fn call_read_member(&mut self, t: Tok, key: Key, call: CallId) {
-        let callee = self.node_l("builtin-function-read");
-        self.load_from(t, t, key, callee);
+        let callee = self.member_value(t, key);
         self.bind_via(callee, call, t);
+    }
+
+    /// GETV1: the node of what [[Get]] of `key` on `t` reads with `t` as
+    /// the receiver (7.3.2 GetV, 10.1.8 OrdinaryGet): one per (token,
+    /// key), shared by every call that reads it (the value depends on
+    /// neither the call nor its run; `bind_via` binds each call's own
+    /// `this` and result to it). A node per call held the same set once
+    /// per method call site and receiver.
+    pub(crate) fn member_value(&mut self, t: Tok, key: Key) -> NodeId {
+        if let Some(&n) = self.member_values.get(&(t, key)) {
+            return n;
+        }
+        let n = self.node_l("builtin-function-read");
+        self.member_values.insert((t, key), n);
+        self.load_from(t, t, key, n);
+        n
     }
 
     /// dst ⊇ value of `key` read on object `t` (receiver `origin`).

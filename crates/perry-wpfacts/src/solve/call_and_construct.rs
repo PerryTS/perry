@@ -1673,8 +1673,7 @@ impl Model {
             && matches!(self.toks[t as usize], TokKind::BuiltinFn(_))
             && matches!(key, Key::Named(_))
         {
-            let callee = self.node_l("builtin-function-read");
-            self.load_from(t, t, key, callee);
+            let callee = self.member_value(t, key);
             self.bind_via(callee, call, t);
             return;
         }
@@ -1687,8 +1686,7 @@ impl Model {
                 if builtins::namespace_native(self, t, *ns, &self.atoms[a as usize]).is_some()
                     || builtins::namespace_receiver_getter(self, t, &self.atoms[a as usize])
                 {
-                    let callee = self.node_l("builtin-function-read");
-                    self.load_from(t, t, key, callee);
+                    let callee = self.member_value(t, key);
                     self.bind_via(callee, call, t);
                     return;
                 }

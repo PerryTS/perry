@@ -3392,6 +3392,10 @@ pub struct Model {
     /// node per (namespace token, key) (`builtins::loads::namespace_any_read`),
     /// as a chain's is `chain_any_nodes`.
     pub namespace_any_reads: FxHashMap<(Tok, Key), NodeId>,
+    /// GETV1: the value [[Get]] of a key reads on a token with that token
+    /// as receiver (7.3.2 GetV of a method call), one node per (token,
+    /// key) (`Model::member_value`): it does not depend on the call.
+    pub member_values: FxHashMap<(Tok, Key), NodeId>,
     /// GLOBK G2: the global object's fields under String keys the solver
     /// cannot name: what the program stores there under a key proven a
     /// String (ECMA-262 7.1.19, 10.1.9), one field per key shape (0: any
