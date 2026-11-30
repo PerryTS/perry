@@ -47,6 +47,18 @@ third_party/windows-winui/windows-future/src/bindings.rs	2015
 third_party/windows-winui/windows-reactor/src/bindings.rs	26441
 # Upstream Windows Reactor backend; preserve layout for vendor comparisons.
 third_party/windows-winui/windows-reactor/src/winui/backend/mod.rs	4035
+# Vendored upstream wasmi crate source; preserve layout so the native-extension patch compares against upstream.
+third_party/perry-wasmi/wasmi-1.1.0/src/engine/executor/instrs.rs	2537
+# Vendored upstream wasmi crate source; preserve layout so the native-extension patch compares against upstream.
+third_party/perry-wasmi/wasmi-1.1.0/src/engine/translator/func/mod.rs	2311
+# Vendored upstream wasmi crate source; preserve layout so the native-extension patch compares against upstream.
+third_party/perry-wasmi/wasmi_ir-1.1.0/src/for_each_op.rs	4238
+# Vendored upstream wasmi crate source; preserve layout so the native-extension patch compares against upstream.
+third_party/perry-wasmi/wasmparser-0.239.0/src/validator/component.rs	3742
+# Vendored upstream wasmi crate source; preserve layout so the native-extension patch compares against upstream.
+third_party/perry-wasmi/wasmparser-0.239.0/src/validator/component_types.rs	2893
+# Vendored upstream wasmi crate source; preserve layout so the native-extension patch compares against upstream.
+third_party/perry-wasmi/wasmparser-0.239.0/src/validator/operators.rs	3776
 EOF
 )
 
