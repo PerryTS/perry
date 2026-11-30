@@ -1,9 +1,6 @@
 use super::ec_sign::{parse_ec_public_key_pem, parse_ec_signing_key_pem};
 pub(super) use crate::common::handle::{get_handle_mut, register_handle, Handle};
 pub(super) use aes::{Aes128, Aes192, Aes256};
-pub(super) use aes_09::{
-    Aes128 as Aes128CbcCipher, Aes192 as Aes192CbcCipher, Aes256 as Aes256CbcCipher,
-};
 pub(super) use cbc::{
     cipher::{
         block_padding::{NoPadding, Pkcs7},

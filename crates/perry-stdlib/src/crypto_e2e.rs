@@ -142,7 +142,10 @@ pub unsafe extern "C" fn js_crypto_aes256_gcm_encrypt(
         Err(_) => return std::ptr::null_mut(),
     };
 
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    let Ok(nonce) = Nonce::try_from(&nonce_bytes[..]) else {
+        return std::ptr::null_mut();
+    };
+    let nonce = &nonce;
 
     let ciphertext = match cipher.encrypt(nonce, plaintext.as_ref()) {
         Ok(ct) => ct,
@@ -194,7 +197,10 @@ pub unsafe extern "C" fn js_crypto_aes256_gcm_decrypt(
         Err(_) => return std::ptr::null_mut(),
     };
 
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    let Ok(nonce) = Nonce::try_from(&nonce_bytes[..]) else {
+        return std::ptr::null_mut();
+    };
+    let nonce = &nonce;
 
     let plaintext = match cipher.decrypt(nonce, ciphertext.as_ref()) {
         Ok(pt) => pt,
