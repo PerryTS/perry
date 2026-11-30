@@ -326,6 +326,20 @@ impl<'a> Gen<'a> {
                     let (call, ret) = self.new_call(ThisArg::Undef, a, vec![]);
                     self.m.cons(callee, Cons::Call { call });
                     ret
+                } else if let Some(t) = (object.is_some() && args.is_empty())
+                    .then(|| self.native_getter_callee(module, method))
+                    .flatten()
+                {
+                    // The HIR's fold of the read `recv.k` of a realm data
+                    // getter (`res.body` on a Response): codegen calls the
+                    // getter's runtime body on the receiver, whatever the
+                    // program stored under the key. The call runs the
+                    // getter's declaration, which names no receiver: the
+                    // receiver reaches nothing.
+                    let callee = self.tok_node(t);
+                    let (call, ret) = self.new_call(ThisArg::Undef, vec![], vec![]);
+                    self.m.cons(callee, Cons::Call { call });
+                    ret
                 } else {
                     if module == "vm" || module == "node:vm" {
                         self.interp_site("E14 node:vm");
