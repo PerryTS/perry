@@ -265,6 +265,7 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
             ret: hret,
             site,
             region,
+            fwd_of: None,
         },
         |m, tg, c2| m.cons(tg, Cons::Call { call: c2 }),
     );
