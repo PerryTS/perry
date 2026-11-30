@@ -8,11 +8,10 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use argon2::{
-    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    password_hash::{phc::PasswordHash, PasswordHasher, PasswordVerifier},
     Argon2,
 };
 use perry_ffi::{alloc_string, pool, read_string, JsPromise, JsString, Promise, StringHeader};
-use rand_core::OsRng;
 
 /// `argon2.hash(password) -> Promise<string>` — Argon2id with
 /// default parameters.
@@ -34,9 +33,8 @@ pub unsafe extern "C" fn js_argon2_hash(password_ptr: *const StringHeader) -> *m
 
         pool::submit_or_run_inline(
             move || {
-                let salt = SaltString::generate(&mut OsRng);
                 Argon2::default()
-                    .hash_password(password.as_bytes(), &salt)
+                    .hash_password(password.as_bytes())
                     .map(|hash| hash.to_string())
                     .map_err(|e| format!("Failed to hash password: {}", e))
             },
@@ -65,9 +63,8 @@ pub unsafe extern "C" fn js_argon2_hash_sync(
         let Some(password) = read_string(handle) else {
             return std::ptr::null_mut();
         };
-        let salt = SaltString::generate(&mut OsRng);
         let argon2 = Argon2::default();
-        match argon2.hash_password(password.as_bytes(), &salt) {
+        match argon2.hash_password(password.as_bytes()) {
             Ok(hash) => alloc_string(&hash.to_string()).as_raw(),
             Err(_) => std::ptr::null_mut(),
         }

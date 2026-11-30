@@ -200,7 +200,7 @@ database-sqlite = ["dep:rusqlite"]
 # bindings so the well-known flip (#466 Phase 4 step 2) can route them
 # to perry-ext-bcrypt / perry-ext-argon2 without taking the rest of
 # the crypto surface offline.
-crypto = ["dep:getrandom", "dep:sha2", "dep:openssl-sys", "dep:sha1", "dep:shake", "dep:sha3_010", "dep:sha3-utils", "dep:rsa-sha1", "dep:md-5", "dep:perry-hex", "dep:hmac", "dep:aes", "dep:aes_09", "dep:cbc", "dep:ecb", "dep:ctr", "dep:scrypt", "dep:pbkdf2", "dep:perry-base64", "dep:x25519-dalek", "dep:x448", "dep:ed25519-dalek", "dep:ed448-goldilocks", "dep:aes-gcm", "dep:chacha20poly1305", "dep:ghash", "dep:aes-kw", "dep:hkdf", "dep:p256", "dep:p384", "dep:p521", "dep:rsa", "dep:x509-cert", "dep:ml-kem", "dep:ml-dsa", "async-bridge", "ids", "bundled-bcrypt", "bundled-argon2"]
+crypto = ["dep:getrandom", "dep:sha2", "dep:openssl-sys", "dep:sha1", "dep:shake", "dep:sha3_010", "dep:sha3-utils", "dep:rsa-sha1", "dep:md-5", "dep:perry-hex", "dep:hmac", "dep:aes", "dep:cbc", "dep:ecb", "dep:ctr", "dep:scrypt", "dep:pbkdf2", "dep:perry-base64", "dep:x25519-dalek", "dep:x448", "dep:ed25519-dalek", "dep:ed448-goldilocks", "dep:aes-gcm", "dep:chacha20poly1305", "dep:ghash", "dep:aes-kw", "dep:hkdf", "dep:p256", "dep:p384", "dep:p521", "dep:rsa", "dep:x509-cert", "dep:ml-kem", "dep:ml-dsa", "async-bridge", "ids", "bundled-bcrypt", "bundled-argon2"]
 bundled-bcrypt = ["dep:perry-ext-bcrypt", "async-bridge"]
 bundled-argon2 = ["dep:argon2", "async-bridge"]
 
@@ -351,21 +351,20 @@ rsa = { version = "0.9", optional = true, default-features = false, features = [
 # the direct dependency use DER/SPKI 0.8; jsonwebtoken's current RSA and
 # elliptic-curve dependencies retain their transitive SPKI 0.7 stack.
 x509-cert = { version = "0.3", optional = true, default-features = false, features = ["pem"] }
-aes = { version = "0.8", optional = true }
-aes_09 = { package = "aes", version = "0.9", optional = true }
+aes = { version = "0.9", optional = true }
 cbc = { version = "0.2", optional = true }
 ecb = { version = "0.2", optional = true }
-ctr = { version = "0.9", optional = true }
-scrypt = { version = "0.11", optional = true }
+ctr = { version = "0.10", optional = true }
+scrypt = { version = "0.12", optional = true }
 pbkdf2 = { version = "0.13", features = ["hmac"], optional = true }
-argon2 = { version = "0.5", optional = true }
+argon2 = { version = "0.6", optional = true }
 perry-base64 = { workspace = true, optional = true }
-x25519-dalek = { version = "2.0", features = ["static_secrets"], optional = true }
+x25519-dalek = { version = "3.0", features = ["static_secrets"], optional = true }
 x448 = { version = "0.14.0-pre.9", features = ["static_secrets"], optional = true }
 ed25519-dalek = { version = "3.0", optional = true }
 ed448-goldilocks = { version = "0.14.0-pre.13", default-features = false, features = ["alloc", "signing"], optional = true }
-aes-gcm = { version = "0.10", optional = true }
-chacha20poly1305 = { version = "0.10", optional = true }
+aes-gcm = { version = "0.11", optional = true }
+chacha20poly1305 = { version = "0.11", optional = true }
 ghash = { version = "0.6", optional = true }
 # AES-KW (RFC 3394) — used by `crypto.subtle.wrapKey` / `unwrapKey`
 # when the wrap algorithm is `{ name: 'AES-KW' }`. Gated under the
