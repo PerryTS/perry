@@ -27,6 +27,11 @@ for (const key of ["wasClean", "reason", "composed", "code", "cancelable", "bubb
 new CloseEvent("c", init);
 console.log("member order", order.join(","));
 try {
+  new CloseEvent("c", { reason: Symbol("r") as any });
+} catch (e: any) {
+  console.log("symbol reason", e.name, e.message);
+}
+try {
   new CloseEvent(Symbol("x") as any);
 } catch (e: any) {
   console.log("symbol type", e.name, e.message);
