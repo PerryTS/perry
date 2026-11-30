@@ -61,8 +61,8 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `solve/fields.rs:1148` | read/map | read: tests or masks the fact, seeds nothing |
 | `solve/fields.rs:1358` | seed | REQLIT index literal node: a program's integer index literal, a double constant (`Iv::literal`) |
 | `solve/native_value.rs:496` | read/map | read: tests or masks the fact, seeds nothing |
-| `solve/apply/loads.rs:211` | seed | a String's own property values (Object.values/getOwnPropertyDescriptors): STR|NUM, not NUM-only; its `length` is the string length `as f64` |
-| `solve/apply/loads.rs:224` | seed | a function's own `name`/`length` values: STR|NUM, not NUM-only; `length` is the closure arity `as f64` |
+| `solve/apply/loads.rs:211` | seed | a String's own property values (Object.values/getOwnPropertyDescriptors): STR\|NUM, not NUM-only; its `length` is the string length `as f64` |
+| `solve/apply/loads.rs:224` | seed | a function's own `name`/`length` values: STR\|NUM, not NUM-only; `length` is the closure arity `as f64` |
 | `solve/apply/loads.rs:239` | seed | a RegExp's own `lastIndex` value: the Number 0 at birth, then the integer perry-runtime regex exec writes back `as f64` |
 | `solve/apply/keyed/indexed.rs:30` | read/map | read: an index store keeps no hole only when its key node is Number-only (`Cons::IndexKept` vs `Cons::IndexHole`), seeds nothing (#14504, in-bounds index stores) |
 | `solve/apply/keyed/indexed.rs:70` | read/map | read: tests or masks the fact, seeds nothing |
@@ -84,7 +84,7 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `quiet_sites.rs:136` | read/map | read: `number` tests that a key node holds Numbers and nothing else (`key:not-number`), seeds nothing (#14537, quiet sites) |
 | `family_reach.rs:521` | read/map | read: `primitive` tests whether a primitive load or call may see a Number to mark `Number.prototype` members live (family reach), seeds nothing (#14563, family_reach) |
 | `gen/primitives.rs:64` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
-| `gen/primitives.rs:102` | seed | computed enum member: NUM|STR, not NUM-only (no consumer drops a test) |
+| `gen/primitives.rs:102` | seed | computed enum member: NUM\|STR, not NUM-only (no consumer drops a test) |
 | `gen/primitives.rs:103` | seed | numeric enum member: a double constant |
 | `gen/primitives.rs:122` | seed | number literal without an interval: a double constant |
 | `gen/primitives.rs:133` | seed | number literal with its point interval: a double constant |
@@ -98,12 +98,12 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `gen/glue.rs:307` | seed | arrayRecordForUpdate: codegen `mode ? 0 : update` over program Numbers |
 | `gen/glue.rs:451` | seed | iteratorRestAppend key: the appended index `rest.length`; codegen js_array_push_f64 (array/push_pop.rs), length `as f64` |
 | `builtins/loads.rs:467` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
-| `builtins/loads.rs:1276` | seed | global `NaN`/`Infinity`/`undefined`: NUM|UNDEF; the constants are canonical doubles |
+| `builtins/loads.rs:1276` | seed | global `NaN`/`Infinity`/`undefined`: NUM\|UNDEF; the constants are canonical doubles |
 | `builtins/loads.rs:1384` | seed | global `NaN`/`Infinity` (non-writable, non-configurable): canonical doubles (perry-runtime global_this/populate.rs) |
 | `builtins/loads.rs:1671` | seed | function `length`: closure arity `as f64`; joined with own fields (REVIEW-p3 D2.1) |
 | `builtins/loads.rs:1722` | seed | class `length`: as above |
 | `builtins/loads.rs:1727` | seed | Array `length`: header length `uitofp` / array/indexing.rs js_array_length |
-| `builtins/loads.rs:1731` | seed | array computed key: UNDEF|NUM plus a function token, not NUM-only |
+| `builtins/loads.rs:1731` | seed | array computed key: UNDEF\|NUM plus a function token, not NUM-only |
 | `builtins/loads.rs:1790` | seed | Buffer `offset` getter: the byteOffset, typedarray/access.rs integer `as f64` |
 | `builtins/loads.rs:1812` | seed | `.byteOffset` (B1-exposed): typedarray/access.rs, integer `as f64` |
 | `builtins/loads.rs:1817` | seed | buffer `size`/`length`/`byteLength`/`byteOffset`: typedarray/access.rs js_typed_array_length, integer `as f64` |
@@ -115,15 +115,15 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `builtins/members.rs:752` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
 | `builtins/members.rs:981` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
 | `builtins/members.rs:1733` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
-| `builtins/native_protocol.rs:109` | seed | EventEmitter `_` bookkeeping keys: NUM|UNDEF |
+| `builtins/native_protocol.rs:109` | seed | EventEmitter `_` bookkeeping keys: NUM\|UNDEF |
 | `builtins/native_protocol.rs:2315` | seed | EventEmitter listenerCount/getMaxListeners: perry-runtime event emitter counts `as f64` |
 | `builtins/effects.rs:597` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
-| `builtins/constructors.rs:286` | seed | typed-array elements: NUM|BIGINT, not NUM-only |
+| `builtins/constructors.rs:286` | seed | typed-array elements: NUM\|BIGINT, not NUM-only |
 | `builtins/string_methods.rs:144` | seed | String.raw segment index: modeled internal integer |
-| `builtins/string_methods.rs:223` | seed | replacer argument: STR|NUM|UNDEF, not NUM-only |
+| `builtins/string_methods.rs:223` | seed | replacer argument: STR\|NUM\|UNDEF, not NUM-only |
 | `builtins/string_methods.rs:251` | seed | match capture index: modeled internal integer |
 | `builtins/string_methods.rs:404` | seed | charCodeAt/indexOf/lastIndexOf: perry-runtime string/char_ops.rs js_string_char_code_at, string/slice_ops.rs js_string_index_of/js_string_last_index_of (i32/u16 `as f64`; NaN for charCodeAt out of range = canonical NaN) |
-| `builtins/string_methods.rs:405` | seed | codePointAt: NUM|UNDEF; string/char_ops.rs js_string_code_point_at |
+| `builtins/string_methods.rs:405` | seed | codePointAt: NUM\|UNDEF; string/char_ops.rs js_string_code_point_at |
 | `builtins/string_methods.rs:601` | seed | localeCompare: string/compare.rs js_string_locale_compare (-1/0/1 `as f64`) |
 | `builtins/string_methods.rs:737` | seed | @@search: RegExp search index `as f64` (string regexp path) |
 | `builtins/string_methods.rs:748` | seed | match record `index`: regexp match index `as f64` |
@@ -147,19 +147,19 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `builtins/collections/builtin_objects.rs:539` | seed | DataView get of a non-BigInt kind: perry-runtime buffer/dataview.rs js_data_view_get (f64) |
 | `builtins/typed_array_methods.rs:72` | seed | buffer length: typedarray/access.rs, integer `as f64` |
 | `builtins/typed_array_methods.rs:95` | seed | Buffer view elements: Uint8 integer `as f64` (typedarray/access.rs) |
-| `builtins/typed_array_methods.rs:130` | seed | fresh typed-array elements: NUM|BIGINT, not NUM-only |
+| `builtins/typed_array_methods.rs:130` | seed | fresh typed-array elements: NUM\|BIGINT, not NUM-only |
 | `builtins/typed_array_methods.rs:145` | seed | typed-array callback index: typedarray/iterate.rs, `as f64` |
-| `builtins/typed_array_methods.rs:147` | seed | typed-array element: NUM|BIGINT, not NUM-only |
-| `builtins/typed_array_methods.rs:167` | seed | at(): NUM|BIGINT|UNDEF, not NUM-only |
+| `builtins/typed_array_methods.rs:147` | seed | typed-array element: NUM\|BIGINT, not NUM-only |
+| `builtins/typed_array_methods.rs:167` | seed | at(): NUM\|BIGINT\|UNDEF, not NUM-only |
 | `builtins/typed_array_methods.rs:196` | seed | indexOf/lastIndexOf/findIndex results: perry-runtime object/native_call_method/typed_array.rs (`js_array_indexOf_jsvalue(..) as f64`, `js_array_last_index_of_jsvalue(..) as f64`), reached from object/typed_array_proto_thunks.rs ta_index_of_thunk / ta_last_index_of_thunk |
-| `builtins/typed_array_methods.rs:229` | seed | find/findLast: NUM|BIGINT|UNDEF, not NUM-only |
+| `builtins/typed_array_methods.rs:229` | seed | find/findLast: NUM\|BIGINT\|UNDEF, not NUM-only |
 | `builtins/typed_array_methods.rs:230` | seed | other typed-array Number results (length, reduce of numbers...): typedarray/*.rs, f64 |
 | `derive/element.rs:145` | read/map | read: tests or masks the fact, seeds nothing |
 | `gen_rest/web.rs:36` | seed | TextEncoder.encode result elements: a Uint8Array; typed-array element reads canonicalize (perry-runtime typedarray/access.rs; REVIEW-p3 t4/t5) |
 | `gen_rest/web.rs:51` | seed | TextEncoder.encodeInto `read`/`written`: perry-runtime text.rs, counts `as f64` |
 | `gen_rest/builtin_objects.rs:544` | seed | typed-array view elements (shared buffer): typed-array reads canonicalize NaN (typedarray/access.rs; t4/t5) |
 | `gen_rest/builtin_objects.rs:585` | seed | typed-array elements: as above |
-| `gen_rest/nodes.rs:51` | seed | typed-array elements: NUM|BIGINT, not NUM-only |
+| `gen_rest/nodes.rs:51` | seed | typed-array elements: NUM\|BIGINT, not NUM-only |
 | `gen_rest/collections.rs:44` | seed | push(...spread) new length: array/push_pop.rs, `as f64` |
 | `gen_rest/collections.rs:99` | seed | copyWithin operand ToNumber: operand conversion, not a value the program reads |
 | `gen_rest/collections.rs:104` | seed | copyWithin end operand ToNumber: as above |
@@ -170,11 +170,11 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `canonical_numbers.rs:93` | read/map | read: tests or masks the fact, seeds nothing (P3 B1's element-value test) |
 | `zero_sign.rs:482` | read/map | read: a node holding Numbers whose uses the generator does not see is a zero-sign seed; seeds nothing (PR D) |
 | `zero_sign.rs:589` | read/map | read: counts the tolerated Number nodes; seeds nothing (PR D) |
-| `solve/escape.rs:1744` | seed | B1-exposed typed-array elements: NUM|BIGINT, not NUM-only |
+| `solve/escape.rs:1744` | seed | B1-exposed typed-array elements: NUM\|BIGINT, not NUM-only |
 | `solve/fixpoint.rs:266` | read/map | read: tests or masks the fact, seeds nothing |
 | `solve/fixpoint.rs:284` | read/map | read: tests or masks the fact, seeds nothing |
 | `solve/json_rt.rs:39` | read/map | read: tests or masks the fact, seeds nothing |
-| `solve/json_rt.rs:40` | seed | JSON round trip of a Number: NUM|NULL (non-finite serializes as `null`), not NUM-only; the parsed number is built by perry-runtime json/parse_api.rs js_json_parse as `JSValue::number` (f64) |
+| `solve/json_rt.rs:40` | seed | JSON round trip of a Number: NUM\|NULL (non-finite serializes as `null`), not NUM-only; the parsed number is built by perry-runtime json/parse_api.rs js_json_parse as `JSValue::number` (f64) |
 | `solve/lookup.rs:173` | seed | typed-array `length` getter: typedarray/access.rs js_typed_array_length, integer `as f64` |
 | `solve/own_read.rs:76` | seed | own `length` of a String primitive: string length `as f64` |
 | `solve/own_read.rs:254` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
@@ -183,8 +183,8 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `solve/range_inputs.rs:61` | read/map | read: tests or masks the fact, seeds nothing |
 | `solve/store.rs:466` | seed | Buffer element reads: Uint8 integer `as f64` (typedarray/access.rs) |
 | `solve/store.rs:472` | seed | non-BigInt typed-array element reads: typed-array reads canonicalize NaN (typedarray/access.rs; t4/t5) |
-| `solve/store.rs:473` | seed | typed-array element of an unknown kind: NUM|BIGINT, not NUM-only |
-| `solve/store.rs:476` | seed | element of a template the model does not keep: NUM|BIGINT, not NUM-only |
+| `solve/store.rs:473` | seed | typed-array element of an unknown kind: NUM\|BIGINT, not NUM-only |
+| `solve/store.rs:476` | seed | element of a template the model does not keep: NUM\|BIGINT, not NUM-only |
 | `solve/strs.rs:844` | read/map | read: tests or masks the fact, seeds nothing |
 | `solve/strs.rs:994` | read/map | read: tests or masks the fact, seeds nothing |
 | `solve/strs.rs:1313` | read/map | read: tests or masks the fact, seeds nothing |
@@ -193,7 +193,7 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `solve/strs.rs:1581` | seed | indexOf/lastIndexOf over constant ASCII strings: string/slice_ops.rs js_string_index_of/js_string_last_index_of (i32 `as f64`) |
 | `builtins/accessor_lookup.rs:110` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
 | `builtins/methods.rs:208` | read/map | read: tests or masks the fact, seeds nothing |
-| `builtins/methods.rs:258` | seed | primitive constructor called as a function: NUM|STR|BOOL|BIGINT|SYMBOL, not NUM-only |
+| `builtins/methods.rs:258` | seed | primitive constructor called as a function: NUM\|STR\|BOOL\|BIGINT\|SYMBOL, not NUM-only |
 | `builtins/methods.rs:303` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
 | `builtins/methods.rs:422` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
 | `builtins/object_statics.rs:436` | seed | Object.groupBy callback index: perry-runtime object/groupby.rs passes the index `as f64` |
