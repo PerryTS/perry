@@ -535,6 +535,28 @@ pub extern "C" fn js_node_http_im_raw_body(handle: i64) -> f64 {
     }
 }
 
+/// The body reader perry-ext-http registers with the runtime
+/// (`js_register_http_incoming_body_reader`) for fetch's `new Request(url,
+/// { body: req })`: a server request's buffered body as a Buffer, or
+/// `undefined` for any other value. The body stays buffered for the request's
+/// own readers.
+pub(crate) unsafe extern "C" fn incoming_body_reader(value: f64) -> f64 {
+    let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
+    if !JsValue::from_bits(value.to_bits()).is_pointer() {
+        return undefined;
+    }
+    let handle = (value.to_bits() & crate::server::types::PTR_MASK) as i64;
+    let Some(im) = message(handle) else {
+        return undefined;
+    };
+    let buf = alloc_buffer(&im.body_bytes);
+    if buf.is_null() {
+        undefined
+    } else {
+        f64::from_bits(perry_ffi::JsValue::from_object_ptr(buf as usize as *mut u8).bits())
+    }
+}
+
 /// `req.signal` — lazily-created AbortSignal for the request lifetime.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_signal(handle: i64) -> f64 {
