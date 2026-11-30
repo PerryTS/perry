@@ -31,6 +31,12 @@ if (role === "exit") {
   fs.writeFileSync(at("invalid-signal-big"), "OLD");
   fs.writeFileSync(at("flush-set-later"), "OLD");
   fs.writeFileSync(at("flush-invalid"), "OLD");
+  fs.writeFileSync(at("iterator-removed-later"), "OLD");
+  const source: { [Symbol.iterator]?: () => Iterator<string> } = {
+    [Symbol.iterator]: () => ["x"][Symbol.iterator](),
+  };
+  void fs.promises.writeFile(at("iterator-removed-later"), source as any).catch(() => {});
+  source[Symbol.iterator] = undefined;
   fs.writeFileSync(at("signal-shaped"), "OLD");
   try {
     fs.writeFile(at("flush-invalid"), "small", { flush: 1 } as any, () => {});

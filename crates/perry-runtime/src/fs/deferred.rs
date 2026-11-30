@@ -19,8 +19,8 @@ const CAP_DATA: u32 = 1;
 const CAP_OPTIONS: u32 = 2;
 const CAP_SINK: u32 = 3;
 const CAP_MODE: u32 = 4;
-/// What a write's options said when it was submitted, which later changes to
-/// the options object do not alter: `SUBMIT_NONE`, `SUBMIT_FLUSH`.
+/// What a write's options and source were when it was submitted, which later
+/// changes to those objects do not alter: `SUBMIT_*` bits.
 const CAP_SUBMITTED: u32 = 5;
 const CAPTURE_COUNT: u32 = 6;
 /// The signal or `flush` was invalid, or the signal was already aborted: no
@@ -28,6 +28,8 @@ const CAPTURE_COUNT: u32 = 6;
 const SUBMIT_NONE: u8 = 1;
 /// `flush: true`: the write waits for its open, then fsyncs.
 const SUBMIT_FLUSH: u8 = 2;
+/// A promise-form source read from JS (an iterable): its open was submitted.
+const SUBMIT_ITERABLE: u8 = 4;
 
 const MODE_APPEND_PROMISE: f64 = 0.0;
 const MODE_WRITE_PROMISE: f64 = 1.0;
@@ -122,6 +124,11 @@ fn park(path: f64, data: f64, options: f64, sink: f64, mode: f64, provider: &'st
             Some(true) => submitted |= SUBMIT_FLUSH,
             Some(false) => {}
             None => submitted |= SUBMIT_NONE,
+        }
+        if is_promise_mode(mode)
+            && super::stream::is_write_file_iterable_source(data_handle.get_nanbox_f64())
+        {
+            submitted |= SUBMIT_ITERABLE;
         }
     }
     let closure = js_closure_alloc(crate::fn_info!(perform_deferred_fs_op, 0), CAPTURE_COUNT);
@@ -391,11 +398,7 @@ fn perform_at_exit(handle: &crate::gc::RuntimeHandle<'_>) -> Result<(), f64> {
                         || (is_promise_mode(mode) && len > PROMISE_ONE_REQUEST_BYTES))
             }
             // Only the promise form reads an iterable; the callback form rejects it.
-            None if is_promise_mode(mode)
-                && super::stream::is_write_file_iterable_source(capture(CAP_DATA)) =>
-            {
-                true
-            }
+            None if submitted & SUBMIT_ITERABLE != 0 => true,
             None => return Ok(()),
         };
     if open_only {
