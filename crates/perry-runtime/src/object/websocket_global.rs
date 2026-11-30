@@ -77,6 +77,7 @@ fn ready_state_of(id: f64) -> f64 {
     if op.is_null() {
         return 3.0;
     }
+    // NOT-A-JS-BODY: a native perry-ext-ws operation registered through `js_web_socket_register_ops`.
     let op: ReadyStateOp = unsafe { std::mem::transmute(op) };
     op(id)
 }
@@ -350,6 +351,7 @@ fn buffered_amount_of(obj: *mut ObjectHeader) -> f64 {
     if op.is_null() {
         return 0.0;
     }
+    // NOT-A-JS-BODY: a native perry-ext-ws operation registered through `js_web_socket_register_ops`.
     let op: BufferedAmountOp = unsafe { std::mem::transmute(op) };
     op(connection_id(obj))
 }
