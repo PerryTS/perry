@@ -790,6 +790,37 @@ fn a_module_namespace_is_built_once_without_its_body() {
 }
 
 #[test]
+fn a_reexported_namespace_entry_reads_its_source_when_read() {
+    // #11826: an import cycle can build this namespace before `x_ts`'s; the
+    // `export * as X` entry is a live accessor, never a snapshot of it.
+    let mut opts = entry_opts("executable");
+    opts.is_entry_module = false;
+    opts.namespace_entries = vec![crate::NamespaceEntry {
+        name: "X".into(),
+        kind: crate::NamespaceEntryKind::NestedNamespace {
+            source_prefix: "x_ts".into(),
+        },
+    }];
+    let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap();
+    let defined = |suffix: &str| {
+        ir.split("define ")
+            .find(|body| body.lines().next().is_some_and(|h| h.contains(suffix)))
+            .unwrap_or_else(|| panic!("{suffix}:\n{ir}"))
+    };
+    let getter = defined("__0(");
+    assert!(
+        getter.contains("call void @x_ts__ns_populate()")
+            && getter.contains("load double, ptr @__perry_ns_x_ts"),
+        "{getter}"
+    );
+    let populate = defined("__ns_populate()");
+    assert!(
+        !populate.contains("@__perry_ns_x_ts"),
+        "no snapshot: {populate}"
+    );
+}
+
+#[test]
 fn module_stack_identity_is_static_without_startup_registration() {
     let mut opts = entry_opts("executable");
     opts.target = Some("x86_64-unknown-linux-gnu".into());
