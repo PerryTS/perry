@@ -145,7 +145,7 @@ runtime_layout_refs!(
 /// # Safety
 /// `desc` names one of this binary's registered runtime declarations.
 pub unsafe fn alloc_runtime_record(desc: *const RuntimeLayout) -> *mut ObjectHeader {
-    perry_alloc_runtime_record(desc)
+    unsafe { perry_alloc_runtime_record(desc) }
 }
 
 /// Initialize a declared record slot after a value expression's allocations.
@@ -153,7 +153,9 @@ pub unsafe fn alloc_runtime_record(desc: *const RuntimeLayout) -> *mut ObjectHea
 /// # Safety
 /// `object` is a raw-address root for a fresh fixed record with this slot.
 pub unsafe fn init_runtime_field(object: &TransientRootedAddr, slot: u32, value: JsValue) {
-    crate::js_object_set_field(object.get() as *mut ObjectHeader, slot, value);
+    unsafe {
+        crate::js_object_set_field(object.get() as *mut ObjectHeader, slot, value);
+    }
 }
 
 #[cfg(all(test, feature = "runtime-link"))]

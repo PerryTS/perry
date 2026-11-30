@@ -20,28 +20,30 @@ impl ImportCallback {
         args: &[u8],
         output: *mut Buffer,
     ) -> i32 {
-        match self {
-            Self::Legacy(callback) => callback(
-                context,
-                interface.as_ptr(),
-                interface.len(),
-                function.as_ptr(),
-                function.len(),
-                args.as_ptr(),
-                args.len(),
-                output,
-            ),
-            Self::Origin(callback) => callback(
-                context,
-                origin(),
-                interface.as_ptr(),
-                interface.len(),
-                function.as_ptr(),
-                function.len(),
-                args.as_ptr(),
-                args.len(),
-                output,
-            ),
+        unsafe {
+            match self {
+                Self::Legacy(callback) => callback(
+                    context,
+                    interface.as_ptr(),
+                    interface.len(),
+                    function.as_ptr(),
+                    function.len(),
+                    args.as_ptr(),
+                    args.len(),
+                    output,
+                ),
+                Self::Origin(callback) => callback(
+                    context,
+                    origin(),
+                    interface.as_ptr(),
+                    interface.len(),
+                    function.as_ptr(),
+                    function.len(),
+                    args.as_ptr(),
+                    args.len(),
+                    output,
+                ),
+            }
         }
     }
 }
@@ -53,10 +55,12 @@ pub(super) enum LifecycleCallback {
 }
 impl LifecycleCallback {
     pub unsafe fn call(self, context: u64, event: &[u8], output: *mut Buffer) -> i32 {
-        match self {
-            Self::Legacy(callback) => callback(context, event.as_ptr(), event.len(), output),
-            Self::Origin(callback) => {
-                callback(context, origin(), event.as_ptr(), event.len(), output)
+        unsafe {
+            match self {
+                Self::Legacy(callback) => callback(context, event.as_ptr(), event.len(), output),
+                Self::Origin(callback) => {
+                    callback(context, origin(), event.as_ptr(), event.len(), output)
+                }
             }
         }
     }
