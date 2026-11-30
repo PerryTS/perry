@@ -32,6 +32,10 @@ if (role === "exit") {
   fs.writeFileSync(at("flush-set-later"), "OLD");
   fs.writeFileSync(at("flush-invalid"), "OLD");
   fs.writeFileSync(at("iterator-removed-later"), "OLD");
+  fs.writeFileSync(at("mode-invalid"), "OLD");
+  fs.writeFileSync(at("flag-read-only"), "OLD");
+  void fs.promises.writeFile(at("mode-invalid"), ["x"], { mode: "invalid" } as any).catch(() => {});
+  void fs.promises.writeFile(at("flag-read-only"), ["x"], { flag: "r" }).catch(() => {});
   const source: { [Symbol.iterator]?: () => Iterator<string> } = {
     [Symbol.iterator]: () => ["x"][Symbol.iterator](),
   };

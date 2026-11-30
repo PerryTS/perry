@@ -23,8 +23,8 @@ const CAP_MODE: u32 = 4;
 /// changes to those objects do not alter: `SUBMIT_*` bits.
 const CAP_SUBMITTED: u32 = 5;
 const CAPTURE_COUNT: u32 = 6;
-/// The signal or `flush` was invalid, or the signal was already aborted: no
-/// request was queued. A later abort leaves a submitted request in place.
+/// The signal, `flush` or `mode` was invalid, or the signal was already
+/// aborted: no request was queued. A later abort leaves a submitted request in place.
 const SUBMIT_NONE: u8 = 1;
 /// `flush: true`: the write waits for its open, then fsyncs.
 const SUBMIT_FLUSH: u8 = 2;
@@ -124,6 +124,9 @@ fn park(path: f64, data: f64, options: f64, sink: f64, mode: f64, provider: &'st
             Some(true) => submitted |= SUBMIT_FLUSH,
             Some(false) => {}
             None => submitted |= SUBMIT_NONE,
+        }
+        if !super::write_mode_option_valid(options_handle.get_nanbox_f64()) {
+            submitted |= SUBMIT_NONE;
         }
         if is_promise_mode(mode)
             && super::stream::is_write_file_iterable_source(data_handle.get_nanbox_f64())
@@ -424,6 +427,14 @@ fn open_for_write(mode: f64, path: f64, options: f64) {
     let options = scope.root_nanbox_f64(options);
     let append = mode == MODE_APPEND_PROMISE || mode == MODE_APPEND_CALLBACK;
     let flag = super::file_options_flag(options.get_nanbox_f64(), if append { "a" } else { "w" });
+    // Only an open that creates or truncates changes the file; `r`, `r+` and
+    // any other flag leave it as it was.
+    if !matches!(
+        flag.as_str(),
+        "a" | "a+" | "ax" | "ax+" | "w" | "w+" | "wx" | "wx+"
+    ) {
+        return;
+    }
     let file_mode = super::write_mode_from_options(options.get_nanbox_f64());
     let _ = super::open_file_for_write_flag(&path, &flag, file_mode);
 }

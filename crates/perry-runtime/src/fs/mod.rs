@@ -854,6 +854,16 @@ fn write_mode_from_options(options_value: f64) -> Option<u32> {
     None
 }
 
+/// node's `parseFileMode` accepts `options.mode`: absent, or a mode Perry can
+/// parse. An invalid one is rejected before the first request.
+pub(crate) fn write_mode_option_valid(options_value: f64) -> bool {
+    match unsafe { options_field_value(options_value, b"mode") } {
+        None => true,
+        Some(mode) if mode.is_undefined() => true,
+        Some(_) => write_mode_from_options(options_value).is_some(),
+    }
+}
+
 fn apply_dir_mode(path: &str, mode: Option<u32>) {
     let Some(mode) = mode else {
         return;
