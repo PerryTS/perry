@@ -1,6 +1,6 @@
 // Auto-generated from Perry's API manifest (#465). Do not edit by hand.
 // Source: perry-api-manifest::API_MANIFEST
-// Coverage: 1982 entries across 105 modules
+// Coverage: 1985 entries across 105 modules
 
 type PerryI8 = number & { readonly __perryI8?: never };
 type PerryI16 = number & { readonly __perryI16?: never };
@@ -1079,6 +1079,8 @@ declare module "crypto" {
   /** stdlib */
   export function createHmac(...args: any[]): any;
   /** stdlib */
+  export function createMac(...args: any[]): any;
+  /** stdlib */
   export function createPrivateKey(...args: any[]): any;
   /** stdlib */
   export function createPublicKey(...args: any[]): any;
@@ -1119,6 +1121,8 @@ declare module "crypto" {
   /** stdlib */
   export function getHashes(...args: any[]): any;
   /** stdlib */
+  export function getMacs(...args: any[]): any;
+  /** stdlib */
   export function getRandomValues(...args: any[]): any;
   /** stdlib */
   export function hash(...args: any[]): any;
@@ -1126,6 +1130,8 @@ declare module "crypto" {
   export function hkdf(...args: any[]): any;
   /** stdlib */
   export function hkdfSync(...args: any[]): any;
+  /** stdlib */
+  export function parsePKCS12(...args: any[]): any;
   /** stdlib */
   export function pbkdf2(...args: any[]): any;
   /** stdlib */
