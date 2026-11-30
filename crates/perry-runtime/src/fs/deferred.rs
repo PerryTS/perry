@@ -23,8 +23,8 @@ const CAP_MODE: u32 = 4;
 /// the options object do not alter: `SUBMIT_NONE`, `SUBMIT_FLUSH`.
 const CAP_SUBMITTED: u32 = 5;
 const CAPTURE_COUNT: u32 = 6;
-/// The signal was invalid or already aborted: no request was queued. A later
-/// abort leaves a submitted request in place.
+/// The signal or `flush` was invalid, or the signal was already aborted: no
+/// request was queued. A later abort leaves a submitted request in place.
 const SUBMIT_NONE: u8 = 1;
 /// `flush: true`: the write waits for its open, then fsyncs.
 const SUBMIT_FLUSH: u8 = 2;
@@ -118,8 +118,10 @@ fn park(path: f64, data: f64, options: f64, sink: f64, mode: f64, provider: &'st
         if super::stream::write_file_signal_stops_submission(options_handle.get_nanbox_f64()) {
             submitted |= SUBMIT_NONE;
         }
-        if super::stream::write_file_flush_requested(options_handle.get_nanbox_f64()) {
-            submitted |= SUBMIT_FLUSH;
+        match super::stream::write_file_flush_option(options_handle.get_nanbox_f64()) {
+            Some(true) => submitted |= SUBMIT_FLUSH,
+            Some(false) => {}
+            None => submitted |= SUBMIT_NONE,
         }
     }
     let closure = js_closure_alloc(crate::fn_info!(perform_deferred_fs_op, 0), CAPTURE_COUNT);

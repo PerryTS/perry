@@ -30,6 +30,12 @@ if (role === "exit") {
   fs.writeFileSync(at("next-only"), "OLD");
   fs.writeFileSync(at("invalid-signal-big"), "OLD");
   fs.writeFileSync(at("flush-set-later"), "OLD");
+  fs.writeFileSync(at("flush-invalid"), "OLD");
+  fs.writeFileSync(at("signal-shaped"), "OLD");
+  try {
+    fs.writeFile(at("flush-invalid"), "small", { flush: 1 } as any, () => {});
+  } catch {}
+  fs.appendFile(at("signal-shaped"), "X", { signal: { aborted: false } } as any, () => {});
   const later: { flush: boolean } = { flush: false };
   fs.writeFile(at("flush-set-later"), "L", later, () => {});
   later.flush = true;

@@ -347,10 +347,15 @@ pub(crate) fn is_write_file_iterable_source(data: f64) -> bool {
         || well_known_iterator_method(data.get_nanbox_f64(), "iterator").is_some()
 }
 
-/// node's `flush: true`: the write waits for its open, then fsyncs.
-pub(crate) fn write_file_flush_requested(options: f64) -> bool {
-    unsafe { options_field_value(options, b"flush") }
-        .is_some_and(|value| crate::value::js_is_truthy(f64::from_bits(value.bits())) != 0)
+/// node's `validateBoolean(options.flush ?? false)`: `None` for a value that
+/// is not a boolean, which node rejects before the first request.
+pub(crate) fn write_file_flush_option(options: f64) -> Option<bool> {
+    match unsafe { options_field_value(options, b"flush") } {
+        None => Some(false),
+        Some(value) if value.is_undefined() || value.is_null() => Some(false),
+        Some(value) if value.is_bool() => Some(value.as_bool()),
+        Some(_) => None,
+    }
 }
 
 /// How many bytes a direct (string, Buffer or typed array) writeFile source
@@ -368,13 +373,34 @@ pub(crate) fn direct_write_data_len(data: f64, options: f64) -> Option<usize> {
         .map(|bytes| bytes.len())
 }
 
-/// writeFile submits no request: `options.signal` is not an AbortSignal, or is
-/// already aborted. Both checks run before the first request.
+/// writeFile submits no request: `options.signal` fails node's
+/// `validateAbortSignal` (anything but an object with an `aborted` property),
+/// or is already aborted. Both checks run before the first request.
 pub(crate) fn write_file_signal_stops_submission(options: f64) -> bool {
-    match write_file_signal_from_options(options) {
-        Ok(Some(signal)) => crate::event_target_hook_slots::js_abort_signal_is_aborted(signal) != 0,
-        Ok(None) => false,
-        Err(_) => true,
+    let value = JSValue::from_bits(options.to_bits());
+    if value.is_undefined() || value.is_null() || value.is_any_string() {
+        return false;
+    }
+    let Some(signal) = (unsafe { options_field_value(options, b"signal") }) else {
+        return false;
+    };
+    if signal.is_undefined() {
+        return false;
+    }
+    let signal = f64::from_bits(signal.bits());
+    if let Some(ptr) = crate::event_target_hook_slots::abort_signal_ptr_from_value(signal) {
+        return crate::event_target_hook_slots::js_abort_signal_is_aborted(ptr) != 0;
+    }
+    if !JSValue::from_bits(signal.to_bits()).is_pointer() {
+        return true;
+    }
+    // shortcut: an `aborted` property holding `undefined` reads as absent, which
+    // node accepts; upgrade if a caller relies on `{ aborted: undefined }`.
+    match unsafe { options_field_value(signal, b"aborted") } {
+        Some(aborted) if !aborted.is_undefined() => {
+            crate::value::js_is_truthy(f64::from_bits(aborted.bits())) != 0
+        }
+        _ => true,
     }
 }
 
