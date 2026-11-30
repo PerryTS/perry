@@ -20,17 +20,16 @@ fn close_code(value: f64) -> f64 {
     if is_undefined(value) {
         return 0.0;
     }
-    let number = crate::builtins::js_number_coerce(value);
+    let number = crate::builtins::js_number_from_value(value);
     if !number.is_finite() {
         return 0.0;
     }
     number.trunc() % 65536.0 + 0.0
 }
 
-fn allocate(event_type: f64, options: f64) -> *mut ObjectHeader {
+fn allocate(event_type: f64) -> *mut ObjectHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
     let event_type = scope.root_nanbox_f64(event_type);
-    let options = scope.root_nanbox_f64(options);
     let _ = crate::object::js_get_global_this();
     let event = scope.root_raw_mut_ptr(js_object_alloc(0, 0));
     event.with_mut_ptr(|ptr| state::link(ptr, "CloseEvent"));
@@ -38,7 +37,7 @@ fn allocate(event_type: f64, options: f64) -> *mut ObjectHeader {
         init_event_fields(
             ptr,
             event_type.get_nanbox_f64(),
-            options.get_nanbox_f64(),
+            undefined_value(),
             b"CloseEvent",
             None,
         )
@@ -62,6 +61,11 @@ pub(crate) fn construct(args: &[f64]) -> f64 {
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let event_type = scope.root_nanbox_f64(args[0]);
+    let event_type = scope.root_string_ptr(super::message_event::dom_string(
+        event_type.get_nanbox_f64(),
+        "CloseEvent",
+        "type",
+    ));
     let options = scope.root_nanbox_f64(args.get(1).copied().unwrap_or(undefined_value()));
     if !crate::collection_iter::is_null_or_undefined(options.get_nanbox_f64())
         && !is_entry_object(options.get_nanbox_f64())
@@ -75,20 +79,30 @@ pub(crate) fn construct(args: &[f64]) -> f64 {
             "undefined: Expected {shown} to be one of: Null, Undefined, Object."
         ));
     }
-    // Dictionary members are read in order: EventInit's, then code, reason, wasClean.
-    let event = scope.root_raw_mut_ptr(allocate(
-        event_type.get_nanbox_f64(),
-        options.get_nanbox_f64(),
-    ));
+    // Node converts the dictionary members in lexicographic order, EventInit's
+    // included, each once.
     let read = |name: &[u8]| super::message_event::option(options.get_nanbox_f64(), name);
+    let truthy = |value: f64| crate::value::js_is_truthy(value) != 0;
+    let bubbles = truthy(read(b"bubbles"));
+    let cancelable = truthy(read(b"cancelable"));
     let code = close_code(read(b"code"));
+    let composed = truthy(read(b"composed"));
     let reason = read(b"reason");
     let reason = scope.root_nanbox_f64(if is_undefined(reason) {
         string_value(b"")
     } else {
-        crate::value::js_nanbox_string(crate::builtins::js_template_string_coerce(reason) as i64)
+        let text = super::message_event::dom_string(reason, "CloseEvent", "reason");
+        crate::value::js_nanbox_string(crate::string::js_string_to_well_formed(text) as i64)
     });
-    let was_clean = crate::value::js_is_truthy(read(b"wasClean")) != 0;
+    let was_clean = truthy(read(b"wasClean"));
+    let event = scope.root_raw_mut_ptr(allocate(
+        event_type.with_const_ptr::<StringHeader, _>(|t| crate::value::js_nanbox_string(t as i64)),
+    ));
+    event.with_mut_ptr(|ptr| {
+        state::set(ptr, state::BUBBLES, bool_value(bubbles));
+        state::set(ptr, state::CANCELABLE, bool_value(cancelable));
+        state::set(ptr, state::COMPOSED, bool_value(composed));
+    });
     event.with_mut_ptr(|ptr| store(ptr, was_clean, code, reason.get_nanbox_f64()))
 }
 
@@ -96,7 +110,7 @@ pub(crate) fn construct(args: &[f64]) -> f64 {
 pub(crate) fn delivery(was_clean: bool, code: u16, reason: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let reason = scope.root_nanbox_f64(reason);
-    let event = scope.root_raw_mut_ptr(allocate(string_value(b"close"), undefined_value()));
+    let event = scope.root_raw_mut_ptr(allocate(string_value(b"close")));
     event.with_mut_ptr(|ptr| store(ptr, was_clean, f64::from(code), reason.get_nanbox_f64()))
 }
 

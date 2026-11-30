@@ -16,6 +16,21 @@ for (const code of [-1, 1.9, "12", "abc", 70000, NaN, null]) {
   console.log("code", JSON.stringify(code), new CloseEvent("c", { code: code as any }).code);
 }
 console.log("reason", new CloseEvent("c", { reason: 5 as any }).reason);
+console.log("bigint code", new CloseEvent("c", { code: 1000n as any }).code);
+const lone = new CloseEvent("c", { reason: "\uD800x" }).reason;
+console.log("lone surrogate", lone.length, lone.charCodeAt(0).toString(16));
+const order: string[] = [];
+const init: any = {};
+for (const key of ["wasClean", "reason", "composed", "code", "cancelable", "bubbles"]) {
+  Object.defineProperty(init, key, { get: () => (order.push(key), undefined) });
+}
+new CloseEvent("c", init);
+console.log("member order", order.join(","));
+try {
+  new CloseEvent(Symbol("x") as any);
+} catch (e: any) {
+  console.log("symbol type", e.name, e.message);
+}
 
 for (const init of [5, "x"]) {
   try {

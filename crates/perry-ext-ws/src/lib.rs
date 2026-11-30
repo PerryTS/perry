@@ -665,18 +665,38 @@ fn attach_socket_client(ws_id: usize, socket: f64) {
 ///
 /// Returns whatever `ws.send`/`ws.close` queued while it was connecting, for
 /// the caller to replay once the protocol link exists.
-pub(crate) fn attach_turnloop_client(ws_id: usize, conn_id: i64) -> Vec<WsCommand> {
+/// `None` when the connection was abandoned while it was connecting (or is
+/// already gone): the caller drops the transport instead of adopting it.
+pub(crate) fn attach_turnloop_client(ws_id: usize, conn_id: i64) -> Option<Vec<WsCommand>> {
     let mut map = WS_CONNECTIONS.lock().unwrap();
-    let Some(connection) = map.get_mut(&ws_id) else {
-        return Vec::new();
-    };
+    let connection = map.get_mut(&ws_id)?;
+    if matches!(connection.transport, WsTransport::Closed) {
+        return None;
+    }
     let queued = match std::mem::replace(&mut connection.transport, WsTransport::Turnloop(conn_id))
     {
         WsTransport::Connecting(queued) => queued,
         WsTransport::Turnloop(_) | WsTransport::Socket { .. } | WsTransport::Closed => Vec::new(),
     };
     connection.is_open = true;
-    queued
+    Some(queued)
+}
+
+/// Abandon a connection that is still connecting, so its handshake is never
+/// adopted. `false` when it is not connecting.
+pub(crate) fn abandon_connecting(ws_id: usize) -> bool {
+    {
+        let mut map = WS_CONNECTIONS.lock().unwrap();
+        let Some(c) = map.get_mut(&ws_id) else {
+            return false;
+        };
+        if c.is_closed || !matches!(c.transport, WsTransport::Connecting(_)) {
+            return false;
+        }
+        c.transport = WsTransport::Closed;
+        c.is_closing = true;
+    }
+    true
 }
 
 /// Apply one command that was queued before the connection opened.
@@ -703,6 +723,10 @@ pub(crate) fn connection_opened(ws_id: usize) {
 /// `readyState` reports CLOSED (3) rather than CONNECTING (0) afterwards.
 pub(crate) fn connection_failed(ws_id: usize, message: &str) {
     if let Some(c) = WS_CONNECTIONS.lock().unwrap().get_mut(&ws_id) {
+        if matches!(c.transport, WsTransport::Closed) {
+            // Abandoned while connecting: its events are already queued.
+            return;
+        }
         c.is_closed = true;
         c.is_open = false;
     }

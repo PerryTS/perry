@@ -317,7 +317,10 @@ fn adopt(id: i64, leftover: Vec<u8>, protocol: Option<String>) {
     // `register_turnloop_client` would allocate a *second* JS id; this
     // connection already has one, handed out synchronously by `connect` so
     // listeners could be registered while it was still connecting.
-    let queued = crate::attach_turnloop_client(ws_id, id);
+    let Some(queued) = crate::attach_turnloop_client(ws_id, id) else {
+        destroy(id);
+        return;
+    };
     crate::connection_protocol(ws_id, protocol);
     // `'open'` is queued BEFORE the leftover is decoded: a message the server
     // pipelined behind its `101` would otherwise reach the pump ahead of the
