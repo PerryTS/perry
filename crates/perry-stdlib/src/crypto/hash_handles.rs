@@ -16,7 +16,7 @@
 
 use super::*;
 use perry_runtime::closure::{js_closure_call0, js_closure_call1, ClosureHeader, JsThis};
-use perry_runtime::native_class_ids::{CRYPTO_HASH, CRYPTO_HMAC};
+use perry_runtime::native_class_ids::{CRYPTO_HASH, CRYPTO_HMAC, CRYPTO_MAC};
 use perry_runtime::native_payload::{self, NativePayloadFamily, PayloadMiss, PayloadPrototype};
 
 /// node validates the `data` arg of `hash.update`/`hmac.update` is a string
@@ -354,6 +354,23 @@ pub(super) static HMAC_FAMILY: NativePayloadFamily = NativePayloadFamily {
     install_prototype: install_hmac_prototype,
 };
 
+/// The payload of a `Mac` (`crypto.createMac`). Closed by `final()` / `end()`
+/// and by a failed update.
+pub struct MacPayload {
+    context: Option<super::mac::MacContext>,
+}
+
+/// node does not export `Mac`; instances are born on the internal `#Mac`
+/// constructor's prototype.
+pub(super) static MAC_FAMILY: NativePayloadFamily = NativePayloadFamily {
+    class_id: CRYPTO_MAC,
+    name: "Mac",
+    constructor_export: Some(("crypto", "#Mac")),
+    constructor_length: 3,
+    links_owner: false,
+    install_prototype: install_mac_prototype,
+};
+
 macro_rules! builtin {
     ($body:path, $n:tt) => {
         perry_runtime::fn_info!($body, $n; with_declared($n), with_flags(perry_runtime::closure::FN_BUILTIN))
@@ -369,6 +386,10 @@ fn install_stream_methods(proto: &mut PayloadPrototype, kind: DigestKind) {
         DigestKind::Hmac => {
             proto.method("write", builtin!(hmac_write_thunk, 2), 2);
             proto.method("end", builtin!(hmac_end_thunk, 2), 2);
+        }
+        DigestKind::Mac => {
+            proto.method("write", builtin!(mac_write_thunk, 2), 2);
+            proto.method("end", builtin!(mac_end_thunk, 2), 2);
         }
     }
     proto.method("on", builtin!(digest_on_thunk, 2), 2);
@@ -402,10 +423,17 @@ fn install_hmac_prototype(proto: &mut PayloadPrototype) {
     install_stream_methods(proto, DigestKind::Hmac);
 }
 
+fn install_mac_prototype(proto: &mut PayloadPrototype) {
+    proto.method("update", builtin!(mac_update_thunk, 2), 2);
+    proto.method("final", builtin!(mac_final_thunk, 1), 1);
+    install_stream_methods(proto, DigestKind::Mac);
+}
+
 #[derive(Clone, Copy)]
 enum DigestKind {
     Hash,
     Hmac,
+    Mac,
 }
 
 impl DigestKind {
@@ -413,6 +441,7 @@ impl DigestKind {
         match self {
             DigestKind::Hash => &HASH_FAMILY,
             DigestKind::Hmac => &HMAC_FAMILY,
+            DigestKind::Mac => &MAC_FAMILY,
         }
     }
 
@@ -421,6 +450,8 @@ impl DigestKind {
             Some(DigestKind::Hash)
         } else if native_payload::is_instance(value, &HMAC_FAMILY) {
             Some(DigestKind::Hmac)
+        } else if native_payload::is_instance(value, &MAC_FAMILY) {
+            Some(DigestKind::Mac)
         } else {
             None
         }
@@ -465,6 +496,19 @@ pub unsafe extern "C" fn js_crypto_create_hash_options(alg_ptr: i64, options_bit
     )
 }
 
+/// `crypto.createMac(algorithm, key, options)` — a new `Mac`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_crypto_create_mac(algorithm: f64, key: f64, options: f64) -> f64 {
+    let context = super::mac::MacContext::create(algorithm, key, options);
+    digest_object(
+        &MAC_FAMILY,
+        MacPayload {
+            context: Some(context),
+        },
+        options,
+    )
+}
+
 /// `crypto.createHmac(alg, key)` — a new `Hmac`. An unsupported algorithm
 /// throws node's `ERR_CRYPTO_INVALID_DIGEST`.
 #[unsafe(no_mangle)]
@@ -495,6 +539,18 @@ unsafe fn feed(this: f64, kind: DigestKind, bytes: &[u8]) -> bool {
             }
             Err(_) => false,
         },
+        DigestKind::Mac => match native_payload::payload_mut::<MacPayload>(this, &MAC_FAMILY) {
+            Ok(p) => {
+                if p.context
+                    .as_mut()
+                    .is_some_and(|context| !context.update(bytes))
+                {
+                    p.context = None;
+                }
+                true
+            }
+            Err(_) => false,
+        },
     }
 }
 
@@ -511,6 +567,12 @@ unsafe fn finish(this: f64, kind: DigestKind, option_len: Option<usize>) -> Opti
             let p = native_payload::payload_mut::<HmacPayload>(this, &HMAC_FAMILY).ok()?;
             Some(finalize_hmac_state(p.state.take()))
         }
+        DigestKind::Mac => {
+            let p = native_payload::payload_mut::<MacPayload>(this, &MAC_FAMILY).ok()?;
+            let context = p.context.take();
+            native_payload::close(this, &MAC_FAMILY);
+            return context.map(super::mac::MacContext::finish);
+        }
     };
     native_payload::close(this, kind.family());
     bytes
@@ -525,6 +587,8 @@ fn payload_state(this: f64, kind: DigestKind) -> Result<(), PayloadMiss> {
             DigestKind::Hmac => {
                 native_payload::payload_mut::<HmacPayload>(this, &HMAC_FAMILY).map(|_| ())
             }
+            DigestKind::Mac => native_payload::payload_mut::<MacPayload>(this, &MAC_FAMILY)
+                .and_then(|p| p.context.as_ref().map(|_| ()).ok_or(PayloadMiss::Closed)),
         }
     }
 }
@@ -552,14 +616,48 @@ extern "C" fn hmac_update_thunk(
 fn digest_update(this: f64, kind: DigestKind, data: f64, enc: f64) -> f64 {
     match payload_state(this, kind) {
         Err(PayloadMiss::Foreign) => return UNDEFINED,
-        Err(PayloadMiss::Closed) => throw_digest_already_called(),
+        Err(PayloadMiss::Closed) => throw_finalized(kind),
         Ok(()) => {}
     }
     let args = [data, enc];
     // Validation and string decoding precede the payload borrow. Feeding a
     // digest is native work only, so byte inputs stay in a B1 no-GC scope.
     unsafe { with_hash_update_bytes(passed_args(&args), |bytes| feed(this, kind, bytes)) };
+    // A failed MAC update drops its context; its error is thrown out here.
+    if matches!(kind, DigestKind::Mac) && payload_state(this, kind).is_err() {
+        native_payload::close(this, &MAC_FAMILY);
+        super::mac::throw_openssl_error(("ERR_CRYPTO_OPERATION_FAILED", "MAC update failed"));
+    }
     this
+}
+
+fn throw_finalized(kind: DigestKind) -> ! {
+    match kind {
+        DigestKind::Mac => perry_runtime::fs::validate::throw_error_with_code(
+            "MAC already finalized",
+            "ERR_CRYPTO_MAC_FINALIZED",
+        ),
+        _ => throw_digest_already_called(),
+    }
+}
+
+extern "C" fn mac_update_thunk(_c: *const ClosureHeader, this: JsThis, data: f64, enc: f64) -> f64 {
+    digest_update(this.as_f64(), DigestKind::Mac, data, enc)
+}
+
+/// `mac.final(enc?)`: the tag as a Buffer, or encoded. Any later `update` or
+/// `final` throws `ERR_CRYPTO_MAC_FINALIZED`.
+extern "C" fn mac_final_thunk(_c: *const ClosureHeader, this: JsThis, enc: f64) -> f64 {
+    let this = this.as_f64();
+    match payload_state(this, DigestKind::Mac) {
+        Err(PayloadMiss::Foreign) => return UNDEFINED,
+        Err(PayloadMiss::Closed) => throw_finalized(DigestKind::Mac),
+        Ok(()) => {}
+    }
+    let arg = (!is_undefined(enc)).then_some(enc);
+    let encoding = unsafe { super::hash_chain::DigestEncoding::parse(arg) };
+    let tag = unsafe { finish(this, DigestKind::Mac, None) }.unwrap_or_default();
+    unsafe { encoding.output(&tag) }
 }
 
 extern "C" fn hash_digest_thunk(_c: *const ClosureHeader, this: JsThis, enc: f64) -> f64 {
@@ -892,6 +990,14 @@ extern "C" fn hmac_end_thunk(_c: *const ClosureHeader, this: JsThis, chunk: f64,
     digest_end(this.as_f64(), DigestKind::Hmac, chunk, enc)
 }
 
+extern "C" fn mac_write_thunk(_c: *const ClosureHeader, this: JsThis, chunk: f64, enc: f64) -> f64 {
+    digest_write(this.as_f64(), DigestKind::Mac, chunk, enc)
+}
+
+extern "C" fn mac_end_thunk(_c: *const ClosureHeader, this: JsThis, chunk: f64, enc: f64) -> f64 {
+    digest_end(this.as_f64(), DigestKind::Mac, chunk, enc)
+}
+
 /// `end(chunk?)`: feed the last chunk, close the payload, and deliver the
 /// digest as one `data` event (and to every pipe), then `end` / `finish` /
 /// `close`, on the next tick.
@@ -924,7 +1030,12 @@ fn digest_end(this: f64, kind: DigestKind, chunk: f64, enc: f64) -> f64 {
     let Some(digest) = (unsafe { finish(this_root.get_nanbox_f64(), kind, None) }) else {
         return this_root.get_nanbox_f64();
     };
-    let chunk = scope.root_nanbox_f64(unsafe { digest_value(&digest, encoding.as_deref()) });
+    // node's streams emit no zero-length chunk (a MAC with `outputLength: 0`).
+    let chunk = scope.root_nanbox_f64(if digest.is_empty() {
+        UNDEFINED
+    } else {
+        unsafe { digest_value(&digest, encoding.as_deref()) }
+    });
     let tick =
         perry_runtime::closure::js_closure_alloc(perry_runtime::fn_info!(digest_stream_tick, 0), 2);
     perry_runtime::closure::js_closure_set_capture_f64(tick, 0, this_root.get_nanbox_f64());
@@ -956,11 +1067,13 @@ extern "C" fn digest_stream_tick(closure: *const ClosureHeader, _this: JsThis) -
         let data_listeners =
             scope.root_nanbox_f64_slice(&state_list(state.get_nanbox_f64(), &listener_key("data")));
         let pipes = scope.root_nanbox_f64_slice(&state_list(state.get_nanbox_f64(), "pipes"));
-        for cb in data_listeners.iter() {
-            emit_callback1(cb.get_nanbox_f64(), chunk.get_nanbox_f64());
-        }
-        for dest in pipes.iter() {
-            forward_method(dest.get_nanbox_f64(), b"write", &[chunk.get_nanbox_f64()]);
+        if !is_undefined(chunk.get_nanbox_f64()) {
+            for cb in data_listeners.iter() {
+                emit_callback1(cb.get_nanbox_f64(), chunk.get_nanbox_f64());
+            }
+            for dest in pipes.iter() {
+                forward_method(dest.get_nanbox_f64(), b"write", &[chunk.get_nanbox_f64()]);
+            }
         }
         for event in ["end", "finish", "close"] {
             let listeners = state_list(state.get_nanbox_f64(), &listener_key(event));
@@ -1009,8 +1122,7 @@ unsafe fn forward_method(dest: f64, name: &[u8], args: &[f64]) {
 /// The internal `Hash` / `Hmac` constructor export was created: install the
 /// family methods on its prototype now, so `crypto.Hash.prototype.update`
 /// exists before the first `createHash`.
-pub(super) fn adopt_digest_prototype(hmac: bool, proto: f64) {
-    let family = if hmac { &HMAC_FAMILY } else { &HASH_FAMILY };
+pub(super) fn adopt_digest_prototype(family: &'static NativePayloadFamily, proto: f64) {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let proto = scope.root_nanbox_f64(proto);
     if !JSValue::from_bits(proto.get_nanbox_u64()).is_pointer() {
