@@ -784,17 +784,17 @@ pub(crate) fn install_builtin_constructor_statics(
         "Response" => {
             s.method(
                 "error",
-                crate::fn_info!(#[realm(Response.error)] export crate::object::global_this::fetch_globals::global_this_response_error_thunk, 0; with_declared(0)),
+                crate::fn_info!(#[realm(Response.error, effects = { stores(fresh); returns(fresh(Response.prototype)) })] export crate::object::global_this::fetch_globals::global_this_response_error_thunk, 0; with_declared(0)),
                 0,
             );
             s.method(
                 "json",
-                crate::fn_info!(#[realm(Response.json, spec = {length = 1}, emit = metadata(realm_response_json_metadata))] export crate::object::global_this::fetch_globals::global_this_response_json_thunk, 2; with_declared(2)),
+                crate::fn_info!(#[realm(Response.json, spec = {length = 1}, emit = metadata(realm_response_json_metadata), effects = { coerce(arg(0), Json); reads(field(arg(1), status), field(arg(1), statusText), field(arg(1), headers)); coerce(field(arg(1), status), ToPrimitive); coerce(field(arg(1), statusText), ToPrimitive); coerce(field(arg(1), headers), OwnKeys); coerce(iterated(iterated(field(arg(1), headers))), ToPrimitive); coerce(values(field(arg(1), headers)), ToPrimitive); stores(fresh); returns(fresh(Response.prototype)) })] export crate::object::global_this::fetch_globals::global_this_response_json_thunk, 2; with_declared(2)),
                 realm_response_json_metadata!(length),
             );
             s.method(
                 "redirect",
-                crate::fn_info!(#[realm(Response.redirect, spec = {length = 1}, emit = metadata(realm_response_redirect_metadata))] export crate::object::global_this::fetch_globals::global_this_response_redirect_thunk, 2; with_declared(2)),
+                crate::fn_info!(#[realm(Response.redirect, spec = {length = 1}, emit = metadata(realm_response_redirect_metadata), effects = { coerce(arg(0), ToPrimitive); stores(fresh); returns(fresh(Response.prototype)) })] export crate::object::global_this::fetch_globals::global_this_response_redirect_thunk, 2; with_declared(2)),
                 realm_response_redirect_metadata!(length),
             );
         }
