@@ -35,6 +35,16 @@ if (role === "exit") {
   fs.writeFileSync(at("mode-invalid"), "OLD");
   fs.writeFileSync(at("late-abort-write"), "OLD");
   fs.writeFileSync(at("mode-not-octal"), "OLD");
+  fs.writeFileSync(at("flag-numeric-rdwr"), "OLD");
+  fs.writeFileSync(at("mode-over-uint32"), "OLD");
+  void fs.promises
+    .writeFile(at("flag-numeric-rdwr"), ["X"], { flag: fs.constants.O_RDWR })
+    .catch(() => {});
+  const truncating = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC;
+  void fs.promises.writeFile(at("flag-numeric-create"), ["X"], { flag: truncating }).catch(() => {});
+  void fs.promises
+    .writeFile(at("mode-over-uint32"), ["X"], { mode: "40000000000" } as any)
+    .catch(() => {});
   fs.writeFileSync(at("mode-undefined"), "OLD");
   fs.writeFileSync(at("getter-aborts"), "OLD");
   fs.writeFile(at("flag-sync-append"), "X", { flush: true, flag: "as" }, () => {});

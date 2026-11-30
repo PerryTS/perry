@@ -435,6 +435,14 @@ fn open_for_write(mode: f64, path: f64, options: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
     let append = mode == MODE_APPEND_PROMISE || mode == MODE_APPEND_CALLBACK;
+    if let Some(bits) = numeric_open_flags(options.get_nanbox_f64()) {
+        open_with_flag_bits(
+            &path,
+            bits,
+            super::write_mode_from_options(options.get_nanbox_f64()),
+        );
+        return;
+    }
     let flag = super::file_options_flag(options.get_nanbox_f64(), if append { "a" } else { "w" });
     // node's `stringToFlags` aliases; the sync forms open the same way. Only
     // an open that creates or truncates changes the file: `r`, `r+` and any
@@ -453,6 +461,36 @@ fn open_for_write(mode: f64, path: f64, options: f64) {
     let file_mode = super::write_mode_from_options(options.get_nanbox_f64());
     let _ = super::open_file_for_write_flag(&path, flag, file_mode);
 }
+
+/// A numeric `flag` / `flags` option: node passes the bits to `open(2)` as is.
+fn numeric_open_flags(options: f64) -> Option<i32> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options);
+    let field =
+        |name: &[u8]| unsafe { super::options_number_field(options.get_nanbox_f64(), name) };
+    field(b"flag")
+        .or_else(|| field(b"flags"))
+        .map(|bits| bits as i32)
+}
+
+/// The open those bits ask for, closed at once: only `O_CREAT` and `O_TRUNC`
+/// change the file.
+#[cfg(unix)]
+fn open_with_flag_bits(path: &str, bits: i32, mode: Option<u32>) {
+    let Ok(path) = std::ffi::CString::new(path) else {
+        return;
+    };
+    let mode = mode.unwrap_or(0o666) as libc::c_uint;
+    let fd = unsafe { libc::open(path.as_ptr(), bits | libc::O_CLOEXEC, mode) };
+    if fd >= 0 {
+        unsafe { libc::close(fd) };
+    }
+}
+
+// shortcut: numeric flags at exit are skipped off unix, which never loses
+// data; map them to `OpenOptions` if a Windows exit case needs the open.
+#[cfg(not(unix))]
+fn open_with_flag_bits(_path: &str, _bits: i32, _mode: Option<u32>) {}
 
 pub(crate) fn complete_deferred_write(
     sink: f64,

@@ -874,7 +874,7 @@ pub(crate) fn write_mode_option_valid(options_value: f64) -> bool {
     } {
         Some((ptr, len)) if !ptr.is_null() && len > 0 => {
             let bytes = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
-            bytes.iter().all(|b| (b'0'..=b'7').contains(b))
+            std::str::from_utf8(bytes).is_ok_and(|s| u32::from_str_radix(s, 8).is_ok())
         }
         _ => false,
     }
