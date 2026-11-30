@@ -529,7 +529,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         report.check()?;
     }
 
-    let (image_objs, image_fps, mut image_prep, image_old_args) = snap_image::prepare(
+    let (image_objs, image_fps, mut image_prep, image_args) = snap_image::prepare(
         &args,
         &compiled_features,
         &ctx,
@@ -565,7 +565,8 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         args.debug_symbols,
         verbose,
     )?;
-    snap_image::verify(&exe_path, &image_old_args, &mut image_prep)?;
+    drop(image_args);
+    snap_image::verify(&exe_path, &mut image_prep)?;
 
     // Approved Node-API payloads are a relocatable authenticated sibling of
     // the executable. Run this even on a link-cache hit so a changed payload

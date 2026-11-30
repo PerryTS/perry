@@ -3,16 +3,35 @@
 
 use super::super::*;
 
-pub(super) fn verify(
-    exe_path: &PathBuf,
-    image_old_args: &Option<String>,
-    image_prep: &mut Option<super::super::super::snap_image_emit::Prepared>,
-) -> Result<()> {
-    if let Some(p) = image_prep.take() {
-        match &image_old_args {
+/// Appends to `PERRY_EXTRA_LINK_ARGS` for one SNAP link and restores the
+/// previous value on drop, so a failed B0 or B1 link cannot leave the image
+/// section flag set for the next link in this process. The link cache keys on
+/// the variable, so it sees the arguments the link actually used.
+pub(super) struct ExtraLinkArgs(Option<String>);
+
+impl ExtraLinkArgs {
+    fn append(extra: &str) -> Self {
+        let old = std::env::var("PERRY_EXTRA_LINK_ARGS").ok();
+        let new = format!("{} {extra}", old.as_deref().unwrap_or(""));
+        unsafe { std::env::set_var("PERRY_EXTRA_LINK_ARGS", new) };
+        Self(old)
+    }
+}
+
+impl Drop for ExtraLinkArgs {
+    fn drop(&mut self) {
+        match &self.0 {
             Some(v) => unsafe { std::env::set_var("PERRY_EXTRA_LINK_ARGS", v) },
             None => unsafe { std::env::remove_var("PERRY_EXTRA_LINK_ARGS") },
         }
+    }
+}
+
+pub(super) fn verify(
+    exe_path: &PathBuf,
+    image_prep: &mut Option<super::super::super::snap_image_emit::Prepared>,
+) -> Result<()> {
+    if let Some(p) = image_prep.take() {
         match super::super::super::snap_image_emit::verify(&exe_path, &p) {
             Ok(report) => {
                 let _ = fs::write(format!("{}.snapimg.txt", exe_path.display()), report);
@@ -44,14 +63,14 @@ pub(super) fn prepare(
     Vec<PathBuf>,
     Vec<Option<String>>,
     Option<super::super::super::snap_image_emit::Prepared>,
-    Option<String>,
+    Option<ExtraLinkArgs>,
 )> {
     // Image run (`PERRY_SNAP_IMAGE_RUN`): link B0, run it to the cut, then link
     // B1 with the image section (see `snap_image_emit`).
     let mut image_objs = obj_paths.clone();
     let mut image_fps = obj_fingerprints.clone();
     let mut image_prep = None;
-    let image_old_args = std::env::var("PERRY_EXTRA_LINK_ARGS").ok();
+    let mut image_args = None;
     if perry_codegen::stubs::snap_image_run()
         && target.is_none()
         && cfg!(all(target_os = "linux", target_arch = "x86_64"))
@@ -66,12 +85,7 @@ pub(super) fn prepare(
         let mut b0_fps = obj_fingerprints.clone();
         b0_objs.push(hold_obj);
         b0_fps.push(None);
-        unsafe {
-            std::env::set_var(
-                "PERRY_EXTRA_LINK_ARGS",
-                format!("{} {hold_arg}", image_old_args.as_deref().unwrap_or("")),
-            )
-        };
+        let b0_args = ExtraLinkArgs::append(&hold_arg);
         let b0_link = build_and_run_link(
             &args.input,
             &ctx,
@@ -90,10 +104,7 @@ pub(super) fn prepare(
             args.debug_symbols,
             verbose,
         );
-        match &image_old_args {
-            Some(v) => unsafe { std::env::set_var("PERRY_EXTRA_LINK_ARGS", v) },
-            None => unsafe { std::env::remove_var("PERRY_EXTRA_LINK_ARGS") },
-        }
+        drop(b0_args);
         b0_link?;
         match super::super::super::snap_image_emit::prepare(
             &b0,
@@ -103,18 +114,13 @@ pub(super) fn prepare(
             Ok(p) => {
                 image_objs.push(p.object.clone());
                 image_fps.push(None);
-                unsafe {
-                    std::env::set_var(
-                        "PERRY_EXTRA_LINK_ARGS",
-                        format!("{} {hold_arg}", image_old_args.as_deref().unwrap_or("")),
-                    )
-                };
+                image_args = Some(ExtraLinkArgs::append(&hold_arg));
                 image_prep = Some(p);
             }
             Err(why) => eprintln!("perry: snap image: no image: {why}"),
         }
     }
-    Ok((image_objs, image_fps, image_prep, image_old_args))
+    Ok((image_objs, image_fps, image_prep, image_args))
 }
 
 pub(super) fn push_tls_anchors(
@@ -147,4 +153,36 @@ pub(super) fn push_tls_anchors(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ExtraLinkArgs;
+
+    const VAR: &str = "PERRY_EXTRA_LINK_ARGS";
+
+    fn failing_link(section: &str) -> anyhow::Result<()> {
+        let _args = ExtraLinkArgs::append(section);
+        assert_eq!(
+            std::env::var(VAR).unwrap(),
+            "-Wl,-why_live,_x -Wl,--section"
+        );
+        anyhow::bail!("B1 link failed")
+    }
+
+    #[test]
+    fn failed_image_link_restores_extra_link_args() {
+        let _env = crate::test_env_lock::env_lock();
+        let saved = std::env::var(VAR).ok();
+        unsafe { std::env::set_var(VAR, "-Wl,-why_live,_x") };
+        assert!(failing_link("-Wl,--section").is_err());
+        assert_eq!(std::env::var(VAR).unwrap(), "-Wl,-why_live,_x");
+        unsafe { std::env::remove_var(VAR) };
+        drop(ExtraLinkArgs::append("-Wl,--section"));
+        assert!(std::env::var_os(VAR).is_none());
+        match saved {
+            Some(v) => unsafe { std::env::set_var(VAR, v) },
+            None => unsafe { std::env::remove_var(VAR) },
+        }
+    }
 }
