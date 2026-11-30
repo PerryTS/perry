@@ -1560,7 +1560,7 @@ unsafe fn dispatch_request_snapshot(handle: Handle, snapshot: RequestSnapshot) {
     // produces. Falls through to the transport when there's no override or it
     // didn't yield a usable socket.
     if agent_handle != 0 {
-        if let Some((host, port, path)) = socket_connect_target(&url) {
+        if let Some((host, port, _path)) = socket_connect_target(&url) {
             // Node's `Agent.prototype.addRequest` calls
             // `createSocket(req, options, cb)`; a user override is expected to
             // deliver the socket via `cb(err, socket)`. Prefer it over

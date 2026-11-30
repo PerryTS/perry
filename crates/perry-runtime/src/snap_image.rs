@@ -36,10 +36,7 @@ unsafe extern "C" {
 
 /// What `begin` saw: the writable data and the main thread's TLS block, and
 /// the program's TLS slot ranges (data begin/end, bss begin/end).
-#[cfg(any(
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")
-))]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) struct Baseline {
     data: (usize, Vec<u8>),
     tls: (usize, Vec<u8>),
@@ -61,16 +58,10 @@ pub(crate) struct Baseline {
     canon: crate::object::canonical_keys::snap_image::CanonBaseline,
 }
 
-#[cfg(any(
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")
-))]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 static BASELINE: AtomicPtr<Baseline> = AtomicPtr::new(std::ptr::null_mut());
 
-#[cfg(any(
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")
-))]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 fn copy(lo: usize, hi: usize) -> (usize, Vec<u8>) {
     // SAFETY: `[lo, hi)` is mapped writable memory of this process.
     (
@@ -213,8 +204,7 @@ fn no_form(t: u8) -> bool {
 /// Where an address lies, for classifying a word.
 #[cfg(any(
     test,
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
 ))]
 struct Where {
     /// (user address, header address, size), sorted by address.
@@ -230,8 +220,7 @@ struct Where {
 
 #[cfg(any(
     test,
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
 ))]
 impl Where {
     #[cfg(any(
@@ -353,10 +342,7 @@ fn cell_headers() -> Vec<usize> {
 
 /// The image of the heap now and, with a baseline, of the root words that
 /// changed since `begin`.
-#[cfg(any(
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")
-))]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) fn build(base: Option<&Baseline>, pre: Vec<(usize, usize)>, live: bool) -> Image {
     use crate::gc::{GcHeader, GC_HEADER_SIZE};
     let mut headers = cell_headers();

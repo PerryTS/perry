@@ -54,7 +54,9 @@ fn main() {
         if build.get_compiler().is_like_msvc() {
             build.include(include);
         } else {
-            build.flag("-isystem").flag(include);
+            build
+                .flag("-isystem")
+                .flag(include.to_str().expect("LLVM include path is not UTF-8"));
         }
         build
             .flag_if_supported("-std=c++17")

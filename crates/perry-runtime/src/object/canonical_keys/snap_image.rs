@@ -73,10 +73,7 @@ pub(crate) struct CanonBaseline {
 impl CanonBaseline {
     /// A copy the replay thread owns: the replay runs on a thread of its own, which cannot
     /// borrow the baseline the capture holds.
-    #[cfg(any(
-        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-        all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")
-    ))]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     pub(crate) fn copy(&self) -> CanonBaseline {
         CanonBaseline {
             nodes: self.nodes.clone(),
