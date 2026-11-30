@@ -67,7 +67,9 @@ pub(super) fn define(
     b.cond_br(&built, &done, &build);
     f.block_mut(2).unwrap().ret_void();
     f.block_mut(1).unwrap().store(I8, "1", &guard);
-    // The populator lowers through the init body's context into `f`.
+    // The populator lowers through the init body's context into `f`, with a
+    // temp-root pool of its own: the init body's slots live in its frame.
+    let init_roots = std::mem::take(&mut ctx.temp_roots);
     std::mem::swap(ctx.func, &mut f);
     let resume = std::mem::replace(&mut ctx.current_block, 1);
     emit_namespace_populator(
@@ -82,6 +84,7 @@ pub(super) fn define(
         ctx.block().ret_void();
     }
     ctx.current_block = resume;
+    ctx.temp_roots = init_roots;
     std::mem::swap(ctx.func, &mut f);
     ctx.pending_helpers.push(f);
 }
