@@ -19,10 +19,15 @@ const CAP_DATA: u32 = 1;
 const CAP_OPTIONS: u32 = 2;
 const CAP_SINK: u32 = 3;
 const CAP_MODE: u32 = 4;
-/// A write whose signal was invalid or aborted when it was submitted never
-/// queued a request; a later abort leaves the submitted one in place.
-const CAP_ABORTED_AT_SUBMIT: u32 = 5;
+/// What a write's options said when it was submitted, which later changes to
+/// the options object do not alter: `SUBMIT_NONE`, `SUBMIT_FLUSH`.
+const CAP_SUBMITTED: u32 = 5;
 const CAPTURE_COUNT: u32 = 6;
+/// The signal was invalid or already aborted: no request was queued. A later
+/// abort leaves a submitted request in place.
+const SUBMIT_NONE: u8 = 1;
+/// `flush: true`: the write waits for its open, then fsyncs.
+const SUBMIT_FLUSH: u8 = 2;
 
 const MODE_APPEND_PROMISE: f64 = 0.0;
 const MODE_WRITE_PROMISE: f64 = 1.0;
@@ -108,15 +113,22 @@ fn park(path: f64, data: f64, options: f64, sink: f64, mode: f64, provider: &'st
     let data_handle = scope.root_nanbox_f64(data);
     let options_handle = scope.root_nanbox_f64(options);
     let sink_handle = scope.root_nanbox_f64(sink);
-    let aborted = is_write_mode(mode)
-        && super::stream::write_file_signal_stops_submission(options_handle.get_nanbox_f64());
+    let mut submitted = 0u8;
+    if is_write_mode(mode) {
+        if super::stream::write_file_signal_stops_submission(options_handle.get_nanbox_f64()) {
+            submitted |= SUBMIT_NONE;
+        }
+        if super::stream::write_file_flush_requested(options_handle.get_nanbox_f64()) {
+            submitted |= SUBMIT_FLUSH;
+        }
+    }
     let closure = js_closure_alloc(crate::fn_info!(perform_deferred_fs_op, 0), CAPTURE_COUNT);
     js_closure_set_capture_f64(closure, CAP_PATH, path_handle.get_nanbox_f64());
     js_closure_set_capture_f64(closure, CAP_DATA, data_handle.get_nanbox_f64());
     js_closure_set_capture_f64(closure, CAP_OPTIONS, options_handle.get_nanbox_f64());
     js_closure_set_capture_f64(closure, CAP_SINK, sink_handle.get_nanbox_f64());
     js_closure_set_capture_f64(closure, CAP_MODE, mode);
-    js_closure_set_capture_f64(closure, CAP_ABORTED_AT_SUBMIT, f64::from(u8::from(aborted)));
+    js_closure_set_capture_f64(closure, CAP_SUBMITTED, f64::from(submitted));
     // Zero delay: the operation runs on the next turn of whichever loop is
     // driving — the generated event loop, or the poll loop an `await` spins.
     // A pending callback timer is a live event source, so a program that ends
@@ -363,7 +375,8 @@ fn perform_at_exit(handle: &crate::gc::RuntimeHandle<'_>) -> Result<(), f64> {
             capture(CAP_OPTIONS),
         );
     }
-    if capture(CAP_ABORTED_AT_SUBMIT) != 0.0 {
+    let submitted = capture(CAP_SUBMITTED) as u8;
+    if submitted & SUBMIT_NONE != 0 {
         return Ok(());
     }
     // A file descriptor has no open: node's first request is the write itself.
@@ -372,7 +385,7 @@ fn perform_at_exit(handle: &crate::gc::RuntimeHandle<'_>) -> Result<(), f64> {
         match super::stream::direct_write_data_len(capture(CAP_DATA), capture(CAP_OPTIONS)) {
             Some(len) => {
                 !to_fd
-                    && (super::stream::write_file_flush_requested(capture(CAP_OPTIONS))
+                    && (submitted & SUBMIT_FLUSH != 0
                         || (is_promise_mode(mode) && len > PROMISE_ONE_REQUEST_BYTES))
             }
             // Only the promise form reads an iterable; the callback form rejects it.
