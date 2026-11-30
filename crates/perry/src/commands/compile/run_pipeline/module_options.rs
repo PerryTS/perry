@@ -31,7 +31,6 @@ pub(super) struct ModuleOptionsEnv<'a> {
     pub(super) disable_buffer_fast_path: bool,
     pub(super) dyn_target_paths: &'a HashSet<PathBuf>,
     pub(super) entry_path: &'a PathBuf,
-    pub(super) exported_async_funcs: &'a BTreeSet<(String, String)>,
     pub(super) exported_classes: &'a BTreeMap<(String, String), &'a perry_hir::Class>,
     pub(super) exported_enums: &'a BTreeMap<(String, String), Vec<(String, perry_hir::EnumValue)>>,
     pub(super) exported_func_has_rest: &'a BTreeMap<(String, String), bool>,

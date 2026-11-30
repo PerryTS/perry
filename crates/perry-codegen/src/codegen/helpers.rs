@@ -1286,7 +1286,6 @@ pub(super) fn emit_namespace_populator(
     // born in its final shape and only the values are passed.
     let layout = crate::layout_desc::namespace_layout(
         entries,
-        module_prefix,
         output_type,
         ctx.target_triple,
         adopt_cjs_exports,
@@ -1335,19 +1334,8 @@ pub(super) fn emit_namespace_populator(
                 blk.store(I32, &format!("{}", key_len), &len_slot);
             }
 
-            // #10160: `export * as Self from "./self"` — this module's own
-            // `@__perry_ns_<prefix>` is only stored after `js_create_namespace`
-            // returns below, so loading it here would freeze `undefined` into
-            // the entry. Publish it as a live accessor instead; its getter
-            // wrapper (emitted next to the LocalVar wrappers in artifacts.rs)
-            // loads the global at read time.
-            let is_self_namespace = matches!(
-                &entry.kind,
-                NamespaceEntryKind::NestedNamespace { source_prefix } if source_prefix == module_prefix
-            );
             if !layout {
-                let is_live_binding =
-                    crate::layout_desc::namespace_entry_is_live(entry, module_prefix);
+                let is_live_binding = crate::layout_desc::namespace_entry_is_live(entry);
                 let live_slot = blk.gep(I8, &live_buf, &[(I64, &idx_str)]);
                 blk.store(I8, if is_live_binding { "1" } else { "0" }, &live_slot);
             }
@@ -1393,7 +1381,13 @@ pub(super) fn emit_namespace_populator(
                     let handle = blk.call(I64, "js_closure_alloc_singleton", &[(PTR, &info)]);
                     crate::expr::nanbox_pointer_inline(blk, &handle)
                 }
-                NamespaceEntryKind::NestedNamespace { .. } if is_self_namespace => {
+                // `export * as X`: a live accessor whose getter wrapper
+                // (artifacts.rs) reads X's namespace at read time. Loading it
+                // here would freeze `undefined` into the entry when X's
+                // namespace is not built yet: this module's own (#10160), or
+                // another module's while an import cycle builds this one
+                // first (#11826).
+                NamespaceEntryKind::NestedNamespace { .. } => {
                     let wrapper = namespace_live_getter_wrapper_symbol(module_prefix, i);
                     let blk = ctx.block();
                     let info = blk.fn_info_ref(&wrapper);
@@ -1402,9 +1396,6 @@ pub(super) fn emit_namespace_populator(
                 }
                 NamespaceEntryKind::DeferredNamespace { source_prefix } => ctx.block().call(
                     DOUBLE, &format!("{source_prefix}__deferred_namespace"), &[]),
-                NamespaceEntryKind::NestedNamespace { source_prefix } => ctx
-                    .block()
-                    .load(DOUBLE, &format!("@__perry_ns_{}", source_prefix)),
                 NamespaceEntryKind::NativeNamespace { specifier } => {
                     let name = specifier.strip_prefix("node:").unwrap_or(specifier);
                     let name_idx = ctx.strings.intern(name);

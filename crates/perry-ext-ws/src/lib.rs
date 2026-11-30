@@ -71,6 +71,7 @@ mod raw_upgrade;
 pub use raw_upgrade::register_http_upgrade_reader;
 mod turnloop_io;
 pub mod turnloop_link;
+mod web_socket;
 pub use host_upgrade::{accept_http_upgrade, drive_http_upgraded, Refusal, HTTP_SERVER_TRANSPORT};
 
 #[cfg(test)]
@@ -152,6 +153,15 @@ struct WsConnection {
     /// failure): `readyState` reports CLOSED (3). Distinguishes a dead entry
     /// from a pre-open one (CONNECTING, 0) — both have `is_open == false`.
     is_closed: bool,
+    /// The connection's `close` event is queued: a later close is the same one.
+    /// A global WebSocket stays OPEN until that event is dispatched, so the
+    /// messages queued ahead of it are delivered.
+    close_queued: bool,
+    /// The subprotocol the server selected in its `101`.
+    protocol: Option<String>,
+    /// Payload bytes `send` has accepted that the socket has not written yet:
+    /// the global WebSocket's `bufferedAmount`.
+    buffered_amount: usize,
 }
 
 /// An application message on its way out.
@@ -197,6 +207,8 @@ struct WsClientListeners {
     /// them.
     agent: u64,
     listeners: HashMap<String, Vec<i64>>,
+    /// The global WebSocket instance this connection fires its events on.
+    target: Option<web_socket::WebSocketTarget>,
 }
 
 impl WsClientListeners {
@@ -205,6 +217,7 @@ impl WsClientListeners {
         Self {
             agent: perry_ffi::agent_post::current_agent(),
             listeners: HashMap::new(),
+            target: None,
         }
     }
 }
@@ -326,6 +339,7 @@ fn ensure_runtime_hooks_registered() {
             js_register_handle_property_dispatch_extension(js_ext_ws_handle_property_dispatch);
             dispatch::register_method_dispatch();
         };
+        web_socket::register_ops();
     });
 }
 
@@ -444,6 +458,9 @@ fn scan_ws_roots(visitor: &mut GcRootVisitor<'_>) {
     }
     if let Ok(mut per_client) = WS_CLIENT_LISTENERS.lock() {
         for client in per_client.values_mut().filter(|c| c.agent == current) {
+            if let Some(target) = client.target.as_mut() {
+                visitor.visit_nanbox_f64_slot(&mut target.object);
+            }
             for cb_vec in client.listeners.values_mut() {
                 for cb in cb_vec.iter_mut() {
                     visitor.visit_i64_slot(cb);
@@ -571,7 +588,7 @@ fn queue_payload(ws_id: usize, payload: WsPayload) {
         .copied()
         .map(|sh| !listeners_on_server(sh, "message").is_empty())
         .unwrap_or(false);
-    if client_has_listener || server_has_listener {
+    if client_has_listener || server_has_listener || web_socket::target_of(ws_id).is_some() {
         push_ws_event(PendingWsEvent::Message(ws_id, payload));
     } else if let Some(c) = WS_CONNECTIONS.lock().unwrap().get_mut(&ws_id) {
         c.messages.push(payload);
@@ -585,13 +602,17 @@ pub(crate) fn connection_error(ws_id: usize, message: &str) {
 
 /// The connection is finished, with the status JS should see.
 pub(crate) fn connection_closed(ws_id: usize, code: u16, reason: String) {
+    let global = web_socket::target_of(ws_id).is_some();
     if let Some(c) = WS_CONNECTIONS.lock().unwrap().get_mut(&ws_id) {
-        if c.is_closed {
+        if c.is_closed || c.close_queued {
             // A close frame and then EOF is one close, not two.
             return;
         }
-        c.is_open = false;
-        c.is_closed = true;
+        c.close_queued = true;
+        if !global {
+            c.is_open = false;
+            c.is_closed = true;
+        }
         if matches!(c.transport, WsTransport::Socket { .. }) {
             c.transport = WsTransport::Closed;
         }
@@ -628,6 +649,9 @@ pub(crate) fn allocate_client_id() -> usize {
             is_open: false,
             is_closing: false,
             is_closed: false,
+            close_queued: false,
+            protocol: None,
+            buffered_amount: 0,
         },
     );
     WS_CLIENT_LISTENERS
@@ -653,18 +677,39 @@ fn attach_socket_client(ws_id: usize, socket: f64) {
 ///
 /// Returns whatever `ws.send`/`ws.close` queued while it was connecting, for
 /// the caller to replay once the protocol link exists.
-pub(crate) fn attach_turnloop_client(ws_id: usize, conn_id: i64) -> Vec<WsCommand> {
+/// `None` when the connection was abandoned while it was connecting (or is
+/// already gone): the caller drops the transport instead of adopting it.
+pub(crate) fn attach_turnloop_client(ws_id: usize, conn_id: i64) -> Option<Vec<WsCommand>> {
     let mut map = WS_CONNECTIONS.lock().unwrap();
-    let Some(connection) = map.get_mut(&ws_id) else {
-        return Vec::new();
-    };
+    let connection = map.get_mut(&ws_id)?;
+    if matches!(connection.transport, WsTransport::Closed) {
+        return None;
+    }
     let queued = match std::mem::replace(&mut connection.transport, WsTransport::Turnloop(conn_id))
     {
         WsTransport::Connecting(queued) => queued,
         WsTransport::Turnloop(_) | WsTransport::Socket { .. } | WsTransport::Closed => Vec::new(),
     };
     connection.is_open = true;
-    queued
+    Some(queued)
+}
+
+/// Abandon a connection that is still connecting, so its handshake is never
+/// adopted. `false` when it is not connecting.
+pub(crate) fn abandon_connecting(ws_id: usize) -> bool {
+    {
+        let mut map = WS_CONNECTIONS.lock().unwrap();
+        let Some(c) = map.get_mut(&ws_id) else {
+            return false;
+        };
+        if c.is_closed || !matches!(c.transport, WsTransport::Connecting(_)) {
+            return false;
+        }
+        c.transport = WsTransport::Closed;
+        c.is_closing = true;
+        c.close_queued = true;
+    }
+    true
 }
 
 /// Apply one command that was queued before the connection opened.
@@ -690,11 +735,43 @@ pub(crate) fn connection_opened(ws_id: usize) {
 /// The connection never opened. `ws` raises `'error'` on a failed connect and
 /// `readyState` reports CLOSED (3) rather than CONNECTING (0) afterwards.
 pub(crate) fn connection_failed(ws_id: usize, message: &str) {
-    if let Some(c) = WS_CONNECTIONS.lock().unwrap().get_mut(&ws_id) {
-        c.is_closed = true;
-        c.is_open = false;
+    match WS_CONNECTIONS.lock().unwrap().get_mut(&ws_id) {
+        // Abandoned while connecting: `close()` already fired its error and
+        // close events.
+        Some(c) if matches!(c.transport, WsTransport::Closed) => return,
+        Some(c) => {
+            c.is_closed = true;
+            c.is_open = false;
+            c.close_queued = true;
+        }
+        // Nothing is left to deliver to.
+        None => return,
     }
     push_ws_event(PendingWsEvent::Error(ws_id, message.to_string()));
+    push_ws_event(PendingWsEvent::Close(
+        ws_id,
+        codec::CLOSE_ABNORMAL,
+        String::new(),
+    ));
+}
+
+/// `bytes` more payload is waiting to be written for `ws_id` (`grow`), or has
+/// been written.
+pub(crate) fn account_buffered(ws_id: usize, bytes: usize, grow: bool) {
+    if let Some(c) = WS_CONNECTIONS.lock().unwrap().get_mut(&ws_id) {
+        c.buffered_amount = if grow {
+            c.buffered_amount + bytes
+        } else {
+            c.buffered_amount.saturating_sub(bytes)
+        };
+    }
+}
+
+/// The subprotocol the server selected for `ws_id`.
+pub(crate) fn connection_protocol(ws_id: usize, protocol: Option<String>) {
+    if let Some(c) = WS_CONNECTIONS.lock().unwrap().get_mut(&ws_id) {
+        c.protocol = protocol;
+    }
 }
 
 /// Route one command to the connection, or queue it if it is still connecting.
@@ -822,7 +899,7 @@ pub unsafe extern "C" fn js_ws_connect(url_ptr: *const StringHeader) -> *mut per
             return promise;
         };
         let ws_id = allocate_client_id();
-        if let Err(message) = start_connect(ws_id, &url, Some(token)) {
+        if let Err(message) = start_connect(ws_id, &url, Vec::new(), Some(token)) {
             // `start_connect` has already raised `'error'` on `ws_id`; the promise
             // is this entry point's own contract.
             let _ = message;
@@ -850,7 +927,7 @@ pub extern "C" fn js_ws_connect_start(url_nanboxed: f64) -> f64 {
     };
     let Some(url) = url else { return 0.0 };
     let ws_id = allocate_client_id();
-    let _ = start_connect(ws_id, &url, None);
+    let _ = start_connect(ws_id, &url, Vec::new(), None);
     ws_id as f64
 }
 
@@ -863,6 +940,7 @@ pub extern "C" fn js_ws_connect_start(url_nanboxed: f64) -> f64 {
 fn start_connect(
     ws_id: usize,
     url: &str,
+    protocols: Vec<String>,
     token: Option<perry_ffi::JsNativeAsyncCompletion>,
 ) -> Result<(), String> {
     let refuse = |message: String, token: Option<perry_ffi::JsNativeAsyncCompletion>| {
@@ -888,7 +966,7 @@ fn start_connect(
         );
     }
     // Every failure inside `connect` settles both the event and the promise.
-    turnloop_io::connect(ws_id, &target, Vec::new(), Vec::new(), token).map(|_| ())
+    turnloop_io::connect(ws_id, &target, protocols, Vec::new(), token).map(|_| ())
 }
 
 // ── Send / close (client) ─────────────────────────────────────────
@@ -1590,6 +1668,10 @@ pub extern "C" fn js_ws_process_pending() -> i32 {
             break;
         };
         let _dispatching = Dispatching::enter(&ev);
+        if web_socket::deliver(&ev) {
+            fired += 1;
+            continue;
+        }
         match ev {
             PendingWsEvent::Connection(server_handle, client_id) => {
                 let scope = TransientRootScope::enter();

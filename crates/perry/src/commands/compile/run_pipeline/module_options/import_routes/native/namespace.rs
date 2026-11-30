@@ -22,7 +22,6 @@ pub(super) fn register(
         class_proven_this_methods,
         class_proven_this_tower_methods,
         ctx,
-        exported_async_funcs,
         exported_classes,
         exported_enums,
         exported_func_has_rest,
@@ -38,7 +37,6 @@ pub(super) fn register(
         deferred_namespace_imports,
         import_function_origin_names,
         import_function_prefixes,
-        imported_async_set,
         imported_classes,
         imported_enums,
         imported_has_rest,
@@ -155,9 +153,6 @@ pub(super) fn register(
             }
             if let Some(return_type) = exported_func_return_types.get(&key) {
                 imported_return_types.insert(local.clone(), return_type.clone());
-            }
-            if exported_async_funcs.contains(&key) {
-                imported_async_set.insert(local.clone());
             }
             if let Some(class) = exported_classes.get(&key) {
                 let class_prefix = canonical_class_source_prefix(

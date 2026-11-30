@@ -213,6 +213,24 @@ pub(super) unsafe fn construct(
                 args,
             ));
         }
+        BuiltinConstructorIdentity::CloseEvent => {
+            return Some(crate::event_target_hook_slots::construct_close_event(args));
+        }
+        BuiltinConstructorIdentity::ErrorEvent => {
+            return Some(crate::event_target_hook_slots::construct_error_event(args));
+        }
+        BuiltinConstructorIdentity::WebSocket => {
+            let arg = |index: usize| {
+                args.get(index)
+                    .copied()
+                    .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
+            };
+            return Some(crate::object::js_web_socket_new(
+                arg(0),
+                arg(1),
+                args.len() as u32,
+            ));
+        }
         BuiltinConstructorIdentity::Event => {
             let event_type = args
                 .first()

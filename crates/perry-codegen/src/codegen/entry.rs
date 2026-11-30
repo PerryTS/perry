@@ -25,6 +25,7 @@ use event_loop::emit_event_loop_liveness;
 mod async_module;
 mod module_frame;
 mod module_init;
+mod ns_populate;
 mod shims;
 use shims::{collect_entry_env_literals, emit_plugin_abi_shim};
 
@@ -228,10 +229,14 @@ pub(super) fn compile_module_entry(
         // non-empty) is what makes the entry observable through the
         // dynamic-import namespace; the stub does no work.
         if !entry_in_init {
-            let stub_name = format!("{}__init", module_prefix);
-            let stub = llmod.define_function(&stub_name, VOID, vec![]);
-            let _ = stub.create_block("entry");
-            stub.block_mut(0).unwrap().ret_void();
+            for stub_name in [
+                format!("{module_prefix}__init"),
+                format!("{module_prefix}__ns_populate"),
+            ] {
+                let stub = llmod.define_function(&stub_name, VOID, vec![]);
+                let _ = stub.create_block("entry");
+                stub.block_mut(0).unwrap().ret_void();
+            }
         }
 
         // Two-phase realm (the default; `PERRY_REALM_TWO_PHASE=0` is off):
@@ -1124,7 +1129,6 @@ pub(super) fn compile_module_entry(
             namespace_member_nested: &cross_module.namespace_member_nested,
             cjs_interop_namespaces: &cross_module.cjs_interop_namespaces,
             namespace_member_origin_names: &cross_module.namespace_member_origin_names,
-            imported_async_funcs: &cross_module.imported_async_funcs,
             local_async_funcs: &cross_module.local_async_funcs,
             local_generator_funcs: &cross_module.local_generator_funcs,
             fixed_generator_funcs: &cross_module.fixed_generator_funcs,

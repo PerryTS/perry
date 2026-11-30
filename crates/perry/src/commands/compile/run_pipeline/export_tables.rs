@@ -19,7 +19,6 @@ pub(super) struct ExportTables<'a> {
     pub(super) exported_func_synthetic_arguments: BTreeSet<(String, String)>,
     pub(super) exported_func_return_types: BTreeMap<(String, String), perry_hir::types::Type>,
     pub(super) exported_return_shapes: BTreeMap<(String, String), &'a perry_hir::Class>,
-    pub(super) exported_async_funcs: BTreeSet<(String, String)>,
     pub(super) all_module_exports: BTreeMap<String, BTreeMap<String, String>>,
     pub(super) all_module_export_origin_names: BTreeMap<String, BTreeMap<String, String>>,
 }
@@ -93,11 +92,6 @@ pub(super) fn build<'a>(
     // Harvest all modules before rayon starts codegen so the result is
     // independent of module compile order.
     let mut exported_return_shapes: BTreeMap<(String, String), &perry_hir::Class> = BTreeMap::new();
-    // Set of exported functions that were declared `async` in their source module.
-    // We track this separately because users routinely write `async function f() { ... }`
-    // without an explicit `Promise<T>` annotation, in which case `func.return_type` is the
-    // inner type or `Type::Any` and importers can't infer async-ness from the return type alone.
-    let mut exported_async_funcs: BTreeSet<(String, String)> = BTreeSet::new();
     // Build a map of all exports from all modules: module_path -> HashMap<export_name, origin_module_path>
     // This is used for namespace imports (`import * as X from './module'`) to resolve all exports
     let mut all_module_exports: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
@@ -118,7 +112,6 @@ pub(super) fn build<'a>(
     );
     declared::functions(
         native_modules,
-        &mut exported_async_funcs,
         &mut exported_func_has_rest,
         &mut exported_func_param_counts,
         &mut exported_func_return_types,
@@ -157,7 +150,6 @@ pub(super) fn build<'a>(
     function_reexports::propagate_return_types(
         ctx,
         native_modules,
-        &mut exported_async_funcs,
         &mut exported_func_return_types,
     );
 
@@ -171,7 +163,6 @@ pub(super) fn build<'a>(
         exported_func_synthetic_arguments,
         exported_func_return_types,
         exported_return_shapes,
-        exported_async_funcs,
         all_module_exports,
         all_module_export_origin_names,
     }

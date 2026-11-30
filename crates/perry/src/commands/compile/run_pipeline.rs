@@ -151,8 +151,6 @@ pub fn run_with_parse_cache(
             bundle_id: None,
             is_dylib: false,
             codegen_cache_stats: None,
-            link_cache_stats: None,
-            build_cache_stats: None,
         });
     }
 
@@ -289,7 +287,6 @@ pub fn run_with_parse_cache(
         exported_func_synthetic_arguments,
         exported_func_return_types,
         exported_return_shapes,
-        exported_async_funcs,
         all_module_exports,
         all_module_export_origin_names,
     } = export_tables::build(
@@ -591,7 +588,6 @@ pub fn run_with_parse_cache(
         disable_buffer_fast_path,
         dyn_target_paths: &dyn_target_paths,
         entry_path: &entry_path,
-        exported_async_funcs: &exported_async_funcs,
         exported_classes: &exported_classes,
         exported_enums: &exported_enums,
         exported_func_has_rest: &exported_func_has_rest,

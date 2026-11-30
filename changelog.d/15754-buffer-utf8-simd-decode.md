@@ -1,0 +1,1 @@
+- **Faster `Buffer#toString('utf8')` on non-ASCII text.** Well-formed input is validated once with SIMD and counted once instead of going through the scalar lossy decoder and a second validation; ill-formed input still gets U+FFFD replacements. Linux x86_64: a 926-byte non-ASCII JSON text decodes in 0.09 µs instead of 0.28 µs.

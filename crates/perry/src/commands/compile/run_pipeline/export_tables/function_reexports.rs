@@ -6,15 +6,11 @@ use super::super::*;
 pub(super) fn propagate_return_types<'a>(
     ctx: &CompilationContext,
     native_modules: &'a BTreeMap<PathBuf, perry_hir::Module>,
-    exported_async_funcs: &mut BTreeSet<(String, String)>,
     exported_func_return_types: &mut BTreeMap<(String, String), perry_hir::types::Type>,
 ) {
     // Propagate exported_func_return_types through ExportAll/ReExport/Named chains.
-    // exported_async_funcs is propagated in the same loop so that re-exported async
-    // functions remain marked async at every step in the chain.
     loop {
         let mut new_func_entries: Vec<((String, String), perry_hir::types::Type)> = Vec::new();
-        let mut new_async_entries: Vec<(String, String)> = Vec::new();
         for (path, hir_module) in native_modules {
             let path_str = path.to_string_lossy().to_string();
             for export in &hir_module.exports {
@@ -31,14 +27,6 @@ pub(super) fn propagate_return_types<'a>(
                                     let key = (path_str.clone(), func_name.clone());
                                     if !exported_func_return_types.contains_key(&key) {
                                         new_func_entries.push((key.clone(), return_type.clone()));
-                                    }
-                                    let async_key = (source_path_str.clone(), func_name.clone());
-                                    let propagated_async_key =
-                                        (path_str.clone(), func_name.clone());
-                                    if exported_async_funcs.contains(&async_key)
-                                        && !exported_async_funcs.contains(&propagated_async_key)
-                                    {
-                                        new_async_entries.push(propagated_async_key);
                                     }
                                 }
                             }
@@ -60,13 +48,6 @@ pub(super) fn propagate_return_types<'a>(
                                     let key = (path_str.clone(), exported.clone());
                                     if !exported_func_return_types.contains_key(&key) {
                                         new_func_entries.push((key.clone(), return_type.clone()));
-                                    }
-                                    let async_key = (source_path_str.clone(), func_name.clone());
-                                    let propagated_async_key = (path_str.clone(), exported.clone());
-                                    if exported_async_funcs.contains(&async_key)
-                                        && !exported_async_funcs.contains(&propagated_async_key)
-                                    {
-                                        new_async_entries.push(propagated_async_key);
                                     }
                                 }
                             }
@@ -99,14 +80,6 @@ pub(super) fn propagate_return_types<'a>(
                                                 new_func_entries
                                                     .push((key.clone(), return_type.clone()));
                                             }
-                                            let propagated_async_key =
-                                                (path_str.clone(), exported.clone());
-                                            if exported_async_funcs.contains(&key_src)
-                                                && !exported_async_funcs
-                                                    .contains(&propagated_async_key)
-                                            {
-                                                new_async_entries.push(propagated_async_key);
-                                            }
                                         }
                                     }
                                 }
@@ -117,14 +90,11 @@ pub(super) fn propagate_return_types<'a>(
                 }
             }
         }
-        if new_func_entries.is_empty() && new_async_entries.is_empty() {
+        if new_func_entries.is_empty() {
             break;
         }
         for (key, return_type) in new_func_entries {
             exported_func_return_types.insert(key, return_type);
-        }
-        for key in new_async_entries {
-            exported_async_funcs.insert(key);
         }
     }
 }
