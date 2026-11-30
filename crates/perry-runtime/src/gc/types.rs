@@ -443,7 +443,6 @@ pub(crate) fn young_large_storage_admits(obj_type: u8) -> bool {
     })
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GcAllocationPolicy {
     Arena,
@@ -452,7 +451,6 @@ pub(crate) enum GcAllocationPolicy {
     RawOrLargeOldArena,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GcRewriteDescriptorKind {
     WeakStorage,
@@ -492,7 +490,6 @@ pub(crate) enum GcRewriteDescriptorKind {
     RecordArray,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GcLayoutSlotKind {
     None,
@@ -509,7 +506,6 @@ pub(crate) enum GcLayoutSlotKind {
     ObjectMeta,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GcExternalBytePolicy {
     None,
@@ -517,7 +513,6 @@ pub(crate) enum GcExternalBytePolicy {
     SideAllocation,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GcLargeObjectPolicy {
     ArenaWhenOverThreshold,
@@ -525,7 +520,6 @@ pub(crate) enum GcLargeObjectPolicy {
     NotApplicable,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GcMoveHookKind {
     None,
@@ -537,19 +531,12 @@ pub(crate) enum GcMoveHookKind {
     OwnedAsyncSnapshot,
     MapForeachStack,
     SetForeachStack,
-    /// Rekey the Node diagnostic record keyed by the ErrorHeader address after
-    /// a move. Errors are movable; without this a moved error loses its
-    /// `err.code`/`err.syscall`/`err.errno`/path fields. User-assigned props
-    /// live on the Error's traced `ObjectMeta` edge and need no side-table
-    /// rekeying.
-    ErrorSideTables,
     /// Rekey a lazy JSON array's tape registration. `json_tape_store` keys a
     /// tape by its owner's address, which is precisely what kept
     /// `GC_TYPE_LAZY_ARRAY` immovable and old-gen until this existed.
     LazyArrayTape,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GcRewriteHookKind {
     None,
@@ -565,7 +552,6 @@ pub(crate) enum GcRewriteHookKind {
     WeakStorageIndex,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GcFinalizeHookKind {
     None,
@@ -580,9 +566,6 @@ pub(crate) enum GcFinalizeHookKind {
     /// heap-owning variant (e.g. a `ZonedDateTime` IANA timezone string) is
     /// released when the cell is swept. POD variants drop to a no-op.
     TemporalCleanup,
-    /// Drop a swept error's address-keyed Node diagnostic record so a fresh
-    /// error allocated at the recycled address doesn't inherit its fields.
-    ErrorSideTables,
     /// #7539: free a dead lazy JSON array's tape bytes, which
     /// `json_tape_store` owns outside the GC heap.
     LazyArrayTape,
@@ -590,7 +573,6 @@ pub(crate) enum GcFinalizeHookKind {
     ByteStore,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct GcTypeInfo {
     pub(crate) type_id: u8,
@@ -744,9 +726,9 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
         GcExternalBytePolicy::None,
         GcLargeObjectPolicy::ArenaWhenOverThreshold,
         false,
-        GcMoveHookKind::ErrorSideTables,
+        GcMoveHookKind::None,
         GcRewriteHookKind::None,
-        GcFinalizeHookKind::ErrorSideTables,
+        GcFinalizeHookKind::None,
     )),
     Some(gc_type_info_entry(
         GC_TYPE_MAP,
@@ -1394,14 +1376,14 @@ pub(crate) fn gc_type_is_movable(obj_type: u8) -> bool {
 }
 
 // #854: part of GC type-metadata verification contract (exercised by gc/tests)
-#[allow(dead_code)]
+#[cfg(test)]
 #[inline]
 pub(crate) fn gc_type_external_byte_policy(obj_type: u8) -> GcExternalBytePolicy {
     gc_type_info(obj_type).map_or(GcExternalBytePolicy::None, |info| info.external_byte_policy)
 }
 
 // #854: part of GC type-metadata verification contract (exercised by gc/tests)
-#[allow(dead_code)]
+#[cfg(test)]
 #[inline]
 pub(crate) fn gc_type_large_object_policy(obj_type: u8) -> GcLargeObjectPolicy {
     gc_type_info(obj_type).map_or(GcLargeObjectPolicy::NotApplicable, |info| {
@@ -1410,7 +1392,6 @@ pub(crate) fn gc_type_large_object_policy(obj_type: u8) -> GcLargeObjectPolicy {
 }
 
 // #854: part of GC type-metadata verification contract (exercised by gc/tests)
-#[allow(dead_code)]
 #[inline]
 pub(crate) fn gc_type_is_pointer_free(obj_type: u8) -> bool {
     gc_type_info(obj_type).is_none_or(|info| info.pointer_free)
@@ -1461,11 +1442,6 @@ pub(crate) fn gc_type_after_payload_move(obj_type: u8, old_user: usize, new_user
         GcMoveHookKind::OwnedAsyncSnapshot => unsafe {
             crate::async_context::snapshot_holder_moved_for_gc(old_user, new_user);
         },
-        GcMoveHookKind::ErrorSideTables => {
-            crate::node_submodules::diagnostics_gc::error_side_tables_owner_moved(
-                old_user, new_user,
-            );
-        }
         GcMoveHookKind::LazyArrayTape => {
             crate::json_tape_store::owner_moved(old_user, new_user);
         }
@@ -1473,11 +1449,8 @@ pub(crate) fn gc_type_after_payload_move(obj_type: u8, old_user: usize, new_user
 }
 
 #[cfg(test)]
-pub(crate) fn gc_type_clear_dead_payload_side_tables(obj_type: u8, user_ptr: usize) {
+pub(crate) fn gc_type_clear_dead_payload_side_tables(obj_type: u8, _user_ptr: usize) {
     match gc_type_info(obj_type).map_or(GcMoveHookKind::None, |info| info.move_hook_kind) {
-        GcMoveHookKind::ErrorSideTables => {
-            crate::node_submodules::diagnostics_gc::error_side_tables_clear_dead(user_ptr);
-        }
         GcMoveHookKind::LazyArrayTape => {
             // The tape is released by `GcFinalizeHookKind::LazyArrayTape` and,
             // for a header that dies in a copying minor's from-space, by
@@ -1532,10 +1505,6 @@ pub(crate) unsafe fn gc_type_finalize_unmarked_payload(obj_type: u8, user_ptr: *
                 user_ptr as *mut crate::temporal::TemporalCell,
             );
         }
-        GcFinalizeHookKind::ErrorSideTables => {
-            crate::node_submodules::diagnostics_gc::error_side_tables_clear_dead(user_ptr as usize);
-        }
-
         GcFinalizeHookKind::LazyArrayTape => {
             crate::json_tape_store::release(user_ptr as usize);
         }

@@ -528,12 +528,11 @@ pub(super) fn emit_module_artifacts(
                     blk.ret(DOUBLE, &value);
                     continue;
                 }
-                crate::NamespaceEntryKind::NestedNamespace { source_prefix }
-                    if source_prefix == module_prefix =>
-                {
-                    // #10160: `export * as Self from "./self"` reads this
-                    // module's own namespace global at access time; the
-                    // populator publishes the entry as a live accessor.
+                crate::NamespaceEntryKind::NestedNamespace { source_prefix } => {
+                    // `export * as X` reads X's namespace at access time; the
+                    // populator publishes the entry as a live accessor. This
+                    // module's own (#10160) is built by now; another module's
+                    // is built on first read, which evaluates nothing (#11826).
                     let wrapper = llmod.define_function(
                         &wrapper_name,
                         DOUBLE,
@@ -541,7 +540,10 @@ pub(super) fn emit_module_artifacts(
                     );
                     let _ = wrapper.create_block("entry");
                     let blk = wrapper.block_mut(0).unwrap();
-                    let value = blk.load(DOUBLE, &format!("@__perry_ns_{module_prefix}"));
+                    if source_prefix != module_prefix {
+                        blk.call_void(&format!("{source_prefix}__ns_populate"), &[]);
+                    }
+                    let value = blk.load(DOUBLE, &format!("@__perry_ns_{source_prefix}"));
                     blk.ret(DOUBLE, &value);
                     continue;
                 }
@@ -640,6 +642,7 @@ pub(super) fn emit_module_artifacts(
             // target costs a load + cmp + cond_br. For Deferred
             // targets it's the only thing that triggers their init.
             llmod.declare_function(&format!("{}__init", prefix), VOID, &[]);
+            llmod.declare_function(&format!("{prefix}__ns_populate"), VOID, &[]);
         }
     }
 

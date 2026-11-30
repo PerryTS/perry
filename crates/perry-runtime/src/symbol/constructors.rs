@@ -7,7 +7,7 @@ use crate::string::{js_string_from_bytes, StringHeader};
 use std::collections::HashMap;
 
 /// `Symbol()` with no description — allocates a fresh unique symbol.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_symbol_new_empty() -> f64 {
     let sym = alloc_symbol(std::ptr::null_mut(), false);
     f64::from_bits(POINTER_TAG | (sym as u64 & POINTER_MASK))
@@ -15,7 +15,7 @@ pub unsafe extern "C" fn js_symbol_new_empty() -> f64 {
 
 /// `Symbol(description)` — allocates a fresh unique symbol with description.
 /// `description_f64` is a NaN-boxed string JSValue.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_symbol_new(description_f64: f64) -> f64 {
     let bits = description_f64.to_bits();
     let tag = bits & 0xFFFF_0000_0000_0000;
@@ -40,7 +40,7 @@ pub unsafe extern "C" fn js_symbol_new(description_f64: f64) -> f64 {
 
 /// `Symbol.for(key)` — look up the global registry and return the existing
 /// symbol, or create and register a new one.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_symbol_for(key_f64: f64) -> f64 {
     let bits = key_f64.to_bits();
     let tag = bits & 0xFFFF_0000_0000_0000;
@@ -85,7 +85,7 @@ pub unsafe extern "C" fn js_symbol_for(key_f64: f64) -> f64 {
 }
 
 /// `Symbol.<name>`: `number` is its index in `WELL_KNOWN_SYMBOLS`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_well_known_symbol(number: i32) -> f64 {
     let symbol = well_known_symbol(perry_abi::WELL_KNOWN_SYMBOLS[number as usize]);
     f64::from_bits(POINTER_TAG | (symbol as u64 & POINTER_MASK))
@@ -155,7 +155,7 @@ fn symbol_for_text(key: &str) -> usize {
 /// ordinary `Symbol[key]` read on the constructor value, making this a strict
 /// superset of the prior behavior (a non-well-known key still reads `undefined`,
 /// which is exactly what lets the `__knownSymbol` fallback to `Symbol.for` fire).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_symbol_computed_member(ctor_f64: f64, key_f64: f64) -> f64 {
     // A heap or inline SSO string key (#11519) — `"match"` and `"split"` are
     // short enough to arrive inline when built at runtime.
@@ -215,7 +215,7 @@ static KEEP_JS_WELL_KNOWN_SYMBOL: extern "C" fn(i32) -> f64 = js_well_known_symb
 
 /// `Symbol.keyFor(sym)` — reverse lookup. Returns the registration key as a
 /// string for registered symbols, or undefined for non-registered symbols.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_symbol_key_for(sym_f64: f64) -> f64 {
     // Spec step 1 (sec-symbol.keyfor): if Type(sym) is not Symbol, throw a
     // TypeError — distinct from the `undefined` returned for a real-but-
@@ -245,7 +245,7 @@ pub unsafe extern "C" fn js_symbol_key_for(sym_f64: f64) -> f64 {
 }
 
 /// `sym.description` — returns the original description or undefined.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_symbol_description(sym_f64: f64) -> f64 {
     let bits = sym_f64.to_bits();
     let tag = bits & 0xFFFF_0000_0000_0000;
@@ -271,7 +271,7 @@ pub unsafe extern "C" fn js_symbol_description(sym_f64: f64) -> f64 {
 }
 
 /// `sym.toString()` — returns "Symbol(description)" as a StringHeader pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_symbol_to_string(sym_f64: f64) -> i64 {
     let bits = sym_f64.to_bits();
     let tag = bits & 0xFFFF_0000_0000_0000;
@@ -297,7 +297,7 @@ pub unsafe extern "C" fn js_symbol_to_string(sym_f64: f64) -> i64 {
 
 /// Return the `typeof` string for a symbol value: "symbol".
 /// Codegen can call this in the runtime type-tag dispatch.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_symbol_typeof() -> *mut StringHeader {
     let s = b"symbol";
     js_string_from_bytes(s.as_ptr(), s.len() as u32)
@@ -305,7 +305,7 @@ pub unsafe extern "C" fn js_symbol_typeof() -> *mut StringHeader {
 
 /// Compare two Symbol JSValues for equality. Two symbols are equal iff they
 /// point to the same SymbolHeader (including Symbol.for dedup).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_symbol_equals(a: f64, b: f64) -> i32 {
     let abits = a.to_bits();
     let bbits = b.to_bits();

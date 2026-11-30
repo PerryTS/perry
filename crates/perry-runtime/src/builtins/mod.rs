@@ -8,7 +8,7 @@
 //! Re-exports below preserve the historical `crate::builtins::js_*` import
 //! paths used by sibling runtime modules (`gc`, `object`, `promise`,
 //! `proxy`, `value`, …) and by the rest of the crate's externally-visible
-//! `#[no_mangle] pub extern "C"` FFI surface consumed by perry-emitted LLVM.
+//! `#[unsafe(no_mangle)] pub extern "C"` FFI surface consumed by perry-emitted LLVM.
 
 // On harmonyos, the .so is loaded by ArkTS and stdout/stderr have no
 // terminal — every `println!("foo")` from inside Perry's runtime
@@ -189,10 +189,10 @@ pub use globals::{
 };
 
 #[cfg(perry_gc_instruments)]
-#[cfg_attr(
-    not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")),
-    allow(unused_imports)
-)]
+#[cfg(all(
+    perry_gc_instruments,
+    any(test, all(target_os = "linux", target_arch = "x86_64"))
+))]
 pub(crate) use globals::snap_pending_ticks;
 #[cfg(all(test, perry_gc_instruments))]
 pub(crate) use globals::test_push_tick;
@@ -206,10 +206,11 @@ pub(crate) use globals::{
 pub(crate) use numbers::string_coerce_is_inert;
 
 pub use numbers::{
-    js_is_finite, js_is_nan, js_number_coerce, js_number_is_finite, js_number_is_integer,
-    js_number_is_nan, js_number_is_safe_integer, js_parse_float, js_parse_int, js_string_coerce,
-    js_string_coerce_box, js_template_string_coerce, js_template_string_coerce_box,
-    js_to_integer_or_infinity, reject_symbol_to_string,
+    js_is_finite, js_is_nan, js_number_coerce, js_number_from_value, js_number_is_finite,
+    js_number_is_integer, js_number_is_nan, js_number_is_safe_integer, js_parse_float,
+    js_parse_int, js_parse_int_value, js_string_coerce, js_string_coerce_box,
+    js_template_string_coerce, js_template_string_coerce_box, js_to_integer_or_infinity,
+    reject_symbol_to_string,
 };
 
 pub use table::{js_console_table, js_console_table_with_properties};

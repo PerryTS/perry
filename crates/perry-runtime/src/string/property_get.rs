@@ -2,7 +2,7 @@
 use super::{canonical_string_index, js_string_index_get, short_string_index_get};
 use crate::value::JSValue;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_index_get_boxed(value: f64, key: f64) -> f64 {
     let receiver = JSValue::from_bits(value.to_bits());
     if !receiver.is_any_string() {
@@ -43,6 +43,14 @@ pub(crate) fn string_property_get_canonical(value: f64, key: f64) -> f64 {
             } else {
                 unsafe { (*receiver.as_string_ptr()).utf16_len as f64 }
             };
+        }
+        if !receiver.is_short_string() {
+            let string = receiver.as_string_ptr() as *const crate::object::ObjectHeader;
+            if let Some(value) = unsafe {
+                crate::object::field_get_set::asymmetric_key_string_property(string, name)
+            } {
+                return f64::from_bits(value.bits());
+            }
         }
         std::str::from_utf8(name)
             .ok()

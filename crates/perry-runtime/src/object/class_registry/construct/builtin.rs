@@ -213,6 +213,24 @@ pub(super) unsafe fn construct(
                 args,
             ));
         }
+        BuiltinConstructorIdentity::CloseEvent => {
+            return Some(crate::event_target_hook_slots::construct_close_event(args));
+        }
+        BuiltinConstructorIdentity::ErrorEvent => {
+            return Some(crate::event_target_hook_slots::construct_error_event(args));
+        }
+        BuiltinConstructorIdentity::WebSocket => {
+            let arg = |index: usize| {
+                args.get(index)
+                    .copied()
+                    .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
+            };
+            return Some(crate::object::js_web_socket_new(
+                arg(0),
+                arg(1),
+                args.len() as u32,
+            ));
+        }
         BuiltinConstructorIdentity::Event => {
             let event_type = args
                 .first()
@@ -727,7 +745,12 @@ pub(in crate::object) unsafe fn web_url_construct(
                 .copied()
                 .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
             let input_ptr = crate::url_hooks::url_coerce_string(input);
-            let url = if let Some(base) = args.get(1).copied() {
+            // An `undefined` base is an omitted one (Web-IDL `optional`).
+            let base = args
+                .get(1)
+                .copied()
+                .filter(|b| b.to_bits() != crate::value::TAG_UNDEFINED);
+            let url = if let Some(base) = base {
                 let base_ptr = crate::url_hooks::url_coerce_string(base);
                 crate::url_hooks::url_new_with_base(input_ptr, base_ptr)
             } else {

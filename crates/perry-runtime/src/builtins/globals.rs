@@ -11,7 +11,7 @@ use super::*;
 
 /// TextEncoder.encode(string) -> Buffer (Uint8Array of UTF-8 bytes)
 /// Takes a NaN-boxed string value and returns a raw buffer pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_text_encoder_encode(value: f64) -> i64 {
     use crate::buffer::js_buffer_from_string;
     let str_ptr = crate::text::text_encoder_string_ptr(value);
@@ -21,7 +21,7 @@ pub extern "C" fn js_text_encoder_encode(value: f64) -> i64 {
 
 /// TextDecoder.decode(buffer_ptr) -> string pointer (i64)
 /// Takes a raw buffer/Uint8Array pointer (i64) and returns a StringHeader pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_text_decoder_decode(buf_ptr: i64) -> i64 {
     use crate::buffer::{js_buffer_to_string, BufferHeader};
     if buf_ptr == 0 || (buf_ptr as usize) < 0x1000 {
@@ -231,7 +231,7 @@ fn throw_if_lone_surrogate(input: &ExtractedStringBytes) {
 }
 
 /// encodeURI(string) -> string
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_encode_uri(value: f64) -> i64 {
     let input = extract_string_bytes_from_nanbox(value);
     throw_if_lone_surrogate(&input);
@@ -244,7 +244,7 @@ pub extern "C" fn js_encode_uri(value: f64) -> i64 {
 }
 
 /// decodeURI(string) -> string
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_decode_uri(value: f64) -> i64 {
     let input = extract_coerced_bytes(value);
     let decoded =
@@ -253,7 +253,7 @@ pub extern "C" fn js_decode_uri(value: f64) -> i64 {
 }
 
 /// encodeURIComponent(string) -> string
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_encode_uri_component(value: f64) -> i64 {
     let input = extract_string_bytes_from_nanbox(value);
     throw_if_lone_surrogate(&input);
@@ -263,7 +263,7 @@ pub extern "C" fn js_encode_uri_component(value: f64) -> i64 {
 }
 
 /// decodeURIComponent(string) -> string
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_decode_uri_component(value: f64) -> i64 {
     let input = extract_coerced_bytes(value);
     let decoded = percent_decode(&input, None).unwrap_or_else(|_| throw_uri_malformed());
@@ -297,7 +297,7 @@ fn throw_if_symbol(value: f64) {
 }
 
 /// escape(string) -> string (legacy, ES Annex B B.2.1.1)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_escape(value: f64) -> i64 {
     throw_if_symbol(value);
     let input = extract_str_from_nanbox(value);
@@ -324,7 +324,7 @@ pub extern "C" fn js_escape(value: f64) -> i64 {
 }
 
 /// unescape(string) -> string (legacy, ES Annex B B.2.1.2)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_unescape(value: f64) -> i64 {
     throw_if_symbol(value);
     let input = extract_str_from_nanbox(value);
@@ -448,12 +448,12 @@ fn collect_transfer_list(options: f64) -> f64 {
 }
 
 /// structuredClone and worker messages use one Node-compatible codec.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_structured_clone(value: f64) -> f64 {
     crate::thread_hook_slots::clone_with_transfers(value, &[])
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_structured_clone_with_options(value: f64, options: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
@@ -501,12 +501,12 @@ pub(crate) fn clone_with_transfers(value: f64, transfer: &[usize]) -> f64 {
 ///   queueMicrotask(() => log("micro"));
 ///   log("sync");
 /// should print "sync" then "micro", not "micro" then "sync".
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_queue_microtask(callback: i64) {
     crate::promise::enqueue_queue_microtask(callback);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_queue_next_tick(callback: i64) {
     crate::effect!(host_write, tick);
     queue_microtask_with_type(callback, "TickObject", Vec::new());
@@ -520,7 +520,7 @@ pub extern "C" fn js_queue_next_tick(callback: i64) {
 /// # Safety
 /// `args_ptr` must point to `n_args` valid `f64` values, or be null if
 /// `n_args == 0`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_queue_next_tick_args(callback: i64, args_ptr: *const f64, n_args: i32) {
     crate::effect!(host_write, tick);
     let args: Vec<f64> = if args_ptr.is_null() || n_args <= 0 {
@@ -602,7 +602,7 @@ pub(crate) fn discard_cancelled_microtasks() {
 /// Drain queued nextTick jobs. Called by `js_promise_run_microtasks` before
 /// regular Promise/queueMicrotask jobs so Node's nextTick priority is
 /// preserved.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_drain_queued_microtasks() {
     let _ = drain_queued_microtasks_count();
 }
@@ -825,13 +825,12 @@ pub(crate) fn test_seed_queued_job_owner(async_id: u64, resource: f64) {
 /// `(owner, code)` per job: the init that queued it
 /// (`AsyncContextSnapshot::snap_init`, stamped at enqueue) and its callback's
 /// code address. None while the queue is borrowed.
-/// Non-test readers exist only in the linux-x86_64 census runner; kept for
-/// the `cfg(all(test, perry_gc_instruments))` unit tests elsewhere.
-#[cfg(perry_gc_instruments)]
-#[cfg_attr(
-    not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")),
-    allow(dead_code)
-)]
+/// Non-test readers exist only in the linux-x86_64 census runner; the others
+/// are the `cfg(all(test, perry_gc_instruments))` unit tests elsewhere.
+#[cfg(all(
+    perry_gc_instruments,
+    any(test, all(target_os = "linux", target_arch = "x86_64"))
+))]
 pub(crate) fn snap_pending_ticks() -> Option<Vec<(u32, usize)>> {
     QUEUED_MICROTASKS.with(|q| {
         q.try_borrow().ok().map(|q| {

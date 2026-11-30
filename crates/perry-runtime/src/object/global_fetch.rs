@@ -45,7 +45,7 @@ pub(crate) fn scan_pending_fetch_signal_root_mut(visitor: &mut crate::gc::Runtim
 /// there is no interleaving with another fetch. The runtime
 /// `global_this_fetch_thunk` calls this for the dynamic/aliased fetch path; the
 /// codegen `fetch(url, {static init})` fast path can emit it too.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fetch_set_pending_signal(signal: f64) {
     PENDING_FETCH_OPTIONS.with(|cell| {
         let mut options = cell.get();
@@ -57,7 +57,7 @@ pub extern "C" fn js_fetch_set_pending_signal(signal: f64) {
 /// Consume and clear the pending fetch signal, returning `undefined` when none
 /// was set for this call (so a signal never leaks into a later signal-less
 /// fetch on the same thread).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fetch_take_pending_signal() -> f64 {
     PENDING_FETCH_OPTIONS.with(|cell| {
         let mut options = cell.get();
@@ -71,7 +71,7 @@ pub extern "C" fn js_fetch_take_pending_signal() -> f64 {
 /// Validate and stash `RequestInit.redirect` for the immediately-following
 /// `js_fetch_with_options` call. The string is read synchronously and only its
 /// mode is retained, so the bridge itself needs no GC root.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fetch_set_pending_redirect(redirect: f64) {
     let mode = if redirect.to_bits() == crate::value::TAG_UNDEFINED {
         0
@@ -101,7 +101,7 @@ pub extern "C" fn js_fetch_set_pending_redirect(redirect: f64) {
 
 /// Consume and clear the pending redirect mode. An absent option returns 0 so
 /// `fetch(Request)` can inherit the Request object's own redirect setting.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fetch_take_pending_redirect() -> i32 {
     PENDING_FETCH_OPTIONS.with(|cell| {
         let mut options = cell.get();
@@ -115,7 +115,7 @@ pub extern "C" fn js_fetch_take_pending_redirect() -> i32 {
 /// Convert a fetch `RequestInfo` to the raw pointer ABI used by
 /// `js_fetch_with_options`. A `URL` contributes its `href`; strings and native
 /// `Request` handles keep their existing pointer/handle representation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fetch_input_ptr(input: f64) -> i64 {
     let input_ptr = crate::value::js_nanbox_get_pointer(input);
     if crate::value::addr_class::is_small_handle(input_ptr as usize) {
@@ -188,7 +188,7 @@ type HeadersEntriesJsonFn = extern "C" fn(f64) -> *mut crate::StringHeader;
 /// `Request`/`Response` thunks so a streamed request body (`@hono/node-server`
 /// wraps the incoming body as a `ReadableStream`) resolves to its bytes instead
 /// of a stringified stream handle id.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_global_fetch_body_init_ptr(f: extern "C" fn(f64) -> i64) {
     GLOBAL_FETCH_BODY_INIT_PTR.store(f as *mut (), Ordering::Release);
 }
@@ -217,7 +217,7 @@ static OBJECT_URL_CREATE: AtomicPtr<()> = AtomicPtr::new(null_mut());
 static OBJECT_URL_REVOKE: AtomicPtr<()> = AtomicPtr::new(null_mut());
 static OBJECT_URL_RESOLVE: AtomicPtr<()> = AtomicPtr::new(null_mut());
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_object_url_fns(
     create: ObjectUrlCreateFn,
     resolve: ObjectUrlResolveFn,
@@ -271,7 +271,7 @@ pub(crate) fn call_buffer_resolve_object_url(url: f64) -> f64 {
     unsafe { func(url) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_global_fetch_with_options(f: FetchWithOptionsFn) {
     GLOBAL_FETCH_WITH_OPTIONS.store(f as *mut (), Ordering::Release);
 }
@@ -290,7 +290,7 @@ pub extern "C" fn js_register_global_fetch_with_options(f: FetchWithOptionsFn) {
 pub type FetchNotifyAbortFn = extern "C" fn(i64);
 static GLOBAL_FETCH_NOTIFY_ABORT: AtomicPtr<()> = AtomicPtr::new(null_mut());
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_global_fetch_notify_abort(f: FetchNotifyAbortFn) {
     GLOBAL_FETCH_NOTIFY_ABORT.store(f as *mut (), Ordering::Release);
 }
@@ -307,7 +307,7 @@ pub(crate) fn notify_fetch_abort_registered(signal_ptr: i64) {
     func(signal_ptr);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_global_fetch_constructors(
     blob_new: FetchBlobNewFn,
     file_new: FetchFileNewFn,
@@ -338,7 +338,7 @@ pub extern "C" fn js_register_global_fetch_constructors(
 /// dereference of a fetch-band id). Mirrors the runtime thunk's
 /// `headers_init_json_ptr`; returned as an i64 `*const StringHeader` so the
 /// codegen call site can pass it straight into `js_fetch_with_options`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fetch_headers_to_json(headers: f64) -> i64 {
     headers_init_json_ptr(headers) as i64
 }
@@ -494,12 +494,50 @@ pub(super) fn call_global_headers_init_from_value(handle: f64, init: f64) -> f64
     warn_unregistered_fetch_symbol("js_headers_init_from_value")
 }
 
+/// perry-stdlib's installer of the `Headers.prototype` members: the realm's
+/// lazy Headers family calls it when the prototype is born. A program that
+/// links no provider gets the declared family (constructor and tag) only.
+pub type HeadersPrototypeInstallFn = extern "C" fn(*mut ObjectHeaderAlias);
+type ObjectHeaderAlias = crate::object::ObjectHeader;
+static GLOBAL_HEADERS_PROTOTYPE_INSTALL: AtomicPtr<()> = AtomicPtr::new(null_mut());
+
+#[unsafe(no_mangle)]
+pub extern "C" fn js_register_global_headers_prototype(f: HeadersPrototypeInstallFn) {
+    GLOBAL_HEADERS_PROTOTYPE_INSTALL.store(f as *mut (), Ordering::Release);
+}
+
+/// Install the provider's `Headers.prototype` members on `proto`.
+pub(crate) fn install_headers_prototype_members(proto: *mut crate::object::ObjectHeader) {
+    let f = GLOBAL_HEADERS_PROTOTYPE_INSTALL.load(Ordering::Acquire);
+    if f.is_null() {
+        return;
+    }
+    // SAFETY: the slot only ever holds a `HeadersPrototypeInstallFn`.
+    let install: HeadersPrototypeInstallFn = unsafe { std::mem::transmute(f) };
+    install(proto);
+}
+
+/// This realm's `Headers.prototype`, born on first use: the [[Prototype]]
+/// perry-stdlib gives every Headers object it allocates.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_fetch_headers_prototype() -> *mut crate::object::ObjectHeader {
+    crate::array::intrinsic_prototype_addr(crate::object::BuiltinConstructorIdentity::Headers)
+        as *mut crate::object::ObjectHeader
+}
+
+/// Is `value` a Headers object (direct or a subclass instance)? Its payload
+/// cell names the family: the class id is the low word of the cell's type.
+pub(crate) fn is_headers_object(value: f64) -> bool {
+    crate::native_payload::payload_cell_of_value(value)
+        .is_some_and(|cell| (unsafe { (*cell).type_id } as u32) == crate::native_class_ids::HEADERS)
+}
+
 /// Register perry-stdlib's `Headers` → entries-JSON producer (#4965). The
 /// producer takes a NaN-boxed `Headers` handle and returns a fresh
 /// `StringHeader` holding a JSON array of `[name, value]` pairs (value is a
 /// string, or an array of strings for multi-valued headers like `Set-Cookie`),
 /// or null for an unknown handle.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_global_headers_entries_json(f: HeadersEntriesJsonFn) {
     GLOBAL_HEADERS_ENTRIES_JSON.store(f as *mut (), Ordering::Release);
 }
@@ -515,7 +553,7 @@ fn call_global_headers_entries_json(value: f64) -> *mut crate::StringHeader {
 
 /// Register perry-stdlib's `Headers` → flat `{name: value}` object-JSON producer
 /// (used by the `fetch(url, { headers: Headers })` request path).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_global_headers_object_json(f: HeadersEntriesJsonFn) {
     GLOBAL_HEADERS_OBJECT_JSON.store(f as *mut (), Ordering::Release);
 }
@@ -553,16 +591,12 @@ fn headers_init_json_ptr(headers: f64) -> *const crate::StringHeader {
     ) {
         return crate::string::js_string_from_bytes(b"{}".as_ptr(), 2);
     }
-    let jsv = crate::value::JSValue::from_bits(headers.to_bits());
-    if jsv.is_handle() {
-        let addr = (headers.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
-        if crate::value::addr_class::is_handle_band(addr) {
-            let p = call_global_headers_object_json(headers);
-            if !p.is_null() {
-                return p;
-            }
-            return crate::string::js_string_from_bytes(b"{}".as_ptr(), 2);
+    if is_headers_object(headers) {
+        let p = call_global_headers_object_json(headers);
+        if !p.is_null() {
+            return p;
         }
+        return crate::string::js_string_from_bytes(b"{}".as_ptr(), 2);
     }
     let json = unsafe { crate::json::js_json_stringify(headers, 0) };
     if json.is_null() {
@@ -576,19 +610,15 @@ fn headers_init_json_ptr(headers: f64) -> *const crate::StringHeader {
 /// Headers are registry handles whose producer owns strings, so their bridge
 /// uses JSON; Map values pass through untouched, retaining type and identity.
 /// Invalid arguments return undefined, without dereferencing handle addresses.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_setheaders_entries(value: f64) -> f64 {
     if let Some(map) = crate::map::map_ptr_from_receiver_bits(value.to_bits()) {
         return crate::value::js_nanbox_pointer(crate::map::js_map_entries(map) as i64);
     }
-    let jsv = crate::value::JSValue::from_bits(value.to_bits());
-    if jsv.is_handle() {
-        let addr = (value.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
-        if crate::value::addr_class::is_handle_band(addr) {
-            let json = call_global_headers_entries_json(value);
-            if !json.is_null() {
-                return f64::from_bits(unsafe { crate::json::js_json_parse(json) }.bits());
-            }
+    if is_headers_object(value) {
+        let json = call_global_headers_entries_json(value);
+        if !json.is_null() {
+            return f64::from_bits(unsafe { crate::json::js_json_parse(json) }.bits());
         }
     }
     f64::from_bits(crate::value::JSValue::undefined().bits())

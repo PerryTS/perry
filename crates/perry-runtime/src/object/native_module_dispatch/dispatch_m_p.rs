@@ -186,7 +186,7 @@ pub(crate) unsafe fn net_provider_call(name: &str, args: &[f64]) -> Option<f64> 
 /// Initialize a proven native net base on its existing derived receiver.
 /// Only constructor export metadata chooses the family; no receiver name or
 /// transport id participates in attachment.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_subclass_init(
     receiver: f64,
     options: f64,
@@ -216,6 +216,39 @@ pub unsafe extern "C" fn js_net_subclass_init(
             "Socket.init"
         },
     )
+}
+
+/// node's `Socket`/`Server` called with a `this` that is an instance (`if
+/// (!(this instanceof Socket)) return new Socket(…)` is false): the
+/// constructor initializes that receiver and the call returns `undefined`.
+/// `None` for any other receiver, which the call answers with a new instance.
+///
+/// # Safety
+/// `callee` is the constructor's live closure; `args` points at `len` rooted
+/// argument words.
+pub(crate) unsafe fn net_init_receiver(
+    callee: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    args: *const f64,
+    len: usize,
+    server: bool,
+) -> Option<f64> {
+    let receiver = this.as_f64();
+    if !JSValue::from_bits(receiver.to_bits()).is_pointer() {
+        return None;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_nanbox_f64(receiver);
+    let constructor = crate::value::js_nanbox_pointer(callee as i64);
+    if crate::object::js_instanceof_dynamic(receiver.get_nanbox_f64(), constructor).to_bits()
+        != crate::value::TAG_TRUE
+    {
+        return None;
+    }
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let arg = |n: usize| if n < len { *args.add(n) } else { undefined };
+    js_net_subclass_init(receiver.get_nanbox_f64(), arg(0), arg(1), u32::from(server));
+    Some(undefined)
 }
 
 /// `new` on a bound node:net class value (`const Sock = net.Socket; new Sock()`,
@@ -431,37 +464,20 @@ pub(crate) unsafe fn nm_dispatch_path(ctx: &NmCtx, module_name: &str, method_nam
         crate::path::throw_invalid_path_arg_type()
     };
     let path_join_value = |win32: bool| -> f64 {
-        if args_len == 0 {
-            let result = if win32 {
-                crate::path::js_path_win32_join_unchecked(std::ptr::null(), std::ptr::null())
-            } else {
-                crate::path::js_path_join_unchecked(std::ptr::null(), std::ptr::null())
-            };
-            return str_to_f64(result);
-        }
-        let first = require_path_str_ptr(0);
-        let mut result = if win32 {
-            crate::path::js_path_win32_join_unchecked(first, std::ptr::null())
+        let args: &[f64] = if args_len == 0 || args_ptr.is_null() {
+            &[]
         } else {
-            crate::path::js_path_join_unchecked(first, std::ptr::null())
+            std::slice::from_raw_parts(args_ptr, args_len)
         };
-        for i in 1..args_len {
-            let segment = require_path_str_ptr(i);
-            result = if win32 {
-                crate::path::js_path_win32_join_unchecked(result, segment)
-            } else {
-                crate::path::js_path_join_unchecked(result, segment)
-            };
-        }
-        str_to_f64(result)
+        str_to_f64(if win32 {
+            crate::path::join::win32_join_values(args)
+        } else {
+            crate::path::join::posix_join_values(args)
+        })
     };
     let path_resolve_value = |win32: bool| -> f64 {
         let mut result = if args_len == 0 {
-            if win32 {
-                crate::path::js_path_win32_join_unchecked(std::ptr::null(), std::ptr::null())
-            } else {
-                crate::path::js_path_join_unchecked(std::ptr::null(), std::ptr::null())
-            }
+            crate::string::js_string_from_bytes(b".".as_ptr(), 1)
         } else {
             require_path_str_ptr(0) as *mut crate::StringHeader
         };
@@ -930,6 +946,8 @@ pub(crate) unsafe fn nm_dispatch_process(ctx: &NmCtx, module_name: &str, method_
             }
         }
         ("process", "hrtime") => crate::os::js_process_hrtime(arg(0)),
+        // `process.hrtime.bigint`, the member `nm_attach_process` installs.
+        ("process", "hrtime.bigint") => crate::os::js_process_hrtime_bigint(),
         ("process", "cpuUsage") => crate::process::js_process_cpu_usage(arg(0)),
         // ── crypto module ──
         _ => f64::from_bits(JSValue::undefined().bits()),

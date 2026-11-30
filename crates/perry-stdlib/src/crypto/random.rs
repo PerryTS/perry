@@ -47,7 +47,7 @@ fn validate_random_bytes_size(size: f64) -> usize {
 
 /// Generate random bytes and return as a Buffer
 /// crypto.randomBytes(size) -> Buffer
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(unexpected_cfgs)] // `perry_gc_instruments` is check-cfg-declared only by perry-runtime's build script
 pub extern "C" fn js_crypto_random_bytes_buffer(
     size: f64,
@@ -119,7 +119,7 @@ pub extern "C" fn js_crypto_random_bytes_buffer(
 /// event-loop iteration ahead of Node, reordering the React Flight (RSC) rows
 /// of the streamed response. The bytes are still produced eagerly; only the
 /// callback dispatch is deferred.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_random_bytes_async(size: f64, callback_bits: f64) -> f64 {
     perry_runtime::effect!(host_read, random);
     let buf = js_crypto_random_bytes_buffer(size);
@@ -150,7 +150,7 @@ pub unsafe extern "C" fn js_crypto_random_bytes_async(size: f64, callback_bits: 
 
 /// Generate random bytes and return as hex string
 /// crypto.randomBytes(size).toString('hex') -> string
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(unexpected_cfgs)] // `perry_gc_instruments` is check-cfg-declared only by perry-runtime's build script
 pub extern "C" fn js_crypto_random_bytes_hex(size: f64) -> *mut StringHeader {
     perry_runtime::census_inputs! {
@@ -197,7 +197,7 @@ pub extern "C" fn js_crypto_random_bytes_hex(size: f64) -> *mut StringHeader {
 /// #10523: served from the crypto uuid module's per-thread entropy cache (one
 /// `getrandom` per 128 UUIDs, like Node) unless the caller passes
 /// `{ disableEntropyCache: true }`, which draws fresh OS entropy.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(unexpected_cfgs)] // `perry_gc_instruments` is check-cfg-declared only by perry-runtime's build script
 pub unsafe extern "C" fn js_crypto_random_uuid(options_bits: f64) -> *mut StringHeader {
     perry_runtime::census_inputs! {
@@ -251,7 +251,7 @@ pub unsafe extern "C" fn js_crypto_random_uuid(options_bits: f64) -> *mut String
 /// per spec. `crypto.randomUUIDv7([options])` -> string (#2550). The
 /// optional `options` object (Node's `{ disableEntropyCache }`) is
 /// accepted for shape parity but does not change the generated value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(unexpected_cfgs)] // `perry_gc_instruments` is check-cfg-declared only by perry-runtime's build script
 pub extern "C" fn js_crypto_random_uuidv7() -> *mut StringHeader {
     perry_runtime::census_inputs! {
@@ -374,7 +374,7 @@ fn validate_random_int_arg(value: f64, arg_name: &str) -> i64 {
 
 /// `crypto.randomInt(max)` / `crypto.randomInt(min, max)` synchronous form.
 /// Returns a uniformly distributed integer in `[min, max)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(unexpected_cfgs)] // `perry_gc_instruments` is check-cfg-declared only by perry-runtime's build script
 pub extern "C" fn js_crypto_random_int(min_bits: f64, max_bits: f64) -> f64 {
     perry_runtime::census_inputs! {
@@ -469,7 +469,7 @@ unsafe fn crypto_hash_one_shot(alg_ptr: i64, data: f64, encoding: Option<f64>) -
 /// # Safety
 /// `method_ptr`/`args_ptr` must be valid for their stated lengths (the runtime
 /// passes the live method name and call-arg buffer).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_native_dispatch(
     method_ptr: *const u8,
     method_len: usize,
@@ -508,8 +508,13 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         }
     };
     match method {
-        "__adopt_hash_prototype" | "__adopt_hmac_prototype" => {
-            super::hash_handles::adopt_digest_prototype(method == "__adopt_hmac_prototype", arg(0));
+        "__adopt_hash_prototype" | "__adopt_hmac_prototype" | "__adopt_mac_prototype" => {
+            let family = match method {
+                "__adopt_hash_prototype" => &super::hash_handles::HASH_FAMILY,
+                "__adopt_hmac_prototype" => &super::hash_handles::HMAC_FAMILY,
+                _ => &super::hash_handles::MAC_FAMILY,
+            };
+            super::hash_handles::adopt_digest_prototype(family, arg(0));
             undefined
         }
         "convertKey" => js_crypto_ecdh_convert_key(arg(0), arg(1), arg(2), arg(3), arg(4)),
@@ -624,6 +629,9 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         // object. Without these arms they fell to `_ => undefined`, and
         // undici's `cryptoHashes.length` threw at module init.
         "getHashes" => pointer_value(js_crypto_get_hashes() as *mut u8),
+        "getMacs" => pointer_value(super::mac::js_crypto_get_macs() as *mut u8),
+        "createMac" => super::hash_handles::js_crypto_create_mac(arg(0), arg(1), arg(2)),
+        "parsePKCS12" => super::pkcs12::js_crypto_parse_pkcs12(arg(0), arg(1)),
         "getCiphers" => pointer_value(js_crypto_get_ciphers() as *mut u8),
         "getCurves" => pointer_value(js_crypto_get_curves() as *mut u8),
         "getCipherInfo" => js_crypto_get_cipher_info(arg(0), arg(1)),
@@ -736,7 +744,7 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
 
 /// `crypto.randomInt(min, max, callback)` callback form. The random value is
 /// generated through the synchronous helper and delivered as `(err, n)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_random_int_async(
     min_bits: f64,
     max_bits: f64,
@@ -765,7 +773,7 @@ pub unsafe extern "C" fn js_crypto_random_int_async(
 ///
 /// Required by axios (#? jose / axios native compile) — axios's
 /// `generateString` passes a `Uint32Array`; jose can pass a `Buffer`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_crypto_random_fill_sync(
     buf_bits: f64,
     offset_bits: f64,
@@ -889,7 +897,7 @@ fn validate_random_fill_range(total: usize, offset_bits: f64, size_bits: f64) ->
 /// `crypto.randomFill(buffer[, offset][, size], callback)` — async callback
 /// form. Fills in-place using the same implementation as `randomFillSync`,
 /// then invokes `(err, buffer)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_random_fill_async(
     buf_bits: f64,
     offset_bits: f64,

@@ -15,8 +15,6 @@
 #![feature(read_buf, core_io_borrowed_buf)]
 #![feature(linkage)]
 #![feature(stmt_expr_attributes)]
-// Keep the cold class-cache publisher compact without outlining hot reads.
-#![feature(optimize_attribute)]
 // `agent_ptrs::PERRY_AGENT_PTRS`: a thread-local generated code names directly.
 #![feature(thread_local)]
 // `js_closure_call{N}` jumps to a plain body with `become` (a guaranteed tail
@@ -485,14 +483,14 @@ mod ext_pump {
 
     /// Register an extension's process_pending function pointer.
     /// Called by extensions during initialization.
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_register_ext_pump(f: extern "C" fn() -> i32) {
         EXT_PUMP_FN.store(f as *mut (), Ordering::Release);
     }
 
     /// Run the registered extension pump if available. Safe to call even if no
     /// extension is linked (no-op in that case).
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_run_ext_pump() {
         let f = EXT_PUMP_FN.load(Ordering::Acquire);
         if !f.is_null() {
@@ -731,7 +729,7 @@ pub(crate) mod stdlib_pump {
     /// `*_process_pending`). Idempotent — registering the same function
     /// twice stores it once. Called the first time the ext crate's entry
     /// point runs (e.g. `js_node_http_create_server`).
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_register_aux_pump(f: extern "C" fn() -> i32) {
         if let Ok(mut pumps) = AUX_PUMPS.lock() {
             if !pumps.contains(&f) {
@@ -745,7 +743,7 @@ pub(crate) mod stdlib_pump {
     /// like any auxiliary pump; a worker's loop runs it through
     /// [`js_run_agent_pumps`]. A pump with one process-wide queue must not
     /// register here: a worker would take the main thread's events.
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_register_agent_aux_pump(f: extern "C" fn() -> i32) {
         js_register_aux_pump(f);
         if let Ok(mut pumps) = AUX_AGENT_PUMPS.lock() {
@@ -759,7 +757,7 @@ pub(crate) mod stdlib_pump {
     /// deliver its own events. That is the runtime reactors (its child
     /// processes, ptys and fs watchers — each delivers only what this agent
     /// created) and the per-agent auxiliary pumps (zlib streams, …).
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_run_agent_pumps() -> i32 {
         run_runtime_pumps();
         let fns: Vec<extern "C" fn() -> i32> = match AUX_AGENT_PUMPS.lock() {
@@ -774,7 +772,7 @@ pub(crate) mod stdlib_pump {
     /// pump tick, before any runtime, stdlib, or extension callback can free
     /// resources during that tick. Registration is idempotent per function
     /// pointer.
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_register_aux_tick_begin(f: extern "C" fn()) {
         if let Ok(mut hooks) = AUX_TICK_BEGIN_HOOKS.lock() {
             if !hooks.contains(&f) {
@@ -815,7 +813,7 @@ pub(crate) mod stdlib_pump {
     /// Register an auxiliary has-active callback (a `perry-ext-*` crate's
     /// `*_has_active`). Idempotent. Keeps the event loop alive while the
     /// ext crate reports live handles (e.g. a listening HTTP server).
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_register_aux_has_active(f: extern "C" fn() -> i32) {
         if let Ok(mut fns) = AUX_HAS_ACTIVE.lock() {
             if !fns.contains(&f) {
@@ -854,14 +852,14 @@ pub(crate) mod stdlib_pump {
     ///
     /// Exported so the stdlib wait driver's fast path can decide whether to
     /// advance native I/O without naming any extension crate or symbol.
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_aux_has_active() -> i32 {
         i32::from(aux_has_active())
     }
 
     /// Register the stdlib's process_pending function pointer.
     /// Called by perry-stdlib during initialization.
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_register_stdlib_pump(f: extern "C" fn() -> i32) {
         STDLIB_PUMP_FN.store(f as *mut (), Ordering::Release);
     }
@@ -874,7 +872,7 @@ pub(crate) mod stdlib_pump {
     /// *fractional* milliseconds (`-1` for none). The primary agent's park
     /// converts it to an exact `Instant`, so a provider must not round — the
     /// legacy whole-millisecond park truncates on its own side.
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_register_stdlib_next_wake(f: extern "C" fn() -> f64) {
         STDLIB_NEXT_WAKE_FN.store(f as *mut (), Ordering::Release);
     }
@@ -895,7 +893,7 @@ pub(crate) mod stdlib_pump {
 
     /// Run the registered stdlib pump if available. Safe to call even if perry-stdlib
     /// is not linked (no-op in that case).
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_run_stdlib_pump() {
         let (_depth_guard, outermost) = PumpDepthGuard::enter();
         // This is the process-wide outer pump boundary. Run lifecycle hooks
@@ -943,21 +941,27 @@ pub(crate) mod stdlib_pump {
 
     /// Register the stdlib's has_active_handles function pointer.
     /// Called by perry-stdlib during initialization.
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_register_stdlib_has_active(f: extern "C" fn() -> i32) {
         STDLIB_HAS_ACTIVE_FN.store(f as *mut (), Ordering::Release);
     }
 
     /// Check if the stdlib has active event sources (WS servers, pending
     /// async ops, etc.). Returns 0 if perry-stdlib is not linked.
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn js_stdlib_has_active_handles() -> i32 {
         // Payload transports have no extension handle registry. Their driver
         // already accounts for ref'd sockets and owed completions, including
-        // Closed after destroy. Query the existing agent loop without creating
-        // one, so a net-only program stays alive to deliver those completions.
+        // Closed after destroy; a socket destroyed while resolving owes its
+        // Closed, and an EOF read behind data owes its delivery, from
+        // `turnloop_net`'s own queues. Query the existing agent loop without
+        // creating one, so a net-only program stays alive to deliver those
+        // completions.
         #[cfg(not(target_arch = "wasm32"))]
-        if crate::event_pump::agent_loop_has_outstanding_work() {
+        if crate::event_pump::agent_loop_has_outstanding_work()
+            || crate::turnloop_net::close_queued()
+            || crate::turnloop_net::eof_parked()
+        {
             return 1;
         }
         if crate::node_api_host::hooks::has_active_work() {
@@ -1354,7 +1358,7 @@ mod init_guard {
 
     /// Check and set the init guard for a module. Returns 1 if already set (skip init),
     /// 0 if not set (proceed with init). The guard is set atomically.
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "C" fn perry_init_guard_check_and_set(module_id: u64) -> i32 {
         let byte_idx = (module_id as usize) / 8;
         let bit_idx = (module_id as usize) % 8;
@@ -1374,7 +1378,7 @@ mod init_guard {
 /// Lightweight runtime init for widget extensions.
 /// Sets up GC, arena, and string interning without starting tokio or the full async runtime.
 /// Called from generated Swift/Kotlin glue before invoking the native provider function.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_runtime_widget_init() {
     gc::js_gc_init();
 
@@ -1470,4 +1474,8 @@ mod interp_proto_guard;
 mod family_never;
 pub mod snap_census;
 
+#[cfg_attr(
+    not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")),
+    allow(unused_imports)
+)]
 mod snap_image;

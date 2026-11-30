@@ -161,13 +161,40 @@ fn every_seed_text_has_a_cause() {
     );
 }
 
+/// The files that hold the legacy verdict reasons: `derive.rs` and the
+/// modules split out of it.
+const VERDICT_REASON_FILES: &[&str] = &[
+    "src/derive.rs",
+    "src/derive/lookup.rs",
+    "src/derive/callee.rs",
+    "src/derive/absence/chain.rs",
+    "src/derive/absence/json.rs",
+    "src/derive/absence/own_data.rs",
+    "src/derive/absence/family.rs",
+    "src/derive/site/facts.rs",
+    "src/derive/site/build.rs",
+    "src/derive/site/lengths.rs",
+    "src/derive/site/judge.rs",
+    "src/derive/site/accessor.rs",
+    "src/derive/store/judge.rs",
+    "src/derive/store/sets.rs",
+    "src/derive/store/targets.rs",
+    "src/derive/template/facts.rs",
+    "src/derive/template/statics.rs",
+    "src/derive/template/chain.rs",
+    "src/derive/template/order.rs",
+    "src/derive/template/build.rs",
+    "src/derive/template/fields.rs",
+];
+
 /// Every legacy verdict reason of `derive.rs` names a cause.
 #[test]
 fn every_verdict_reason_has_a_cause() {
-    let s = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/derive.rs"),
-    )
-    .unwrap();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let s: String = VERDICT_REASON_FILES
+        .iter()
+        .map(|f| std::fs::read_to_string(dir.join(f)).unwrap())
+        .collect();
     let mut n = 0;
     for (at, _) in s.match_indices("\"") {
         let rest = &s[at + 1..];
@@ -210,11 +237,11 @@ fn every_verdict_reason_has_a_cause() {
 }
 
 macro_rules! cause_test {
-    (unseen $name:ident, $cause:literal, $kind:literal, $key:literal, $src:expr) => {
+    (unseen $name:ident, $cause:literal, $kind:literal, $key:literal, $src:expr_2021) => {
         // The program loads an unseen module: `hostFn` is its function.
         cause_test!($name, $cause, $kind, $key, &unseen($src));
     };
-    ($name:ident, $cause:literal, $kind:literal, $key:literal, $src:expr) => {
+    ($name:ident, $cause:literal, $kind:literal, $key:literal, $src:expr_2021) => {
         #[test]
         fn $name() {
             let pf = whole($src);
@@ -231,7 +258,7 @@ macro_rules! cause_test {
 
 /// A legacy verdict names the failed obligation (its operands are known).
 macro_rules! verdict_test {
-    ($name:ident, $cause:ident, $key:literal, $src:expr) => {
+    ($name:ident, $cause:ident, $key:literal, $src:expr_2021) => {
         #[test]
         fn $name() {
             let pf = whole($src);
@@ -257,21 +284,25 @@ cause_test!(
     "escaped-parameter",
     "property",
     "x",
-    r#"const g: any = (globalThis as any).hostFn; g(function (o: any) { return o.x; });"#
+    r#"
+        declare function external(x?: unknown): any;const g: any = external(); g(function (o: any) { return o.x; });"#
 );
 cause_test!(
     unseen escaped_this,
     "escaped-this",
     "property",
     "y",
-    r#"const g: any = (globalThis as any).hostFn; g({ m() { return (this as any).y; } });"#
+    // A function handed to unknown code: its `this` is ⊤.
+    r#"
+        declare function external(x?: unknown): any;const g: any = external(); g(function (this: any) { return this.y; });"#
 );
 cause_test!(
     unseen intrinsic_prototype_top_store,
     "intrinsic-prototype-top-store",
     "property",
     "q",
-    r#"const g: any = (globalThis as any).hostFn; (Array.prototype as any)[g()] = g(); const m: any = ([1] as any).zz; console.log(m.q);"#
+    r#"
+        declare function external(x?: unknown): any;const g: any = external(); (Array.prototype as any)[g()] = g(); const m: any = ([1] as any).zz; console.log(m.q);"#
 );
 /// A read on a ⊤ receiver names the receiver's own root, even when a key
 /// written onto a builtin prototype through ⊤ is also a member the primitive
@@ -282,7 +313,8 @@ fn top_receiver_read_keeps_the_receivers_root() {
     // written onto String.prototype through top, and its result is the
     // receiver of .z.
     let pf = whole(&unseen(
-        r#"const g: any = (globalThis as any).hostFn; (String.prototype as any)[g()] = g(); const r: any = Math.random() > 0.5 ? g() : "s"; console.log(r.q.z);"#,
+        r#"
+        declare function external(x?: unknown): any;const g: any = external(); (String.prototype as any)[g()] = g(); const r: any = Math.random() > 0.5 ? g() : "s"; console.log(r.q.z);"#,
     ));
     let got = causes(&pf, "property", "z");
     assert!(
@@ -302,19 +334,27 @@ cause_test!(
     "a",
     r#"const c: any = structuredClone({ a: 1 }); console.log(c.a);"#
 );
-cause_test!(
-    computed_key,
-    "computed-key",
-    "property",
-    "w",
-    r#"const g: any = (globalThis as any)[process.argv[2]]; console.log((globalThis as any)[g()].w);"#
-);
+// The seed of an accessor under a computed key names the computed-key cause.
+// Its one seed left is such an accessor on `Object.prototype` (DECISIONS
+// 242(1), `objproto_any_accessor`), which reaches a read only through a key
+// the receiver may not own (derive), no site cause of its own. (Was a class
+// getter under a computed key, `p.v.w`: EDGEGET1 CLS-ACC-ANY installs it on
+// its prototype, it runs with its receivers and its result is what the read
+// gets, no ⊤. Before that `globalThis[g()].w`: R-GLOBAL.)
+#[test]
+fn computed_key() {
+    assert_eq!(
+        crate::ledger::classify("accessor under a computed key").map(|u| u.name()),
+        Some("computed-key")
+    );
+}
 cause_test!(
     unseen escaped_object_field,
     "escaped-object-field",
     "property",
     "b",
-    r#"const g: any = (globalThis as any).hostFn; const o = { a: { b: 1 } }; g(o); console.log(o.a.b);"#
+    r#"
+        declare function external(x?: unknown): any;const g: any = external(); const o = { a: { b: 1 } }; g(o); console.log(o.a.b);"#
 );
 cause_test!(
     external_input,
@@ -342,14 +382,16 @@ cause_test!(
     "unknown-accessor-function",
     "property",
     "x",
-    r#"const g: any = (globalThis as any).hostFn; const o: any = {}; Object.defineProperty(o, "p", { get: g }); console.log(o.p.x);"#
+    r#"
+        declare function external(x?: unknown): any;const g: any = external(); const o: any = {}; Object.defineProperty(o, "p", { get: g }); console.log(o.p.x);"#
 );
 cause_test!(
     reflective_operation,
     "reflective-operation",
     "property",
     "b",
-    r#"const g: any = (globalThis as any).hostFn; const t = { a: { b: 1 } }; new Proxy(t, g()); console.log(t.a.b);"#
+    r#"
+        declare function external(x?: unknown): any;const g: any = external(); const t = { a: { b: 1 } }; new Proxy(t, g()); console.log(t.a.b);"#
 );
 
 verdict_test!(
@@ -374,7 +416,7 @@ verdict_test!(
     hard_layout,
     HardLayout,
     "y",
-    r#"const o: any = { x: 1, y: 2 }; delete o.x; console.log(o.y);"#
+    r#"const o: any = { x: 1, y: 2 }; Object.freeze(o); console.log(o.y);"#
 );
 verdict_test!(
     accessor_key,
@@ -386,7 +428,7 @@ verdict_test!(
     builtin_receiver,
     BuiltinReceiver,
     "q",
-    r#"function f() {} console.log((f as any).q);"#
+    r#"function* f() {} console.log((f as any).q);"#
 );
 verdict_test!(
     receiver_not_a_layout,

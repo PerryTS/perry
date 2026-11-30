@@ -16,9 +16,11 @@ mod wrapper_libs;
 
 pub(crate) use driver::build_optimized_libs;
 pub(crate) use features::{
-    auto_optimized_cross_features, gc_diagnostics_requested, gc_instruments_requested,
-    gc_trace_requested, hot_diag_requested, instrumented_variant_requested, variant_archive_name,
+    auto_optimized_cross_features, gc_collector_diagnostics_requested, gc_diagnostics_requested,
+    gc_instruments_requested, gc_trace_requested, hot_diag_requested,
+    instrumented_variant_requested, variant_archive_name,
 };
+pub(crate) use wrapper_libs::links_better_sqlite3;
 
 pub(crate) use paths::android_global_dynamic_tls_rustflag;
 
@@ -59,14 +61,28 @@ impl OptimizedLibs {
 /// `js_ext_net_tls_install`; a `net` or `child_process` program links no TLS.
 pub(crate) fn reaches_tls(ctx: &CompilationContext) -> bool {
     ctx.uses_upgrade_to_tls
-        || ctx.uses_get_builtin_module
-        || perry_hir::has_deferred_dynamic_code_sites()
+        || resolves_builtins_at_run_time(ctx)
         || ctx.native_module_imports.iter().any(|module| {
             matches!(
                 module.strip_prefix("node:").unwrap_or(module),
                 "tls" | "http" | "https" | "http2"
             )
         })
+}
+
+/// Whether the program installs the `dyn-eval` interpreter, whose source can
+/// name anything the feature scan never saw.
+pub(crate) fn installs_dyn_eval(ctx: &CompilationContext) -> bool {
+    perry_hir::has_deferred_dynamic_code_sites()
+        || ctx.native_module_imports.contains("vm")
+        || ctx.uses_data_url_dynamic_import
+}
+
+/// Whether the program can name a builtin module by a run-time string: a
+/// `process.getBuiltinModule` call the feature scan saw, or interpreted source
+/// it cannot see.
+pub(crate) fn resolves_builtins_at_run_time(ctx: &CompilationContext) -> bool {
+    ctx.uses_get_builtin_module || installs_dyn_eval(ctx)
 }
 
 /// The modules whose wrapper install hooks the entry prologue calls: the
@@ -84,13 +100,13 @@ pub(crate) fn program_module_set(ctx: &CompilationContext) -> BTreeSet<String> {
             }
         }
     }
-    // tokio lane L4: `node:tls` is served by perry-stdlib's TLS module over
-    // perry-ext-net's sockets — `tls.connect` and every client TLSSocket
-    // method are ext-net's — and bundled `net`, which used to fill that role
-    // for a TLS-only program, is gone. So a `tls` import routes `net` too.
+    // `node:tls` is served by perry-stdlib's TLS module over perry-ext-net's
+    // sockets: `tls.connect` and every TLSSocket member are ext-net's, and an
+    // `https` socket is such a TLSSocket. So a `tls` or `https` import routes
+    // `net` too, whose install hook is what arms the TLS members.
     if iteration_set
         .iter()
-        .any(|m| m.strip_prefix("node:").unwrap_or(m) == "tls")
+        .any(|m| matches!(m.strip_prefix("node:").unwrap_or(m), "tls" | "https"))
     {
         iteration_set.insert("net".to_string());
     }

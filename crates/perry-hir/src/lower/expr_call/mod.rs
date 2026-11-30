@@ -167,6 +167,9 @@ mod post_args_dispatch;
 mod prescans;
 mod reflect_args;
 mod regex_string;
+mod sequence_callee;
+#[cfg(test)]
+mod sequence_callee_tests;
 #[cfg(test)]
 mod server_response_call_tests;
 mod static_and_instance;
@@ -313,6 +316,10 @@ fn lower_call_inner(
     // before the callee tail (which lowers a Member, not a Call), so it never
     // clobbers an in-flight memo for the call currently being lowered.
     ctx.prelowered_member_receiver = None;
+    // `(0, ns.m)(args)` on a node-core module namespace lowers as `ns.m(args)`.
+    if let Some(expr) = sequence_callee::try_sequence_member_callee(ctx, call)? {
+        return Ok(expr);
+    }
     // Check if any argument has spread
     let has_spread = call.args.iter().any(|arg| arg.spread.is_some());
 
@@ -609,17 +616,7 @@ fn lower_call_inner(
                         // the current `this`. Rewriting it to `this[key]`
                         // re-selects an override on the derived class (and for
                         // `super[Symbol.iterator]()` recurses forever).
-                        if let Some(class_name) = ctx.current_class.clone() {
-                            let home = if ctx.current_class_member_is_static {
-                                Expr::ClassRef(class_name)
-                            } else {
-                                Expr::PropertyGet {
-                                    byte_end: 0,
-                                    object: Box::new(Expr::ClassRef(class_name)),
-                                    property: "prototype".to_string(),
-                                    byte_offset: 0,
-                                }
-                            };
+                        if let Some(home) = super::expr_misc::class_super_home(ctx) {
                             return Ok(Expr::ObjectSuperMethodCall {
                                 byte_offset: crate::lower::call_token(call),
                                 home: Box::new(home),
@@ -663,7 +660,9 @@ fn lower_call_inner(
                         byte_offset: crate::lower::call_token(call),
                     });
                 }
-                if native_module::namespace_call_needs_esm_binding(ctx, expr) {
+                if native_module::namespace_call_needs_esm_binding(ctx, expr)
+                    || native_module::node_namespace_call_patched(ctx, expr)
+                {
                     return Ok(Expr::Call {
                         callee: Box::new(lower_expr(ctx, expr)?),
                         args,

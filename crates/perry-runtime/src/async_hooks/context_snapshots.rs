@@ -137,7 +137,7 @@ pub extern "C" fn js_async_local_storage_static_snapshot_method(
     async_local_storage_static_snapshot_value()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_local_storage_static_snapshot_direct(_rest: i64) -> f64 {
     async_local_storage_static_snapshot_value()
 }

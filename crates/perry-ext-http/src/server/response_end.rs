@@ -26,57 +26,61 @@ use crate::server::types::{jsvalue_to_body_bytes, PTR_MASK, TAG_UNDEFINED};
 ///
 /// # Safety
 /// FFI entry; `handle` must be a live `ServerResponse` handle (or absent).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_end_full(handle: i64, chunk: f64, arg2: i64, arg3: i64) {
-    let response_scope = perry_ffi::TransientRootScope::enter();
-    let response_root = response_scope.root_addr(handle);
-    // `end(cb)` passes the callback as the first arg; otherwise it trails.
-    let first_cb = callback_from_bits(chunk.to_bits() as i64);
-    let (real_chunk, callback) = if first_cb != 0 {
-        (f64::from_bits(TAG_UNDEFINED), first_cb)
-    } else {
-        (chunk, pick_trailing_callback(arg2, arg3))
-    };
-
-    let is_standalone = super::response::response_state(response_root.get())
-        .map(|sr| sr.standalone)
-        .unwrap_or(false);
-    if is_standalone {
-        // standalone_end already runs write cbs → end cb → listeners in order.
-        standalone_end(response_root.get(), real_chunk, callback);
-        return;
-    }
-
-    let (finish_listeners, close_listeners) =
-        match finalize_buffered_end(response_root.get(), real_chunk, callback) {
-            Some(EndOutcome::Deferred) => return,
-            Some(EndOutcome::Immediate { finish, close }) => (finish, close),
-            None => Default::default(),
+    unsafe {
+        let response_scope = perry_ffi::TransientRootScope::enter();
+        let response_root = response_scope.root_addr(handle);
+        // `end(cb)` passes the callback as the first arg; otherwise it trails.
+        let first_cb = callback_from_bits(chunk.to_bits() as i64);
+        let (real_chunk, callback) = if first_cb != 0 {
+            (f64::from_bits(TAG_UNDEFINED), first_cb)
+        } else {
+            (chunk, pick_trailing_callback(arg2, arg3))
         };
-    let write_cbs = super::response::take_write_callbacks(response_root.get());
-    // #8163: every snapshot crosses the JS calls below — root them all first.
-    let scope = perry_ffi::TransientRootScope::enter();
-    let tail = EndTail::root(
-        &scope,
-        response_root.get(),
-        &write_cbs,
-        callback,
-        &finish_listeners,
-        &close_listeners,
-    );
-    // Node order: queued write callbacks flush, then `'finish'` listeners, then
-    // the end callback, then `'close'`. The end cb fires *after* `'finish'` so
-    // a `res.on('finish')` handler that inspects end-callback state sees the
-    // same interleaving as Node.
-    tail.run_write_callbacks();
-    tail.emit_finish();
-    tail.run_end_callback();
-    tail.emit_close();
+
+        let is_standalone = super::response::response_state(response_root.get())
+            .map(|sr| sr.standalone)
+            .unwrap_or(false);
+        if is_standalone {
+            // standalone_end already runs write cbs → end cb → listeners in order.
+            standalone_end(response_root.get(), real_chunk, callback);
+            return;
+        }
+
+        // `None`: this response already ended, so this call finishes nothing.
+        let (finished, finish_listeners, close_listeners) =
+            match finalize_buffered_end(response_root.get(), real_chunk, callback) {
+                Some(EndOutcome::Deferred) => return,
+                Some(EndOutcome::Immediate { finish, close }) => (true, finish, close),
+                None => (false, Vec::new(), Vec::new()),
+            };
+        let write_cbs = super::response::take_write_callbacks(response_root.get());
+        // #8163: every snapshot crosses the JS calls below — root them all first.
+        let scope = perry_ffi::TransientRootScope::enter();
+        let tail = EndTail::root(
+            &scope,
+            response_root.get(),
+            &write_cbs,
+            callback,
+            &finish_listeners,
+            &close_listeners,
+        );
+        // node's `onFinish`: queued write callbacks, the end callbacks
+        // (`flushEndCallbacks`), then `'finish'`, then `'close'`.
+        if finished {
+            tail.mark_finished();
+        }
+        tail.run_write_callbacks();
+        tail.run_end_callback();
+        tail.emit_finish();
+        tail.emit_close();
+    }
 }
 
 /// `res.end(chunk?)` — append final chunk + hand the response to the
 /// connection's encoder + fire `'finish'` and `'close'` listeners.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_end(handle: i64, chunk: f64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -99,6 +103,7 @@ pub extern "C" fn js_node_http_res_end(handle: i64, chunk: f64) {
             &finish_listeners,
             &close_listeners,
         );
+        tail.mark_finished();
         tail.emit_finish();
         tail.emit_close();
     }
@@ -108,44 +113,48 @@ pub extern "C" fn js_node_http_res_end(handle: i64, chunk: f64) {
 /// responses flush through the assigned socket; everything else goes to the
 /// connection's encoder. Queued write callbacks run first, in
 /// order, then the end callback (#4904).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_end_with_cb(handle: i64, chunk: f64, callback: i64) {
-    let callback_scope = perry_ffi::TransientRootScope::enter();
-    let callback_root = callback_scope.root_addr(callback);
-    let response_scope = perry_ffi::TransientRootScope::enter();
-    let response_root = response_scope.root_addr(handle);
-    let is_standalone = super::response::response_state(response_root.get())
-        .map(|sr| sr.standalone)
-        .unwrap_or(false);
-    if is_standalone {
-        standalone_end(response_root.get(), chunk, callback_root.get());
-        return;
+    unsafe {
+        let callback_scope = perry_ffi::TransientRootScope::enter();
+        let callback_root = callback_scope.root_addr(callback);
+        let response_scope = perry_ffi::TransientRootScope::enter();
+        let response_root = response_scope.root_addr(handle);
+        let is_standalone = super::response::response_state(response_root.get())
+            .map(|sr| sr.standalone)
+            .unwrap_or(false);
+        if is_standalone {
+            standalone_end(response_root.get(), chunk, callback_root.get());
+            return;
+        }
+        // #4909 — Node's flush ordering, matching `js_node_http_res_end_full`:
+        // queued write callbacks → end callback → `'finish'` → `'close'` (node's
+        // `onFinish` flushes the end callbacks before it emits).
+        let (finished, finish_listeners, close_listeners) =
+            match finalize_buffered_end(response_root.get(), chunk, callback_root.get()) {
+                Some(EndOutcome::Deferred) => return,
+                Some(EndOutcome::Immediate { finish, close }) => (true, finish, close),
+                None => (false, Vec::new(), Vec::new()),
+            };
+        let write_cbs = super::response::take_write_callbacks(response_root.get());
+        // #8163: every snapshot crosses the JS calls below — root them all first.
+        let scope = perry_ffi::TransientRootScope::enter();
+        let tail = EndTail::root(
+            &scope,
+            response_root.get(),
+            &write_cbs,
+            callback_root.get(),
+            &finish_listeners,
+            &close_listeners,
+        );
+        if finished {
+            tail.mark_finished();
+        }
+        tail.run_write_callbacks();
+        tail.run_end_callback();
+        tail.emit_finish();
+        tail.emit_close();
     }
-    // #4909 — Node's flush ordering, matching `js_node_http_res_end_full`:
-    // queued write callbacks → `'finish'` → end callback → `'close'`. The
-    // previous code fired `'finish'`/`'close'` (via `js_node_http_res_end`)
-    // before any callback ran.
-    let (finish_listeners, close_listeners) =
-        match finalize_buffered_end(response_root.get(), chunk, callback_root.get()) {
-            Some(EndOutcome::Deferred) => return,
-            Some(EndOutcome::Immediate { finish, close }) => (finish, close),
-            None => Default::default(),
-        };
-    let write_cbs = super::response::take_write_callbacks(response_root.get());
-    // #8163: every snapshot crosses the JS calls below — root them all first.
-    let scope = perry_ffi::TransientRootScope::enter();
-    let tail = EndTail::root(
-        &scope,
-        response_root.get(),
-        &write_cbs,
-        callback_root.get(),
-        &finish_listeners,
-        &close_listeners,
-    );
-    tail.run_write_callbacks();
-    tail.emit_finish();
-    tail.run_end_callback();
-    tail.emit_close();
 }
 
 /// Flush a standalone response: serialize the head + buffered body and
@@ -153,170 +162,175 @@ pub unsafe extern "C" fn js_node_http_res_end_with_cb(handle: i64, chunk: f64, c
 /// for head+body, then the zero-length finish chunk Node's corked flush
 /// emits. The body is suppressed for HEAD requests.
 unsafe fn standalone_end(handle: i64, chunk: f64, callback: i64) {
-    let callback_scope = perry_ffi::TransientRootScope::enter();
-    let callback_root = callback_scope.root_addr(callback);
-    let response_scope = perry_ffi::TransientRootScope::enter();
-    let response_root = response_scope.root_addr(handle);
-    let v = JsValue::from_bits(chunk.to_bits());
-    let final_chunk = if v.is_undefined() || v.is_null() {
-        None
-    } else {
-        jsvalue_to_body_bytes(chunk)
-    };
-
-    let heap = super::response_payload::is_response(response_root.get());
-    if heap {
-        // node's `end`: an implicit `writeHead(this.statusCode)` when no head
-        // was written, reading the fields a program may have set.
-        let committed = match super::response::response_state(response_root.get()) {
-            Some(sr) if !sr.writable_ended => sr.header_committed,
-            _ => return,
-        };
-        if committed {
-            // The committed head already fixes status and date. Node end()
-            // only consults the current strictContentLength option here.
-            let strict =
-                super::response_payload::field(response_root.get(), b"strictContentLength")
-                    .is_some_and(super::response_payload::truthy);
-            if let Some(sr) = super::response::response_state_mut(response_root.get()) {
-                sr.strict_content_length = strict;
-            }
+    unsafe {
+        let callback_scope = perry_ffi::TransientRootScope::enter();
+        let callback_root = callback_scope.root_addr(callback);
+        let response_scope = perry_ffi::TransientRootScope::enter();
+        let response_root = response_scope.root_addr(handle);
+        let v = JsValue::from_bits(chunk.to_bits());
+        let final_chunk = if v.is_undefined() || v.is_null() {
+            None
         } else {
-            super::response_payload::sync_head_fields(response_root.get());
-            let code = super::response::response_state(response_root.get())
-                .map_or(200, |sr| sr.status_code);
-            super::response_payload::write_head_fields(response_root.get(), code, None);
-        }
-    }
-    let original_headers = super::response::header_values::take_wire_headers(response_root.get());
-    let has_explicit_length = original_headers.iter().any(|(n, _)| {
-        n.eq_ignore_ascii_case("content-length") || n.eq_ignore_ascii_case("transfer-encoding")
-    });
-    let payload;
-    let head_len;
-    let mut content_length = None;
-    {
-        let sr = match super::response::response_state_mut(response_root.get()) {
-            Some(s) => s,
-            None => return,
+            jsvalue_to_body_bytes(chunk)
         };
-        if sr.writable_ended {
-            return;
+
+        let heap = super::response_payload::is_response(response_root.get());
+        if heap {
+            // node's `end`: an implicit `writeHead(this.statusCode)` when no head
+            // was written, reading the fields a program may have set.
+            let committed = match super::response::response_state(response_root.get()) {
+                Some(sr) if !sr.writable_ended => sr.header_committed,
+                _ => return,
+            };
+            if committed {
+                // The committed head already fixes status and date. Node end()
+                // only consults the current strictContentLength option here.
+                let strict =
+                    super::response_payload::field(response_root.get(), b"strictContentLength")
+                        .is_some_and(super::response_payload::truthy);
+                if let Some(sr) = super::response::response_state_mut(response_root.get()) {
+                    sr.strict_content_length = strict;
+                }
+            } else {
+                super::response_payload::sync_head_fields(response_root.get());
+                let code = super::response::response_state(response_root.get())
+                    .map_or(200, |sr| sr.status_code);
+                super::response_payload::write_head_fields(response_root.get(), code, None);
+            }
         }
-        if let Some(c) = final_chunk {
-            sr.buffered_body.extend_from_slice(&c);
+        let original_headers =
+            super::response::header_values::take_wire_headers(response_root.get());
+        let has_explicit_length = original_headers.iter().any(|(n, _)| {
+            n.eq_ignore_ascii_case("content-length") || n.eq_ignore_ascii_case("transfer-encoding")
+        });
+        let payload;
+        let head_len;
+        let mut content_length = None;
+        {
+            let sr = match super::response::response_state_mut(response_root.get()) {
+                Some(s) => s,
+                None => return,
+            };
+            if sr.writable_ended {
+                return;
+            }
+            if let Some(c) = final_chunk {
+                sr.buffered_body.extend_from_slice(&c);
+            }
+            sr.headers_sent = true;
+            sr.writable_ended = true;
+            let auto_content_length = !has_explicit_length && sr.ensure_content_length();
+            let body = std::mem::take(&mut sr.buffered_body);
+            let mut headers = original_headers;
+            if auto_content_length {
+                headers.push(("Content-Length".into(), body.len().to_string()));
+            }
+            let framing = wire::framing_for(
+                &headers,
+                sr.status_code,
+                sr.standalone_req_method.as_deref().unwrap_or("GET"),
+                1,
+                None,
+                false,
+            );
+            wire::align_headers(&mut headers, framing, auto_content_length);
+            let head = match wire::encode_head(
+                sr.status_code,
+                sr.status_message.as_deref(),
+                &headers,
+                framing,
+            ) {
+                Ok(head) => head,
+                Err(message) => {
+                    perry_ffi::throw_with_code(
+                        &message,
+                        "ERR_HTTP_INVALID_HEADER_VALUE",
+                        perry_ffi::ErrorKind::TypeError,
+                    );
+                }
+            };
+            let mut bytes = head.bytes;
+            head_len = bytes.len();
+            if auto_content_length {
+                content_length = Some(body.len());
+            }
+            if matches!(framing, Framing::Sized(_)) {
+                // Preserve the standalone response's existing permissive writes:
+                // Content-Length is framing metadata, not an implicit strict
+                // length check that may discard the caller's final chunk.
+                bytes.extend_from_slice(&body);
+            } else if let Some(mut encoder) = head.encoder {
+                if !body.is_empty() {
+                    let _ = encoder.body(&body, &mut bytes);
+                }
+                let trailers = sr
+                    .snapshot_trailers()
+                    .into_iter()
+                    .map(|(name, value)| turnloop_http::http1::Header {
+                        name,
+                        value: value.into_bytes(),
+                    })
+                    .collect::<Vec<_>>();
+                let _ = encoder.finish(&trailers, &mut bytes);
+            } else if framing != Framing::NoBody {
+                bytes.extend_from_slice(&body);
+            }
+            payload = bytes;
+            sr.writable_finished = true;
         }
-        sr.headers_sent = true;
-        sr.writable_ended = true;
-        let auto_content_length = !has_explicit_length && sr.ensure_content_length();
-        let body = std::mem::take(&mut sr.buffered_body);
-        let mut headers = original_headers;
-        if auto_content_length {
-            headers.push(("Content-Length".into(), body.len().to_string()));
-        }
-        let framing = wire::framing_for(
-            &headers,
-            sr.status_code,
-            sr.standalone_req_method.as_deref().unwrap_or("GET"),
-            1,
-            None,
-            false,
-        );
-        wire::align_headers(&mut headers, framing, auto_content_length);
-        let head = match wire::encode_head(
-            sr.status_code,
-            sr.status_message.as_deref(),
-            &headers,
-            framing,
-        ) {
-            Ok(head) => head,
-            Err(message) => {
-                perry_ffi::throw_with_code(
-                    &message,
-                    "ERR_HTTP_INVALID_HEADER_VALUE",
-                    perry_ffi::ErrorKind::TypeError,
+        if heap {
+            // node's `_storeHeader` / `_send` / `end` fields, then the flush: the
+            // response finishes when the socket has taken the last chunk (never
+            // without one, as in node).
+            let h = response_root.get();
+            if super::response::response_state(h).is_some_and(|s| !s.header_committed) {
+                super::response_payload::set_header_text(h, &payload[..head_len]);
+            }
+            if let Some(n) = content_length {
+                super::response_payload::set_field(h, b"_contentLength", n as f64);
+            }
+            super::response_payload::mark_ended(h);
+            let scope = perry_ffi::TransientRootScope::enter();
+            let socket = scope.root_nanbox(super::response::response_socket(h));
+            let write_cbs =
+                scope.root_addrs(&super::response::take_write_callbacks(response_root.get()));
+            super::response_payload::close(response_root.get());
+            if JsValue::from_bits(socket.get().to_bits()).is_pointer() {
+                socket_write_str(socket.get(), &String::from_utf8_lossy(&payload));
+                super::response_payload::finish_on_flush(
+                    response_root.get(),
+                    socket.get(),
+                    &EndTail::current(&write_cbs),
+                    callback_root.get(),
                 );
             }
-        };
-        let mut bytes = head.bytes;
-        head_len = bytes.len();
-        if auto_content_length {
-            content_length = Some(body.len());
+            return;
         }
-        if matches!(framing, Framing::Sized(_)) {
-            // Preserve the standalone response's existing permissive writes:
-            // Content-Length is framing metadata, not an implicit strict
-            // length check that may discard the caller's final chunk.
-            bytes.extend_from_slice(&body);
-        } else if let Some(mut encoder) = head.encoder {
-            if !body.is_empty() {
-                let _ = encoder.body(&body, &mut bytes);
-            }
-            let trailers = sr
-                .snapshot_trailers()
-                .into_iter()
-                .map(|(name, value)| turnloop_http::http1::Header {
-                    name,
-                    value: value.into_bytes(),
-                })
-                .collect::<Vec<_>>();
-            let _ = encoder.finish(&trailers, &mut bytes);
-        } else if framing != Framing::NoBody {
-            bytes.extend_from_slice(&body);
-        }
-        payload = bytes;
-        sr.writable_finished = true;
-    }
-    if heap {
-        // node's `_storeHeader` / `_send` / `end` fields, then the flush: the
-        // response finishes when the socket has taken the last chunk (never
-        // without one, as in node).
-        let h = response_root.get();
-        if super::response::response_state(h).is_some_and(|s| !s.header_committed) {
-            super::response_payload::set_header_text(h, &payload[..head_len]);
-        }
-        if let Some(n) = content_length {
-            super::response_payload::set_field(h, b"_contentLength", n as f64);
-        }
-        super::response_payload::mark_ended(h);
         let scope = perry_ffi::TransientRootScope::enter();
-        let socket = scope.root_nanbox(super::response::response_socket(h));
+        let end_callback = scope.root_addr(callback_root.get());
+        let socket = scope.root_nanbox(super::response::response_socket(response_root.get()));
         let write_cbs =
             scope.root_addrs(&super::response::take_write_callbacks(response_root.get()));
-        super::response_payload::close(response_root.get());
-        if JsValue::from_bits(socket.get().to_bits()).is_pointer() {
+        let finish = scope.root_addrs(&response_event_listeners(response_root.get(), "finish"));
+        let close = scope.root_addrs(&response_event_listeners(response_root.get(), "close"));
+        let tail = EndTail::root(
+            &scope,
+            0,
+            &EndTail::current(&write_cbs),
+            end_callback.get(),
+            &EndTail::current(&finish),
+            &EndTail::current(&close),
+        );
+        if !JsValue::from_bits(socket.get().to_bits()).is_undefined() {
             socket_write_str(socket.get(), &String::from_utf8_lossy(&payload));
-            super::response_payload::finish_on_flush(
-                response_root.get(),
-                socket.get(),
-                &EndTail::current(&write_cbs),
-                callback_root.get(),
-            );
+            socket_write_str(socket.get(), "");
         }
-        return;
+        tail.mark_finished();
+        tail.run_write_callbacks();
+        tail.run_end_callback();
+        tail.emit_finish();
+        tail.emit_close();
     }
-    let scope = perry_ffi::TransientRootScope::enter();
-    let end_callback = scope.root_addr(callback_root.get());
-    let socket = scope.root_nanbox(super::response::response_socket(response_root.get()));
-    let write_cbs = scope.root_addrs(&super::response::take_write_callbacks(response_root.get()));
-    let finish = scope.root_addrs(&response_event_listeners(response_root.get(), "finish"));
-    let close = scope.root_addrs(&response_event_listeners(response_root.get(), "close"));
-    let tail = EndTail::root(
-        &scope,
-        0,
-        &EndTail::current(&write_cbs),
-        end_callback.get(),
-        &EndTail::current(&finish),
-        &EndTail::current(&close),
-    );
-    if !JsValue::from_bits(socket.get().to_bits()).is_undefined() {
-        socket_write_str(socket.get(), &String::from_utf8_lossy(&payload));
-        socket_write_str(socket.get(), "");
-    }
-    tail.run_write_callbacks();
-    tail.run_end_callback();
-    tail.emit_finish();
-    tail.emit_close();
 }
 
 /// The `res.end()` tail — queued write callbacks, the end callback, and the
@@ -372,6 +386,18 @@ impl<'a> EndTail<'a> {
         }
     }
 
+    /// node's `onFinish` sets `kWritableFinished` before its callbacks run.
+    fn mark_finished(&self) {
+        let owner = self.owner.get();
+        if owner != 0 && super::response_payload::is_response(owner) {
+            super::response_payload::set(
+                owner,
+                super::response_payload::Key::WritableFinished,
+                f64::from_bits(super::types::TAG_TRUE),
+            );
+        }
+    }
+
     fn run_write_callbacks(&self) {
         for cb in &self.write_cbs {
             call_closure0(cb.get());
@@ -380,6 +406,16 @@ impl<'a> EndTail<'a> {
 
     fn run_end_callback(&self) {
         call_closure0(self.callback.get());
+    }
+
+    fn run_end_callback_with(&self, error: f64) {
+        let callback = self.callback.get();
+        if callback == 0 {
+            return;
+        }
+        let func =
+            f64::from_bits(JsValue::from_object_ptr(callback as *mut RawClosureHeader).bits());
+        unsafe { perry_ffi::call_value(func, perry_ffi::JsThis::UNDEFINED, &[error]) };
     }
 
     fn emit_finish(&self) {
@@ -402,6 +438,8 @@ impl<'a> EndTail<'a> {
         if owner != 0 && super::response_payload::is_response(owner) {
             if event == "close" {
                 super::response_payload::emit_close(owner);
+            } else if event == "finish" {
+                super::response_payload::emit_finish(owner);
             } else {
                 super::response_payload::emit(owner, event);
             }
@@ -530,11 +568,61 @@ extern "C" fn tail_after_flush(closure: *const RawClosureHeader, _this: JsThis, 
         &array_addrs(finish.get()),
         &array_addrs(close.get()),
     );
-    if !failed {
+    if failed {
+        // node's `onFinish(outmsg, err)`: the end callbacks get the error and
+        // the message never finishes.
+        tail.run_end_callback_with(error);
+    } else {
+        // node's `onFinish`: `flushEndCallbacks`, then `emit('finish')`.
+        tail.mark_finished();
         tail.run_write_callbacks();
-        tail.emit_finish();
         tail.run_end_callback();
+        tail.emit_finish();
+        // node's `resOnFinish` (the first `'finish'` listener) then queues
+        // `process.nextTick(emitCloseNT, res)`: `'close'` comes a tick later,
+        // after the request's `resume_` tick its `_dump()` queued.
+        queue_close_tick(close.get(), capture(4).get());
+        return f64::from_bits(TAG_UNDEFINED);
     }
+    tail.emit_close();
+    f64::from_bits(TAG_UNDEFINED)
+}
+
+unsafe extern "C" {
+    fn js_queue_next_tick(callback: i64);
+}
+
+/// node's `process.nextTick(emitCloseNT, res)`: the tail's `'close'` (its
+/// listener snapshot `close`, its response `owner`) on the next tick.
+fn queue_close_tick(close: f64, owner: f64) {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let close = scope.root_nanbox(close);
+    let owner = scope.root_nanbox(owner);
+    let job = scope.root_addr(perry_ffi::alloc_closure(
+        perry_ffi::js_function_info!(close_tick, 0; with_flags(perry_ffi::FN_BUILTIN)),
+        2,
+    ) as i64);
+    // SAFETY: the rooted closure has two traced capture slots; the values
+    // are reloaded from their roots after the allocation.
+    unsafe {
+        perry_ffi::set_closure_capture_f64(job.get() as *mut RawClosureHeader, 0, close.get());
+        perry_ffi::set_closure_capture_f64(job.get() as *mut RawClosureHeader, 1, owner.get());
+        js_queue_next_tick(job.get());
+    }
+}
+
+/// node's `emitCloseNT(res)` for a tail [`queue_close_tick`] queued.
+extern "C" fn close_tick(closure: *const RawClosureHeader, _this: JsThis) -> f64 {
+    let scope = perry_ffi::TransientRootScope::enter();
+    // SAFETY: the closure was allocated with two capture slots.
+    let close = scope.root_nanbox(unsafe { perry_ffi::closure_capture_f64(closure, 0) });
+    let owner_bits = unsafe { perry_ffi::closure_capture_f64(closure, 1) }.to_bits();
+    let owner = if JsValue::from_bits(owner_bits).is_pointer() {
+        (owner_bits & PTR_MASK) as i64
+    } else {
+        0
+    };
+    let tail = EndTail::root(&scope, owner, &[], 0, &[], &array_addrs(close.get()));
     tail.emit_close();
     f64::from_bits(TAG_UNDEFINED)
 }

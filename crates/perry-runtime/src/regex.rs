@@ -168,17 +168,17 @@ pub use string_compat::*;
 // that uses regex forces the engine on, so they are unreachable there; they
 // answer as the engine-off `native_call_method` arms do: no match.
 #[cfg(not(feature = "regex-engine"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_match_js(_receiver: f64, _pattern: f64) -> f64 {
     f64::from_bits(crate::value::JSValue::null().bits())
 }
 #[cfg(not(feature = "regex-engine"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_match_all_js(_receiver: f64, _pattern: f64) -> f64 {
     f64::from_bits(crate::value::JSValue::null().bits())
 }
 #[cfg(not(feature = "regex-engine"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_search_js(_receiver: f64, _pattern: f64) -> f64 {
     -1.0
 }
@@ -186,7 +186,7 @@ pub extern "C" fn js_string_search_js(_receiver: f64, _pattern: f64) -> f64 {
 // With the engine absent no branded receiver can exist: preserve their exact
 // fetched-method call without retaining the regex engine for these programs.
 #[cfg(not(feature = "regex-engine"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_regexp_exec_projected(
     receiver: f64,
     method: f64,
@@ -472,7 +472,7 @@ pub(super) fn throw_regexp_syntax_error(message: &str) -> ! {
 /// Source and flags remain traced string edges; the compiled program is a GC
 /// leaf owned through the header. Every evaluation creates a distinct header.
 #[cfg(feature = "regex-engine")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_regexp_new(
     pattern: *const StringHeader,
     flags: *const StringHeader,
@@ -494,7 +494,7 @@ pub extern "C" fn js_regexp_new(
 /// `ToString` runs through the coercing method path so a throwing
 /// `toString`/`valueOf` propagates.
 #[cfg(feature = "regex-engine")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_regexp_construct(pattern: f64, flags: f64) -> *mut RegExpHeader {
     perex_construct::construct(pattern, flags, false)
 }
@@ -517,7 +517,7 @@ pub extern "C" fn js_regexp_construct(pattern: f64, flags: f64) -> *mut RegExpHe
 /// which forces a fresh copy with the new flags) likewise falls through to the
 /// general [`js_regexp_construct`] path.
 #[cfg(feature = "regex-engine")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_regexp_construct_call(pattern: f64, flags: f64) -> *mut RegExpHeader {
     perex_construct::construct(pattern, flags, true)
 }
@@ -525,7 +525,7 @@ pub extern "C" fn js_regexp_construct_call(pattern: f64, flags: f64) -> *mut Reg
 /// Test if a string matches the regex pattern
 /// regex.test(string) -> boolean
 #[cfg(feature = "regex-engine")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_regexp_test(re: *const RegExpHeader, s: *const StringHeader) -> i32 {
     // Test is generic: RegExpExec selects the method and requires the
     // private matcher only when it selects builtin exec. Do not read the
@@ -565,7 +565,7 @@ pub(super) fn diag_note_op(re: *const RegExpHeader, op: crate::hot_diag::RegexOp
 
 /// Get the .index from the last exec() call
 #[cfg(feature = "regex-engine")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_regexp_exec_get_index() -> f64 {
     LAST_EXEC_INDEX.with(|idx| *idx.borrow())
 }
@@ -573,7 +573,7 @@ pub extern "C" fn js_regexp_exec_get_index() -> f64 {
 /// Get the .groups object from the last exec() call
 /// Returns I64 pointer (0 for no groups)
 #[cfg(feature = "regex-engine")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_regexp_exec_get_groups() -> i64 {
     LAST_EXEC_GROUPS.with(|g| {
         let ptr = *g.borrow();
@@ -617,7 +617,7 @@ pub(crate) fn test_last_exec_groups() -> usize {
 }
 
 /// Get regex.source — returns the pattern string
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_regexp_get_source(re: *const RegExpHeader) -> *mut StringHeader {
     #[cfg(feature = "regex-engine")]
     {
@@ -643,13 +643,13 @@ pub extern "C" fn js_regexp_get_source(re: *const RegExpHeader) -> *mut StringHe
 
 /// `RegExp.prototype.source` for the prototype object itself (no
 /// `[[OriginalSource]]`) returns the canonical empty source `"(?:)"`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_regexp_empty_source() -> *mut StringHeader {
     js_string_from_str("(?:)")
 }
 
 /// Get regex.flags — returns the flags string
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_regexp_get_flags(re: *const RegExpHeader) -> *mut StringHeader {
     #[cfg(feature = "regex-engine")]
     {
@@ -679,7 +679,7 @@ pub(crate) fn original_flags(re: *const RegExpHeader) -> *mut StringHeader {
 /// `RegExp.prototype.toString()` — `/source/flags`. Used by both the
 /// `regex.toString()` method dispatch and ToString coercion (`String(re)`,
 /// template literals). Node never produces `"[object Object]"` for a RegExp.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_regexp_to_string(re: *const RegExpHeader) -> *mut StringHeader {
     #[cfg(feature = "regex-engine")]
     {

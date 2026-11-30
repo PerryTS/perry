@@ -147,18 +147,20 @@ impl PerryLayoutImageV1 {
     /// # Safety
     /// `program` is null or names a program table.
     pub const unsafe fn valid(self) -> bool {
-        if self.abi_version != LAYOUT_WORD_ABI_VERSION || self.program.is_null() {
-            return false;
-        }
-        let table = &*self.program;
-        self.static_rows >= NATIVE_LAYOUT_ROWS
-            && self.static_rows <= LAYOUT_ROW_LIMIT
-            && if table.lazy_count == 0 {
-                self.family_first == NATIVE_LAYOUT_ROWS
-                    && self.family_count <= self.static_rows - self.family_first
-            } else {
-                table.valid_span(self)
+        unsafe {
+            if self.abi_version != LAYOUT_WORD_ABI_VERSION || self.program.is_null() {
+                return false;
             }
+            let table = &*self.program;
+            self.static_rows >= NATIVE_LAYOUT_ROWS
+                && self.static_rows <= LAYOUT_ROW_LIMIT
+                && if table.lazy_count == 0 {
+                    self.family_first == NATIVE_LAYOUT_ROWS
+                        && self.family_count <= self.static_rows - self.family_first
+                } else {
+                    table.valid_span(self)
+                }
+        }
     }
 }
 
@@ -227,7 +229,7 @@ impl PerryProgramTableV1 {
     /// # Safety
     /// `self` is the program's table: `count` seeds follow the header.
     pub unsafe fn seeds(&self) -> &[PerryStaticSeedV1] {
-        core::slice::from_raw_parts(self.seeds.as_ptr(), self.count as usize)
+        unsafe { core::slice::from_raw_parts(self.seeds.as_ptr(), self.count as usize) }
     }
 
     /// The span's facts under `image` (rows in u64, so no sum wraps): the
@@ -487,6 +489,7 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "FUNCTION_PROTOTYPE",
     "GLOBAL_OBJECT",
     "IMMEDIATE",
+    "INCOMING_MESSAGE",
     "INCOMING_MESSAGE_PROTOTYPE",
     "ITERATOR_RESULT",
     "ITERATOR_RESULT_DONE_FIRST",
@@ -513,7 +516,6 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "RECORD_F13_0",
     "RECORD_F17_0",
     "RECORD_F20_0",
-    "RECORD_F21_0",
     "RECORD_F28_0",
     "RECORD_F29_0",
     "RECORD_F30_0",

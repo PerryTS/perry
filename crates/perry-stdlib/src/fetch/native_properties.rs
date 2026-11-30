@@ -6,14 +6,13 @@ pub(crate) fn native_property_bag(id: usize) -> Option<u64> {
         return None;
     }
     macro_rules! read {
-        ($table:expr) => {
+        ($table:expr_2021) => {
             if let Some(record) = $table.lock().ok()?.get(&id) {
                 return Some(record.props);
             }
         };
     }
     read!(FETCH_RESPONSES);
-    read!(HEADERS_REGISTRY);
     read!(REQUEST_REGISTRY);
     read!(BLOB_REGISTRY);
     read!(body_metadata::FORM_DATA_REGISTRY);
@@ -24,7 +23,7 @@ pub(crate) fn set_native_property_bag(id: usize, bits: u64) -> bool {
         return false;
     }
     macro_rules! write {
-        ($table:expr) => {
+        ($table:expr_2021) => {
             if let Ok(mut table) = $table.lock() {
                 if let Some(record) = table.get_mut(&id) {
                     record.props = bits;
@@ -34,7 +33,6 @@ pub(crate) fn set_native_property_bag(id: usize, bits: u64) -> bool {
         };
     }
     write!(FETCH_RESPONSES);
-    write!(HEADERS_REGISTRY);
     write!(REQUEST_REGISTRY);
     write!(BLOB_REGISTRY);
     write!(body_metadata::FORM_DATA_REGISTRY);

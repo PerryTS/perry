@@ -179,7 +179,7 @@ unsafe fn object_from_entries_entry_values(entry_val: f64) -> (f64, f64) {
 }
 
 /// Object.fromEntries(entries) — build an object from iterable [key, value] entries.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_from_entries(entries_value: f64) -> f64 {
     unsafe {
         let arr_ptr = object_from_entries_materialize_entries(entries_value);

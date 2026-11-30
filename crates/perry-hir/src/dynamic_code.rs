@@ -54,9 +54,11 @@ impl DynamicCodeReach {
         self.lexical_modules
             .extend(other.lexical_modules.iter().cloned());
     }
-    /// A builtin prototype member (`Array.prototype.push`) or namespace member
-    /// (`Math.max`) may have been replaced by dynamic code.
-    pub fn disables_builtin_constants(&self) -> bool {
+    /// Dynamic code names the global scope: it may rebind a global binding
+    /// (`setTimeout = ...`, E20). It writes no builtin prototype member
+    /// (`Array.prototype.push`) and no namespace member (`Math.max`): owner
+    /// rule 2026-11-29, interpreted code is never a blocker to a fact.
+    pub fn rebinds_global_functions(&self) -> bool {
         self.globals
     }
     /// A direct eval in `module` names that module's bindings (its classes

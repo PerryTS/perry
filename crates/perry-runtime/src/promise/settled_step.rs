@@ -62,7 +62,7 @@ pub(super) fn try_enqueue(value: f64, step: ClosurePtr) -> Option<*mut Promise> 
 /// activation's own step dispatch and the await it reaches is already
 /// determined, so the FIFO round trip (publish T, return to J's tail, pop T,
 /// dispatch T) is unobservable when all six conditions hold:
-///  1. J is the activation's own AsyncStep job (`CURRENT_MICROTASK_CALLBACK`
+///  1. J is the activation's own AsyncStep job (the running job frame's callback
 ///     is this step; a thunk/reaction job or a re-entrant drain declines);
 ///  2. the result promise is reusable (`INLINE_TRAP` names this step);
 ///  3. no async_hooks / V8 promise hooks (elided before/after/init unseen);
@@ -74,7 +74,7 @@ pub(super) fn try_enqueue(value: f64, step: ClosurePtr) -> Option<*mut Promise> 
 /// with it as the next resume value. Otherwise nothing changed, `TAG_TDZ` (a
 /// value no await can produce) is returned, and the caller takes the ordinary
 /// FIFO path. Never restarts. Leaf: no JS, no allocation, no collection.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_async_step_resume_now(value: f64, step: ClosurePtr) -> f64 {
     resume_now(value, step).unwrap_or_else(|| f64::from_bits(crate::value::TAG_TDZ))
 }
@@ -85,7 +85,7 @@ fn resume_now(value: f64, step: ClosurePtr) -> Option<f64> {
         return None;
     }
     // P1
-    if super::microtasks::CURRENT_MICROTASK_CALLBACK.with(|c| c.get()) != step {
+    if super::microtasks::running_job_callback() != step {
         return None;
     }
     // P2

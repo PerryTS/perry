@@ -109,7 +109,7 @@ pub(crate) unsafe fn fetch_subclass_handle_id(obj: usize) -> Option<i64> {
 /// to pass that object address to `js_fetch_response_*`, where it could never
 /// resolve in the stdlib registry.  Recover and re-box the backing handle so
 /// typed and dynamic property access share the same record.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fetch_unwrap_handle(value: f64) -> f64 {
     let js_value = crate::value::JSValue::from_bits(value.to_bits());
     if !js_value.is_pointer() {
@@ -235,6 +235,7 @@ mod get_slow;
 mod primitive_canonical_read;
 pub(crate) use primitive_canonical_read::primitive_canonical_get;
 mod array_canonical_read;
+pub(crate) use get_slow::call_getter;
 pub(crate) use get_slow::get_field_by_name_of_value;
 pub use get_slow::{
     js_object_get_field_nonptr, js_object_get_field_site_slow, js_object_get_field_slow,
@@ -260,7 +261,6 @@ pub(crate) mod runtime_read_site;
 #[cfg(test)]
 #[path = "field_get_set/undeclared_prototype_tests.rs"]
 mod undeclared_prototype_tests;
-#[allow(dead_code)] // #9244: field-get short-circuits removed; kept for the method path.
 
 /// Size of the direct-mapped `(keys_ptr, key_hash, field_index)` inline
 /// cache backing `js_object_get_field_by_name`'s slow tail.
@@ -316,8 +316,8 @@ pub(crate) use class_object_props::{
     define_class_object_own_properties,
 };
 pub(crate) use crypto_key::{
-    crypto_key_property_value, CLASS_ID_BOXED_BIGINT, CLASS_ID_BOXED_BOOLEAN,
-    CLASS_ID_BOXED_NUMBER, CLASS_ID_BOXED_STRING, CLASS_ID_BOXED_SYMBOL,
+    asymmetric_key_string_property, crypto_key_property_value, CLASS_ID_BOXED_BIGINT,
+    CLASS_ID_BOXED_BOOLEAN, CLASS_ID_BOXED_NUMBER, CLASS_ID_BOXED_STRING, CLASS_ID_BOXED_SYMBOL,
 };
 pub(crate) use enumeration::{
     canonical_array_index, canonical_array_index_bytes, ecma_own_key_order,
@@ -482,6 +482,7 @@ pub(crate) use ic_miss::{
 };
 
 /// The next class-template thread token (image run).
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) fn snap_image_next_token() -> u64 {
     class_object_template::snap_image_next_token()
 }

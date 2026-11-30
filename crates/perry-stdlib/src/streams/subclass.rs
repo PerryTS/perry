@@ -58,7 +58,7 @@ unsafe fn attach_handle_to_this(this_bits: f64, handle_id: usize) {
 /// `__perry_stream_handle__` field. Falls back to the input when the
 /// field is missing — caller's downstream FFI will then no-op on a
 /// 0-or-bogus handle exactly as it did pre-#562.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_stream_unwrap_handle(value: f64) -> f64 {
     let bits = value.to_bits();
     let top16 = bits >> 48;
@@ -68,6 +68,17 @@ pub unsafe extern "C" fn js_stream_unwrap_handle(value: f64) -> f64 {
     let Some(obj) = this_object_ptr(value) else {
         return value;
     };
+    // A readable-family object is its own handle, and so is a subclass
+    // `this`, which carries the ReadableStream payload itself (its payload
+    // slot answers without a key lookup).
+    if matches!(
+        objects::class_id_of(value),
+        perry_runtime::native_class_ids::WEB_READABLE_STREAM
+            ..=perry_runtime::native_class_ids::WEB_RS_BYOB_READER
+    ) || objects::rs_payload::<ReadableStreamData>(value).is_some()
+    {
+        return value;
+    }
     let key = subclass_handle_key();
     let result = js_object_get_field_by_name(obj, key);
     let result_bits = result.bits();
@@ -117,7 +128,7 @@ pub(super) fn box_promise(p: *mut Promise) -> f64 {
 /// #1545: probe used by `js_native_call_method` to recognise a numeric receiver
 /// as a live Web Streams handle (readable/writable/reader/writer). Only ids in
 /// the reserved stream range that are present in a registry qualify.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stream_handle_is_registered(id: usize) -> bool {
     js_stream_handle_kind(id) != 0
 }
@@ -131,66 +142,44 @@ pub extern "C" fn js_stream_handle_is_registered(id: usize) -> bool {
 /// (the readable side of a TransformStream), 8 = ReadableByteStreamController;
 /// 9 = ReadableStreamBYOBReader; a byte stream's BYOB request (`stream id |
 /// STREAM_BYOB_REQUEST_BIT`) is 10 = ReadableStreamBYOBRequest.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_stream_handle_kind(id: usize) -> u8 {
     if !(STREAM_HANDLE_ID_START..STREAM_HANDLE_ID_END).contains(&id) {
-        return 0;
+        return object_kind(id);
     }
-    let requested = byob_request_id_stream(id);
-    if requested != 0 {
-        return match READABLE_STREAMS.lock().unwrap().get(&requested) {
-            Some(s) if s.is_byte_stream => 10,
-            _ => 0,
-        };
+    let transform = state::transform_controller_transform(id);
+    if transform != 0 {
+        return if ts_exists(TsRef(transform)) { 7 } else { 0 };
     }
-    let controlled = controller_id_stream(id);
-    if controlled != 0 {
-        let is_byte_stream = match READABLE_STREAMS.lock().unwrap().get(&controlled) {
-            Some(s) => s.is_byte_stream,
-            None => return 0,
-        };
-        return if transform_writable_for_readable(controlled).is_some() {
-            7
-        } else if is_byte_stream {
-            8
-        } else {
-            6
-        };
-    }
-    if READABLE_STREAMS
-        .lock()
-        .map(|m| m.contains_key(&id))
-        .unwrap_or(false)
-    {
-        return 1;
-    }
-    if WRITABLE_STREAMS
-        .lock()
-        .map(|m| m.contains_key(&id))
-        .unwrap_or(false)
-    {
+    if ws_exists(WsRef(id)) {
         return 2;
     }
-    match READERS
-        .lock()
-        .ok()
-        .and_then(|m| m.get(&id).map(|r| r.is_byob))
-    {
-        Some(true) => return 9,
-        Some(false) => return 3,
-        None => {}
-    }
-    if WRITERS.lock().map(|m| m.contains_key(&id)).unwrap_or(false) {
+    if writer_exists(WriterRef(id)) {
         return 4;
     }
-    if TRANSFORM_STREAMS
-        .lock()
-        .map(|m| m.contains_key(&id))
-        .unwrap_or(false)
-    {
+    if ts_exists(TsRef(id)) {
         return 5;
     }
     0
+}
+
+/// The kind ([`js_stream_handle_kind`] numbering) of a readable-family
+/// object: its class id says which member it is (a controller of a
+/// TransformStream's readable side is a TransformStreamDefaultController).
+pub(super) fn object_kind(id: usize) -> u8 {
+    use perry_runtime::native_class_ids as ids;
+    let Some(obj) = state::object_at(id) else {
+        return 0;
+    };
+    match objects::class_id_of(obj) {
+        ids::WEB_RS_DEFAULT_READER => 3,
+        ids::WEB_RS_BYOB_READER => 9,
+        ids::WEB_RS_DEFAULT_CONTROLLER => 6,
+        ids::WEB_RS_BYTE_CONTROLLER => 8,
+        ids::WEB_RS_BYOB_REQUEST => 10,
+        _ if rs_exists(RsRef(id)) => 1,
+        _ => 0,
+    }
 }
 
 /// #1545: runtime method dispatch for Web Streams handles whose static type
@@ -202,11 +191,11 @@ pub extern "C" fn js_stream_handle_kind(id: usize) -> u8 {
 /// to a generic method call that reaches `js_native_call_method` →
 /// `js_handle_method_dispatch` with the stream handle.
 ///
-/// Because every Web Streams handle now lives in one shared id space based at
-/// `STREAM_HANDLE_ID_START` (see `idalloc::next_stream_id`), the handle is (a)
-/// recognisable by range and (b) present in exactly one of the five registries,
-/// so routing by
-/// `(registry-membership, method-name)` is unambiguous and can never collide
+/// A readable-family member is a GC object whose class id says which member it
+/// is; every other Web Streams handle lives in one shared id space based at
+/// `STREAM_HANDLE_ID_START` (see `idalloc::next_stream_id`) and is present in
+/// exactly one of the writable-side registries, so routing by
+/// `(class id or registry membership, method name)` is unambiguous and can never collide
 /// with another handle subsystem. Returns `None` when the handle isn't a stream
 /// handle or the method isn't a stream method, so the generic dispatcher falls
 /// through to the next arm unchanged.
@@ -216,7 +205,7 @@ pub(crate) unsafe fn dispatch_stream_method(
     args: &[f64],
 ) -> Option<f64> {
     let id = stream_id(handle);
-    if !(STREAM_HANDLE_ID_START..STREAM_HANDLE_ID_END).contains(&id) {
+    if id == 0 {
         return None;
     }
     let arg0 = args
@@ -228,9 +217,10 @@ pub(crate) unsafe fn dispatch_stream_method(
         .copied()
         .unwrap_or(f64::from_bits(TAG_UNDEFINED));
 
-    // A byte stream's BYOB request handle answers its two operations.
-    let requested = byob_request_id_stream(id);
-    if requested != 0 {
+    // A BYOB request answers its two operations, an invalidated one by
+    // throwing.
+    if objects::class_id_of(handle) == perry_runtime::native_class_ids::WEB_RS_BYOB_REQUEST {
+        let requested = state::byob_request_stream(handle);
         return match method {
             "respond" => Some(super::byob::byob_request_respond(requested, arg0)),
             "respondWithNewView" => Some(super::byob::byob_request_respond_with_new_view(
@@ -242,8 +232,8 @@ pub(crate) unsafe fn dispatch_stream_method(
     // IDs have one registry owner; eviction clears every registry before reuse.
     // Skip registries that cannot handle this method, dropping each guard
     // before the FFI call re-locks it. Controllers alias only readable IDs.
-    let is_reader = matches!(method, "read" | "releaseLock" | "cancel")
-        && READERS.lock().unwrap().contains_key(&id);
+    let is_reader =
+        matches!(method, "read" | "releaseLock" | "cancel") && reader_exists(ReaderRef(id));
     if is_reader {
         match method {
             // BYOB readers fill the caller-supplied view (#4915); default
@@ -260,7 +250,7 @@ pub(crate) unsafe fn dispatch_stream_method(
         }
     }
     let is_writer = matches!(method, "write" | "close" | "abort" | "releaseLock")
-        && WRITERS.lock().unwrap().contains_key(&id);
+        && writer_exists(WriterRef(id));
     if is_writer {
         match method {
             "write" => return Some(box_promise(js_writer_write(handle, arg0))),
@@ -273,7 +263,7 @@ pub(crate) unsafe fn dispatch_stream_method(
     let is_readable = matches!(
         method,
         "getReader" | "values" | "@@asyncIterator" | "cancel" | "tee" | "pipeTo" | "pipeThrough"
-    ) && READABLE_STREAMS.lock().unwrap().contains_key(&id);
+    ) && rs_exists(RsRef(id));
     if is_readable {
         match method {
             "getReader" => return Some(js_readable_stream_get_reader_with_options(handle, arg0)),
@@ -302,7 +292,7 @@ pub(crate) unsafe fn dispatch_stream_method(
     }
     // RSTREAM R3: a controller (start/pull/transform/flush callbacks receive
     // it) is its own handle; its methods never answer on the stream itself.
-    let controlled = controller_id_stream(id);
+    let controlled = controller_stream_id(handle);
     let kind = if controlled != 0 {
         js_stream_handle_kind(id)
     } else {
@@ -326,8 +316,7 @@ pub(crate) unsafe fn dispatch_stream_method(
             _ => return None,
         }
     }
-    let is_writable = matches!(method, "getWriter" | "abort" | "close")
-        && WRITABLE_STREAMS.lock().unwrap().contains_key(&id);
+    let is_writable = matches!(method, "getWriter" | "abort" | "close") && ws_exists(WsRef(id));
     if is_writable {
         match method {
             "getWriter" => return Some(js_writable_stream_get_writer(handle)),
@@ -405,7 +394,7 @@ pub(crate) unsafe fn dispatch_stream_property(handle: f64, name: &str) -> f64 {
         _ => None,
     };
     if let Some(name_bytes) = method {
-        extern "C" {
+        unsafe extern "C" {
             fn js_class_method_bind(
                 instance: f64,
                 method_name_ptr: *const u8,
@@ -420,7 +409,7 @@ pub(crate) unsafe fn dispatch_stream_property(handle: f64, name: &str) -> f64 {
 /// `super({ start, pull, cancel })` dispatch for `class X extends ReadableStream`.
 /// Allocates the underlying readable handle, stashes it on `this`, runs
 /// the user `start` callback synchronously (mirrors `js_readable_stream_new`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_subclass_init(
     this_bits: f64,
     start_bits: f64,
@@ -429,20 +418,24 @@ pub unsafe extern "C" fn js_readable_stream_subclass_init(
     hwm: f64,
 ) -> f64 {
     ensure_gc_registered();
-    let id = alloc_readable(
+    let (start, pull, cancel) = (
         closure_from_bits(start_bits.to_bits()),
         closure_from_bits(pull_bits.to_bits()),
         closure_from_bits(cancel_bits.to_bits()),
-        hwm,
     );
-    attach_handle_to_this(this_bits, id);
-    invoke_start(id);
+    // `this` itself becomes the stream (payload, slots, controller).
+    let mut id = attach_readable(this_bits, start, pull, cancel, hwm);
+    if id == 0 {
+        id = alloc_readable(start, pull, cancel, hwm);
+        attach_handle_to_this(this_bits, id);
+    }
+    let id = invoke_start(id);
     maybe_pull(id);
     f64::from_bits(TAG_UNDEFINED)
 }
 
 /// `super({ write, close, abort })` dispatch for `class X extends WritableStream`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writable_stream_subclass_init(
     this_bits: f64,
     write_bits: f64,
@@ -463,12 +456,12 @@ pub unsafe extern "C" fn js_writable_stream_subclass_init(
 
 /// `super({ transform, flush })` dispatch for `class X extends TransformStream`.
 /// Allocates the transform-stream pair (readable + writable + the
-/// dispatcher row in `TRANSFORM_PAIRS`) — same shape as
+/// writable's `owner_transform`) — same shape as
 /// `js_transform_stream_new` — and stashes the transform handle id on
 /// `this`. `pipeThrough(subclass)` then calls `js_transform_stream_writable`
 /// / `_readable` after `js_stream_unwrap_handle`, finding the same
 /// readable / writable sub-handles.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_transform_stream_subclass_init(
     this_bits: f64,
     start_bits: f64,
@@ -506,10 +499,14 @@ pub(super) unsafe fn body_chunk_bytes(chunk_bits: u64) -> Option<Vec<u8>> {
 /// required for tee branches and transforms to produce their next chunk.
 /// Each delivered chunk loses its stream-queue owner before the next pull.
 #[doc(hidden)]
-pub fn drain_readable_into_bytes(stream_id: usize) -> Vec<u8> {
+pub(crate) fn drain_readable_into_bytes(stream: RsRef) -> Vec<u8> {
+    let stream_id = stream.0;
     unsafe {
+        // The loop runs microtasks (JS): the reader, which holds the stream,
+        // is rooted across them and read back each turn.
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
-        let reader = js_readable_stream_get_reader(stream_value(stream_id));
+        let reader_root =
+            scope.root_nanbox_f64(js_readable_stream_get_reader(stream_value(stream_id)));
         let done_key = scope.root_string_ptr(js_string_from_bytes(b"done".as_ptr(), 4));
         let value_key = scope.root_string_ptr(js_string_from_bytes(b"value".as_ptr(), 5));
         let mut out = Vec::new();
@@ -517,7 +514,7 @@ pub fn drain_readable_into_bytes(stream_id: usize) -> Vec<u8> {
             // Keep only the current promise/result alive across producer
             // callbacks; previous chunks have already become native bytes.
             let pull_scope = perry_runtime::gc::RuntimeHandleScope::new();
-            let promise = pull_scope.root_raw_mut_ptr(js_reader_read(reader));
+            let promise = pull_scope.root_raw_mut_ptr(js_reader_read(reader_root.get_nanbox_f64()));
             // This read is private to the drain: polling `js_promise_state`
             // below IS its reaction, and an errored stream rejects it with the
             // error the drain's caller reports through its own path (fetch's
@@ -552,16 +549,28 @@ pub fn drain_readable_into_bytes(stream_id: usize) -> Vec<u8> {
                 out.extend_from_slice(&bytes);
             }
         }
-        let _ = js_reader_release_lock(reader);
+        let _ = js_reader_release_lock(reader_root.get_nanbox_f64());
         out
     }
 }
 
-pub(crate) fn readable_body_state(stream_id: usize) -> (bool, bool) {
-    READABLE_STREAMS
-        .lock()
-        .unwrap()
-        .get(&stream_id)
-        .map(|s| (s.reader_handle.is_some(), s.disturbed))
-        .unwrap_or((false, false))
+pub(crate) fn readable_body_state(stream: RsRef) -> (bool, bool) {
+    with_rs(stream, |s| (s.reader_handle().is_some(), s.disturbed)).unwrap_or((false, false))
+}
+
+/// The stream of a body that was read to its end (`request.body` after
+/// `text()`): closed, empty, disturbed, and locked to the reader that read it,
+/// which Node's `fullyReadBody` never releases.
+pub(crate) fn alloc_read_body_stream() -> RsRef {
+    let stream = alloc_readable_from_bytes(Vec::new());
+    unsafe {
+        js_readable_stream_get_reader(stream_value(stream.0));
+    }
+    with_rs(stream, |s| s.disturbed = true);
+    stream
+}
+
+/// True while `stream` names a ReadableStream (a body handed to fetch).
+pub(crate) fn is_readable_stream(stream: RsRef) -> bool {
+    js_stream_handle_kind(stream.0) == 1
 }

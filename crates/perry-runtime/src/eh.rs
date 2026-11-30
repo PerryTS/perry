@@ -63,7 +63,7 @@ pub struct UnwindContext {
     _opaque: [u8; 0],
 }
 
-extern "C" {
+unsafe extern "C" {
     /// Returns only on failure (`_URC_END_OF_STACK` when no handler exists —
     /// but see [`raise_found_no_handler`]: the returned status is not
     /// reliable on every libgcc).
@@ -325,7 +325,7 @@ fn eh_trace_enabled() -> bool {
 
 /// # Safety
 /// Called by the system unwinder with a live unwind context.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_eh_personality(
     version: c_int,
     actions: UnwindAction,
@@ -456,13 +456,13 @@ static _KEEP_PERSONALITY: unsafe extern "C" fn(
 /// Allocation-free tag-0 transport; the payload remains in rooted TLS.
 #[cfg(target_os = "wasi")]
 pub(crate) fn raise_wasm_exception() -> ! {
-    extern "C-unwind" {
+    unsafe extern "C-unwind" {
         fn perry_wasm_throw_header(object: *mut UnwindException) -> !;
     }
     EXC_OBJECT.with(|object| unsafe { perry_wasm_throw_header(object.get()) })
 }
 
-/// The wasm32-wasip2 unit-test binary links every `#[no_mangle]` symbol of
+/// The wasm32-wasip2 unit-test binary links every `#[unsafe(no_mangle)]` symbol of
 /// the runtime, including [`perry_eh_personality`], which names the Itanium
 /// unwinder entry points. WASI has no unwinder (it throws with the wasm EH
 /// proposal; linking libunwind would define `__cpp_exception` a second time),
@@ -476,27 +476,27 @@ mod wasi_test_unwinder_stubs {
         std::process::abort()
     }
 
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     extern "C" fn _Unwind_GetLanguageSpecificData(_ctx: *mut UnwindContext) -> *const u8 {
         never_called()
     }
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     extern "C" fn _Unwind_GetIPInfo(_ctx: *mut UnwindContext, _before: *mut c_int) -> usize {
         never_called()
     }
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     extern "C" fn _Unwind_GetRegionStart(_ctx: *mut UnwindContext) -> usize {
         never_called()
     }
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     extern "C" fn _Unwind_GetCFA(_ctx: *mut UnwindContext) -> usize {
         never_called()
     }
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     extern "C" fn _Unwind_SetGR(_ctx: *mut UnwindContext, _reg: c_int, _value: usize) {
         never_called()
     }
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     extern "C" fn _Unwind_SetIP(_ctx: *mut UnwindContext, _value: usize) {
         never_called()
     }

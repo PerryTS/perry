@@ -101,21 +101,27 @@ fn alias_getter_returns_the_same_function_for_member_and_plain_calls() {
     }
 }
 
+/// The alias handed to unknown code: that code is the runtime and the host
+/// (closed world, owner 2026-11-14), which never add or write a property of
+/// an intrinsic it is handed or reaches along its chain (owner premise
+/// 2026-11-19). So `zap` stays absent on the one function and on
+/// `%Function.prototype%`: `f.zap(o)` throws a TypeError (an absent-key
+/// call, owner 2026-11-16) and `o` is handed to nobody.
 #[test]
-fn alias_exposure_makes_the_identified_missing_member_unknown() {
+fn alias_exposure_keeps_the_identified_missing_member_absent() {
     effect(
         "new Set().keys",
         "new Set().values",
         "external(alias);",
         "f.zap(o);",
-        false,
+        true,
     );
     effect(
         "Object.prototype.hasOwnProperty",
         "({}).hasOwnProperty",
         "external(alias);",
         "f.zap(o);",
-        false,
+        true,
     );
 }
 
@@ -360,12 +366,14 @@ fn undeclared_global_function_value_stays_unproven() {
 #[test]
 fn linked_dynamic_code_keeps_global_function_value_unproven() {
     let src = timer_source(
-        "eval('globalThis.setTimeout = function (f) { f({}); }');",
+        // A literal source is compiled as program code (its store is a
+        // program store); an unknown one runs interpreted, and may replace
+        // the global function.
+        "eval(process.argv[2]);",
         "const t=setTimeout; t(cb,0);",
     );
     let cfg = FactsConfig {
         dynamic_code: Some("test linked interpreter".into()),
-        interpreted_sources: true,
         ..Default::default()
     };
     let pf = facts_with(&src, cfg);
@@ -384,7 +392,7 @@ fn linked_dynamic_code_keeps_global_function_value_unproven() {
 // checks below also require the callback body to receive the program value.
 fn timer_callback_constraints(direct: bool) -> Vec<(Vec<u32>, Vec<u32>, Vec<String>)> {
     use crate::model::{BuiltinNs, CallSite, Cons, Key, Native, ThisArg, TokKind};
-    let mut m = crate::gen::Gen::new(Vec::new(), false, false).m;
+    let mut m = crate::r#gen::Gen::new(Vec::new(), false, false).m;
     m.max_work = 50_000_000;
     let cb = m.node_l("callback");
     let delay = m.node_l("delay");
@@ -392,12 +400,14 @@ fn timer_callback_constraints(direct: bool) -> Vec<(Vec<u32>, Vec<u32>, Vec<Stri
     let ret = m.node_l("return");
     m.calls.push(CallSite {
         first_arg_fixed: false,
+        spread_pos: None,
         this: ThisArg::Undef,
         args: vec![cb, delay, extra],
         spread: vec![],
         ret,
         site: 0,
         region: m.thrown,
+        fwd_of: None,
     });
     let g = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
     let recv = m.node_l("receiver");
@@ -535,9 +545,13 @@ fn prototype_constructor_and_global_constructor_are_one_value() {
 fn restoring_the_declared_global_value_does_not_expose_its_members() {
     for (change, proven) in [
         ("(globalThis as any).Object=Object;", true),
+        // `Object` handed to unknown code (the runtime and the host, closed
+        // world, owner 2026-11-14) keeps its members: that code never writes
+        // an intrinsic (owner premise 2026-11-19), so `Object.keys` is the
+        // intrinsic one and `load` is never called.
         (
             "(globalThis as any).Object=Object; external(Object);",
-            false,
+            true,
         ),
     ] {
         let src = format!(
@@ -545,7 +559,7 @@ fn restoring_the_declared_global_value_does_not_expose_its_members() {
             declare function external(x:any):void;
             const o:any={{field:1}};
             function load(){{external(o);}}
-            const unknown:any=(globalThis as any)[process.argv[2]];
+            declare function opaque(): any; const unknown:any=opaque();
             {change}
             Object.keys(load as any);
             console.log(o.field); // RETAINED-GLOBAL
@@ -659,7 +673,7 @@ fn inherited_typed_array_statics_have_one_identity_per_function() {
 }
 
 #[test]
-fn exposure_keeps_the_native_body_and_opens_its_missing_members() {
+fn exposure_keeps_the_native_body_and_its_missing_members_absent() {
     for exposed in ["t", "[1][process.argv[2]??'map']"] {
         verdict(
             &timer_source(
@@ -681,7 +695,11 @@ fn exposure_keeps_the_native_body_and_opens_its_missing_members() {
                 console.log(o.field); // EXPOSED-MEMBER
             "#
             );
-            verdict(&src, "// EXPOSED-MEMBER", "field", false);
+            // `t` handed to unknown code or not: unknown code adds no member
+            // to an intrinsic it is handed (owner premise 2026-11-19, rule
+            // R1), so `t.zap` stays absent, the call throws and `o` reaches
+            // no one.
+            verdict(&src, "// EXPOSED-MEMBER", "field", true);
         }
     }
 }
@@ -786,14 +804,17 @@ fn an_extracted_native_call_method_retains_the_string_replace_result() {
 }
 
 #[test]
-fn cxid3_unknown_code_can_replace_the_json_function_before_a_length_read() {
+fn cxid3_unknown_code_replaces_no_json_function_before_a_length_read() {
     let src = r#"
 const ns = JSON;
 new Function("ns", process.argv[2])(ns);
 const value = ns.stringify(0).slice(1);
 console.log(value.length); // DYNAMIC-LENGTH
 "#;
-    verdict(src, "// DYNAMIC-LENGTH", "length", false);
+    // Owner 2026-11-19 (unknown code handed a value writes no member of an
+    // intrinsic) and 2026-11-18 R-GLOBAL step 3 (nor any member of an
+    // intrinsic namespace): `ns.stringify` stays the native.
+    verdict(src, "// DYNAMIC-LENGTH", "length", true);
 }
 
 #[test]

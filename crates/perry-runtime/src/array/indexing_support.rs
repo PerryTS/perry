@@ -166,7 +166,7 @@ pub(super) fn non_array_receiver_index_set(
 /// on a forwarding stub. Pure `clean_arr_ptr`; null for anything that is not
 /// an array. Generated `some` loops call this only when the re-read head's
 /// header carries `GC_FLAG_FORWARDED`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_live_head(arr: i64) -> i64 {
     clean_arr_ptr(arr as *const ArrayHeader) as i64
 }
@@ -223,7 +223,7 @@ per_test_global! {
     /// code links against by name. In a test build it is per-thread, so a test
     /// asserting that one retarget did (or did not) flip it cannot be broken
     /// by a sibling test retargeting an array on another libtest thread (#7672).
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub static PERRY_ARRAY_INDEX_FAST_PATH_INVALIDATED: AtomicU8 = AtomicU8::new(0)
 }
 
@@ -309,7 +309,7 @@ pub(crate) const ITERATION_MEMBER_WRITABLE: u32 = 1;
 pub(crate) const ITERATION_NEXT_REACHABLE: u32 = 2;
 pub(crate) const ELEMENT_DESCRIPTORS_REACHABLE: u32 = 4;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_array_iteration_init(facts: u32) {
     ARRAY_ITERATION_FACTS.store(facts, Ordering::Relaxed);
 }
@@ -335,7 +335,7 @@ pub(crate) fn note_array_index_write(arr: usize) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// Reported length of an object's keys/property array, capped at its physical
 /// capacity.
 ///

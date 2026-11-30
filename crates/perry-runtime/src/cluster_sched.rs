@@ -831,7 +831,7 @@ unsafe fn read_host(ptr: *const u8, len: u32) -> String {
 }
 
 /// 1 when this worker uses SCHED_RR, else 0. Always 0 off Unix.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_cluster_worker_sched_is_rr() -> i32 {
     #[cfg(unix)]
     {
@@ -843,7 +843,7 @@ pub extern "C" fn perry_cluster_worker_sched_is_rr() -> i32 {
 }
 
 /// queryServer round-trip → resolved port, or -1 on timeout/failure/non-unix.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_cluster_worker_query_listen(
     host_ptr: *const u8,
     host_len: u32,
@@ -870,7 +870,7 @@ pub extern "C" fn perry_cluster_worker_query_listen(
 }
 
 /// Block for the next SCHED_RR connection fd for `key_id`; -1 on channel close.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_cluster_worker_recv_fd(key_id: u32) -> i32 {
     #[cfg(unix)]
     {
@@ -884,7 +884,7 @@ pub extern "C" fn perry_cluster_worker_recv_fd(key_id: u32) -> i32 {
 }
 
 /// Stable routing key id for a resolved address (matches the primary's tag).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_cluster_compute_key_id(
     host_ptr: *const u8,
     host_len: u32,

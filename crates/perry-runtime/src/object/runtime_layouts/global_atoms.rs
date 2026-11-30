@@ -11,13 +11,16 @@ use super::*;
 macro_rules! global_atom {
     ($string:ident, $atom:ident, $name:literal, $image_export:literal, $atom_export:literal) => {
         #[used(linker)]
-        #[cfg_attr(target_vendor = "apple", link_section = "__TEXT,__perry_strings")]
-        #[cfg_attr(target_os = "windows", link_section = ".perrystr$m")]
+        #[cfg_attr(
+            target_vendor = "apple",
+            unsafe(link_section = "__TEXT,__perry_strings")
+        )]
+        #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
         #[cfg_attr(
             not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
-            link_section = "perry_strings"
+            unsafe(link_section = "perry_strings")
         )]
-        #[export_name = $image_export]
+        #[unsafe(export_name = $image_export)]
         static $string: ImageString<{ $name.len() + 1 }> =
             image_bytes(concat!($name, "\0").as_bytes());
         wasm_string_image!($string);
@@ -25,7 +28,7 @@ macro_rules! global_atom {
         // GLOBAL_OBJECT layout index (compile-time placed) is where the
         // agent's atom table finds it (`builtin_global_atom` at a miss).
         #[used(linker)]
-        #[export_name = $atom_export]
+        #[unsafe(export_name = $atom_export)]
         pub(crate) static $atom: StaticAtom = StaticAtom {
             hash: atom_hash($name.as_bytes()),
             string: std::ptr::addr_of!($string.string),
@@ -996,6 +999,20 @@ global_atom!(
     "perry_image_literal_0_5265616461626c6553747265616d42594f4252657175657374",
     "perry_atom_5265616461626c6553747265616d42594f4252657175657374"
 );
+global_atom!(
+    G133,
+    GA133,
+    "CloseEvent",
+    "perry_image_literal_0_436c6f73654576656e74",
+    "perry_atom_436c6f73654576656e74"
+);
+global_atom!(
+    G134,
+    GA134,
+    "ErrorEvent",
+    "perry_image_literal_0_4572726f724576656e74",
+    "perry_atom_4572726f724576656e74"
+);
 
 // The global object's own builtin keys in their enumeration (populate) order,
 // each with its attribute byte: 2 = writable, configurable (not enumerable);
@@ -1076,6 +1093,8 @@ runtime_layout!(GLOBAL_OBJECT, 0x5254_0012, 0, crate::object::layout_desc::LAYOU
     GA61 => 2,
     GA62 => 2,
     GA127 => 2,
+    GA133 => 2,
+    GA134 => 2,
     GA63 => 2,
     GA64 => 2,
     GA65 => 2,

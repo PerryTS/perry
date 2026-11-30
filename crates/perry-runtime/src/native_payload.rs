@@ -547,8 +547,38 @@ pub fn payload_cell_of_word(word: u64) -> Option<*mut NativeHandleHeader> {
 /// sequence instead of the local-dynamic one.
 #[inline(never)]
 pub unsafe fn payload_cell_of_object(obj: *const ObjectHeader) -> Option<*mut NativeHandleHeader> {
+    // An object born on a layout that lists the key holds it in the layout's
+    // inline slot. Its word names that layout with or without the shadow bit
+    // (an overflow or attribute variant): an own fixed slot is the same
+    // either way (`layout_desc::LAYOUT_SHADOW_BIT`). A hole there is not
+    // read as absence: the key-list lookup below answers it.
+    let layout = crate::object::layout_desc::layout_id_of_word((*obj).parent_class_id);
+    if let Some(slot) = layout_payload_slot(layout) {
+        let bits = *((obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64)
+            .add(slot as usize);
+        if bits != crate::value::TAG_HOLE {
+            return payload_cell_of_word(bits);
+        }
+    }
     let key = crate::object::runtime_layouts::bound_runtime_symbol(&PAYLOAD_ATOM)?;
     payload_cell_of_word(crate::object::shaped_symbols::own_private(obj, key)?)
+}
+
+/// The inline slot of `[[NativePayload]]` on the runtime layout `word`
+/// names, for the layouts that list it (`http_instances.rs`), and on a
+/// shape that descends from one of them by key adds (its runtime base,
+/// `shapes::runtime_base_of_word`): the add kept the slot.
+#[inline(always)]
+fn layout_payload_slot(word: u32) -> Option<u32> {
+    use crate::object::runtime_layouts as rl;
+    let word = crate::object::shapes::runtime_base_of_word(word);
+    if word == rl::INCOMING_MESSAGE::WORD {
+        Some(rl::incoming_slot::PAYLOAD)
+    } else if word == rl::SERVER_RESPONSE::WORD {
+        Some(rl::response_slot::PAYLOAD)
+    } else {
+        None
+    }
 }
 
 /// [`payload_cell_of_object`] for a value (`None` for a non-object).
@@ -712,12 +742,18 @@ fn alloc_with_cell(
 
 #[path = "native_payload_attach.rs"]
 mod attach;
+#[path = "native_payload_state_slots.rs"]
+mod state_slots;
 pub(crate) use attach::{any_object, attach_external_rooted, set_own};
 pub use attach::{
     attach_stream_to_object, attach_to_object, define_own_accessor, iter_result_done_value,
     iterator_prototype, prototype, state_get, state_set,
 };
 use attach::{link_cell, new_cell, store_payload_word};
+pub use state_slots::{
+    js_perry_intrinsic_prototype, js_perry_object_class_id, js_perry_slots, js_perry_slots_init,
+    js_perry_slots_object_alloc,
+};
 
 /// A fresh instance of `class_id` linked to its family prototype `proto`,
 /// with `slots` live inline slots.
@@ -1069,6 +1105,23 @@ pub fn close(value: f64, family: &NativePayloadFamily) -> CloseOutcome {
 #[repr(transparent)]
 pub struct OwnerLink(pub(crate) usize);
 
+impl OwnerLink {
+    /// The link as a transport word (a native producer's sink context).
+    #[inline]
+    pub fn as_raw(self) -> usize {
+        self.0
+    }
+
+    /// A link back from [`Self::as_raw`].
+    ///
+    /// # Safety
+    /// `raw` came from `as_raw` of a link whose cell is still alive.
+    #[inline]
+    pub unsafe fn from_raw(raw: usize) -> Self {
+        Self(raw)
+    }
+}
+
 /// Cell addresses carried in transport tokens must fit below 2^56.
 pub(crate) const LINK_ADDRESS_LIMIT: u64 = 1 << 56;
 
@@ -1103,6 +1156,24 @@ pub fn owner_link(value: f64, family: &NativePayloadFamily) -> Result<OwnerLink,
     Ok(OwnerLink(cell as usize))
 }
 
+/// [`owner_link`] for any instance carrying a payload of `family`, including
+/// a subclass instance that attached it in `super()` (its own class id is
+/// the subclass's).
+pub fn owner_link_attached(
+    value: f64,
+    family: &NativePayloadFamily,
+) -> Result<OwnerLink, PayloadMiss> {
+    if !family.links_owner || attached_family_class_id(value) != Some(family.class_id) {
+        return Err(PayloadMiss::Foreign);
+    }
+    let cell = payload_cell_of_value(value).ok_or(PayloadMiss::Foreign)?;
+    assert!(
+        (cell as u64) < LINK_ADDRESS_LIMIT && cell as usize & 7 == 0,
+        "a payload cell must be 8-aligned below 2^56 to travel in a link token"
+    );
+    Ok(OwnerLink(cell as usize))
+}
+
 /// Never allocates or throws, including during finalization and on a wrong thread.
 ///
 /// # Safety
@@ -1122,6 +1193,18 @@ pub unsafe fn link_owner(link: OwnerLink) -> Option<f64> {
         return None;
     }
     ((*cell).owner != 0).then(|| f64::from_bits((*cell).owner))
+}
+
+/// The owner of the cell `link` names, for a caller that holds the cell's
+/// payload borrowed, which already proves the cell open and on its creator
+/// thread: one load.
+///
+/// # Safety
+/// The caller borrows the live payload of `link`'s cell on its creator
+/// thread.
+#[inline]
+pub unsafe fn borrowed_link_owner(link: OwnerLink) -> f64 {
+    f64::from_bits((*(link.0 as *mut NativeHandleHeader)).owner)
 }
 
 /// Owner lookup for pump events, including terminal events after release.

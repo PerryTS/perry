@@ -517,7 +517,9 @@ fn x509_check_issued_value(cert: &x509_cert::Certificate, issuer: &x509_cert::Ce
     let Some(signature_bytes) = cert.signature().as_bytes() else {
         return false;
     };
-    let Ok(signature) = RsaPkcs1v15Signature::try_from(signature_bytes) else {
+    let Ok(signature) =
+        RsaPkcs1v15Signature::from_bytes_with_max_len(signature_bytes, RSA_MAX_SIGNATURE_LEN)
+    else {
         return false;
     };
     let Ok(tbs_der) = cert.tbs_certificate().to_der() else {
@@ -690,16 +692,20 @@ unsafe fn x509_to_legacy_object(handle: &X509Handle) -> f64 {
         set_object_string_field(
             obj.get_raw_mut_ptr(),
             b"modulus",
-            &perry_hex::encode_upper(public_key.n().to_bytes_be()),
+            &perry_hex::encode_upper(rsa_n(&public_key).to_bytes_be()),
         );
         set_object_string_field(
             obj.get_raw_mut_ptr(),
             b"exponent",
-            &format!("0x{}", public_key.e().to_str_radix(16)),
+            &format!("0x{}", rsa_e(&public_key).to_str_radix(16)),
         );
         let pubkey = scope.root_nanbox_f64(nanbox_ptr(alloc_buffer_from_slice(&spki_der)));
         set_object_value_field(obj.get_raw_mut_ptr(), b"pubkey", pubkey.get_nanbox_f64());
-        set_object_value_field(obj.get_raw_mut_ptr(), b"bits", public_key.n().bits() as f64);
+        set_object_value_field(
+            obj.get_raw_mut_ptr(),
+            b"bits",
+            rsa_n(&public_key).bits() as f64,
+        );
     } else {
         set_undefined_field(obj.get_raw_mut_ptr(), b"modulus");
         set_undefined_field(obj.get_raw_mut_ptr(), b"exponent");
@@ -859,12 +865,9 @@ unsafe fn x509_verify_value(handle: &X509Handle, args: &[f64]) -> f64 {
         Ok(der) => der,
         Err(_) => return js_bool(false),
     };
-    let signature = match handle
-        .cert
-        .signature()
-        .as_bytes()
-        .and_then(|bytes| RsaPkcs1v15Signature::try_from(bytes).ok())
-    {
+    let signature = match handle.cert.signature().as_bytes().and_then(|bytes| {
+        RsaPkcs1v15Signature::from_bytes_with_max_len(bytes, RSA_MAX_SIGNATURE_LEN).ok()
+    }) {
         Some(signature) => signature,
         None => return js_bool(false),
     };
@@ -901,8 +904,8 @@ unsafe fn x509_check_private_key_value(handle: &X509Handle, args: &[f64]) -> f64
     };
     let private_public_key = RsaPublicKey::from(&private_key);
     js_bool(
-        cert_public_key.n() == private_public_key.n()
-            && cert_public_key.e() == private_public_key.e(),
+        rsa_n(&cert_public_key) == rsa_n(&private_public_key)
+            && rsa_e(&cert_public_key) == rsa_e(&private_public_key),
     )
 }
 
@@ -972,7 +975,7 @@ fn is_complete_der_sequence(bytes: &[u8]) -> bool {
 /// # Safety
 /// `input_ptr` must be a valid string/buffer pointer (the codegen-unboxed
 /// constructor argument).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_x509_new(input_ptr: i64) -> f64 {
     use x509_cert::der::{Decode, Encode};
     let bytes = bytes_from_ptr(input_ptr);
@@ -1164,7 +1167,7 @@ pub unsafe fn dispatch_x509_method_property(handle: i64, property: &str) -> f64 
         _ => return nanbox_undefined(),
     };
     let this_f64 = perry_runtime::value::js_nanbox_pointer(handle as i64);
-    extern "C" {
+    unsafe extern "C" {
         fn js_class_method_bind(
             instance: f64,
             method_name_ptr: *const u8,
@@ -1244,10 +1247,9 @@ pub(super) fn dh_secret(prime: &[u8], private_key: &[u8], other_public_key: &[u8
 pub(super) fn dh_random_private_key(prime: &[u8]) -> Vec<u8> {
     let p = RsaBigUint::from_bytes_be(prime);
     let two = RsaBigUint::from(2u32);
-    let mut rng = rand_core_06::OsRng;
     for _ in 0..128 {
         let mut bytes = vec![0u8; prime.len()];
-        rng.fill_bytes(&mut bytes);
+        getrandom::fill(&mut bytes).expect("OS RNG");
         let x = RsaBigUint::from_bytes_be(&bytes);
         if x > two && x < p {
             return bigint_to_padded_bytes(&x, prime.len());
@@ -1372,10 +1374,9 @@ pub(super) unsafe fn decode_dh_generator_value(value: Option<f64>, encoding: &st
 }
 
 pub(super) fn generate_p256_secret_key() -> Option<P256SecretKey> {
-    let mut rng = rand_core_06::OsRng;
     for _ in 0..128 {
         let mut bytes = [0u8; 32];
-        rng.fill_bytes(&mut bytes);
+        getrandom::fill(&mut bytes).expect("OS RNG");
         if let Ok(key) = P256SecretKey::from_slice(&bytes) {
             return Some(key);
         }

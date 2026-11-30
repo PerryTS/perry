@@ -20,7 +20,7 @@ fn is_length_heap_addr(addr: usize) -> bool {
 ///
 /// Returns a double so the inline caller can phi the fast and slow
 /// results without another conversion.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_value_length_f64(value: f64) -> f64 {
     if let Some((_, payload)) = crate::builtins::boxed_primitive_payload(value) {
         if matches!(
@@ -210,14 +210,14 @@ pub extern "C" fn js_value_length_f64(value: f64) -> f64 {
 /// so Proxy traps, native handles, accessors, inherited properties, functions,
 /// buffers, typed arrays, and ordinary objects all share the normal property
 /// lookup rather than a second `.length` implementation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_value_length_property_f64(value: f64) -> f64 {
     value_length_property(value)
 }
 
 /// Pooled-key ABI for source-level length reads. The key global is rewritten
 /// by moving GC; root it before any array-subclass priming or user getter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_value_length_property_key_f64(
     value: f64,
     key: *const crate::StringHeader,
@@ -344,7 +344,7 @@ fn value_length_property(value: f64) -> f64 {
 
 /// Unified object property access that handles both JS handle objects and native objects.
 /// Also handles strings for property access like `.length`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dynamic_object_get_property(
     obj_value: f64,
     property_name_ptr: *const i8,
@@ -755,7 +755,7 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
 /// Returns TAG_UNDEFINED if the object is not a Map/Set or method is unknown.
 /// This handles cases like `map.get(key).add(value)` where the intermediate
 /// result type is unknown at codegen time.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_collection_method_dispatch(
     obj_value: f64,
     method_ptr: *const u8,
@@ -826,7 +826,7 @@ pub unsafe extern "C" fn js_collection_method_dispatch(
 
 /// Dynamic Object.keys() that handles both regular objects and Error objects.
 /// Takes a raw pointer (extracted from NaN-boxed value) and returns array of keys.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dynamic_object_keys(ptr: i64) -> *mut crate::array::ArrayHeader {
     if ptr == 0 {
         return crate::array::js_array_alloc(0);
@@ -865,7 +865,7 @@ pub unsafe extern "C" fn js_dynamic_object_keys(ptr: i64) -> *mut crate::array::
 /// - name_len: i64 length of the property name
 ///
 /// Returns: NaN-boxed f64 containing the property value (or undefined)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_get_property(object: f64, name_ptr: i64, name_len: i64) -> f64 {
     js_dynamic_object_get_property(object, name_ptr as *const i8, name_len as usize)
 }

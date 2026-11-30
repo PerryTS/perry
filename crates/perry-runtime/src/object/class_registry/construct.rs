@@ -34,7 +34,7 @@ pub(crate) fn scan_current_new_target_root_mut(visitor: &mut crate::gc::RuntimeR
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_new_target_value() -> f64 {
     f64::from_bits(CURRENT_NEW_TARGET.with(|value| value.get()))
 }
@@ -63,7 +63,7 @@ pub(crate) use nm_ctors::{
 /// Issue #838 followup (b): construct an instance from a function value.
 /// Function prototype methods live on the function's actual prototype,
 /// which is also the fresh instance's recorded prototype.
-#[no_mangle]
+#[unsafe(no_mangle)]
 // This is a generated-code boundary whose TypeError paths unwind to the
 // caller's JavaScript catch landing pad. A plain `extern "C"` installs an
 // abort-on-unwind guard in the debug/static runtime, so `new <primitive>()`
@@ -421,7 +421,7 @@ const _: unsafe extern "C-unwind" fn(f64, *const f64, usize) -> f64 = js_new_fun
 ///
 /// `args_array` is a NaN-boxed Array JSValue (POINTER_TAG). A null/0 handle is
 /// treated as an empty argument list.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_new_function_construct_apply(func_value: f64, args_array: f64) -> f64 {
     let arr_ptr = (args_array.to_bits() & crate::value::POINTER_MASK) as *const crate::ArrayHeader;
     if arr_ptr.is_null() {
@@ -863,7 +863,7 @@ fn constructor_prototype_bits(new_target: f64) -> Option<u64> {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_new_function_construct_with_new_target(
     func_value: f64,
     args_ptr: *const f64,
@@ -979,7 +979,13 @@ pub unsafe extern "C" fn js_new_function_construct_with_new_target(
                     | BuiltinConstructorIdentity::BigInt64Array
                     | BuiltinConstructorIdentity::BigUint64Array
             );
-            let deferred = typed || identity == BuiltinConstructorIdentity::MessageEvent;
+            let deferred = typed
+                || matches!(
+                    identity,
+                    BuiltinConstructorIdentity::MessageEvent
+                        | BuiltinConstructorIdentity::CloseEvent
+                        | BuiltinConstructorIdentity::ErrorEvent
+                );
             let proto = if deferred {
                 None
             } else {

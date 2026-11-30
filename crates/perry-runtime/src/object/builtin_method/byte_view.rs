@@ -29,7 +29,7 @@ pub(in crate::object) fn is_byte_view_receiver_type(obj_type: u8) -> bool {
 }
 
 /// `recv.copyWithin(a0)` (families B).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_copyWithin1(
     site: u64,
     recv: f64,
@@ -52,7 +52,7 @@ pub unsafe extern "C-unwind" fn js_bm_copyWithin1(
 }
 
 /// `recv.copyWithin(a0, a1)` (families B).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_copyWithin2(
     site: u64,
     recv: f64,
@@ -76,7 +76,7 @@ pub unsafe extern "C-unwind" fn js_bm_copyWithin2(
 }
 
 /// `recv.copyWithin(a0, a1, a2)` (families B).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_copyWithin3(
     site: u64,
     recv: f64,

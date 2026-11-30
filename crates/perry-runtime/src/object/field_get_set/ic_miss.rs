@@ -7,7 +7,7 @@ use crate::object::descriptor_state::KeyTarget;
 
 /// Get a field by its string key name, returned as f64 (raw JSValue bits)
 /// This preserves the NaN-boxing for strings and other pointer types
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_field_by_name_f64(
     obj: *const ObjectHeader,
     key: *const crate::StringHeader,
@@ -67,13 +67,15 @@ pub extern "C" fn js_object_get_field_by_name_f64(
 /// runtime fetch-option reader uses, so a non-object `init` yields `undefined`
 /// fields instead of dereferencing a forged pointer. Codegen calls this with
 /// the boxed value rather than re-implementing the pointer checks in IR.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_field_by_name_boxed(
     receiver: f64,
     key: *const crate::StringHeader,
 ) -> f64 {
     let value = crate::value::JSValue::from_bits(receiver.to_bits());
-    if !value.is_pointer() {
+    // A reference, not only a heap pointer: a native handle (`HANDLE_TAG`) is
+    // read through the handle property dispatch below.
+    if !value.is_reference() {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
     let raw = crate::value::js_nanbox_get_pointer(receiver);
@@ -127,7 +129,7 @@ pub(crate) unsafe fn bind_primitive_proto_method_static(
 /// Static-name lowering traffics in immutable AOT descriptors instead of
 /// thread-local heap pointers. APIs below this wrapper still consume a
 /// `StringHeader*`, so descriptors are lazily interned once per runtime thread.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_field_by_property_id_f64(
     obj: *const ObjectHeader,
     property_id: i64,
@@ -143,7 +145,7 @@ pub extern "C" fn js_object_get_field_by_property_id_f64(
 
 /// By-id sibling of `js_object_set_field_by_name`. See
 /// `js_object_get_field_by_property_id_f64` for descriptor materialization.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_object_set_field_by_property_id(
     obj: *mut ObjectHeader,
     property_id: i64,
@@ -864,7 +866,7 @@ fn private_class_display_name(class_id: u32) -> String {
 /// observable error PrivateMethodOrAccessorAdd requires (for example when a
 /// base constructor returns an object that was already initialized by the
 /// derived class once).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_private_brand_add(obj: f64, declaring_class_id: u32) -> f64 {
     if declaring_class_id == 0 {
         return obj;
@@ -901,7 +903,7 @@ pub extern "C" fn js_private_brand_add(obj: f64, declaring_class_id: u32) -> f64
 /// Define an instance private field (#11791): claim its qualified name as an
 /// own `ENTRY_PRIVATE` entry and store the value. Never Proxy [[Set]] or
 /// [[DefineOwnProperty]]: a private field is not a property.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_private_field_add(
     obj: f64,
     declaring_class_id: u32,
@@ -1102,7 +1104,7 @@ pub(crate) unsafe fn private_element_set_on(
 /// Define one public class field with DefineField/CreateDataProperty
 /// semantics. In particular, inherited setters are bypassed and Proxy
 /// receivers observe `defineProperty`, not `set`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_field_add(receiver: f64, key: f64, value: f64) -> f64 {
     if unsafe { crate::object::layout_desc::family_define_field(receiver, key, value) } {
         return family_holder_built(receiver, value);
@@ -1197,7 +1199,7 @@ fn class_field_add_slow(receiver: f64, key: f64, value: f64) -> f64 {
 /// `declaring_class_id == 0` means codegen could not resolve the declaring
 /// class (e.g. an unusual class-expression shape); the guard then degrades to
 /// a no-op so it can never reject a legal access.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_private_guard(
     obj: f64,
     brand_owner: f64,

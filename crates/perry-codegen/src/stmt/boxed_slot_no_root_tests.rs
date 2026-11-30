@@ -40,7 +40,6 @@ fn ir_opts() -> CompileOptions {
         imported_classes: Vec::new(),
         object_literal_method_candidates: std::sync::Arc::default(),
         imported_enums: Vec::new(),
-        imported_async_funcs: std::collections::HashSet::new(),
         type_aliases: Default::default(),
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
@@ -116,6 +115,7 @@ fn module_with_boxed_local() -> Module {
                 ty: Type::Any,
                 mutable: false,
                 init: Some(Expr::Closure {
+                    type_params: Vec::new(),
                     byte_offset: 0,
                     func_id: 2,
                     params: Vec::new(),

@@ -314,7 +314,7 @@ ahash = "0.8.12"
 perex = { workspace = true, optional = true }
 # Taffy — flexbox / grid layout engine for the perry/tui module
 # (#358 Phase 3). Same crate Bevy and Dioxus use; pure Rust, no FFI.
-taffy = { version = "0.15", default-features = false, features = ["std", "flexbox", "taffy_tree"] }
+taffy = { version = "0.16", default-features = false, features = ["std", "flexbox", "taffy_tree"] }
 miniz_oxide = "=0.9.1"
 itoa.workspace = true
 ryu.workspace = true
@@ -389,7 +389,7 @@ icu_calendar = { version = "2", default-features = false, features = ["compiled_
 # ICU's semantic field annotations drive Intl.DateTimeFormat#formatToParts.
 writeable = { version = "0.6", optional = true }
 idna = { version = "1", optional = true }
-url = { version = "2", optional = true }
+url = { version = "2", optional = true, features = ["expose_internals"] }
 # #4911: real node:dns resolve*/reverse. hickory-proto provides DNS wire-format
 # encode/decode + record types; we drive it synchronously over a blocking
 # std::net::UdpSocket (TCP fallback on truncation), so — unlike hickory-resolver
@@ -470,7 +470,7 @@ windows-sys = { version = "0.61", features = [
 # too, and gating the dependency more narrowly than the code silently drops
 # those targets into the no-section stub — i.e. a collector with no roots.
 [target.'cfg(target_vendor = "apple")'.dependencies]
-mach2 = "0.6"
+mach2 = "0.7"
 
 # build.rs auto-generates no-op `perry_ui_*` FFI stubs for the harmonyos
 # build (cfg(feature = "ohos-napi")) by reading the dispatch tables here.

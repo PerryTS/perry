@@ -129,7 +129,7 @@ impl<'a> Gen<'a> {
     /// initializer is a numeric literal, that literal's node
     /// (`Gen::num_literal`): the binding holds nothing else. A read before
     /// its initialization throws (TDZ) and keys no access at all.
-    pub(crate) fn index_key_node(&mut self, fx: &crate::gen::Fx, index: &Expr) -> NodeId {
+    pub(crate) fn index_key_node(&mut self, fx: &crate::r#gen::Fx, index: &Expr) -> NodeId {
         let i = self.expr_zs(fx, index);
         if !matches!(index, Expr::LocalGet(_) | Expr::GlobalGet(_)) {
             return i;
@@ -188,7 +188,7 @@ impl<'a> Gen<'a> {
     /// initialized by one (`const k = w ? "a" : "b"`). Each is a named store.
     pub(crate) fn const_key_set(&mut self, mi: u32, e: &Expr) -> Option<Vec<String>> {
         fn go(
-            g: &mut crate::gen::Gen,
+            g: &mut crate::r#gen::Gen,
             mi: u32,
             e: &Expr,
             depth: u32,
@@ -303,8 +303,7 @@ impl<'a> Gen<'a> {
                 _ => {}
             });
             for k in &keys {
-                if let Some(s) = self.const_key(mi as u32, k) {
-                    let a = self.m.atom(&s);
+                if let Some(a) = self.accessor_key(mi as u32, k) {
                     self.m.add_accessor_atom(a);
                 } else {
                     let star = self.m.atom(crate::STAR_KEY);
@@ -320,9 +319,12 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// An instance accessor of a class under a computed key that is a
-    /// constant string: the key it is installed under, and whether it is
-    /// the setter. It is that key's accessor, as a named one is.
+    /// An accessor of a class (on its prototype, or `static` on the class
+    /// object) under a computed key that names one property key
+    /// (`accessor_key`): the key it is installed under, and whether it is
+    /// the setter. It is that key's accessor, as a named one is (ECMA-262
+    /// 15.4.4 MethodDefinitionEvaluation of `get [k]()`: DefinePropertyOrThrow
+    /// of the home object under ToPropertyKey of `k`).
     pub(crate) fn named_computed(
         &mut self,
         mi: u32,
@@ -333,11 +335,34 @@ impl<'a> Gen<'a> {
             perry_hir::ClassComputedMemberKind::Setter => true,
             perry_hir::ClassComputedMemberKind::Method => return None,
         };
-        if cm.is_static {
-            return None;
+        Some((self.accessor_key(mi, &cm.key_expr)?, setter))
+    }
+
+    /// The one property key an accessor's computed key `e` names: a
+    /// well-known symbol (`[Symbol.species]`; its atom is
+    /// `@@__perry_wk_<name>`, one symbol per name, as `read_key` names it)
+    /// or a constant string (`const_key`). `None`: any key. The class
+    /// registration evaluates the key through `js_to_property_key` (ECMA-262
+    /// 7.1.19 ToPropertyKey: a symbol is that symbol).
+    pub(crate) fn accessor_key(&mut self, mi: u32, e: &Expr) -> Option<Atom> {
+        let e = match e {
+            Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }
+                if args.len() == 1
+                    && matches!(callee.as_ref(),
+                        Expr::ExternFuncRef { name, .. } if name == "js_to_property_key") =>
+            {
+                &args[0]
+            }
+            _ => e,
+        };
+        if let Expr::WellKnownSymbol(name) = e {
+            return Some(
+                self.m
+                    .atom(&format!("{}{name}", crate::builtins::WK_PREFIX)),
+            );
         }
-        let k = self.const_key(mi, &cm.key_expr)?;
-        Some((self.m.atom(&k), setter))
+        let k = self.const_key(mi, e)?;
+        Some(self.m.atom(&k))
     }
 
     /// The own keys of literal class `name` of module `mi`: its fields,

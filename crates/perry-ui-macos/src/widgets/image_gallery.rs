@@ -21,7 +21,7 @@ use objc2_foundation::{MainThreadMarker, NSObject, NSString};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
 }
@@ -275,7 +275,7 @@ fn recompute_index(handle: i64) {
 /// the gallery use case and avoids the block-bridging complexity of
 /// NSURLSession's completion-handler form.
 fn load_remote(url: &str, image_view: Retained<AnyObject>) {
-    extern "C" {
+    unsafe extern "C" {
         fn dispatch_get_global_queue(identifier: i64, flags: u64) -> *const std::ffi::c_void;
         static _dispatch_main_q: std::ffi::c_void;
         fn dispatch_async_f(
@@ -357,7 +357,6 @@ fn load_remote(url: &str, image_view: Retained<AnyObject>) {
     }
 }
 
-#[allow(dead_code)]
 fn _touch(state: &GalleryState) -> *const AnyObject {
     Retained::as_ptr(&state.scroll_view) as *const AnyObject
 }

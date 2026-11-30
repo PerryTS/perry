@@ -9,7 +9,7 @@ use perry_ffi::native_payload::{self as np, OwnerLink, PayloadMiss};
 use perry_ffi::turnloop_net as tl;
 use perry_ffi::{ArrayHeader, JsThis, JsValue, RawClosureHeader, TransientRootScope};
 
-extern "C" {
+unsafe extern "C" {
     fn js_net_validate_listen_port(port: f64);
     fn js_node_stream_method_once(owner: i64, event: f64, callback: f64) -> f64;
 }
@@ -75,7 +75,7 @@ pub(crate) fn initialize_server(
         f64::from_bits(JsValue::from_bool(options.1).bits()),
     );
     if socket::is_callback(callback.get()) {
-        extern "C" {
+        unsafe extern "C" {
             fn js_node_stream_method_on(owner: i64, event: f64, callback: f64) -> f64;
         }
         // SAFETY: The receiver and callback are rooted; listener registration owns their traced
@@ -465,11 +465,13 @@ pub(crate) fn close(owner: f64, callback: f64) -> f64 {
 }
 
 unsafe extern "C" fn not_running_callback(closure: *const RawClosureHeader, this: JsThis) -> f64 {
-    // The enclosing emitter owns the trap. Nothing owned is live in this
-    // forwarding frame when the user callback throws through it.
-    let callback = perry_ffi::closure_capture_f64(closure, 0);
-    let error = perry_ffi::closure_capture_f64(closure, 1);
-    perry_ffi::call_value(callback, this, &[error])
+    unsafe {
+        // The enclosing emitter owns the trap. Nothing owned is live in this
+        // forwarding frame when the user callback throws through it.
+        let callback = perry_ffi::closure_capture_f64(closure, 0);
+        let error = perry_ffi::closure_capture_f64(closure, 1);
+        perry_ffi::call_value(callback, this, &[error])
+    }
 }
 
 /// `server.address()` as JSON (`null` when not listening), for callers that
@@ -827,6 +829,11 @@ pub(crate) fn accepted(owner: f64, completion: *const tl::NetCompletion) {
             socket::destroy(child.get(), error);
             return;
         }
+    }
+    // Node's constructor `read(0)`: the accepted socket reads before its
+    // `connection` listeners run, so pausing there keeps the read going.
+    if !pause_on_connect {
+        socket::flow(child.get());
     }
     let child_snapshot = super::payload_io::snapshot(child_link);
     let child_resource = scope.root_nanbox(provider::resource(child.get()));

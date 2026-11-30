@@ -678,6 +678,16 @@ impl Visit for CensusScanner<'_> {
 pub fn scan_module(module: &ast::Module, out: &mut ProtoCensus) {
     out.modules += 1;
     module.visit_with(&mut CensusScanner { out });
+    // Every source site the interpreter evaluates (`vm.runInContext`, a
+    // non-constant `import()`, `x.constructor(src)`, ...; the one classifier
+    // is `dynamic_code::scan`) runs code that adds and writes own keys of
+    // any name on the objects it reaches (a vm context is its global
+    // object) through the runtime `[[Set]]`, which sets the shadow bit as a
+    // program dynamic-key write does. It writes no prototype member (owner
+    // rule 2026-11-29), so it is a dynamic write, not dynamic code.
+    let mut reach = crate::dynamic_code::DynamicCodeReach::default();
+    crate::dynamic_code::scan(module, "", &mut reach);
+    out.dynamic_write |= !reach.is_empty();
 }
 
 /// The part of the census a lowering reads: the [`ProtoCensus::create_add_free`]
@@ -803,6 +813,21 @@ mod tests {
             assert!(c.method_is_constant("m"), "{src}");
             assert!(c.shadow_reachable(), "{src}");
         }
+    }
+
+    #[test]
+    fn interpreter_source_sites_need_the_shadow_test() {
+        for src in [
+            "import vm from 'node:vm'; vm.runInContext(s, ctx)",
+            "import vm from 'node:vm'; vm.runInContext('inherited = 5', ctx)",
+            "import * as vm from 'node:vm'; vm.runInNewContext(s, {})",
+            "const p = import(x)",
+        ] {
+            let c = census(src);
+            assert!(c.method_is_constant("m"), "{src}");
+            assert!(c.shadow_reachable(), "{src}");
+        }
+        assert!(!census("import vm from 'node:vm'; vm.createContext(o)").shadow_reachable());
     }
 
     #[test]

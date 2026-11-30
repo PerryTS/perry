@@ -146,6 +146,35 @@ const RECORD_ELEMENT_KIND_MASK: u32 = 0x03;
 const RECORD_KEY_FACTS_MASK: u32 = 0xFF;
 const RECORD_ENUM_SHIFT: u32 = 2;
 const RECORD_ENUM_MASK: u32 = 0x7 << RECORD_ENUM_SHIFT;
+/// Bits 5-6: the runtime base of this record (`shapes_runtime_base`), a
+/// code: 0 none, 1 `INCOMING_MESSAGE`, 2 `SERVER_RESPONSE`. Derived when the
+/// record is published, like the bits beside it, so a reader loads it.
+const RECORD_RUNTIME_BASE_SHIFT: u32 = 5;
+const RECORD_RUNTIME_BASE_MASK: u32 = 0x3 << RECORD_RUNTIME_BASE_SHIFT;
+const _: () = assert!(
+    RECORD_RUNTIME_BASE_MASK
+        & (RECORD_ELEMENT_KIND_MASK | RECORD_ENUM_MASK | RECORD_KEYS_NO_FUNCTION_METHODS)
+        == 0
+);
+const _: () = assert!(RECORD_RUNTIME_BASE_MASK & !RECORD_KEY_FACTS_MASK == 0);
+
+impl ShapeRecord {
+    /// The runtime base code (see [`RECORD_RUNTIME_BASE_SHIFT`]).
+    #[inline(always)]
+    pub(in crate::object) fn runtime_base_code(&self) -> u32 {
+        (self.keys_node_and_element_kind & RECORD_RUNTIME_BASE_MASK) >> RECORD_RUNTIME_BASE_SHIFT
+    }
+
+    /// Restate the runtime base code from the record's facts; `word` is the
+    /// record's own layout word.
+    pub(in crate::object) fn refresh_runtime_base(&mut self, word: crate::codegen_abi::LayoutWord) {
+        let code = super::super::shapes_runtime_base::runtime_base_code_of(self, word.0);
+        debug_assert!(code <= 2);
+        self.keys_node_and_element_kind = (self.keys_node_and_element_kind
+            & !RECORD_RUNTIME_BASE_MASK)
+            | (code << RECORD_RUNTIME_BASE_SHIFT);
+    }
+}
 
 impl ShapeRecord {
     /// E2: the enumeration bits (`key_attrs::ENUM_*`) of this record's key
@@ -182,6 +211,43 @@ impl ShapeRecord {
         };
         self.keys_node_and_element_kind = (self.keys_node_and_element_kind & !RECORD_ENUM_MASK)
             | ((bits >> 8) << RECORD_ENUM_SHIFT);
+        let facts = self.enum_facts_by_facts();
+        self.set_enum_facts(facts);
+    }
+
+    /// The ENUM facts byte (`shapes_store::EF_*`) from the facts written
+    /// before it: kind, summary, symbol presence and the E2 bits (exact only
+    /// for an immutable prefix; any other list carries every E2 bit, so it
+    /// gets no [`super::EF_KEYS`]). [`super::EF_SLOTS`] reads the prefix's
+    /// attribute words once (records without them answer from a header bit).
+    fn enum_facts_by_facts(&self) -> u8 {
+        use crate::object::key_attrs as ka;
+        let n = self.logical_key_count;
+        let summary = self.summary();
+        if !matches!(
+            self.object_kind(),
+            crate::object::shapes::ShapeObjectKind::Ordinary
+                | crate::object::shapes::ShapeObjectKind::OrdinaryUnmarked
+        ) || self.keys == 0
+            || n == 0
+            || n >= 1 << 30
+            || summary & ka::SUMMARY_PRIVATE != 0
+            || self.enum_bits() & (ka::ENUM_INDEX_KEY | ka::ENUM_INTERNAL_KEY) != 0
+            || !self.proves_no_symbols()
+        {
+            return 0;
+        }
+        let mut facts = super::EF_KEYS;
+        if summary & ka::SUMMARY_NON_ENUMERABLE == 0 {
+            facts |= super::EF_ALL_ENUM;
+        }
+        if !crate::object::key_view::summary_may_have_holes(summary) {
+            facts |= super::EF_NO_HOLES;
+        }
+        if n <= self.live_inline_slot_count && !unsafe { self.keys_have_slots() } {
+            facts |= super::EF_SLOTS;
+        }
+        facts
     }
 
     /// The E2 enumeration bits, in `key_attrs::ENUM_*` positions.

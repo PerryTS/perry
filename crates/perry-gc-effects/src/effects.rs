@@ -26,7 +26,6 @@ use anyhow::{bail, Context, Result};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 #[path = "../../perry-runtime-manifest/src/realm_effect.rs"]
-#[allow(dead_code)] // The schema also carries the compiler-table emitter.
 pub mod realm_effect;
 use realm_effect::{RealmEffect, RealmOperand};
 

@@ -23,8 +23,8 @@
 //! instance drops a read that holds Numbers at every live copy.)
 
 use crate::bindings::ModuleBindings;
-use crate::gen::Gen;
 use crate::model::prim;
+use crate::r#gen::Gen;
 
 /// `PERRY_FACTS_CANONICAL_NUMBERS=0` exports nothing.
 pub fn enabled() -> bool {

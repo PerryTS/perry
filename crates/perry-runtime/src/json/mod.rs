@@ -183,13 +183,25 @@ thread_local! {
     /// `pub(crate)` so `json_tape`'s materializer can share the cache —
     /// without this, each tape-path force-materialize re-allocates every
     /// key and burns 3× the time + RSS vs the direct parser.
-    pub(crate) static PARSE_KEY_CACHE: RefCell<std::collections::HashMap<Vec<u8>, *const StringHeader>> =
-        RefCell::new(std::collections::HashMap::new());
-    /// Tiny hot-key mirror for homogeneous object parses. Most API JSON
-    /// repeats the same handful of property names thousands of times; a
-    /// short linear probe avoids hashing + HashMap probing on the steady
-    /// state while PARSE_KEY_CACHE remains the owning/rooting store.
-    static PARSE_KEY_RING: RefCell<Vec<*const StringHeader>> = const { RefCell::new(Vec::new()) };
+    ///
+    /// Keys are untrusted input, so the map is keyed with aHash, randomly
+    /// seeded per process like the wide-object duplicate index.
+    pub(crate) static PARSE_KEY_CACHE: RefCell<
+        std::collections::HashMap<Vec<u8>, *const StringHeader, ahash::RandomState>,
+    > = RefCell::new(std::collections::HashMap::with_hasher(ahash::RandomState::new()));
+    /// Hot-key mirror of PARSE_KEY_CACHE: 2-way set-associative, indexed by
+    /// `parse_key_slot`. A hit is one short hash, then a length check and a
+    /// memcmp on at most two entries, whatever the document's key count;
+    /// a linear ring misses on every key once a document's distinct keys,
+    /// visited in a fixed order, outnumber its entries.
+    ///
+    /// Nothing chains: a third key in a set evicts the older entry, so crafted
+    /// keys can only force misses into the keyed PARSE_KEY_CACHE. Every
+    /// non-null entry is a pointer PARSE_KEY_CACHE owns and roots;
+    /// `scan_parse_roots_mut` rewrites the entries after it, and
+    /// `clear_key_cache` clears both.
+    static PARSE_KEY_RING: RefCell<[*const StringHeader; 2 * PARSE_KEY_SETS]> =
+        const { RefCell::new([std::ptr::null(); 2 * PARSE_KEY_SETS]) };
 
     /// Shared keys_array cache for direct JSON.parse objects.
     ///
@@ -288,13 +300,13 @@ crate::perry_thread_local! {
     /// entered in the dispatch can match it, and nothing between the parent's
     /// probe and that walk runs user code. A GC that moves the object in
     /// between only turns the token into a miss, i.e. the ordinary probe.
-    #[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_json")]
+    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_json"))]
     pub(crate) static TO_JSON_RESOLVED_FOR: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
 
     /// Set exactly when the key cache crosses its boundary limit. Tiny parse
     /// completions can test this bit without borrowing the hash table.
-    #[cfg_attr(target_vendor = "apple", link_section = "__DATA,__perry_json")]
+    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_json"))]
     pub(super) static PARSE_KEY_CACHE_OVERSIZED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 
 }
@@ -337,6 +349,10 @@ pub(crate) const TYPE_ARRAY: u32 = 2;
 /// 32 entries × ~40 bytes ≈ 1.3 KB; a stringify graph that exceeds this
 /// gets the pre-cache slow path on overflow shapes only.
 pub(crate) const SHAPE_CACHE_CAP: usize = 32;
+
+/// Sets in the hot-key table: a power of two, since `parse_key_slot` takes
+/// the hash's top bits. Two pointers per set, 2 KiB per thread.
+const PARSE_KEY_SETS: usize = 128;
 
 /// Stringify depth counter — avoids TLS `STRINGIFY_STACK` access for
 /// shallow (non-circular) object graphs. Only activates full tracking
@@ -391,38 +407,69 @@ pub(crate) fn parse_root_restore(len: usize) {
 
 #[inline]
 pub(crate) fn cached_parse_key_ptr(key_bytes: &[u8]) -> *const StringHeader {
-    let ring_hit = PARSE_KEY_RING.with(|ring| {
-        for &ptr in ring.borrow().iter() {
-            if ptr.is_null() {
-                continue;
-            }
-            unsafe {
-                let len = (*ptr).byte_len as usize;
-                if len != key_bytes.len() {
-                    continue;
-                }
-                let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-                if std::slice::from_raw_parts(data, len) == key_bytes {
-                    return Some(ptr);
-                }
-            }
-        }
-        None
+    let slot = parse_key_slot(key_bytes);
+    let (way0, way1) = PARSE_KEY_RING.with(|ring| {
+        let ring = ring.borrow();
+        (ring[2 * slot], ring[2 * slot + 1])
     });
-    if let Some(ptr) = ring_hit {
-        return ptr;
+    if parse_key_matches(way0, key_bytes) {
+        return way0;
+    }
+    if parse_key_matches(way1, key_bytes) {
+        return way1;
     }
 
     let cached = PARSE_KEY_CACHE.with(|c| c.borrow().get(key_bytes).copied());
     if let Some(ptr) = cached {
-        remember_parse_key_ring(ptr);
+        remember_parse_key_ring(slot, ptr);
         return ptr;
     }
 
     let ptr = allocate_parse_key(key_bytes);
     cache_parse_key(key_bytes.to_vec(), ptr);
-    remember_parse_key_ring(ptr);
+    remember_parse_key_ring(slot, ptr);
     ptr
+}
+
+#[inline(always)]
+fn parse_key_matches(ptr: *const StringHeader, key_bytes: &[u8]) -> bool {
+    if ptr.is_null() {
+        return false;
+    }
+    unsafe {
+        (*ptr).byte_len as usize == key_bytes.len()
+            && std::slice::from_raw_parts(crate::string::string_data(ptr), key_bytes.len())
+                == key_bytes
+    }
+}
+
+/// Hot-key table set for `key`: a multiply-xor hash of the length and the
+/// first and last (up to) eight bytes. Unkeyed, because a collision costs
+/// only a PARSE_KEY_CACHE probe.
+#[inline(always)]
+pub(crate) fn parse_key_slot(key: &[u8]) -> usize {
+    const K: u64 = 0x9E37_79B9_7F4A_7C15;
+    let n = key.len();
+    let (a, b) = if n >= 8 {
+        (
+            u64::from_le_bytes(key[..8].try_into().unwrap()),
+            u64::from_le_bytes(key[n - 8..].try_into().unwrap()),
+        )
+    } else if n >= 4 {
+        (
+            u32::from_le_bytes(key[..4].try_into().unwrap()) as u64,
+            u32::from_le_bytes(key[n - 4..].try_into().unwrap()) as u64,
+        )
+    } else {
+        let mut a = 0u64;
+        for (i, &byte) in key.iter().enumerate() {
+            a |= (byte as u64) << (8 * i);
+        }
+        (a, 0)
+    };
+    let mut h = (n as u64 ^ a).wrapping_mul(K);
+    h = (h ^ b ^ (h >> 29)).wrapping_mul(K);
+    (h >> (64 - PARSE_KEY_SETS.trailing_zeros())) as usize
 }
 
 #[inline]
@@ -441,17 +488,13 @@ pub(crate) fn cache_parse_key(key: Vec<u8>, ptr: *const StringHeader) {
     });
 }
 
+/// Newest entry in way 0; the previous way-0 entry moves to way 1.
 #[inline]
-fn remember_parse_key_ring(ptr: *const StringHeader) {
+fn remember_parse_key_ring(slot: usize, ptr: *const StringHeader) {
     PARSE_KEY_RING.with(|ring| {
         let mut ring = ring.borrow_mut();
-        if ring.contains(&ptr) {
-            return;
-        }
-        if ring.len() == 16 {
-            ring.remove(0);
-        }
-        ring.push(ptr);
+        ring[2 * slot + 1] = ring[2 * slot];
+        ring[2 * slot] = ptr;
     });
 }
 
@@ -467,7 +510,7 @@ fn allocate_parse_key(key_bytes: &[u8]) -> *const StringHeader {
 }
 
 pub(crate) fn clear_parse_key_ring() {
-    PARSE_KEY_RING.with(|ring| ring.borrow_mut().clear());
+    PARSE_KEY_RING.with(|ring| ring.borrow_mut().fill(std::ptr::null()));
 }
 
 #[cfg(test)]
@@ -795,6 +838,9 @@ pub(crate) fn scan_parser_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<
     // move after PARSE_KEY_CACHE has kept the strings alive.
     PARSE_KEY_RING.with(|ring| {
         for ptr in ring.borrow_mut().iter_mut() {
+            if ptr.is_null() {
+                continue;
+            }
             let mut addr = *ptr as usize;
             if visitor.visit_metadata_usize_slot(&mut addr) {
                 *ptr = addr as *const StringHeader;
@@ -830,14 +876,20 @@ pub(crate) fn test_seed_parse_roots(value: f64, key_ptr: *const StringHeader) {
 pub(crate) fn test_seed_parse_key_ring(key_ptr: *const StringHeader) {
     PARSE_KEY_RING.with(|ring| {
         let mut ring = ring.borrow_mut();
-        ring.clear();
-        ring.push(key_ptr);
+        ring.fill(std::ptr::null());
+        ring[0] = key_ptr;
     });
 }
 
 #[cfg(test)]
 pub(crate) fn test_parse_key_ring_snapshot() -> Vec<usize> {
-    PARSE_KEY_RING.with(|ring| ring.borrow().iter().map(|&ptr| ptr as usize).collect())
+    PARSE_KEY_RING.with(|ring| {
+        ring.borrow()
+            .iter()
+            .filter(|ptr| !ptr.is_null())
+            .map(|&ptr| ptr as usize)
+            .collect()
+    })
 }
 
 /// Seed the stringify-side shape cache with a template keyed on `keys_arr`,
@@ -952,14 +1004,6 @@ pub(crate) unsafe fn gc_obj_type(ptr: *const u8) -> u8 {
 #[inline]
 pub(crate) fn nanbox_string_f64(ptr: *const StringHeader) -> f64 {
     f64::from_bits(STRING_TAG | (ptr as u64 & POINTER_MASK))
-}
-
-/// NaN-box an object/array pointer as f64 (POINTER_TAG)
-#[inline]
-// #854: NaN-boxing pointer helper retained for the JSON subsystem (see CLAUDE.md)
-#[allow(dead_code)]
-pub(crate) fn nanbox_pointer_f64(ptr: *const u8) -> f64 {
-    f64::from_bits(make_pointer_bits(ptr))
 }
 
 // ─── Tests ───────────────────────────────────────────────────────────────────
@@ -1833,3 +1877,6 @@ mod tests {
 
 #[cfg(test)]
 mod escaped_integration_tests;
+
+#[cfg(test)]
+mod parse_key_table_tests;

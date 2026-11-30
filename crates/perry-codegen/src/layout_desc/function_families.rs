@@ -138,6 +138,11 @@ fn plan(
     if keys.is_empty() {
         return None;
     }
+    // The runtime's family chain answer (`chain_admits_family`) takes a
+    // prototype desc's `store_clear`, which excludes only `__proto__`.
+    debug_assert!(!keys
+        .iter()
+        .any(|k| matches!(k, Key::String(s) if s == "__proto__")));
     let operands = keys
         .iter()
         .filter_map(|k| match k {
@@ -489,6 +494,7 @@ mod tests {
     #[test]
     fn only_a_function_the_module_constructs_arms_a_run() {
         let closure = |func_id: u32| Expr::Closure {
+            type_params: Vec::new(),
             byte_offset: 0,
             func_id,
             params: Vec::new(),

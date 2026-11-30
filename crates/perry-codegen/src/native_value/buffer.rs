@@ -70,7 +70,7 @@ pub(crate) enum BoundsProof {
     LoopGuard,
     MinLength,
     ExplicitGuard,
-    /// The fast copy of a counter-versioned loop (`stmt/loops.rs::
+    /// The fast copy of a counter-versioned loop (`stmt/loops/overflow_exit/lower.rs::
     /// lower_overflow_exit_for`): a loop-entry check on the ACTUAL i32 values
     /// — counter `>= 0`, step `>= 0`, `bound + step` inside i32 and
     /// `bound + width <= length` — plus the guard the copy re-tests on the
@@ -115,13 +115,7 @@ pub(crate) enum AliasState {
     Unknown,
     MayAlias,
     NoAliasProven,
-    // #854: alias-state variant matched by allows_noalias but not yet
-    // constructed by any alias-guard emitter; kept as part of the serialized
-    // AliasState contract.
-    #[allow(dead_code)]
-    NoAliasGuarded {
-        guard_id: String,
-    },
+    NoAliasGuarded { guard_id: String },
 }
 
 impl AliasState {
@@ -245,6 +239,11 @@ pub(crate) struct BufferViewSlot {
     /// moves either way (GC marks `GC_TYPE_TYPED_ARRAY`/`GC_TYPE_BUFFER`
     /// non-movable).
     pub storage_inline_proven: bool,
+    /// `storage_inline_proven` was cleared only because a statement may hand
+    /// the receiver to code that reads its `.buffer` (`distrust_view`); no
+    /// exposure was lowered on it since. The elements most likely still sit
+    /// inline, which only a guarded access may bet on (`ta_param_f64_read.rs`).
+    pub inline_until_exposed: bool,
     /// The receiver's length cannot change while this view is live: a sealed
     /// fresh construction (see `storage_inline_proven`) or a `TaPtr` param,
     /// whose call sites pass only sealed bindings. Only then may a length read

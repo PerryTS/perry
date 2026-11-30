@@ -28,7 +28,7 @@ fn metadata_preserves_original_canonical_offsets_and_variants() {
     let interface = original.packages[package].interfaces["data"];
     let payload = original.interfaces[interface].types["payload"];
     let mut sizes = SizeAlign::default();
-    sizes.fill(&original);
+    sizes.fill(&original).unwrap();
     let ty = &world.exports[0].functions[0].params[0].ty;
     let rebuilt = layout(&world, ty).unwrap();
     assert_eq!(
@@ -60,10 +60,11 @@ fn zero_sized_values_and_large_variant_tags_keep_canonical_sizes() {
         .map(|i| format!("c{i}"))
         .collect::<Vec<_>>()
         .join(",");
-    let source=format!("package test:tags; interface data {{ record empty {{}} variant choice {{ {cases} }} run: func(x: empty) -> choice; }} world plugin {{ export data; }}");
+    let source = format!("package test:tags; interface data {{ variant choice {{ {cases} }} run: func() -> choice; }} world plugin {{ export data; }}");
     let world = crate::parse(&source, None).unwrap();
     let function = &world.exports[0].functions[0];
-    assert_eq!(layout(&world, &function.params[0].ty).unwrap().size, 0);
+    // WIT rejects empty records since wit-parser 0.262; the layout still sizes one.
+    assert_eq!(layout(&world, &Type::Record(Vec::new())).unwrap().size, 0);
     let result = layout(&world, function.result.as_ref().unwrap()).unwrap();
     assert_eq!((result.size, result.align), (2, 2));
     let LayoutKind::Variant {

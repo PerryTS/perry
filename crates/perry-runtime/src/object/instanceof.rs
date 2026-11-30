@@ -111,19 +111,24 @@ fn value_addr(value: f64) -> usize {
 
 fn recorded_prototype_instanceof_builtin(
     value: &crate::gc::RuntimeHandle<'_>,
-    name: &str,
+    binding: Option<&'static str>,
     constructor: Option<&crate::gc::RuntimeHandle<'_>>,
 ) -> Option<bool> {
     let addr = value_addr(value.get_nanbox_f64());
     if addr == 0 || !super::prototype_chain::has_recorded_prototype(addr) {
         return None;
     }
-    prototype_instanceof_builtin(value, name, constructor)
+    prototype_instanceof_builtin(value, binding, constructor)
 }
 
+/// OrdinaryHasInstance(C, value) by C.prototype. The dynamic entry passes C
+/// itself (`constructor`): it never reads a global binding, so an alias of a
+/// builtin answers by that builtin even after `globalThis.<Name>` was replaced.
+/// Only a static program site `x instanceof Name` (compiled to a class id)
+/// names the global `binding`; that read is the program site's.
 fn prototype_instanceof_builtin(
     value: &crate::gc::RuntimeHandle<'_>,
-    name: &str,
+    binding: Option<&'static str>,
     constructor: Option<&crate::gc::RuntimeHandle<'_>>,
 ) -> Option<bool> {
     if let Some(constructor) = constructor {
@@ -132,6 +137,7 @@ fn prototype_instanceof_builtin(
             constructor,
         ));
     }
+    let name = binding?;
     let scope = crate::gc::RuntimeHandleScope::new();
     let constructor = scope.root_nanbox_f64(crate::object::js_get_global_this_builtin_value(
         name.as_ptr(),
@@ -301,7 +307,7 @@ fn ordinary_has_instance_prototype_walk_rooted(
     value: &crate::gc::RuntimeHandle<'_>,
     type_ref: &crate::gc::RuntimeHandle<'_>,
 ) -> bool {
-    extern "C" {
+    unsafe extern "C" {
         fn js_object_get_prototype_of(obj_value: f64) -> f64;
     }
     // OrdinaryHasInstance(C, O) step 3 (ECMA-262 7.3.21): "If Type(O) is not
@@ -747,7 +753,7 @@ fn is_event_emitter_async_resource_instance_value(value: f64) -> bool {
 /// (they never map to a real class id) and calls this instead of the
 /// `js_instanceof(_, 0)` fold, which would wrongly return `false`. Honors the
 /// `SUPPRESS_INSTANCEOF_RHS_THROW` scope used by `Symbol.hasInstance` helpers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_instanceof_noncallable_rhs() -> f64 {
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
     if SUPPRESS_INSTANCEOF_RHS_THROW.with(|c| c.get()) {

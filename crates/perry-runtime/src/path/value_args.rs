@@ -45,7 +45,7 @@ use crate::value::{JSValue, POINTER_MASK};
 /// SSO operands are materialised onto the heap; everything else — heap strings
 /// AND non-strings — reproduces the pre-#7621 `unbox_to_i64` mask exactly. See
 /// the module docs for why that asymmetry is the point.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_arg_header(value: f64) -> i64 {
     path_arg_header(value) as i64
 }
@@ -113,7 +113,7 @@ fn with_two_headers<R>(
 macro_rules! two_operand_value_entry {
     ($(#[$meta:meta])* $value_fn:ident => $ptr_fn:path, $ret:ty, $keep:ident) => {
         $(#[$meta])*
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn $value_fn(a: f64, b: f64) -> $ret {
             with_two_headers(a, b, |x, y| $ptr_fn(x, y))
         }
@@ -125,18 +125,6 @@ macro_rules! two_operand_value_entry {
     };
 }
 
-two_operand_value_entry!(
-    /// `path.join(a, b)` over NaN-boxed operands — see the module docs.
-    js_path_join_value => super::js_path_join,
-    *mut StringHeader,
-    KEEP_PATH_JOIN_VALUE
-);
-two_operand_value_entry!(
-    /// `path.win32.join(a, b)` over NaN-boxed operands.
-    js_path_win32_join_value => super::js_path_win32_join,
-    *mut StringHeader,
-    KEEP_PATH_WIN32_JOIN_VALUE
-);
 two_operand_value_entry!(
     /// The `path.resolve` fold step over NaN-boxed operands — the issue's
     /// headline repro, `path.resolve(base, computedShortString)`.
@@ -239,22 +227,17 @@ mod tests {
     /// be read correctly afterwards — in both SSO/heap orders.
     #[test]
     fn both_operands_survive_the_materialisation_window() {
+        let join = |a: f64, b: f64| {
+            let args = [a, b];
+            read_native_path(unsafe { crate::path::join::js_path_join_values(args.as_ptr(), 2) })
+        };
+        assert_eq!(join(sso_string("/r"), sso_string("s1")), "/r/s1");
         assert_eq!(
-            read_native_path(js_path_join_value(sso_string("/r"), sso_string("s1"))),
-            "/r/s1"
-        );
-        assert_eq!(
-            read_native_path(js_path_join_value(
-                heap_string("/root-that-is-long"),
-                sso_string("s1")
-            )),
+            join(heap_string("/root-that-is-long"), sso_string("s1")),
             "/root-that-is-long/s1"
         );
         assert_eq!(
-            read_native_path(js_path_join_value(
-                sso_string("/r"),
-                heap_string("segment-longer-than-sso")
-            )),
+            join(sso_string("/r"), heap_string("segment-longer-than-sso")),
             "/r/segment-longer-than-sso"
         );
         assert_eq!(

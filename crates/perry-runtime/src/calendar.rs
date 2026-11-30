@@ -254,9 +254,9 @@ pub(crate) fn install_compiled_tzdb() {
 }
 
 /// Convert date components (UTC) to Unix timestamp in seconds.
-/// Inverse of timestamp_to_components. Used only by the Windows tz-offset
-/// fallback; superseded elsewhere by [`make_utc_ms`] (which normalizes
-/// out-of-range components).
+/// Inverse of timestamp_to_components. Used by the Windows tz-offset
+/// fallback and by Temporal; [`make_utc_ms`] is the variant that normalizes
+/// out-of-range components.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn components_to_timestamp(
     year: i32,

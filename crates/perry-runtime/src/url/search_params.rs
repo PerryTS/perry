@@ -2,8 +2,6 @@
 
 use super::*;
 
-use super::parse::rebuild_url_href;
-
 // ============================================================================
 // URLSearchParams implementation
 // ============================================================================
@@ -44,8 +42,9 @@ fn entries_array_of(slot_value: f64) -> *mut ArrayHeader {
 /// `keys` is a live eager keys array with at least one key.
 unsafe fn keys_lead_with_entries_slot(keys: *const ArrayHeader) -> bool {
     crate::object::key_attrs::keys_entry(keys, 0) & crate::object::key_attrs::ENTRY_PRIVATE != 0
-        && get_string_content(crate::array::js_array_get_f64(keys, 0))
-            == URL_SEARCH_PARAMS_ENTRIES_KEY
+        && crate::string::with_string_value_bytes(crate::array::js_array_get_f64(keys, 0), |b| {
+            b == URL_SEARCH_PARAMS_ENTRIES_KEY.as_bytes()
+        }) == Some(true)
 }
 
 /// Hidden field installed on a `class X extends URLSearchParams` instance by
@@ -61,30 +60,16 @@ pub(crate) const URL_SEARCH_PARAMS_BACKING_KEY: &[u8] = b"__perry_usp_backing__"
 /// that carries the native params under [`URL_SEARCH_PARAMS_BACKING_KEY`]; every
 /// read/write funnels through here so the inherited surface behaves correctly on
 /// the subclass (Next's `ReadonlyURLSearchParams` — a `class extends
-/// URLSearchParams` — is on the logout path). A native params object has no such
-/// field, so the lookup misses and the receiver is returned unchanged.
+/// URLSearchParams` — is on the logout path). A native params object is its
+/// own list holder and is returned unchanged; any other receiver yields the
+/// backing it carries as an OWN data property (the only place
+/// `js_url_search_params_subclass_init` stores it), read by its static bytes:
+/// no key string, no prototype-chain [[Get]].
 pub(crate) fn resolve_search_params_receiver(params: *mut ObjectHeader) -> *mut ObjectHeader {
-    if params.is_null() {
+    if params.is_null() || shape_is_url_search_params(params) {
         return params;
     }
-    // `URL_SEARCH_PARAMS_BACKING_KEY` is longer than a short string, so
-    // `js_string_from_bytes` heap-allocates and may GC-evacuate `params` before
-    // the field read dereferences it. Root it across the allocation and reload.
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let params_handle = scope.root_raw_mut_ptr(params);
-    let key = js_string_from_bytes(
-        URL_SEARCH_PARAMS_BACKING_KEY.as_ptr(),
-        URL_SEARCH_PARAMS_BACKING_KEY.len() as u32,
-    );
-    let params = params_handle.get_raw_mut_ptr::<ObjectHeader>();
-    let backing = crate::object::js_object_get_field_by_name(params, key);
-    if backing.is_pointer() {
-        let ptr = backing.as_pointer::<ObjectHeader>() as *mut ObjectHeader;
-        if !ptr.is_null() {
-            return ptr;
-        }
-    }
-    params
+    url_search_params_backing_of(crate::value::js_nanbox_pointer(params as i64)).unwrap_or(params)
 }
 
 /// The native backing params for a `class X extends URLSearchParams` instance,
@@ -149,7 +134,7 @@ pub(crate) fn url_search_params_backing_of(object: f64) -> Option<*mut ObjectHea
 /// URLSearchParams from `init` and stashes it on `this` under
 /// [`URL_SEARCH_PARAMS_BACKING_KEY`]; the inherited method surface resolves it
 /// via [`resolve_search_params_receiver`]. Returns undefined (super's value).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_subclass_init(this: f64, init: f64) -> f64 {
     let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
     let this_jv = crate::value::JSValue::from_bits(this.to_bits());
@@ -206,7 +191,7 @@ fn throw_missing_args(name_and_value: bool) -> ! {
     crate::exception::throw_core(crate::error::CoreError::type_error(msg))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_throw_missing_args(kind: i32) -> f64 {
     throw_missing_args(kind == 2)
 }
@@ -252,30 +237,99 @@ fn query_pair_iterable_to_array(pair_f64: f64) -> *mut ArrayHeader {
     throw_invalid_query_pair_tuple();
 }
 
-// URL field constant alias — we only need URL_SEARCH from `super::parse` for
-// the params→owner-URL sync path.
-use super::parse::URL_SEARCH;
-
-/// Serialize the current entries of `params` back into a URL query string
-/// (with leading `?`), then write it to the owning URL's `search` field and
-/// re-derive `href`. No-op when the params object has no owner URL.
+/// The URLSearchParams update steps: serialize the list of `params` and make
+/// it the owning URL's query (an empty list clears the query). No-op when the
+/// params object has no owner URL.
 pub(crate) unsafe fn maybe_sync_params_to_owner(params: *mut ObjectHeader) {
     let owner_f = crate::object::js_object_get_field_f64(params, URL_SEARCH_PARAMS_OWNER);
     let Some(owner) = object_from_f64(owner_f) else {
         return;
     };
-    let entries = get_url_search_params_entries(params);
-    let parts: Vec<String> = entries
-        .iter()
-        .map(|(k, v)| format!("{}={}", url_encode(k), url_encode(v)))
-        .collect();
-    let search = if parts.is_empty() {
-        String::new()
-    } else {
-        format!("?{}", parts.join("&"))
+    let serialized = serialize_entries(&get_url_search_params_entries(params));
+    let query = (!serialized.is_empty()).then_some(serialized.as_str());
+    let _ = super::href::set(owner, super::href::Setter::Query(query));
+}
+
+/// `application/x-www-form-urlencoded` serialization of a list.
+fn serialize_entries(entries: &[(String, String)]) -> String {
+    let mut out = String::new();
+    for (i, (k, v)) in entries.iter().enumerate() {
+        if i > 0 {
+            out.push('&');
+        }
+        out.push_str(&url_encode(k));
+        out.push('=');
+        out.push_str(&url_encode(v));
+    }
+    out
+}
+
+/// `url.searchParams`: the URL's URLSearchParams object, made from its query
+/// on the first read and kept in its slot (node's `#searchParams`), so every
+/// read returns the same object.
+pub(crate) fn url_search_params(url: *mut ObjectHeader) -> f64 {
+    let held = super::href::url_slot(url, super::parse::URL_SEARCH_PARAMS);
+    if object_from_f64(held).is_some() {
+        return held;
+    }
+    let entries = super::href::query_string(url)
+        .map(|q| parse_query_string(&q))
+        .unwrap_or_default();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let url_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(url as i64));
+    let params = create_url_search_params_object(entries);
+    let params_v = crate::value::js_nanbox_pointer(params as i64);
+    let url = crate::value::js_nanbox_get_pointer(url_h.get_nanbox_f64()) as *mut ObjectHeader;
+    js_object_set_field_f64(params, URL_SEARCH_PARAMS_OWNER, url_h.get_nanbox_f64());
+    js_object_set_field_f64(url, super::parse::URL_SEARCH_PARAMS, params_v);
+    params_v
+}
+
+/// After `url.search = ...` / `url.href = ...`: the URL's searchParams object,
+/// when it has one, takes the list of the new query (same object).
+pub(crate) fn reset_url_search_params(url: *mut ObjectHeader) {
+    let held = super::href::url_slot(url, super::parse::URL_SEARCH_PARAMS);
+    let Some(params) = object_from_f64(held) else {
+        return;
     };
-    js_object_set_field_f64(owner, URL_SEARCH, create_string_f64(&search));
-    rebuild_url_href(owner);
+    let entries = super::href::query_string(url)
+        .map(|q| parse_query_string(&q))
+        .unwrap_or_default();
+    store_entries(params, entries);
+}
+
+/// Replace the list of `params` with `entries` (no owner sync).
+fn store_entries(params: *mut ObjectHeader, entries: Vec<(String, String)>) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let params_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+        resolve_search_params_receiver(params) as i64,
+    ));
+    let array = entries_array_from(entries);
+    let params =
+        crate::value::js_nanbox_get_pointer(params_h.get_nanbox_f64()) as *mut ObjectHeader;
+    js_object_set_field_f64(params, URL_SEARCH_PARAMS_ENTRIES, entries_value(array));
+}
+
+/// Replace the list of `params` with `entries` and run the update steps.
+fn update_entries(params: *mut ObjectHeader, entries: Vec<(String, String)>) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let params_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(params as i64));
+    store_entries(params, entries);
+    let params =
+        crate::value::js_nanbox_get_pointer(params_h.get_nanbox_f64()) as *mut ObjectHeader;
+    unsafe { maybe_sync_params_to_owner(params) };
+}
+
+/// A new entries array of `[name, value]` pairs.
+fn entries_array_from(entries: Vec<(String, String)>) -> *mut ArrayHeader {
+    let mut entries_array = js_array_alloc(entries.len() as u32);
+    for (key, value) in entries {
+        let mut pair = js_array_alloc(2);
+        pair = js_array_push_f64(pair, create_string_f64(&key));
+        pair = js_array_push_f64(pair, create_string_f64(&value));
+        entries_array = js_array_push_f64(entries_array, entries_value(pair));
+    }
+    entries_array
 }
 
 /// Parse a query string into key-value pairs
@@ -321,24 +375,18 @@ pub(crate) fn create_url_search_params_object(entries: Vec<(String, String)>) ->
             crate::object::runtime_layouts::URL_SEARCH_PARAMS::desc(),
         )
     };
-    // Owner starts as undefined; the URL constructor sets it when it adopts
-    // this params object as its `.searchParams`.
+    // Owner starts as undefined; a URL's `searchParams` getter sets it when it
+    // makes this object as the URL's own.
     js_object_set_field_f64(
         obj,
         URL_SEARCH_PARAMS_OWNER,
         f64::from_bits(crate::value::TAG_UNDEFINED),
     );
 
-    // Create entries array - each entry is a 2-element array [key, value]
-    let mut entries_array = js_array_alloc(entries.len() as u32);
-    for (key, value) in entries {
-        let mut pair = js_array_alloc(2);
-        pair = js_array_push_f64(pair, create_string_f64(&key));
-        pair = js_array_push_f64(pair, create_string_f64(&value));
-        let pair_f64 = entries_value(pair);
-        entries_array = js_array_push_f64(entries_array, pair_f64);
-    }
-
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let obj_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj as i64));
+    let entries_array = entries_array_from(entries);
+    let obj = crate::value::js_nanbox_get_pointer(obj_h.get_nanbox_f64()) as *mut ObjectHeader;
     let entries_f64 = entries_value(entries_array);
     js_object_set_field_f64(obj, URL_SEARCH_PARAMS_ENTRIES, entries_f64);
 
@@ -380,9 +428,107 @@ pub(crate) fn get_url_search_params_entries(params: *mut ObjectHeader) -> Vec<(S
     result
 }
 
+/// The entries array of `params` (a subclass instance reads its backing).
+fn entries_array(params: *mut ObjectHeader) -> *mut ArrayHeader {
+    if params.is_null() {
+        return std::ptr::null_mut();
+    }
+    let params = resolve_search_params_receiver(params);
+    entries_array_of(crate::object::js_object_get_field_f64(
+        params,
+        URL_SEARCH_PARAMS_ENTRIES,
+    ))
+}
+
+/// The stored `[name, value]` string values of `params`, in list order.
+fn stored_pairs(params: *mut ObjectHeader) -> Vec<(f64, f64)> {
+    let entries = entries_array(params);
+    if entries.is_null() {
+        return Vec::new();
+    }
+    let len = unsafe { (*entries).length };
+    let mut out = Vec::with_capacity(len as usize);
+    for i in 0..len {
+        let pair = entries_array_of(crate::array::js_array_get_f64(entries, i));
+        if !pair.is_null() {
+            out.push((
+                crate::array::js_array_get_f64(pair, 0),
+                crate::array::js_array_get_f64(pair, 1),
+            ));
+        }
+    }
+    out
+}
+
+/// The stored `[name, value]` strings at `index` of the list of the native
+/// params `params` as it is now, or `None` past its end.
+pub(crate) fn stored_pair_at(params: *mut ObjectHeader, index: u32) -> Option<(f64, f64)> {
+    let entries = entries_array(params);
+    if entries.is_null() || index >= unsafe { (*entries).length } {
+        return None;
+    }
+    let pair = entries_array_of(crate::array::js_array_get_f64(entries, index));
+    if pair.is_null() {
+        return None;
+    }
+    Some((
+        crate::array::js_array_get_f64(pair, 0),
+        crate::array::js_array_get_f64(pair, 1),
+    ))
+}
+
+/// A fresh `[name, value]` array over two stored strings.
+pub(crate) fn fresh_pair(name: f64, value: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let name = scope.root_nanbox_f64(name);
+    let value = scope.root_nanbox_f64(value);
+    let mut pair = js_array_alloc(2);
+    pair = js_array_push_f64(pair, name.get_nanbox_f64());
+    pair = js_array_push_f64(pair, value.get_nanbox_f64());
+    entries_value(pair)
+}
+
+/// True when the stored string `value` spells `text`.
+fn stored_eq(value: f64, text: &str) -> bool {
+    crate::string::with_string_value_bytes(value, |bytes| bytes == text.as_bytes())
+        .unwrap_or_else(|| get_string_content(value) == text)
+}
+
+/// An array of fresh `[name, value]` pairs over the stored strings.
+fn pairs_array(params: *mut ObjectHeader) -> f64 {
+    let pairs = stored_pairs(params);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let handles: Vec<_> = pairs
+        .iter()
+        .map(|&(k, v)| (scope.root_nanbox_f64(k), scope.root_nanbox_f64(v)))
+        .collect();
+    let arr_h = scope.root_nanbox_f64(entries_value(js_array_alloc(pairs.len() as u32)));
+    for (k, v) in &handles {
+        let mut pair = js_array_alloc(2);
+        pair = js_array_push_f64(pair, k.get_nanbox_f64());
+        pair = js_array_push_f64(pair, v.get_nanbox_f64());
+        let arr = js_array_push_f64(
+            entries_array_of(arr_h.get_nanbox_f64()),
+            entries_value(pair),
+        );
+        arr_h.set_nanbox_f64(entries_value(arr));
+    }
+    arr_h.get_nanbox_f64()
+}
+
+/// An array of the stored names (`first`) or values.
+fn column_array(params: *mut ObjectHeader, first: bool) -> f64 {
+    let pairs = stored_pairs(params);
+    let mut arr = js_array_alloc(pairs.len() as u32);
+    for (k, v) in pairs {
+        arr = js_array_push_f64(arr, if first { k } else { v });
+    }
+    entries_value(arr)
+}
+
 /// Create a new URLSearchParams from a string
 /// js_url_search_params_new(init: *mut StringHeader) -> *mut ObjectHeader
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_new(
     init_str: *mut crate::StringHeader,
 ) -> *mut ObjectHeader {
@@ -403,7 +549,7 @@ pub extern "C" fn js_url_search_params_new(
 
 /// Create an empty URLSearchParams
 /// js_url_search_params_new_empty() -> *mut ObjectHeader
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_new_empty() -> *mut ObjectHeader {
     create_url_search_params_object(Vec::new())
 }
@@ -421,7 +567,7 @@ pub extern "C" fn js_url_search_params_new_empty() -> *mut ObjectHeader {
 /// (which only handles strings) — object inits got `js_get_string_pointer_unified`'d
 /// into an interpret-pointer-as-string read of garbage bytes (typed-local
 /// repro printed `"%00="`). Refs #575.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_new_any(init: f64) -> *mut ObjectHeader {
     let bits = init.to_bits();
     let jsval = crate::value::JSValue::from_bits(bits);
@@ -593,33 +739,28 @@ pub(crate) fn stringify_field_value(v: f64) -> String {
 
 /// Get a value by name
 /// js_url_search_params_get(params, name) -> *mut StringHeader (string or null)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_get(
     params: *mut ObjectHeader,
     name_value: f64,
 ) -> *mut crate::StringHeader {
     let name = coerce_search_param_arg(name_value);
-
-    let entries = get_url_search_params_entries(params);
-    for (key, value) in entries {
-        if key == name {
-            let bytes = value.as_bytes();
-            return js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-        }
-    }
-
-    // Return null pointer
-    std::ptr::null_mut()
+    stored_pairs(params)
+        .into_iter()
+        .find(|&(k, _)| stored_eq(k, &name))
+        .map_or(std::ptr::null_mut(), |(_, v)| {
+            crate::value::js_get_string_pointer_unified(v) as *mut crate::StringHeader
+        })
 }
 
 /// Check if a name exists
 /// js_url_search_params_has(params, name) -> f64 (boolean)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_has(params: *mut ObjectHeader, name_value: f64) -> f64 {
     let name = coerce_search_param_arg(name_value);
-
-    let entries = get_url_search_params_entries(params);
-    let found = entries.iter().any(|(key, _)| key == &name);
+    let found = stored_pairs(params)
+        .into_iter()
+        .any(|(k, _)| stored_eq(k, &name));
     if found {
         1.0
     } else {
@@ -629,7 +770,7 @@ pub extern "C" fn js_url_search_params_has(params: *mut ObjectHeader, name_value
 
 /// Set a value (replaces existing or adds new)
 /// js_url_search_params_set(params, name, value) -> void
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_set(
     params: *mut ObjectHeader,
     name_value: f64,
@@ -657,29 +798,12 @@ pub extern "C" fn js_url_search_params_set(
     if !replaced {
         next.push((name, value));
     }
-    let entries = next;
-
-    // Update the object with new entries
-    let mut entries_array = js_array_alloc(entries.len() as u32);
-    for (key, val) in entries {
-        let mut pair = js_array_alloc(2);
-        pair = js_array_push_f64(pair, create_string_f64(&key));
-        pair = js_array_push_f64(pair, create_string_f64(&val));
-        let pair_f64 = entries_value(pair);
-        entries_array = js_array_push_f64(entries_array, pair_f64);
-    }
-    let entries_f64 = entries_value(entries_array);
-    js_object_set_field_f64(
-        resolve_search_params_receiver(params),
-        URL_SEARCH_PARAMS_ENTRIES,
-        entries_f64,
-    );
-    unsafe { maybe_sync_params_to_owner(params) };
+    update_entries(params, next);
 }
 
 /// Append a value (adds even if name already exists)
 /// js_url_search_params_append(params, name, value) -> void
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_append(
     params: *mut ObjectHeader,
     name_value: f64,
@@ -691,55 +815,25 @@ pub extern "C" fn js_url_search_params_append(
     let mut entries = get_url_search_params_entries(params);
     entries.push((name, value));
 
-    // Update the object with new entries
-    let mut entries_array = js_array_alloc(entries.len() as u32);
-    for (key, val) in entries {
-        let mut pair = js_array_alloc(2);
-        pair = js_array_push_f64(pair, create_string_f64(&key));
-        pair = js_array_push_f64(pair, create_string_f64(&val));
-        let pair_f64 = entries_value(pair);
-        entries_array = js_array_push_f64(entries_array, pair_f64);
-    }
-    let entries_f64 = entries_value(entries_array);
-    js_object_set_field_f64(
-        resolve_search_params_receiver(params),
-        URL_SEARCH_PARAMS_ENTRIES,
-        entries_f64,
-    );
-    unsafe { maybe_sync_params_to_owner(params) };
+    update_entries(params, entries);
 }
 
 /// Delete all entries with a name
 /// js_url_search_params_delete(params, name) -> void
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_delete(params: *mut ObjectHeader, name_value: f64) {
     let name = coerce_search_param_arg(name_value);
 
     let mut entries = get_url_search_params_entries(params);
     entries.retain(|(key, _)| key != &name);
 
-    // Update the object with new entries
-    let mut entries_array = js_array_alloc(entries.len() as u32);
-    for (key, val) in entries {
-        let mut pair = js_array_alloc(2);
-        pair = js_array_push_f64(pair, create_string_f64(&key));
-        pair = js_array_push_f64(pair, create_string_f64(&val));
-        let pair_f64 = entries_value(pair);
-        entries_array = js_array_push_f64(entries_array, pair_f64);
-    }
-    let entries_f64 = entries_value(entries_array);
-    js_object_set_field_f64(
-        resolve_search_params_receiver(params),
-        URL_SEARCH_PARAMS_ENTRIES,
-        entries_f64,
-    );
-    unsafe { maybe_sync_params_to_owner(params) };
+    update_entries(params, entries);
 }
 
 /// Node 19+: `URLSearchParams.has(name, value)` returns true only when both
 /// the name and value match (exact string equality). The lowering only calls
 /// this helper when the second argument was actually present.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_has2(
     params: *mut ObjectHeader,
     name_value: f64,
@@ -747,8 +841,9 @@ pub extern "C" fn js_url_search_params_has2(
 ) -> f64 {
     let name = coerce_search_param_arg(name_value);
     let value = coerce_search_param_arg(value_value);
-    let entries = get_url_search_params_entries(params);
-    let found = entries.iter().any(|(k, v)| k == &name && v == &value);
+    let found = stored_pairs(params)
+        .into_iter()
+        .any(|(k, v)| stored_eq(k, &name) && stored_eq(v, &value));
     if found {
         1.0
     } else {
@@ -759,7 +854,7 @@ pub extern "C" fn js_url_search_params_has2(
 /// Node 19+: `URLSearchParams.delete(name, value)` — drops only entries
 /// matching BOTH the name and value (exact string equality). The lowering only
 /// calls this helper when the second argument was actually present.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_delete2(
     params: *mut ObjectHeader,
     name_value: f64,
@@ -774,28 +869,14 @@ pub extern "C" fn js_url_search_params_delete2(
         }
         v != &value_filter
     });
-    let mut entries_array = js_array_alloc(entries.len() as u32);
-    for (key, val) in entries {
-        let mut pair = js_array_alloc(2);
-        pair = js_array_push_f64(pair, create_string_f64(&key));
-        pair = js_array_push_f64(pair, create_string_f64(&val));
-        let pair_f64 = entries_value(pair);
-        entries_array = js_array_push_f64(entries_array, pair_f64);
-    }
-    let entries_f64 = entries_value(entries_array);
-    js_object_set_field_f64(
-        resolve_search_params_receiver(params),
-        URL_SEARCH_PARAMS_ENTRIES,
-        entries_f64,
-    );
-    unsafe { maybe_sync_params_to_owner(params) };
+    update_entries(params, entries);
 }
 
 /// Issue #650: `URLSearchParams.size` getter — returns the number of
 /// entries (key/value pairs) currently stored. Reads the length of the
 /// entries ArrayHeader directly; null receiver / missing array
 /// returns 0.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_size(params: *mut ObjectHeader) -> i32 {
     if params.is_null() {
         return 0;
@@ -811,7 +892,7 @@ pub extern "C" fn js_url_search_params_size(params: *mut ObjectHeader) -> i32 {
 
 /// Convert to query string
 /// js_url_search_params_to_string(params: *mut ObjectHeader) -> *mut StringHeader (raw string pointer)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_to_string(
     params: *mut ObjectHeader,
 ) -> *mut crate::StringHeader {
@@ -835,64 +916,32 @@ pub extern "C" fn js_url_search_params_to_string(
 /// to lower direct iteration `for (const [k, v] of params)` (refs #575). The
 /// pair arrays expose strings, so the destructure `[k, v]` reads them with
 /// the standard array-element path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_entries_arr(params: *mut ObjectHeader) -> f64 {
-    let entries = get_url_search_params_entries(params);
-    let mut arr = js_array_alloc(entries.len() as u32);
-    for (k, v) in entries {
-        let mut pair = js_array_alloc(2);
-        pair = js_array_push_f64(pair, create_string_f64(&k));
-        pair = js_array_push_f64(pair, create_string_f64(&v));
-        // Inline NaN-box the pair pointer with POINTER_TAG so for-of
-        // destructure reads the array via `js_array_get_f64` correctly.
-        let pair_bits = 0x7FFD_0000_0000_0000u64 | ((pair as u64) & 0x0000_FFFF_FFFF_FFFF);
-        arr = js_array_push_f64(arr, f64::from_bits(pair_bits));
-    }
-    f64::from_bits(0x7FFD_0000_0000_0000u64 | ((arr as u64) & 0x0000_FFFF_FFFF_FFFF))
+    pairs_array(params)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_keys_arr(params: *mut ObjectHeader) -> f64 {
-    let entries = get_url_search_params_entries(params);
-    let mut arr = js_array_alloc(entries.len() as u32);
-    for (k, _) in entries {
-        arr = js_array_push_f64(arr, create_string_f64(&k));
-    }
-    f64::from_bits(0x7FFD_0000_0000_0000u64 | ((arr as u64) & 0x0000_FFFF_FFFF_FFFF))
+    column_array(params, true)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_values_arr(params: *mut ObjectHeader) -> f64 {
-    let entries = get_url_search_params_entries(params);
-    let mut arr = js_array_alloc(entries.len() as u32);
-    for (_, v) in entries {
-        arr = js_array_push_f64(arr, create_string_f64(&v));
-    }
-    f64::from_bits(0x7FFD_0000_0000_0000u64 | ((arr as u64) & 0x0000_FFFF_FFFF_FFFF))
+    column_array(params, false)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_sort(params: *mut ObjectHeader) {
     let mut entries = get_url_search_params_entries(params);
-    crate::cold_sort::sort_by(&mut entries, |a, b| a.0.cmp(&b.0));
-    let mut entries_array = js_array_alloc(entries.len() as u32);
-    for (key, val) in entries {
-        let mut pair = js_array_alloc(2);
-        pair = js_array_push_f64(pair, create_string_f64(&key));
-        pair = js_array_push_f64(pair, create_string_f64(&val));
-        let pair_f64 = entries_value(pair);
-        entries_array = js_array_push_f64(entries_array, pair_f64);
-    }
-    let entries_f64 = entries_value(entries_array);
-    js_object_set_field_f64(
-        resolve_search_params_receiver(params),
-        URL_SEARCH_PARAMS_ENTRIES,
-        entries_f64,
-    );
-    unsafe { maybe_sync_params_to_owner(params) };
+    // Stable, by the names' UTF-16 code units.
+    crate::cold_sort::sort_by(&mut entries, |a, b| {
+        a.0.encode_utf16().cmp(b.0.encode_utf16())
+    });
+    update_entries(params, entries);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_for_each(
     params: *mut ObjectHeader,
     callback: f64,
@@ -926,7 +975,7 @@ pub extern "C" fn js_url_search_params_for_each(
 
 /// Get all values for a name
 /// js_url_search_params_get_all(params, name) -> f64 (array)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_get_all(params: *mut ObjectHeader, name_value: f64) -> f64 {
     let name = coerce_search_param_arg(name_value);
 
@@ -1039,39 +1088,38 @@ fn throw_invalid_search_params_this() -> ! {
     crate::exception::throw_core(crate::error::CoreError::type_error(msg));
 }
 
-fn search_params_proto_call(name: &str, this: crate::closure::JsThis, args: &[f64]) -> f64 {
+fn search_params_proto_call(method: Method, this: crate::closure::JsThis, args: &[f64]) -> f64 {
     let Some(params) = search_params_of(this.as_f64()) else {
         throw_invalid_search_params_this();
     };
-    url_search_params_dynamic_call(params, name, args.as_ptr(), args.len())
-        .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
+    call_method(params, method, args.as_ptr(), args.len())
 }
 
 macro_rules! search_params_proto_method {
-    ($($fn_name:ident = $name:literal ($($arg:ident),*);)*) => {$(
+    ($($fn_name:ident = $method:ident ($($arg:ident),*);)*) => {$(
         pub(crate) extern "C" fn $fn_name(
             _closure: *const crate::closure::ClosureHeader,
             this: crate::closure::JsThis,
             $($arg: f64,)*
         ) -> f64 {
-            search_params_proto_call($name, this, &[$($arg),*])
+            search_params_proto_call(Method::$method, this, &[$($arg),*])
         }
     )*};
 }
 
 search_params_proto_method! {
-    usp_proto_append = "append"(name, value);
-    usp_proto_delete = "delete"(name, value);
-    usp_proto_entries = "entries"();
-    usp_proto_for_each = "forEach"(callback, this_arg);
-    usp_proto_get = "get"(name);
-    usp_proto_get_all = "getAll"(name);
-    usp_proto_has = "has"(name, value);
-    usp_proto_keys = "keys"();
-    usp_proto_set = "set"(name, value);
-    usp_proto_sort = "sort"();
-    usp_proto_to_string = "toString"();
-    usp_proto_values = "values"();
+    usp_proto_append = Append(name, value);
+    usp_proto_delete = Delete(name, value);
+    usp_proto_entries = Entries();
+    usp_proto_for_each = ForEach(callback, this_arg);
+    usp_proto_get = Get(name);
+    usp_proto_get_all = GetAll(name);
+    usp_proto_has = Has(name, value);
+    usp_proto_keys = Keys();
+    usp_proto_set = Set(name, value);
+    usp_proto_sort = Sort();
+    usp_proto_to_string = ToString();
+    usp_proto_values = Values();
 }
 
 /// `get URLSearchParams.prototype.size`.
@@ -1107,43 +1155,54 @@ pub(crate) fn try_url_search_params_dynamic_dispatch(
     args_ptr: *const f64,
     args_len: usize,
 ) -> Option<f64> {
-    if !matches!(
-        method_name,
-        "append"
-            | "set"
-            | "get"
-            | "has"
-            | "delete"
-            | "toString"
-            | "entries"
-            | "keys"
-            | "values"
-            | "getAll"
-            | "sort"
-            | "forEach"
-    ) {
-        return None;
-    }
+    let method = Method::of(method_name)?;
     let params = search_params_of(object)?;
-    url_search_params_dynamic_call(params, method_name, args_ptr, args_len)
+    Some(call_method(params, method, args_ptr, args_len))
 }
 
-/// The array iterator object over an eager view array (a boxed array).
-fn iterator_over(view: f64) -> f64 {
-    let array = (view.to_bits() & crate::value::POINTER_MASK) as *const crate::array::ArrayHeader;
-    if array.is_null() {
-        return view;
+/// The URLSearchParams.prototype methods.
+#[derive(Clone, Copy)]
+pub(crate) enum Method {
+    Append,
+    Set,
+    Get,
+    Has,
+    Delete,
+    ToString,
+    Entries,
+    Keys,
+    Values,
+    GetAll,
+    Sort,
+    ForEach,
+}
+
+impl Method {
+    fn of(name: &str) -> Option<Self> {
+        Some(match name {
+            "append" => Self::Append,
+            "set" => Self::Set,
+            "get" => Self::Get,
+            "has" => Self::Has,
+            "delete" => Self::Delete,
+            "toString" => Self::ToString,
+            "entries" => Self::Entries,
+            "keys" => Self::Keys,
+            "values" => Self::Values,
+            "getAll" => Self::GetAll,
+            "sort" => Self::Sort,
+            "forEach" => Self::ForEach,
+            _ => return None,
+        })
     }
-    let iterator = crate::array::js_array_values_iter_obj(array);
-    f64::from_bits(crate::value::JSValue::pointer(iterator as usize as *const u8).bits())
 }
 
-pub(crate) fn url_search_params_dynamic_call(
+fn call_method(
     params: *mut ObjectHeader,
-    name: &str,
+    method: Method,
     args_ptr: *const f64,
     args_len: usize,
-) -> Option<f64> {
+) -> f64 {
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
     let arg = |i: usize| -> f64 {
         if !args_ptr.is_null() && i < args_len {
@@ -1152,26 +1211,24 @@ pub(crate) fn url_search_params_dynamic_call(
             undefined
         }
     };
-    Some(match name {
-        "append" => {
+    match method {
+        Method::Append => {
             js_url_search_params_append(params, arg(0), arg(1));
             undefined
         }
-        "set" => {
+        Method::Set => {
             js_url_search_params_set(params, arg(0), arg(1));
             undefined
         }
-        "get" => {
-            let wanted = coerce_search_param_arg(arg(0));
-            match get_url_search_params_entries(params)
-                .into_iter()
-                .find(|(k, _)| *k == wanted)
-            {
-                Some((_, v)) => create_string_f64(&v),
-                None => f64::from_bits(crate::value::TAG_NULL),
+        Method::Get => {
+            let found = js_url_search_params_get(params, arg(0));
+            if found.is_null() {
+                f64::from_bits(crate::value::TAG_NULL)
+            } else {
+                crate::value::js_nanbox_string(found as i64)
             }
         }
-        "has" => {
+        Method::Has => {
             // Node 19+: `has(name, value)` matches on BOTH when a second
             // argument is present.
             let hit = if args_len >= 2 && arg(1).to_bits() != crate::value::TAG_UNDEFINED {
@@ -1185,7 +1242,7 @@ pub(crate) fn url_search_params_dynamic_call(
                 f64::from_bits(crate::value::TAG_FALSE)
             }
         }
-        "delete" => {
+        Method::Delete => {
             if args_len >= 2 && arg(1).to_bits() != crate::value::TAG_UNDEFINED {
                 js_url_search_params_delete2(params, arg(0), arg(1));
             } else {
@@ -1193,41 +1250,39 @@ pub(crate) fn url_search_params_dynamic_call(
             }
             undefined
         }
-        "toString" => {
-            let entries = get_url_search_params_entries(params);
-            let joined = entries
-                .iter()
-                .map(|(k, v)| format!("{}={}", url_encode(k), url_encode(v)))
-                .collect::<Vec<_>>()
-                .join("&");
-            create_string_f64(&joined)
+        Method::ToString => {
+            create_string_f64(&serialize_entries(&get_url_search_params_entries(params)))
         }
-        // mysql2's `parseUrl` iterates `url.searchParams` and Node code
-        // commonly calls `.entries()` / `.getAll()` on dynamic receivers.
-        // WHATWG: entries/keys/values (and [Symbol.iterator]) return an
-        // iterator, not an array — callers drive it with `.next()`. Each one
-        // walks a snapshot of the list with the standard array iterator
-        // object, which is itself iterable, so for-of/spread/Array.from over
-        // the result keep working.
-        "entries" => iterator_over(js_url_search_params_entries_arr(params)),
-        "keys" => iterator_over(js_url_search_params_keys_arr(params)),
-        "values" => iterator_over(js_url_search_params_values_arr(params)),
-        "getAll" => {
+        // WHATWG: entries/keys/values (and [Symbol.iterator], the same
+        // function as entries) return a URLSearchParams Iterator over the
+        // live list.
+        Method::Entries => super::search_params_iter::url_search_params_iterator(
+            params,
+            super::search_params_iter::KIND_ENTRIES,
+        ),
+        Method::Keys => super::search_params_iter::url_search_params_iterator(
+            params,
+            super::search_params_iter::KIND_KEYS,
+        ),
+        Method::Values => super::search_params_iter::url_search_params_iterator(
+            params,
+            super::search_params_iter::KIND_VALUES,
+        ),
+        Method::GetAll => {
             // The FFI helper returns RAW pointer bits (the static lowering
             // boxes them); re-box for the dynamic call path.
             let raw = js_url_search_params_get_all(params, arg(0));
             crate::value::js_nanbox_pointer(f64::to_bits(raw).cast_signed())
         }
-        "sort" => {
+        Method::Sort => {
             js_url_search_params_sort(params);
             undefined
         }
-        "forEach" => {
+        Method::ForEach => {
             js_url_search_params_for_each(params, arg(0), arg(1));
             undefined
         }
-        _ => return None,
-    })
+    }
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@
 //! Produces textual LLVM IR (`.ll`) from Perry's HIR, then shells out to
 //! `clang -c` to build an object file linked against `libperry_runtime.a`.
 //! This is Perry's sole native code generation backend (since v0.5.0).
+#![deny(unsafe_op_in_unsafe_fn)]
 
 /// The Android API level Perry compiles and links for (the NDK `<triple><api>`
 /// spelling, the versioned LLVM triple, the app templates' `minSdk`). 29
@@ -166,7 +167,11 @@ pub use layout_desc::create_families::{
     name_computed_class_fields, program_proto_exports, program_proto_exports_key,
     set_program_proto_exports,
 };
-pub use proto_constants::{program_proto_census_key, set_program_proto_census};
+pub use expr::array_proto_guard::{program_array_chain_facts_key, set_program_array_chain_facts};
+pub use proto_constants::{
+    program_proto_census_key, program_shadow_writes_key, set_program_proto_census,
+    set_program_shadow_writes, ClassShadowWrites,
+};
 // #11394: whole-program set of methods written onto a builtin prototype.
 pub use lower_call::property_get::patched_proto::{
     program_patched_proto_methods, set_program_patched_proto_methods,

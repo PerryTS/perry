@@ -7,7 +7,7 @@ use objc2::msg_send;
 use objc2_app_kit::NSOpenPanel;
 use objc2_foundation::{MainThreadMarker, NSArray, NSString};
 
-extern "C" {
+unsafe extern "C" {
     fn js_run_stdlib_pump();
     fn js_promise_run_microtasks() -> i32;
     fn js_nanbox_get_pointer(value: f64) -> i64;

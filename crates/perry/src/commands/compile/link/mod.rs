@@ -243,7 +243,7 @@ mod node_api_symbol_inventory_tests {
         ]
         .join("\n");
         let export_re = perry_perex::tooling::Regex::new(
-            r#"(?s)#\[no_mangle\]\s*pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+((?:napi|node_api)_[A-Za-z0-9_]+)"#,
+            r#"(?s)#\[unsafe\(no_mangle\)\]\s*pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+((?:napi|node_api)_[A-Za-z0-9_]+)"#,
         )
         .unwrap();
         let source_exports = export_re
@@ -260,7 +260,7 @@ mod node_api_symbol_inventory_tests {
     fn perry_c_inventory_matches_exported_runtime_functions() {
         let source = include_str!("../../../../../perry-runtime/src/embedded.rs");
         let export_re = perry_perex::tooling::Regex::new(
-            r#"(?s)#\[no_mangle\]\s*pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+(perry_[A-Za-z0-9_]+)"#,
+            r#"(?s)#\[unsafe\(no_mangle\)\]\s*pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+(perry_[A-Za-z0-9_]+)"#,
         )
         .unwrap();
         let source_exports = export_re
@@ -851,11 +851,11 @@ mod link_input_env_tests {
     #[test]
     fn link_inputs_split_on_whitespace_and_default_to_empty() {
         const NAME: &str = "PERRY_TEST_LINK_INPUT_SPLIT_ONLY";
-        std::env::remove_var(NAME);
+        unsafe { std::env::remove_var(NAME) };
         assert!(split_link_env(NAME).is_empty());
-        std::env::set_var(NAME, "  a.o\t-Wl,-x  b.o\n");
+        unsafe { std::env::set_var(NAME, "  a.o\t-Wl,-x  b.o\n") };
         assert_eq!(split_link_env(NAME), ["a.o", "-Wl,-x", "b.o"]);
-        std::env::remove_var(NAME);
+        unsafe { std::env::remove_var(NAME) };
     }
 }
 

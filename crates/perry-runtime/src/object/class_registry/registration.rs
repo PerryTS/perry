@@ -84,7 +84,7 @@ pub(crate) fn invalidate_class_string_member_order_bytes(
 /// Record the ClassBody position of a non-computed string-keyed method or
 /// accessor. Codegen emits this beside the existing dispatch registration;
 /// computed keys record the same metadata after runtime ToPropertyKey.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_class_string_member_order(
     class_id: i64,
     name_ptr: *const u8,
@@ -512,7 +512,7 @@ pub unsafe extern "C" fn js_register_class_setter(
 /// appear on `C.prototype` or instances. The read/write dispatch already
 /// consults `CLASS_STATIC_ACCESSORS` (`class_static_accessor_getter_value` /
 /// `class_static_accessor_setter_apply`); this populates it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_class_static_getter(
     class_id: i64,
     name_ptr: *const u8,
@@ -523,7 +523,7 @@ pub unsafe extern "C" fn js_register_class_static_getter(
 }
 
 /// Register a `static set name(v)` accessor. See `js_register_class_static_getter`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_class_static_setter(
     class_id: i64,
     name_ptr: *const u8,
@@ -555,7 +555,7 @@ static KEEP_REGISTER_STATIC_SETTER: unsafe extern "C" fn(i64, *const u8, i64, i6
 
 /// Record the spec `.length` (params before the first default/rest) for a class
 /// method or accessor. Codegen emits one call per method at module init.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_class_method_bind_length(
     class_id: i64,
     name_ptr: *const u8,
@@ -586,7 +586,7 @@ static KEEP_REGISTER_METHOD_BIND_LENGTH: unsafe extern "C" fn(i64, *const u8, i6
 
 /// Record the spec `.length` for a STATIC method (params before the first
 /// default/rest). Codegen emits one call per static method at module init.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_class_static_method_bind_length(
     class_id: i64,
     name_ptr: *const u8,

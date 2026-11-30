@@ -701,9 +701,9 @@ function buildImports() {
       // class_set_method(class_id_str, method_name_str, func_table_idx, proto_kind)
       class_set_method: (classId, methodName, funcIdx, protoKind) => {
         const cls = getString(classId);
+        const name = getString(methodName);
         if (!classMethodTable[cls]) classMethodTable[cls] = {};
-        classMethodTable[cls][getString(methodName)] = funcIdx | 0;
-        if (protoKind) __methodProtoKinds.set(funcIdx | 0, protoKind | 0);
+        classMethodTable[cls][name] = new __FnInfo(name, 0, protoKind, funcIdx);
       },
       // class_call_method(handle, method_name_id, args_array_handle) -> result
       // method_name_id is a plain f64 string table index (not NaN-boxed).
@@ -717,7 +717,7 @@ function buildImports() {
           while (cls) {
             const methods = classMethodTable[cls];
             if (methods && mname in methods) {
-              const fn = wasmInstance?.exports.__indirect_function_table?.get(methods[mname]);
+              const fn = wasmInstance?.exports.__indirect_function_table?.get(methods[mname].funcIdx);
               if (fn) {
                 const args = getHandle(argsHandle) || [];
                 // Pad for omitted TS optional params (Issue #1035).
@@ -1667,16 +1667,42 @@ class __PerryClosure {
   static is(v) {
     return typeof v === 'object' && v !== null && #brand in v;
   }
-  // Its index in `__fnKindProtos`: private, so no program property can change it.
-  #protoKind;
+  // Its function's `__FnInfo`: private, so no program property can change it.
+  #info;
   // Non-enumerable, so `for...in` and `Object.keys` see only a closure's own properties.
-  constructor(funcIdx, captureCount, protoKind) {
+  constructor(funcIdx, captureCount, info) {
     __defineHidden(this, 'funcIdx', funcIdx);
     __defineHidden(this, 'captures', new Array(captureCount | 0));
-    this.#protoKind = protoKind | 0;
+    this.#info = info;
   }
   static protoKindOf(closure) {
-    return #protoKind in closure ? closure.#protoKind : 0;
+    return #info in closure ? closure.#info?.protoKind ?? 0 : 0;
+  }
+  // A closure without a record (none was emitted for its function) keeps `new`.
+  static isConstructor(closure) {
+    return #info in closure ? closure.#info?.constructible ?? true : false;
+  }
+  // A closure reads its function's name and length from the record it points at.
+  get name() {
+    return #info in this ? this.#info?.name : undefined;
+  }
+  get length() {
+    return #info in this ? this.#info?.length : undefined;
+  }
+}
+// A compiled function's own facts. `fn_info` makes a declaration's or closure's once when
+// the program starts, and every closure of the function points at it. A class member's is
+// made by its registration and held by its class's method table or template, with the
+// member's table index.
+class __FnInfo {
+  constructor(name, length, protoKind, funcIdx, constructible = false) {
+    this.name = name;
+    this.length = length;
+    this.protoKind = protoKind | 0;
+    this.funcIdx = funcIdx | 0;
+    // `new` may make an instance: not an arrow, a method, or an async or generator function.
+    this.constructible = constructible;
+    Object.freeze(this);
   }
 }
 // A function expression whose body reads its own `this`: its body takes the
@@ -1685,6 +1711,8 @@ class __PerryReceiverClosure extends __PerryClosure {}
 let __closureReceiver;
 // One value per function declaration, keyed by its table index (`function_value`).
 const __functionValues = new Map();
+// One namespace object per source module, keyed by its module index (`module_namespace`).
+const __moduleNamespaces = new Map();
 function __isPerryClosure(v) {
   return __PerryClosure.is(v);
 }
@@ -1701,6 +1729,7 @@ function __callClosureMethod(closure, receiver, args) {
 function __typeOf(v) {
   return __isPerryClosure(v) ? 'function' : typeof v;
 }
+
 // The prototype a function of each kind has: plain, async, generator, async generator.
 const __fnKindProtos = [
   Function.prototype,
@@ -1708,8 +1737,6 @@ const __fnKindProtos = [
   Object.getPrototypeOf(function* () {}),
   Object.getPrototypeOf(async function* () {}),
 ];
-// A compiled method's `__fnKindProtos` index by table index, when not plain.
-const __methodProtoKinds = new Map();
 // A host function standing for a function of `kind` has that kind's prototype.
 function __withKindProto(fn, kind) {
   if (kind) Object.setPrototypeOf(fn, __fnKindProtos[kind]);
@@ -1722,7 +1749,8 @@ function __programPrototype(obj, proto) {
     : proto;
 }
 
-// Class method/static/parent tables
+// Class method/static/parent tables. A class's instance methods: name -> the method's
+// `__FnInfo` (`class_set_method`, `class_define_computed`).
 const classMethodTable = {};
 // A class's named and computed instance accessors, and its named static ones: key ->
 // { get, set } function table indices, -1 for none (`class_set_accessor`).
@@ -1731,7 +1759,7 @@ const classStaticAccessorTable = Object.create(null);
 // The resolved keys of a class's computed fields (`__perry_computed_field_key_*`, see
 // `lower_class_prop`); its static fields are properties of its class value.
 const classStaticTable = {};
-// A class's named static methods: name -> function table index (`class_set_static_method`).
+// A class's named static methods: name -> the method's `__FnInfo` (`class_set_static_method`).
 // Null-prototype, so a method named `__proto__` is an own entry.
 const classStaticMethodTable = Object.create(null);
 const classParentTable = {};
@@ -1931,6 +1959,7 @@ function __classCtor(className, ctorIdx, caps, base, init = 0) {
     return result !== null && (typeof result === 'object' || typeof result === 'function') ? result : self;
   };
   Object.defineProperty(ctor, 'name', { value: className });
+  Object.defineProperty(ctor, 'length', { value: ctorIdx < 0 ? 0 : __classTemplate(className).ctor?.length ?? 0 });
   // Host `instanceof` walks the class table as class_instanceof does; an instance of
   // an evaluated template answers for its evaluation, as class_instanceof_value does.
   Object.defineProperty(ctor, Symbol.hasInstance, {
@@ -1968,8 +1997,8 @@ function __classCtor(className, ctorIdx, caps, base, init = 0) {
   }
   // Own named static members only: an inherited one is found along [[Prototype]]
   // (`__linkClassParent`), where a nearer static field shadows it.
-  for (const [m, idx] of Object.entries(classStaticMethodTable[className] || {})) {
-    __defineHidden(ctor, m, evaluated ? __classStaticMethodFn(className, m, idx, ctor) : __classStaticMethodValue(className, m));
+  for (const [m, info] of Object.entries(classStaticMethodTable[className] || {})) {
+    __defineHidden(ctor, m, evaluated ? __classStaticMethodFn(className, m, info, ctor) : __classStaticMethodValue(className, m));
   }
   for (const [key, { get, set }] of Object.entries(classStaticAccessorTable[className] || {})) {
     __defineAccessor(ctor, key, get, set, evaluated ? ctor : undefined);
@@ -2005,11 +2034,13 @@ function __isInternalKey(obj, key) {
   return __isComputedKeySlot(key) && __perryClassCtors.has(obj)
     && !__reflectApply(Object.prototype.propertyIsEnumerable, obj, [key]);
 }
+// A class's template, by name: its first evaluation, capture slots, prototype, fields,
+// and its constructor's `__FnInfo` (`class_set_ctor`).
 const __classTemplates = new Map();
 let __classEnvCall = null;
 function __classTemplate(className) {
   let t = __classTemplates.get(className);
-  if (!t) __classTemplates.set(className, (t = { first: undefined, slots: [], proto: undefined, fields: new Set() }));
+  if (!t) __classTemplates.set(className, (t = { first: undefined, slots: [], proto: undefined, fields: new Set(), ctor: undefined }));
   return t;
 }
 function __classEvaluate(className, ctorIdx, caps, base, init) {
@@ -2053,9 +2084,9 @@ function __defineHidden(target, key, value) {
 // the receiver it is called with is armed for that one method, which takes it on
 // entry (`class_static_method_this`), so a direct `C.m()` it makes sees `C`.
 // `evaluation`, a class expression's evaluation, supplies its captures.
-function __classStaticMethodFn(template, name, funcIdx, evaluation) {
+function __classStaticMethodFn(template, name, info, evaluation) {
   const fn = function (...args) {
-    const impl = wasmInstance.exports.__indirect_function_table.get(funcIdx);
+    const impl = wasmInstance.exports.__indirect_function_table.get(info.funcIdx);
     const bits = args.map(__jsValueToBits);
     const outerThis = __classStaticThis;
     const outerCall = __classEnvCall;
@@ -2069,14 +2100,15 @@ function __classStaticMethodFn(template, name, funcIdx, evaluation) {
     }
   };
   Object.defineProperty(fn, 'name', { value: name });
+  Object.defineProperty(fn, 'length', { value: info.length });
   __classMethodFns.add(fn);
-  return __withKindProto(fn, __methodProtoKinds.get(funcIdx));
+  return __withKindProto(fn, info.protoKind);
 }
 // The i64 entry an array bridge calls for `cb`: a Perry closure's compiled function
-// after its captures, or a class method value with no table entry of its own through
-// its host wrapper, which supplies its `this` and class evaluation.
+// after its captures, or a host function (a class method value, a bound function) called
+// with the values, which supplies its own `this` and class evaluation.
 function __arrayCallback(cb) {
-  if (typeof cb === 'function' && cb.funcIdx === undefined && __classMethodFns.has(cb)) {
+  if (typeof cb === 'function' && cb.funcIdx === undefined) {
     return (...bits) => __jsValueToBits(cb(...bits.map(__bitsToJsValue)));
   }
   if (!cb || typeof cb.funcIdx === 'undefined' || !wasmInstance) return undefined;
@@ -2133,15 +2165,16 @@ function __classAccessorPair(table, className, key, computed) {
 // A computed member (`RegisterClassComputedMethod` / `...Accessor`). An instance
 // member goes in the template's method table, so every evaluation's instances
 // dispatch it; a static one is a property of the class value.
-function __classDefineComputed(className, ctorIdx, key, kind, isStatic, a, b, protoKind) {
+function __classDefineComputed(className, ctorIdx, key, kind, isStatic, a, b, info) {
   const evaluation = __classDefiningOf(className);
-  if (protoKind) __methodProtoKinds.set(a, protoKind);
   if (isStatic) {
     const target = evaluation || __classRef(className, ctorIdx);
     if (kind === 0) {
       const fn = function (...args) { return __classMemberCall(a, evaluation, this, args); };
+      Object.defineProperty(fn, 'name', { value: __methodKeyName(key) });
+      Object.defineProperty(fn, 'length', { value: info.length });
       __classMethodFns.add(fn);
-      __defineHidden(target, key, __withKindProto(fn, protoKind));
+      __defineHidden(target, key, __withKindProto(fn, info.protoKind));
       return;
     }
     __defineAccessor(target, key, a, b, evaluation);
@@ -2149,7 +2182,7 @@ function __classDefineComputed(className, ctorIdx, key, kind, isStatic, a, b, pr
   }
   const methods = (classMethodTable[className] ||= {});
   if (kind === 0) {
-    methods[key] = a;
+    methods[key] = info;
     if (evaluation) __defineHidden(evaluation.prototype, key, __classMethodValue(className, key, evaluation));
     // A prototype made before this member was defined gets it too.
     const proto = __classTemplate(className).proto;
@@ -2264,6 +2297,10 @@ const __missingWellKnownSymbols = Object.create(null);
 
 // The bridge tables have no prototype: mem_call indexes them by a call site's method name,
 // and `o.isPrototypeOf(x)` must fall through to __classDispatch, not find Object.prototype's.
+// The receivers the array bridges walk (`indexOf`, `map`, `join`, ...): an array or a
+// typed array, whose own method then runs with the typed array's semantics.
+const __arrayOrTyped = (v) => Array.isArray(v) || (ArrayBuffer.isView(v) && !(v instanceof DataView));
+
 const __memDispatch = {
   __proto__: null,
   // `()` asks only whether array iteration is patched; `(value[, packed])` whether
@@ -2350,7 +2387,10 @@ const __memDispatch = {
   string_eq: (a, b) => a === b ? 1 : 0,
   string_len: (val) => {
     if (typeof val === 'string') return val.length;
+    // A typed array's own `length` (a DataView has none, so it reads undefined).
+    if (ArrayBuffer.isView(val)) return val.length;
     if (Array.isArray(val)) return val.length;
+    if (typeof val === 'function' || __isPerryClosure(val)) return val.length;
     return 0;
   },
   jsvalue_to_string: (val) => String(val),
@@ -2411,6 +2451,28 @@ const __memDispatch = {
   is_null_or_undefined: (val) => (val === null || val === undefined) ? 1 : 0,
   // SameValue: NaN is itself and 0 is not -0, unlike `===`.
   object_is: (a, b) => Object.is(a, b),
+  // `import * as ns` used as a value: the source module's exports sorted on a null
+  // prototype, tagged `Module`, not extensible. `values` pairs each export with its
+  // value and `globals` each promoted-let export with its wasm global, read on every
+  // access so the binding stays live.
+  module_namespace: (id, values, globals) => {
+    let ns = __moduleNamespaces.get(id);
+    if (ns) return ns;
+    ns = Object.create(null);
+    const members = [...values, ...globals.map(([key, g]) => [key, undefined, g])];
+    for (const [key, value, g] of members.sort(([a], [b]) => (a < b ? -1 : 1))) {
+      if (g !== undefined) {
+        const cell = wasmInstance.exports[`__wasm_global_${g}`];
+        Object.defineProperty(ns, key, { get: () => toJsValue(u64ToF64(cell.value)), enumerable: true });
+      } else {
+        // Not writable, as an importer cannot assign an export.
+        Object.defineProperty(ns, key, { value, enumerable: true });
+      }
+    }
+    Object.defineProperty(ns, Symbol.toStringTag, { value: 'Module' });
+    __moduleNamespaces.set(id, Object.preventExtensions(ns));
+    return ns;
+  },
 
   // Objects — args are plain JS values (obj is the object itself, key is a string, etc.)
   object_new: () => ({}),
@@ -2497,6 +2559,30 @@ const __memDispatch = {
     return false;
   },
   reflect_own_keys: (obj) => Reflect.ownKeys(obj).filter(k => !__isInternalKey(obj, k)),
+  // An omitted receiver arrives as `undefined` and means the target.
+  reflect_get: (obj, key, receiver) => {
+    if (!__holdsProperties(obj)) return Reflect.get(obj, key);
+    const k = __memDispatch.to_property_key(key);
+    let holder = obj;
+    if (k === 'funcIdx' || k === 'captures') {
+      while (holder !== null && !__memDispatch.object_has_own(holder, k)) holder = Reflect.getPrototypeOf(holder);
+      if (holder === null) return undefined;
+    }
+    return Reflect.get(holder, k, receiver === undefined ? obj : receiver);
+  },
+  reflect_set: (obj, key, value, receiver) => {
+    if (!__holdsProperties(obj)) return Reflect.set(obj, key, value);
+    const k = __memDispatch.to_property_key(key);
+    return Reflect.set(obj, k, value, receiver === undefined ? obj : receiver);
+  },
+  reflect_delete_property: (obj, key) => {
+    if (!__holdsProperties(obj)) return Reflect.deleteProperty(obj, key);
+    const k = __memDispatch.to_property_key(key);
+    return __isInternalKey(obj, k) || Reflect.deleteProperty(obj, k);
+  },
+  reflect_is_extensible: (obj) => Reflect.isExtensible(obj),
+  reflect_prevent_extensions: (obj) => Reflect.preventExtensions(obj),
+  reflect_set_prototype_of: (obj, proto) => Reflect.setPrototypeOf(obj, proto),
   reflect_get_own_property_descriptor: (obj, key) => __holdsProperties(obj)
     ? __memDispatch.object_get_own_property_descriptor(obj, key)
     : Reflect.getOwnPropertyDescriptor(obj, key),
@@ -2604,12 +2690,7 @@ const __memDispatch = {
   },
   array_set: (arr, index, value) => { if (Array.isArray(arr)) arr[typeof index === 'number' ? index : index] = value; },
   array_length: (arr) => Array.isArray(arr) ? arr.length : 0,
-  array_slice: (arr, start, end) => {
-    if (!Array.isArray(arr)) return [];
-    const s = typeof start === 'number' ? start : 0;
-    const e = end === undefined ? undefined : (typeof end === 'number' ? end : end);
-    return arr.slice(s, e);
-  },
+  array_slice: (arr, start, end) => (__arrayOrTyped(arr) ? arr.slice(start, end) : []),
   array_splice: (arr, start, deleteCount, ...items) => {
     if (!Array.isArray(arr)) return [];
     const s = typeof start === 'number' ? start : 0;
@@ -2623,16 +2704,16 @@ const __memDispatch = {
   // The host join owns element conversion (nested arrays, nullish elements) and the
   // separator's: an undefined one is ",", not "undefined".
   array_join: (arr, separator) => {
-    if (!Array.isArray(arr)) return '';
+    if (!__arrayOrTyped(arr)) return '';
     return arr.join(separator);
   },
-  array_index_of: (arr, value, fromIndex) => { if (!Array.isArray(arr)) return -1; return arr.indexOf(value, fromIndex); },
-  array_includes: (arr, value, fromIndex) => { if (!Array.isArray(arr)) return 0; return arr.includes(value, fromIndex) ? 1 : 0; },
+  array_index_of: (arr, value, fromIndex) => { if (!__arrayOrTyped(arr)) return -1; return arr.indexOf(value, fromIndex); },
+  array_includes: (arr, value, fromIndex) => { if (!__arrayOrTyped(arr)) return 0; return arr.includes(value, fromIndex) ? 1 : 0; },
   // fromIndex goes through only when the call passes one: an explicit `undefined`
   // searches from index 0, not from the end.
-  array_last_index_of: (arr, value, ...fromIndex) => Array.isArray(arr) ? arr.lastIndexOf(value, ...fromIndex) : -1,
+  array_last_index_of: (arr, value, ...fromIndex) => __arrayOrTyped(arr) ? arr.lastIndexOf(value, ...fromIndex) : -1,
   array_concat: (a1, a2) => (Array.isArray(a1) ? a1 : []).concat(Array.isArray(a2) ? a2 : []),
-  array_reverse: (arr) => { if (Array.isArray(arr)) arr.reverse(); return arr; },
+  array_reverse: (arr) => { if (__arrayOrTyped(arr)) arr.reverse(); return arr; },
   array_flat: (arr) => Array.isArray(arr) ? arr.flat() : [],
   array_is_array: (val) => Array.isArray(val) ? 1 : 0,
   array_from: (val) => Array.from(val),
@@ -2700,18 +2781,28 @@ const __memDispatch = {
   // Captures are stored as BigInt (i64 NaN-boxed bits).
   // __jsValueToBits converts JS values to BigInt for WASM calls.
   // __bitsToJsValue converts BigInt return values back to JS.
-  closure_new: (funcIdx, captureCount, receivesThis, protoKind) =>
+  // A function's `__FnInfo`, made once per function before any of its closures.
+  fn_info: (name, length, protoKind, constructible) =>
+    new __FnInfo(name, length, protoKind, 0, constructible === true || constructible === 1),
+  closure_new: (funcIdx, captureCount, receivesThis, info) =>
     receivesThis
-      ? new __PerryReceiverClosure(funcIdx, captureCount, protoKind)
-      : new __PerryClosure(funcIdx, captureCount, protoKind),
+      ? new __PerryReceiverClosure(funcIdx, captureCount, info)
+      : new __PerryClosure(funcIdx, captureCount, info),
+  // A class constructor's `__FnInfo`, registered with the class's methods and the same
+  // arguments, kept on the class's template (see __classCtor).
+  class_set_ctor: (classId, _name, funcIdx, _protoKind, length) => {
+    const cls = String(classId);
+    __classTemplate(cls).ctor = new __FnInfo(cls, length, 0, funcIdx);
+  },
   // A function declaration used as a value: one closure per function, so it keeps its
   // identity and properties across reads, with the `prototype` object an ordinary
   // function has (`prototype.constructor` is the function).
-  function_value: (funcIdx, protoKind, name) => {
+  function_value: (funcIdx, info) => {
     let fn = __functionValues.get(funcIdx);
     if (!fn) {
-      fn = new __PerryClosure(funcIdx, 0, protoKind);
-      Object.defineProperty(fn, 'name', { value: name, configurable: true });
+      fn = new __PerryClosure(funcIdx, 0, info);
+      Object.defineProperty(fn, 'length', { value: info?.length ?? 0, configurable: true });
+      Object.defineProperty(fn, 'name', { value: info?.name ?? '', configurable: true });
       const prototype = {};
       Object.defineProperty(prototype, 'constructor', { value: fn, writable: true, configurable: true });
       Object.defineProperty(fn, 'prototype', { value: prototype, writable: true });
@@ -2806,12 +2897,12 @@ const __memDispatch = {
 
   // Array higher-order methods — WASM callbacks use i64 (BigInt) params/returns.
   array_map: (arr, cb) => {
-    const call = Array.isArray(arr) ? __arrayCallback(cb) : undefined;
+    const call = __arrayOrTyped(arr) ? __arrayCallback(cb) : undefined;
     if (!call) return [];
     return arr.map((v, i) => __bitsToJsValue(call(__jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr))));
   },
   array_filter: (arr, cb) => {
-    const call = Array.isArray(arr) ? __arrayCallback(cb) : undefined;
+    const call = __arrayOrTyped(arr) ? __arrayCallback(cb) : undefined;
     if (!call) return [];
     return arr.filter((v, i) => {
       const r = call(__jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr));
@@ -2823,13 +2914,13 @@ const __memDispatch = {
   },
   // `forEach` is dispatched by name, so a Set or a Map receiver reaches it too.
   array_forEach: (arr, cb) => {
-    const isCollection = Array.isArray(arr) || arr instanceof Set || arr instanceof Map;
+    const isCollection = __arrayOrTyped(arr) || arr instanceof Set || arr instanceof Map;
     const call = isCollection ? __arrayCallback(cb) : undefined;
     if (!call) return;
     arr.forEach((v, i) => call(__jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr)));
   },
   array_reduce: (arr, cb, initial) => {
-    const call = Array.isArray(arr) ? __arrayCallback(cb) : undefined;
+    const call = __arrayOrTyped(arr) ? __arrayCallback(cb) : undefined;
     if (!call) return undefined;
     let acc = initial === undefined ? __jsValueToBits(arr[0]) : __jsValueToBits(initial);
     const startIdx = initial === undefined ? 1 : 0;
@@ -2837,16 +2928,17 @@ const __memDispatch = {
     return __bitsToJsValue(acc);
   },
   array_find: (arr, cb) => {
-    const call = Array.isArray(arr) ? __arrayCallback(cb) : undefined;
+    const call = __arrayOrTyped(arr) ? __arrayCallback(cb) : undefined;
     if (!call) return undefined;
     for (let i = 0; i < arr.length; i++) {
-      const vBits = __jsValueToBits(arr[i]);
-      if (__bitsToJsValue(call(vBits, __jsValueToBits(i), __jsValueToBits(arr)))) return arr[i];
+      // The element the predicate saw, whatever the predicate writes.
+      const v = arr[i];
+      if (__bitsToJsValue(call(__jsValueToBits(v), __jsValueToBits(i), __jsValueToBits(arr)))) return v;
     }
     return undefined;
   },
   array_find_index: (arr, cb) => {
-    const call = Array.isArray(arr) ? __arrayCallback(cb) : undefined;
+    const call = __arrayOrTyped(arr) ? __arrayCallback(cb) : undefined;
     if (!call) return -1;
     for (let i = 0; i < arr.length; i++) { if (__bitsToJsValue(call(__jsValueToBits(arr[i]), __jsValueToBits(i), __jsValueToBits(arr)))) return i; }
     return -1;
@@ -2854,7 +2946,7 @@ const __memDispatch = {
   array_find_last: (arr, cb) => __reflectApply(Array.prototype.findLast, arr, [__hostPredicate(cb)]),
   array_find_last_index: (arr, cb) => __reflectApply(Array.prototype.findLastIndex, arr, [__hostPredicate(cb)]),
   array_sort: (arr, cb) => {
-    if (!Array.isArray(arr)) return arr;
+    if (!__arrayOrTyped(arr)) return arr;
     if (cb === undefined || cb === null) { arr.sort(); return arr; }
     const call = __arrayCallback(cb);
     if (!call) { arr.sort(); return arr; }
@@ -2879,8 +2971,8 @@ const __memDispatch = {
   array_to_spliced: (arr, start, deleteCount, ...items) => __reflectApply(Array.prototype.toSpliced, arr, [start, deleteCount, ...items]),
   array_with: (arr, index, value) => __reflectApply(Array.prototype.with, arr, [index, value]),
   array_copy_within: (arr, target, start, end) => __reflectApply(Array.prototype.copyWithin, arr, [target, start, end]),
-  array_some: (arr, cb) => Array.isArray(arr) && arr.some(__hostPredicate(cb)) ? 1 : 0,
-  array_every: (arr, cb) => Array.isArray(arr) && arr.every(__hostPredicate(cb)) ? 1 : 0,
+  array_some: (arr, cb) => __arrayOrTyped(arr) && arr.some(__hostPredicate(cb)) ? 1 : 0,
+  array_every: (arr, cb) => __arrayOrTyped(arr) && arr.every(__hostPredicate(cb)) ? 1 : 0,
 
   // Classes — args are plain JS values. obj is the object, className/methodName are strings.
   // class_new returns a plain object carrying its class name (see __classInstance).
@@ -2941,8 +3033,9 @@ const __memDispatch = {
     if ((funcIdx | 0) >= 0) __classStaticRun(String(className), __classDefiningTop(), funcIdx | 0);
   },
   class_eval_end: (className) => __classDefining.pop(),
-  class_define_computed: (className, ctorIdx, key, kind, isStatic, a, b, protoKind) =>
-    __classDefineComputed(String(className), ctorIdx | 0, key, kind | 0, !!isStatic, a | 0, b | 0, protoKind | 0),
+  class_define_computed: (className, ctorIdx, key, kind, isStatic, a, b, protoKind, length) =>
+    __classDefineComputed(String(className), ctorIdx | 0, key, kind | 0, !!isStatic, a | 0, b | 0,
+      (kind | 0) === 0 ? new __FnInfo(__methodKeyName(key), length | 0, protoKind, a | 0) : undefined),
   // `static [key] = value` of a class declared once.
   class_static_define: (className, ctorIdx, key, value) => {
     const cls = String(className);
@@ -3023,18 +3116,17 @@ const __memDispatch = {
     }
     return __memDispatch.class_instanceof(obj, classId) === 1;
   },
-  class_set_method: (classId, methodName, funcIdx, protoKind) => {
+  class_set_method: (classId, methodName, funcIdx, protoKind, length) => {
     const cls = String(classId);
+    const name = String(methodName);
     if (!classMethodTable[cls]) classMethodTable[cls] = {};
-    classMethodTable[cls][String(methodName)] = funcIdx | 0;
-    if (protoKind) __methodProtoKinds.set(funcIdx | 0, protoKind | 0);
+    classMethodTable[cls][name] = new __FnInfo(name, length, protoKind, funcIdx);
   },
   // A class value made before registration gets the method too.
-  class_set_static_method: (classId, methodName, funcIdx, protoKind) => {
+  class_set_static_method: (classId, methodName, funcIdx, protoKind, length) => {
     const cls = String(classId);
-    if (protoKind) __methodProtoKinds.set(funcIdx | 0, protoKind | 0);
     const name = String(methodName);
-    (classStaticMethodTable[cls] ||= Object.create(null))[name] = funcIdx | 0;
+    (classStaticMethodTable[cls] ||= Object.create(null))[name] = new __FnInfo(name, length, protoKind, funcIdx);
     __classStaticMethodValues.get(cls)?.delete(name);
     const ref = __classRefs.get(cls);
     if (ref) __defineHidden(ref, name, __classStaticMethodValue(cls, name));
@@ -3059,7 +3151,7 @@ const __memDispatch = {
       while (cls) {
         const methods = classMethodTable[cls];
         if (methods && mname in methods) {
-          const fn = wasmInstance?.exports.__indirect_function_table?.get(methods[mname]);
+          const fn = wasmInstance?.exports.__indirect_function_table?.get(methods[mname].funcIdx);
           if (fn) {
             const args = Array.isArray(argsArr) ? argsArr : [];
             // WASM functions use i64 (BigInt) params/returns.
@@ -3460,7 +3552,7 @@ const __memDispatch = {
   crypto_md5: () => undefined,
 
   // Path — args are plain JS strings
-  path_join: (a, b) => (String(a) + '/' + String(b)).replace(/\/+/g, '/'),
+  path_join: (...parts) => parts.map(String).join('/').replace(/\/+/g, '/'),
   path_dirname: (str) => { const s = String(str); const idx = s.lastIndexOf('/'); return idx >= 0 ? (s.substring(0, idx) || '/') : '.'; },
   path_basename: (str) => { const s = String(str); const idx = s.lastIndexOf('/'); return idx >= 0 ? s.substring(idx + 1) : s; },
   path_extname: (str) => { const s = String(str); const base = s.substring(s.lastIndexOf('/') + 1); const idx = base.lastIndexOf('.'); return idx > 0 ? base.substring(idx) : ''; },
@@ -3489,18 +3581,21 @@ const __memDispatch = {
     return result;
   },
   uint8array_new: (size) => new Uint8Array(size),
-  uint8array_from: (val) => Uint8Array.from(Array.isArray(val) ? val : []),
+  uint8array_from: (val) => Uint8Array.from(val),
   uint8array_length: (buf) => (buf instanceof Uint8Array) ? buf.length : 0,
   uint8array_get: (buf, idx) => (buf instanceof Uint8Array) ? buf[idx] : 0,
   uint8array_set: (buf, idx, val) => { if (buf instanceof Uint8Array) buf[idx] = val; },
 
   // Timers — closure arg is the closure object itself (decoded from POINTER_TAG)
   // Captures are already BigInt from closure_set_capture.
+  // A host function (a bound one) is the host's own callback.
   set_timeout: (closure, delay) => {
+    if (typeof closure === 'function') return setTimeout(closure, delay);
     if (!closure || typeof closure.funcIdx === 'undefined' || !wasmInstance) return 0;
     return setTimeout(() => { const fn = wasmInstance.exports.__indirect_function_table?.get(closure.funcIdx | 0); if (fn) fn(...__padBigintArgs(fn, 0, [...closure.captures])); }, delay);
   },
   set_interval: (closure, delay) => {
+    if (typeof closure === 'function') return setInterval(closure, delay);
     if (!closure || typeof closure.funcIdx === 'undefined' || !wasmInstance) return 0;
     return setInterval(() => { const fn = wasmInstance.exports.__indirect_function_table?.get(closure.funcIdx | 0); if (fn) fn(...__padBigintArgs(fn, 0, [...closure.captures])); }, delay);
   },
@@ -3948,6 +4043,8 @@ function __invokeConstructor(fn, caps, ...bigintArgs) {
 // Convert them once to i64: boxing strings through f64 can erase NaN payloads.
 function callWasmClosure(closureVal, ...extraArgs) {
   let closure;
+  // A host function (a bound one) takes and returns plain values.
+  if (typeof closureVal === 'function') return closureVal(...extraArgs);
   if (typeof closureVal === 'object' && closureVal !== null) {
     // Already a JS closure object (came through toJsValue)
     closure = closureVal;
@@ -4556,7 +4653,8 @@ function perry_ui_widget_set_shadow(h, r, g, b, a, blur, offsetX, offsetY) {
 }
 function perry_ui_set_opacity(h, opacity) { const el = uiGet(h); if (el) el.style.opacity = opacity; }
 function perry_ui_set_enabled(h, enabled) {
-  const el = uiGet(h); if (el) { el.disabled = !enabled; el.style.pointerEvents = enabled ? "" : "none"; el.style.opacity = enabled ? "" : "0.5"; }
+  // On a Toggle the checkbox is the control: disabling its wrapper leaves the keyboard working.
+  const el = uiGet(h); if (el) { (el._inp || el).disabled = !enabled; el.style.pointerEvents = enabled ? "" : "none"; el.style.opacity = enabled ? "" : "0.5"; }
 }
 function perry_ui_set_tooltip(h, text) { const el = uiGet(h); if (el) el.title = text || ""; }
 // On a Toggle the name goes on the checkbox: a screen reader ignores one on its wrapper.
@@ -4679,13 +4777,14 @@ function perry_ui_on_frame(callback) {
 }
 function perry_ui_cancel_frame(id) { cancelAnimationFrame(id); }
 
+// On a Toggle, a click on the wrapper also clicks its checkbox and both reach the wrapper.
 function perry_ui_set_on_click(h, callback) {
-  const el = uiGet(h); if (el) el.addEventListener("click", () => callWasmClosure(callback));
+  const el = uiGet(h); if (el) (el._inp || el).addEventListener("click", () => callWasmClosure(callback));
 }
 function perry_ui_set_on_hover(h, callback) {
   const el = uiGet(h); if (!el) return;
-  el.addEventListener("mouseenter", () => callWasmClosure(callback, 1.0));
-  el.addEventListener("mouseleave", () => callWasmClosure(callback, 0.0));
+  el.addEventListener("mouseenter", () => callWasmClosure(callback, true));
+  el.addEventListener("mouseleave", () => callWasmClosure(callback, false));
 }
 function perry_ui_set_on_double_click(h, callback) {
   const el = uiGet(h); if (el) el.addEventListener("dblclick", () => callWasmClosure(callback));
@@ -4694,6 +4793,8 @@ function perry_ui_set_on_double_click(h, callback) {
 // focus, and Enter or Space to activate it, as a native button would.
 function perry_ui_widget_set_on_click(h, callback) {
   const el = uiGet(h); if (!el) return;
+  // A Toggle's checkbox is already a focusable control.
+  if (el._inp) return perry_ui_set_on_click(h, callback);
   el.addEventListener("click", () => callWasmClosure(callback));
   if (el.tagName === "BUTTON") return;
   el.style.cursor = "pointer";
@@ -4975,6 +5076,39 @@ function perry_ui_wheel_picker_add_item(h, title) {
 }
 function perry_ui_wheel_picker_set_selected(h, index) { const el = uiGet(h); if (el) el.selectedIndex = index; }
 function perry_ui_wheel_picker_get_selected(h) { const el = uiGet(h); return el ? el.selectedIndex : -1; }
+// RadioGroup: one `<fieldset>` whose radios share a name, each inside its own `<label>`;
+// onChange receives the chosen index, as Picker's does. An index is a radio's place among
+// the labels the group holds now, so clearing the group leaves no stale radio.
+let radioGroupSeq = 0;
+const radioGroupRadios = (fs) => [...fs.children].map(label => label._radio).filter(Boolean);
+function perry_ui_radio_group_create(callback) {
+  const fs = document.createElement("fieldset");
+  fs.setAttribute("role", "radiogroup");
+  fs.style.display = "flex"; fs.style.flexDirection = "column"; fs.style.gap = "4px";
+  fs.style.border = "none"; fs.style.padding = "0"; fs.style.margin = "0"; fs.style.minWidth = "0";
+  fs._perryCallback = callback;
+  fs._radioName = "perry-radio-" + (++radioGroupSeq);
+  return uiAlloc(fs);
+}
+function perry_ui_radio_group_add_item(h, title) {
+  const fs = uiGet(h); if (!fs) return;
+  const label = document.createElement("label");
+  label.style.display = "flex"; label.style.alignItems = "center"; label.style.gap = "8px";
+  const input = document.createElement("input"); input.type = "radio"; input.name = fs._radioName;
+  input.addEventListener("change", () => {
+    if (input.checked && fs._perryCallback !== undefined) callWasmClosure(fs._perryCallback, radioGroupRadios(fs).indexOf(input));
+  });
+  label.appendChild(input);
+  label._radio = input;
+  const text = document.createElement("span"); text.textContent = title; label.appendChild(text);
+  fs.appendChild(label);
+}
+function perry_ui_radio_group_set_selected(h, index) {
+  const fs = uiGet(h); if (fs) radioGroupRadios(fs).forEach((r, i) => { r.checked = i === (index | 0); });
+}
+function perry_ui_radio_group_get_selected(h) {
+  const fs = uiGet(h); return fs ? radioGroupRadios(fs).findIndex(r => r.checked) : -1;
+}
 
 // ---------- Image ----------
 // A symbol is `symbols/<name>.svg` beside the page, drawn as a mask over the current
@@ -6447,6 +6581,8 @@ const __perryUiDispatch = {
   // Picker
   perry_ui_picker_add_item, perry_ui_picker_set_selected, perry_ui_picker_get_selected,
   perry_ui_wheel_picker_add_item, perry_ui_wheel_picker_set_selected, perry_ui_wheel_picker_get_selected,
+  perry_ui_radio_group_create, perry_ui_radio_group_add_item,
+  perry_ui_radio_group_set_selected, perry_ui_radio_group_get_selected,
   // Image
   perry_ui_image_create_symbol, perry_ui_image_create_url,
     perry_ui_load_image, perry_ui_image_set_size, perry_ui_image_set_tint,
@@ -6692,20 +6828,89 @@ function __hostCallback(value) {
 // value per evaluation and runs in that evaluation's environment whatever its `this`.
 const __classMethodValues = new Map();
 const __classMethodFns = new WeakSet();
+// A closure is not a host function, so it inherits Function.prototype's methods but
+// cannot use its call / apply / bind / toString, which need a callable receiver: these
+// stand in for them, and `instanceof Function` holds for a closure as for a function.
+// ToLength: a negative or NaN length is 0, a huge one throws when the list is made.
+function __toLength(v) {
+  const n = Math.trunc(Number(v)) || 0;
+  return n <= 0 ? 0 : Math.min(n, Number.MAX_SAFE_INTEGER);
+}
+function __closureReceiverCheck(fn, method) {
+  if (!__isPerryClosure(fn)) {
+    throw new TypeError(`Function.prototype.${method} called on a value that is not a function`);
+  }
+}
+// `new` on a closure (from a bound function): an object on the closure's `prototype`,
+// unless the closure returns an object.
+function __constructClosure(closure, args) {
+  const proto = closure.prototype;
+  const self = Object.create(proto !== null && typeof proto === 'object' ? proto : Object.prototype);
+  const result = __callClosureMethod(closure, self, args);
+  return result !== null && (typeof result === 'object' || typeof result === 'function') ? result : self;
+}
+Object.setPrototypeOf(__PerryClosure.prototype, Function.prototype);
+for (const [key, value] of Object.entries({
+  call(thisArg, ...args) {
+    __closureReceiverCheck(this, 'call');
+    return __callClosureMethod(this, thisArg, args);
+  },
+  apply(thisArg, list) {
+    __closureReceiverCheck(this, 'apply');
+    if (list !== null && list !== undefined && typeof list !== 'object' && typeof list !== 'function') {
+      throw new TypeError('CreateListFromArrayLike called on non-object');
+    }
+    return __callClosureMethod(this, thisArg, list == null ? [] : Array.from({ length: __toLength(list.length) }, (_, i) => list[i]));
+  },
+  // There is no source text to give back: a native function's form, with the name.
+  toString() {
+    __closureReceiverCheck(this, 'toString');
+    return `function ${typeof this.name === 'string' ? this.name : ''}() { [native code] }`;
+  },
+  bind(thisArg, ...bound) {
+    __closureReceiverCheck(this, 'bind');
+    const target = this;
+    const fn = function (...args) {
+      if (!new.target) return __callClosureMethod(target, thisArg, [...bound, ...args]);
+      if (!__PerryClosure.isConstructor(target)) throw new TypeError(`${fn.name} is not a constructor`);
+      return __constructClosure(target, [...bound, ...args]);
+    };
+    const length = typeof target.length === 'number' ? Math.max(0, target.length - bound.length) : 0;
+    Object.defineProperty(fn, 'length', { value: length, configurable: true });
+    Object.defineProperty(fn, 'name', {
+      value: `bound ${typeof target.name === 'string' ? target.name : ''}`,
+      configurable: true,
+    });
+    __classMethodFns.add(fn);
+    return fn;
+  },
+})) {
+  // They take Perry values as a compiled method does (see __jsMethodInvoke).
+  __classMethodFns.add(value);
+  Object.defineProperty(__PerryClosure.prototype, key, { value, writable: true, configurable: true });
+}
 // Keyed by class, then by method name, which a computed member may make a Symbol.
+// SetFunctionName: a symbol key names a method by its bracketed description.
+function __methodKeyName(key) {
+  if (typeof key !== 'symbol') return String(key);
+  return key.description === undefined ? '' : `[${key.description}]`;
+}
 function __classMethodValue(cls, mname, evaluation) {
   const cache = evaluation ? __evaluationOf(evaluation) : null;
   const values = cache ? (cache.methods ||= new Map()) : __classMethodValues;
   let byName = values.get(cls);
   if (!byName) values.set(cls, (byName = new Map()));
-  const funcIdx = classMethodTable[cls][mname];
+  const info = classMethodTable[cls][mname];
+  const funcIdx = info.funcIdx;
   let fn = byName.get(mname);
   if (!fn || fn.funcIdx !== funcIdx) {
     fn = function (...args) { return __classMemberCall(funcIdx, evaluation, this, args); };
+    Object.defineProperty(fn, 'name', { value: __methodKeyName(mname) });
+    Object.defineProperty(fn, 'length', { value: info.length });
     __defineHidden(fn, 'funcIdx', funcIdx);
     __defineHidden(fn, 'captures', [TAG_UNDEFINED]);
     __classMethodFns.add(fn);
-    __withKindProto(fn, __methodProtoKinds.get(funcIdx));
+    __withKindProto(fn, info.protoKind);
     byName.set(mname, fn);
   }
   return fn;
@@ -6862,7 +7067,7 @@ function __classDispatch(objVal, mname, rawArgs) {
       // Own keys only (see __classHasMethod): `in` finds Object.prototype's `toString`
       // in a subclass's table and hands a host function to Table.get.
       if (methods && __hasOwn(methods, mname)) {
-        const fn = wasmInstance?.exports.__indirect_function_table?.get(methods[mname]);
+        const fn = wasmInstance?.exports.__indirect_function_table?.get(methods[mname].funcIdx);
         if (fn) {
           // Pad for omitted TS optional params (Issue #1035).
           const padded = __padBigintArgs(fn, 1, rawArgs.map(v => __jsValueToBits(v)));

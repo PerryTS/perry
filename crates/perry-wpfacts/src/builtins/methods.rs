@@ -48,23 +48,12 @@ pub fn tok_store(m: &mut Model, t: Tok, _key: Key, src: NodeId) {
     crate::family_reach::tok(m, t, _key);
     // R-GLOBAL-NAME: a named global the runtime never reads by name is the
     // program's own property of the global object (its field, written by
-    // the store); no E20 sink.
+    // the store); no E20 sink. The self keys (`globalThis`, `global`) are
+    // such names (R-GLOBAL-SELF): the runtime reaches the global object
+    // through `js_get_global_this`, and every program read of the name
+    // (bare `globalThis`, `globalThis.X`, `typeof globalThis`) reads the
+    // field (`declared_global_value`).
     if !m.unit_mode && super::global_object(m, t) && !super::global_store_escapes(m, t, _key) {
-        return;
-    }
-    // The global object's self-reference (`globalThis.globalThis = v`):
-    // bare reads of the name are the global object, so a stored global
-    // object (the receiver itself) hands unknown code nothing new and the
-    // realm stays the program's; any other stored value escapes as before.
-    if !m.unit_mode && super::global_object(m, t) && super::global_self_key(m, t, _key) {
-        let r = m.reason("E20 stored on the global object's self-reference");
-        m.cons(
-            src,
-            Cons::RuntimeStore {
-                reason: r,
-                retained: t,
-            },
-        );
         return;
     }
     match m.toks[t as usize] {
@@ -148,7 +137,7 @@ fn native_waits(m: &mut Model, r: NativeRecv, key: Key, call: CallId) -> bool {
     if m.sum.ready {
         return false;
     }
-    m.sum.deferred.push(Deferred::Native(r, key, call));
+    m.defer(Deferred::Native(r, key, call));
     true
 }
 
@@ -503,12 +492,17 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
     // builtin object: absent unless the description names it, as the
     // iteration protocol of the builtin iterables is; a builtin namespace
     // whose own keys and chain are described, `Object[Symbol.iterator]`
-    // included); on anything else it is a computed-key method.
+    // included; a host namespace whose keys the realm declaration answers,
+    // `declaration_answers_keys`: ToPrimitive of `Atomics` looks up
+    // `@@toPrimitive` there, ECMA-262 7.1.1 step 2.a, and finds none, so
+    // OrdinaryToPrimitive runs `Object.prototype.valueOf` / `toString`,
+    // 20.1.3.7 / 20.1.3.6); on anything else it is a computed-key method.
     let described = match &m.toks[t as usize] {
         TokKind::Func(..) | TokKind::Bound(_) | TokKind::ClassObj(_) => true,
-        TokKind::Builtin(ns) => name
-            .as_deref()
-            .is_some_and(|n| n.starts_with(WK_PREFIX) && members::ns_member(*ns, n).is_some()),
+        TokKind::Builtin(ns) => name.as_deref().is_some_and(|n| {
+            n.starts_with(WK_PREFIX)
+                && (members::ns_member(*ns, n).is_some() || super::declaration_answers_keys(m, *ns))
+        }),
         TokKind::Obj(tm, _) => match &m.tmpls[*tm as usize].kind {
             TmplKind::Arr { .. } => true,
             TmplKind::BObj { what, .. } => {
@@ -628,6 +622,7 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
 /// Builtin methods found on the prototype chain (`Object.prototype` and
 /// native parent prototypes), run with `this` = `origin`.
 pub fn proto_method(m: &mut Model, p: Tok, origin: Tok, key: Key, call: CallId) {
+    let p = super::chain_link(m, origin, p);
     crate::family_reach::chain(m, origin, p, key);
     computed_method(m, key);
     if native_waits(m, NativeRecv::Proto(p, origin), key, call) {
@@ -856,6 +851,31 @@ pub(super) fn proto_method_inner(m: &mut Model, p: Tok, origin: Tok, key: Key, c
 
 /// Annex B defines a descriptor; only an unmodeled receiver keeps the
 /// reflective escape fallback. Known holders use the descriptor accessor flow.
+/// The native method the prototype `p` holds under `key`, as a load finds
+/// it there (`tok_load`): the method a call that finds it there runs
+/// (`proto_method`), named in its native frame (`Model::native_frame`).
+pub(crate) fn proto_native(m: &mut Model, p: Tok, key: Key) -> Option<Tok> {
+    let Key::Named(a) = key else { return None };
+    let name = m.atoms[a as usize].clone();
+    let native = match m.toks[p as usize] {
+        TokKind::ObjectProto => matches!(members::member(Family::Object, &name), Some(Mem::Fn))
+            .then(|| member_native(m, Family::Object, None, &name))
+            .flatten(),
+        TokKind::NativeProto(_, ns) => match ns.and_then(loads::proto_family) {
+            Some((fam, what, _)) => member_native(m, fam, what, &name),
+            None => m
+                .native_property(p, &name)
+                .and_then(|q| q.native)
+                .map(|identity| Native::Member {
+                    identity,
+                    holder: None,
+                }),
+        },
+        _ => None,
+    }?;
+    Some(m.tok(TokKind::BuiltinFn(native)))
+}
+
 pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bool) {
     let c = m.calls[call as usize].clone();
     if c.args.len() < 2 && c.spread.is_empty() {
@@ -894,7 +914,26 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
     let own = !modeled && origin != TOP && !m.is_marker(origin) && !m.is_chain_proto(origin);
     if modeled || own {
         let key = if own { m.atom(crate::STAR_KEY) } else { key };
+        // One holder per (call, own, setter): the rules below read the
+        // holder's tokens as they come (ThisFrom edges from it, Accessor
+        // installs on each), and the call's key and arguments are the
+        // same for every receiver, so a receiver of the same call is one
+        // more token of that holder, not a copy of its rules. Generation in
+        // an inert body (D2) makes its own: its rules wait for the body's
+        // activation, and a receiver outside it must not wait with them.
+        #[cfg(test)]
+        let packet = m.packet_scope.is_some();
+        #[cfg(not(test))]
+        let packet = false;
+        let memo = !packet && !m.gen_inert(m.cur_fn);
+        if let Some(&holder) = m.annexb_holders.get(&(call, own, setter)).filter(|_| memo) {
+            m.add_tok(holder, origin);
+            return;
+        }
         let holder = m.node_l("annexb-holder");
+        if memo {
+            m.annexb_holders.insert((call, own, setter), holder);
+        }
         m.add_tok(holder, origin);
         if own {
             // The getter / setter runs with `this` = the receiver.
@@ -920,10 +959,8 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
             );
         }
         for &spread in &c.spread {
-            let f = m.node_l("annexb-spread-function");
+            let f = m.spread_elems_of(spread);
             let key = m.atom(crate::STAR_KEY);
-            let elem = m.elem_key();
-            m.cons(spread, Cons::Load { key: elem, dst: f });
             m.cons(
                 f,
                 Cons::Accessor {

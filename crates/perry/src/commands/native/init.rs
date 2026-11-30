@@ -247,6 +247,13 @@ mod tests {
     }
 
     #[test]
+    fn rust_templates_target_edition_2024() {
+        assert!(TPL_CARGO.contains("edition = \"2024\""));
+        assert!(TPL_LIB_RS.contains("#[unsafe(no_mangle)]"));
+        assert!(!TPL_LIB_RS.contains("#[no_mangle]"));
+    }
+
+    #[test]
     fn index_template_forwards_to_manifest_symbol() {
         assert!(TPL_INDEX_TS.contains("declare function js_{{crate_name}}_hello"));
         assert!(TPL_INDEX_TS.contains("return js_{{crate_name}}_hello(name);"));

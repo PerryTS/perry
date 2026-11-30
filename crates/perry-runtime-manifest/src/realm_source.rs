@@ -46,6 +46,8 @@ mod record;
 mod symbols;
 #[path = "realm_throws.rs"]
 mod throws;
+#[path = "realm_global_reads.rs"]
+pub mod global_reads;
 #[path = "realm_typed_info.rs"]
 mod typed_info;
 
@@ -1413,7 +1415,7 @@ mod tests {
         let member = r#"realm_decl! { "node:example.has", provider = bound_method, receiver = "node:example"; }"#;
         let arm = r#"fn d() { match (m, k) { ("example", "has") => bool_to_f64(crate::example::js_example_has(arg(0))), _ => 0 } }"#;
         let block = r#"crate::realm_decl! { "node:example.has", effects = { path(arg(0)); returns(prim(bool)) } }"#;
-        let body = "#[no_mangle]\npub extern \"C\" fn js_example_has(p: f64) -> i32 { 0 }";
+        let body = "#[unsafe(no_mangle)]\npub extern \"C\" fn js_example_has(p: f64) -> i32 { 0 }";
         let source = format!("{member}\n{arm}\n{block}\n{body}");
         let ds = inline(&source).unwrap();
         assert_eq!(ds.len(), 1, "the block is no declaration of its own");

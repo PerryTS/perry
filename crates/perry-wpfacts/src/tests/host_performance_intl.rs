@@ -159,14 +159,17 @@ fn mark_detail_still_escapes() {
 }
 
 /// C4: a program write of the global reads what was written: the
-/// program's `mark` runs (it hands its argument to unknown code), not the
-/// declaration.
+/// program's `mark` runs (it hands its argument to unknown code, the
+/// declared `sink`), not the declaration. (A call of an absent global,
+/// `globalThis.zzz(v)`, throws before it hands `v` to anyone: owner
+/// decisions 2026-11-16/18.)
 #[test]
 fn a_written_global_reads_what_was_written() {
     let pf = facts(
         r#"
+        declare function sink(x: any): void;
         class O { x = 1; }
-        (globalThis as any).performance = { mark(v: any) { (globalThis as any).zzz(v); } };
+        (globalThis as any).performance = { mark(v: any) { sink(v); } };
         const o = new O();
         performance.mark(o as any);
         console.log(o.x);
@@ -174,4 +177,32 @@ fn a_written_global_reads_what_was_written() {
     "#,
     );
     assert!(esc(&pf, "O"), "{}", pf.dump_text());
+}
+
+/// NODETIME1: `performance.nodeTiming` (an accessor on
+/// `Performance.prototype`, the runtime's one cached PerformanceNodeTiming
+/// entry) reads its getter's declared result: an object of
+/// `PerformanceEntry.prototype` with the 12 milestone fields, born at the
+/// one getter call on the one `performance` object (the global and
+/// `require("perf_hooks").performance` alike). Red before: the solve aborts
+/// with `REALMVAL: performance member nodeTiming has no modelled value`.
+#[test]
+fn node_timing_reads_its_getters_declared_entry() {
+    let pf = facts(
+        r#"
+        class R { v = 1; }
+        const { performance: ph } = require("perf_hooks");
+        const a: any = performance.nodeTiming;
+        const b: any = ph.nodeTiming;
+        a.r = new R();
+        const u = a.uvMetricsInfo;
+        console.log(a.bootstrapComplete + 1, a.name.length, u.loopCount + 1, b.r.v, a === b);
+        export const keep = 1;
+    "#,
+    );
+    no_host_top(&pf);
+    for key in ["nodeTiming", "bootstrapComplete", "uvMetricsInfo", "loopCount", "v"] {
+        assert!(!site_top(&pf, key), "{key}: {}", pf.dump_text());
+    }
+    assert!(!esc(&pf, "R"), "{}", pf.dump_text());
 }

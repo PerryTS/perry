@@ -72,7 +72,7 @@ fn concat_site_slot(value: f64) -> Option<usize> {
 /// for the current agent's lifetime — codegen emits a private TLS global
 /// for each site in worker programs (a private global for single-agent
 /// programs), and a filled slot's address is handed to that agent's GC.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_concat_site_value(
     table: *mut u64,
     prefix: *const StringHeader,

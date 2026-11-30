@@ -10,12 +10,16 @@
 use super::*;
 
 const HELD: &str = "declare function sink(x: any): void;\nsink(0);\n";
+/// The realm held by code beside the program: a call of an unknown value
+/// holds it only where such code may name it (owner 2026-11-23, K8), so the
+/// arms that expect a hold run beside an unseen module.
+const FOREIGN: &str = "import { sink } from \"./unseen\";\nsink(0);\n";
 const OBJ: &str = "const o = { m() { return 1; } };\n";
 
 fn one(src: &str) -> ProgramFacts {
     let path = "t.ts".to_string();
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
-    let hir = perry_hir::lower_module(&module, "t", &path).expect("lowers");
+    let hir = super::foreign_code(perry_hir::lower_module(&module, "t", &path).expect("lowers"));
     crate::compute(&[(path, &hir)], &FactsConfig::default())
 }
 
@@ -43,7 +47,7 @@ fn check(call: &str) {
     let body = format!("{OBJ}{call};\nconst r = o.m();\n");
     let free = m_calls(&body);
     assert!(mono(&free), "free twin lost the claim: {free:?}");
-    let held = m_calls(&format!("{HELD}{body}"));
+    let held = m_calls(&format!("{FOREIGN}{body}"));
     assert!(
         !mono(&held),
         "held realm: {call} may call unknown code with o: {held:?}"
@@ -67,7 +71,7 @@ fn exact(call: &str) {
 /// keeps its chunk; a native module's argument): exact in both arms.
 fn held_only(call: &str) {
     let body = format!("{OBJ}{call};\nconst r = o.m();\n");
-    let held = m_calls(&format!("{HELD}{body}"));
+    let held = m_calls(&format!("{FOREIGN}{body}"));
     assert!(!mono(&held), "held realm: {call}: {held:?}");
 }
 
@@ -136,9 +140,13 @@ fn process_emit_warning_fixed_op() {
 fn stdout_write_held() {
     held_only("process.stdout.write(o as any)")
 }
+/// `performance.mark` is a member of the realm's `performance` object,
+/// which unknown code holding the realm does not replace (a namespace
+/// member); its declaration only coerces `o` (ToPrimitive), handing it to
+/// no one.
 #[test]
-fn performance_mark_held() {
-    held_only("performance.mark(o as any)")
+fn performance_mark_exact() {
+    exact("performance.mark(o as any)")
 }
 #[test]
 fn math_max_value_call_exact() {
@@ -301,7 +309,7 @@ fn generator_next_through_held_prototype() {
 }
 
 // SKINEFF1: skin c2820, `Array.prototype.toLocaleString`s element call
-// (collections.rs recv_call) runs `ArrayBuffer.prototype.resize` with
+// (collections/calls.rs recv_call) runs `ArrayBuffer.prototype.resize` with
 // `this` a value that is no ArrayBuffer (`Object.prototype.valueOf`, a
 // program object). resize starts with RequireInternalSlot(this,
 // [[ArrayBufferMaxByteLength]]) (ECMA-262 25.1.6.6 step 2), before ToIndex

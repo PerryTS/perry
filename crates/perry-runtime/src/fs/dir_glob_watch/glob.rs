@@ -175,8 +175,9 @@ fn decode_string_or_file_url(value: f64) -> Option<String> {
     if obj.is_null() {
         return None;
     }
-    let protocol = crate::value::boxed_text::get_string_content(
-        crate::object::js_object_get_field_f64(obj, crate::url::parse::URL_PROTOCOL),
+    let protocol = crate::url::href::component_of(
+        obj as *mut crate::object::ObjectHeader,
+        crate::url::href::Component::Protocol,
     );
     if protocol != "file:" {
         return None;
@@ -184,8 +185,9 @@ fn decode_string_or_file_url(value: f64) -> Option<String> {
     unsafe {
         crate::fs::validate::validate_file_url_path_object(obj);
     }
-    let pathname = crate::value::boxed_text::get_string_content(
-        crate::object::js_object_get_field_f64(obj, crate::url::parse::URL_PATHNAME),
+    let pathname = crate::url::href::component_of(
+        obj as *mut crate::object::ObjectHeader,
+        crate::url::href::Component::Pathname,
     );
     if pathname.is_empty() {
         return None;
@@ -973,12 +975,12 @@ pub(crate) fn run_fs_glob_result(
 }
 
 /// `fs.globSync(pattern)` — deterministic Node-compatible glob subset.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_glob_sync(pattern_value: f64) -> f64 {
     js_fs_glob_sync_options(pattern_value, f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_glob_sync_options(pattern_value: f64, options_value: f64) -> f64 {
     match glob_sync_value_result(pattern_value, options_value) {
         Ok(value) => value,

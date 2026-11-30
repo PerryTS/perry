@@ -108,7 +108,7 @@ pub(crate) fn static_this_disarm() {
 #[used(compiler)]
 static KEEP_JS_STATIC_THIS_ARM_CLASSREF: extern "C" fn(u32) = js_static_this_arm_classref;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_static_this_arm_classref(class_id: u32) {
     if class_id != 0 {
         static_this_arm(native_module::class_constructor_ref_value(class_id));
@@ -124,7 +124,7 @@ pub extern "C" fn js_static_this_arm_classref(class_id: u32) {
 #[used(compiler)]
 static KEEP_JS_STATIC_THIS_ARM_VALUE: extern "C" fn(f64) = js_static_this_arm_value;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_static_this_arm_value(value: f64) {
     static_this_arm(value);
 }
@@ -136,7 +136,7 @@ pub extern "C" fn js_static_this_arm_value(value: f64) {
 #[used(compiler)]
 static KEEP_JS_STATIC_THIS_RESOLVE: extern "C" fn(f64) -> f64 = js_static_this_resolve;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_static_this_resolve(default_this: f64) -> f64 {
     STATIC_THIS_OVERRIDE.with(|c| {
         let (armed, bits) = c.get();
@@ -166,7 +166,7 @@ static KEEP_JS_STATIC_THIS_RESOLVE_CLASS: unsafe extern "C" fn(i32, *mut f64) ->
 
 /// # Safety
 /// `slot` is null or the calling static method's own `double` cache global.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_static_this_resolve_class(class_id: i32, slot: *mut f64) -> f64 {
     let armed = STATIC_THIS_OVERRIDE.with(|c| {
         let (armed, bits) = c.get();
@@ -191,11 +191,12 @@ pub unsafe extern "C" fn js_static_this_resolve_class(class_id: i32, slot: *mut 
 }
 
 /// OrdinaryCallBindThis for a non-strict body: `undefined`/`null` become
-/// `globalThis`, a boolean/string/number its wrapper object; objects and
-/// class refs are unchanged. Emitted at the entry of a sloppy body that reads
-/// its receiver (the `this` parameter, `perry_abi::JS_BODY_THIS_PARAM`) —
-/// only on the non-object path. Can allocate: a GC safepoint.
-#[no_mangle]
+/// `globalThis`, a boolean/string/number/BigInt/Symbol its wrapper object;
+/// objects and class refs are unchanged. Emitted at the entry of a sloppy body
+/// that reads its receiver (the `this` parameter,
+/// `perry_abi::JS_BODY_THIS_PARAM`) — skipped for an ordinary object. Can
+/// allocate: a GC safepoint.
+#[unsafe(no_mangle)]
 pub extern "C" fn js_this_coerce_sloppy(value: f64) -> f64 {
     let jv = crate::value::JSValue::from_bits(value.to_bits());
     if jv.is_undefined() || jv.is_null() {
@@ -206,6 +207,12 @@ pub extern "C" fn js_this_coerce_sloppy(value: f64) -> f64 {
     }
     if jv.is_any_string() {
         return crate::builtins::js_boxed_string_new(value, 1);
+    }
+    if jv.is_bigint() {
+        return crate::builtins::js_boxed_bigint_new(value);
+    }
+    if unsafe { crate::symbol::js_is_symbol(value) } != 0 {
+        return crate::builtins::js_boxed_symbol_new(value);
     }
     // #5515: a class reference is an INT32-tagged class id, but it is
     // conceptually the class constructor OBJECT, not a primitive number.
@@ -224,7 +231,7 @@ pub extern "C" fn js_this_coerce_sloppy(value: f64) -> f64 {
 }
 
 /// Read the current `new.target` value for ordinary function bodies.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_new_target_get() -> f64 {
     NEW_TARGET.with(|c| f64::from_bits(c.get()))
 }
@@ -234,7 +241,7 @@ pub extern "C" fn js_new_target_get() -> f64 {
 /// `RuntimeHandleScope::root_new_target_save` (or `js_new_target_enter`): a
 /// landing pad that truncates the handle stack past that save puts the value
 /// back when the call throws.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_new_target_set(value: f64) -> f64 {
     NEW_TARGET.with(|c| f64::from_bits(c.replace(value.to_bits())))
 }
@@ -243,7 +250,7 @@ pub extern "C" fn js_new_target_set(value: f64) -> f64 {
 /// call and return the displaced value. The save sits on the handle stack
 /// above the height the compiled frame read on entering its handler scope, so
 /// the frame's own landing pad restores it when the call throws.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_new_target_enter(value: f64) -> f64 {
     let previous = js_new_target_set(value);
     crate::gc::new_target_save_push(previous.to_bits());
@@ -251,7 +258,7 @@ pub extern "C" fn js_new_target_enter(value: f64) -> f64 {
 }
 
 /// Compiled `new`: end the innermost bridge after its call returned.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_new_target_leave() {
     if let Some(previous) = crate::gc::new_target_save_pop_top() {
         NEW_TARGET.with(|c| c.set(previous));
@@ -386,7 +393,7 @@ fn derived_binding_slot_for(this_bits: u64, class_id: u32) -> Option<*mut u8> {
 /// belongs to the caller's frame (`caller_frame_mark`): the constructor's own
 /// landing pads keep it; an in-`try` scope of an inlined constructor is closed
 /// by its pad action (perry-codegen `stmt::eh_actions`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn js_derived_super_scope_push(slot: *mut u8, this: f64, class_id: u32) {
     derived_super_scope_push_at(crate::exception::caller_frame_mark(), slot, this, class_id);
@@ -401,7 +408,7 @@ pub(crate) fn derived_super_scope_push_at(mark: usize, slot: *mut u8, this: f64,
     DERIVED_SUPER_BINDING_STACK.with(|stack| stack.borrow_mut().push(mark, entry));
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_derived_super_scope_pop() {
     DERIVED_SUPER_BINDING_STACK.with(|stack| {
         stack.borrow_mut().pop();
@@ -439,7 +446,7 @@ pub(crate) fn derived_super_binding_check_marks(sp: usize) {
 /// activation constructing `this` as `class_id`) from that arrow's `super()`.
 /// The base constructor has already run when this is called; a duplicate
 /// therefore throws at binding time, as required by EvaluateCall(super()).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_derived_super_bind_current(this: f64, class_id: u32) -> f64 {
     let Some(slot) = derived_binding_slot_for(this.to_bits(), class_id) else {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
@@ -459,7 +466,7 @@ pub extern "C" fn js_derived_super_bind_current(this: f64, class_id: u32) -> f64
 /// lexical `this` (`this`, constructed as `class_id`) before that
 /// constructor's `super()` has initialized it. A constructor that is no
 /// longer running has no entry, and its arrows read `this` freely.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_derived_this_check_current(this: f64, class_id: u32) -> f64 {
     if let Some(slot) = derived_binding_slot_for(this.to_bits(), class_id) {
         let slot = slot as *const u8;
@@ -485,7 +492,7 @@ static KEEP_JS_STATIC_METHOD_ENTRY_ENTER: extern "C" fn(u32, u64) = js_static_me
 
 /// The owner entry belongs to the calling static method's frame
 /// (`caller_frame_mark`): its own landing pads keep it, its epilogue pops it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn js_static_method_entry_enter(class_id: u32, this_bits: u64) {
     static_method_entry_enter_at(crate::exception::caller_frame_mark(), class_id, this_bits);
@@ -512,7 +519,7 @@ fn static_method_entry_enter_at(mark: usize, class_id: u32, this_bits: u64) {
 static KEEP_JS_STATIC_METHOD_ENTRY_ENTER_HOME: extern "C" fn(u32, u64, i64) =
     js_static_method_entry_enter_home;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn js_static_method_entry_enter_home(class_id: u32, this_bits: u64, callee: i64) {
     let mark = crate::exception::caller_frame_mark();
@@ -549,7 +556,7 @@ pub extern "C" fn js_static_method_entry_enter_home(class_id: u32, this_bits: u6
 static KEEP_JS_CLASS_METHOD_ENTRY_ENTER_HOME: extern "C" fn(u32, u64, i64) -> i64 =
     js_class_method_entry_enter_home;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn js_class_method_entry_enter_home(
     class_id: u32,
@@ -588,7 +595,7 @@ static KEEP_JS_CLASS_METHOD_ENTRY_LEAVE: extern "C" fn(i64) = js_class_method_en
 
 /// Epilogue of `<method>__eclo`: drops what
 /// [`js_class_method_entry_enter_home`] set up.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_method_entry_leave(depth: i64) {
     super::private_lexical_brand_pop();
     derived_super_binding_truncate(depth as usize);
@@ -601,8 +608,26 @@ pub extern "C" fn js_class_method_entry_leave(depth: i64) {
 #[used(compiler)]
 static KEEP_JS_STATIC_METHOD_ENTRY_LEAVE: extern "C" fn() = js_static_method_entry_leave;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_static_method_entry_leave() {
     static_private_owner_pop();
     static_this_disarm();
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sloppy_coercion_wraps_a_symbol_and_keeps_an_object() {
+        let symbol = unsafe { crate::symbol::js_symbol_new_empty() };
+        let wrapped = super::js_this_coerce_sloppy(symbol);
+        assert_eq!(unsafe { crate::symbol::js_is_symbol(wrapped) }, 0);
+        let (_, payload) = crate::builtins::boxed_primitive_payload(wrapped)
+            .expect("a sloppy Symbol receiver becomes its wrapper object");
+        assert_eq!(payload.to_bits(), symbol.to_bits());
+
+        assert_eq!(
+            super::js_this_coerce_sloppy(wrapped).to_bits(),
+            wrapped.to_bits()
+        );
+    }
 }

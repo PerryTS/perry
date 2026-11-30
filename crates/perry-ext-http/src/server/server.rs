@@ -30,8 +30,8 @@ mod in_flight;
 #[cfg(test)]
 pub(crate) use in_flight::InFlightRequest;
 pub(crate) use in_flight::{
-    finalize_or_park_request, finalize_request_handles_deferred, has_in_flight_requests,
-    reap_in_flight_requests, response_writable_ended, retire_response,
+    abort_disconnected_requests, finalize_or_park_request, finalize_request_handles_deferred,
+    has_in_flight_requests, reap_in_flight_requests, response_writable_ended, retire_response,
 };
 pub(crate) mod deferred_events;
 pub use deferred_events::ListenError;
@@ -156,6 +156,8 @@ pub struct HttpServer {
     pub(crate) bun_promises: Vec<crate::server::bun_server::PendingPromise>,
     /// `createServer({ ServerResponse })`, or `undefined`.
     pub(crate) response_class: f64,
+    /// `createServer({ IncomingMessage })`, or `undefined`.
+    pub(crate) request_class: f64,
     /// Failures waiting for the pump to emit `'clientError'`.
     pub(crate) pending_client_errors:
         std::collections::VecDeque<crate::server::client_error::ClientError>,
@@ -209,6 +211,7 @@ impl HttpServer {
             in_flight: Vec::new(),
             bun_promises: Vec::new(),
             response_class: f64::from_bits(TAG_UNDEFINED),
+            request_class: f64::from_bits(TAG_UNDEFINED),
             pending_client_errors: std::collections::VecDeque::new(),
             activity_count: activity::current_count(),
         }
@@ -240,7 +243,9 @@ pub(crate) fn take_server_event_listeners(server: &mut HttpServer, event: &str) 
 /// A decoded request queued for the main-thread pump.
 pub struct HttpPendingRequest {
     pub server_handle: i64,
-    pub request_handle: i64,
+    /// The request object word (a registry id boxes as a handle), visited
+    /// with `response` while queued.
+    pub request: f64,
     /// The response object word (a legacy registry id boxes as a handle).
     /// Parked on the server, which visits it; a dispatcher roots its copy
     /// before running JS and writes the fresh word back before parking.
@@ -261,6 +266,10 @@ pub struct HttpPendingRequest {
 }
 
 impl HttpPendingRequest {
+    /// The request's handle: the heap object's address, or a registry id.
+    pub(crate) fn request_handle(&self) -> i64 {
+        object_handle(self.request)
+    }
     /// The response's handle: the heap object's address, or a legacy id.
     pub(crate) fn response_handle(&self) -> i64 {
         object_handle(self.response)
@@ -380,7 +389,7 @@ pub(crate) fn signal_connections_close(server_handle: i64, only_idle: bool) {
 // ============================================================================
 
 /// `http.createServer(handler)` — register an `HttpServer` handle.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_create_server(handler: i64) -> i64 {
     ensure_gc_scanner_registered();
     register_handle(HttpServer::with_handler(handler))
@@ -391,35 +400,37 @@ pub extern "C" fn js_node_http_create_server(handler: i64) -> i64 {
 /// values so this entry can normalize Node's overloads:
 /// `createServer(handler, options)`, `createServer(options, handler)`,
 /// `createServer(options)`, and `createServer(handler)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_create_server_with_options(
     first_arg: f64,
     second_arg: f64,
 ) -> i64 {
-    ensure_gc_scanner_registered();
-    let first_bits = first_arg.to_bits();
-    let second_bits = second_arg.to_bits();
-    let first_is_closure = js_value_is_closure(first_bits as i64) != 0;
-    let second_is_closure = js_value_is_closure(second_bits as i64) != 0;
-    let first_is_options = (first_bits & !PTR_MASK) == POINTER_TAG && !first_is_closure;
-    let second_is_options = (second_bits & !PTR_MASK) == POINTER_TAG && !second_is_closure;
-    let handler = if first_is_closure {
-        (first_bits & PTR_MASK) as i64
-    } else if second_is_closure {
-        (second_bits & PTR_MASK) as i64
-    } else {
-        0
-    };
-    let options_f64 = if first_is_options {
-        first_arg
-    } else if second_is_options {
-        second_arg
-    } else {
-        f64::from_bits(TAG_UNDEFINED)
-    };
-    let mut server = HttpServer::with_handler(handler);
-    apply_server_options(&mut server, options_f64);
-    register_handle(server)
+    unsafe {
+        ensure_gc_scanner_registered();
+        let first_bits = first_arg.to_bits();
+        let second_bits = second_arg.to_bits();
+        let first_is_closure = js_value_is_closure(first_bits as i64) != 0;
+        let second_is_closure = js_value_is_closure(second_bits as i64) != 0;
+        let first_is_options = (first_bits & !PTR_MASK) == POINTER_TAG && !first_is_closure;
+        let second_is_options = (second_bits & !PTR_MASK) == POINTER_TAG && !second_is_closure;
+        let handler = if first_is_closure {
+            (first_bits & PTR_MASK) as i64
+        } else if second_is_closure {
+            (second_bits & PTR_MASK) as i64
+        } else {
+            0
+        };
+        let options_f64 = if first_is_options {
+            first_arg
+        } else if second_is_options {
+            second_arg
+        } else {
+            f64::from_bits(TAG_UNDEFINED)
+        };
+        let mut server = HttpServer::with_handler(handler);
+        apply_server_options(&mut server, options_f64);
+        register_handle(server)
+    }
 }
 
 /// Largest `requestTimeout` Node accepts, mirroring its
@@ -468,7 +479,7 @@ pub(crate) fn apply_server_options(server: &mut HttpServer, options_f64: f64) {
     let scope = perry_ffi::TransientRootScope::enter();
     let options = scope.root_nanbox(options_f64);
     let json = perry_ffi::json_stringify(v);
-    extern "C" {
+    unsafe extern "C" {
         fn js_is_truthy(value: f64) -> i32;
     }
     let class = perry_ffi::object_field_by_name(
@@ -478,6 +489,14 @@ pub(crate) fn apply_server_options(server: &mut HttpServer, options_f64: f64) {
     let class = f64::from_bits(class.bits());
     if unsafe { js_is_truthy(class) } != 0 {
         server.response_class = class;
+    }
+    let class = perry_ffi::object_field_by_name(
+        JsValue::from_bits(options.get().to_bits()),
+        "IncomingMessage",
+    );
+    let class = f64::from_bits(class.bits());
+    if unsafe { js_is_truthy(class) } != 0 {
+        server.request_class = class;
     }
     let Some(json) = json else {
         return;
@@ -543,7 +562,7 @@ pub(crate) fn apply_server_options(server: &mut HttpServer, options_f64: f64) {
 
 macro_rules! server_getter {
     ($name:ident, $field:ident) => {
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn $name(handle: i64) -> f64 {
             get_handle::<HttpServer>(handle)
                 .map(|s| s.$field)
@@ -554,7 +573,7 @@ macro_rules! server_getter {
 
 macro_rules! server_setter {
     ($name:ident, $field:ident) => {
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn $name(handle: i64, value: f64) -> f64 {
             if let Some(s) = get_handle_mut::<HttpServer>(handle) {
                 s.$field = value;
@@ -586,7 +605,7 @@ server_getter!(js_node_http_server_request_timeout, request_timeout);
 /// This keeps the in-flight reaper's `grace_ms as u64` cast from
 /// overflowing on `Infinity`/oversized values regardless of which
 /// setter path (constructor option or this property) wrote the field.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_set_request_timeout(handle: i64, value: f64) -> f64 {
     let sanitized = sanitize_request_timeout(value);
     if let Some(s) = get_handle_mut::<HttpServer>(handle) {
@@ -612,7 +631,7 @@ server_setter!(
 /// `'timeout'` listener; we store the raw closure handle and let the
 /// existing listener-firing path emit it once Phase 2 wires up the
 /// idle-detector. Returns the server handle for chaining.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_set_timeout_method(
     handle: i64,
     msecs: f64,
@@ -635,7 +654,7 @@ pub extern "C" fn js_node_http_server_set_timeout_method(
 /// `server.ref().listen(...)` work. #5011 — without this row the call
 /// fell through to a generic handler that returned the handle as a raw
 /// number, so `s.ref() === s` was false and chaining broke.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_ref(handle: i64) -> i64 {
     if let Some(s) = get_handle_mut::<HttpServer>(handle) {
         s.set_refed(true);
@@ -647,7 +666,7 @@ pub extern "C" fn js_node_http_server_ref(handle: i64) -> i64 {
 /// return the receiver handle (Node returns `this`). Clearing `refed`
 /// drops the server out of `server_is_active`, so the event loop can
 /// exit even while the server is still bound. #5011.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_unref(handle: i64) -> i64 {
     if let Some(s) = get_handle_mut::<HttpServer>(handle) {
         s.set_refed(false);
@@ -665,100 +684,104 @@ pub extern "C" fn js_node_http_server_unref(handle: i64) -> i64 {
 /// `parse_listen_args` resolves Node's variadic overloads by value type — a
 /// bare numeric/options/path first arg, an optional standalone host string,
 /// and the (single) function callback wherever it lands. Issue #2041.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_listen(server_handle: i64, args_array: i64) -> i64 {
-    listen_http_server(
-        server_handle,
-        crate::server::types::parse_listen_args(args_array),
-    )
+    unsafe {
+        listen_http_server(
+            server_handle,
+            crate::server::types::parse_listen_args(args_array),
+        )
+    }
 }
 
 pub(super) unsafe fn listen_http_server(
     server_handle: i64,
     parsed: crate::server::types::ListenArgs,
 ) -> i64 {
-    // Returns `server_handle` so `createServer(...).listen(...).on(...)` chains
-    // correctly. Pre-#2129 this was `-> ()` and chained sites broke at runtime
-    // with `undefined.on is not a function`.
-    let crate::server::types::ListenTarget { port, host } = parsed.settle(
-        |callback| {
-            if let Some(s) = get_handle_mut::<HttpServer>(server_handle) {
-                register_listen_callback(s, callback);
-            }
-        },
-        3000,
-    );
+    unsafe {
+        // Returns `server_handle` so `createServer(...).listen(...).on(...)` chains
+        // correctly. Pre-#2129 this was `-> ()` and chained sites broke at runtime
+        // with `undefined.on is not a function`.
+        let crate::server::types::ListenTarget { port, host } = parsed.settle(
+            |callback| {
+                if let Some(s) = get_handle_mut::<HttpServer>(server_handle) {
+                    register_listen_callback(s, callback);
+                }
+            },
+            3000,
+        );
 
-    // #4962 — cluster workers coordinate the bind with the primary. Under
-    // SCHED_RR the primary owns the socket and passes accepted fds to this
-    // worker (no local bind); otherwise (SCHED_NONE, or off-cluster) the
-    // worker binds the primary-resolved port itself with SO_REUSEPORT so
-    // `listen(0)` still shares one ephemeral port (#4914).
-    let address_type: i32 = if host.contains(':') { 6 } else { 4 };
-    let is_worker = crate::server::cluster_bind::is_cluster_worker();
-    let rr = is_worker && crate::server::cluster_bind::worker_sched_is_rr();
-    let resolved = if is_worker {
-        crate::server::cluster_bind::worker_query_listen(&host, port as i32, address_type, rr)
-    } else {
-        None
-    };
-    let plan = ListenPlan {
-        server_handle,
-        host,
-        port,
-        resolved,
-        rr_inject: cfg!(unix) && rr && resolved.is_some(),
-        address_type,
-    };
-
-    // The bind happens on the thread that owns this agent's turnloop loop.
-    // That is this thread in every ordinary program. A thread acting for an
-    // agent another thread owns (an embedder's pump thread) posts the bind to
-    // the owner — which serves the same JS heap — instead of running a second
-    // transport of its own; see `turnloop_serve::post_to_owner`.
-    if crate::server::turnloop_serve::enabled() {
-        if plan.bind() {
-            finish_listen(server_handle);
-        } else if let Some(s) = get_handle_mut::<HttpServer>(server_handle) {
-            withdraw_listen_callbacks(s);
-        }
-        return server_handle;
-    }
-
-    // Posted: the `listen(cb)` callback is already on the server, rooted by
-    // this crate's scanner; only the `'listening'` emit waits for the bind to
-    // land on the owner's turn.
-    let (host, port) = (plan.host.clone(), plan.port);
-    let posted = crate::server::turnloop_serve::post_to_owner(Box::new(move || {
-        let server_handle = plan.server_handle;
-        if crate::server::turnloop_serve::enabled() && plan.bind() {
-            finish_listen(server_handle);
+        // #4962 — cluster workers coordinate the bind with the primary. Under
+        // SCHED_RR the primary owns the socket and passes accepted fds to this
+        // worker (no local bind); otherwise (SCHED_NONE, or off-cluster) the
+        // worker binds the primary-resolved port itself with SO_REUSEPORT so
+        // `listen(0)` still shares one ephemeral port (#4914).
+        let address_type: i32 = if host.contains(':') { 6 } else { 4 };
+        let is_worker = crate::server::cluster_bind::is_cluster_worker();
+        let rr = is_worker && crate::server::cluster_bind::worker_sched_is_rr();
+        let resolved = if is_worker {
+            crate::server::cluster_bind::worker_query_listen(&host, port as i32, address_type, rr)
         } else {
-            if !crate::server::turnloop_serve::enabled() {
-                queue_listen_error_parts(
-                    server_handle,
-                    &plan.host,
-                    plan.port,
-                    crate::server::turnloop_serve::NO_LOOP_CODE,
-                    0,
-                    "listen",
-                );
+            None
+        };
+        let plan = ListenPlan {
+            server_handle,
+            host,
+            port,
+            resolved,
+            rr_inject: cfg!(unix) && rr && resolved.is_some(),
+            address_type,
+        };
+
+        // The bind happens on the thread that owns this agent's turnloop loop.
+        // That is this thread in every ordinary program. A thread acting for an
+        // agent another thread owns (an embedder's pump thread) posts the bind to
+        // the owner — which serves the same JS heap — instead of running a second
+        // transport of its own; see `turnloop_serve::post_to_owner`.
+        if crate::server::turnloop_serve::enabled() {
+            if plan.bind() {
+                finish_listen(server_handle);
+            } else if let Some(s) = get_handle_mut::<HttpServer>(server_handle) {
+                withdraw_listen_callbacks(s);
             }
+            return server_handle;
+        }
+
+        // Posted: the `listen(cb)` callback is already on the server, rooted by
+        // this crate's scanner; only the `'listening'` emit waits for the bind to
+        // land on the owner's turn.
+        let (host, port) = (plan.host.clone(), plan.port);
+        let posted = crate::server::turnloop_serve::post_to_owner(Box::new(move || {
+            let server_handle = plan.server_handle;
+            if crate::server::turnloop_serve::enabled() && plan.bind() {
+                finish_listen(server_handle);
+            } else {
+                if !crate::server::turnloop_serve::enabled() {
+                    queue_listen_error_parts(
+                        server_handle,
+                        &plan.host,
+                        plan.port,
+                        crate::server::turnloop_serve::NO_LOOP_CODE,
+                        0,
+                        "listen",
+                    );
+                }
+                if let Some(s) = get_handle_mut::<HttpServer>(server_handle) {
+                    withdraw_listen_callbacks(s);
+                }
+            }
+        }));
+        if let Some(code) = posted.error_code() {
+            // No loop exists for this agent anywhere (a host where `Loop::new`
+            // failed), or the owner's postbox refused every retry: report it
+            // where Node reports a failed listen.
+            queue_listen_error_parts(server_handle, &host, port, code, 0, "listen");
             if let Some(s) = get_handle_mut::<HttpServer>(server_handle) {
                 withdraw_listen_callbacks(s);
             }
         }
-    }));
-    if let Some(code) = posted.error_code() {
-        // No loop exists for this agent anywhere (a host where `Loop::new`
-        // failed), or the owner's postbox refused every retry: report it
-        // where Node reports a failed listen.
-        queue_listen_error_parts(server_handle, &host, port, code, 0, "listen");
-        if let Some(s) = get_handle_mut::<HttpServer>(server_handle) {
-            withdraw_listen_callbacks(s);
-        }
+        server_handle
     }
-    server_handle
 }
 
 /// Everything `listen()` needs on the loop's owner thread, owned so it can be
@@ -895,7 +918,7 @@ fn finish_listen(server_handle: i64) {
 
 /// `server.close(cb?)` — stop accepting; `'close'` fires once every connection
 /// has closed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_close(server_handle: i64, callback: i64) {
     // P5: stop accepting. In-flight connections finish, which is Node's
     // contract; the idle ones are destroyed by `signal_connections_close`
@@ -917,7 +940,7 @@ pub unsafe extern "C" fn js_node_http_server_close(server_handle: i64, callback:
 
 /// `server.closeAllConnections()` — destroy every tracked connection
 /// of this server, including ones with an in-flight request (#4905).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_close_all_connections(handle: i64) {
     signal_connections_close(handle, false);
     // Parked async requests on the destroyed connections can never flush
@@ -934,29 +957,29 @@ pub extern "C" fn js_node_http_server_close_all_connections(handle: i64) {
         .into_iter()
         .map(|e| {
             (
-                e.request_handle,
+                roots.root_nanbox(e.request),
                 roots.root_nanbox(e.response),
                 e.recycle_deadline(),
             )
         })
         .collect();
     for (req, res, deadline) in parked {
-        let res = object_handle(res.get());
-        let recycle_deadline = (!response_writable_ended(res)).then_some(deadline);
-        finalize_request_handles_deferred(req, res, recycle_deadline);
+        let recycle_deadline =
+            (!response_writable_ended(object_handle(res.get()))).then_some(deadline);
+        finalize_request_handles_deferred(req.get(), res.get(), recycle_deadline);
     }
 }
 
 /// `server.closeIdleConnections()` — destroy connections with no
 /// in-flight request (idle keep-alive sockets) (#4905).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_close_idle_connections(handle: i64) {
     signal_connections_close(handle, true);
 }
 
 /// `server.address()` — returns `{ port, address, family }` as a
 /// JSON-stringified object. TS-side wrapper parses with `JSON.parse`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_address_json(handle: i64) -> *mut StringHeader {
     let s = get_handle::<HttpServer>(handle)
         .map(|s| {
@@ -981,7 +1004,7 @@ pub extern "C" fn js_node_http_server_address_json(handle: i64) -> *mut StringHe
 }
 
 /// `server.listening` getter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_listening(handle: i64) -> i32 {
     get_handle::<HttpServer>(handle)
         .map(|s| if s.listening { 1 } else { 0 })
@@ -989,7 +1012,7 @@ pub extern "C" fn js_node_http_server_listening(handle: i64) -> i32 {
 }
 
 /// `server.listening` getter as a JS boolean value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_listening_value(handle: i64) -> f64 {
     f64::from_bits(
         JsValue::from_bool(
@@ -1004,7 +1027,7 @@ pub extern "C" fn js_node_http_server_listening_value(handle: i64) -> f64 {
 /// `server.on(event, cb)` — register a listener. Standard event names:
 /// `'request'`, `'connection'`, `'close'`, `'listening'`, `'error'`,
 /// `'upgrade'`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_on(
     handle: i64,
     event_name_ptr: *const StringHeader,
@@ -1024,7 +1047,7 @@ pub unsafe extern "C" fn js_node_http_server_on(
 ///
 /// # Safety
 /// FFI entry; `event_name_ptr` is either null or a valid StringHeader.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_remove_all_listeners(
     handle: i64,
     event_name_ptr: *const StringHeader,
@@ -1050,7 +1073,7 @@ pub unsafe extern "C" fn js_node_http_server_remove_all_listeners(
 ///
 /// # Safety
 /// FFI entry; pointers must be valid.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_remove_listener(
     handle: i64,
     event_name_ptr: *const StringHeader,
@@ -1117,7 +1140,7 @@ pub unsafe extern "C" fn js_node_http_server_remove_listener(
 /// Registered as a runtime keepalive contributor so the codegen-emitted main
 /// loop cannot exit before the accept loop has a chance to push the first
 /// request through the channel.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_has_active() -> i32 {
     let mut active = i32::from(activity::has_active_servers());
     if active == 0 && crate::server::http2_server::has_active_h2_clients() {
@@ -1139,7 +1162,7 @@ pub extern "C" fn js_node_http_server_has_active() -> i32 {
 /// Async handlers return to the event loop without blocking other requests.
 /// Their request/response handles remain in the in-flight owner until the
 /// response ends or its transport is destroyed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_process_pending() -> i32 {
     let mut count = 0i32;
 
@@ -1306,6 +1329,15 @@ pub(crate) fn try_recv_pending_nonblocking(server_handle: i64) -> Option<HttpPen
     crate::server::turnloop_serve::take_pending(server_handle)
 }
 
+/// A heap request's body reaches its stream once the `'request'` listeners
+/// have run, as node's parser pushes it after `parserOnIncoming` returns.
+fn deliver_heap_body(req: f64) {
+    let handle = object_handle(req);
+    if crate::server::request_payload::is_request(handle) {
+        crate::server::request_payload::deliver_body(handle);
+    }
+}
+
 /// Dispatch one pending request — fire `'request'` listeners, then
 /// the main handler, then await any returned Promise. The handler is
 /// expected to call `res.end(...)` itself; the response oneshot
@@ -1326,7 +1358,8 @@ fn process_pending(mut pending: HttpPendingRequest) {
     if incoming_async_id != 0 {
         unsafe { crate::js_async_hooks_provider_enter(incoming_async_id) };
     }
-    let req_f64 = handle_to_pointer_f64(pending.request_handle);
+    // The request word moves with the collector: every use re-reads the root.
+    let req_root = exchange_roots.root_nanbox(pending.request);
 
     // #6710: this handler is about to run on a possibly-RECYCLED handle id —
     // perry-ffi's bounded freelist hands a freed `IncomingMessage` /
@@ -1343,7 +1376,10 @@ fn process_pending(mut pending: HttpPendingRequest) {
     // already fresh per request via `IncomingMessage::new`; only these
     // id-keyed JS side tables leak.)
     unsafe {
-        js_handle_clear_side_tables(pending.request_handle);
+        // A heap request is never a recycled id: no side tables to clear.
+        if !crate::server::request_payload::is_request(pending.request_handle()) {
+            js_handle_clear_side_tables(pending.request_handle());
+        }
         // A heap response is never a recycled id: no side tables to clear.
         if crate::server::response::is_legacy_response_handle(pending.response_handle()) {
             js_handle_clear_side_tables(pending.response_handle());
@@ -1352,7 +1388,7 @@ fn process_pending(mut pending: HttpPendingRequest) {
 
     let res_root = exchange_roots.root_nanbox(crate::server::response::exchange_response(
         pending.server_handle,
-        req_f64,
+        req_root.get(),
         res_root.get(),
     ));
 
@@ -1375,7 +1411,7 @@ fn process_pending(mut pending: HttpPendingRequest) {
     // scanner DOES rewrite; the routing decision (`is_check_continue`) keeps
     // the arrival-time snapshot semantics. Then root the refreshed values,
     // because each callback below can itself run a moving collection.
-    // (`req_f64`/`server_this` are small handle ids; the response is rooted above.)
+    // (`req_root.get()`/`server_this` are small handle ids; the response is rooted above.)
     let (fresh_request_listeners, fresh_check_continue_listeners, fresh_handler) =
         match get_handle_mut::<HttpServer>(pending.server_handle) {
             Some(server) if pending.is_check_continue => (
@@ -1408,14 +1444,16 @@ fn process_pending(mut pending: HttpPendingRequest) {
                 if !closure.is_null() {
                     let _ = closure.call2(
                         perry_ffi::JsThis::from_f64(server_this),
-                        req_f64,
+                        req_root.get(),
                         res_root.get(),
                     );
                 }
                 js_promise_run_microtasks();
             }
         }
+        deliver_heap_body(req_root.get());
         pending.response = res_root.get();
+        pending.request = req_root.get();
         finalize_or_park_request(&pending);
         if incoming_async_id != 0 {
             unsafe {
@@ -1444,14 +1482,18 @@ fn process_pending(mut pending: HttpPendingRequest) {
                 // `'request'` listener — same `this` = server binding.
                 let _ = closure.call2(
                     perry_ffi::JsThis::from_f64(server_this),
-                    req_f64,
+                    req_root.get(),
                     res_root.get(),
                 );
+            }
+            if request_rooted.is_empty() {
+                deliver_heap_body(req_root.get());
             }
             js_promise_run_microtasks();
         }
     }
-    for cb in &request_rooted {
+    let last_listener = request_rooted.len();
+    for (index, cb) in request_rooted.iter().enumerate() {
         let addr = cb.get();
         if addr == 0 {
             continue;
@@ -1462,13 +1504,17 @@ fn process_pending(mut pending: HttpPendingRequest) {
             if !closure.is_null() {
                 let _ = closure.call2(
                     perry_ffi::JsThis::from_f64(server_this),
-                    req_f64,
+                    req_root.get(),
                     res_root.get(),
                 );
+            }
+            if index + 1 == last_listener {
+                deliver_heap_body(req_root.get());
             }
             js_promise_run_microtasks();
         }
     }
+    deliver_heap_body(req_root.get());
 
     // #4728 — if the handler already finished the response (the common
     // synchronous `res.end(...)` shape, or an async handler whose
@@ -1481,6 +1527,7 @@ fn process_pending(mut pending: HttpPendingRequest) {
     // finalizes it once `res.end()` flushes the real response or the
     // peer/connection is explicitly destroyed.
     pending.response = res_root.get();
+    pending.request = req_root.get();
     finalize_or_park_request(&pending);
     if incoming_async_id != 0 {
         unsafe {
@@ -1534,17 +1581,16 @@ pub(crate) fn synthesize_default_response_if_needed(response_handle: i64) {
     }
 }
 
-#[allow(dead_code)]
 fn _force_link_helpers(v: f64) -> Option<String> {
     jsvalue_to_owned_string(v)
 }
 
+// _force_*_link: references js_promise_state to force its link; nothing calls it
 #[allow(dead_code)]
 fn _force_promise_link(p: *mut Promise) -> i32 {
     unsafe { js_promise_state(p) }
 }
 
-#[allow(dead_code)]
 fn _force_tag_link() -> u64 {
     TAG_NULL | (POINTER_TAG & PTR_MASK)
 }

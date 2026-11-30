@@ -1059,8 +1059,9 @@ pub(super) fn validate_windows_subsystem(
 
 /// #6125: resolve the CPU-baseline knob into the canonical `PERRY_TARGET_CPU`
 /// env var, which codegen (`clang -march`/`-mcpu`), the object/build cache
-/// keys, and the auto-optimize runtime/stdlib rebuild (`-C target-cpu`) all
-/// honor uniformly.
+/// keys honor uniformly. Unset, codegen uses the target triple's fixed
+/// baseline (`linker::baseline_cpu_for_target`); `native` is only ever an
+/// explicit choice.
 ///
 /// Precedence: `--march` → `PERRY_TARGET_CPU` already in the environment →
 /// perry.toml `[build] march` → `[build] native_tuning` (`false` is shorthand
@@ -1076,7 +1077,7 @@ pub(super) fn promote_cpu_baseline_env(args: &CompileArgs) {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        std::env::set_var("PERRY_TARGET_CPU", march);
+        unsafe { std::env::set_var("PERRY_TARGET_CPU", march) };
         return;
     }
     if std::env::var_os("PERRY_TARGET_CPU").is_some() {
@@ -1100,7 +1101,7 @@ pub(super) fn promote_cpu_baseline_env(args: &CompileArgs) {
             Some(if tuning { "native" } else { "generic" }.to_string())
         });
     if let Some(march) = march {
-        std::env::set_var("PERRY_TARGET_CPU", march);
+        unsafe { std::env::set_var("PERRY_TARGET_CPU", march) };
     }
 }
 

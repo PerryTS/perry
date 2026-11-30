@@ -274,7 +274,7 @@ pub(crate) fn capture_return_addresses(out: &mut [usize], top: usize) -> usize {
 /// links and simply walks to the bottom of the stack.
 #[cfg(not(test))]
 pub(crate) fn executable_main() -> u64 {
-    extern "C" {
+    unsafe extern "C" {
         #[linkage = "extern_weak"]
         static main: *const u8;
     }

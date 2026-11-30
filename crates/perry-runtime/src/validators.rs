@@ -90,21 +90,29 @@ pub fn throw_invalid_arg_type(name: &str, expected: &str, value: f64) -> ! {
 pub fn format_range_received(n: f64) -> String {
     let base = format_received_number(n);
     if n.is_finite() && n.fract() == 0.0 && n.abs() > 4_294_967_296.0 {
-        let (sign, digits) = base
-            .strip_prefix('-')
-            .map_or(("", base.as_str()), |rest| ("-", rest));
-        let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-        let len = digits.len();
-        for (i, ch) in digits.chars().enumerate() {
-            if i > 0 && (len - i) % 3 == 0 {
-                out.push('_');
-            }
-            out.push(ch);
-        }
-        format!("{sign}{out}")
+        add_numerical_separator(&base)
     } else {
         base
     }
+}
+
+/// node `addNumericalSeparator`: a `_` before each group of three characters
+/// counted from the end of `String(n)`, exponent and fraction included
+/// (`1e+21` reads `1e_+21`), as Node renders it.
+pub fn add_numerical_separator(val: &str) -> String {
+    let start = usize::from(val.starts_with('-'));
+    let mut end = val.len();
+    let mut groups = Vec::new();
+    while end >= start + 4 {
+        groups.push(&val[end - 3..end]);
+        end -= 3;
+    }
+    let mut out = String::from(&val[..end]);
+    for group in groups.iter().rev() {
+        out.push('_');
+        out.push_str(group);
+    }
+    out
 }
 
 /// Throw `RangeError [ERR_OUT_OF_RANGE]`: `The value of "<name>" is out of
@@ -329,7 +337,7 @@ pub fn validate_port(value: f64, name: &str) -> u16 {
 }
 
 // ============================================================================
-// Codegen-callable `#[no_mangle]` entry points.
+// Codegen-callable `#[unsafe(no_mangle)]` entry points.
 //
 // Some stdlib entry points (notably `crypto.createHash` / `createHmac` /
 // `pbkdf2*`) are dispatched by codegen, which NaN-*unboxes* the argument to a
@@ -340,7 +348,7 @@ pub fn validate_port(value: f64, name: &str) -> u16 {
 // can emit a `call void` validation BEFORE the unbox, throwing node's typed
 // error instead of crashing. The `#[used]` anchors below keep them alive
 // through the auto-optimize whole-program rebuild (the bitcode internalizer
-// drops `#[no_mangle]` symbols only referenced from generated `.o`).
+// drops `#[unsafe(no_mangle)]` symbols only referenced from generated `.o`).
 // ============================================================================
 
 unsafe fn read_arg_name(name_ptr: *const u8, name_len: u32, fallback: &str) -> String {
@@ -358,7 +366,7 @@ unsafe fn read_arg_name(name_ptr: *const u8, name_len: u32, fallback: &str) -> S
 ///
 /// # Safety
 /// `name_ptr`/`name_len` must describe a valid UTF-8 byte range.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_runtime_validate_string_arg(
     value: f64,
     name_ptr: *const u8,
@@ -380,7 +388,7 @@ pub unsafe extern "C" fn js_runtime_validate_string_arg(
 ///
 /// # Safety
 /// `name_ptr`/`name_len` must describe a valid UTF-8 byte range.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_runtime_validate_crypto_key_arg(
     value: f64,
     name_ptr: *const u8,
@@ -411,7 +419,7 @@ pub unsafe extern "C" fn js_runtime_validate_crypto_key_arg(
 ///
 /// # Safety
 /// `name_ptr`/`name_len` must describe a valid UTF-8 byte range.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_runtime_validate_integer_arg(
     value: f64,
     name_ptr: *const u8,
@@ -437,7 +445,7 @@ static KEEP_VALIDATE_INTEGER_ARG: unsafe extern "C" fn(f64, *const u8, u32, f64,
     js_runtime_validate_integer_arg;
 
 /// Shared received-value rendering for extension crates; no validation policy.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_describe_received(value: f64) -> f64 {
     crate::value::js_nanbox_string(crate::fs::validate::describe_received_js(value) as i64)
 }

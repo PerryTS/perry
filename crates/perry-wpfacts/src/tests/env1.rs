@@ -15,7 +15,7 @@ use super::*;
 fn facts_of(src: &str) -> ProgramFacts {
     let path = "main.ts".to_string();
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
-    let hir = perry_hir::lower_module(&module, "main", &path).expect("lowers");
+    let hir = super::foreign_code(perry_hir::lower_module(&module, "main", &path).expect("lowers"));
     let list: Vec<(String, &perry_hir::Module)> = vec![(path, &hir)];
     let mut cfg = FactsConfig::default();
     cfg.max_work.get_or_insert(50_000_000);
@@ -38,8 +38,8 @@ fn top_origins(src: &str) -> (Vec<String>, bool) {
     let ast = Box::leak(Box::new(
         perry_parser::parse_typescript(src, "t.ts").unwrap(),
     ));
-    let hir = Box::leak(Box::new(perry_hir::lower_module(ast, "t", "t.ts").unwrap()));
-    let mut g = crate::gen::Gen::new(vec![("t.ts", &*hir)], false, true);
+    let hir = Box::leak(Box::new(super::foreign_code(perry_hir::lower_module(ast, "t", "t.ts").unwrap())));
+    let mut g = crate::r#gen::Gen::new(vec![("t.ts", &*hir)], false, true);
     g.m.max_work = 50_000_000;
     g.register_all();
     g.link_exports();
@@ -97,10 +97,13 @@ fn env1_keep_store_object_then_read() {
 }
 
 // KEEP: `process.env` handed to unknown code: the escape stays visible.
+/// K8 (owner 2026-11-23, f0d8455cfb): a call of an unknown value holds the
+/// realm only where code beside the program may name it (`realm_nameable`),
+/// so this control runs beside an unseen module (`import "unseen-host"`).
 #[test]
 fn env1_keep_env_escapes_to_unknown_code() {
     let src = format!(
-        "{OBJ}const env: any = process.env;\n\
+        "import \"unseen-host\";\n{OBJ}const env: any = process.env;\n\
          const g: any = globalThis;\n\
          const f: any = g[process.argv[2] ?? \"x\"];\n\
          if (typeof f === \"function\") f(env);\n\

@@ -73,7 +73,7 @@ crate::perry_thread_local! {
 /// compiled for two phases: the full entry, with its fast path here so that a
 /// call costs what a call of [`js_get_global_this`] costs. A two-phase
 /// program's definition is a jump to [`js_get_global_core`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[linkage = "weak"]
 #[inline(never)]
 pub extern "C" fn perry_realm_core_entry() -> f64 {
@@ -88,7 +88,7 @@ pub extern "C" fn perry_realm_core_entry() -> f64 {
 /// reached (only a two-phase program makes a core-only realm, and it defines
 /// this as a jump to [`js_realm_complete`]); it exists so that the one-pass
 /// link does not hold the phase-B driver.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[linkage = "weak"]
 #[inline(never)]
 pub extern "C" fn perry_realm_complete() -> f64 {
@@ -99,7 +99,7 @@ pub extern "C" fn perry_realm_complete() -> f64 {
 /// `BuiltinConstructorIdentity`) of a realm that is not complete. The
 /// default does nothing (a realm populated in one pass is never incomplete);
 /// a two-phase program defines it as a jump to [`js_realm_family_phase`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[linkage = "weak"]
 #[inline(never)]
 pub extern "C" fn perry_realm_family_phase(_identity: u32) {}
@@ -124,9 +124,9 @@ pub extern "C" fn perry_realm_family_phase(_identity: u32) {}
 // the link drops the section. Other object formats keep them in the text.
 #[cfg_attr(
     target_os = "linux",
-    link_section = ".perry_tail.js_realm_family_phase"
+    unsafe(link_section = ".perry_tail.js_realm_family_phase")
 )]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_realm_family_phase(identity: u32) {
     if identity == REALM_TYPED_ARRAY_BUILT_LATE {
         return super::typed_array::alias_to_string_late();
@@ -189,9 +189,9 @@ pub(crate) fn realm_core() -> f64 {
 /// holds `REALM_UNBOUND_POISON` until phase B binds it.
 #[cfg_attr(
     target_os = "linux",
-    link_section = ".perry_tail_head.js_realm_two_phase"
+    unsafe(link_section = ".perry_tail_head.js_realm_two_phase")
 )]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_realm_two_phase(poison: i32) {
     let mode = REALM_MODE_TWO_PHASE | if poison != 0 { REALM_MODE_POISON } else { 0 };
     REALM_MODE.store(mode, Ordering::Release);
@@ -202,7 +202,7 @@ pub extern "C" fn js_realm_two_phase(poison: i32) {
 /// means the site read a slot phase B had not bound: the compiler chose the
 /// core entry for a name the runtime binds in phase B. Check-mode builds only;
 /// a release build emits no call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_realm_check_global_read(value: f64) {
     if value.to_bits() == crate::codegen_abi::REALM_UNBOUND_POISON {
         realm_poison_seen("a compiled global read");
@@ -280,7 +280,7 @@ crate::perry_thread_local! {
 /// top-level `this` is `module.exports`: a fresh ordinary object, NOT the
 /// global. One object per thread (Perry links the whole program into one
 /// binary; the test corpus is single-module).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_top_this() -> f64 {
     let cached = THREAD_MODULE_TOP_THIS.with(|c| c.get());
     if cached != 0 {
@@ -346,7 +346,10 @@ pub(crate) fn is_thread_realm_global(obj: *mut ObjectHeader) -> bool {
 /// runs inside it and no collection moves anything (a no-move window, as for
 /// phase A), so no reference to a phase-B object exists before every one of
 /// them is born, linked and sealed.
-#[cfg_attr(target_os = "linux", link_section = ".perry_tail.complete_realm")]
+#[cfg_attr(
+    target_os = "linux",
+    unsafe(link_section = ".perry_tail.complete_realm")
+)]
 #[cold]
 #[inline(never)]
 fn complete_realm() {
@@ -372,8 +375,11 @@ fn complete_realm() {
 /// filling: it gets the realm as it is). Reached only through
 /// [`perry_realm_complete`], which a two-phase program defines as a jump
 /// here.
-#[cfg_attr(target_os = "linux", link_section = ".perry_tail.js_realm_complete")]
-#[no_mangle]
+#[cfg_attr(
+    target_os = "linux",
+    unsafe(link_section = ".perry_tail.js_realm_complete")
+)]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_realm_complete() -> f64 {
     if !THREAD_GLOBAL_THIS.with(|c| c.core_running.get()) {
         complete_realm();
@@ -390,7 +396,7 @@ pub extern "C" fn js_realm_complete() -> f64 {
 /// from here.
 // Never inlined into the runtime's own callers: one copy, as before (its body
 // used to be too large to inline; ~0.9 KB of copies otherwise).
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn js_get_global_this() -> f64 {
     let mine = THREAD_GLOBAL_THIS.with(|c| c.whole.get());
@@ -429,7 +435,7 @@ fn global_this_first_touch() -> f64 {
 ///
 /// Only a program compiled for a two-phase realm calls it; called in any
 /// other program, it is the full entry.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_get_global_core() -> f64 {
     let mine = THREAD_GLOBAL_THIS.with(|c| c.core.get());
     if mine > CORE_ONE_PASS {
@@ -444,7 +450,10 @@ pub extern "C" fn js_get_global_core() -> f64 {
 /// the head of the tail section: a program that starts one-pass runs it once.
 /// The other case, this thread's first touch of the realm, is
 /// [`realm_core_first_touch`].
-#[cfg_attr(target_os = "linux", link_section = ".perry_tail_head.realm_core_slow")]
+#[cfg_attr(
+    target_os = "linux",
+    unsafe(link_section = ".perry_tail_head.realm_core_slow")
+)]
 #[inline(never)]
 fn realm_core_slow() -> f64 {
     let whole = THREAD_GLOBAL_THIS.with(|c| c.whole.get());
@@ -481,7 +490,7 @@ fn realm_core_slow() -> f64 {
 /// starts one-pass maps.
 #[cfg_attr(
     target_os = "linux",
-    link_section = ".perry_tail.realm_core_first_touch"
+    unsafe(link_section = ".perry_tail.realm_core_first_touch")
 )]
 #[inline(never)]
 fn realm_core_first_touch(poison: bool) -> f64 {
@@ -535,7 +544,7 @@ fn realm_setup(phases: RealmPhases, poison: bool) -> f64 {
     let _realm = crate::snap_census::realm_build();
     let bootstrap_window = crate::gc::GcSuppressScope::new();
     let new_ptr = unsafe {
-        crate::realm_decl! { birth crate::object::layout_desc::perry_alloc_layout(crate::object::runtime_layouts::GLOBAL_OBJECT::desc()); realm { "%Global%", kind = namespace, never_move = true, members = { globalThis = ref("%Global%"); global = ref("%Global%"), attrs = writable | enumerable | configurable; Array = ref(Array); Object = ref(Object); String = ref(String); Number = ref(Number); Boolean = ref(Boolean); Function = ref(Function); RegExp = ref(RegExp); Date = ref(Date); Error = ref(Error); TypeError = ref(TypeError); RangeError = ref(RangeError); SyntaxError = ref(SyntaxError); ReferenceError = ref(ReferenceError); EvalError = ref(EvalError); URIError = ref(URIError); AggregateError = ref(AggregateError); Symbol = ref(Symbol); Promise = ref(Promise); Map = ref(Map); Set = ref(Set); WeakMap = ref(WeakMap); WeakSet = ref(WeakSet); WeakRef = ref(WeakRef); Proxy = ref(Proxy); BigInt = ref(BigInt); Uint8Array = ref(Uint8Array); Int8Array = ref(Int8Array); Uint16Array = ref(Uint16Array); Int16Array = ref(Int16Array); Uint32Array = ref(Uint32Array); Int32Array = ref(Int32Array); Float16Array = ref(Float16Array); Float32Array = ref(Float32Array); Float64Array = ref(Float64Array); Uint8ClampedArray = ref(Uint8ClampedArray); BigInt64Array = ref(BigInt64Array); BigUint64Array = ref(BigUint64Array); ArrayBuffer = ref(ArrayBuffer); SharedArrayBuffer = ref(SharedArrayBuffer); DataView = ref(DataView); TextEncoder = ref(TextEncoder); TextDecoder = ref(TextDecoder); TextEncoderStream = ref(TextEncoderStream); TextDecoderStream = ref(TextDecoderStream); CompressionStream = ref(CompressionStream); DecompressionStream = ref(DecompressionStream); ReadableStream = ref(ReadableStream); ReadableStreamDefaultController = ref(ReadableStreamDefaultController); ReadableStreamDefaultReader = ref(ReadableStreamDefaultReader); ReadableByteStreamController = ref(ReadableByteStreamController); ReadableStreamBYOBReader = ref(ReadableStreamBYOBReader); ReadableStreamBYOBRequest = ref(ReadableStreamBYOBRequest); WritableStream = ref(WritableStream); TransformStream = ref(TransformStream); Navigator = ref(Navigator); URL = ref(URL); URLSearchParams = ref(URLSearchParams); URLPattern = ref(URLPattern); AbortController = ref(AbortController); AbortSignal = ref(AbortSignal); EventTarget = ref(EventTarget); Crypto = ref(Crypto); CryptoKey = ref(CryptoKey); SubtleCrypto = ref(SubtleCrypto); Event = ref(Event); CustomEvent = ref(CustomEvent); MessageEvent = ref(MessageEvent); DOMException = ref(DOMException); FormData = ref(FormData); Blob = ref(Blob); File = ref(File); Headers = ref(Headers); Request = ref(Request); Response = ref(Response); MessageChannel = ref(MessageChannel); MessagePort = ref(MessagePort); BroadcastChannel = ref(BroadcastChannel); Storage = ref(Storage); localStorage = accessor(get = "localStorage.<get>", set = "localStorage.<set>"), attrs = enumerable | configurable; sessionStorage = accessor(get = "sessionStorage.<get>", set = "sessionStorage.<set>"), attrs = enumerable | configurable; WebSocket = ref(WebSocket); FinalizationRegistry = ref(FinalizationRegistry); DisposableStack = ref(DisposableStack); AsyncDisposableStack = ref(AsyncDisposableStack); SuppressedError = ref(SuppressedError); Buffer = ref(Buffer); eval = ref(eval); fetch = ref(fetch), attrs = writable | enumerable | configurable; structuredClone = ref(structuredClone), attrs = writable | enumerable | configurable; atob = ref(atob), attrs = writable | enumerable | configurable; btoa = ref(btoa), attrs = writable | enumerable | configurable; setTimeout = ref(setTimeout), attrs = writable | enumerable | configurable; clearTimeout = ref(clearTimeout), attrs = writable | enumerable | configurable; setInterval = ref(setInterval), attrs = writable | enumerable | configurable; clearInterval = ref(clearInterval), attrs = writable | enumerable | configurable; setImmediate = ref(setImmediate), attrs = writable | enumerable | configurable; clearImmediate = ref(clearImmediate), attrs = writable | enumerable | configurable; queueMicrotask = ref(queueMicrotask), attrs = writable | enumerable | configurable; gc = ref(gc); parseInt = ref(parseInt); parseFloat = ref(parseFloat); isNaN = ref(isNaN); isFinite = ref(isFinite); encodeURI = ref(encodeURI); decodeURI = ref(decodeURI); encodeURIComponent = ref(encodeURIComponent); decodeURIComponent = ref(decodeURIComponent); escape = ref(escape); unescape = ref(unescape); console = ref(console); process = ref(process); Math = ref(Math); JSON = ref(JSON); Reflect = ref(Reflect); Atomics = ref(Atomics); Intl = ref(Intl); WebAssembly = ref(WebAssembly); Temporal = ref(Temporal); performance = ref(performance), attrs = writable | enumerable | configurable; Performance = ref(Performance), attrs = writable | enumerable | configurable; PerformanceEntry = ref(PerformanceEntry), attrs = writable | enumerable | configurable; PerformanceMark = ref(PerformanceMark), attrs = writable | enumerable | configurable; PerformanceMeasure = ref(PerformanceMeasure), attrs = writable | enumerable | configurable; PerformanceObserver = ref(PerformanceObserver), attrs = writable | enumerable | configurable; PerformanceObserverEntryList = ref(PerformanceObserverEntryList), attrs = writable | enumerable | configurable; PerformanceResourceTiming = ref(PerformanceResourceTiming), attrs = writable | enumerable | configurable; crypto = accessor(get = "crypto.<get>"), attrs = enumerable | configurable; navigator = accessor(get = "navigator.<get>"), attrs = enumerable | configurable; NaN = NaN; Infinity = Infinity; undefined = undefined; }; } }
+        crate::realm_decl! { birth crate::object::layout_desc::perry_alloc_layout(crate::object::runtime_layouts::GLOBAL_OBJECT::desc()); realm { "%Global%", kind = namespace, never_move = true, members = { globalThis = ref("%Global%"); global = ref("%Global%"), attrs = writable | enumerable | configurable; Array = ref(Array); Object = ref(Object); String = ref(String); Number = ref(Number); Boolean = ref(Boolean); Function = ref(Function); RegExp = ref(RegExp); Date = ref(Date); Error = ref(Error); TypeError = ref(TypeError); RangeError = ref(RangeError); SyntaxError = ref(SyntaxError); ReferenceError = ref(ReferenceError); EvalError = ref(EvalError); URIError = ref(URIError); AggregateError = ref(AggregateError); Symbol = ref(Symbol); Promise = ref(Promise); Map = ref(Map); Set = ref(Set); WeakMap = ref(WeakMap); WeakSet = ref(WeakSet); WeakRef = ref(WeakRef); Proxy = ref(Proxy); BigInt = ref(BigInt); Uint8Array = ref(Uint8Array); Int8Array = ref(Int8Array); Uint16Array = ref(Uint16Array); Int16Array = ref(Int16Array); Uint32Array = ref(Uint32Array); Int32Array = ref(Int32Array); Float16Array = ref(Float16Array); Float32Array = ref(Float32Array); Float64Array = ref(Float64Array); Uint8ClampedArray = ref(Uint8ClampedArray); BigInt64Array = ref(BigInt64Array); BigUint64Array = ref(BigUint64Array); ArrayBuffer = ref(ArrayBuffer); SharedArrayBuffer = ref(SharedArrayBuffer); DataView = ref(DataView); TextEncoder = ref(TextEncoder); TextDecoder = ref(TextDecoder); TextEncoderStream = ref(TextEncoderStream); TextDecoderStream = ref(TextDecoderStream); CompressionStream = ref(CompressionStream); DecompressionStream = ref(DecompressionStream); ReadableStream = ref(ReadableStream); ReadableStreamDefaultController = ref(ReadableStreamDefaultController); ReadableStreamDefaultReader = ref(ReadableStreamDefaultReader); ReadableByteStreamController = ref(ReadableByteStreamController); ReadableStreamBYOBReader = ref(ReadableStreamBYOBReader); ReadableStreamBYOBRequest = ref(ReadableStreamBYOBRequest); WritableStream = ref(WritableStream); TransformStream = ref(TransformStream); Navigator = ref(Navigator); URL = ref(URL); URLSearchParams = ref(URLSearchParams); URLPattern = ref(URLPattern); AbortController = ref(AbortController); AbortSignal = ref(AbortSignal); EventTarget = ref(EventTarget); Crypto = ref(Crypto); CryptoKey = ref(CryptoKey); SubtleCrypto = ref(SubtleCrypto); Event = ref(Event); CustomEvent = ref(CustomEvent); MessageEvent = ref(MessageEvent); CloseEvent = ref(CloseEvent); ErrorEvent = ref(ErrorEvent); DOMException = ref(DOMException); FormData = ref(FormData); Blob = ref(Blob); File = ref(File); Headers = ref(Headers); Request = ref(Request); Response = ref(Response); MessageChannel = ref(MessageChannel); MessagePort = ref(MessagePort); BroadcastChannel = ref(BroadcastChannel); Storage = ref(Storage); localStorage = accessor(get = "localStorage.<get>", set = "localStorage.<set>"), attrs = enumerable | configurable; sessionStorage = accessor(get = "sessionStorage.<get>", set = "sessionStorage.<set>"), attrs = enumerable | configurable; WebSocket = ref(WebSocket); FinalizationRegistry = ref(FinalizationRegistry); DisposableStack = ref(DisposableStack); AsyncDisposableStack = ref(AsyncDisposableStack); SuppressedError = ref(SuppressedError); Buffer = ref(Buffer); eval = ref(eval); fetch = ref(fetch), attrs = writable | enumerable | configurable; structuredClone = ref(structuredClone), attrs = writable | enumerable | configurable; atob = ref(atob), attrs = writable | enumerable | configurable; btoa = ref(btoa), attrs = writable | enumerable | configurable; setTimeout = ref(setTimeout), attrs = writable | enumerable | configurable; clearTimeout = ref(clearTimeout), attrs = writable | enumerable | configurable; setInterval = ref(setInterval), attrs = writable | enumerable | configurable; clearInterval = ref(clearInterval), attrs = writable | enumerable | configurable; setImmediate = ref(setImmediate), attrs = writable | enumerable | configurable; clearImmediate = ref(clearImmediate), attrs = writable | enumerable | configurable; queueMicrotask = ref(queueMicrotask), attrs = writable | enumerable | configurable; gc = ref(gc); parseInt = ref(parseInt); parseFloat = ref(parseFloat); isNaN = ref(isNaN); isFinite = ref(isFinite); encodeURI = ref(encodeURI); decodeURI = ref(decodeURI); encodeURIComponent = ref(encodeURIComponent); decodeURIComponent = ref(decodeURIComponent); escape = ref(escape); unescape = ref(unescape); console = ref(console); process = ref(process); Math = ref(Math); JSON = ref(JSON); Reflect = ref(Reflect); Atomics = ref(Atomics); Intl = ref(Intl); WebAssembly = ref(WebAssembly); Temporal = ref(Temporal); performance = ref(performance), attrs = writable | enumerable | configurable; Performance = ref(Performance), attrs = writable | enumerable | configurable; PerformanceEntry = ref(PerformanceEntry), attrs = writable | enumerable | configurable; PerformanceMark = ref(PerformanceMark), attrs = writable | enumerable | configurable; PerformanceMeasure = ref(PerformanceMeasure), attrs = writable | enumerable | configurable; PerformanceObserver = ref(PerformanceObserver), attrs = writable | enumerable | configurable; PerformanceObserverEntryList = ref(PerformanceObserverEntryList), attrs = writable | enumerable | configurable; PerformanceResourceTiming = ref(PerformanceResourceTiming), attrs = writable | enumerable | configurable; crypto = accessor(get = "crypto.<get>"), attrs = enumerable | configurable; navigator = accessor(get = "navigator.<get>"), attrs = enumerable | configurable; NaN = NaN; Infinity = Infinity; undefined = undefined; }; } }
     } as i64;
     // Born on its static layout: every builtin key is declared, and
     // population fills the declared slots (each starts undefined).
@@ -617,7 +626,7 @@ fn realm_setup(phases: RealmPhases, poison: bool) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_global_or_console_property_by_name(
     key: *const crate::StringHeader,
 ) -> f64 {
@@ -663,7 +672,7 @@ pub unsafe extern "C" fn js_global_or_console_property_by_name(
 // linked runtime and stdlib archives. Thin LTO must not replace each copy with
 // a different unrelated undefined-returning thunk. Keep one external symbol
 // and a distinct body, even when changes elsewhere alter LTO partitioning.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub(crate) extern "C" fn global_this_builtin_noop_thunk(
     _closure: *const crate::closure::ClosureHeader,
@@ -928,7 +937,7 @@ pub(crate) unsafe fn temporal_subclass_super(
 /// native Request handle and stashes it on `this`; inherited body methods /
 /// property getters are forwarded to the handle at access time. Returns
 /// `undefined` (the super-call value).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_request_subclass_init(this_box: f64, input: f64, init: f64) -> f64 {
     unsafe { init_fetch_backed_receiver("Request", this_box, input, init) };
     f64::from_bits(crate::value::TAG_UNDEFINED)
@@ -936,7 +945,7 @@ pub extern "C" fn js_request_subclass_init(this_box: f64, input: f64, init: f64)
 
 /// `super(body, init)` for `class X extends Response`. Mirror of
 /// `js_request_subclass_init` for the Response handle.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_response_subclass_init(this_box: f64, body: f64, init: f64) -> f64 {
     unsafe { init_fetch_backed_receiver("Response", this_box, body, init) };
     f64::from_bits(crate::value::TAG_UNDEFINED)
@@ -956,13 +965,17 @@ pub(crate) unsafe fn init_fetch_backed_receiver(
     arg0: f64,
     arg1: f64,
 ) -> bool {
+    if name == "Headers" {
+        // A Headers is an ordinary object: the receiver itself takes the list.
+        super::super::global_fetch::call_global_headers_init_from_value(this_box, arg0);
+        return true;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let this_h = scope.root_nanbox_f64(this_box);
     let this = crate::closure::JsThis::UNDEFINED;
     let handle = match name {
         "Request" => global_this_request_thunk(std::ptr::null(), this, arg0, arg1),
         "Response" => global_this_response_thunk(std::ptr::null(), this, arg0, arg1),
-        "Headers" => global_this_headers_thunk(std::ptr::null(), this, arg0),
         "Blob" => global_this_blob_thunk(std::ptr::null(), this, arg0, arg1),
         _ => return false,
     };
@@ -1084,7 +1097,7 @@ fn is_uncallable_builtin_super_parent_class_id(class_id: u32) -> bool {
 /// otherwise we fall back to an ordinary value call with `this` passed,
 /// preserving the prior behavior for every other
 /// runtime-value parent (Effect's `Data.Class`, etc.).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
     parent_val: f64,
     this_box: f64,

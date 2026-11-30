@@ -17,10 +17,29 @@
 //!   under a String or Symbol key no name lists; a Number key names a
 //!   numeric String, never `@@iterator`, ECMA-262 7.1.19) and its chain is
 //!   the one it was born with,
-//! - and `array_iteration_writes()` is `(None, None)`.
+//! - and no write onto `%Array.prototype%`, `%ArrayIteratorPrototype%`, a
+//!   prototype on their chains (they collapse into `ObjectProto`) or ⊤ may
+//!   change the `@@iterator` it inherits or the iterator's `next` / `return`
+//!   (`Model::array_proto_iteration_writes`).
+//!
+//! A write that may make another Array's `@@iterator` other than the
+//! intrinsic one (`Model::array_member_write`, a computed-key store on an
+//! Array, an Array subclass's member) sets the runtime's
+//! `ITERATION_MEMBER_WRITABLE`; `array_record_enter` then asks each Array
+//! for its own and inherited `@@iterator` (`array_iterator_property`), which
+//! for this token is the intrinsic one by the conditions above: the array
+//! arm still takes it.
 //!
 //! Once one of them fails, `settle_record_entry` passes the token
 //! (monotone: a released token stays released).
+//!
+//! Rule RP2-false: the array arm (`arrayRecordNeedsIterator(s)` false) sees
+//! `s` only as a value the runtime answers false for
+//! (`Cons::ArrayRecordEntry`). `array_record_enter` answers false only for
+//! an object whose header is an array (`GC_TYPE_ARRAY`: an Array, an
+//! `arguments` object, an instance a native `Array` parent allocates) or a
+//! lazy JSON array; it refuses every other value (a primitive, a function,
+//! a Proxy, a Map or Set, an ordinary object) and the protocol arm runs.
 use crate::model::*;
 
 impl Model {
@@ -32,7 +51,19 @@ impl Model {
         let TokKind::Obj(tm, _) = self.toks[t as usize] else {
             return false;
         };
-        if !self.ordinary_arrays.contains(&tm) || self.is_escaped(t) || self.hard.contains_key(&t) {
+        if !self.ordinary_arrays.contains(&tm) {
+            return false;
+        }
+        self.iterates_intrinsically(t)
+    }
+
+    /// `t` (an object token) is in no code outside the program (not escaped,
+    /// not HARD), has no own `@@iterator`, keeps the chain it was born with,
+    /// and no write may change the `@@iterator` a builtin prototype gives or
+    /// `%ArrayIteratorPrototype%`'s `next` / `return`
+    /// (`Model::array_proto_iteration_writes`).
+    fn iterates_intrinsically(&self, t: Tok) -> bool {
+        if self.is_escaped(t) || self.hard.contains_key(&t) {
             return false;
         }
         let wk = self.atom_index.get(crate::builtins::WK_ITERATOR).copied();
@@ -58,9 +89,9 @@ impl Model {
                     .pts
                     .to_sorted()
                     .iter()
-                    .all(|&p| matches!(self.toks[p as usize], TokKind::ObjectProto))
+                    .all(|&p| self.collapsed_end(t, p))
         });
-        born_chain && self.array_iteration_writes() == (None, None)
+        born_chain && self.array_proto_iteration_writes() == (None, None)
     }
 
     /// Once the worklist is empty: pass every held token that no longer
@@ -80,5 +111,108 @@ impl Model {
         }
         self.record_entry_held = kept;
         !self.wl.is_empty()
+    }
+
+    /// Rule SPREAD-POS (ECMA-262 13.3.8.1 ArgumentListEvaluation, 23.1.5.1
+    /// %ArrayIteratorPrototype%.next): a token whose iteration is
+    /// `%Array.prototype.values%` / `%TypedArray%.prototype.values` over an
+    /// unchanged `%ArrayIteratorPrototype%` yields element `k` as its `k`th
+    /// value (`Get(O, k)`): an ordinary Array, an `arguments` object (its own
+    /// `@@iterator` is `%Array.prototype.values%`, 10.4.4.6 step 7, 10.4.4.7
+    /// step 20) or a typed array, while it iterates intrinsically
+    /// (`iterates_intrinsically`). Once it fails, `settle_spread_other`
+    /// passes the token to the join (monotone).
+    pub(crate) fn spread_positional(&self, t: Tok) -> bool {
+        self.spread_pos_kind(t) && self.iterates_intrinsically(t)
+    }
+
+    /// The kinds `spread_positional` admits (`Cons::SpreadPosSrc`).
+    pub(crate) fn spread_pos_kind(&self, t: Tok) -> bool {
+        if t == TOP {
+            return false;
+        }
+        let TokKind::Obj(tm, _) = self.toks[t as usize] else {
+            return false;
+        };
+        self.ordinary_arrays.contains(&tm)
+            || matches!(
+                self.tmpls[tm as usize].kind,
+                TmplKind::Args { .. } | TmplKind::BObj { what: "TypedArray", .. }
+            )
+    }
+
+    /// Once the worklist is empty: pass every held token that no longer
+    /// qualifies (`spread_positional`).
+    pub(crate) fn settle_spread_other(&mut self) -> bool {
+        if self.spread_other_held.is_empty() {
+            return false;
+        }
+        let held = std::mem::take(&mut self.spread_other_held);
+        let mut kept = Vec::with_capacity(held.len());
+        for (t, dst) in held {
+            if self.spread_positional(t) {
+                kept.push((t, dst));
+            } else {
+                self.add_tok(dst, t);
+            }
+        }
+        self.spread_other_held = kept;
+        !self.wl.is_empty()
+    }
+
+    /// Rule RP2-false: may the array arm of a guarded record see `t`
+    /// (`array_record_enter` answer false for it)? ⊤ and markers (values of
+    /// other units) may be Arrays; so may an Array or `arguments` birth, a
+    /// builtin value whose kind may be an array (`builtins::bobj_may_be_array`,
+    /// `builtins::ns_may_be_array`), an instance of a class whose chain
+    /// reaches a native parent or a value parent (`class A extends Array`),
+    /// and `ObjectProto`, which stands for `%Array.prototype%` too (an Array
+    /// exotic object, ECMA-262 23.1.3). No function, Proxy, prototype object,
+    /// module namespace, ordinary object or plain class instance is.
+    pub(crate) fn array_arm_may_see(&self, t: Tok) -> bool {
+        if t == TOP || self.is_marker(t) {
+            return true;
+        }
+        match &self.toks[t as usize] {
+            TokKind::Top | TokKind::ObjectProto => true,
+            TokKind::Obj(tm, _) => match &self.tmpls[*tm as usize].kind {
+                TmplKind::Arr { .. } | TmplKind::Args { .. } => true,
+                TmplKind::BObj { what, .. } => crate::builtins::bobj_may_be_array(what),
+                TmplKind::Class { .. } => !self.plain_class_chain(*tm),
+                TmplKind::Lit { .. } | TmplKind::FnInst { .. } | TmplKind::ObjCreate { .. } => {
+                    false
+                }
+            },
+            TokKind::Builtin(ns) => crate::builtins::ns_may_be_array(*ns),
+            TokKind::Func(..)
+            | TokKind::Bound(_)
+            | TokKind::Proxy(_)
+            | TokKind::ClassObj(_)
+            | TokKind::Proto(_)
+            | TokKind::BuiltinFn(_)
+            | TokKind::ModNs(_)
+            | TokKind::NativeProto(..) => false,
+        }
+    }
+
+    /// Is every link of class `c`'s `extends` chain a program class with
+    /// neither a native parent nor a value parent? Its instances are then
+    /// ordinary objects the program allocates.
+    fn plain_class_chain(&self, mut c: TmplId) -> bool {
+        let mut seen = 0usize;
+        loop {
+            let tp = &self.tmpls[c as usize];
+            if tp.native_parent.is_some() || tp.parent_value.is_some() {
+                return false;
+            }
+            match tp.parent {
+                None => return true,
+                Some(p) if p != c && seen < self.tmpls.len() => {
+                    c = p;
+                    seen += 1;
+                }
+                Some(_) => return false,
+            }
+        }
     }
 }

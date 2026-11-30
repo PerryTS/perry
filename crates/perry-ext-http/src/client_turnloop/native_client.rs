@@ -169,6 +169,9 @@ pub(super) fn start_on_socket(
                 net::flow(socket.value());
             }
         }
+    } else if let Some(options) = connect_options(request) {
+        let options = scope.root_nanbox(options);
+        net::connect_with_options(socket.value(), options.get(), port, &host);
     } else {
         let host = scope.root_nanbox(f64::from_bits(
             JsValue::from_string_ptr(perry_ffi::alloc_string(&host).as_raw()).bits(),
@@ -189,6 +192,14 @@ pub(super) fn start_on_socket(
         }
     }
     Ok(())
+}
+
+/// The request's options object, for the resolution options a dial passes on.
+fn connect_options(request: Handle) -> Option<f64> {
+    perry_ffi::get_handle::<ClientRequestHandle>(request)
+        .map(|req| req.connect_options_bits)
+        .filter(|&bits| bits != 0)
+        .map(f64::from_bits)
 }
 
 fn remember_capability(request: Handle, socket: &RootedSocket) {
@@ -452,26 +463,28 @@ unsafe extern "C" fn http_socket_closed(
     _: perry_ffi::JsThis,
     _: f64,
 ) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    let error = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
-    let state = scope.root_nanbox(net::state(owner.get()));
-    net::remove_listener(owner.get(), "error", error.get());
-    // A previous listener may already have reopened the Socket and installed
-    // another handler. Remove only the handler this closure actually owns.
-    if net::record_get(state.get(), "httpErrorListener").to_bits() == error.get().to_bits() {
-        net::own_set(
-            state.get(),
-            "httpErrorListener",
-            f64::from_bits(JsValue::UNDEFINED.bits()),
-        );
-        net::own_set(
-            state.get(),
-            "httpCloseListener",
-            f64::from_bits(JsValue::UNDEFINED.bits()),
-        );
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let error = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
+        let state = scope.root_nanbox(net::state(owner.get()));
+        net::remove_listener(owner.get(), "error", error.get());
+        // A previous listener may already have reopened the Socket and installed
+        // another handler. Remove only the handler this closure actually owns.
+        if net::record_get(state.get(), "httpErrorListener").to_bits() == error.get().to_bits() {
+            net::own_set(
+                state.get(),
+                "httpErrorListener",
+                f64::from_bits(JsValue::UNDEFINED.bits()),
+            );
+            net::own_set(
+                state.get(),
+                "httpCloseListener",
+                f64::from_bits(JsValue::UNDEFINED.bits()),
+            );
+        }
+        f64::from_bits(JsValue::UNDEFINED.bits())
     }
-    f64::from_bits(JsValue::UNDEFINED.bits())
 }
 
 fn attach_http_errors(socket: &RootedSocket) {
@@ -612,6 +625,11 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
             unsafe {
                 net::dispatch_common(event);
             }
+            // A hostname dial opens a new transport for each address it
+            // tries, so the request's capability is the connected one's.
+            if let Some(request) = with_conn(&socket, |conn| conn.request()).flatten() {
+                remember_capability(request, &socket);
+            }
             let effects = with_conn(&socket, protocol::on_connect).unwrap_or_default();
             run(&socket, effects);
         }
@@ -631,7 +649,12 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
                 protocol::on_error(conn, code, syscall, event.errno as i64)
             })
             .unwrap_or_default();
-            net::destroy_error(socket.value(), code, &format!("{syscall} {code}"));
+            let message = format!("{syscall} {code}");
+            if syscall == "getaddrinfo" {
+                net::destroy_lookup_error(socket.value(), code, &message);
+            } else {
+                net::destroy_error(socket.value(), code, &message);
+            }
             run(&socket, effects);
         }
         tl::NET_CLOSED => {

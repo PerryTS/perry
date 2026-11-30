@@ -46,14 +46,16 @@ fn verify_ed25519(payload: &[u8], sig_bytes: &[u8], pk_bytes: &[u8]) -> bool {
 /// `js_get_string_pointer_unified` on the codegen side, so SSO is already
 /// materialized to a heap StringHeader by the time we read it here.
 unsafe fn extract_str(ptr_val: i64) -> Option<String> {
-    if ptr_val == 0 || (ptr_val as usize) < 0x1000 {
-        return None;
+    unsafe {
+        if ptr_val == 0 || (ptr_val as usize) < 0x1000 {
+            return None;
+        }
+        let ptr = ptr_val as *const StringHeader;
+        let len = (*ptr).byte_len as usize;
+        let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
+        let bytes = std::slice::from_raw_parts(data, len);
+        std::str::from_utf8(bytes).ok().map(|s| s.to_string())
     }
-    let ptr = ptr_val as *const StringHeader;
-    let len = (*ptr).byte_len as usize;
-    let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-    let bytes = std::slice::from_raw_parts(data, len);
-    std::str::from_utf8(bytes).ok().map(|s| s.to_string())
 }
 
 fn alloc_string(s: &str) -> *mut StringHeader {
@@ -66,7 +68,7 @@ fn alloc_string(s: &str) -> *mut StringHeader {
 
 /// Compare two semver versions. Returns -1 if `current < candidate` (an update is available),
 /// 0 if equal, 1 if `current > candidate`, and -2 if either string fails to parse.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_compare_versions(current_val: i64, candidate_val: i64) -> i64 {
     let current = match unsafe { extract_str(current_val) } {
         Some(s) => s,
@@ -99,7 +101,7 @@ pub extern "C" fn perry_updater_compare_versions(current_val: i64, candidate_val
 
 /// Verify the SHA-256 of a file against an expected lowercase hex digest.
 /// Returns 1 on match, 0 on any failure (file missing, mismatch, unreadable).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_verify_hash(file_path_val: i64, expected_hex_val: i64) -> i64 {
     let path = match unsafe { extract_str(file_path_val) } {
         Some(s) => s,
@@ -140,7 +142,7 @@ fn compute_sha256_hex(path: &str) -> Option<String> {
 /// Like `verify_hash`, but returns the actual hex digest of the file (or empty
 /// string on failure). Useful for the TS layer when it wants to log the
 /// computed hash on mismatch.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_compute_file_sha256(file_path_val: i64) -> *mut StringHeader {
     let path = match unsafe { extract_str(file_path_val) } {
         Some(s) => s,
@@ -178,7 +180,7 @@ pub extern "C" fn perry_updater_compute_file_sha256(file_path_val: i64) -> *mut 
 /// `sig_b64`: base64-encoded 64-byte Ed25519 signature.
 /// `pubkey_b64`: base64-encoded 32-byte Ed25519 public key.
 /// Returns 1 on valid signature, 0 on any error.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_verify_signature(
     file_path_val: i64,
     sig_b64_val: i64,
@@ -264,7 +266,7 @@ pub extern "C" fn perry_updater_verify_signature(
 /// `pubkey_b64`: base64-encoded 32-byte Ed25519 public key.
 /// `version`: UTF-8 version string (e.g. "1.2.3" — exact bytes).
 /// Returns 1 on valid signature, 0 on any error.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_verify_signature_v2(
     file_path_val: i64,
     sig_b64_val: i64,
@@ -351,7 +353,7 @@ pub extern "C" fn perry_updater_verify_signature_v2(
 ///
 /// Creates the parent directory if missing. The write is atomic: writes to
 /// `<path>.tmp` then renames over `<path>`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_write_sentinel(
     sentinel_path_val: i64,
     json_payload_val: i64,
@@ -385,7 +387,7 @@ pub extern "C" fn perry_updater_write_sentinel(
 /// Read the sentinel JSON payload from a path. Returns the contents as a
 /// string, or empty string if the file is missing/unreadable. The TS layer
 /// parses the JSON.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_read_sentinel(sentinel_path_val: i64) -> *mut StringHeader {
     let path = match unsafe { extract_str(sentinel_path_val) } {
         Some(s) => s,
@@ -397,7 +399,7 @@ pub extern "C" fn perry_updater_read_sentinel(sentinel_path_val: i64) -> *mut St
 
 /// Delete the sentinel file. Returns 1 on success or if the file didn't exist
 /// to begin with, 0 on any other IO error.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_clear_sentinel(sentinel_path_val: i64) -> i64 {
     let path = match unsafe { extract_str(sentinel_path_val) } {
         Some(s) => s,
@@ -416,7 +418,7 @@ pub extern "C" fn perry_updater_clear_sentinel(sentinel_path_val: i64) -> i64 {
 
 /// Compute SHA-256 over a Buffer and return a Buffer holding the 32-byte digest.
 /// Useful when TS downloaded the file bytes and wants to verify before writing.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_sha256_buffer(buf_ptr: i64) -> *mut BufferHeader {
     if buf_ptr == 0 {
         return std::ptr::null_mut();

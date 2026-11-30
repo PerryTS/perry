@@ -47,13 +47,40 @@ pub(crate) fn init_readable_in_place(
     how: StreamInit,
     provided: Option<super::birth_memo::Input>,
 ) {
+    init_readable(this, opts, how, provided, None)
+}
+
+/// `Readable.call(this, { highWaterMark: hwm })` from a native constructor
+/// (IncomingMessage's) on a receiver born on its layout under its sealed,
+/// unwritten chain: node's options object holds only `hwm`, so the state is
+/// born from the number (validated as node's `getHighWaterMark` does), with
+/// no options object and no birth memo; the layout is the birth's proof.
+/// The chain's own `_read`/`_destroy` are the hooks, as for any subclass.
+pub(crate) fn init_readable_native(this: f64, hwm: f64) {
+    init_readable(
+        this,
+        f64::from_bits(TAG_UNDEFINED),
+        StreamInit::Subclass,
+        None,
+        Some(hwm),
+    )
+}
+
+fn init_readable(
+    this: f64,
+    opts: f64,
+    how: StreamInit,
+    provided: Option<super::birth_memo::Input>,
+    native_hwm: Option<f64>,
+) {
+    let memo = native_hwm.is_none();
     let scope = crate::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(this);
     let opts = scope.root_nanbox_f64(opts);
     let t = &this;
     let o = &opts;
     let birth = provided.or_else(|| {
-        if how == StreamInit::Subclass {
+        if how == StreamInit::Subclass && memo {
             super::birth_memo::begin_existing(
                 t.get_nanbox_f64(),
                 o.get_nanbox_f64(),
@@ -73,7 +100,7 @@ pub(crate) fn init_readable_in_place(
     }
     install_stream_state_layout(t.get_nanbox_f64());
     init_lifecycle_state(&this, &opts);
-    init_readable_state(&this, &opts, false);
+    init_readable_state_with(&this, &opts, false, native_hwm);
     if let Some(read) = read_callback_from_options(&opts) {
         let read = scope.root_nanbox_f64(read);
         stream_birth_field!(
@@ -95,13 +122,30 @@ pub(crate) fn init_readable_in_place(
         );
     }
     install_common_lifecycle_callbacks(&this, &opts);
+    // node's `destroy()` calls `this._destroy(err, cb)`: a subclass's own
+    // (IncomingMessage's, a program class's) is the hook when no option
+    // gave one.
+    if how == StreamInit::Subclass
+        && get_hidden_value(t.get_nanbox_f64(), STREAM_DESTROY_KEY).is_none()
+    {
+        if let Some(destroy) =
+            subclass_hook(t.get_nanbox_f64(), crate::runtime_state_key!(b"_destroy"))
+        {
+            let destroy = scope.root_nanbox_f64(destroy);
+            set_hidden_value(
+                t.get_nanbox_f64(),
+                STREAM_DESTROY_KEY,
+                destroy.get_nanbox_f64(),
+            );
+        }
+    }
     invoke_construct_callback(&this, &opts, birth);
-    if provided.is_none() && how == StreamInit::Subclass {
+    if provided.is_none() && how == StreamInit::Subclass && memo {
         super::birth_memo::finish_existing(t.get_nanbox_f64(), birth, super::birth::Kind::Readable);
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_readable_new(opts: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts);
@@ -116,7 +160,7 @@ pub extern "C" fn js_node_stream_readable_new(opts: f64) -> f64 {
     readable.get_nanbox_f64()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_readable_subclass_init(this: f64, opts: f64) -> f64 {
     if object_ptr_from_value(this).is_none() {
         return this;
@@ -138,7 +182,7 @@ pub extern "C" fn js_node_stream_readable_subclass_init(this: f64, opts: f64) ->
 /// `js_commander_*` shim path is deliberately off). Unlike the stream
 /// inits there is no option-driven state to seed — a plain EventEmitter
 /// has no `_read`/`highWaterMark`/etc.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_event_emitter_subclass_init(this: f64, options: f64) -> f64 {
     let raw = raw_ptr_from_value(this);
     if raw == 0 {
@@ -180,7 +224,7 @@ pub extern "C" fn js_event_emitter_subclass_init(this: f64, options: f64) -> f64
 /// `emit` on the source and destination, so it works unmodified on a plain
 /// EventEmitter-shaped receiver that never went through a stream
 /// constructor.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_legacy_subclass_init(this: f64) -> f64 {
     let raw = raw_ptr_from_value(this);
     if raw == 0 {
@@ -207,7 +251,7 @@ pub extern "C" fn js_node_stream_legacy_subclass_init(this: f64) -> f64 {
 /// object-backed EventEmitter implementation; a hidden AsyncResource supplies
 /// the execution scope, lifecycle, ids, and `asyncResource.eventEmitter`
 /// back-reference.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_event_emitter_async_resource_subclass_init(this: f64, options: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let this_handle = scope.root_nanbox_f64(this);
@@ -370,7 +414,7 @@ pub(crate) fn init_writable_in_place(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_writable_new(opts: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts);
@@ -385,7 +429,7 @@ pub extern "C" fn js_node_stream_writable_new(opts: f64) -> f64 {
     writable.get_nanbox_f64()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_writable_subclass_init(this: f64, opts: f64) -> f64 {
     if object_ptr_from_value(this).is_none() {
         return f64::from_bits(TAG_UNDEFINED);
@@ -527,12 +571,12 @@ pub(crate) fn init_duplex_in_place(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_duplex_new(opts: f64) -> f64 {
     new_duplex_kind(opts, DuplexKind::Duplex)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_duplex_subclass_init(this: f64, opts: f64) -> f64 {
     if object_ptr_from_value(this).is_none() {
         return this;
@@ -805,12 +849,12 @@ pub fn init_writable_payload_in_place(stream: f64, opts: f64) {
     init_writable_in_place(stream, opts, StreamInit::Subclass, None);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_transform_new(opts: f64) -> f64 {
     new_duplex_kind(opts, DuplexKind::Transform)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_transform_subclass_init(this: f64, opts: f64) -> f64 {
     if object_ptr_from_value(this).is_none() {
         return this;
@@ -827,7 +871,7 @@ pub extern "C" fn js_node_stream_transform_subclass_init(this: f64, opts: f64) -
     this.get_nanbox_f64()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_passthrough_new(opts: f64) -> f64 {
     new_duplex_kind(opts, DuplexKind::PassThrough)
 }
@@ -836,7 +880,7 @@ pub extern "C" fn js_node_stream_passthrough_new(opts: f64) -> f64 {
 /// instance. A subclass-provided `_transform` wins; otherwise retain
 /// PassThrough's identity transform instead of falling into Transform's
 /// missing-method error.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_passthrough_subclass_init(this: f64, opts: f64) -> f64 {
     if object_ptr_from_value(this).is_none() {
         return this;
@@ -856,12 +900,12 @@ pub extern "C" fn js_node_stream_passthrough_subclass_init(this: f64, opts: f64)
 /// `Readable.from(iterable)` — Node's static factory. Returns a
 /// Readable object and retains simple iterable chunks so
 /// `node:stream/consumers` can drain the current stub stream surface.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_readable_from(iterable: f64) -> f64 {
     js_node_stream_readable_from_options(iterable, f64::from_bits(TAG_UNDEFINED))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_readable_from_options(iterable: f64, opts: f64) -> f64 {
     if is_invalid_readable_from_input(iterable) {
         throw_readable_from_invalid_iterable(iterable);

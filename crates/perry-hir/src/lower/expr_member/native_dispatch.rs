@@ -109,12 +109,6 @@ pub(crate) fn is_native_dispatch_member(module: &str, class: &str, prop: &str) -
             "Agent" => matches!(prop, "createConnection" | "createSocket"),
             _ => true,
         },
-        // #6117 — the native data getter on the global `WebSocket` client:
-        // `readyState`. Every other bare member read stays a plain
-        // PropertyGet (method CALLS like `ws.send(..)` arrive through the
-        // call-expression path, not this bare-read block). npm `ws`'s
-        // `WebSocketServer.clients` (#9325) is the package's own JS now.
-        "__websocket__" => prop == "readyState",
         // net instances dispatch their socket methods and getters through the
         // class_filter table. The module exposes no user own-property surface
         // in the bundle walls, so keep dispatching for any member to preserve
@@ -138,7 +132,11 @@ pub(crate) fn is_native_dispatch_member(module: &str, class: &str, prop: &str) -
         // surface, so preserve that: dispatch any member not handled by the
         // PropertyGet arms above.
         "dns" | "dns/promises" | "dgram" | "inspector" | "inspector/promises" | "url"
-        | "worker_threads" | "util" | "sys" | "console" | "Headers" => true,
+        | "worker_threads" | "util" | "sys" | "console" => true,
+        // A Headers instance is an ordinary GC object: its members live on
+        // Headers.prototype and it has no native data getters, so a bare
+        // member read (`h.expando`) is an own-property GET.
+        "Headers" => false,
         // Any other module (e.g. a mis-tagged `debug` createDebug value): a bare
         // member read is an own-property GET, never an invoking dispatch.
         _ => false,
@@ -601,20 +599,6 @@ mod tests {
         assert!(is_native_dispatch_member("perry/ui", "State", "value"));
         assert!(!is_native_dispatch_member("perry/ui", "State", "custom"));
         assert!(!is_native_dispatch_member("perry/ui", "Canvas", "value"));
-    }
-
-    #[test]
-    fn ws_dispatches_only_the_client_ready_state_getter() {
-        assert!(is_native_dispatch_member(
-            "__websocket__",
-            "WebSocket",
-            "readyState"
-        ));
-        assert!(!is_native_dispatch_member(
-            "__websocket__",
-            "WebSocket",
-            "clients"
-        ));
     }
 }
 

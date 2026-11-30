@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 
 /// Pull a container image
 /// FFI: js_container_pullImage(reference: *const StringHeader) -> *mut Promise
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_pullImage(
     reference_ptr: *const StringHeader,
 ) -> *mut Promise {
@@ -50,7 +50,7 @@ pub unsafe extern "C" fn js_container_pullImage(
 
 /// List images
 /// FFI: js_container_listImages() -> *mut Promise
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_listImages() -> *mut Promise {
     let promise = js_promise_new_cross_thread();
 
@@ -73,7 +73,7 @@ pub unsafe extern "C" fn js_container_listImages() -> *mut Promise {
 
 /// Build a container image
 /// FFI: js_container_build(spec_json: *const StringHeader, image_name: *const StringHeader) -> *mut Promise
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_build(
     spec_ptr: *const StringHeader,
     image_name_ptr: *const StringHeader,
@@ -103,7 +103,7 @@ pub unsafe extern "C" fn js_container_build(
 
 /// Remove an image
 /// FFI: js_container_removeImage(reference: *const StringHeader, force: i32) -> *mut Promise
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_container_removeImage(
     reference_ptr: *const StringHeader,
     force: i32,

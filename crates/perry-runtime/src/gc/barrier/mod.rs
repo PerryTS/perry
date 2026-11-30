@@ -74,7 +74,7 @@ pub(super) fn remembered_dirty_counts<const DIAGNOSTICS: bool>() -> (usize, usiz
 /// equivalent of MMTk's modbuf / ProcessModBuf: barriers log old
 /// pages, this phase scans those bounded regions, and the clear at
 /// collection end gives the log consumed semantics.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) fn mark_remembered_set_roots(valid_ptrs: &ValidPointerSet) -> RememberedSetTraceStats {
     let mut state = RememberedSetRootMarkState::new();
     while !state.step(valid_ptrs, usize::MAX) {}
@@ -424,7 +424,7 @@ per_test_global! {
 /// case the ordinary barrier call observes its null thread-local pointer and
 /// returns. The count (rather than a bool) prevents one worker disabling its
 /// cycle from hiding another worker's still-active cycle.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);
 
@@ -555,7 +555,7 @@ pub(crate) fn gc_note_black_birth(header: *mut GcHeader) {
 /// resolver, collector, or user callback is reachable from this leaf operation.
 /// Runtime callers retain their live-flags gate above; inline callers read the
 /// same live cell for the header and gate. The header is the birth's own color.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_note_black_birth(header: *mut GcHeader, seeds: *mut std::ffi::c_void) {
     unsafe {
         if (*header).gc_flags & GC_FLAG_MARKED != 0 && !gc_type_is_pointer_free((*header).obj_type)
@@ -793,7 +793,7 @@ pub(crate) fn gc_weak_read_shade(value_bits: u64) -> bool {
     incremental_mark_barrier_value(value_bits)
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) fn drain_incremental_mark_barrier_seeds(valid_ptrs: &ValidPointerSet) {
     loop {
         let mut worklist = take_mark_seeds();
@@ -804,7 +804,7 @@ pub(super) fn drain_incremental_mark_barrier_seeds(valid_ptrs: &ValidPointerSet)
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gc_write_barriers_emitted(active: u32) {
     if active != 0 {
         GENERATED_WRITE_BARRIERS_EMITTED.fetch_add(1, Ordering::AcqRel);
@@ -890,7 +890,7 @@ pub(super) fn take_write_barrier_trace_counters() -> BarrierTraceCounters {
 ///
 /// Called only from the minor-GC path. The full GC path
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_write_barrier(parent: u64, child: u64) {
     js_write_barrier_slot(parent, 0, child);
 }
@@ -1703,12 +1703,12 @@ pub(crate) fn runtime_compare_exchange_root_atomic_raw_i64(
     result
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_write_barrier_root_heap_word(value_bits: u64) {
     runtime_write_barrier_root_heap_word(value_bits);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_write_barrier_root_nanbox(value_bits: u64) {
     runtime_write_barrier_root_nanbox(value_bits);
 }
@@ -1718,7 +1718,7 @@ pub extern "C" fn js_write_barrier_root_nanbox(value_bits: u64) {
 // Rust caller in the crate graph references them. The default `.a` staticlib
 // keeps them via staticlib-export semantics; the auto-optimize build round-trips
 // the runtime through whole-program LLVM bitcode and is free to internalize and
-// dead-strip an unreferenced `#[no_mangle]` symbol — which broke the default
+// dead-strip an unreferenced `#[unsafe(no_mangle)]` symbol — which broke the default
 // `perry file.ts -o out` link with `undefined _js_write_barrier_root_*`. The
 // `#[used]` statics pin retained reference edges so both survive every link mode.
 // Same pattern as `node_stream_keepalive.rs` / `typedarray.rs`.

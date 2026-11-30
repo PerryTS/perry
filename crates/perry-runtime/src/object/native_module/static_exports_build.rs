@@ -34,6 +34,7 @@ pub fn emit(out: &Path) {
                     format!("super::callable_exports::nm_attach_{name}")
                 }
                 "worker_threads" => "super::constructor_shapes::nm_attach_worker".to_string(),
+                "process" => "super::callable_exports::nm_attach_process".to_string(),
                 "v8" => "crate::node_v8::attach_v8_constructor".to_string(),
                 _ => "no_decoration".to_string(),
             };
@@ -53,6 +54,13 @@ pub fn emit(out: &Path) {
                 format!("super::worker_environment::dispatch(&_ctx, {module:?}, {property:?})")
             } else {
                 format!("super::super::native_module_dispatch::nm_dispatch_{bucket}(&_ctx, {module:?}, {property:?})")
+            };
+            let receiver_init = match (bucket, property) {
+                ("net", "Socket" | "Stream" | "Server") => format!(
+                    "if let Some(done) = super::super::native_module_dispatch::net_init_receiver(callee, _this, args, len, {}) {{ return done; }}",
+                    property == "Server"
+                ),
+                _ => String::new(),
             };
             let dependencies = if (bucket == "events"
                 && matches!(property, "EventEmitter" | "EventEmitterAsyncResource"))
@@ -74,13 +82,14 @@ pub fn emit(out: &Path) {
             writeln!(
                 source,
                 r#"
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn {symbol}(observe_writes: i32) -> f64 {{
     {dependencies}
     unsafe extern "C" fn body(callee: *const crate::closure::ClosureHeader,
         _this: crate::closure::JsThis, args: *const f64, len: usize) -> f64 {{
         let ns = crate::closure::js_closure_get_capture_f64(callee, 0);
         with_arguments(args, len, |args| {{
+        {receiver_init}
         let _ctx = super::super::native_module_dispatch::NmCtx {{
             obj: crate::value::js_nanbox_get_pointer(ns) as *const super::super::ObjectHeader,
             args_ptr: args, args_len: len, assert_skip_prototype: false,
@@ -195,6 +204,12 @@ pub extern "C" fn {symbol}(observe_writes: i32) -> f64 {{
             format!("{module}.{property}"),
             format!("{module}/{property}"),
         ];
+        // `path.posix` / `path.win32` is `path` itself on the host whose
+        // flavor it is (`normalize_native_module_alias`): its members are
+        // `path`'s.
+        if module == "path" && matches!(property, "posix" | "win32") {
+            child_modules.push("path".to_string());
+        }
         // WebCrypto owns SubtleCrypto; the latter's declaration uses the
         // canonical crypto.subtle name, also exposed directly by node:crypto.
         if (module, property) == ("crypto", "webcrypto") {
@@ -215,7 +230,7 @@ pub extern "C" fn {symbol}(observe_writes: i32) -> f64 {{
         writeln!(
             source,
             r#"
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn {symbol}(observe_writes: i32) -> f64 {{
     {install}
     selected_value({module:?}, {property:?}, observe_writes != 0, || unsafe {{

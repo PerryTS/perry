@@ -41,7 +41,7 @@ type BroadcastChannelFactory = extern "C" fn(f64) -> f64;
 static WORKER_THREADS_MESSAGE_CHANNEL_FACTORY: AtomicPtr<()> = AtomicPtr::new(null_mut());
 static WORKER_THREADS_BROADCAST_CHANNEL_FACTORY: AtomicPtr<()> = AtomicPtr::new(null_mut());
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_worker_threads_messaging_constructors(
     message_channel: MessageChannelFactory,
     broadcast_channel: BroadcastChannelFactory,
@@ -92,13 +92,13 @@ fn set_field(obj: *mut ObjectHeader, name: &str, value: f64) {
     object::js_object_set_field_by_name(obj, key(name), value);
 }
 
+/// `globalThis[name]` at run time: the runtime's by-name global read (realm
+/// table `RUNTIME_GLOBAL_READS`).
+/// The realm's original constructor `name`: a port, channel or broadcast
+/// channel the runtime builds is born with it, whatever the global binding
+/// holds now (node never reads the global object to build one).
 fn get_global_constructor(name: &str) -> f64 {
-    let global = object::js_get_global_this();
-    let global_obj = crate::value::js_nanbox_get_pointer(global) as *const ObjectHeader;
-    if global_obj.is_null() {
-        return js_undefined();
-    }
-    object::js_object_get_field_by_name_f64(global_obj, key(name))
+    object::builtin_constructor_value(name)
 }
 
 fn constructor_prototype(name: &str) -> f64 {
@@ -351,7 +351,7 @@ fn adopt_runtime_port(lease: port_transport::Lease) -> f64 {
 fn register_runtime_pump() {
     static REGISTER: std::sync::Once = std::sync::Once::new();
     REGISTER.call_once(|| unsafe {
-        extern "C" {
+        unsafe extern "C" {
             fn js_register_agent_aux_pump(pump: extern "C" fn() -> i32);
             fn js_register_aux_has_active(active: extern "C" fn() -> i32);
         }
@@ -700,7 +700,7 @@ fn message_port_object() -> *mut ObjectHeader {
     obj
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_message_channel_new() -> f64 {
     if let Some(factory) = worker_threads_message_channel_factory() {
         return factory();
@@ -738,7 +738,7 @@ pub(crate) extern "C" fn js_message_channel_constructor_call_error(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_broadcast_channel_new_counted(name: f64, argc: u32) -> f64 {
     if argc == 0 {
         crate::fs::validate::throw_type_error_with_code(
@@ -749,7 +749,7 @@ pub extern "C" fn js_broadcast_channel_new_counted(name: f64, argc: u32) -> f64 
     js_broadcast_channel_new(name)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_broadcast_channel_new(name: f64) -> f64 {
     if let Some(factory) = worker_threads_broadcast_channel_factory() {
         return factory(name);
@@ -789,7 +789,7 @@ pub(crate) extern "C" fn js_message_port_constructor_call_error(
     throw_message_port_constructor_error()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_message_port_constructor_error() -> f64 {
     throw_message_port_constructor_error()
 }

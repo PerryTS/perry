@@ -8,13 +8,13 @@ static SEA_PROFILE: AtomicBool = AtomicBool::new(false);
 static SEA_BLOB_FACTORY: AtomicUsize = AtomicUsize::new(0);
 
 /// Install the stdlib Blob-handle constructor when its dispatch layer starts.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sea_install_blob_factory(factory: usize) {
     SEA_BLOB_FACTORY.store(factory, Ordering::Release);
 }
 
 /// Called only by the generated startup object for an explicit `--sea` build.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_sea_profile() {
     SEA_PROFILE.store(true, Ordering::Release);
 }
@@ -100,7 +100,7 @@ fn asset_bytes(key: &str) -> &'static [u8] {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sea_is_sea() -> f64 {
     if sea_enabled() {
         true_value()
@@ -109,7 +109,7 @@ pub extern "C" fn js_sea_is_sea() -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sea_get_asset(key: f64, encoding: f64) -> f64 {
     let encoding_js = JSValue::from_bits(encoding.to_bits());
     if !encoding_js.is_undefined() && !encoding_js.is_any_string() {
@@ -133,10 +133,16 @@ pub extern "C" fn js_sea_get_asset(key: f64, encoding: f64) -> f64 {
             "ERR_ENCODING_NOT_SUPPORTED",
         );
     };
-    crate::value::js_nanbox_string(decoded)
+    // A JS throw skips Rust drops: release the label before an over-long
+    // decode throws.
+    drop(encoding);
+    match decoded {
+        Ok(decoded) => crate::value::js_nanbox_string(decoded),
+        Err(_) => crate::string::throw_string_too_long(),
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sea_get_asset_as_blob(key: f64, options: f64) -> f64 {
     validate_key(key);
     if sea_enabled() {
@@ -185,12 +191,15 @@ pub extern "C" fn js_sea_get_asset_as_blob(key: f64, options: f64) -> f64 {
 mod tests {
     #[test]
     fn encodings_accept_only_labels_known_to_text_decoder() {
-        assert!(crate::text::decode_bytes_with_label(b"hi", "utf-8").is_some());
+        assert!(matches!(
+            crate::text::decode_bytes_with_label(b"hi", "utf-8"),
+            Some(Ok(_))
+        ));
         assert!(crate::text::decode_bytes_with_label(b"hi", "this-is-not-an-encoding").is_none());
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sea_get_raw_asset(key: f64) -> f64 {
     validate_key(key);
     if sea_enabled() {
@@ -203,7 +212,7 @@ pub extern "C" fn js_sea_get_raw_asset(key: f64) -> f64 {
     throw_not_in_sea()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sea_get_asset_keys() -> f64 {
     if !sea_enabled() {
         throw_not_in_sea();

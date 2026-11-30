@@ -136,9 +136,7 @@ pub(crate) fn annexb_lookup(m: &mut Model, origin: Option<Tok>, call: CallId, se
         );
     }
     for &spread in &c.spread {
-        let keys = m.node_l("accessor-lookup-spread-key");
-        let key = m.elem_key();
-        m.cons(spread, Cons::Load { key, dst: keys });
+        let keys = m.spread_elems_of(spread);
         m.cons(
             keys,
             Cons::Implicit {
@@ -149,6 +147,15 @@ pub(crate) fn annexb_lookup(m: &mut Model, origin: Option<Tok>, call: CallId, se
         );
     }
     m.add_prim(c.ret, prim::UNDEF);
+    let key = if c.spread.is_empty() {
+        match m.call_lit.get(&call).copied() {
+            Some(a) => Key::Named(a),
+            None if c.args.is_empty() => Key::Named(m.atom("undefined")),
+            None => Key::any(),
+        }
+    } else {
+        Key::any()
+    };
     let Some(origin) = origin else {
         m.add_top(c.ret, |_| {
             "accessor descriptor on a primitive wrapper".into()
@@ -162,15 +169,12 @@ pub(crate) fn annexb_lookup(m: &mut Model, origin: Option<Tok>, call: CallId, se
         });
         return;
     }
-    let key = if c.spread.is_empty() {
-        match m.call_lit.get(&call).copied() {
-            Some(a) => Key::Named(a),
-            None if c.args.is_empty() => Key::Named(m.atom("undefined")),
-            None => Key::any(),
-        }
-    } else {
-        Key::any()
-    };
+    // B.2.2.4/5 on a Proxy: its getOwnPropertyDescriptor and getPrototypeOf
+    // traps are the loop's [[GetOwnProperty]] and [[GetPrototypeOf]].
+    if let TokKind::Proxy(p) = m.toks[origin as usize] {
+        m.proxy_annexb_lookup(p, key, call, c.ret, setter);
+        return;
+    }
     // B.2.2.4/5: an own accessor of a holder on the chain answers its
     // [[Get]]/[[Set]], a data property or the end of the chain `undefined`.
     // The realm's own accessors answer only from the intrinsic holders the
@@ -191,6 +195,7 @@ pub(crate) fn lookup_native_descriptor(
     dst: NodeId,
     setter: bool,
 ) {
+    let holder = super::chain_link(m, origin, holder);
     let Key::Named(a) = key else {
         native_accessor_any(m, origin, holder, dst, setter);
         return;

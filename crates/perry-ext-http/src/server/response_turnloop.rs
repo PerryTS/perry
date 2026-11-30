@@ -92,6 +92,9 @@ impl ResponseShape {
 /// The `IncomingMessage` handle a response answers, read back after the
 /// response's own borrow has ended.
 pub(crate) fn req_handle_of(handle: i64) -> i64 {
+    if let Some(req) = crate::server::response_payload::field(handle, b"req") {
+        return crate::server::server::object_handle(req);
+    }
     response_state(handle).map(|sr| sr.req_handle).unwrap_or(0)
 }
 
@@ -123,21 +126,23 @@ pub(crate) fn alloc_server_response_for_turnloop(conn_id: i64, seq: u64, req_han
 pub(crate) fn alloc_http1_server_response_for_turnloop(
     socket: f64,
     seq: u64,
-    req_handle: i64,
+    req: f64,
     max_requests_per_socket: f64,
 ) -> f64 {
     let scope = perry_ffi::TransientRootScope::enter();
     let socket = scope.root_nanbox(socket);
+    let req = scope.root_nanbox(req);
+    // The request is the response's own `req` field (node's), read back by
+    // [`req_handle_of`]: an object address the collector moves is never
+    // kept in the native state.
     let mut state = ResponseState::new();
-    state.req_handle = req_handle;
     state.turnloop = perry_ext_net::native_transport::snapshot(socket.get()).map(|incarnation| {
         (
             crate::server::turnloop_route::ResponseConnection::Socket { incarnation },
             seq,
         )
     });
-    let req = crate::server::request::handle_to_pointer_f64(req_handle);
-    let handle = unsafe { crate::server::response_payload::alloc(state, req) };
+    let handle = unsafe { crate::server::response_payload::alloc(state, req.get()) };
     if handle == 0 {
         return f64::from_bits(TAG_UNDEFINED);
     }
@@ -155,7 +160,17 @@ pub(crate) fn alloc_http1_server_response_for_turnloop(
 /// of the server's `ServerResponse` option taking over its connection (node's
 /// `new server[kServerResponse](req, options)`).
 pub(crate) fn exchange_response(server_handle: i64, req: f64, response: f64) -> f64 {
-    extern "C-unwind" {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let response = scope.root_nanbox(taken_over_response(server_handle, req, response));
+    let handle = (response.get().to_bits() & PTR_MASK) as i64;
+    if crate::server::response_payload::is_response(handle) {
+        crate::server::response_payload::listen_res_on_finish(handle);
+    }
+    response.get()
+}
+
+fn taken_over_response(server_handle: i64, req: f64, response: f64) -> f64 {
+    unsafe extern "C-unwind" {
         fn js_new_function_construct(class: f64, args: *const f64, len: usize) -> f64;
     }
     let class = crate::server::server::with_base_server(server_handle, |s| s.response_class)
@@ -220,7 +235,7 @@ pub(crate) fn stream_receiver_gone(handle: i64) -> bool {
 /// #5080: nothing is automatic once a `'checkContinue'` listener has taken
 /// the request over — that listener IS the decision — so the call reaches the
 /// wire here.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_write_continue(handle: i64) {
     if let Some((conn, seq)) = response_state(handle).and_then(|sr| sr.turnloop) {
         crate::server::turnloop_route::send_interim(
@@ -232,7 +247,7 @@ pub extern "C" fn js_node_http_res_write_continue(handle: i64) {
 }
 
 /// `res.writeProcessing()` — emits an HTTP/1.1 102-Processing. Stub.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_write_processing(handle: i64) {
     if let Some((conn, seq)) = response_state(handle).and_then(|sr| sr.turnloop) {
         crate::server::turnloop_route::send_interim(

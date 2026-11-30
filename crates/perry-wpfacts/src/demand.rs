@@ -141,9 +141,14 @@ pub(crate) fn solve(m: &mut Model) {
                     | Cons::Defined { dst }
                     | Cons::NotBuffer { dst, .. }
                     | Cons::NotObjectProto { dst }
+                    | Cons::NotError { dst, .. }
                     | Cons::NotRegExp { dst }
                     | Cons::NotNull { dst }
                     | Cons::RecordEntry { dst }
+                    | Cons::ArrayRecordEntry { dst }
+                    | Cons::SpreadOther { dst }
+                    | Cons::SpreadPosSrc { dst }
+                    | Cons::SpreadForeign { dst, .. }
                     | Cons::TypeIs { dst, .. }
                     | Cons::NotUndefined { dst }
                     | Cons::Falsy { dst }

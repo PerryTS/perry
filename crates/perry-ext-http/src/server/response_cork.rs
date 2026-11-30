@@ -8,7 +8,7 @@ use crate::server::request::handle_to_pointer_f64;
 use crate::server::response::{begin_streaming_head, response_state, response_state_mut};
 use crate::server::types::{PTR_MASK, TAG_UNDEFINED};
 
-extern "C" {
+unsafe extern "C" {
     fn js_buffer_is_encoding(value: f64) -> i32;
 }
 
@@ -48,7 +48,7 @@ pub(crate) fn throw_unknown_chunked_encoding(handle: i64, chunk: f64, encoding_b
 }
 
 /// `res.cork()`: node's `this[kCorked]++`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_cork(handle: i64) {
     if let Some(sr) = response_state_mut(handle) {
         sr.corked += 1;
@@ -57,7 +57,7 @@ pub extern "C" fn js_node_http_res_cork(handle: i64) {
 
 /// `res.uncork()`: node's `this[kCorked]--`, then the buffered chunked writes
 /// go out as one chunk once the count is zero (node f9175a212c).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_uncork(handle: i64) {
     let Some(sr) = response_state_mut(handle) else {
         return;
@@ -124,7 +124,7 @@ pub(crate) fn flush_chunked_buffer(handle: i64) {
     );
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_queue_next_tick(callback: i64);
 }
 
@@ -149,9 +149,11 @@ unsafe extern "C" fn connection_cork_tick(
     closure: *const RawClosureHeader,
     _: perry_ffi::JsThis,
 ) -> f64 {
-    let handle = (perry_ffi::closure_capture_f64(closure, 0).to_bits() & PTR_MASK) as i64;
-    if response_state(handle).is_some_and(|sr| sr.corked != 0) {
-        js_node_http_res_uncork(handle);
+    unsafe {
+        let handle = (perry_ffi::closure_capture_f64(closure, 0).to_bits() & PTR_MASK) as i64;
+        if response_state(handle).is_some_and(|sr| sr.corked != 0) {
+            js_node_http_res_uncork(handle);
+        }
+        f64::from_bits(TAG_UNDEFINED)
     }
-    f64::from_bits(TAG_UNDEFINED)
 }

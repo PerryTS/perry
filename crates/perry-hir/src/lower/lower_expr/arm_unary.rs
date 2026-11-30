@@ -28,11 +28,23 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
             }
             e
         };
+        // A deferred non-export of a core module is a value use under `typeof`
+        // too, so it skips every ident fold and the ident arm raises U006.
+        let typeof_ident = match typeof_arg {
+            ast::Expr::Ident(id)
+                if !ctx
+                    .deferred_unknown_native_imports
+                    .contains_key(id.sym.as_ref()) =>
+            {
+                Some(id)
+            }
+            _ => None,
+        };
         // #677: bare `typeof Function` — Function is a JS built-in
         // constructor, so typeof is "function". Without this fold,
         // the bare ident lowers to `GlobalGet(0)` and typeof reads
         // "object" via the global-this short-circuit.
-        if let ast::Expr::Ident(id) = typeof_arg {
+        if let Some(id) = typeof_ident {
             if id.sym.as_ref() == "Function" && ctx.lookup_local("Function").is_none() {
                 return Ok(Expr::String("function".to_string()));
             }
@@ -133,7 +145,7 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
                 // return typeof l } }` registers the class under a generated
                 // `l__class_expr_*` key, but `l` is still lexically bound in
                 // the class body.
-                && ctx.current_class_inner_name.as_deref() != Some(n)
+                && ctx.resolve_class_inner_binding(n).is_none()
                 && !is_builtin_function(n)
                 && !is_known_global_identifier_name(n)
                 && !matches!(n, "undefined" | "null" | "NaN" | "Infinity")
@@ -352,24 +364,27 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
                             return Ok(Expr::String("boolean".to_string()));
                         }
                     }
-                    // #1698: `typeof req.json` on a Web Fetch Request /
-                    // Response instance. The body methods are real
-                    // functions in Node, but a bare LITERAL member read
-                    // (`req.json`) takes the typed Web-Fetch codegen path,
-                    // which returns the numeric handle (typeof "object")
-                    // rather than routing to `dispatch_request_property`'s
-                    // bound-method value (the COMPUTED `req[key]` form
-                    // already does). Fold the literal-read typeof to
-                    // "function" to match Node. The call form
-                    // (`req.json()`) is unaffected.
+                    // A literal `req.json` read takes the typed Web-Fetch
+                    // codegen path, which calls the body method, while the
+                    // computed form `req["json"]` reads the live property
+                    // (the bound method, or an own override).
+                    let native_instance = ctx.lookup_native_instance(obj_name);
                     if matches!(
-                        ctx.lookup_native_instance(obj_name),
+                        native_instance,
                         Some(("Request", "Request")) | Some(("fetch", "Response"))
                     ) && matches!(
                         prop_name,
                         "json" | "text" | "arrayBuffer" | "blob" | "bytes" | "formData" | "clone"
-                    ) {
-                        return Ok(Expr::String("function".to_string()));
+                    ) || native_instance == Some(("fetch", "Response"))
+                        && prop_name == "textStream"
+                    {
+                        return Ok(Expr::TypeOf(Box::new(Expr::IndexGet {
+                            object: Box::new(lower_expr(ctx, member.obj.as_ref())?),
+                            index: Box::new(Expr::String(prop_name.to_string())),
+                            byte_offset: 0,
+                            byte_end: 0,
+                            element_offset: 0,
+                        })));
                     }
                     // #677: `typeof Function.prototype` → "object".
                     // `Function.prototype` is the (immutable) prototype

@@ -2,10 +2,11 @@
 //! under the 2000-line cap. The parent re-exports both entry points, so every
 //! call site and the `gc/tests` verification keep their `gc::types::validate_*`
 //! path.
+#[cfg(test)]
 use super::*;
 
 // #854: part of GC type-metadata verification contract (exercised by gc/tests)
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn validate_gc_type_info(info: &GcTypeInfo) -> Result<(), &'static str> {
     let descriptor_is_leaf = info.rewrite_descriptor_kind == GcRewriteDescriptorKind::Leaf;
     if info.pointer_free {
@@ -88,7 +89,7 @@ pub(crate) fn validate_gc_type_info(info: &GcTypeInfo) -> Result<(), &'static st
 }
 
 // #854: part of GC type-metadata verification contract (exercised by gc/tests)
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn validate_gc_type_metadata() -> Result<(), String> {
     for info in gc_type_infos() {
         validate_gc_type_info(info)

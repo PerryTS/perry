@@ -46,6 +46,18 @@ pub const NET_CLOSED: i32 = 7;
 pub const NET_ERROR: i32 = 8;
 /// Completion kind: a subsystem-owned deadline expired (P5); `id` names it.
 pub const NET_TIMER: i32 = 9;
+/// Completion kind: a link connect resolved its hostname; `data` holds the
+/// addresses as text, one per line.
+pub const NET_LOOKUP: i32 = 10;
+/// Completion kind: a multi-address connect started (`user` 0), failed (1)
+/// or timed out (2) an attempt; `data` holds the address, `conn` the port.
+pub const NET_ATTEMPT: i32 = 11;
+/// [`NET_ATTEMPT`] kind: an attempt started.
+pub const NET_ATTEMPT_START: u64 = 0;
+/// [`NET_ATTEMPT`] kind: an attempt failed.
+pub const NET_ATTEMPT_FAILED: u64 = 1;
+/// [`NET_ATTEMPT`] kind: an attempt timed out.
+pub const NET_ATTEMPT_TIMEOUT: u64 = 2;
 /// `NetCompletion::flags`: a link route's completion (`id` is an owner link).
 pub const NET_FLAG_LINK: i32 = 1;
 /// A link `Closed` for an earlier handle of a reopened, OPEN cell. Emit only
@@ -59,6 +71,9 @@ pub const NET_FLAG_PLAINTEXT: i32 = 8;
 /// A `Wrote` for a write the kernel took whole when the caller wrote it
 /// (Node's `req.async === false`): its callback runs as a `TickObject`.
 pub const NET_FLAG_SYNC_WRITE: i32 = 16;
+/// A `Closed` delivered during agent teardown: release the id, but run no
+/// JS, because the thread is going away.
+pub const NET_FLAG_TEARDOWN: i32 = 32;
 
 /// This module's view of the runtime's completion record.
 ///
@@ -107,14 +122,16 @@ impl NetCompletion {
     /// # Safety
     /// Only during the sink call receiving this runtime completion.
     pub unsafe fn closed_handle_parts(&self) -> Option<[u32; 4]> {
-        if self.kind != NET_CLOSED
-            || self.flags & NET_FLAG_HANDLE_PARTS == 0
-            || self.data.is_null()
-            || self.len != std::mem::size_of::<[u32; 4]>()
-        {
-            return None;
+        unsafe {
+            if self.kind != NET_CLOSED
+                || self.flags & NET_FLAG_HANDLE_PARTS == 0
+                || self.data.is_null()
+                || self.len != std::mem::size_of::<[u32; 4]>()
+            {
+                return None;
+            }
+            Some(std::ptr::read_unaligned(self.data.cast::<[u32; 4]>()))
         }
-        Some(std::ptr::read_unaligned(self.data.cast::<[u32; 4]>()))
     }
 
     /// The payload this completion is for, on a link route.
@@ -242,7 +259,7 @@ pub type SinkFn = extern "C" fn(*const NetCompletion);
 pub type AllocFn = extern "C" fn() -> i64;
 
 #[cfg(any(not(test), feature = "runtime-link"))]
-extern "C" {
+unsafe extern "C" {
     fn js_perry_net_available() -> i32;
     fn js_perry_net_abi_layout() -> u64;
     fn js_perry_net_register_sink(subsystem: i32, sink: SinkFn, alloc: AllocFn) -> i32;
@@ -446,7 +463,7 @@ pub fn sink_installed(subsystem: u8) -> bool {
 }
 
 macro_rules! runtime_call {
-    ($body:block, $fallback:expr) => {{
+    ($body:block, $fallback:expr_2021) => {{
         #[cfg(any(not(test), feature = "runtime-link"))]
         {
             $body
@@ -1067,7 +1084,7 @@ impl<E> TransportPayload<E> {
 use crate::native_payload::OwnerLink;
 
 #[cfg(any(not(test), feature = "runtime-link"))]
-extern "C" {
+unsafe extern "C" {
     fn js_perry_net_register_link_sink(subsystem: i32, sink: SinkFn) -> i32;
     fn js_perry_net_link_set_route(
         core: *mut std::ffi::c_void,
@@ -1116,6 +1133,16 @@ extern "C" {
         nodelay: i32,
         err: *mut RawNetError,
     ) -> i32;
+    fn js_perry_net_link_tcp_connect_addrs(
+        core: *mut std::ffi::c_void,
+        link: usize,
+        addrs: *const RawSocketAddr,
+        count: usize,
+        nodelay: i32,
+        attempt_timeout_ms: u32,
+        err: *mut RawNetError,
+    ) -> i32;
+
     fn js_perry_net_link_pipe_connect(
         core: *mut std::ffi::c_void,
         link: usize,
@@ -1136,6 +1163,11 @@ extern "C" {
         err: *mut RawNetError,
     ) -> i32;
     fn js_perry_net_link_read_start(
+        core: *mut std::ffi::c_void,
+        link: usize,
+        err: *mut RawNetError,
+    ) -> i32;
+    fn js_perry_net_link_read_stop(
         core: *mut std::ffi::c_void,
         link: usize,
         err: *mut RawNetError,
@@ -1358,6 +1390,67 @@ pub fn link_tcp_connect(
     )
 }
 
+/// The runtime's `PerrySocketAddr`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct RawSocketAddr {
+    octets: [u8; 16],
+    scope_id: u32,
+    port: u16,
+}
+
+/// Connect a TCP client to addresses already resolved, tried in order. With
+/// `attempt_timeout_ms` and more than one address, a pending attempt gives
+/// way to the next when it expires, and each attempt arrives as
+/// [`NET_ATTEMPT`]. The first attempt is reported before this returns, so the
+/// binding's listeners may run, and close the socket, during the call.
+///
+/// # Safety
+/// `core` is `link`'s live payload core on this thread, and the caller holds
+/// no reference into that payload across the call.
+pub unsafe fn link_tcp_connect_addrs(
+    core: *mut TransportCore,
+    link: OwnerLink,
+    addrs: &[std::net::SocketAddr],
+    nodelay: bool,
+    attempt_timeout_ms: u32,
+) -> Result<(), NetError> {
+    runtime_call!(
+        {
+            let addrs: Vec<RawSocketAddr> = addrs
+                .iter()
+                .map(|addr| match addr {
+                    std::net::SocketAddr::V4(v4) => RawSocketAddr {
+                        octets: v4.ip().to_ipv6_mapped().octets(),
+                        scope_id: 0,
+                        port: v4.port(),
+                    },
+                    std::net::SocketAddr::V6(v6) => RawSocketAddr {
+                        octets: v6.ip().octets(),
+                        scope_id: v6.scope_id(),
+                        port: v6.port(),
+                    },
+                })
+                .collect();
+            link_call(|err| unsafe {
+                js_perry_net_link_tcp_connect_addrs(
+                    core.cast(),
+                    link.raw(),
+                    addrs.as_ptr(),
+                    addrs.len(),
+                    i32::from(nodelay),
+                    attempt_timeout_ms,
+                    err,
+                )
+            })
+        },
+        {
+            let _ = (core, link, addrs, nodelay, attempt_timeout_ms);
+            Err(unavailable())
+        }
+    )
+}
+
 /// Connect to a Unix-domain socket or a Windows named pipe.
 pub fn link_pipe_connect(
     core: &mut TransportCore,
@@ -1446,6 +1539,17 @@ pub fn link_read_start(core: &mut TransportCore, link: OwnerLink) -> Result<(), 
     )
 }
 
+/// Stop the multishot read until [`link_read_start`].
+pub fn link_read_stop(core: &mut TransportCore, link: OwnerLink) -> Result<(), NetError> {
+    runtime_call!(
+        { link_call(|err| unsafe { js_perry_net_link_read_stop(core.raw(), link.raw(), err) }) },
+        {
+            let _ = (core, link);
+            Err(unavailable())
+        }
+    )
+}
+
 /// Queue bytes (copied); returns the socket's total queued bytes.
 pub fn link_write(
     core: &mut TransportCore,
@@ -1493,7 +1597,8 @@ pub fn link_shutdown(core: &mut TransportCore, link: OwnerLink, user: u64) -> Re
 
 /// Release the transport: the handle moves into the driver's close, the
 /// deadline and a pending resolve go with it. `Ok(true)`: a [`NET_CLOSED`]
-/// for this link follows; `Ok(false)`: there was no handle, so a binding that
+/// for this link follows, without handle parts for a connect still resolving;
+/// `Ok(false)`: there was neither a handle nor a connect, so a binding that
 /// owes a `close` event schedules it itself. Then release the payload
 /// (`native_payload::close`); never close from `Drop`.
 pub fn link_close(core: &mut TransportCore, link: OwnerLink) -> Result<bool, NetError> {
@@ -1726,7 +1831,7 @@ pub struct HandleSnapshot {
 }
 
 #[cfg(any(not(test), feature = "runtime-link"))]
-extern "C" {
+unsafe extern "C" {
     fn js_perry_net_link_handle_parts(
         core: *mut std::ffi::c_void,
         link: usize,
@@ -1837,22 +1942,24 @@ pub unsafe fn link_dispatch_plaintext(
     bytes: &[u8],
     eof: bool,
 ) -> Result<(), NetError> {
-    runtime_call!(
-        {
-            link_call(|err| {
-                js_perry_net_link_dispatch_plaintext(
-                    core.cast(),
-                    link.raw(),
-                    bytes.as_ptr(),
-                    bytes.len(),
-                    i32::from(eof),
-                    err,
-                )
-            })
-        },
-        {
-            let _ = (core, link, bytes, eof);
-            Err(unavailable())
-        }
-    )
+    unsafe {
+        runtime_call!(
+            {
+                link_call(|err| {
+                    js_perry_net_link_dispatch_plaintext(
+                        core.cast(),
+                        link.raw(),
+                        bytes.as_ptr(),
+                        bytes.len(),
+                        i32::from(eof),
+                        err,
+                    )
+                })
+            },
+            {
+                let _ = (core, link, bytes, eof);
+                Err(unavailable())
+            }
+        )
+    }
 }

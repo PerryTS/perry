@@ -512,7 +512,7 @@ unsafe fn stat_missing_returns_undefined(options_value: f64, err: &std::io::Erro
 /// `fs.statSync(path)` — returns a Stats-like object with Node-compatible
 /// predicate methods and scalar fields, or throws a Node-shaped fs Error when
 /// metadata lookup fails.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_stat_sync(path_value: f64) -> f64 {
     js_fs_stat_sync_options(path_value, f64::from_bits(crate::value::TAG_UNDEFINED))
 }
@@ -522,7 +522,7 @@ pub extern "C" fn js_fs_stat_sync(path_value: f64) -> f64 {
 // node reads `bigint` and `throwIfNoEntry` of the options and returns
 // undefined for a missing entry when `throwIfNoEntry` is false.
 crate::realm_decl! { "node:fs.statSync", effects = { path(arg(0)); reads(field(arg(1), bigint)); reads(field(arg(1), throwIfNoEntry)); stores(fresh); returns(prim(undefined) | fresh(Object.prototype, fields = {isFile: native("%FsStatsPredicate%"), isDirectory: native("%FsStatsPredicate%"), isSymbolicLink: native("%FsStatsPredicate%"), isBlockDevice: native("%FsStatsPredicate%"), isCharacterDevice: native("%FsStatsPredicate%"), isFIFO: native("%FsStatsPredicate%"), isSocket: native("%FsStatsPredicate%"), size: prim(num | bigint), atimeMs: prim(num | bigint), mtimeMs: prim(num | bigint), ctimeMs: prim(num | bigint), birthtimeMs: prim(num | bigint), mode: prim(num | bigint), uid: prim(num | bigint), gid: prim(num | bigint), nlink: prim(num | bigint), dev: prim(num | bigint), rdev: prim(num | bigint), blksize: prim(num | bigint), ino: prim(num | bigint), blocks: prim(num | bigint), atimeNs: prim(bigint | undefined), mtimeNs: prim(bigint | undefined), ctimeNs: prim(bigint | undefined), birthtimeNs: prim(bigint | undefined), atime: fresh(Date.prototype), mtime: fresh(Date.prototype), ctime: fresh(Date.prototype), birthtime: fresh(Date.prototype)})) } }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_stat_sync_options(path_value: f64, options_value: f64) -> f64 {
     crate::fs::validate::validate_path("path", path_value);
     let bigint = unsafe { options_bool_field(options_value, b"bigint") };
@@ -585,7 +585,7 @@ pub extern "C" fn js_fs_stat_sync_options(path_value: f64, options_value: f64) -
 
 /// `fs.lstatSync(path)` — same Stats shape as `statSync`, but uses
 /// symlink metadata so `isSymbolicLink()` works for links.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_lstat_sync(path_value: f64) -> f64 {
     js_fs_lstat_sync_options(path_value, f64::from_bits(crate::value::TAG_UNDEFINED))
 }
@@ -595,7 +595,7 @@ pub extern "C" fn js_fs_lstat_sync(path_value: f64) -> f64 {
 // node reads `bigint` and `throwIfNoEntry` of the options and returns
 // undefined for a missing entry when `throwIfNoEntry` is false.
 crate::realm_decl! { "node:fs.lstatSync", effects = { path(arg(0)); reads(field(arg(1), bigint)); reads(field(arg(1), throwIfNoEntry)); stores(fresh); returns(prim(undefined) | fresh(Object.prototype, fields = {isFile: native("%FsStatsPredicate%"), isDirectory: native("%FsStatsPredicate%"), isSymbolicLink: native("%FsStatsPredicate%"), isBlockDevice: native("%FsStatsPredicate%"), isCharacterDevice: native("%FsStatsPredicate%"), isFIFO: native("%FsStatsPredicate%"), isSocket: native("%FsStatsPredicate%"), size: prim(num | bigint), atimeMs: prim(num | bigint), mtimeMs: prim(num | bigint), ctimeMs: prim(num | bigint), birthtimeMs: prim(num | bigint), mode: prim(num | bigint), uid: prim(num | bigint), gid: prim(num | bigint), nlink: prim(num | bigint), dev: prim(num | bigint), rdev: prim(num | bigint), blksize: prim(num | bigint), ino: prim(num | bigint), blocks: prim(num | bigint), atimeNs: prim(bigint | undefined), mtimeNs: prim(bigint | undefined), ctimeNs: prim(bigint | undefined), birthtimeNs: prim(bigint | undefined), atime: fresh(Date.prototype), mtime: fresh(Date.prototype), ctime: fresh(Date.prototype), birthtime: fresh(Date.prototype)})) } }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_fs_lstat_sync_options(path_value: f64, options_value: f64) -> f64 {
     crate::fs::validate::validate_path("path", path_value);
     let bigint = unsafe { options_bool_field(options_value, b"bigint") };

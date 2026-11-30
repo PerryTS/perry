@@ -1,7 +1,7 @@
 //! Runtime dispatch for WebSocket receivers whose static type was erased.
 use super::*;
 
-extern "C" {
+unsafe extern "C" {
     fn js_register_handle_method_dispatch_extension(
         f: unsafe extern "C" fn(i64, *const u8, usize, *const f64, usize, *mut f64) -> i32,
     );
@@ -9,7 +9,9 @@ extern "C" {
 }
 
 pub(super) unsafe fn register_method_dispatch() {
-    js_register_handle_method_dispatch_extension(method);
+    unsafe {
+        js_register_handle_method_dispatch_extension(method);
+    }
 }
 
 fn knows(handle: i64, name: &str) -> bool {
@@ -29,28 +31,30 @@ fn knows(handle: i64, name: &str) -> bool {
 }
 
 pub(super) unsafe fn property(handle: i64, ptr: *const u8, len: usize, out: *mut f64) -> i32 {
-    if ptr.is_null() {
-        return 0;
+    unsafe {
+        if ptr.is_null() {
+            return 0;
+        }
+        let Ok(name) = std::str::from_utf8(std::slice::from_raw_parts(ptr, len)) else {
+            return 0;
+        };
+        if !knows(handle, name) {
+            return 0;
+        }
+        let value = match name {
+            "clients" => js_ws_server_clients(handle),
+            "readyState" => js_ws_ready_state(handle),
+            _ => js_class_method_bind(
+                f64::from_bits(perry_ffi::JsValue::from_handle(handle as u64).bits()),
+                ptr,
+                len,
+            ),
+        };
+        if !out.is_null() {
+            *out = value;
+        }
+        1
     }
-    let Ok(name) = std::str::from_utf8(std::slice::from_raw_parts(ptr, len)) else {
-        return 0;
-    };
-    if !knows(handle, name) {
-        return 0;
-    }
-    let value = match name {
-        "clients" => js_ws_server_clients(handle),
-        "readyState" => js_ws_ready_state(handle),
-        _ => js_class_method_bind(
-            f64::from_bits(perry_ffi::JsValue::from_handle(handle as u64).bits()),
-            ptr,
-            len,
-        ),
-    };
-    if !out.is_null() {
-        *out = value;
-    }
-    1
 }
 
 unsafe extern "C" fn method(
@@ -61,76 +65,79 @@ unsafe extern "C" fn method(
     argc: usize,
     out: *mut f64,
 ) -> i32 {
-    if ptr.is_null() {
-        return 0;
+    unsafe {
+        if ptr.is_null() {
+            return 0;
+        }
+        let Ok(name) = std::str::from_utf8(std::slice::from_raw_parts(ptr, len)) else {
+            return 0;
+        };
+        if !knows(handle, name) || matches!(name, "clients" | "readyState") {
+            return 0;
+        }
+        let args = if args.is_null() {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(args, argc)
+        };
+        let scope = perry_ffi::TransientRootScope::enter();
+        let args: Vec<_> = args.iter().map(|value| scope.root_nanbox(*value)).collect();
+        let arg = |i| {
+            args.get(i)
+                .map(|value: &perry_ffi::TransientRootedNanbox| value.get())
+                .unwrap_or_else(undefined)
+        };
+        let value = match name {
+            "address" => js_ws_server_address(handle),
+            "handleUpgrade" => {
+                js_ws_handle_upgrade(
+                    handle,
+                    arg(0),
+                    arg(1),
+                    arg(2),
+                    (arg(3).to_bits() & POINTER_MASK) as i64,
+                );
+                undefined()
+            }
+            "emit" => {
+                let event = string_arg(arg(0));
+                f64::from_bits(
+                    JsValue::from_bool(js_ws_server_emit(handle, event, arg(1), arg(2)) != 0)
+                        .bits(),
+                )
+            }
+            "on" | "addListener" => {
+                let event = string_arg(arg(0));
+                js_ws_on(handle, event, (arg(1).to_bits() & POINTER_MASK) as i64);
+                f64::from_bits(perry_ffi::JsValue::from_handle(handle as u64).bits())
+            }
+            "send" => {
+                js_ws_send_value(handle, arg(0), arg(1));
+                undefined()
+            }
+            "ping" => {
+                js_ws_ping(handle, arg(0));
+                undefined()
+            }
+            "pong" => {
+                js_ws_pong(handle, arg(0));
+                undefined()
+            }
+            "terminate" => {
+                js_ws_terminate(handle);
+                undefined()
+            }
+            "close" => {
+                js_ws_close_with(handle, arg(0), arg(1));
+                undefined()
+            }
+            _ => return 0,
+        };
+        if !out.is_null() {
+            *out = value;
+        }
+        1
     }
-    let Ok(name) = std::str::from_utf8(std::slice::from_raw_parts(ptr, len)) else {
-        return 0;
-    };
-    if !knows(handle, name) || matches!(name, "clients" | "readyState") {
-        return 0;
-    }
-    let args = if args.is_null() {
-        &[][..]
-    } else {
-        std::slice::from_raw_parts(args, argc)
-    };
-    let scope = perry_ffi::TransientRootScope::enter();
-    let args: Vec<_> = args.iter().map(|value| scope.root_nanbox(*value)).collect();
-    let arg = |i| {
-        args.get(i)
-            .map(|value: &perry_ffi::TransientRootedNanbox| value.get())
-            .unwrap_or_else(undefined)
-    };
-    let value = match name {
-        "address" => js_ws_server_address(handle),
-        "handleUpgrade" => {
-            js_ws_handle_upgrade(
-                handle,
-                arg(0),
-                arg(1),
-                arg(2),
-                (arg(3).to_bits() & POINTER_MASK) as i64,
-            );
-            undefined()
-        }
-        "emit" => {
-            let event = string_arg(arg(0));
-            f64::from_bits(
-                JsValue::from_bool(js_ws_server_emit(handle, event, arg(1), arg(2)) != 0).bits(),
-            )
-        }
-        "on" | "addListener" => {
-            let event = string_arg(arg(0));
-            js_ws_on(handle, event, (arg(1).to_bits() & POINTER_MASK) as i64);
-            f64::from_bits(perry_ffi::JsValue::from_handle(handle as u64).bits())
-        }
-        "send" => {
-            js_ws_send_value(handle, arg(0), arg(1));
-            undefined()
-        }
-        "ping" => {
-            js_ws_ping(handle, arg(0));
-            undefined()
-        }
-        "pong" => {
-            js_ws_pong(handle, arg(0));
-            undefined()
-        }
-        "terminate" => {
-            js_ws_terminate(handle);
-            undefined()
-        }
-        "close" => {
-            js_ws_close_with(handle, arg(0), arg(1));
-            undefined()
-        }
-        _ => return 0,
-    };
-    if !out.is_null() {
-        *out = value;
-    }
-    1
 }
 
 fn string_arg(value: f64) -> *const StringHeader {

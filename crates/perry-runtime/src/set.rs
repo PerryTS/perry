@@ -589,7 +589,7 @@ fn jsvalue_eq(a: f64, b: f64) -> bool {
 /// C-ABI: current elements-array index of `value` (SameValueZero), or `-1.0` if
 /// absent. Companion to `js_map_find_key_index` for the delete-safe Set `for-of`
 /// fast path (#6075). Only invoked from generated IR, so `#[used]` keeps it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_find_value_index(set_boxed: f64, value: f64) -> f64 {
     let set = clean_set_ptr(crate::value::js_nanbox_get_pointer(set_boxed) as *const SetHeader);
     if set.is_null() {
@@ -766,7 +766,7 @@ pub(crate) fn set_compaction_epoch(set: *const SetHeader) -> u32 {
 /// C-ABI, for the `for…of` fast path: next live raw index at or after
 /// `cursor` after rebasing through squeezes since `epoch`, or `-1.0` when
 /// exhausted. NaN-boxed set; cursor/epoch are the loop's Number temps.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_cursor_next(set_boxed: f64, cursor: f64, epoch: f64) -> f64 {
     let set = clean_set_ptr(crate::value::js_nanbox_get_pointer(set_boxed) as *const SetHeader);
     if set.is_null() {
@@ -785,7 +785,7 @@ static KEEP_SET_CURSOR_NEXT: extern "C" fn(f64, f64, f64) -> f64 = js_set_cursor
 
 /// C-ABI companion: the header's compaction epoch the loop stores after
 /// each step.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_compaction_epoch(set_boxed: f64) -> f64 {
     let set = clean_set_ptr(crate::value::js_nanbox_get_pointer(set_boxed) as *const SetHeader);
     if set.is_null() {
@@ -951,7 +951,7 @@ unsafe fn ensure_capacity(set: *mut SetHeader) -> bool {
 }
 
 /// Allocate a new empty set with the given initial capacity
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_alloc(capacity: u32) -> *mut SetHeader {
     // RULE 3 (`object/shape_rule3.rs`): `capacity` occupies payload `+4`, the
     // word the emitted property-read path compares against a cached ShapeId.
@@ -1068,7 +1068,7 @@ fn set_op_returning_receiver(
 }
 
 /// Get the number of elements in the set
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_size(set: *const SetHeader) -> u32 {
     let set = clean_set_ptr(set);
     if set.is_null() {
@@ -1090,7 +1090,7 @@ crate::entry_contracts::kind_entry! {
 
 /// Add a value to the set
 /// Returns the set pointer (always the same, stable address)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_add(set: *mut SetHeader, value: f64) -> *mut SetHeader {
     set_op_returning_receiver(set, |set| set_add_resolved(set, value))
 }
@@ -1137,7 +1137,7 @@ fn set_add_resolved(set: *mut SetHeader, value: f64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_add_number(set: *mut SetHeader, value: f64) -> *mut SetHeader {
     let Some(value) = normalize_number_value_from_boxed(value) else {
         return js_set_add(set, value);
@@ -1145,7 +1145,7 @@ pub extern "C" fn js_set_add_number(set: *mut SetHeader, value: f64) -> *mut Set
     js_set_add(set, value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_add_string(
     set: *mut SetHeader,
     value: *const StringHeader,
@@ -1202,22 +1202,22 @@ fn boxed_i32_value(value: i32) -> f64 {
 // (#7570); pre-resolving here would hand `js_set_add` the backing and lose the
 // instance a `class X extends Set` receiver must return.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_add_i32(set: *mut SetHeader, value: i32) -> *mut SetHeader {
     js_set_add(set, boxed_i32_value(value))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_add_u32(set: *mut SetHeader, value: u32) -> *mut SetHeader {
     js_set_add(set, f64::from(value))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_add_f32(set: *mut SetHeader, value: f32) -> *mut SetHeader {
     js_set_add(set, f64::from(value))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_add_bool(set: *mut SetHeader, value: i32) -> *mut SetHeader {
     let boxed = if value != 0 {
         f64::from_bits(crate::value::TAG_TRUE)
@@ -1229,7 +1229,7 @@ pub extern "C" fn js_set_add_bool(set: *mut SetHeader, value: i32) -> *mut SetHe
 
 /// Check if the set has a value
 /// Returns 1 if found, 0 if not found
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_has(set: *const SetHeader, value: f64) -> i32 {
     // #7570: a `Set<T>`-annotated binding can be holding a `class X extends
     // Set` instance (a plain ObjectHeader), or a plain object.
@@ -1259,7 +1259,7 @@ crate::entry_contracts::kind_entry! {
 /// `GC_TYPE_SET` receiver takes the direct lookup without the generic method
 /// tower. Every other receiver retains normal JavaScript `receiver.has(value)`
 /// dispatch, including user overrides and the usual TypeError behavior.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_readonly_set_has(receiver: f64, value: f64) -> f64 {
     let receiver_value = crate::value::JSValue::from_bits(receiver.to_bits());
     if receiver_value.is_pointer() {
@@ -1310,7 +1310,7 @@ unsafe fn readonly_set_has_structural(receiver: f64, value: f64) -> f64 {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_has_number(set: *const SetHeader, value: f64) -> i32 {
     let Some(value) = normalize_number_value_from_boxed(value) else {
         return js_set_has(set, value);
@@ -1318,7 +1318,7 @@ pub extern "C" fn js_set_has_number(set: *const SetHeader, value: f64) -> i32 {
     js_set_has(set, value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_has_string(set: *const SetHeader, value: *const StringHeader) -> i32 {
     let set = clean_set_ptr(set);
     if set.is_null() {
@@ -1334,7 +1334,7 @@ pub extern "C" fn js_set_has_string(set: *const SetHeader, value: *const StringH
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_has_i32(set: *const SetHeader, value: i32) -> i32 {
     let set = clean_set_ptr(set);
     if set.is_null() {
@@ -1343,7 +1343,7 @@ pub extern "C" fn js_set_has_i32(set: *const SetHeader, value: i32) -> i32 {
     js_set_has(set, boxed_i32_value(value))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_has_u32(set: *const SetHeader, value: u32) -> i32 {
     let set = clean_set_ptr(set);
     if set.is_null() {
@@ -1352,7 +1352,7 @@ pub extern "C" fn js_set_has_u32(set: *const SetHeader, value: u32) -> i32 {
     js_set_has(set, f64::from(value))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_has_f32(set: *const SetHeader, value: f32) -> i32 {
     let set = clean_set_ptr(set);
     if set.is_null() {
@@ -1361,7 +1361,7 @@ pub extern "C" fn js_set_has_f32(set: *const SetHeader, value: f32) -> i32 {
     js_set_has(set, f64::from(value))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_has_bool(set: *const SetHeader, value: i32) -> i32 {
     let set = clean_set_ptr(set);
     if set.is_null() {
@@ -1377,7 +1377,7 @@ pub extern "C" fn js_set_has_bool(set: *const SetHeader, value: i32) -> i32 {
 
 /// Delete a value from the set
 /// Returns 1 if deleted, 0 if value not found
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_delete(set: *mut SetHeader, value: f64) -> i32 {
     // #7570: resolve a `class X extends Set` receiver onto its backing.
     let set = clean_set_ptr(set as *const SetHeader) as *mut SetHeader;
@@ -1420,7 +1420,7 @@ pub extern "C" fn js_set_delete(set: *mut SetHeader, value: f64) -> i32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_delete_number(set: *mut SetHeader, value: f64) -> i32 {
     let Some(value) = normalize_number_value_from_boxed(value) else {
         return js_set_delete(set, value);
@@ -1428,7 +1428,7 @@ pub extern "C" fn js_set_delete_number(set: *mut SetHeader, value: f64) -> i32 {
     js_set_delete(set, value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_delete_string(set: *mut SetHeader, value: *const StringHeader) -> i32 {
     let set = clean_set_ptr(set as *const SetHeader) as *mut SetHeader;
     if set.is_null() {
@@ -1438,7 +1438,7 @@ pub extern "C" fn js_set_delete_string(set: *mut SetHeader, value: *const String
     js_set_delete(set, value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_delete_i32(set: *mut SetHeader, value: i32) -> i32 {
     let set = clean_set_ptr(set as *const SetHeader) as *mut SetHeader;
     if set.is_null() {
@@ -1447,7 +1447,7 @@ pub extern "C" fn js_set_delete_i32(set: *mut SetHeader, value: i32) -> i32 {
     js_set_delete(set, boxed_i32_value(value))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_delete_u32(set: *mut SetHeader, value: u32) -> i32 {
     let set = clean_set_ptr(set as *const SetHeader) as *mut SetHeader;
     if set.is_null() {
@@ -1456,7 +1456,7 @@ pub extern "C" fn js_set_delete_u32(set: *mut SetHeader, value: u32) -> i32 {
     js_set_delete(set, f64::from(value))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_delete_f32(set: *mut SetHeader, value: f32) -> i32 {
     let set = clean_set_ptr(set as *const SetHeader) as *mut SetHeader;
     if set.is_null() {
@@ -1465,7 +1465,7 @@ pub extern "C" fn js_set_delete_f32(set: *mut SetHeader, value: f32) -> i32 {
     js_set_delete(set, f64::from(value))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_delete_bool(set: *mut SetHeader, value: i32) -> i32 {
     let set = clean_set_ptr(set as *const SetHeader) as *mut SetHeader;
     if set.is_null() {
@@ -1544,7 +1544,7 @@ static KEEP_JS_SET_HAS_BOOL: extern "C" fn(*const SetHeader, i32) -> i32 = js_se
 static KEEP_JS_SET_DELETE_BOOL: extern "C" fn(*mut SetHeader, i32) -> i32 = js_set_delete_bool;
 
 /// Clear all elements from the set
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_clear(set: *mut SetHeader) {
     // #7570: resolve a `class X extends Set` receiver onto its backing.
     let set = clean_set_ptr(set as *const SetHeader) as *mut SetHeader;
@@ -1605,7 +1605,7 @@ pub extern "C" fn js_set_clear(set: *mut SetHeader) {
 /// `js_map_entry_value_at`. Lets the codegen iterate `for (const x of set)`
 /// without materializing the elements buffer into a transient Array via
 /// `js_set_to_array`. Returns `undefined` (NaN-box) for out-of-range / null.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_value_at(set: *const SetHeader, i: u32) -> f64 {
     const UNDEF: u64 = 0x7FFC_0000_0000_0001;
     let set = clean_set_ptr(set);
@@ -1663,7 +1663,7 @@ unsafe fn live_index_to_raw_set(set: *const SetHeader, idx: u32) -> Option<u32> 
 /// fast path's `SetValueAt` lowering): bounded by the raw extent `used`,
 /// never compacts. The index comes from `js_set_cursor_next`, which only
 /// yields LIVE raw indices, so no hole reaches user code.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_value_raw_at(set: *const SetHeader, i: u32) -> f64 {
     const UNDEF: u64 = 0x7FFC_0000_0000_0001;
     let set = clean_set_ptr(set);
@@ -1693,7 +1693,7 @@ static KEEP_SET_VALUE_RAW_AT: extern "C" fn(*const SetHeader, u32) -> f64 = js_s
 /// to `[...set]` (vs Bun's 2 ms). The bulk copy is correctness-safe
 /// because we own the freshly-allocated destination — no aliasing,
 /// no concurrent modification, capacity is exact.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_to_array(set: *const SetHeader) -> *mut crate::array::ArrayHeader {
     // Raw element walk below: squeeze holes out first.
     unsafe {
@@ -1733,7 +1733,7 @@ pub extern "C" fn js_set_to_array(set: *const SetHeader) -> *mut crate::array::A
 
 /// Create a Set from an Array (for `new Set(array)`)
 /// Takes an ArrayHeader pointer and adds all elements to a new Set
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_from_array(arr: *const crate::array::ArrayHeader) -> *mut SetHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
     let arr_handle = if arr.is_null() {
@@ -1783,7 +1783,7 @@ pub extern "C" fn js_set_from_array(arr: *const crate::array::ArrayHeader) -> *m
 /// `new Set("abc")` (hono's `regExpMetaChars` pattern) crashed because
 /// `js_set_from_array` blindly cast the StringHeader to ArrayHeader, and
 /// #2771 (arbitrary iterables + TypeError on non-iterables).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_from_iterable(value: f64) -> *mut SetHeader {
     set_init_iterable(js_set_alloc(4), value)
 }
@@ -1875,7 +1875,7 @@ pub(crate) fn set_init_iterable(set: *mut SetHeader, value: f64) -> *mut SetHead
 /// `(value, value, set)` (key === value for Sets, #2830) and binds
 /// `thisArg` as the callback's `this`. `this_arg` is `undefined` when
 /// omitted at the call site.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_foreach(set: *const SetHeader, callback: f64, this_arg: f64) {
     js_set_foreach_impl(set, callback, this_arg, collection_override(set));
 }
@@ -2025,7 +2025,7 @@ fn require_object_other(other: f64, method: &str) {
 
 /// `Set.prototype.union(other)` — new Set with elements of both sets,
 /// `this`'s elements first (insertion order) then `other`'s new elements.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_union(set: *const SetHeader, other: f64) -> *mut SetHeader {
     require_object_other(other, "union");
     let set = clean_set_ptr(set);
@@ -2077,7 +2077,7 @@ pub extern "C" fn js_set_union(set: *const SetHeader, other: f64) -> *mut SetHea
 
 /// `Set.prototype.intersection(other)` — new Set with elements present in
 /// both sets, keeping `this`'s insertion order.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_intersection(set: *const SetHeader, other: f64) -> *mut SetHeader {
     require_object_other(other, "intersection");
     let set = clean_set_ptr(set);
@@ -2125,7 +2125,7 @@ pub extern "C" fn js_set_intersection(set: *const SetHeader, other: f64) -> *mut
 
 /// `Set.prototype.difference(other)` — new Set with elements of `this` that
 /// are NOT in `other`, keeping `this`'s insertion order.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_difference(set: *const SetHeader, other: f64) -> *mut SetHeader {
     require_object_other(other, "difference");
     let set = clean_set_ptr(set);
@@ -2174,7 +2174,7 @@ pub extern "C" fn js_set_difference(set: *const SetHeader, other: f64) -> *mut S
 /// `Set.prototype.symmetricDifference(other)` — new Set with elements in
 /// exactly one of the sets. `this`'s leftover elements (not in `other`)
 /// first, then `other`'s leftover elements (not in `this`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_symmetric_difference(set: *const SetHeader, other: f64) -> *mut SetHeader {
     require_object_other(other, "symmetricDifference");
     let set = clean_set_ptr(set);
@@ -2244,7 +2244,7 @@ pub extern "C" fn js_set_symmetric_difference(set: *const SetHeader, other: f64)
 
 /// `Set.prototype.isSubsetOf(other)` — true if every element of `this` is
 /// also in `other`. Returns 1/0.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_is_subset_of(set: *const SetHeader, other: f64) -> i32 {
     require_object_other(other, "isSubsetOf");
     // Raw element walk below: squeeze holes out first.
@@ -2277,7 +2277,7 @@ pub extern "C" fn js_set_is_subset_of(set: *const SetHeader, other: f64) -> i32 
 
 /// `Set.prototype.isSupersetOf(other)` — true if every element of `other`
 /// is also in `this`. Returns 1/0.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_is_superset_of(set: *const SetHeader, other: f64) -> i32 {
     require_object_other(other, "isSupersetOf");
     let set = clean_set_ptr(set);
@@ -2312,7 +2312,7 @@ pub extern "C" fn js_set_is_superset_of(set: *const SetHeader, other: f64) -> i3
 
 /// `Set.prototype.isDisjointFrom(other)` — true if the sets share no
 /// elements. Returns 1/0.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_is_disjoint_from(set: *const SetHeader, other: f64) -> i32 {
     require_object_other(other, "isDisjointFrom");
     // Raw element walk below: squeeze holes out first.
@@ -2344,7 +2344,7 @@ pub extern "C" fn js_set_is_disjoint_from(set: *const SetHeader, other: f64) -> 
 }
 
 // #2872: keepalive anchors so the auto-optimize whole-program-LLVM-bitcode
-// rebuild doesn't dead-strip these codegen-only `#[no_mangle]` entry points
+// rebuild doesn't dead-strip these codegen-only `#[unsafe(no_mangle)]` entry points
 // (see project_auto_optimize_keepalive_3320 / PR #3320).
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]

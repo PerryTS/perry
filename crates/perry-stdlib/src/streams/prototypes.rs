@@ -23,7 +23,7 @@ const BYOB_REQUEST: u8 = Family::ReadableStreamBYOBRequest as u8;
 // archive carries its own copy of the runtime's Rust items, so a direct call
 // would set that copy's hook and allocate in that copy (see `streams.rs`).
 #[allow(improper_ctypes)]
-extern "C" {
+unsafe extern "C" {
     fn js_runtime_provide_external_families(
         birth: extern "C" fn(u8, *mut ObjectHeader),
         construct: extern "C" fn(u8, f64) -> f64,
@@ -306,7 +306,7 @@ extern "C" fn byob_release_lock(_: *const ClosureHeader, this: JsThis) -> f64 {
 
 /// The byte stream a BYOB request receiver belongs to.
 unsafe fn request_stream(this: JsThis) -> usize {
-    byob_request_id_stream(stream_id(receiver(this, KIND_BYOB_REQUEST, RSBYOBREQ)))
+    state::byob_request_stream(receiver(this, KIND_BYOB_REQUEST, RSBYOBREQ))
 }
 extern "C" fn req_view(_: *const ClosureHeader, this: JsThis) -> f64 {
     unsafe { super::byob::byob_request_view(receiver(this, KIND_BYOB_REQUEST, RSBYOBREQ)) }
@@ -349,7 +349,7 @@ extern "C" fn install(family: u8, proto: *mut ObjectHeader) {
         // byob.rs): `queue` also holds the Uint8Array remainders the runtime
         // makes (fill_view_from_queue, service_pending_with_chunk; the
         // constructor declares them born with the stream), `pendingView` is the
-        // parked BYOB read's view (BYOB_PENDING, byobRequest.view),
+        // parked BYOB read's view (the record's byob_pending, byobRequest.view),
         // `filledView` the view respondWithNewView fulfills that read with, and
         // the controller's `byobRequest` is the request object it hands out.
         BYTE_CONTROLLER => {

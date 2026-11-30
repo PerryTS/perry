@@ -311,7 +311,7 @@ fn insert(handle: Handle, owner: Owner) -> u64 {
 /// what the deleted reader thread's `loop { pipe.read(&mut buf) }` was.
 // Stream reads have one user left, Windows child stdio pipes; on unix those
 // pipes are net sockets, so nothing starts a read there.
-#[cfg_attr(unix, allow(dead_code))]
+#[cfg(any(test, not(unix)))]
 pub(crate) fn read_start(id: u64) -> ProcResult<()> {
     with_driver(|driver| {
         PROC.with(|state| {

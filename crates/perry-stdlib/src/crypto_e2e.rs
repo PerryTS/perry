@@ -47,7 +47,7 @@ fn return_hex(bytes: &[u8]) -> *mut StringHeader {
 ///
 /// The secret key is 32 random bytes; the public key is the X25519
 /// scalar multiplication of the secret with the base point.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_crypto_x25519_keypair() -> *mut StringHeader {
     let mut rng = rand::rng();
     let mut secret_bytes = [0u8; 32];
@@ -75,7 +75,7 @@ pub extern "C" fn js_crypto_x25519_keypair() -> *mut StringHeader {
 ///
 /// # Safety
 /// Pointers must be valid StringHeader pointers containing hex strings.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_x25519_shared_secret(
     secret_ptr: *const StringHeader,
     public_ptr: *const StringHeader,
@@ -116,7 +116,7 @@ pub unsafe extern "C" fn js_crypto_x25519_shared_secret(
 ///
 /// # Safety
 /// All pointers must be valid StringHeader pointers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_aes256_gcm_encrypt(
     plain_ptr: *const StringHeader,
     key_ptr: *const StringHeader,
@@ -142,7 +142,10 @@ pub unsafe extern "C" fn js_crypto_aes256_gcm_encrypt(
         Err(_) => return std::ptr::null_mut(),
     };
 
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    let Ok(nonce) = Nonce::try_from(&nonce_bytes[..]) else {
+        return std::ptr::null_mut();
+    };
+    let nonce = &nonce;
 
     let ciphertext = match cipher.encrypt(nonce, plaintext.as_ref()) {
         Ok(ct) => ct,
@@ -163,7 +166,7 @@ pub unsafe extern "C" fn js_crypto_aes256_gcm_encrypt(
 ///
 /// # Safety
 /// All pointers must be valid StringHeader pointers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_aes256_gcm_decrypt(
     cipher_ptr: *const StringHeader,
     key_ptr: *const StringHeader,
@@ -194,7 +197,10 @@ pub unsafe extern "C" fn js_crypto_aes256_gcm_decrypt(
         Err(_) => return std::ptr::null_mut(),
     };
 
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    let Ok(nonce) = Nonce::try_from(&nonce_bytes[..]) else {
+        return std::ptr::null_mut();
+    };
+    let nonce = &nonce;
 
     let plaintext = match cipher.decrypt(nonce, ciphertext.as_ref()) {
         Ok(pt) => pt,
@@ -205,7 +211,7 @@ pub unsafe extern "C" fn js_crypto_aes256_gcm_decrypt(
 }
 
 /// Generate a random 12-byte nonce for AES-256-GCM, returned as hex (24 chars).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_crypto_random_nonce() -> *mut StringHeader {
     let mut nonce_bytes = [0u8; 12];
     rand::rng().fill_bytes(&mut nonce_bytes);
@@ -227,7 +233,7 @@ pub extern "C" fn js_crypto_random_nonce() -> *mut StringHeader {
 ///
 /// # Safety
 /// All pointers must be valid StringHeader pointers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_hkdf_sha256(
     ikm_ptr: *const StringHeader,
     salt_ptr: *const StringHeader,

@@ -89,6 +89,7 @@ members = [
 exclude = [
     "third_party/windows-winui",
     "third_party/wac-graph",
+    "third_party/url",
     "tests/integration/wasi/p1-host",
 ]
 
@@ -374,7 +375,7 @@ codegen-units = 1
 
 [workspace.package]
 version = "0.5.1663"
-edition = "2021"
+edition = "2024"
 license = "MIT"
 repository = "https://github.com/PerryTS/perry"
 
@@ -384,6 +385,12 @@ repository = "https://github.com/PerryTS/perry"
 # lints in here once the codebase is clean for them.
 [workspace.lints.rust]
 non_ascii_idents = "deny"
+# Edition 2024 warns on unsafe operations in an `unsafe fn` body without an
+# inner `unsafe {}`. Crates migrate one at a time: a clean crate declares
+# `#![deny(unsafe_op_in_unsafe_fn)]` at its root (Cargo does not allow a crate
+# to add entries next to `[lints] workspace = true`), and this allow goes once
+# every crate is clean.
+unsafe_op_in_unsafe_fn = "allow"
 
 [workspace.lints.clippy]
 dbg_macro = "deny"
@@ -400,16 +407,16 @@ not_unsafe_ptr_arg_deref = "allow"
 perry-hex = { path = "crates/perry-hex" }
 perry-base64 = { path = "crates/perry-base64" }
 # SWC for TypeScript parsing
-swc_ecma_parser = "45.1"
-swc_ecma_ast = "29.0"
-swc_ecma_visit = "29.0"
-swc_common = "26.0"
-swc_ecma_codegen = "32.0"
-swc_bundler = "56.0"
-swc_ecma_loader = "27.0"
-swc_ecma_transforms_base = "49.0"
-swc_ecma_transforms_react = "55.0"
-swc_ecma_transforms_typescript = "55.0"
+swc_ecma_parser = "48.0"
+swc_ecma_ast = "31.0"
+swc_ecma_visit = "31.0"
+swc_common = "28.0"
+swc_ecma_codegen = "34.0"
+swc_bundler = "59.0"
+swc_ecma_loader = "29.0"
+swc_ecma_transforms_base = "52.0"
+swc_ecma_transforms_react = "58.0"
+swc_ecma_transforms_typescript = "58.0"
 
 # Runtime dependencies
 # bdwgc for garbage collection (Boehm GC)
@@ -537,6 +544,11 @@ http = "1"
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "logging", "ring"] }
 rustls-pemfile = "2"
 socket2 = "0.6"
+# url 2.5.9 (Cargo.lock) fixes RUSTSEC-2026-0592 in 2.5.8. Published
+# 2026-11-20T23:03Z, inside the 7-day soak; locked once with the owner-approved
+# one-time publish-age override (2026-11-26) for exactly url 2.5.9 and the
+# form_urlencoded 1.2.3 it requires. The override lapses on its own on
+# 2026-11-27, when both clear the window.
 url = "2"
 dirs = "7"
 
@@ -599,25 +611,15 @@ perry-http-client = { path = "crates/perry-http-client" }
 perry-http-server = { path = "crates/perry-http-server" }
 perry-native-registration = { path = "crates/perry-native-registration", version = "0.5.1534" }
 perry-ext-bcrypt = { path = "crates/perry-ext-bcrypt" }
-perry-ext-argon2 = { path = "crates/perry-ext-argon2" }
 perry-perex = { path = "crates/perry-perex" }
 # The sidecar format only (no analyzer): see crates/perry-gc-effects/Cargo.toml.
 perry-gc-effects = { path = "crates/perry-gc-effects", default-features = false }
-perry-ext-better-sqlite3 = { path = "crates/perry-ext-better-sqlite3" }
 perry-ext-zlib = { path = "crates/perry-ext-zlib" }
-perry-ext-sharp = { path = "crates/perry-ext-sharp" }
 
 perry-ext-ws = { path = "crates/perry-ext-ws" }
 perry-ext-net = { path = "crates/perry-ext-net" }
-perry-ext-http = { path = "crates/perry-ext-http" }
-perry-ext-pdf = { path = "crates/perry-ext-pdf" }
-perry-ext-ads = { path = "crates/perry-ext-ads" }
-perry-ext-parcel-watcher = { path = "crates/perry-ext-parcel-watcher" }
-perry-ext-bun = { path = "crates/perry-ext-bun" }
-perry-stdlib = { path = "crates/perry-stdlib" }
 perry-diagnostics = { path = "crates/perry-diagnostics" }
 perry-ui-model = { path = "crates/perry-ui-model" }
-perry-wasm-host = { path = "crates/perry-wasm-host" }
 perry-codegen-js = { path = "crates/perry-codegen-js" }
 perry-codegen-swiftui = { path = "crates/perry-codegen-swiftui" }
 perry-codegen-arkts = { path = "crates/perry-codegen-arkts" }
@@ -642,3 +644,11 @@ inherits = "release"
 debug-assertions = true
 lto = false
 codegen-units = 1
+
+# The url crate is vendored with four WHATWG URL Standard fixes (file: path
+# start and leading empty segments, Windows drive letters against a file base,
+# special relative slashes, opaque-path spaces): see third_party/url/VENDORED.md.
+# One patched copy serves every crate in the graph, so `new URL` and the HTTP
+# stack agree.
+[patch.crates-io]
+url = { path = "third_party/url" }

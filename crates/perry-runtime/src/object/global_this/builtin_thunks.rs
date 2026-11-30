@@ -95,7 +95,7 @@ pub(crate) extern "C" fn math_random_thunk(
 }
 
 fn math_number_arg(value: f64) -> f64 {
-    crate::math::js_math_to_number(value)
+    crate::builtins::js_number_coerce(value)
 }
 
 fn math_to_int32(value: f64) -> i32 {
@@ -110,7 +110,7 @@ fn math_to_uint32(value: f64) -> u32 {
 }
 
 macro_rules! math_unary_thunk {
-    ($name:ident, $body:expr) => {
+    ($name:ident, $body:expr_2021) => {
         pub(crate) extern "C" fn $name(
             _closure: *const crate::closure::ClosureHeader,
             _this: crate::closure::JsThis,
@@ -407,7 +407,7 @@ pub(crate) extern "C" fn global_this_number_thunk(
         // we can't distinguish — match the common `Number()` → 0 case.
         return f64::from_bits(crate::value::JSValue::number(0.0).bits());
     }
-    crate::builtins::js_number_coerce(value)
+    crate::builtins::js_number_from_value(value)
 }
 
 pub(crate) extern "C" fn global_this_boolean_thunk(
@@ -470,7 +470,7 @@ pub(crate) extern "C" fn global_this_error_is_error_thunk(
 /// simply BE that fn — `new Function(...)(fn,log,deprecate,msg,site)` returns
 /// `fn`. Unrecognized templates fall back to a non-callable placeholder object
 /// (prior behavior); there is no general eval.
-#[no_mangle]
+#[unsafe(no_mangle)]
 // This generated-code boundary needs different ABI spellings for Perry's two
 // panic strategies. Test/debug runtimes use panic=unwind, where plain `C`
 // installs an RFC-2945 abort guard; `C-unwind` keeps the dyn-eval-off refusal
@@ -486,7 +486,7 @@ pub extern "C-unwind" fn js_function_ctor_from_strings(
     js_function_ctor_from_strings_impl(args_ptr, args_len)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[cfg(panic = "abort")]
 pub extern "C" fn js_function_ctor_from_strings(args_ptr: *const f64, args_len: usize) -> f64 {
     js_function_ctor_from_strings_impl(args_ptr, args_len)

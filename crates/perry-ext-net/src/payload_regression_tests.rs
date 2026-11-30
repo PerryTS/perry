@@ -19,39 +19,42 @@ fn until(mut done: impl FnMut() -> bool) {
     }
 }
 unsafe extern "C" fn observe(closure: *const RawClosureHeader, _: JsThis, error: f64) -> f64 {
-    let label = perry_ffi::closure_capture_f64(closure, 0);
-    let scope = TransientRootScope::enter();
-    let error = scope.root_nanbox(error);
-    let text = if label == 3.0 {
-        "close".into()
-    } else if label == 4.0 {
-        "drain".into()
-    } else if label == 5.0 || label == 6.0 || label == 9.0 {
-        let name = if label == 5.0 {
-            "end-one"
-        } else if label == 6.0 {
-            "end-two"
+    unsafe {
+        let label = perry_ffi::closure_capture_f64(closure, 0);
+        let scope = TransientRootScope::enter();
+        let error = scope.root_nanbox(error);
+        let text = if label == 3.0 {
+            "close".into()
+        } else if label == 4.0 {
+            "drain".into()
+        } else if label == 5.0 || label == 6.0 || label == 9.0 {
+            let name = if label == 5.0 {
+                "end-one"
+            } else if label == 6.0 {
+                "end-two"
+            } else {
+                "write"
+            };
+            let value = perry_ffi::JsValue::from_bits(error.get().to_bits());
+            if value.is_null() || value.is_undefined() {
+                name.into()
+            } else {
+                let code = crate::jsvalue_to_owned_string(p::own_get(error.get(), "code"));
+                format!("{name}:error:{code:?}")
+            }
+        } else if label == 7.0 {
+            "prefinish".into()
+        } else if label == 8.0 {
+            "finish".into()
         } else {
-            "write"
+            let code = crate::jsvalue_to_owned_string(p::own_get(error.get(), "code")).unwrap();
+            let message =
+                crate::jsvalue_to_owned_string(p::own_get(error.get(), "message")).unwrap();
+            format!("{label}:{code}:{message}")
         };
-        let value = perry_ffi::JsValue::from_bits(error.get().to_bits());
-        if value.is_null() || value.is_undefined() {
-            name.into()
-        } else {
-            let code = crate::jsvalue_to_owned_string(p::own_get(error.get(), "code"));
-            format!("{name}:error:{code:?}")
-        }
-    } else if label == 7.0 {
-        "prefinish".into()
-    } else if label == 8.0 {
-        "finish".into()
-    } else {
-        let code = crate::jsvalue_to_owned_string(p::own_get(error.get(), "code")).unwrap();
-        let message = crate::jsvalue_to_owned_string(p::own_get(error.get(), "message")).unwrap();
-        format!("{label}:{code}:{message}")
-    };
-    SEEN.with(|seen| seen.borrow_mut().push(text));
-    p::undefined()
+        SEEN.with(|seen| seen.borrow_mut().push(text));
+        p::undefined()
+    }
 }
 fn observer(scope: &TransientRootScope, label: f64) -> f64 {
     let callback = scope.root_addr(perry_ffi::alloc_closure(
@@ -79,7 +82,7 @@ fn destroy_error_publishes_after_pending_callback_before_native_close() {
                 p::undefined(),
                 stream.into_raw_fd() as f64,
             ));
-            extern "C" {
+            unsafe extern "C" {
                 fn js_node_stream_method_on(owner: i64, event: f64, callback: f64) -> f64;
             }
             for (event, label) in [("error", 2.0), ("close", 3.0)] {
@@ -508,10 +511,70 @@ fn preconnect_backpressure_returns_false_then_one_drain_after_bytes_arrive() {
     .join()
     .unwrap();
 }
+#[test]
+fn a_paused_socket_reads_to_the_high_water_mark_and_releases_the_loop_until_resumed() {
+    let _serial = crate::test_serial();
+    std::thread::spawn(|| {
+        let agent = perry_runtime::agent::enter_worker_agent();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mark = socket::HIGH_WATER_MARK;
+        let (more, wanted) = std::sync::mpsc::channel::<()>();
+        let peer = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.write_all(&vec![b'x'; mark + mark / 2]).unwrap();
+            wanted.recv().unwrap();
+            stream.write_all(&vec![b'y'; mark / 2]).unwrap();
+            stream
+        });
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(net::new_socket(io::ROUTE, p::undefined()));
+        let host = scope.root_nanbox(events::string("127.0.0.1"));
+        socket::connect(owner.get(), port as f64, host.get(), p::undefined());
+        let state = || unsafe {
+            let payload = p::socket_ptr(socket::link(owner.get())).unwrap();
+            let fields = &(*payload).ext;
+            (
+                fields.read_started,
+                fields.read_stopped,
+                fields.read_buffer.len(),
+                fields.bytes_read,
+            )
+        };
+        until(|| state().0);
+        socket::set_paused(owner.get(), true);
+        until(|| state().1);
+        until(|| !perry_runtime::turnloop_net::loop_alive());
+        let (_, _, buffered, _) = state();
+        assert!(
+            buffered >= mark,
+            "the read stops once the buffer reaches the mark: {buffered}"
+        );
+        more.send(()).unwrap();
+        let settle = Instant::now() + Duration::from_millis(50);
+        until(|| Instant::now() >= settle);
+        assert_eq!(
+            state().2,
+            buffered,
+            "a stopped read takes none of the peer's later bytes"
+        );
+        socket::set_paused(owner.get(), false);
+        assert!(!state().1, "resume restarts the read");
+        assert!(perry_runtime::turnloop_net::loop_alive());
+        until(|| state().3 == (2 * mark) as u64);
+        drop(peer.join().unwrap());
+        socket::destroy(owner.get(), p::undefined());
+        perry_runtime::agent::retire_agent(agent);
+    })
+    .join()
+    .unwrap();
+}
 unsafe extern "C" fn tls_data(_: *const RawClosureHeader, _: JsThis, chunk: f64) -> f64 {
-    let bytes = crate::jsvalue_to_socket_bytes(chunk).unwrap();
-    SEEN.with(|seen| seen.borrow_mut().push(String::from_utf8(bytes).unwrap()));
-    p::undefined()
+    unsafe {
+        let bytes = crate::jsvalue_to_socket_bytes(chunk).unwrap();
+        SEEN.with(|seen| seen.borrow_mut().push(String::from_utf8(bytes).unwrap()));
+        p::undefined()
+    }
 }
 #[test]
 fn tls_roundtrip_through_a_rooted_wrapper_and_its_native_parent() {

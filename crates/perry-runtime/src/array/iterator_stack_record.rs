@@ -27,7 +27,7 @@ pub(super) unsafe fn clear_record(record: *mut ArrayStackRecord) {
     std::ptr::write_volatile(std::ptr::addr_of_mut!((*record).value), absent);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
     record: *mut ArrayStackRecord,
     op: u32,
@@ -38,7 +38,7 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
         };
     }
     macro_rules! write {
-        ($field:ident, $value:expr) => {
+        ($field:ident, $value:expr_2021) => {
             // GC_STORE_AUDIT(STACK): the caller publishes this whole home range.
             std::ptr::write_volatile(std::ptr::addr_of_mut!((*record).$field), $value)
         };

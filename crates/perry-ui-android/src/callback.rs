@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Mutex;
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg1: f64, arg2: f64) -> f64;
@@ -227,7 +227,7 @@ pub fn invoke_with_string_array(key: i64, paths: &[String]) {
 
 /// JNI entry point: called from Java PerryBridge.nativeInvokeCallback0(long key).
 /// This runs on the UI thread. Pumps microtasks after to drive async/await.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeCallback0(
     _env: jni::EnvUnowned,
     _class: jni::objects::JClass,
@@ -239,7 +239,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeCallback0(
 
 /// JNI entry point: called from Java PerryBridge.nativeInvokeCallback1(long key, double arg).
 /// This runs on the UI thread. Pumps microtasks after to drive async/await.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeCallback1(
     _env: jni::EnvUnowned,
     _class: jni::objects::JClass,
@@ -253,7 +253,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeCallback1(
 
 /// JNI entry point: called from Java PerryBridge.nativeInvokeCallback2(long key, double arg1, double arg2).
 /// This runs on the UI thread. Pumps microtasks after to drive async/await.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeCallback2(
     _env: jni::EnvUnowned,
     _class: jni::objects::JClass,
@@ -267,7 +267,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeCallback2(
 
 /// JNI entry point: called from Java PerryBridge.nativeInvokeCallbackWithString(long key, String text).
 /// Converts the Java String to a NaN-boxed Perry string and invokes the callback.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeCallbackWithString(
     mut env: jni::EnvUnowned,
     _class: jni::objects::JClass,
@@ -288,7 +288,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeCallbackWithString(
 
 /// JNI entry point: called from Java PerryBridge.nativeInvokeCallback4(long key, double, double, double, double).
 /// Issue #552 geolocation success callback: (lat, lng, accuracy, timestamp_ms).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeCallback4(
     _env: jni::EnvUnowned,
     _class: jni::objects::JClass,
@@ -304,7 +304,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeCallback4(
 
 /// JNI entry point: called from Java PerryBridge.nativeInvokeCallbackWithStringArray(long key, String[] paths).
 /// Issue #552 image picker callback: passes a NaN-boxed Perry array of NaN-boxed Perry strings.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeCallbackWithStringArray(
     mut env: jni::EnvUnowned,
     _class: jni::objects::JClass,
@@ -335,7 +335,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeCallbackWithStringA
 /// Builds the NaN-boxed `(url, source)` argument pair and dispatches to
 /// the registered Perry closure. `source` is `"cold-start"` or
 /// `"foreground"`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeDeepLinkCallback(
     mut env: jni::EnvUnowned,
     _class: jni::objects::JClass,
@@ -364,7 +364,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeDeepLinkCallback(
 /// Builds the NaN-boxed `(connected, kind)` argument pair and dispatches to
 /// the registered Perry closure. `kind` is one of `"wifi" | "cellular" |
 /// "ethernet" | "none" | "unknown"`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeNetworkCallback(
     mut env: jni::EnvUnowned,
     _class: jni::objects::JClass,

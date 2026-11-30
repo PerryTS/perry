@@ -9,7 +9,8 @@ impl Task {
             | Task::PromiseAll(_, _, _, context)
             | Task::Inline(_, _, _, _, context)
             | Task::AsyncStep(_, _, _, _, context, _, _, _)
-            | Task::Microtask { context, .. } => context,
+            | Task::Microtask { context, .. }
+            | Task::Adopt { context, .. } => context,
         }
     }
 
@@ -19,7 +20,8 @@ impl Task {
             | Task::PromiseAll(_, _, _, context)
             | Task::Inline(_, _, _, _, context)
             | Task::AsyncStep(_, _, _, _, context, _, _, _)
-            | Task::Microtask { context, .. } => context,
+            | Task::Microtask { context, .. }
+            | Task::Adopt { context, .. } => context,
         }
     }
 }
@@ -49,14 +51,26 @@ pub(crate) fn discard_cancelled_guest_jobs() {
     crate::weakref::discard_cancelled_finalization_jobs();
 }
 
-pub(super) fn pop_task() -> Option<Task> {
-    TASK_QUEUE.with(|queue| {
-        let mut queue = queue.borrow_mut();
-        let index = queue
-            .iter()
-            .position(|task| task.job_context().job_is_eligible())?;
-        queue.remove(index)
-    })
+/// The oldest eligible job of `queue` (this thread's `TASK_QUEUE`, which the
+/// runner resolves once per drain).
+#[inline(always)]
+pub(super) fn pop_task(queue: &RefCell<std::collections::VecDeque<Task>>) -> Option<Task> {
+    let mut queue = queue.borrow_mut();
+    // FIFO: the oldest eligible job. The front one is that job unless a
+    // guest task's domain makes it ineligible.
+    if queue.front()?.job_context().job_is_eligible() {
+        return queue.pop_front();
+    }
+    pop_later_eligible(&mut queue)
+}
+
+#[cold]
+#[inline(never)]
+fn pop_later_eligible(queue: &mut std::collections::VecDeque<Task>) -> Option<Task> {
+    let index = queue
+        .iter()
+        .position(|task| task.job_context().job_is_eligible())?;
+    queue.remove(index)
 }
 
 pub(super) fn eligible_task_pending() -> bool {

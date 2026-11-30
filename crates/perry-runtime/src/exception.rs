@@ -94,7 +94,7 @@ fn with_exception_state<R>(f: impl FnOnce(*mut ExceptionState) -> R) -> R {
 /// circuit breaker (#2780) resets here: valid JS that throws and catches a
 /// non-callable many times must not trip the abort meant for runaway
 /// *uncaught* throw loops.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_eh_pad_enter(sp: *const u8, handle_height: u64) {
     #[cfg(debug_assertions)]
     with_exception_state(|s| unsafe { (*s).in_pad_enter = true });
@@ -114,7 +114,7 @@ pub extern "C" fn js_eh_pad_enter(sp: *const u8, handle_height: u64) {
 /// entered and in the trap shim before its `invoke`; the scope's pads pass it
 /// back to [`js_eh_pad_enter`] (see `marks`). `u64` on
 /// every target so the generated declaration has one shape.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_eh_handle_height() -> u64 {
     crate::gc::runtime_handle_stack_len() as u64
 }
@@ -128,7 +128,7 @@ pub type TrapBody = unsafe extern "C-unwind" fn(*mut core::ffi::c_void);
 // listing only the shim call) makes every OTHER call site in it a terminate
 // site, so a throw passing through such a frame failed phase 1 with
 // `_URC_FATAL_PHASE1_ERROR` (gap test_gap_7911, run_combinator).
-extern "C" {
+unsafe extern "C" {
     /// The landing-pad shim (`src/ffi/perry_trap.ll`, compiled by build.rs):
     /// `invoke body(ctx)` under a catch-all pad with Perry's personality,
     /// whose first call is [`js_eh_pad_enter`]. Returns 0 when `body`
@@ -239,7 +239,7 @@ fn trap_with<const BASE: bool, R, F: FnOnce() -> R>(f: F) -> Option<R> {
 ///
 /// # Safety
 /// `body` must be safe to call with `ctx`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_trap_call(body: TrapBody, ctx: *mut core::ffi::c_void) -> i32 {
     i32::from(!trap_raw::<false>(body, ctx))
 }
@@ -373,6 +373,7 @@ fn exit_uncaught(value: f64) -> ! {
     let status = crate::process::run_process_exit_sequence(Some(1));
     print_uncaught(value);
     emit_uncaught_backtrace();
+    crate::fs::perform_parked_at_exit();
     std::process::exit(status);
 }
 
@@ -418,7 +419,7 @@ fn trace_throw(value: f64, kind: ThrowKind) {
 /// Runtime Rust code throws through the typed leaves instead
 /// ([`throw_core`], [`rethrow_caught`], [`throw_program_value`],
 /// [`throw_open`]).
-#[no_mangle]
+#[unsafe(no_mangle)]
 extern "C-unwind" fn js_throw(value: f64) -> ! {
     raise_thrown(value, ThrowKind::Compiled)
 }
@@ -435,7 +436,7 @@ pub(crate) fn test_throw(value: f64) -> ! {
 /// block that pad continues at. No frame is abandoned, so nothing is
 /// transported; everything else a throw does happens exactly as in
 /// [`raise_thrown`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_throw_local(value: f64) {
     set_thrown(value, ThrowKind::Compiled);
 }
@@ -521,13 +522,13 @@ pub(crate) fn exit_uncaught_pending() -> ! {
 }
 
 /// Get the current exception value
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_get_exception() -> f64 {
     with_exception_state(|s| unsafe { (*s).current_exception })
 }
 
 /// Check if there's an active exception
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_has_exception() -> i32 {
     with_exception_state(|s| unsafe {
         if (*s).has_exception {
@@ -539,7 +540,7 @@ pub extern "C" fn js_has_exception() -> i32 {
 }
 
 /// Clear the current exception
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_clear_exception() {
     with_exception_state(|s| unsafe {
         (*s).has_exception = false;
@@ -549,13 +550,13 @@ pub extern "C" fn js_clear_exception() {
 
 /// A `catch` clause's entry: take the pending exception and clear it.
 /// Lexical handlers require no registration to pop.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_catch_enter() -> f64 {
     take_exception()
 }
 
 /// Mark entering a finally block
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_enter_finally() {
     with_exception_state(|s| unsafe {
         (*s).in_finally = true;
@@ -563,7 +564,7 @@ pub extern "C" fn js_enter_finally() {
 }
 
 /// Mark leaving a finally block
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_leave_finally() {
     with_exception_state(|s| unsafe {
         (*s).in_finally = false;
@@ -654,22 +655,14 @@ fn emit_uncaught_backtrace() {
 ///
 /// # Every read off `eh` happens BEFORE the stack is materialised
 ///
-/// `js_error_get_stack` allocates: since #9486 the string is built on first
-/// read, not at construction. That allocation is a GC point, and an
-/// evacuating scavenge moves the error out from under `eh` — a plain Rust
-/// local, which perry's collector neither scans nor pins, so afterwards it
-/// names from-space. Reading `(*eh).message` there to resolve the `ERR_*`
-/// code is an unsound read whose result is whatever the collector left in the
-/// vacated cell, and the address it yields is then used as a side-table key.
-/// Reading everything first costs nothing and needs no root, which is why
-/// this is an ordering fix rather than a `RuntimeHandleScope`.
-///
-/// (Before #9486 the stack came from a plain field load, so no GC point
-/// existed between the reads at all.)
+/// `js_error_get_stack` allocates: the string is built on first read, not at
+/// construction. That allocation is a GC point, and an evacuating scavenge
+/// moves the error out from under `eh`, a plain Rust local, so afterwards it
+/// names from-space. The stack already carries Node's `Name [CODE]: message`
+/// head for an internal error.
 pub(crate) unsafe fn uncaught_native_error_report(eh: *mut crate::error::ErrorHeader) -> String {
     let name_str = string_header_to_string((*eh).name);
     let msg_str = string_header_to_string((*eh).message);
-    let code = crate::node_submodules::error_code_for_error(eh);
     // Nothing may read `eh` past this line.
     let stack_str = string_header_to_string(crate::error::js_error_get_stack(eh));
 
@@ -679,16 +672,7 @@ pub(crate) unsafe fn uncaught_native_error_report(eh: *mut crate::error::ErrorHe
         &name_str
     };
     if !stack_str.is_empty() {
-        match code {
-            Some(code) => {
-                let frames = stack_str
-                    .split_once('\n')
-                    .map(|(_, frames)| format!("\n{frames}"))
-                    .unwrap_or_default();
-                format!("{name_display} [{code}]: {msg_str}{frames}")
-            }
-            None => stack_str,
-        }
+        stack_str
     } else if msg_str.is_empty() {
         name_display.to_string()
     } else {

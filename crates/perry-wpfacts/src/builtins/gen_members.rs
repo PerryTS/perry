@@ -72,12 +72,14 @@ fn pulled(m: &mut Model, t: Tok, call: CallId) -> NodeId {
             call,
             CallSite {
                 first_arg_fixed: false,
+                spread_pos: None,
                 this: ThisArg::Node(recv),
                 args: vec![],
                 spread: vec![],
                 ret,
                 site,
                 region: m.calls[call as usize].region,
+                fwd_of: None,
             },
         );
         m.protocol_calls.insert(c2);

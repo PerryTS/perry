@@ -184,6 +184,16 @@ impl<'a> Gen<'a> {
                 }
             }
             for name in self.exported_objects_of(mi as usize) {
+                // The HIR lists both names of `export { local as name }`
+                // (`perry-hir` `lower/module_decl.rs`): the export entry
+                // above binds `name` to `local` (ES 16.2.1.6.3
+                // ResolveExport), and `name` itself need not be a binding of
+                // the module (a CJS snapshot `__cjsexp_fetch as fetch`).
+                if self.exports_of(mi as usize).iter().any(
+                    |e| matches!(e, Export::Named { exported, .. } if exported == name),
+                ) {
+                    continue;
+                }
                 let a = self.m.atom(name);
                 let en = self.export_node(mi, a);
                 let src = self.scope_value(mi, name);
@@ -407,7 +417,7 @@ impl<'a> Gen<'a> {
             let own = support.and_then(|sp| {
                 self.exports
                     .iter()
-                    .find(|(&(mi, a), _)| {
+                    .find(|&(&(mi, a), _)| {
                         path_of(self, mi) == sp && self.m.atoms[a as usize] == name
                     })
                     .map(|(_, &b)| b)
@@ -1005,7 +1015,7 @@ impl<'a> Gen<'a> {
         let mut out: Vec<Tok> = self
             .stand_in_fns
             .iter()
-            .filter(|((_, holder), &(_, t))| {
+            .filter(|&(&(_, ref holder), &(_, t))| {
                 holder.is_none()
                     && self
                         .stand_in_fc
@@ -1069,7 +1079,7 @@ impl<'a> Gen<'a> {
             .chain(
                 self.stand_in_fns
                     .iter()
-                    .filter(|((_, holder), &(_, t))| {
+                    .filter(|&(&(_, ref holder), &(_, t))| {
                         holder.is_none()
                             && self
                                 .stand_in_fc

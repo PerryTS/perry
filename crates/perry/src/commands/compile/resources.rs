@@ -443,7 +443,6 @@ mod native_resource_tests {
         let mut ctx = CompilationContext::new(dir.path().to_path_buf());
         ctx.native_libraries.push(NativeLibraryManifest {
             module: "@scope/demo".to_string(),
-            package_dir: package_dir.clone(),
             abi_version: None,
             functions: Vec::new(),
             target_config: Some(TargetNativeConfig {
@@ -564,7 +563,6 @@ mod native_resource_tests {
         let mut ctx = CompilationContext::new(dir.path().to_path_buf());
         ctx.native_libraries.push(NativeLibraryManifest {
             module: "@scope/demo".to_string(),
-            package_dir: package_dir.clone(),
             abi_version: None,
             functions: Vec::new(),
             target_config: Some(TargetNativeConfig {
@@ -618,16 +616,16 @@ mod native_resource_tests {
 
         let old_glslc = std::env::var_os("PERRY_GLSLC");
         let old_dxc = std::env::var_os("PERRY_DXC");
-        std::env::set_var("PERRY_GLSLC", &fake_glslc);
-        std::env::set_var("PERRY_DXC", &fake_dxc);
+        unsafe { std::env::set_var("PERRY_GLSLC", &fake_glslc) };
+        unsafe { std::env::set_var("PERRY_DXC", &fake_dxc) };
         let result = stage_native_library_artifacts(&ctx, &bundle_dir, OutputFormat::Json);
         match old_glslc {
-            Some(value) => std::env::set_var("PERRY_GLSLC", value),
-            None => std::env::remove_var("PERRY_GLSLC"),
+            Some(value) => unsafe { std::env::set_var("PERRY_GLSLC", value) },
+            None => unsafe { std::env::remove_var("PERRY_GLSLC") },
         }
         match old_dxc {
-            Some(value) => std::env::set_var("PERRY_DXC", value),
-            None => std::env::remove_var("PERRY_DXC"),
+            Some(value) => unsafe { std::env::set_var("PERRY_DXC", value) },
+            None => unsafe { std::env::remove_var("PERRY_DXC") },
         }
 
         result.expect("stage native shader artifacts");

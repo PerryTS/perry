@@ -34,7 +34,7 @@ pub(super) fn select(
     property: &str,
     implementors: &[(u32, String)],
     cased: &[bool],
-) -> (String, Vec<usize>) {
+) -> (String, Vec<usize>, Vec<usize>) {
     let (word, admitted) =
         crate::lower_call::method_override::emit_direct_method_selection_probe(ctx, recv);
     select_with_word(ctx, recv, property, implementors, cased, &word, &admitted)
@@ -62,7 +62,10 @@ struct Arm {
 /// proof (the classes between their own prototype and H) are case values of
 /// one arm, with one proof and one answer. A class that declares the body
 /// keeps its own arm (its call may be its layout clone). Returns the
-/// selection and each arm's answer implementor.
+/// selection, each arm's answer implementor, and the exact ones among them:
+/// an arm of a class that declares the body, whose only case value is that
+/// class's id. Its answer is taken only by a receiver whose header carries
+/// exactly that class id (CALL-ONE, `dynamic_dispatch.rs`).
 pub(super) fn select_with_word(
     ctx: &mut FnCtx<'_>,
     recv: &str,
@@ -71,10 +74,8 @@ pub(super) fn select_with_word(
     cased: &[bool],
     word: &str,
     admitted: &str,
-) -> (String, Vec<usize>) {
+) -> (String, Vec<usize>, Vec<usize>) {
     let cid = ctx.block().trunc(I64, word, I32);
-    let receiver_ok = crate::proto_constants::emit_receiver_unshadowed(ctx, word);
-    let admitted = ctx.block().and(crate::types::I1, admitted, &receiver_ok);
     let class_of = |ctx: &FnCtx<'_>, id: u32| {
         ctx.class_ids
             .iter()
@@ -100,7 +101,23 @@ pub(super) fn select_with_word(
     // One holder proof for all cases: the receiver's own prototype by its
     // runtime class id and the chain suffix every case shares, once, here;
     // an arm proves only the classes between its own and that suffix.
-    let shared = crate::proto_constants::shared_holder_proof(ctx, &cid, &case_classes, property);
+    // GUARDS3: no write the solver saw gives a cased class's instance or a
+    // prototype of its chain the name, or relinks one: no shadow test.
+    let proven = !case_classes.is_empty()
+        && case_classes.iter().all(|(id, class)| {
+            crate::proto_constants::class_unshadowed(ctx, *id, class, property)
+        });
+    let receiver_ok = if proven {
+        "true".to_string()
+    } else {
+        crate::proto_constants::emit_receiver_unshadowed(ctx, word)
+    };
+    let admitted = ctx.block().and(crate::types::I1, admitted, &receiver_ok);
+    let shared = if proven {
+        None
+    } else {
+        crate::proto_constants::shared_holder_proof(ctx, &cid, &case_classes, property)
+    };
     let (admitted, proofs): (String, Vec<Option<Vec<u32>>>) = match shared {
         Some((ok, extras)) => (ctx.block().and(crate::types::I1, &admitted, &ok), extras),
         // No shared proof (no shadow test, or ILP32): each arm proves its
@@ -195,5 +212,12 @@ pub(super) fn select_with_word(
     (
         ctx.block().phi(I32, &refs),
         arms.iter().map(|a| a.rep).collect(),
+        arms.iter()
+            .filter(|a| {
+                let id = implementors[a.rep].0;
+                a.own == Some(id) && a.class_ids == [id]
+            })
+            .map(|a| a.rep)
+            .collect(),
     )
 }

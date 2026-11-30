@@ -477,19 +477,19 @@ fn system_error_message(value: f64) -> String {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_get_system_error_name(value: f64) -> f64 {
     create_string_f64(&system_error_name(value))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_get_system_error_message(value: f64) -> f64 {
     create_string_f64(&system_error_message(value))
 }
 
 /// `util.getSystemErrorMap()` → `Map<number, [name, message]>` over every
 /// mapped code (key = libuv negative code).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_get_system_error_map() -> f64 {
     // Combine both sub-tables into libuv-keyed (code, name, message) entries.
     let mut entries: Vec<(i64, &str, &str)> = errno_backed()

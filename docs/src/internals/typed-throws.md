@@ -70,7 +70,7 @@ instructions:
 
 ```rust,ignore
 crate::fn_info!(#[realm(throws = passes(1))] declare
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn entry(value: f64, message: f64) -> f64 {
     // The program-value arm throws message unchanged.
     // Other arms may throw through different leaves.

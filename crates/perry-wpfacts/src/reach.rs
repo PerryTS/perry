@@ -3,10 +3,10 @@
 //! called inactive (`BodyReach::inactive`). Off restores the solve without
 //! the rule.
 
-use crate::gen::{Fx, Gen};
 use crate::model::{
     prim, CallId, CallSite, Cons, IdentityRoute, Key, Model, NodeId, Protocol, ThisArg, TmplId, Tok,
 };
+use crate::r#gen::{Fx, Gen};
 use perry_hir::Expr;
 
 /// `PERRY_FACTS_REACH_FOLDS=0`: a name-keyed fold (`Expr::WeakRefDeref`,
@@ -226,12 +226,14 @@ impl Model {
                 call,
                 CallSite {
                     first_arg_fixed: false,
+                    spread_pos: None,
                     this,
                     args,
                     spread: vec![],
                     ret,
                     site: id,
                     region: thrown,
+                    fwd_of: None,
                 },
             );
             match callee {
@@ -394,14 +396,18 @@ impl Gen<'_> {
     /// parse's single object and array tokens, which also stand for the
     /// root's `{"": value}`) and every parsed value (their any-key field);
     /// it stored the result under the element key only.
-    pub(crate) fn json_reviver_calls(&mut self, parsed: NodeId, ret: NodeId) {
+    pub(crate) fn json_reviver_calls(&mut self, parsed: NodeId, ret: NodeId, born: usize) {
         if !self.m.reach_json_replacer {
             return;
         }
-        // CreateDataProperty on an object the parse made: its content, as
-        // the built-in arm's edge into the any-key field (no [[Set]]: no
-        // inherited setter runs and no inherited method is overwritten).
+        // CreateDataProperty on an object the parse made (`born..`: the
+        // templates `parsed` was made with): its content, as the built-in
+        // arm's edge into the any-key field (no [[Set]]: no inherited
+        // setter runs and no inherited method is overwritten).
         let key = Key::any();
-        self.m.cons(parsed, Cons::BirthField { key, src: ret });
+        for tm in born..self.m.tmpls.len() {
+            let tm = tm as TmplId;
+            self.m.cons(parsed, Cons::BirthField { key, src: ret, tm });
+        }
     }
 }

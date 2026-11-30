@@ -8,7 +8,7 @@ use objc2::runtime::{AnyClass, AnyObject};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::NSString;
 
-extern "C" {
+unsafe extern "C" {
     static _dispatch_main_q: std::ffi::c_void;
     fn dispatch_async_f(
         queue: *const std::ffi::c_void,

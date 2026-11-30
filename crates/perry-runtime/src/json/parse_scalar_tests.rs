@@ -28,7 +28,7 @@ fn scalar_entries_preserve_oversized_key_cache_cleanup() {
             crate::json::PARSE_KEY_CACHE.with(|c| c.borrow().len()),
             4097
         );
-        assert!(!crate::json::PARSE_KEY_RING.with(|c| c.borrow().is_empty()));
+        assert!(crate::json::PARSE_KEY_RING.with(|c| c.borrow().iter().any(|p| !p.is_null())));
         let input = crate::js_string_from_bytes(text.as_ptr(), text.len() as u32);
         let value = unsafe {
             if fallible {
@@ -39,7 +39,7 @@ fn scalar_entries_preserve_oversized_key_cache_cleanup() {
         };
         assert!(value.is_null() || value.is_pointer());
         assert!(crate::json::PARSE_KEY_CACHE.with(|c| c.borrow().is_empty()));
-        assert!(crate::json::PARSE_KEY_RING.with(|c| c.borrow().is_empty()));
+        assert!(crate::json::PARSE_KEY_RING.with(|c| c.borrow().iter().all(|p| p.is_null())));
     }
 }
 

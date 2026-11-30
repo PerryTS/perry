@@ -17,7 +17,7 @@ use crate::value::JSValue;
 /// returned undefined so probe-and-call sites didn't crash; with
 /// `process.env.X = v` now persisting via std::env (#1344), eager loading
 /// is meaningful.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_load_env_file(path_value: f64) {
     let target = load_env_file_path(path_value);
     let contents = match std::fs::read_to_string(&target) {
@@ -28,7 +28,7 @@ pub extern "C" fn js_process_load_env_file(path_value: f64) {
     };
     for (key, value) in crate::util_parse_env::parse_env(&contents) {
         if std::env::var_os(&key).is_none() {
-            std::env::set_var(key, value);
+            unsafe { std::env::set_var(key, value) };
         }
     }
 }
@@ -54,14 +54,16 @@ unsafe fn validate_load_env_file_url(value: f64) {
     if obj.is_null() || !crate::object::url_layout::is_url_object_shape(obj) {
         return;
     }
-    let protocol = crate::value::boxed_text::get_string_content(
-        crate::object::js_object_get_field_f64(obj, crate::url::parse::URL_PROTOCOL),
+    let protocol = crate::url::href::component_of(
+        obj as *mut crate::object::ObjectHeader,
+        crate::url::href::Component::Protocol,
     );
     if protocol != "file:" {
         throw_invalid_load_env_file_url_scheme();
     }
-    let pathname = crate::value::boxed_text::get_string_content(
-        crate::object::js_object_get_field_f64(obj, crate::url::parse::URL_PATHNAME),
+    let pathname = crate::url::href::component_of(
+        obj as *mut crate::object::ObjectHeader,
+        crate::url::href::Component::Pathname,
     );
     if has_encoded_forward_slash(&pathname) {
         crate::fs::validate::throw_type_error_with_code(
@@ -122,7 +124,7 @@ unsafe fn throw_load_env_file_open_error(err: &std::io::Error, target: &str) -> 
 /// of the bare string-only one so a `process.chdir(123)` call throws
 /// the right error code instead of garbage-deref'ing to an `ENOENT`
 /// based on whatever bytes the numeric value masqueraded as.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_process_chdir_jsv(value: f64) {
     crate::process::worker_restrictions::ensure_worker_operation_allowed("chdir");
     let jv = JSValue::from_bits(value.to_bits());
@@ -251,7 +253,7 @@ fn execve_parse_env(env: f64) -> Vec<(String, String)> {
     out
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_process_execve(exec_path: f64, args: f64, env: f64) -> f64 {
     let Some(path) = module_value_to_string(exec_path) else {
         execve_throw_invalid_arg_type("execPath", "of type string", exec_path);

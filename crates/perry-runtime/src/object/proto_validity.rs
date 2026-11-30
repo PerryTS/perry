@@ -96,6 +96,10 @@ pub(crate) unsafe fn mark_born_prototype(obj: *mut crate::object::ObjectHeader) 
     // GC_STORE_AUDIT(POINTER_FREE): scalar classification bit.
     (*meta).flags |= crate::object::OBJECT_META_FLAG_IS_PROTOTYPE;
     keep_prototype_in_record(obj, meta);
+    // The birth is the transition: the node is built from the layout's key
+    // list (its slots are holes until population fills them, and a desc hit
+    // on a hole continues in the walk at the holder).
+    crate::object::layout_probe::chain_glue::establish(obj as usize);
 }
 
 /// Serials below this are reserved for INTRINSIC prototypes, assigned at
@@ -110,6 +114,10 @@ static PROTOTYPE_SERIAL_NEXT: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(FIRST_DYNAMIC_PROTOTYPE_SERIAL);
 
 /// Image run: the next prototype serial now.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn snap_image_prototype_serial_next() -> u64 {
     PROTOTYPE_SERIAL_NEXT.load(Ordering::Relaxed)
 }
@@ -382,6 +390,12 @@ unsafe fn ensure_meta_for_mark(obj: usize, flag: u64) -> Option<*mut crate::obje
         }
         if flag == crate::object::OBJECT_META_FLAG_IS_PROTOTYPE {
             keep_prototype_in_record(object, meta);
+            // The 0 -> 1 transition gives the prototype its chain node, here,
+            // where every marking writer passes (the caller's flag store
+            // follows; no mutation hook runs in between). A repeat mark
+            // (`new F` re-marks F.prototype) returns above and runs no chain
+            // code.
+            crate::object::layout_probe::chain_glue::establish(object as usize);
         }
         return Some(meta);
     }
@@ -529,6 +543,7 @@ unsafe fn note_marked_object_shape_stamping(
 /// `obj` is a live object with a `GcHeader`.
 #[inline]
 pub(crate) unsafe fn note_marked_object_shape_stamped(obj: usize) {
+    crate::object::layout_probe::chain_glue::on_mutation(obj);
     crate::dyn_eval_hooks::note_proto_write();
     crate::object::builtin_proto::note_write(
         obj as *const crate::object::ObjectHeader,
@@ -547,6 +562,7 @@ pub(crate) unsafe fn note_marked_object_shape_stamped(obj: usize) {
 #[inline]
 pub(crate) unsafe fn note_object_own_keys_changed(obj: usize) {
     if any_prototype_marked() && object_is_marked_prototype(obj) {
+        crate::object::layout_probe::chain_glue::on_mutation(obj);
         crate::dyn_eval_hooks::note_proto_write();
         crate::object::builtin_proto::note_write(
             obj as *const crate::object::ObjectHeader,
@@ -561,13 +577,13 @@ pub(crate) unsafe fn note_object_own_keys_changed(obj: usize) {
 mod tests;
 
 /// Image replay (R1): position the prototype-serial counter so that the next draw is `next`.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn snap_image_set_prototype_serial_next(next: u64) {
     PROTOTYPE_SERIAL_NEXT.store(next, Ordering::Relaxed);
 }
 
 /// Image replay (R1): the address of the prototype-serial counter.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn snap_image_prototype_serial_cell() -> usize {
     PROTOTYPE_SERIAL_NEXT.as_ptr() as usize
 }

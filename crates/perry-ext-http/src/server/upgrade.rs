@@ -65,7 +65,6 @@ pub(crate) fn fire_upgrade_listeners(
     delivered
 }
 
-#[allow(dead_code)]
 // The `& 0` is deliberate: the value is the canonical null-pointer NaN-box
 // (POINTER_TAG with an all-zero payload), spelled out so both constants stay
 // referenced by this linker anchor.

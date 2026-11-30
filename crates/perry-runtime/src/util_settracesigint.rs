@@ -6,7 +6,7 @@
 
 use crate::value::TAG_UNDEFINED;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_util_set_trace_sig_int(_enable: f64) -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }

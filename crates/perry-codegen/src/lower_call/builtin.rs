@@ -24,7 +24,7 @@ use crate::nanbox::double_literal;
 use crate::rooting::{self, RootedGroup};
 use crate::types::{DOUBLE, I32, I64};
 
-use super::{extract_options_fields, get_raw_string_ptr};
+use super::extract_options_fields;
 
 /// Lower `args[idx]` into `group`, rooted across everything from
 /// `args[idx + 1..]` — the same #6969/#6986 discipline `new.rs`'s
@@ -164,6 +164,24 @@ fn lower_stream_ctor_args(
     }
     group.release(ctx);
     Ok((named, object, extra_values))
+}
+
+pub(super) fn lower_sqlite_database_ctor<'a>(
+    ctx: &mut FnCtx<'_>,
+    args: &'a [Expr],
+    group: &mut RootedGroup<'a>,
+) -> Result<String> {
+    let path = if args.is_empty() {
+        "0".to_string()
+    } else {
+        let filename = adopt_leading_arg_discard_rest(ctx, args, group)?;
+        super::raw_string_ptr_of(ctx, &filename)
+    };
+    let blk = ctx.block();
+    let handle = blk.call(I64, "js_sqlite_open", &[(I64, &path)]);
+    Ok(crate::expr::nanbox_inline::nanbox_handle_inline(
+        blk, &handle,
+    ))
 }
 
 pub(super) fn lower_builtin_new<'a>(
@@ -752,25 +770,7 @@ pub(super) fn lower_builtin_new<'a>(
                 blk, &handle,
             )))
         }
-        // better-sqlite3 Database — `new Database(filename)` opens a SQLite
-        // connection. Without this, `new Database(...)` falls into lower_new's
-        // empty-object placeholder, so `db` is a generic ObjectHeader pointer
-        // instead of a real Handle from `js_sqlite_open`. `db.prepare(...)`
-        // then unboxes that bogus pointer; `get_handle::<SqliteDbHandle>`
-        // returns None; prepare returns -1; every chained `.run()`/`.get()`/
-        // `.all()` dispatches against junk and silently produces undefined.
-        "Database" => {
-            let path_ptr = if let Some(arg) = args.first() {
-                get_raw_string_ptr(ctx, arg)?
-            } else {
-                "0".to_string()
-            };
-            let blk = ctx.block();
-            let handle = blk.call(I64, "js_sqlite_open", &[(I64, &path_ptr)]);
-            Ok(Some(crate::expr::nanbox_inline::nanbox_handle_inline(
-                blk, &handle,
-            )))
-        }
+        "Database" => lower_sqlite_database_ctor(ctx, args, group).map(Some),
         // node:sqlite DatabaseSync — keep full NaN-boxed values for path and
         // options so the runtime can preserve Node-shaped validation errors.
         // The result is an ordinary object (#11919).
@@ -1157,21 +1157,18 @@ pub(super) fn lower_builtin_new<'a>(
             if !args.is_empty() {
                 if let Some(props) = extract_options_fields(ctx, &args[0]) {
                     for (k, vexpr) in &props {
-                        let key_expr = Expr::String(k.clone());
-                        // #11789 sweep: the value is evaluated (and coerced --
-                        // a `toString()` is user code) BEFORE the key's raw
-                        // pointer is taken, so the key is never held across it.
-                        let value = lower_expr(ctx, vexpr)?;
-                        let val_ptr =
-                            ctx.block()
-                                .call(I64, "js_jsvalue_to_string", &[(DOUBLE, &value)]);
-                        let key_ptr = get_raw_string_ptr(ctx, &key_expr)?;
+                        // Both operands reach `js_headers_set` boxed; the
+                        // value's coercion runs there with the object rooted.
+                        let pair = [Expr::String(k.clone()), vexpr.clone()];
+                        let (kv, pair_group) =
+                            crate::lower_call::lower_call_args_rooted(ctx, &pair)?;
                         let h = group.reread_emitted(ctx, h_root);
                         ctx.block().call(
                             DOUBLE,
                             "js_headers_set",
-                            &[(DOUBLE, &h), (I64, &key_ptr), (I64, &val_ptr)],
+                            &[(DOUBLE, &h), (DOUBLE, &kv[0]), (DOUBLE, &kv[1])],
                         );
+                        pair_group.release(ctx);
                     }
                 } else {
                     let init = lower_expr(ctx, &args[0])?;
@@ -1479,38 +1476,19 @@ pub(super) fn lower_builtin_new<'a>(
             Ok(Some(boxed))
         }
 
-        // Issue #606 — `new WebSocket(url)` on the GLOBAL `WebSocket` (npm
-        // `ws` compiles from source, so an import binding of that name is
-        // the package's class and skips this arm). The API is sync-ctor:
-        // returns the client handle immediately and connects in the
-        // background; the user's
-        // `client.on("open", cb)` then registers a listener that fires
-        // once the connect completes. The previous lower path treated
-        // `new WebSocket(...)` as a no-op `Expr::New` and let the
-        // method-dispatch tower invoke `js_ws_connect` (which returns a
-        // Promise, not a handle), so `client.on(...)` was being called
-        // against a promise pointer and silently no-op'd. Routing
-        // through `js_ws_connect_start` returns the handle synchronously
-        // and the connect runs as a sibling tokio task that pushes an
-        // Open / Error event when complete.
+        // The GLOBAL `WebSocket` (npm `ws` compiles from source, so an import
+        // binding of that name is the package's class and skips this arm).
+        // `js_ws_install` is what links perry-ext-ws and registers the
+        // connection operations the runtime constructor calls.
         "WebSocket" if import_src.is_none() => {
-            let url_box = if !args.is_empty() {
-                lower_expr(ctx, &args[0])?
-            } else {
-                double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-            };
-            ctx.pending_declares
-                .push(("js_ws_connect_start".to_string(), DOUBLE, vec![DOUBLE]));
+            let (url, protocols) = adopt_two_leading_args_discard_rest(ctx, args, group)?;
             let blk = ctx.block();
-            // js_ws_connect_start returns the ws_id as a plain f64
-            // (1.0, 2.0, …). Convert to i64 then NaN-box with
-            // POINTER_TAG so the standard `unbox_to_i64` receiver
-            // contract recovers the right ws_id at every method call
-            // site (`client.on(...)`, `.send(...)`, `.close()`).
-            let raw_f64 = blk.call(DOUBLE, "js_ws_connect_start", &[(DOUBLE, &url_box)]);
-            let raw_i64 = blk.fptosi(DOUBLE, &raw_f64, I64);
-            Ok(Some(crate::expr::nanbox_inline::nanbox_handle_inline(
-                blk, &raw_i64,
+            blk.call_void("js_ws_install", &[]);
+            let argc = args.len().to_string();
+            Ok(Some(blk.call(
+                DOUBLE,
+                "js_web_socket_new",
+                &[(DOUBLE, &url), (DOUBLE, &protocols), (I32, &argc)],
             )))
         }
 

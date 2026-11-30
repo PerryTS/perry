@@ -508,6 +508,22 @@ pub(crate) fn build_and_run_link(
                 },
                 prepare_well_known,
             );
+            // ld64 can satisfy js_sqlite_open/prepare from the full stdlib even
+            // with the chosen wrapper first. Root a wrapper-exclusive entry so
+            // those handles and their registered property getter have one owner.
+            if is_macos
+                && prepared.safe_to_precede_stdlib
+                && super::super::optimized_libs::links_better_sqlite3(
+                    &source_well_known_libs,
+                    target,
+                )
+            {
+                if is_cross_macos {
+                    cmd.args(["-u", "_js_sqlite_stmt_safe_integers"]);
+                } else {
+                    cmd.arg("-Wl,-u,_js_sqlite_stmt_safe_integers");
+                }
+            }
             (prepared.paths, prepared.safe_to_precede_stdlib)
         } else {
             (source_well_known_libs, true)
@@ -533,7 +549,7 @@ pub(crate) fn build_and_run_link(
             // On Windows/MSVC, always try to link stdlib because codegen unconditionally
             // declares all stdlib extern functions, creating import references that MSVC
             // won't dead-strip. On macOS/Linux, the linker ignores unreferenced archives.
-            if let Some(ref stdlib) = stdlib_lib {
+            if let Some(stdlib) = stdlib_lib {
                 // COFF archives must have one authoritative Rust dependency
                 // graph. Put selected wrappers first, then let stdlib fill the
                 // unresolved surface. The stdlib staticlib already bundles
@@ -635,7 +651,7 @@ pub(crate) fn build_and_run_link(
     } else if ctx.needs_stdlib {
         // Android + UI: runtime is provided by UI lib, but stdlib must still be linked
         // separately (UI lib does not bundle perry-stdlib).
-        if let Some(ref stdlib) = stdlib_lib {
+        if let Some(stdlib) = stdlib_lib {
             if wrappers_precede_stdlib {
                 for wk in &well_known_libs {
                     cmd.arg(wk);
@@ -680,7 +696,7 @@ pub(crate) fn build_and_run_link(
     // Append after stdlib so the linker can resolve `perry_wasm_host_*`
     // symbols referenced by the always-present `js_webassembly_*` FFIs in
     // perry-runtime.
-    if let Some(ref wasm_host) = wasm_host_lib {
+    if let Some(wasm_host) = wasm_host_lib {
         cmd.arg(wasm_host);
     }
 
@@ -736,7 +752,7 @@ pub(crate) fn build_and_run_link(
                 // guarantees the full surface; it costs ~5000 .def lines and
                 // a few hundred ms of `nm` time per link.
                 let mut libs: Vec<std::path::PathBuf> = vec![runtime_lib.to_path_buf()];
-                if let Some(ref s) = stdlib_lib {
+                if let Some(s) = stdlib_lib {
                     libs.push(s.clone());
                 }
                 if let Some(nm_path) = find_llvm_tool("llvm-nm") {

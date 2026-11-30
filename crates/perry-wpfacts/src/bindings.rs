@@ -6,9 +6,9 @@
 //! receiver is `LocalGet(id)` or `This`; HIR property sets carry no source
 //! offset, so the binding (not the site) is the key.
 
-use crate::gen::Gen;
 use crate::model::{Model, NodeId, TmplId, TmplKind, Tok, TokKind, TOP};
 use crate::pts::{FxHashMap, FxHashSet};
+use crate::r#gen::Gen;
 
 /// `PERRY_FACTS_INSTANCE_NODES=0`: a binding's facts are read off its
 /// shared node alone (`BindingNodes`), as before the join.
@@ -659,6 +659,9 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
 pub struct ModuleBindings {
     pub locals: Vec<(u32, BindingFacts)>,
     pub this_of: Vec<(u32, BindingFacts)>,
+    /// TRUNC-ONLY locals (`trunc_locals`), sorted: the driver makes each of
+    /// their writes `| 0` (`perry_hir::trunc_writes`) before codegen.
+    pub trunc_locals: Vec<u32>,
     /// Numeric leaf functions: evaluating the expression on numeric arguments
     /// has no calls, allocation, mutation or user coercion.
     pub numeric_functions: Vec<(u32, Vec<u32>, perry_hir::Expr)>,
@@ -809,7 +812,7 @@ pub struct ElementRead {
 fn element_read(
     m: &Model,
     nodes: &BindingNodes<'_>,
-    site: &crate::gen::ElementSite,
+    site: &crate::r#gen::ElementSite,
 ) -> Option<ElementRead> {
     // A computed key, or a literal one that is a canonical array index (a
     // loop the HIR unrolled reads `a[0]`, `a[1]`, ... at the loop's site).
@@ -1309,8 +1312,8 @@ pub(crate) fn rep_probe(g: &Gen) -> Vec<String> {
     out.extend(crate::fill_births::probe(m));
     out.extend(g.m.map_values_probe());
     out.extend(crate::element_keys::probe(g));
-    out.extend(crate::gen::in_bounds::probe(g));
-    out.extend(crate::gen::in_bounds::read_probe(g));
+    out.extend(crate::r#gen::in_bounds::probe(g));
+    out.extend(crate::r#gen::in_bounds::read_probe(g));
     out
 }
 

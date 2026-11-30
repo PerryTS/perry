@@ -149,7 +149,7 @@ fn pem_from_spki_der(spki_der: &[u8]) -> String {
     pem
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_certificate_verify_spkac(input: f64) -> f64 {
     let Some(der) = decode_spkac_input(bytes_from_value(input)) else {
         return js_bool(false);
@@ -170,13 +170,14 @@ pub unsafe extern "C" fn js_crypto_certificate_verify_spkac(input: f64) -> f64 {
 }
 
 fn verify_md5_rsa_pkcs1v15(public_key: &RsaPublicKey, data: &[u8], signature: &[u8]) -> bool {
-    let k = public_key.n().bits().div_ceil(8);
+    let n = rsa_n(public_key);
+    let k = n.bits().div_ceil(8) as usize;
     if signature.len() != k {
         return false;
     }
 
     let sig = RsaBigUint::from_bytes_be(signature);
-    let decoded = sig.modpow(public_key.e(), public_key.n()).to_bytes_be();
+    let decoded = sig.modpow(&rsa_e(public_key), &n).to_bytes_be();
     if decoded.len() > k {
         return false;
     }
@@ -206,7 +207,7 @@ fn verify_md5_rsa_pkcs1v15(public_key: &RsaPublicKey, data: &[u8], signature: &[
         && digest_info[MD5_DIGEST_INFO_PREFIX.len()..] == digest[..]
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_certificate_export_public_key(input: f64) -> f64 {
     let Some(der) = decode_spkac_input(bytes_from_value(input)) else {
         return empty_buffer_value();
@@ -219,7 +220,7 @@ pub unsafe extern "C" fn js_crypto_certificate_export_public_key(input: f64) -> 
     f64::from_bits(JSValue::pointer(buf as *const u8).bits())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_certificate_export_challenge(input: f64) -> f64 {
     let Some(der) = decode_spkac_input(bytes_from_value(input)) else {
         return empty_buffer_value();

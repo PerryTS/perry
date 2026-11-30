@@ -129,91 +129,6 @@ pub(crate) fn resolve_posix_str(path_str: &str) -> String {
     resolved
 }
 
-/// Join two path segments. Node's `path.join` concatenates with `/` and
-/// normalizes — it does NOT reset on an absolute segment (that's
-/// `path.resolve`'s job). We can't use Rust's `Path::join` because it
-/// resets on absolute segments.
-pub(crate) fn js_path_join_unchecked(
-    a_ptr: *const StringHeader,
-    b_ptr: *const StringHeader,
-) -> *mut StringHeader {
-    unsafe {
-        let a = string_from_header(a_ptr).unwrap_or_default();
-        let b = string_from_header(b_ptr).unwrap_or_default();
-
-        let joined = if a.is_empty() {
-            b
-        } else if b.is_empty() {
-            a
-        } else {
-            format!("{}/{}", a, b)
-        };
-        let normalized = normalize_str(&joined);
-        string_to_js(&normalized)
-    }
-}
-
-/// Default `path.join(a, b)` — platform-dispatching (win32 on Windows
-/// targets, POSIX elsewhere), matching Node where `path === path.win32`
-/// on win32.
-#[no_mangle]
-pub extern "C" fn js_path_join(
-    a_ptr: *const StringHeader,
-    b_ptr: *const StringHeader,
-) -> *mut StringHeader {
-    if cfg!(windows) {
-        return js_path_win32_join(a_ptr, b_ptr);
-    }
-    js_path_posix_join(a_ptr, b_ptr)
-}
-
-/// Pinned `path.posix.join(a, b)` — the pre-dispatch POSIX body of
-/// [`js_path_join`], kept callable so explicit `path.posix.*` keeps `/`
-/// semantics on Windows targets.
-pub(crate) fn js_path_posix_join(
-    a_ptr: *const StringHeader,
-    b_ptr: *const StringHeader,
-) -> *mut StringHeader {
-    let _ = string_from_header_or_throw(a_ptr);
-    let _ = string_from_header_or_throw(b_ptr);
-    js_path_join_unchecked(a_ptr, b_ptr)
-}
-
-/// `path.win32.join(a, b)` — Windows-style join. Always emits backslash
-/// separators regardless of host platform. Treats both `/` and `\` as
-/// segment separators in normalization (Node's win32 implementation does
-/// the same) and collapses repeated separators.
-pub(crate) fn js_path_win32_join_unchecked(
-    a_ptr: *const StringHeader,
-    b_ptr: *const StringHeader,
-) -> *mut StringHeader {
-    unsafe {
-        let a = string_from_header(a_ptr).unwrap_or_default();
-        let b = string_from_header(b_ptr).unwrap_or_default();
-
-        let joined = if a.is_empty() {
-            b
-        } else if b.is_empty() {
-            a
-        } else if a.ends_with('\\') || a.ends_with('/') {
-            format!("{}{}", a, b)
-        } else {
-            format!("{}\\{}", a, b)
-        };
-        string_to_js(&normalize_win32_str(&joined))
-    }
-}
-
-#[no_mangle]
-pub extern "C" fn js_path_win32_join(
-    a_ptr: *const StringHeader,
-    b_ptr: *const StringHeader,
-) -> *mut StringHeader {
-    let _ = string_from_header_or_throw(a_ptr);
-    let _ = string_from_header_or_throw(b_ptr);
-    js_path_win32_join_unchecked(a_ptr, b_ptr)
-}
-
 /// Result of splitting a win32 path into its root and remainder.
 ///
 /// The `prefix` is the "root" portion in Node's sense:
@@ -481,7 +396,7 @@ fn win32_resolve_inner(path_str: &str) -> String {
 /// instead of `"a/"`, `dirname("/.")` → `"."` instead of `"/"`). The root
 /// (`"/"` → `"/"`, `"///"` → `"/"`) and the two-leading-slash case
 /// (`"//foo"` → `"//"`) both fall out of the algorithm.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_dirname(path_ptr: *const StringHeader) -> *mut StringHeader {
     if cfg!(windows) {
         let path_str = string_from_header_or_throw(path_ptr);
@@ -497,7 +412,7 @@ pub(crate) fn js_path_posix_dirname(path_ptr: *const StringHeader) -> *mut Strin
 }
 
 /// Get base name (file name) from path
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_basename(path_ptr: *const StringHeader) -> *mut StringHeader {
     if cfg!(windows) {
         let path_str = string_from_header_or_throw(path_ptr);
@@ -513,7 +428,7 @@ pub(crate) fn js_path_posix_basename(path_ptr: *const StringHeader) -> *mut Stri
 }
 
 /// Get file extension from path (including the dot)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_extname(path_ptr: *const StringHeader) -> *mut StringHeader {
     if cfg!(windows) {
         let path_str = string_from_header_or_throw(path_ptr);
@@ -539,7 +454,7 @@ pub(crate) fn js_path_posix_extname(path_ptr: *const StringHeader) -> *mut Strin
 }
 
 /// Check if path is absolute
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_is_absolute(path_ptr: *const StringHeader) -> i32 {
     if cfg!(windows) {
         let path_str = string_from_header_or_throw(path_ptr);
@@ -565,7 +480,7 @@ pub(crate) fn js_path_posix_is_absolute(path_ptr: *const StringHeader) -> i32 {
 }
 
 /// Resolve path to absolute path
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_resolve(path_ptr: *const StringHeader) -> *mut StringHeader {
     if cfg!(windows) {
         let path_str = string_from_header_or_throw(path_ptr);
@@ -744,7 +659,7 @@ fn posix_dirname_inner(path: &str) -> String {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_normalize(path_ptr: *const StringHeader) -> *mut StringHeader {
     if cfg!(windows) {
         let path_str = string_from_header_or_throw(path_ptr);
@@ -781,7 +696,7 @@ fn require_relative_arg(value: f64, arg_name: &str) -> *const StringHeader {
 /// Validating entry point for the compiled `path.relative(from, to)` fast path.
 /// Both operands arrive NaN-boxed so their type can be checked before the
 /// underlying string-only helper is invoked (#2995).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_relative_checked(from_f64: f64, to_f64: f64) -> *mut StringHeader {
     if cfg!(windows) {
         return js_path_win32_relative_checked(from_f64, to_f64);
@@ -793,7 +708,7 @@ pub extern "C" fn js_path_relative_checked(from_f64: f64, to_f64: f64) -> *mut S
 
 /// `path.win32.relative(from, to)` validating entry point — see
 /// [`js_path_relative_checked`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_win32_relative_checked(from_f64: f64, to_f64: f64) -> *mut StringHeader {
     let from = require_relative_arg(from_f64, "from");
     let to = require_relative_arg(to_f64, "to");
@@ -811,7 +726,7 @@ static KEEP_PATH_RELATIVE_CHECKED: extern "C" fn(f64, f64) -> *mut StringHeader 
 static KEEP_PATH_WIN32_RELATIVE_CHECKED: extern "C" fn(f64, f64) -> *mut StringHeader =
     js_path_win32_relative_checked;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_relative(
     from_ptr: *const StringHeader,
     to_ptr: *const StringHeader,
@@ -845,7 +760,7 @@ pub(crate) fn js_path_posix_relative(
     string_to_js(&result)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_basename_ext(
     path_ptr: *const StringHeader,
     ext_ptr: *const StringHeader,
@@ -870,7 +785,7 @@ pub(crate) fn js_path_posix_basename_ext(
 }
 
 /// Returns a `{ root, dir, base, ext, name }` object describing the path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_parse(path_ptr: *const StringHeader) -> *mut crate::object::ObjectHeader {
     if cfg!(windows) {
         return js_path_win32_parse(path_ptr);
@@ -1004,7 +919,7 @@ fn format_descriptor(obj_f64: f64, sep: char) -> String {
 }
 
 /// Build a path from a `{ dir, base, root, name, ext }` descriptor.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_format(obj_f64: f64) -> *mut StringHeader {
     if cfg!(windows) {
         return js_path_win32_format(obj_f64);
@@ -1017,12 +932,12 @@ pub(crate) fn js_path_posix_format(obj_f64: f64) -> *mut StringHeader {
     string_to_js(&format_descriptor(obj_f64, '/'))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_sep_get() -> *mut StringHeader {
     string_to_js(if cfg!(windows) { "\\" } else { "/" })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_delimiter_get() -> *mut StringHeader {
     string_to_js(if cfg!(windows) { ";" } else { ":" })
 }
@@ -1031,7 +946,7 @@ pub extern "C" fn js_path_delimiter_get() -> *mut StringHeader {
 /// reset-on-absolute semantics (Node's `path.resolve` rule: when a later
 /// segment is absolute, prior segments are discarded). Normalizes the
 /// result. Used by the multi-arg `path.resolve` lowering to chain pairs.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_resolve_join(
     a_ptr: *const StringHeader,
     b_ptr: *const StringHeader,
@@ -1066,7 +981,7 @@ pub(crate) fn js_path_posix_resolve_join(
 /// resolves and `\\?\`-prefixes drive/UNC paths; on POSIX it is a no-op that
 /// returns the input unchanged. Platform-dispatching like the rest of the
 /// default family.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_to_namespaced_path(path_ptr: *const StringHeader) -> *mut StringHeader {
     unsafe {
         let s = string_from_header(path_ptr).unwrap_or_default();
@@ -1095,7 +1010,7 @@ fn string_value_to_namespaced_path(value: f64, win32: bool) -> f64 {
     f64::from_bits(crate::value::JSValue::string_ptr(string_to_js(&result)).bits())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_to_namespaced_path_value(value: f64) -> f64 {
     string_value_to_namespaced_path(value, cfg!(windows))
 }
@@ -1332,7 +1247,7 @@ fn perex_path_matches_glob(
 
 /// `path.matchesGlob(path, pattern)` — Node 22.5+ API. Returns whether the
 /// given path matches the given glob pattern.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_matches_glob(
     path_ptr: *const StringHeader,
     pattern_ptr: *const StringHeader,
@@ -1389,7 +1304,7 @@ fn win32_basename_inner(input: &str) -> String {
         .to_string()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_win32_basename(path_ptr: *const StringHeader) -> *mut StringHeader {
     unsafe {
         let path_str = match string_from_header(path_ptr) {
@@ -1400,7 +1315,7 @@ pub extern "C" fn js_path_win32_basename(path_ptr: *const StringHeader) -> *mut 
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_win32_basename_ext(
     path_ptr: *const StringHeader,
     ext_ptr: *const StringHeader,
@@ -1418,7 +1333,7 @@ pub extern "C" fn js_path_win32_basename_ext(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_win32_dirname(path_ptr: *const StringHeader) -> *mut StringHeader {
     unsafe {
         let path_str = match string_from_header(path_ptr) {
@@ -1504,7 +1419,7 @@ fn win32_dirname_inner(path_str: &str) -> String {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_win32_extname(path_ptr: *const StringHeader) -> *mut StringHeader {
     unsafe {
         let path_str = match string_from_header(path_ptr) {
@@ -1517,7 +1432,7 @@ pub extern "C" fn js_path_win32_extname(path_ptr: *const StringHeader) -> *mut S
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_win32_is_absolute(path_ptr: *const StringHeader) -> i32 {
     unsafe {
         let path_str = match string_from_header(path_ptr) {
@@ -1535,7 +1450,7 @@ pub extern "C" fn js_path_win32_is_absolute(path_ptr: *const StringHeader) -> i3
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_win32_normalize(path_ptr: *const StringHeader) -> *mut StringHeader {
     unsafe {
         let path_str = match string_from_header(path_ptr) {
@@ -1547,7 +1462,7 @@ pub extern "C" fn js_path_win32_normalize(path_ptr: *const StringHeader) -> *mut
 }
 
 /// `path.win32.parse(p)` → `{ root, dir, base, ext, name }`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_win32_parse(
     path_ptr: *const StringHeader,
 ) -> *mut crate::object::ObjectHeader {
@@ -1564,7 +1479,7 @@ pub extern "C" fn js_path_win32_parse(
 
 /// `path.win32.format({ dir, root, base, name, ext })` — like the POSIX
 /// version but emits backslash separators.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_win32_format(obj_f64: f64) -> *mut StringHeader {
     string_to_js(&format_descriptor(obj_f64, '\\'))
 }
@@ -1636,7 +1551,7 @@ fn win32_to_namespaced_path(path_str: &str) -> String {
     resolved
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_win32_to_namespaced_path(
     path_ptr: *const StringHeader,
 ) -> *mut StringHeader {
@@ -1646,12 +1561,12 @@ pub extern "C" fn js_path_win32_to_namespaced_path(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_win32_to_namespaced_path_value(value: f64) -> f64 {
     string_value_to_namespaced_path(value, true)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_win32_matches_glob(
     path_ptr: *const StringHeader,
     pattern_ptr: *const StringHeader,
@@ -1667,12 +1582,12 @@ pub extern "C" fn js_path_win32_matches_glob(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_win32_sep_get() -> *mut StringHeader {
     string_to_js("\\")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_win32_delimiter_get() -> *mut StringHeader {
     string_to_js(";")
 }
@@ -1683,7 +1598,7 @@ pub extern "C" fn js_path_win32_delimiter_get() -> *mut StringHeader {
 /// Drive-relative segments (`C:foo`)
 /// inherit the prior absolute prefix only if the drives match Node's rule
 /// (we treat them as restart-of-drive for simplicity — see test fixtures).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_win32_resolve_join(
     a_ptr: *const StringHeader,
     b_ptr: *const StringHeader,
@@ -1746,7 +1661,7 @@ pub extern "C" fn js_path_win32_resolve_join(
 /// against the host cwd (`win32_resolve_inner`) — drive-aware on Windows
 /// hosts, drive-grafting on POSIX hosts. The parity fixtures only exercise
 /// inputs whose first arg is already drive-absolute.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_win32_resolve(path_ptr: *const StringHeader) -> *mut StringHeader {
     unsafe {
         let path_str = match string_from_header(path_ptr) {
@@ -1760,7 +1675,7 @@ pub extern "C" fn js_path_win32_resolve(path_ptr: *const StringHeader) -> *mut S
 /// `path.win32.relative(from, to)` — both arguments are first resolved to
 /// absolute win32 paths; result is the relative path from `from` to `to`
 /// using `..` as needed and `\` separators.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_path_win32_relative(
     from_ptr: *const StringHeader,
     to_ptr: *const StringHeader,
@@ -1796,6 +1711,9 @@ pub extern "C" fn js_path_win32_relative(
     parts.extend(to_segs[common..].iter().copied());
     string_to_js(&parts.join("\\"))
 }
+
+/// `path.join` over all of its arguments in one pass.
+pub(crate) mod join;
 
 /// NaN-boxed operand entry points (#7621) — see the child module's docs.
 pub mod value_args;

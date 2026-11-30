@@ -108,7 +108,7 @@ pub(super) fn resolve(
                 Err(_) if recv.class_ids.is_empty() => return Err("receiver-top"),
                 Err(_) if recv.class_ids.len() > 4 => return Err("several-classes"),
                 Err(_) => return Err("key-not-a-field"),
-                Ok(false) if recv.checked || facts.interp_guard => return Err("receiver-guarded"),
+                Ok(false) if recv.checked => return Err("receiver-guarded"),
                 Ok(false) => return Err("field-declared-or-reserved"),
                 Ok(true) => {}
             }
@@ -299,6 +299,7 @@ impl Callers {
             Expr::Closure {
                 func_id,
                 params,
+                type_params,
                 return_type,
                 body,
                 captures,
@@ -318,7 +319,7 @@ impl Callers {
                     byte_offset: *byte_offset,
                     id: *func_id,
                     name: format!("closure#{func_id}"),
-                    type_params: Vec::new(),
+                    type_params: type_params.clone(),
                     params: params.clone(),
                     return_type: return_type.clone(),
                     body: body.clone(),

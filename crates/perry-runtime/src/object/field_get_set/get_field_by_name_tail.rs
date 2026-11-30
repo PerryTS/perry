@@ -582,6 +582,8 @@ pub(crate) fn get_field_by_name_object_tail(
                 // matching the closure-receiver `getPrototypeOf` arm
                 // semantics for non-wired closures.
                 if name_bytes == b"__proto__" {
+                    // An unborn lazy builtin constructor links to its parent in its birth.
+                    crate::object::birth_unborn_family_of(obj as usize);
                     if let Some(proto_bits) = crate::closure::closure_static_prototype(obj as usize)
                     {
                         return JSValue::from_bits(proto_bits);
@@ -735,24 +737,6 @@ pub(crate) fn get_field_by_name_object_tail(
                         );
                         return JSValue::from_bits(v.to_bits());
                     }
-                    b"code" => {
-                        // Errors thrown by runtime validation paths (e.g.
-                        // diagnostics_channel argument checks) register
-                        // their `ERR_*` code in a diagnostic record owned by
-                        // the ErrorHeader. This avoids the
-                        // earlier substring-match shim that incorrectly
-                        // applied `ERR_INVALID_ARG_TYPE` to any user
-                        // TypeError whose `.message` happened to equal
-                        // the placeholder text.
-                        if let Some(code) = crate::node_submodules::error_code_for_error(err_ptr) {
-                            let s = crate::string::js_string_from_bytes(
-                                code.as_ptr(),
-                                code.len() as u32,
-                            );
-                            return JSValue::from_bits(crate::js_nanbox_string(s as i64).to_bits());
-                        }
-                        return JSValue::undefined();
-                    }
                     b"errors" => {
                         // AggregateError.errors — return the errors array
                         // NaN-boxed with POINTER_TAG so callers can index
@@ -764,65 +748,6 @@ pub(crate) fn get_field_by_name_object_tail(
                             return JSValue::undefined();
                         }
                         return JSValue::from_bits(crate::js_nanbox_pointer(errs as i64).to_bits());
-                    }
-                    b"syscall" => {
-                        // Node attaches `syscall` to system-call errors
-                        // (open/stat/access/…). Perry's fs helpers register
-                        // the value in the Error's diagnostic record
-                        // (parallel to the `.code` path).
-                        if let Some(syscall) =
-                            crate::node_submodules::error_syscall_for_error(err_ptr)
-                        {
-                            let s = crate::string::js_string_from_bytes(
-                                syscall.as_ptr(),
-                                syscall.len() as u32,
-                            );
-                            return JSValue::from_bits(crate::js_nanbox_string(s as i64).to_bits());
-                        }
-                        return JSValue::undefined();
-                    }
-                    b"errno" => {
-                        if let Some(errno) = crate::node_submodules::error_errno_for_error(err_ptr)
-                        {
-                            return JSValue::number(errno as f64);
-                        }
-                        return JSValue::undefined();
-                    }
-                    b"path" => {
-                        if let Some(path) = crate::node_submodules::error_path_for_error(err_ptr) {
-                            let s = crate::string::js_string_from_bytes(
-                                path.as_ptr(),
-                                path.len() as u32,
-                            );
-                            return JSValue::from_bits(crate::js_nanbox_string(s as i64).to_bits());
-                        }
-                        return JSValue::undefined();
-                    }
-                    b"hostname" => {
-                        // Node attaches `hostname` to c-ares dns errors
-                        // (`dns.resolve*`/`dns.reverse`). Mirrors `.path`.
-                        if let Some(hostname) =
-                            crate::node_submodules::error_hostname_for_error(err_ptr)
-                        {
-                            let s = crate::string::js_string_from_bytes(
-                                hostname.as_ptr(),
-                                hostname.len() as u32,
-                            );
-                            return JSValue::from_bits(crate::js_nanbox_string(s as i64).to_bits());
-                        }
-                        return JSValue::undefined();
-                    }
-                    b"dest" => {
-                        // Node attaches `dest` to two-path fs errors
-                        // (rename/copyFile/link/symlink). Mirrors `.path`.
-                        if let Some(dest) = crate::node_submodules::error_dest_for_error(err_ptr) {
-                            let s = crate::string::js_string_from_bytes(
-                                dest.as_ptr(),
-                                dest.len() as u32,
-                            );
-                            return JSValue::from_bits(crate::js_nanbox_string(s as i64).to_bits());
-                        }
-                        return JSValue::undefined();
                     }
                     _ => {
                         // Inherited members: user-defined props/accessors on
@@ -889,92 +814,7 @@ pub(crate) fn get_field_by_name_object_tail(
             );
             return js_object_get_field_by_name(materialized as *const ObjectHeader, key);
         }
-        // Strings: handle `.length` so `(x as string).length` on an
-        // unknown-typed local (TypeScript `as` casts are erased in
-        // HIR) produces the real UTF-16 code-unit length.
         if gc_type == crate::gc::GC_TYPE_STRING {
-            if !key.is_null() {
-                let key_ptr = (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
-                let key_len = (*key).byte_len as usize;
-                let key_bytes = std::slice::from_raw_parts(key_ptr, key_len);
-                if key_bytes == b"length" {
-                    let s = obj as *const crate::StringHeader;
-                    return JSValue::number((*s).utf16_len as f64);
-                }
-                if let Some((kind, asym_type)) = crate::buffer::asymmetric_key_meta(obj as usize) {
-                    if key_bytes == b"type" {
-                        let label = if kind == 1 {
-                            b"public".as_slice()
-                        } else {
-                            b"private".as_slice()
-                        };
-                        let s =
-                            crate::string::js_string_from_bytes(label.as_ptr(), label.len() as u32);
-                        return JSValue::from_bits(JSValue::string_ptr(s).bits());
-                    }
-                    if key_bytes == b"asymmetricKeyType" {
-                        let label = match asym_type {
-                            1 => b"rsa".as_slice(),
-                            2 | 5 | 6 => b"ec".as_slice(),
-                            3 => b"ed25519".as_slice(),
-                            4 => b"x25519".as_slice(),
-                            7 => b"ml-kem-512".as_slice(),
-                            8 => b"ml-kem-768".as_slice(),
-                            9 => b"ml-kem-1024".as_slice(),
-                            10 => b"ml-dsa-44".as_slice(),
-                            11 => b"ml-dsa-65".as_slice(),
-                            12 => b"ml-dsa-87".as_slice(),
-                            _ => b"".as_slice(),
-                        };
-                        if !label.is_empty() {
-                            let s = crate::string::js_string_from_bytes(
-                                label.as_ptr(),
-                                label.len() as u32,
-                            );
-                            return JSValue::from_bits(JSValue::string_ptr(s).bits());
-                        }
-                    }
-                    if key_bytes == b"asymmetricKeyDetails" {
-                        // 2/5/6: EC over P-256/P-384/P-521 (perry-stdlib's ec_sign).
-                        let curve: &[u8] = match asym_type {
-                            2 => b"prime256v1",
-                            5 => b"secp384r1",
-                            6 => b"secp521r1",
-                            _ => b"",
-                        };
-                        let details = js_object_alloc(0, if curve.is_empty() { 0 } else { 1 });
-                        if !curve.is_empty() {
-                            let name =
-                                crate::string::js_string_from_bytes(b"namedCurve".as_ptr(), 10);
-                            let val = crate::string::js_string_from_bytes(
-                                curve.as_ptr(),
-                                curve.len() as u32,
-                            );
-                            js_object_set_field_by_name(
-                                details,
-                                name,
-                                f64::from_bits(JSValue::string_ptr(val).bits()),
-                            );
-                        }
-                        return JSValue::from_bits(JSValue::pointer(details as *mut u8).bits());
-                    }
-                    // `js_class_method_bind` only needs a pointer that stays
-                    // valid for the closure's lifetime — the static byte
-                    // literals satisfy that without per-read allocation.
-                    let static_name: Option<&'static [u8]> = match key_bytes {
-                        b"export" => Some(b"export"),
-                        b"equals" => Some(b"equals"),
-                        b"toCryptoKey" => Some(b"toCryptoKey"),
-                        _ => None,
-                    };
-                    if let Some(name) = static_name {
-                        let this_f64 =
-                            f64::from_bits(crate::value::js_nanbox_pointer(obj as i64).to_bits());
-                        let result = js_class_method_bind(this_f64, name.as_ptr(), name.len());
-                        return JSValue::from_bits(result.to_bits());
-                    }
-                }
-            }
             return JSValue::from_bits(
                 crate::string::js_string_index_get_boxed(
                     crate::value::js_nanbox_string(obj as i64),

@@ -23,7 +23,7 @@ const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
 const PTR_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 
-extern "C" {
+unsafe extern "C" {
     fn js_register_handle_method_dispatch_extension(
         f: unsafe extern "C" fn(i64, *const u8, usize, *const f64, usize, *mut f64) -> i32,
     );
@@ -177,89 +177,95 @@ fn is_incoming_message_property(name: &str) -> bool {
 
 #[inline]
 unsafe fn name_str<'a>(ptr: *const u8, len: usize) -> &'a str {
-    if ptr.is_null() || len == 0 {
-        ""
-    } else {
-        std::str::from_utf8(std::slice::from_raw_parts(ptr, len)).unwrap_or("")
+    unsafe {
+        if ptr.is_null() || len == 0 {
+            ""
+        } else {
+            std::str::from_utf8(std::slice::from_raw_parts(ptr, len)).unwrap_or("")
+        }
     }
 }
 
 #[inline]
 unsafe fn claim(out: *mut f64, value: f64) -> i32 {
-    if !out.is_null() {
-        *out = value;
+    unsafe {
+        if !out.is_null() {
+            *out = value;
+        }
+        1
     }
-    1
 }
 
 /// Mirrors perry-stdlib's `dispatch_client_incoming_method` plus the
 /// Readable surface (`read`, `pause`, `resume`, `destroy`, `removeListener`).
 unsafe fn incoming_message_method(handle: i64, name: &str, args: &[f64]) -> Option<f64> {
-    if !matches!(
-        name,
-        "setEncoding"
-            | "on"
-            | "once"
-            | "addListener"
-            | "pipe"
-            | "pause"
-            | "resume"
-            | "read"
-            | "destroy"
-            | "removeListener"
-            | "off"
-    ) || crate::client_surface::js_http_is_incoming_message(handle) == 0
-    {
-        return None;
-    }
-    let self_ref =
-        f64::from_bits(perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits());
-    // `string_arg_ptr`, not a bare mask: an inline SSO event name or encoding
-    // has no header behind its bits (#11519). The natives copy it out.
-    let arg_ptr = |n: usize| perry_ffi::string_arg_ptr(args[n]);
-    Some(match name {
-        "pause" => crate::client_incoming_read::pause(handle),
-        "resume" => crate::client_incoming_read::resume(handle),
-        "read" => crate::client_incoming_read::read(
-            handle,
-            args.first()
-                .copied()
-                .filter(|size| size.is_finite() && *size >= 0.0)
-                .map(|size| size as usize),
-        ),
-        "destroy" => crate::client_incoming_read::destroy(
-            handle,
-            args.first()
-                .copied()
-                .filter(|error| !matches!(error.to_bits(), TAG_UNDEFINED | TAG_NULL)),
-        ),
-        "removeListener" | "off" if args.len() >= 2 => {
-            let event = perry_ffi::JsValue::from_bits(args[0].to_bits())
-                .to_owned_string()
-                .unwrap_or_default();
-            crate::client_incoming_read::remove_listener(
+    unsafe {
+        if !matches!(
+            name,
+            "setEncoding"
+                | "on"
+                | "once"
+                | "addListener"
+                | "pipe"
+                | "pause"
+                | "resume"
+                | "read"
+                | "destroy"
+                | "removeListener"
+                | "off"
+        ) || crate::client_surface::js_http_is_incoming_message(handle) == 0
+        {
+            return None;
+        }
+        let self_ref =
+            f64::from_bits(perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits());
+        // `string_arg_ptr`, not a bare mask: an inline SSO event name or encoding
+        // has no header behind its bits (#11519). The natives copy it out.
+        let arg_ptr = |n: usize| perry_ffi::string_arg_ptr(args[n]);
+        Some(match name {
+            "pause" => crate::client_incoming_read::pause(handle),
+            "resume" => crate::client_incoming_read::resume(handle),
+            "read" => crate::client_incoming_read::read(
                 handle,
-                &event,
-                (args[1].to_bits() & PTR_MASK) as i64,
-            )
-        }
-        "setEncoding" if !args.is_empty() => {
-            crate::client_surface::js_http_incoming_message_set_encoding(handle, arg_ptr(0));
-            self_ref
-        }
-        "on" | "addListener" if args.len() >= 2 => {
-            crate::js_http_on(handle, arg_ptr(0), (args[1].to_bits() & PTR_MASK) as i64);
-            self_ref
-        }
-        "once" if args.len() >= 2 => {
-            crate::js_http_once(handle, arg_ptr(0), (args[1].to_bits() & PTR_MASK) as i64);
-            self_ref
-        }
-        "pipe" if !args.is_empty() => {
-            crate::client_surface::js_http_incoming_message_pipe(handle, args[0])
-        }
-        _ => f64::from_bits(TAG_UNDEFINED),
-    })
+                args.first()
+                    .copied()
+                    .filter(|size| size.is_finite() && *size >= 0.0)
+                    .map(|size| size as usize),
+            ),
+            "destroy" => crate::client_incoming_read::destroy(
+                handle,
+                args.first()
+                    .copied()
+                    .filter(|error| !matches!(error.to_bits(), TAG_UNDEFINED | TAG_NULL)),
+            ),
+            "removeListener" | "off" if args.len() >= 2 => {
+                let event = perry_ffi::JsValue::from_bits(args[0].to_bits())
+                    .to_owned_string()
+                    .unwrap_or_default();
+                crate::client_incoming_read::remove_listener(
+                    handle,
+                    &event,
+                    (args[1].to_bits() & PTR_MASK) as i64,
+                )
+            }
+            "setEncoding" if !args.is_empty() => {
+                crate::client_surface::js_http_incoming_message_set_encoding(handle, arg_ptr(0));
+                self_ref
+            }
+            "on" | "addListener" if args.len() >= 2 => {
+                crate::js_http_on(handle, arg_ptr(0), (args[1].to_bits() & PTR_MASK) as i64);
+                self_ref
+            }
+            "once" if args.len() >= 2 => {
+                crate::js_http_once(handle, arg_ptr(0), (args[1].to_bits() & PTR_MASK) as i64);
+                self_ref
+            }
+            "pipe" if !args.is_empty() => {
+                crate::client_surface::js_http_incoming_message_pipe(handle, args[0])
+            }
+            _ => f64::from_bits(TAG_UNDEFINED),
+        })
+    }
 }
 
 unsafe extern "C" fn http_client_method_dispatch_ext(
@@ -270,32 +276,34 @@ unsafe extern "C" fn http_client_method_dispatch_ext(
     args_len: usize,
     out: *mut f64,
 ) -> i32 {
-    let name = name_str(method_ptr, method_len);
-    if name.is_empty() {
-        return 0;
-    }
-    if is_agent_method(name) && crate::js_ext_http_agent_is_handle(handle) != 0 {
-        let v = crate::js_ext_http_agent_dispatch_method(
-            handle, method_ptr, method_len, args_ptr, args_len,
-        );
-        return claim(out, v);
-    }
-    if is_client_request_method(name)
-        && crate::client_request_surface::js_ext_http_client_request_is_handle(handle) != 0
-    {
-        let v = crate::client_request_surface::js_ext_http_client_request_dispatch_method(
-            handle, method_ptr, method_len, args_ptr, args_len,
-        );
-        return claim(out, v);
-    }
-    let args: &[f64] = if args_ptr.is_null() || args_len == 0 {
-        &[]
-    } else {
-        std::slice::from_raw_parts(args_ptr, args_len)
-    };
-    match incoming_message_method(handle, name, args) {
-        Some(v) => claim(out, v),
-        None => 0,
+    unsafe {
+        let name = name_str(method_ptr, method_len);
+        if name.is_empty() {
+            return 0;
+        }
+        if is_agent_method(name) && crate::js_ext_http_agent_is_handle(handle) != 0 {
+            let v = crate::js_ext_http_agent_dispatch_method(
+                handle, method_ptr, method_len, args_ptr, args_len,
+            );
+            return claim(out, v);
+        }
+        if is_client_request_method(name)
+            && crate::client_request_surface::js_ext_http_client_request_is_handle(handle) != 0
+        {
+            let v = crate::client_request_surface::js_ext_http_client_request_dispatch_method(
+                handle, method_ptr, method_len, args_ptr, args_len,
+            );
+            return claim(out, v);
+        }
+        let args: &[f64] = if args_ptr.is_null() || args_len == 0 {
+            &[]
+        } else {
+            std::slice::from_raw_parts(args_ptr, args_len)
+        };
+        match incoming_message_method(handle, name, args) {
+            Some(v) => claim(out, v),
+            None => 0,
+        }
     }
 }
 
@@ -305,53 +313,55 @@ unsafe extern "C" fn http_client_property_dispatch_ext(
     property_len: usize,
     out: *mut f64,
 ) -> i32 {
-    let name = name_str(property_ptr, property_len);
-    if name.is_empty() {
-        return 0;
-    }
-    if is_agent_property(name) && crate::js_ext_http_agent_is_handle(handle) != 0 {
-        let v = crate::js_ext_http_agent_dispatch_property(handle, property_ptr, property_len);
-        return claim(out, v);
-    }
-    if is_client_request_property(name)
-        && crate::client_request_surface::js_ext_http_client_request_is_handle(handle) != 0
-    {
-        let v = crate::client_request_surface::js_ext_http_client_request_dispatch_property(
-            handle,
-            property_ptr,
-            property_len,
-        );
-        return claim(out, v);
-    }
-    if !is_incoming_message_property(name)
-        || crate::client_surface::js_http_is_incoming_message(handle) == 0
-    {
-        return 0;
-    }
-    use crate::client_surface as im;
-    let v = match name {
-        "setEncoding" | "read" | "pause" | "resume" | "destroy" | "removeListener" | "off" => {
-            // Same bound-method value perry-stdlib's arm produces.
-            js_class_method_bind(handle as f64, name.as_ptr(), name.len())
+    unsafe {
+        let name = name_str(property_ptr, property_len);
+        if name.is_empty() {
+            return 0;
         }
-        "readable" | "readableEnded" | "closed" | "destroyed" => {
-            crate::client_incoming_read::state_property(handle, name)
+        if is_agent_property(name) && crate::js_ext_http_agent_is_handle(handle) != 0 {
+            let v = crate::js_ext_http_agent_dispatch_property(handle, property_ptr, property_len);
+            return claim(out, v);
         }
-        "statusCode" => im::js_http_status_code(handle),
-        "statusMessage" => {
-            let ptr = im::js_http_status_message(handle);
-            if ptr.is_null() {
-                f64::from_bits(TAG_UNDEFINED)
-            } else {
-                f64::from_bits(0x7FFF_0000_0000_0000 | (ptr as u64 & PTR_MASK))
+        if is_client_request_property(name)
+            && crate::client_request_surface::js_ext_http_client_request_is_handle(handle) != 0
+        {
+            let v = crate::client_request_surface::js_ext_http_client_request_dispatch_property(
+                handle,
+                property_ptr,
+                property_len,
+            );
+            return claim(out, v);
+        }
+        if !is_incoming_message_property(name)
+            || crate::client_surface::js_http_is_incoming_message(handle) == 0
+        {
+            return 0;
+        }
+        use crate::client_surface as im;
+        let v = match name {
+            "setEncoding" | "read" | "pause" | "resume" | "destroy" | "removeListener" | "off" => {
+                // Same bound-method value perry-stdlib's arm produces.
+                js_class_method_bind(handle as f64, name.as_ptr(), name.len())
             }
-        }
-        "headers" => im::js_http_response_headers(handle),
-        "trailers" => im::js_http_response_trailers(handle),
-        "socket" | "connection" => im::js_http_incoming_message_socket(handle),
-        _ => im::js_http_incoming_message_req(handle),
-    };
-    claim(out, v)
+            "readable" | "readableEnded" | "closed" | "destroyed" => {
+                crate::client_incoming_read::state_property(handle, name)
+            }
+            "statusCode" => im::js_http_status_code(handle),
+            "statusMessage" => {
+                let ptr = im::js_http_status_message(handle);
+                if ptr.is_null() {
+                    f64::from_bits(TAG_UNDEFINED)
+                } else {
+                    f64::from_bits(0x7FFF_0000_0000_0000 | (ptr as u64 & PTR_MASK))
+                }
+            }
+            "headers" => im::js_http_response_headers(handle),
+            "trailers" => im::js_http_response_trailers(handle),
+            "socket" | "connection" => im::js_http_incoming_message_socket(handle),
+            _ => im::js_http_incoming_message_req(handle),
+        };
+        claim(out, v)
+    }
 }
 
 unsafe extern "C" fn http_client_property_set_dispatch_ext(
@@ -360,10 +370,12 @@ unsafe extern "C" fn http_client_property_set_dispatch_ext(
     property_len: usize,
     value: f64,
 ) -> i32 {
-    let name = name_str(property_ptr, property_len);
-    if !is_agent_writable(name) || crate::js_ext_http_agent_is_handle(handle) == 0 {
-        return 0;
+    unsafe {
+        let name = name_str(property_ptr, property_len);
+        if !is_agent_writable(name) || crate::js_ext_http_agent_is_handle(handle) == 0 {
+            return 0;
+        }
+        crate::js_ext_http_agent_dispatch_property_set(handle, property_ptr, property_len, value);
+        1
     }
-    crate::js_ext_http_agent_dispatch_property_set(handle, property_ptr, property_len, value);
-    1
 }

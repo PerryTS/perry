@@ -210,8 +210,12 @@ mod tests {
         message.listeners.insert("data".into(), vec![1]);
         let request = perry_ffi::register_handle(message);
         let response = perry_ffi::register_handle(ServerResponse::new());
-        finalize_request_handles_deferred(request, response, None);
-        let message = perry_ffi::get_handle::<IncomingMessage>(request)
+        finalize_request_handles_deferred(
+            crate::server::request::handle_to_pointer_f64(request),
+            crate::server::request::handle_to_pointer_f64(response),
+            None,
+        );
+        let message = crate::server::request::message(request)
             .expect("the collector, not the exchange, releases the request");
         assert_eq!(message.method, "POST");
         assert!(message.close_emitted && message.destroyed && message.complete);
@@ -232,10 +236,33 @@ pub(crate) fn new_session_count(active: bool) -> Arc<AtomicUsize> {
 
 impl crate::server::http2_server::Http2SessionHandle {
     pub(crate) fn mark_closed(&mut self) {
-        if self.session_type == 1 && !self.closed && !self.destroyed {
+        self.mark_destroyed();
+        self.closed = true;
+    }
+
+    /// The `'close'` listeners to run, in registration order. Each
+    /// `close(cb)` callback is Node's `once('close', cb)`: its own entry is
+    /// removed before it runs, and an `on('close', cb)` of the same function
+    /// stays.
+    pub(crate) fn take_close_listeners(&mut self) -> Vec<i64> {
+        let once = std::mem::take(&mut self.close_callbacks);
+        let listeners = self.listeners.entry("close".into()).or_default();
+        let snapshot = listeners.clone();
+        for callback in once {
+            // `close(cb)` registers after the session's earlier listeners.
+            if let Some(at) = listeners.iter().rposition(|&l| l == callback) {
+                listeners.remove(at);
+            }
+        }
+        snapshot
+    }
+
+    /// Node's `destroy()`: `destroyed` without `closed`, which only
+    /// `close()` sets.
+    pub(crate) fn mark_destroyed(&mut self) {
+        if self.session_type == 1 && !self.destroyed {
             self.activity_count.fetch_sub(1, Ordering::Relaxed);
         }
-        self.closed = true;
         self.destroyed = true;
     }
 }

@@ -121,7 +121,7 @@ impl Reader<'_> {
 /// Inputs are compiler-owned static data. GC suppression protects partial
 /// trees during recursive allocation, just as for the existing constant-array
 /// descriptor and JSON parser. No user code runs in this materializer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_value_from_literal_descriptor(
     bytes: *const u8,
     len: u32,
@@ -138,7 +138,7 @@ pub extern "C" fn js_value_from_literal_descriptor(
 /// their records, `capture_indices`/`words` the caller's capture source words
 /// (`crate::closure::births`). The closures are born in tree order, the order
 /// the inline evaluation of the same literal bears them.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_value_from_literal_descriptor_closures(
     bytes: *const u8,
     len: u32,
@@ -176,7 +176,7 @@ pub extern "C" fn js_value_from_literal_descriptor_closures(
 /// Otherwise (or with no shape) the stores run as written on a new object,
 /// in source order and in the IIFE's mode (`strict`), so a program's
 /// accessor sees each of them and a failed store throws where it would.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_enum_from_literal_descriptor(
     bytes: *const u8,
     len: u32,

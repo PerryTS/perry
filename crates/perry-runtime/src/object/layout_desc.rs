@@ -454,10 +454,10 @@ pub(crate) unsafe fn load_layout_id(desc: *const PerryLayoutDesc) -> u32 {
 const SENTINEL_FAMILY: u32 = u32::MAX;
 
 macro_rules! section_sentinel {
-    ($name:ident, $ty:ty, $init:expr, $elf:literal, $mach:literal, $win:literal) => {
+    ($name:ident, $ty:ty, $init:expr_2021, $elf:literal, $mach:literal, $win:literal) => {
         section_sentinel!(@storage [mut], $name, $ty, $init, $elf, $mach, $win);
     };
-    (@atom $name:ident, $ty:ty, $init:expr, $elf:literal, $mach:literal, $win:literal) => {
+    (@atom $name:ident, $ty:ty, $init:expr_2021, $elf:literal, $mach:literal, $win:literal) => {
         // COFF splits read-only and writable inputs even with the same section
         // name. Atoms are immutable; match the runtime and emitted records.
         #[cfg(target_os = "windows")]
@@ -465,15 +465,15 @@ macro_rules! section_sentinel {
         #[cfg(not(target_os = "windows"))]
         section_sentinel!(@storage [mut], $name, $ty, $init, $elf, $mach, $win);
     };
-    (@storage [$($mutable:tt)*], $name:ident, $ty:ty, $init:expr, $elf:literal, $mach:literal, $win:literal) => {
+    (@storage [$($mutable:tt)*], $name:ident, $ty:ty, $init:expr_2021, $elf:literal, $mach:literal, $win:literal) => {
         // Always create the section (programs without layouts, Rust tests):
         // `used(linker)` keeps it, and `bounds` references it.
         #[used(linker)]
-        #[cfg_attr(target_vendor = "apple", link_section = $mach)]
-        #[cfg_attr(target_os = "windows", link_section = $win)]
+        #[cfg_attr(target_vendor = "apple", unsafe(link_section = $mach))]
+        #[cfg_attr(target_os = "windows", unsafe(link_section = $win))]
         #[cfg_attr(
             not(any(target_vendor = "apple", target_os = "windows")),
-            link_section = $elf
+            unsafe(link_section = $elf)
         )]
         static $($mutable)* $name: $ty = $init;
     };
@@ -525,22 +525,22 @@ section_sentinel!(
 
 #[cfg(target_os = "windows")]
 #[used(linker)]
-#[link_section = ".perrylay$a"]
+#[unsafe(link_section = ".perrylay$a")]
 // COFF groups sections by their writable characteristic before sorting the
 // $ suffix. Match the mutable descriptors in .perrylay$m, or these bounds
 // delimit a separate read-only section and registration misses every layout.
 static mut LAYOUT_START: [u64; 1] = [0];
 #[cfg(target_os = "windows")]
 #[used(linker)]
-#[link_section = ".perrylay$z"]
+#[unsafe(link_section = ".perrylay$z")]
 static mut LAYOUT_END: [u64; 1] = [0];
 #[cfg(target_os = "windows")]
 #[used(linker)]
-#[link_section = ".perryatm$a"]
+#[unsafe(link_section = ".perryatm$a")]
 static ATOM_START: [u64; 1] = [0];
 #[cfg(target_os = "windows")]
 #[used(linker)]
-#[link_section = ".perryatm$z"]
+#[unsafe(link_section = ".perryatm$z")]
 static ATOM_END: [u64; 1] = [0];
 
 /// (start, end) of the layout section.
@@ -675,7 +675,7 @@ pub(crate) use registration::register_static_layouts_in;
 /// # Safety
 /// `desc` is a registered descriptor of this program.
 #[cfg(not(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu")))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_alloc_layout(desc: *const PerryLayoutDesc) -> *mut ObjectHeader {
     unsafe { perry_alloc_layout_body(desc, None) }
 }
@@ -687,7 +687,7 @@ pub unsafe extern "C" fn perry_alloc_layout(desc: *const PerryLayoutDesc) -> *mu
 /// what lets it offer.
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
 #[unsafe(naked)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_alloc_layout(desc: *const PerryLayoutDesc) -> *mut ObjectHeader {
     crate::gc::offering_entry_asm!(1, perry_alloc_layout_from)
 }
@@ -1028,7 +1028,7 @@ pub(crate) unsafe fn alloc_layout_prototype(
 ///
 /// # Safety
 /// `desc` is a descriptor of this program; `atom` a static atom.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_layout_index_probe(
     desc: *const PerryLayoutDesc,
     atom: *const StaticAtom,
@@ -1077,7 +1077,7 @@ pub unsafe extern "C" fn perry_layout_index_probe(
 /// # Safety
 /// `fam` is a `PerryProtoFamily` of this program; `image` null or one of its
 /// descriptors; `symbols` points at `count` values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_bind_family_prototype(
     fam: *const PerryProtoFamily,
     proto: f64,
@@ -1198,6 +1198,9 @@ pub(crate) unsafe fn prototype_image(
             value,
         );
     }
+    // The image is born a marked prototype, so the binding's later mark is a
+    // repeat: its chain node comes here, once its slots hold the values.
+    super::layout_probe::chain_glue::establish(image as usize);
     Some(crate::value::js_nanbox_pointer(image as i64))
 }
 
@@ -1298,7 +1301,7 @@ unsafe fn image_matches(d: &PerryLayoutDesc, built: f64, bound: &[u64]) -> bool 
 /// # Safety
 /// `desc` is a descriptor of this program whose `proto` names a
 /// `PerryProtoFamily`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_create_family(desc: *const PerryLayoutDesc, proto: f64) -> f64 {
     let d = &*desc;
     if let Some(obj) = family_birth(d, proto) {
@@ -1357,7 +1360,7 @@ unsafe fn family_birth(d: &PerryLayoutDesc, proto: f64) -> Option<*mut ObjectHea
 ///
 /// # Safety
 /// `desc` is a family descriptor of this program; `obj` any value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub unsafe extern "C-unwind" fn js_create_family_contract_check(
     desc: *const PerryLayoutDesc,
@@ -1469,6 +1472,10 @@ fn family_for_word(word: u32) -> Option<*const PerryLayoutDesc> {
 }
 
 /// Image run: whether `word` is a runtime layout's (installed at its first birth).
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn snap_image_runtime_layout_word(word: u32) -> bool {
     registration::is_runtime_layout_word(word)
 }
@@ -1476,6 +1483,10 @@ pub(crate) fn snap_image_runtime_layout_word(word: u32) -> bool {
 /// Image run: whether a record on a static row below the dynamic rows belongs there: the word
 /// is a runtime layout's (installed at its first birth) or a lazy image row whose descriptor
 /// carries the word.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn snap_image_static_row_names_word(word: u32) -> bool {
     registration::is_runtime_layout_word(word) || lazy_image::row_names_word(word)
 }
@@ -2007,10 +2018,18 @@ mod layout_section_tests;
 mod wasm_program_image_checks;
 
 /// Image capture: the byte offset of a prototype family's `serial` word.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) const SNAP_IMAGE_FAMILY_SERIAL_OFFSET: usize =
     std::mem::offset_of!(PerryProtoFamily, serial);
 
 /// Image capture: the descriptor address of the lazy image row of `word`, or 0.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn snap_image_lazy_descriptor(word: u32) -> usize {
     lazy_image::descriptor(word).map_or(0, |d| d as usize)
 }
@@ -2022,7 +2041,7 @@ pub(crate) fn snap_image_lazy_descriptor(word: u32) -> usize {
 ///
 /// # Safety
 /// `desc` is a live layout descriptor of this program.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) unsafe fn snap_image_replay_birth(
     desc: *const PerryLayoutDesc,
     lazy: bool,

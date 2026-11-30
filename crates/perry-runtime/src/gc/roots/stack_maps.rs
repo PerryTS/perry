@@ -98,7 +98,6 @@ struct StackMapRecord {
     /// `CFA - stack_size` and that was #7392: the CFA a backtrace callback
     /// reports IS the frame's stack pointer, so the subtraction put every
     /// SP-relative root one frame too low.
-    #[allow(dead_code)]
     stack_size: u64,
     /// Half-open range into `StackMapIndex::roots`.
     ///
@@ -621,10 +620,8 @@ const DWARF_REG_SP_AARCH64: u16 = 31;
 // this these frames flipped the whole-image `chain_walkable` flag false and
 // forced every walk onto the unwinder, whose root resolution the fast walker
 // exists to avoid.
-// Consulted only by the aarch64 fast walk, but documented for every target:
-// the encoding it names is emitted on all of them, so the number belongs with
-// the other two rather than inside a `cfg`.
-#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+// Consulted only by the aarch64 fast walk.
+#[cfg(target_arch = "aarch64")]
 const DWARF_REG_X19_AARCH64: u16 = 19;
 
 // A frame record is two 64-bit words, so it needs EIGHT-byte alignment, not
@@ -650,16 +647,12 @@ const DWARF_REG_X19_AARCH64: u16 = 19;
 // `unwind::walk_frame`), so the frame's roots were never rewritten after an
 // evacuation and the mutator then dereferenced a stale from-space pointer.
 //
-// Only the fp-chain walker reads it, and that walker exists on aarch64 Unix
-// alone — the same cfg, spelled out rather than approximated, so an x86-64 or
-// Windows build does not warn on a constant it has no walker for.
-#[cfg_attr(
-    not(all(
-        any(target_vendor = "apple", target_os = "linux"),
-        target_arch = "aarch64"
-    )),
-    allow(dead_code)
-)]
+// The fp-chain walker reads it, and that walker exists on aarch64 Unix alone;
+// the `unwind_contract` tests read it on x86-64 Unix as well.
+#[cfg(all(
+    any(target_vendor = "apple", target_os = "linux"),
+    any(target_arch = "aarch64", all(test, target_arch = "x86_64"))
+))]
 const FRAME_RECORD_ALIGN_MASK: usize = 0x7;
 
 // Which DWARF register is the stack pointer on the machine this runtime was
@@ -1116,9 +1109,9 @@ fn fp_to_sp_offset(function_address: usize) -> Option<usize> {
                 // frame's DWARF CFI and does not need VG for an fp-based
                 // frame.
                 //
-                // This is not hypothetical and it is not rare. Perry tunes a
-                // host build with `-mcpu=native`; on any Neoverse-class core
-                // that turns SVE on, and LLVM then emits the module body's
+                // This is not hypothetical and it is not rare. A build with
+                // `--march native` (or `-mcpu=neoverse-n2`) on any
+                // Neoverse-class core turns SVE on, and LLVM then emits the module body's
                 // prologue as (measured on `01_nursery_churn`, aarch64 Linux,
                 // `-mcpu=neoverse-n2`):
                 //

@@ -75,7 +75,7 @@ pub(super) fn family_load(
     }
     if fam == Family::Opaque && member_native(m, fam, what, &name).is_none() {
         if buffer_member_absent(m, what, &name)
-            || regexp_member_absent(what, &name)
+            || inherited_member_absent(what, &name)
             || view_member_absent(what, &name)
         {
             m.add_prim(dst, prim::UNDEF);
@@ -103,7 +103,17 @@ pub(super) fn family_load(
             anyfall("undescribed member", &(fam, what), &name);
             undescribed_member(m, dst);
         }
-        if !intrinsic_miss(m, a, NativeMiss::Load(dst)) {
+        // A realm-born object's chain: each prototype on it under its own
+        // identity (a program write onto `EventTarget.prototype` taken as
+        // a value, `realm_proto_value`), then the collapsed one.
+        // A builtin kind whose prototype the realm declares (`URL`: the
+        // object `URL.prototype` evaluates to, `realm_proto_value`) reads
+        // it the same way.
+        let unwritten = match what.filter(|w| super::realm_proto_named(w).is_some()) {
+            Some(w) => super::intrinsic_miss_on(m, Some(w), a, NativeMiss::Load(dst)),
+            None => intrinsic_miss(m, a, NativeMiss::Load(dst)),
+        };
+        if !unwritten {
             opaque_member(m, dst);
         }
         return;
@@ -120,7 +130,7 @@ pub(super) fn family_load(
     {
         m.add_prim(dst, prim::UNDEF);
     }
-    family_member(m, fam, what, a, dst);
+    family_member(m, Some(t), fam, what, a, dst);
     // Described or not, a key a store into ⊤ may have written onto the
     // chain reads what was stored, unless the read is final (DEC 250).
     if !intrinsic_unwritten(m, fam, what, a, NativeMiss::Load(dst)) {
@@ -147,9 +157,13 @@ fn regexp_literal_source(m: &mut Model, t: Tok, name: &str) -> Option<StrSet> {
 /// `dst` ⊇ the described member `a` of family `fam`'s intrinsic chain (of a
 /// value of kind `what`), as the realm defines it: the native, the data
 /// kinds, the constructor, the prototype. What a store wrote there is the
-/// caller's (`family_load` per key, `family_any` once for any key).
+/// caller's (`family_load` per key, `family_any` once for any key). An
+/// accessor's getter runs on receiver `t` (its declaration, `getter_load`);
+/// with no receiver (`chain_any_node`: one node for every value of the
+/// family) an accessor reads the undeclared getter's result.
 pub(super) fn family_member(
     m: &mut Model,
+    t: Option<Tok>,
     fam: Family,
     what: Option<&'static str>,
     a: Atom,
@@ -166,7 +180,12 @@ pub(super) fn family_member(
     match members::member(fam, &name) {
         // An accessor of the realm (a getter the model lists as a method):
         // the getter's result, never the getter or a method.
-        Some(Mem::Fn) if realm_accessor(m, fam, what, &name) => undeclared_getter_result(m, dst),
+        Some(Mem::Fn) if realm_accessor(m, fam, what, &name) => {
+            match (t, declared_accessor(m, fam, what, &name)) {
+                (Some(t), Some(e)) => super::effects::getter_load(m, e, t, a, dst),
+                _ => undeclared_getter_result(m, dst),
+            }
+        }
         Some(Mem::Fn) => {
             let bf = match member_native(m, fam, what, &name) {
                 Some(n) => {
@@ -208,20 +227,72 @@ pub(super) fn family_member(
 }
 
 /// `dst` ⊇ the intrinsic prototype of family `fam` (`what`: its kind) as a
-/// value (`x.__proto__` of a receiver of the family): `ObjectProto`, the
-/// collapsed builtin prototype every write through the value is a write
-/// of, and, for another builtin's prototype, that builtin's own token
-/// (`builtin_proto_tok`), so the exact `Object.prototype` is told apart
-/// from it (its `constructor` read, a `!== Object.prototype` test). A
-/// prototype the model does not describe is a native prototype of its
-/// own (`TokKind::NativeProto` under its kind's name).
+/// value (`x.__proto__` of a receiver of the family), rule OPROTO: exactly
+/// that prototype object. `ObjectProto` for the Object family (it is
+/// %Object.prototype% and nothing else), `null` for a null-prototype box,
+/// another builtin's prototype by its own token (`builtin_proto_tok`), and
+/// a prototype the model does not describe by a native prototype token of
+/// its own (`TokKind::NativeProto` under its kind's name), which reads what
+/// the realm declares for it or, undeclared, an opaque member. A write
+/// through a described token is still booked on the shared sink
+/// (`Model::native_proto_alias`).
 pub(super) fn family_proto_value(m: &mut Model, fam: Family, what: Option<&str>, dst: NodeId) {
     let op = m.tok(TokKind::ObjectProto);
-    m.add_tok(dst, op);
-    let ns = match fam {
-        Family::Object => return,
+    match fam {
+        Family::Object => return m.add_tok(dst, op),
         Family::Box => match what.map(members::box_chain) {
-            Some(members::BoxChain::Object | members::BoxChain::Null) => return,
+            Some(members::BoxChain::Object) => return m.add_tok(dst, op),
+            Some(members::BoxChain::Null) => return m.add_prim(dst, prim::NULL),
+            _ => {}
+        },
+        _ => {}
+    }
+    let p = match family_ns(fam, what).and_then(|ns| builtin_proto_tok(m, ns)) {
+        Some(p) => p,
+        // One object, one token: a realm prototype under its
+        // constructor's name (`realm_proto_value`).
+        None => native_proto(
+            m,
+            what.map_or("%UnknownPrototype%", |w| {
+                w.strip_suffix(".prototype").unwrap_or(w)
+            }),
+        ),
+    };
+    m.add_tok(dst, p);
+}
+
+/// Rule OPROTO (M1): the token of family `fam`'s intrinsic prototype
+/// (`what`: its kind) when the model reads it exactly: a described
+/// builtin's (`builtin_proto_tok`) or a realm-born one (every link of its
+/// chain declared, `realm_proto_named`). `None` for the Object family
+/// (`ObjectProto` is that prototype) and for a prototype the model does
+/// not describe, whose chain keeps the family read (`seed_family`).
+pub(crate) fn family_proto_tok(m: &mut Model, fam: Family, what: Option<&str>) -> Option<Tok> {
+    match fam {
+        Family::Object => return None,
+        Family::Box
+            if !matches!(
+                what.map(members::box_chain),
+                Some(members::BoxChain::Array)
+            ) =>
+        {
+            return None
+        }
+        _ => {}
+    }
+    if let Some(p) = family_ns(fam, what).and_then(|ns| builtin_proto_tok(m, ns)) {
+        return Some(p);
+    }
+    let w = what?;
+    super::realm_proto_named(w)?;
+    Some(native_proto(m, w.strip_suffix(".prototype").unwrap_or(w)))
+}
+
+/// The builtin whose prototype is family `fam`'s (`what`: its kind).
+fn family_ns(fam: Family, what: Option<&str>) -> Option<BuiltinNs> {
+    match fam {
+        Family::Object => None,
+        Family::Box => match what.map(members::box_chain) {
             Some(members::BoxChain::Array) => Some(BuiltinNs::Array),
             _ => None,
         },
@@ -239,12 +310,7 @@ pub(super) fn family_proto_value(m: &mut Model, fam: Family, what: Option<&str>,
             Some(w) => ns_by_name(w),
             None => None,
         },
-    };
-    let p = match ns.and_then(|ns| builtin_proto_tok(m, ns)) {
-        Some(p) => p,
-        None => native_proto(m, what.unwrap_or("%UnknownPrototype%")),
-    };
-    m.add_tok(dst, p);
+    }
 }
 
 /// `dst` ⊇ member `name` of a primitive or a primitive wrapper whose
@@ -291,20 +357,30 @@ fn wrapper_member(m: &mut Model, protos: &[&str], name: &str, dst: NodeId) {
 /// or `SharedArrayBuffer` (its own prototype, then `Object.prototype`)? The
 /// realm declares those prototypes' string keys exactly and none of them an
 /// `@@iterator`; another symbol key is left undescribed.
-/// Whether a RegExp object's chain lacks key `name`: `RegExp.prototype`
-/// does not own it (`regexp_inherited`; a well-known symbol counts as own)
-/// and no prototype of its realm chain to `null` declares it. ECMA-262
-/// 10.1.8.1 OrdinaryGet: a key on no object of the chain reads `undefined`
-/// (own data fields are the object's field storage, `load_from`; a key a
-/// store wrote onto the chain is `intrinsic_miss`'s).
-fn regexp_member_absent(what: Option<&str>, name: &str) -> bool {
-    what == Some("RegExp")
-        && members::regexp_inherited(name).is_some_and(|p| {
-            matches!(
-                members::realm_chain_find(p, name),
-                members::RealmFind::Absent
-            )
-        })
+/// Whether the chain of a RegExp, URL or URLSearchParams object lacks key
+/// `name`: the object's prototype (`RegExp.prototype`, `URL.prototype`,
+/// `URLSearchParams.prototype`) does not own it (`regexp_inherited`,
+/// `url_inherited`; a well-known symbol counts as own) and no prototype of
+/// its realm chain to `null` declares it. ECMA-262 10.1.8.1 OrdinaryGet: a
+/// key on no object of the chain reads `undefined` (own data fields are the
+/// object's field storage, `load_from`; a key a store wrote onto the chain
+/// is `intrinsic_miss`'s). A URL or URLSearchParams object owns no property
+/// (WHATWG URL 6.1, 6.2; perry's record slots are private keys no program
+/// operation names), so a member its prototype lacks (three.js reading a
+/// texture's `image` off a receiver set that holds a URL) is
+/// `Object.prototype`'s or absent, never an opaque builtin function.
+fn inherited_member_absent(what: Option<&str>, name: &str) -> bool {
+    let inherited = match what {
+        Some("RegExp") => members::regexp_inherited(name),
+        Some(w @ ("URL" | "URLSearchParams")) => members::url_inherited(w, name),
+        _ => None,
+    };
+    inherited.is_some_and(|p| {
+        matches!(
+            members::realm_chain_find(p, name),
+            members::RealmFind::Absent
+        )
+    })
 }
 
 /// The primitive kind of `name` on the chain of a realm-born object
@@ -378,8 +454,13 @@ fn realm_chain_load(
 /// The primitive kind of the realm's own data property `p`; `None` for
 /// any other value.
 fn realm_prim(p: &perry_hir::realm_manifest::RealmOwn) -> Option<u16> {
+    realm_value_prim(p.value)
+}
+
+/// The primitive kind of the realm value `v`; `None` for any other value.
+fn realm_value_prim(v: perry_hir::realm_manifest::RealmOwnValue) -> Option<u16> {
     use perry_hir::realm_manifest::RealmOwnValue as V;
-    Some(match p.value {
+    Some(match v {
         V::Undefined => prim::UNDEF,
         V::Null => prim::NULL,
         V::Boolean => prim::BOOL,
@@ -614,6 +695,81 @@ fn module_object(m: &Model, t: Tok, key: &str) -> Option<BuiltinNs> {
         .and_then(super::node_module)
 }
 
+/// The value of a realm reference to node module object `ns` (a member a
+/// declaration gives as `ref(...)` of a namespace: `node:module._cache`,
+/// `node:inspector.default`): that object. `Module._cache` /
+/// `Module._extensions` (the node:module namespace's and the Module
+/// function's own members alike) are the objects `require.cache` /
+/// `require.extensions` are (runtime `module_cjs_cache_value`,
+/// `module_cjs_extensions_value`, which the CommonJS support module's
+/// install replaces): what the program's require reaches there.
+pub(crate) fn module_object_value(m: &mut Model, ns: BuiltinNs, dst: NodeId) {
+    match ns {
+        BuiltinNs::Module("node:module._cache") => {
+            let _ = require_parts(m);
+            let cache = m.cjs_cache;
+            m.edge(cache, dst);
+        }
+        BuiltinNs::Module("node:module._extensions") => {
+            let _ = require_parts(m);
+            let ext = m.cjs_ext;
+            m.edge(ext, dst);
+        }
+        _ => {
+            let o = m.tok(TokKind::Builtin(ns));
+            m.add_tok(dst, o);
+        }
+    }
+}
+
+/// The realm declaration of a host object or builtin function token whose
+/// own properties the model does not list as fields (a node module object,
+/// a function the realm declares with enumerable own members: the Module
+/// function's statics).
+pub(crate) fn declared_entry(
+    m: &Model,
+    t: Tok,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    if m.unit_mode {
+        return None;
+    }
+    match m.toks[t as usize] {
+        TokKind::Builtin(BuiltinNs::Module(name)) => members::realm_entry(name),
+        TokKind::BuiltinFn(Native::Member { identity, .. }) => members::realm_entry(identity),
+        _ => None,
+    }
+}
+
+/// dst ⊇ the node module objects `t`'s declaration gives as own members
+/// (`declared_entry`; `module_object_value`: `Object.values(Module)` holds
+/// the program's `require.cache`, `Module._cache`). The other own values of
+/// such an object stay what `own_values_of` gives them.
+pub(crate) fn declared_own_module_objects(m: &mut Model, t: Tok, dst: NodeId) {
+    for (_, ns, _) in declared_own_module_members(m, t) {
+        module_object_value(m, ns, dst);
+    }
+}
+
+/// The own members of `t`'s declaration (`declared_entry`) that reference a
+/// node module object: key, that object, and whether the key is enumerable.
+pub(crate) fn declared_own_module_members(
+    m: &Model,
+    t: Tok,
+) -> Vec<(&'static str, BuiltinNs, bool)> {
+    use perry_hir::realm_manifest::RealmOwnValue as V;
+    let Some(e) = declared_entry(m, t) else {
+        return Vec::new();
+    };
+    e.own
+        .iter()
+        .filter(|o| !o.symbol)
+        .filter_map(|o| match o.value {
+            V::Reference(r) => super::node_module(r).map(|ns| (o.key, ns, o.enumerable)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The declared getter (`declared_getter`) of the accessor host object token
 /// `t` holds or inherits under `key` (the realm's `accessor` rows: ordinary
 /// lookup on the object's chain).
@@ -715,7 +871,7 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
         // else `undefined` (ECMA-262 10.1.8.1 OrdinaryGet), never a builtin
         // function the realm does not name.
         Some(Mem::Fn) if !m.unit_mode && m.native_shape(t).is_some() => {
-            family_member(m, members::ns_chain(ns), None, a, dst);
+            family_member(m, Some(t), members::ns_chain(ns), None, a, dst);
             m.add_prim(dst, prim::UNDEF);
             if !locked_chain_read(m, t, a) && !intrinsic_miss(m, a, NativeMiss::Load(dst)) {
                 opaque_member(m, dst);
@@ -886,7 +1042,38 @@ fn declared_global_getter_load(
 /// of `Object.prototype` under the key, and `undefined`. A key a write by
 /// unmodeled code may have made (any key: `STAR_KEY`) reads ⊤, now or on
 /// that write's replay (`NativeMiss::Global`).
+///
+/// GALL: under a key of no shape (`Key::any()`: an unknown String, an
+/// index, an element read) the read is the same set for every site: the
+/// union of every own value of the global object and of `Object.prototype`
+/// under any key. That union is one node of the global object (its
+/// any-key read, as an ordinary object's is its `all_fields` node), filled
+/// once by the rule below and kept complete by the same replays (a global
+/// named later: `global_shaped_replay`; a write by unmodeled code:
+/// `NativeMiss::Global`); each such read is an edge from it. Per site, the
+/// union took one named read of every declared and program global per
+/// receiver token: work (sites x globals) and a successor of every
+/// global's field and G2 store field per site (next.js: 97k work per
+/// element read of a ⊤ receiver, 76% of the widened solve).
 fn global_shaped_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
+    if matches!(key, Key::Any(0)) {
+        let all = match m.global_all {
+            Some(n) => n,
+            None => {
+                let n = m.node_l("global-all");
+                m.global_all = Some(n);
+                global_key_read(m, t, key, n);
+                n
+            }
+        };
+        m.edge(all, dst);
+        return;
+    }
+    global_key_read(m, t, key, dst);
+}
+
+/// `global_shaped_read`'s rule for one destination.
+fn global_key_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
     let mut names: Vec<String> = Vec::new();
     if let Some(s) = m.declarations.named("%Global%", m) {
         for p in &m.declarations.shape(s).properties {
@@ -981,8 +1168,58 @@ fn realm_global_object(m: &Model, n: &str) -> bool {
     n == "navigator" && !m.unit_mode
 }
 
+/// REALMVAL: `n` is an own member of the global object's realm declaration
+/// (`%Global%`, the generated table: fetch_globals.rs `realm_decl!`); any
+/// other name is a program key or inherited from `Object.prototype`.
+fn global_own_declared(n: &str) -> bool {
+    members::realm_entry("%Global%").is_some_and(|e| e.own.iter().any(|p| !p.symbol && p.key == n))
+}
+
 pub fn tok_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
     crate::family_reach::tok(m, t, key);
+    if let Some(n) = namespace_any_read(m, t, key) {
+        m.edge(n, dst);
+        return;
+    }
+    tok_read(m, t, key, dst);
+}
+
+/// MALL: a builtin namespace object's read under a computed key (a node
+/// module object, `process`, `Math`, `Reflect`, `Intl`, ...: an unknown
+/// String, an element read of a value that may be the namespace) is one set
+/// for every site: the union of its declared members the key may spell, its
+/// chain's, what a write there made, and what the program stored under
+/// unknown keys of the global object (G2: a module export equal to a global
+/// a native reads by name). The receiver is the namespace itself, so the set
+/// depends on the namespace and the key only. It is one node of the
+/// namespace per key (as `chain_any_node` is a chain's), filled once by the
+/// rule (`tok_read`) and kept complete by the same replays (a write of a
+/// member: `native_missing`; a global stored later under an unknown key:
+/// `global_any_reads`); each such read is an edge from it. Per site, the
+/// union took a named read of every declared member of the namespace and
+/// its chain per receiver token (next.js: ~550 work per element read of a
+/// value that may be a node module object, 78% of the widened load work).
+/// The global object keeps its own rule (GALL, `global_shaped_read`).
+fn namespace_any_read(m: &mut Model, t: Tok, key: Key) -> Option<NodeId> {
+    let Key::Any(_) = key else {
+        return None;
+    };
+    match m.toks[t as usize] {
+        TokKind::Builtin(BuiltinNs::GlobalThis | BuiltinNs::Other) => return None,
+        TokKind::Builtin(_) => {}
+        _ => return None,
+    }
+    if let Some(&n) = m.namespace_any_reads.get(&(t, key)) {
+        return Some(n);
+    }
+    let n = m.node_l("namespace-any-read");
+    m.namespace_any_reads.insert((t, key), n);
+    tok_read(m, t, key, n);
+    Some(n)
+}
+
+/// `tok_load`'s rule for one destination.
+fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
     // G2: a node module's export equal to a global a native reads by name
     // (`require("url").URL`: perry-runtime static_exports.rs:209 and the
     // others `NATIVE_READ_GLOBALS` lists) is the live global.
@@ -1000,6 +1237,26 @@ pub fn tok_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
         Key::Named(a) => Some(m.atoms[a as usize].clone()),
         Key::Any(_) => None,
     };
+    // PN150 what-if (env PERRY_PN150_INSPECT=1): the `[util.inspect.custom]`
+    // hook key on a node module object or `process` reads as INSPECT-REALM
+    // reads it on an undescribed namespace: absent (perry-runtime
+    // formatting.rs inspect_custom_hook: an own Symbol entry or a program
+    // class vtable slot; no realm object has either), opaque once written.
+    if pn150_inspect()
+        && !m.unit_mode
+        && name.as_deref() == Some(crate::model::INSPECT_CUSTOM_METHOD)
+        && matches!(
+            m.toks[t as usize],
+            TokKind::Builtin(BuiltinNs::Module(_) | BuiltinNs::Process)
+        )
+    {
+        let Key::Named(a) = key else { unreachable!() };
+        if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+            return opaque_member(m, dst);
+        }
+        m.add_prim(dst, prim::UNDEF);
+        return;
+    }
     match m.toks[t as usize].clone() {
         TokKind::Builtin(BuiltinNs::Other) => match name.as_deref() {
             Some(n) => {
@@ -1017,7 +1274,7 @@ pub fn tok_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                     m.load_from(g, g, key, dst);
                 } else if matches!(n, "undefined" | "NaN" | "Infinity") {
                     m.add_prim(dst, prim::NUM | prim::UNDEF);
-                } else if !m.unit_mode && super::native_protocol::sentinel_user_global(m, n) {
+                } else if !m.unit_mode {
                     // S8: a name the realm declares neither on the global
                     // object nor on its chain: the read is [[Get]](globalThis,
                     // n) (ECMA-262 9.1.1.4.6 GetBindingValue of the global
@@ -1025,12 +1282,21 @@ pub fn tok_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                     // ReferenceError, 9.1.1.2.6), as the unresolved name's is
                     // (rule G). In a module a Worker may run, generation adds
                     // the Worker global's native (`gen_expr`, PropertyGet).
+                    // REALMVAL: any other name too (a realm member the arms
+                    // above do not route, a Console method name): the global
+                    // object's [[Get]] reads its declared value.
                     let g = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                     tok_load(m, g, key, dst);
                 } else {
                     m.add_top(dst, |_| format!("global {n}"));
                     m.add_prim(dst, prim::ALL);
                 }
+            }
+            // REALMVAL: a computed name on the sentinel is [[Get]] of the
+            // global object under it (`global_shaped_read`).
+            None if !m.unit_mode => {
+                let g = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
+                tok_load(m, g, key, dst);
             }
             None => {
                 m.add_top(dst, |_| "global[computed]".into());
@@ -1039,7 +1305,7 @@ pub fn tok_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
         },
         TokKind::Builtin(BuiltinNs::GlobalThis) => {
             match name.as_deref() {
-                Some(n) if global_user_key(m, n) => {
+                Some(n) if global_user_key(m, n) || (!m.unit_mode && !global_own_declared(n)) => {
                     let Key::Named(a) = key else { unreachable!() };
                     if super::native_protocol::global_any_names(m, n) {
                         super::native_protocol::global_any_read(m, n, dst);
@@ -1103,8 +1369,28 @@ pub fn tok_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                     }
                     ns_load(m, t, BuiltinNs::GlobalThis, a, dst);
                 }
-                None if matches!(key, Key::Any(s) if s != 0) && !m.unit_mode => {
+                // REALMVAL: a computed key, shaped or not, reads the union of
+                // the declared members and program keys it may spell.
+                None if !m.unit_mode => {
                     global_shaped_read(m, t, key, dst);
+                }
+                // PN151 what-if (env PERRY_PN151_GLOBVAL=1): the global
+                // object's own value properties (ECMA-262 19.1). NaN and
+                // Infinity are numbers, undefined is undefined; all three are
+                // {writable:false, configurable:false} (perry-runtime
+                // global_this/populate.rs:827), so no store changes them.
+                // globalThis/global name the global object itself, plus what
+                // was stored there (declared_global_load).
+                Some("NaN" | "Infinity") if !m.unit_mode => m.add_prim(dst, prim::NUM),
+                Some("undefined") if !m.unit_mode => m.add_prim(dst, prim::UNDEF),
+                Some(n @ ("globalThis" | "global")) if !m.unit_mode => {
+                    declared_global_load(m, t, t, n, dst)
+                }
+                Some(n) if hostval_global(m, t, key, n, dst) => {}
+                // REALMVAL: every member %Global% owns has a value side
+                // (RealmManifest::validate) that an arm above reads.
+                Some(n) if !m.unit_mode => {
+                    unreachable!("REALMVAL: %Global% member `{n}` has no modelled value")
                 }
                 _ => {
                     // A host global, or under a computed key any global: the
@@ -1138,6 +1424,19 @@ pub fn tok_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 m.edge(u, dst);
                 m.add_prim(dst, prim::UNDEF | prim::NULL);
             }
+            // The loader's resolver, a function the realm does not declare.
+            Some("resolve") => {
+                let bf = builtin_fn(m, "require.resolve");
+                m.add_tok(dst, bf);
+            }
+            _ if hostval_load(m, t, "require", key, name.as_deref(), dst) => {}
+            _ if pn151_ruleb_load(m, t, key, name.as_deref(), dst) => {}
+            // REALMVAL: every member the `require` declaration gives has a
+            // value side (RealmManifest::validate) that an arm above reads.
+            _ if !m.unit_mode => unreachable!(
+                "REALMVAL: require member `{}` has no modelled value",
+                name.as_deref().unwrap_or("[computed]")
+            ),
             _ => {
                 let bf = builtin_fn(m, "require.<x>");
                 m.add_tok(dst, bf);
@@ -1194,6 +1493,13 @@ pub fn tok_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                     let Key::Named(a) = key else { unreachable!() };
                     ns_load(m, t, BuiltinNs::Process, a, dst);
                 }
+                _ if hostval_load(m, t, "process", key, name.as_deref(), dst) => {}
+                _ if pn151_ruleb_load(m, t, key, name.as_deref(), dst) => {}
+                // REALMVAL: as `require` above, for the process declaration.
+                _ if !m.unit_mode => unreachable!(
+                    "REALMVAL: process member `{}` has no modelled value",
+                    name.as_deref().unwrap_or("[computed]")
+                ),
                 _ => {
                     m.add_top(dst, |_| {
                         format!("process.{}", name.as_deref().unwrap_or("[computed]"))
@@ -1222,8 +1528,7 @@ pub fn tok_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 if opaque_written(m, t, a, NativeMiss::Load(dst)) {
                     return opaque_member(m, dst);
                 }
-                let o = m.tok(TokKind::Builtin(ns));
-                m.add_tok(dst, o);
+                module_object_value(m, ns, dst);
             }
             // An accessor the object holds or inherits (`performance
             // .timeOrigin`, on `Performance.prototype`) with a declared
@@ -1236,6 +1541,14 @@ pub fn tok_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 }
                 super::effects::getter_load(m, e, t, a, dst);
             }
+            _ if hostval_load(m, t, module, key, name.as_deref(), dst) => {}
+            _ if pn151_ruleb_load(m, t, key, name.as_deref(), dst) => {}
+            // REALMVAL: as `require` above, for the module's namespace
+            // declaration.
+            _ if !m.unit_mode => unreachable!(
+                "REALMVAL: {module} member `{}` has no modelled value",
+                name.as_deref().unwrap_or("[computed]")
+            ),
             _ => {
                 m.add_top(dst, |_| {
                     format!(
@@ -1251,6 +1564,16 @@ pub fn tok_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             if name.as_deref() == Some("prototype") =>
         {
             m.add_prim(dst, prim::UNDEF)
+        }
+        // `Object.prototype`'s methods are builtin functions (10.3, no
+        // `prototype`): under a computed key, their own data (`name`,
+        // `length`) and the members of `Function.prototype`'s chain the key
+        // may spell, as for a builtin function value.
+        TokKind::Builtin(BuiltinNs::ObjectProtoMethod | BuiltinNs::ObjectProtoOwn(_))
+            if name.is_none() =>
+        {
+            m.add_prim(dst, prim::ALL);
+            family_any(m, Some(t), Family::Function, None, key, dst);
         }
         TokKind::Builtin(ns) => match name.as_deref() {
             Some("@@__perry_wk_species")
@@ -1362,6 +1685,18 @@ pub fn tok_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 };
                 m.add_tok(dst, bf);
                 // Final on a `Function.prototype`-only chain (DEC 250).
+                if !locked_chain_read(m, t, a) && !intrinsic_miss(m, a, NativeMiss::Load(dst)) {
+                    opaque_member(m, dst);
+                }
+            }
+            // An accessor the realm declares on `Function.prototype`
+            // (`caller`, `arguments`: always throwing, ECMA-262 10.2.4): no
+            // program function owns the key (17.1: a strict function never
+            // gets one), so the read runs the declared getter on the
+            // function.
+            Some(n) if realm_accessor(m, Family::Function, None, n) => {
+                let Key::Named(a) = key else { unreachable!() };
+                family_member(m, Some(t), Family::Function, None, a, dst);
                 if !locked_chain_read(m, t, a) && !intrinsic_miss(m, a, NativeMiss::Load(dst)) {
                     opaque_member(m, dst);
                 }
@@ -1643,6 +1978,18 @@ pub fn tok_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
         TokKind::ModNs(_) | TokKind::Proto(_) => m.add_prim(dst, prim::UNDEF),
         // A key the native prototype does not define: the chain goes on.
         TokKind::NativeProto(..) if native_skips(m, t, key, NativeMiss::Load(dst)) => {}
+        // A realm constructor's prototype taken as a value
+        // (`realm_proto_value`): what the realm declares on its chain, as an
+        // object that declaration made reads it. A declared getter is no
+        // shared value: it runs per receiver (`realm_proto_getter`).
+        TokKind::NativeProto(..) if super::realm_proto_of(m, t).is_some() => {
+            let born = super::realm_proto_of(m, t).unwrap();
+            match key {
+                Key::Named(a) if super::realm_proto_getter(m, t, a).is_some() => {}
+                Key::Named(a) => family_load(m, t, Family::Opaque, Some(born.name), a, dst),
+                Key::Any(_) => family_any(m, Some(t), Family::Opaque, Some(born.name), key, dst),
+            }
+        }
         // A builtin's prototype object taken as a value (`builtin_proto_tok`):
         // its described members, as a receiver of its family reads them.
         TokKind::NativeProto(_, ns) if ns.and_then(proto_family).is_some() => {
@@ -1668,11 +2015,30 @@ pub fn tok_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
         TokKind::BuiltinFn(_) | TokKind::Bound(_) => {
             m.add_prim(dst, prim::ALL);
             family_any(m, Some(t), Family::Function, None, key, dst);
+            // A node module object its declaration gives as an own member
+            // under a name the key may spell (the Module function's static
+            // `_cache`: the program's require cache).
+            for (k, ns, _) in declared_own_module_members(m, t) {
+                if m.key_may_name_str(key, k) {
+                    module_object_value(m, ns, dst);
+                }
+            }
         }
         TokKind::NativeProto(..) => {
             let bf = builtin_fn(m, "native proto / builtin fn computed key");
             m.add_tok(dst, bf);
             m.add_prim(dst, prim::ALL);
+            // Rule OPROTO: a prototype the model does not describe answers
+            // its own reads (no other token stands for it): any member, and
+            // what a write onto a builtin prototype stored under the key.
+            match key {
+                Key::Named(a) => {
+                    if !intrinsic_miss(m, a, NativeMiss::Load(dst)) {
+                        opaque_member(m, dst);
+                    }
+                }
+                Key::Any(_) => any_written(m, dst),
+            }
             // A function's `constructor` is the Function constructor (E14);
             // a native prototype's is its native class (the builtin
             // function above).
@@ -1684,11 +2050,9 @@ pub fn tok_load(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             }
         }
         TokKind::Top => {}
-        // PROXY2: only `solve/proxy.rs` models a Proxy: today's path.
-        TokKind::Proxy(p) => {
-            m.proxy_degrade(p, "family read");
-            m.add_tok(dst, TOP);
-        }
+        // A read of `key` off the Proxy itself: its [[Get]] (10.5.8, the
+        // `get` trap and the forward), with the Proxy as the receiver.
+        TokKind::Proxy(p) => m.proxy_get_into(p, key, NO_NODE, dst),
     }
 }
 
@@ -1723,6 +2087,7 @@ fn object_proto_method_value(m: &mut Model, a: Atom, dst: NodeId) {
 /// (DECISIONS 213). A site builtin object's chain (a typed array's ...)
 /// under a computed key stays `tok_load`'s.
 pub fn chain_load(m: &mut Model, of: Tok, q: Tok, key: Key, dst: NodeId) {
+    let q = super::chain_link(m, of, q);
     crate::family_reach::chain(m, of, q, key);
     if let (TokKind::Builtin(ns), Key::Named(a)) = (m.toks[q as usize].clone(), key) {
         if namespace_getter_load(m, of, q, ns, a, dst) {
@@ -1814,4 +2179,317 @@ pub fn declared_setter_store(m: &mut Model, t: Tok, key: Key, src: NodeId) {
     if let Some(e) = super::effects::declared_setter(what, &name) {
         super::effects::setter_store(m, e, t, src);
     }
+}
+
+fn pn150_inspect() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("PERRY_PN150_INSPECT").is_some_and(|v| v == "1"))
+}
+
+pub(crate) fn pn151_diag() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("PERRY_PN151_DIAG").is_some_and(|v| v == "1"))
+}
+
+/// PN151 diagnostic: print each (arm, name) once.
+pub(crate) fn pn151_note(arm: &str, n: &str) {
+    if !pn151_diag() {
+        return;
+    }
+    static SEEN: std::sync::Mutex<Option<std::collections::HashSet<String>>> =
+        std::sync::Mutex::new(None);
+    let k = format!("{arm} {n}");
+    let mut g = SEEN.lock().unwrap();
+    if g.get_or_insert_with(Default::default).insert(k.clone()) {
+        eprintln!("PN151DIAG {k}");
+    }
+}
+
+/// PN151 what-if Rule B (env PERRY_PN151_RULEB=1): a node module object or
+/// `process` is described by its realm declaration (realm-v1.json, dumped
+/// from the runtime; its shape lists own and inherited keys). A named key
+/// the declaration lacks is absent: `undefined`, or what a write of the key
+/// stored (`opaque_written`). A computed key reads each declared key it may
+/// spell by name, plus any written key (`STAR_KEY`), plus `undefined`. A key
+/// the declaration has but no arm models stays today's ⊤ (returns false).
+fn pn151_ruleb_load(m: &mut Model, t: Tok, key: Key, name: Option<&str>, dst: NodeId) -> bool {
+    if m.unit_mode || m.native_shape(t).is_none() {
+        return false;
+    }
+    match key {
+        Key::Named(a) => {
+            if m.native_property(t, name.expect("named")).is_some() {
+                return false;
+            }
+            if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+                opaque_member(m, dst);
+            } else {
+                m.add_prim(dst, prim::UNDEF);
+            }
+            true
+        }
+        Key::Any(_) => {
+            let names: Vec<String> = m
+                .native_shape(t)
+                .expect("checked")
+                .properties
+                .iter()
+                .map(|p| match p.key.strip_prefix("@@") {
+                    Some(wk) => format!("{WK_PREFIX}{wk}"),
+                    None => p.key.to_string(),
+                })
+                .filter(|n| !Model::proto_link(n) && m.key_may_name_str(key, n))
+                .collect();
+            for n in names {
+                let a = m.atom(&n);
+                tok_load(m, t, Key::Named(a), dst);
+            }
+            let star = m.atom(crate::STAR_KEY);
+            if opaque_written(m, t, star, NativeMiss::Load(dst)) {
+                opaque_member(m, dst);
+            }
+            m.add_prim(dst, prim::UNDEF);
+            true
+        }
+    }
+}
+
+/// HOSTVAL what-if (env PERRY_HOSTVAL=1): a member of a host object the
+/// runtime makes reads the value the runtime's realm declaration gives it
+/// (realm-v1.json, generated from the `realm_decl!` sites of the runtime
+/// source: `process` at perry-runtime object/native_module.rs:860). A data
+/// member is a primitive of its declared kind, another declared namespace
+/// object (`process.stdout`), or a declared native function; a write of the
+/// key (`opaque_written`) makes the read opaque. On a namespace the model has
+/// no shape for (`process.stdout`, `Temporal.Now`), a key its declaration
+/// chain lacks reads `undefined` (10.1.8.1) and a computed key reads every
+/// declared key it may spell. An accessor without declared effects and a
+/// runtime-computed value (`target(process.arch)`) stay unknown.
+fn hostval_load(
+    m: &mut Model,
+    t: Tok,
+    owner: &str,
+    key: Key,
+    name: Option<&str>,
+    dst: NodeId,
+) -> bool {
+    if m.unit_mode {
+        return false;
+    }
+    let Some(e) = members::realm_entry(owner) else {
+        return false;
+    };
+    let shapeless = m.native_shape(t).is_none();
+    match key {
+        Key::Named(a) => hostval_member(m, t, e, a, name.expect("named"), shapeless, dst),
+        Key::Any(_) if shapeless => {
+            let mut keys = Vec::new();
+            let mut at = Some(e);
+            while let Some(d) = at {
+                for o in d.own {
+                    if !o.symbol && !Model::proto_link(o.key) && m.key_may_name_str(key, o.key) {
+                        keys.push(o.key);
+                    }
+                }
+                at = d.proto.and_then(members::realm_entry);
+            }
+            for k in keys {
+                let a = m.atom(k);
+                tok_load(m, t, Key::Named(a), dst);
+            }
+            let star = m.atom(crate::STAR_KEY);
+            if opaque_written(m, t, star, NativeMiss::Load(dst)) {
+                opaque_member(m, dst);
+            }
+            m.add_prim(dst, prim::UNDEF);
+            true
+        }
+        Key::Any(_) => false,
+    }
+}
+
+fn hostval_member(
+    m: &mut Model,
+    t: Tok,
+    e: &'static perry_hir::realm_manifest::RealmEntry,
+    a: Atom,
+    n: &str,
+    absent_ok: bool,
+    dst: NodeId,
+) -> bool {
+    use perry_hir::realm_manifest::{RealmKind as K, RealmOwnValue as V};
+    let (o, holder) = match members::realm_chain_find(e, n) {
+        members::RealmFind::Absent if absent_ok => (None, None),
+        members::RealmFind::Absent => return false,
+        members::RealmFind::Own(o, at) => (Some(o), Some(at)),
+    };
+    // `__proto__` reached on the chain at `Object.prototype` is its
+    // accessor (ECMA-262 B.2.2.1.1), whose getter returns the receiver's
+    // [[Prototype]]: the prototype the realm declares for this object
+    // (`RealmEntry::proto`), `null` where it declares none.
+    if n == "__proto__"
+        && holder.is_some_and(|h| h.name == "Object.prototype")
+        && matches!(o.map(|o| &o.value), Some(V::Accessor { .. }))
+    {
+        if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+            opaque_member(m, dst);
+        } else {
+            realm_proto_value(m, e.proto, dst);
+        }
+        return true;
+    }
+    // An accessor the object holds or inherits whose getter the realm
+    // declares with its effects (`process.allowedNodeEnvironmentFlags
+    // .size`: `Set.prototype.size.<get>`, `returns(prim(num))`): the
+    // declared result on this object.
+    if let Some(perry_hir::realm_manifest::RealmOwn {
+        value: V::Accessor { get: Some(g), .. },
+        ..
+    }) = o
+    {
+        let declared = g
+            .strip_suffix(".<get>")
+            .and_then(|g| g.rsplit_once('.'))
+            .and_then(|(proto, k)| super::effects::declared_getter(proto, k));
+        if let Some(getter) = declared {
+            if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+                opaque_member(m, dst);
+            } else {
+                super::effects::getter_load(m, getter, t, a, dst);
+            }
+            return true;
+        }
+    }
+    let model: Option<Tok> = match o {
+        None => None,
+        Some(o) if realm_prim(o).is_some() => None,
+        Some(o) => match o.value {
+            V::Reference(r) => match members::realm_entry(r).map(|d| (d.kind, d.name)) {
+                Some((K::Namespace, name)) => {
+                    Some(m.tok(TokKind::Builtin(BuiltinNs::Module(name))))
+                }
+                Some((K::Function | K::Method | K::Constructor, name)) => {
+                    Some(m.tok(TokKind::BuiltinFn(Native::Member {
+                        identity: name,
+                        holder: None,
+                    })))
+                }
+                _ => return false,
+            },
+            _ => return false,
+        },
+    };
+    if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+        opaque_member(m, dst);
+        return true;
+    }
+    pn151_note("hostval", n);
+    match (o, model) {
+        (None, _) => m.add_prim(dst, prim::UNDEF),
+        (Some(_), Some(tok)) => match m.toks[tok as usize] {
+            TokKind::Builtin(ns @ BuiltinNs::Module(_)) => module_object_value(m, ns, dst),
+            _ => m.add_tok(dst, tok),
+        },
+        (Some(o), None) => m.add_prim(dst, realm_prim(o).expect("prim")),
+    }
+    true
+}
+
+/// The realm's name of a member the Worker global holds beside the main
+/// realm's global members (`%WorkerGlobal%.<name>`, perry-stdlib
+/// worker_threads/worker_surface.rs `install_web_worker_globals`).
+pub const WORKER_GLOBAL_PREFIX: &str = "%WorkerGlobal%.";
+
+/// S8 in a module a Worker may run: what the Worker global's own member
+/// `n` holds, beside [[Get]] on the main realm's global object (the caller's
+/// load). The realm declares each member the runtime installs on the
+/// Worker's global object, by its full name: a native (`postMessage`,
+/// `addEventListener`, `removeEventListener`, `close`: that function
+/// value, `Native::Member` of its realm name), `self` (an alias of the
+/// global object itself) and the handlers' first value (`onmessage`:
+/// `null`). A name it does not declare adds nothing: the Worker global is
+/// the main realm's global object there. A write under the key by code
+/// the model does not see (now, or later in the solve: the replay) is the
+/// opaque member instead; a program store is read by the caller's load.
+pub fn worker_global_member(m: &mut Model, n: &str, dst: NodeId) {
+    use perry_hir::realm_manifest::RealmKind as K;
+    let Some(e) = members::realm_entry(&format!("{WORKER_GLOBAL_PREFIX}{n}")) else {
+        return;
+    };
+    let g = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
+    let a = m.atom(n);
+    if opaque_written(m, g, a, NativeMiss::Load(dst)) {
+        opaque_member(m, dst);
+        return;
+    }
+    match (e.kind, e.value) {
+        (K::Function | K::Method, _) => {
+            let t = m.tok(TokKind::BuiltinFn(Native::Member {
+                identity: e.name,
+                holder: None,
+            }));
+            m.add_tok(dst, t);
+        }
+        (K::Alias, _) if e.births == ["%Global%"] => m.add_tok(dst, g),
+        (K::Constant, Some(v)) => {
+            match realm_value_prim(v) {
+                Some(p) => m.add_prim(dst, p),
+                None => unreachable!("REALMVAL: {} holds no primitive ({v:?})", e.name),
+            }
+        }
+        _ => unreachable!("REALMVAL: Worker global member {} has no modelled value", e.name),
+    }
+}
+
+/// The value of a realm object's [[Prototype]] named `proto` (a realm
+/// entry name: `Object.prototype`, `EventEmitter.prototype`): that
+/// builtin's prototype object as the model holds it (the tokens of
+/// `family_proto_value`), `null` for none.
+fn realm_proto_value(m: &mut Model, proto: Option<&str>, dst: NodeId) {
+    let Some(p) = proto else {
+        m.add_prim(dst, prim::NULL);
+        return;
+    };
+    let tok = realm_proto_tok(m, p);
+    m.add_tok(dst, tok);
+}
+
+/// Rule OPROTO: the token of the intrinsic prototype a realm entry name
+/// (`Object.prototype`, `Array.prototype`, `EventEmitter.prototype`)
+/// denotes: `ObjectProto` for %Object.prototype% only, a described
+/// builtin's `builtin_proto_tok`, else the native prototype token of its
+/// constructor's name (one object, one token).
+pub(crate) fn realm_proto_tok(m: &mut Model, p: &str) -> Tok {
+    let base = p.strip_suffix(".prototype").unwrap_or(p);
+    match base {
+        "Object" => m.tok(TokKind::ObjectProto),
+        _ => match ns_by_name(base).and_then(|ns| builtin_proto_tok(m, ns)) {
+            Some(t) => t,
+            None => native_proto(m, base),
+        },
+    }
+}
+
+/// HOSTVAL on the global object: an own member the `%Global%` declaration
+/// gives a modelled value (`hostval_member`), and `__proto__` (the
+/// `Object.prototype.__proto__` getter, ECMA-262 B.2.2.1.1), which on the
+/// global object reads its [[Prototype]]: `Object.prototype` (realm dump
+/// `$global.prototype`, realm-dumps/full.jsonl), unless written.
+fn hostval_global(m: &mut Model, t: Tok, key: Key, n: &str, dst: NodeId) -> bool {
+    if m.unit_mode {
+        return false;
+    }
+    let Key::Named(a) = key else { return false };
+    if n == "__proto__" {
+        if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+            opaque_member(m, dst);
+        } else {
+            family_proto_value(m, Family::Object, None, dst);
+        }
+        return true;
+    }
+    let Some(e) = members::realm_entry("%Global%") else {
+        return false;
+    };
+    hostval_member(m, t, e, a, n, false, dst)
 }

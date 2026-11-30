@@ -197,8 +197,6 @@ pub(super) fn try_compile(
         bundle_id: None,
         is_dylib: false,
         codegen_cache_stats: None,
-        link_cache_stats: None,
-        build_cache_stats: None,
     }))
 }
 

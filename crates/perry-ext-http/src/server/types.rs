@@ -12,7 +12,7 @@ pub const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 pub const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
 
 // Runtime symbols not yet wrapped by perry-ffi — declared locally.
-extern "C" {
+unsafe extern "C" {
     pub fn js_promise_run_microtasks() -> i32;
     /// #6710 — clear every per-handle JS-property side table (string expando +
     /// symbol props/attrs/accessors) for a recycled handle id, so a reused
@@ -69,20 +69,22 @@ pub struct Promise {
 /// returned `default_port` for `listen(0)` so user code that asked for
 /// ephemeral binding ended up clashing on the default 3000 / 8080.
 pub unsafe fn extract_port(opts: f64, default_port: u16) -> u16 {
-    let v = JsValue::from_bits(opts.to_bits());
-    if v.is_pointer() {
-        return options_json(v)
-            .as_ref()
-            .and_then(json_port)
-            .unwrap_or(default_port);
-    }
-    if v.is_number() {
-        let n = v.to_number();
-        if n.is_finite() && n >= 0.0 && n <= u16::MAX as f64 {
-            return n as u16;
+    unsafe {
+        let v = JsValue::from_bits(opts.to_bits());
+        if v.is_pointer() {
+            return options_json(v)
+                .as_ref()
+                .and_then(json_port)
+                .unwrap_or(default_port);
         }
+        if v.is_number() {
+            let n = v.to_number();
+            if n.is_finite() && n >= 0.0 && n <= u16::MAX as f64 {
+                return n as u16;
+            }
+        }
+        default_port
     }
-    default_port
 }
 
 /// `JSON.stringify(opts)` parsed back. The stringify ALLOCATES (it can
@@ -160,28 +162,30 @@ impl ListenArgs {
     /// must move it onto a scanned holder, which does not allocate — and only
     /// then resolve `opts`, whose stringify can collect.
     pub unsafe fn settle(self, park_callback: impl FnOnce(i64), default_port: u16) -> ListenTarget {
-        if self.callback != 0 {
-            park_callback(self.callback);
-        }
-        let v = JsValue::from_bits(self.opts.to_bits());
-        let (port, opts_host) = if v.is_pointer() {
-            let parsed = options_json(v);
-            (
-                parsed.as_ref().and_then(json_port).unwrap_or(default_port),
-                parsed.as_ref().and_then(json_host),
-            )
-        } else {
-            let host = (v.is_string() || v.is_short_string())
-                .then(|| jsvalue_to_owned_string(self.opts))
-                .flatten();
-            (extract_port(self.opts, default_port), host)
-        };
-        ListenTarget {
-            port,
-            host: self
-                .host
-                .or(opts_host)
-                .unwrap_or_else(|| "0.0.0.0".to_string()),
+        unsafe {
+            if self.callback != 0 {
+                park_callback(self.callback);
+            }
+            let v = JsValue::from_bits(self.opts.to_bits());
+            let (port, opts_host) = if v.is_pointer() {
+                let parsed = options_json(v);
+                (
+                    parsed.as_ref().and_then(json_port).unwrap_or(default_port),
+                    parsed.as_ref().and_then(json_host),
+                )
+            } else {
+                let host = (v.is_string() || v.is_short_string())
+                    .then(|| jsvalue_to_owned_string(self.opts))
+                    .flatten();
+                (extract_port(self.opts, default_port), host)
+            };
+            ListenTarget {
+                port,
+                host: self
+                    .host
+                    .or(opts_host)
+                    .unwrap_or_else(|| "0.0.0.0".to_string()),
+            }
         }
     }
 }
@@ -202,53 +206,57 @@ impl ListenArgs {
 /// `args_array` must be `0`/null or a live, forwarding-resolved, GC-managed
 /// Perry-runtime `ArrayHeader`. Borrowed values use `parse_listen_values`.
 pub unsafe fn parse_listen_args(args_array: i64) -> ListenArgs {
-    let arr_ptr = args_array as *const ArrayHeader;
-    if arr_ptr.is_null() {
-        return parse_listen_values(std::iter::empty());
+    unsafe {
+        let arr_ptr = args_array as *const ArrayHeader;
+        if arr_ptr.is_null() {
+            return parse_listen_values(std::iter::empty());
+        }
+        // Codegen passes a clean raw pointer; reject a stray NaN-boxed value
+        // rather than dereferencing tag bits as an address.
+        if (args_array as u64) >> 48 != 0 {
+            return parse_listen_values(std::iter::empty());
+        }
+        let len = (*arr_ptr).length as usize;
+        parse_listen_values(
+            (0..len).map(|i| f64::from_bits(perry_ffi::js_array_get(arr_ptr, i as u32).bits())),
+        )
     }
-    // Codegen passes a clean raw pointer; reject a stray NaN-boxed value
-    // rather than dereferencing tag bits as an address.
-    if (args_array as u64) >> 48 != 0 {
-        return parse_listen_values(std::iter::empty());
-    }
-    let len = (*arr_ptr).length as usize;
-    parse_listen_values(
-        (0..len).map(|i| f64::from_bits(perry_ffi::js_array_get(arr_ptr, i as u32).bits())),
-    )
 }
 
 /// Resolve listen overloads from values, without requiring an array container.
 /// Dynamic handle dispatch already has a borrowed argument slice; it must not
 /// disguise stack storage as a managed `ArrayHeader` (#10137).
 pub(super) unsafe fn parse_listen_values(values: impl IntoIterator<Item = f64>) -> ListenArgs {
-    let mut out = ListenArgs {
-        opts: f64::from_bits(TAG_UNDEFINED),
-        host: None,
-        callback: 0,
-    };
-    for (i, value) in values.into_iter().enumerate() {
-        let bits = value.to_bits();
-        let v = JsValue::from_bits(bits);
-        // The completion callback is the (single) function argument — match it
-        // by value type, not position, so it's picked up wherever it floats.
-        let is_callback = js_value_is_closure(bits as i64) != 0;
-        if is_callback {
-            out.callback = (bits & PTR_MASK) as i64;
-            continue;
-        }
-        if i == 0 {
-            // port / options / path.
-            out.opts = f64::from_bits(bits);
-            continue;
-        }
-        if v.is_string() || v.is_short_string() {
-            if let Some(s) = jsvalue_to_owned_string(f64::from_bits(bits)) {
-                out.host = Some(s);
+    unsafe {
+        let mut out = ListenArgs {
+            opts: f64::from_bits(TAG_UNDEFINED),
+            host: None,
+            callback: 0,
+        };
+        for (i, value) in values.into_iter().enumerate() {
+            let bits = value.to_bits();
+            let v = JsValue::from_bits(bits);
+            // The completion callback is the (single) function argument — match it
+            // by value type, not position, so it's picked up wherever it floats.
+            let is_callback = js_value_is_closure(bits as i64) != 0;
+            if is_callback {
+                out.callback = (bits & PTR_MASK) as i64;
+                continue;
             }
+            if i == 0 {
+                // port / options / path.
+                out.opts = f64::from_bits(bits);
+                continue;
+            }
+            if v.is_string() || v.is_short_string() {
+                if let Some(s) = jsvalue_to_owned_string(f64::from_bits(bits)) {
+                    out.host = Some(s);
+                }
+            }
+            // A numeric backlog (or anything else) at i > 0 is ignored.
         }
-        // A numeric backlog (or anything else) at i > 0 is ignored.
+        out
     }
-    out
 }
 
 /// Read a NaN-boxed JsValue as an owned String. Used for both
@@ -383,9 +391,10 @@ pub(crate) fn read_string_header_bytes(ptr: *mut StringHeader) -> Option<Vec<u8>
     read_bytes(handle).map(<[u8]>::to_vec)
 }
 
+// _force_*_link: references js_promise_reason to force its link; nothing calls it
 #[allow(dead_code)]
 pub(crate) unsafe fn _force_promise_reason_link(p: *mut Promise) -> f64 {
-    js_promise_reason(p)
+    unsafe { js_promise_reason(p) }
 }
 
 #[cfg(test)]
@@ -431,11 +440,13 @@ mod tests {
     // `NA_VARARGS` arg kind hands `js_node_http_server_listen` /
     // `parse_listen_args`.
     unsafe fn make_args(vals: &[JsValue]) -> i64 {
-        let mut arr = perry_ffi::js_array_alloc(vals.len() as u32);
-        for v in vals {
-            arr = perry_ffi::js_array_push(arr, *v);
+        unsafe {
+            let mut arr = perry_ffi::js_array_alloc(vals.len() as u32);
+            for v in vals {
+                arr = perry_ffi::js_array_push(arr, *v);
+            }
+            arr as i64
         }
-        arr as i64
     }
 
     #[test]

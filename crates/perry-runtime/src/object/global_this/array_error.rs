@@ -63,7 +63,7 @@ pub(in crate::object) unsafe fn has_own_property_call(target: f64, args: &[f64])
 /// construction aliases.
 // Codegen names this body by its symbol to dispatch `f.call(..)` on the
 // value found (`emit_call_lane`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn js_function_prototype_call_body(
     _closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
@@ -339,7 +339,7 @@ pub(crate) extern "C" fn date_prototype_to_string_thunk(
 // Codegen names this body by its symbol: `hasOwnProperty.call(o, k)` that
 // found this body and `Function.prototype.call`'s enters
 // `js_object_prototype_has_own_property_call` (`emit_call_lane`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub(crate) extern "C" fn object_prototype_has_own_property_thunk(
     _closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
@@ -426,9 +426,21 @@ pub(crate) extern "C" fn error_prototype_to_string_thunk(
         );
     }
 
-    let name = error_to_string_property(this_value, b"name", "Error");
-    let message = error_to_string_property(this_value, b"message", "");
-    let result = if name.is_empty() {
+    // Each property read allocates its key; the receiver is re-read after it.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let this = scope.root_nanbox_f64(this_value);
+    // Node's internal errors override `toString` with `Name [CODE]: message`.
+    let gc_header = unsafe { raw.sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader };
+    let code = if unsafe { (*gc_header).obj_type } == crate::gc::GC_TYPE_ERROR {
+        crate::node_submodules::error_code_for_error(raw.cast())
+    } else {
+        None
+    };
+    let name = error_to_string_property(this.get_nanbox_f64(), b"name", "Error");
+    let message = error_to_string_property(this.get_nanbox_f64(), b"message", "");
+    let result = if let Some(code) = code {
+        format!("{name} [{code}]: {message}")
+    } else if name.is_empty() {
         message
     } else if message.is_empty() {
         name
@@ -586,10 +598,6 @@ pub(crate) unsafe fn generic_array_like_to_vec(args_array: f64) -> Vec<f64> {
     // Spec `ToLength` runs `ToIntegerOrInfinity`, which itself runs
     // `ToNumber` — and `ToNumber(BigInt)` is a `TypeError`, not an implicit
     // narrowing conversion (test262 length-property-is-bigint-value).
-    // `js_number_coerce` doesn't special-case BigInt, so reject it here first.
-    if JSValue::from_bits(len_val.to_bits()).is_bigint() {
-        throw_type_error_message(b"Cannot convert a BigInt value to a number");
-    }
     let len_num = crate::builtins::js_number_coerce(len_val);
     let len = if len_num.is_nan() {
         0
@@ -620,7 +628,7 @@ pub(crate) unsafe fn generic_array_like_to_vec(args_array: f64) -> Vec<f64> {
 }
 
 /// Codegen entry for a statically known proxy's `call` / `apply` invocation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_function_apply_proxy(
     target: f64,
     receiver: f64,
@@ -657,7 +665,7 @@ pub(crate) unsafe fn function_apply_proxy(target: f64, receiver: f64, args_array
 
 // Codegen names this body by its symbol to dispatch `f.apply(..)` on the
 // value found (`emit_apply_lane`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub(crate) extern "C" fn function_prototype_apply_thunk(
     _closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,

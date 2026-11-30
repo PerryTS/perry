@@ -201,6 +201,7 @@ fn an_opaque_test_receiver_is_counted_separately() {
 fn a_record_use_inside_a_closure_rejects() {
     let mut body = cc_body();
     body.push(Stmt::Expr(Expr::Closure {
+        type_params: Vec::new(),
         byte_offset: 0,
         func_id: 1,
         params: vec![],
@@ -563,14 +564,14 @@ fn the_lowering_is_on_by_default_and_zero_opts_out() {
     // These mutate process-wide state, so they live in one test rather than
     // three; `cargo test` runs test fns concurrently and separate tests would
     // race on the same variable.
-    std::env::remove_var("PERRY_SEGVIEW");
+    unsafe { std::env::remove_var("PERRY_SEGVIEW") };
     assert!(
         segview_lowering_enabled(),
         "unset must mean ON — that is what 'default on' means"
     );
-    std::env::set_var("PERRY_SEGVIEW", "0");
+    unsafe { std::env::set_var("PERRY_SEGVIEW", "0") };
     assert!(!segview_lowering_enabled(), "`0` is the opt-out");
-    std::env::set_var("PERRY_SEGVIEW", "1");
+    unsafe { std::env::set_var("PERRY_SEGVIEW", "1") };
     assert!(segview_lowering_enabled(), "`1` stays on");
-    std::env::remove_var("PERRY_SEGVIEW");
+    unsafe { std::env::remove_var("PERRY_SEGVIEW") };
 }

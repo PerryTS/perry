@@ -110,10 +110,12 @@ pub(crate) fn dispatch_text(url: String, promise_ptr: usize) {
     let (url, method) = (spec.url.clone(), spec.method.clone());
     let sink = Sink {
         ctx: promise_ptr,
+        on_start: None,
         on_head: None,
         capacity: None,
         on_chunk: None,
         on_done: settle_text,
+        alive: None,
     };
     if let Err(declined) = turnloop_client::submit(spec, sink) {
         turnloop_client::note_declined();
@@ -151,10 +153,12 @@ pub(crate) fn dispatch_stream(
     let (url, method) = (spec.url.clone(), spec.method.clone());
     let sink = Sink {
         ctx: stream_id,
+        on_start: None,
         on_head: Some(stream_head),
         capacity: None,
         on_chunk: Some(stream_chunk),
         on_done: stream_done,
+        alive: None,
     };
     if let Err(declined) = turnloop_client::submit(spec, sink) {
         turnloop_client::note_declined();
@@ -230,17 +234,20 @@ pub(crate) fn dispatch(dispatch: FetchDispatch, promise_ptr: usize) {
         abort_key: dispatch.abort_key,
     };
     let (url, method) = (spec.url.clone(), spec.method.clone());
-    let stream = crate::streams::alloc_native_readable(
+    let (stream, ctx) = crate::streams::alloc_native_readable(
         promise_ptr as *mut perry_runtime::Promise,
         turnloop_client::resume_source,
         turnloop_client::cancel_source,
+        None,
     );
     let sink = Sink {
-        ctx: stream,
+        ctx,
+        on_start: Some(bind_dropped_consumers),
         on_head: Some(response_head),
         capacity: Some(crate::streams::native_capacity),
         on_chunk: Some(response_chunk),
         on_done: response_done,
+        alive: Some(crate::streams::native_alive),
     };
     if let Err(declined) = turnloop_client::submit(spec, sink) {
         turnloop_client::note_declined();
@@ -248,14 +255,22 @@ pub(crate) fn dispatch(dispatch: FetchDispatch, promise_ptr: usize) {
         let rejection = Rejection::for_declined(declined, &url, &method);
         queue_deferred_resolution(promise_ptr, false, move || rejection.into_js_bits());
         unsafe {
-            crate::streams::js_readable_stream_controller_close(crate::streams::controller_value(
-                stream,
-            ));
+            crate::streams::js_readable_stream_controller_close(stream.controller_value());
         }
+        crate::streams::release_native(ctx);
     }
 }
 
-fn response_head(stream: usize, response: &ResponseOut) {
+/// Runs on the engine that holds the exchange, which for a posted submission
+/// is the agent's owner rather than the dispatching thread.
+fn bind_dropped_consumers(ctx: usize) {
+    crate::streams::bind_native_dropped(ctx, turnloop_client::dropped_consumers());
+}
+
+fn response_head(ctx: usize, response: &ResponseOut) {
+    let Some(stream) = crate::streams::native_stream(ctx) else {
+        return;
+    };
     let Some(promise) = crate::streams::take_native_promise(stream) else {
         return;
     };
@@ -282,21 +297,33 @@ fn response_head(stream: usize, response: &ResponseOut) {
             .into(),
             url: response.final_url.clone(),
             redirected: response.redirected,
-            cached_headers_id: None,
-            cached_body_stream_id: response.body_present.then_some(stream),
-            body_stream_id: response.body_present.then_some(stream),
+            cached_headers: 0,
+            cached_body_stream: response.body_present.then_some(stream.bits()),
+            body_stream: response.body_present.then_some(stream.bits()),
         },
     );
     queue_promise_resolution(promise as usize, true, handle_to_f64(id).to_bits());
 }
 
-fn response_chunk(stream: usize, bytes: &[u8]) {
+fn response_chunk(ctx: usize, bytes: &[u8]) {
+    let Some(stream) = crate::streams::native_stream(ctx) else {
+        return;
+    };
     unsafe {
         crate::streams::native_enqueue(stream, bytes);
     }
 }
 
-fn response_done(stream: usize, outcome: Outcome) {
+/// The producer's last callback: settle the stream (when it still lives),
+/// then release the sink context.
+fn response_done(ctx: usize, outcome: Outcome) {
+    if let Some(stream) = crate::streams::native_stream(ctx) {
+        response_settle(stream, outcome);
+    }
+    crate::streams::release_native(ctx);
+}
+
+fn response_settle(stream: crate::streams::RsRef, outcome: Outcome) {
     if let Some(promise) = crate::streams::take_native_promise(stream) {
         match outcome {
             Outcome::Err(error) if error.aborted => {
@@ -309,18 +336,14 @@ fn response_done(stream: usize, outcome: Outcome) {
             Outcome::Ok(_) => unreachable!("success requires a final head"),
         }
         unsafe {
-            crate::streams::js_readable_stream_controller_close(crate::streams::controller_value(
-                stream,
-            ));
+            crate::streams::js_readable_stream_controller_close(stream.controller_value());
         }
         return;
     }
     unsafe {
         match outcome {
             Outcome::Ok(_) => {
-                crate::streams::js_readable_stream_controller_close(
-                    crate::streams::controller_value(stream),
-                );
+                crate::streams::js_readable_stream_controller_close(stream.controller_value());
             }
             Outcome::Err(error) => {
                 let bits = if error.aborted {
@@ -329,7 +352,7 @@ fn response_done(stream: usize, outcome: Outcome) {
                     failure_for(error).into_body_error_bits()
                 };
                 crate::streams::js_readable_stream_controller_error(
-                    crate::streams::controller_value(stream),
+                    stream.controller_value(),
                     f64::from_bits(bits),
                 );
             }

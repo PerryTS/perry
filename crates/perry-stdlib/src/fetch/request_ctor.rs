@@ -12,7 +12,7 @@ use super::*;
 /// All `*const StringHeader` arguments must be null or valid string headers;
 /// `headers_handle` must be 0 or a live Headers registry id. Called only from
 /// codegen-emitted FFI.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_request_new(
     url_ptr: *const StringHeader,
     method_ptr: *const StringHeader,
@@ -75,7 +75,7 @@ pub unsafe extern "C" fn js_request_new(
     // real Blob / buffer / string body is untouched. Mirrors the #5437 fix already
     // in `js_response_body_init_ptr` (the Response twin), which falls through via
     // `or_else` rather than if/else.
-    let pending_stream_id = take_pending_fetch_body_stream_id();
+    let pending_stream_id = take_pending_fetch_body_stream();
     let form_data_body = body_metadata::serialize_form_data(body_ptr as usize);
     let form_data_content_type = form_data_body
         .as_ref()
@@ -103,17 +103,7 @@ pub unsafe extern "C" fn js_request_new(
         None => (non_stream_body, None),
     };
     let body_error = body_error.map(|error| scope.root_nanbox_f64(error));
-    let headers_id_in = handle_id(headers_handle);
-    let mut headers = if headers_id_in != 0 {
-        HEADERS_REGISTRY
-            .lock()
-            .unwrap()
-            .get(&headers_id_in)
-            .map(|record| record.store.clone())
-            .unwrap_or_default()
-    } else {
-        HeadersStore::default()
-    };
+    let mut headers = headers::headers_store_of(headers_handle).unwrap_or_default();
     if let Some(content_type) = form_data_content_type {
         if !headers.has("content-type") {
             headers.set("content-type", &content_type);
@@ -145,8 +135,9 @@ pub unsafe extern "C" fn js_request_new(
         keepalive: body_metadata::bool_from_js(keepalive),
         duplex,
         signal,
-        cached_headers_id: None,
+        cached_headers: 0,
         body_error: body_error.map(|error| error.get_nanbox_f64()),
+        read_body_stream_id: None,
     };
     super::gc::ensure_gc_registered();
     REQUEST_REGISTRY.lock().unwrap().insert(id, record);
@@ -160,7 +151,7 @@ pub unsafe extern "C" fn js_request_new(
 /// # Safety
 /// `url_ptr` must be null or a valid string header; `init` must be a valid
 /// NaN-boxed JS value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_request_new_from_init(url_ptr: *const StringHeader, init: f64) -> f64 {
     js_request_new_from_input(perry_runtime::value::js_nanbox_string(url_ptr as i64), init)
 }

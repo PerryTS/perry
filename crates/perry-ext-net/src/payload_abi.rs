@@ -3,7 +3,7 @@
 use super::*;
 use super::{payload_server as server, payload_socket as socket, payload_transport as p};
 use perry_ffi::JsThis;
-extern "C" {
+unsafe extern "C" {
     fn js_json_stringify(value: f64, hint: u32) -> *mut StringHeader;
     fn js_dynamic_object_get_property(owner: f64, key: *const i8, len: usize) -> f64;
 }
@@ -39,7 +39,7 @@ fn callback_value(raw: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_socket_read(handle: i64, _size: f64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -54,7 +54,7 @@ pub unsafe extern "C" fn js_ext_net_socket_read(handle: i64, _size: f64) -> f64 
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_read(handle: i64, size: f64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -69,7 +69,7 @@ pub unsafe extern "C" fn js_net_socket_read(handle: i64, size: f64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_pending(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -80,7 +80,7 @@ pub unsafe extern "C" fn js_net_socket_get_pending(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_connecting(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -91,7 +91,7 @@ pub unsafe extern "C" fn js_net_socket_get_connecting(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_destroyed(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -102,7 +102,7 @@ pub unsafe extern "C" fn js_net_socket_get_destroyed(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_writable(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -113,7 +113,7 @@ pub unsafe extern "C" fn js_net_socket_get_writable(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_readable(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -124,7 +124,7 @@ pub unsafe extern "C" fn js_net_socket_get_readable(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_writable_ended(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -135,7 +135,7 @@ pub unsafe extern "C" fn js_net_socket_get_writable_ended(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_readable_ended(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -146,43 +146,49 @@ pub unsafe extern "C" fn js_net_socket_get_readable_ended(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_writable_state(handle: i64) -> *mut StringHeader {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let handle_root = scope.root_addr(handle);
 
-    let value = socket::get(owner(handle_root.get()), "_writableState");
-    js_json_stringify(value, 0)
+        let value = socket::get(owner(handle_root.get()), "_writableState");
+        js_json_stringify(value, 0)
+    }
 }
 
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_readable_state(handle: i64) -> *mut StringHeader {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let handle_root = scope.root_addr(handle);
 
-    let value = socket::get(owner(handle_root.get()), "_readableState");
-    js_json_stringify(value, 0)
+        let value = socket::get(owner(handle_root.get()), "_readableState");
+        js_json_stringify(value, 0)
+    }
 }
 
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_ready_state(handle: i64) -> *mut StringHeader {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let handle_root = scope.root_addr(handle);
 
-    let value = socket::get(owner(handle_root.get()), "readyState");
-    alloc_string(&jsvalue_to_owned_string(value).unwrap_or_default()).as_raw()
+        let value = socket::get(owner(handle_root.get()), "readyState");
+        alloc_string(&jsvalue_to_owned_string(value).unwrap_or_default()).as_raw()
+    }
 }
 
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_bytes_read(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -193,7 +199,7 @@ pub unsafe extern "C" fn js_net_socket_get_bytes_read(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_bytes_written(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -204,7 +210,7 @@ pub unsafe extern "C" fn js_net_socket_get_bytes_written(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_timeout(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -215,7 +221,7 @@ pub unsafe extern "C" fn js_net_socket_get_timeout(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_local_address(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -226,7 +232,7 @@ pub unsafe extern "C" fn js_net_socket_get_local_address(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_local_port(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -237,7 +243,7 @@ pub unsafe extern "C" fn js_net_socket_get_local_port(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_local_family(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -248,7 +254,7 @@ pub unsafe extern "C" fn js_net_socket_get_local_family(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_remote_address(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -259,7 +265,7 @@ pub unsafe extern "C" fn js_net_socket_get_remote_address(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_remote_port(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -270,7 +276,7 @@ pub unsafe extern "C" fn js_net_socket_get_remote_port(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_remote_family(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -281,7 +287,7 @@ pub unsafe extern "C" fn js_net_socket_get_remote_family(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_buffer_size(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -292,7 +298,7 @@ pub unsafe extern "C" fn js_net_socket_get_buffer_size(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_writable_length(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -303,7 +309,7 @@ pub unsafe extern "C" fn js_net_socket_get_writable_length(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_writable_need_drain(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -314,7 +320,7 @@ pub unsafe extern "C" fn js_net_socket_get_writable_need_drain(handle: i64) -> f
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_socket_write(handle: i64, chunk_bits: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -329,7 +335,7 @@ pub unsafe extern "C" fn js_ext_net_socket_write(handle: i64, chunk_bits: i64) -
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_write(handle: i64, chunk_bits: i64) {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -344,7 +350,7 @@ pub unsafe extern "C" fn js_net_socket_write(handle: i64, chunk_bits: i64) {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_socket_write3(
     handle: i64,
     chunk: f64,
@@ -370,7 +376,7 @@ pub unsafe extern "C" fn js_ext_net_socket_write3(
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_socket_end(handle: i64, chunk_bits: i64) {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -385,7 +391,7 @@ pub unsafe extern "C" fn js_ext_net_socket_end(handle: i64, chunk_bits: i64) {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_end(handle: i64, chunk_bits: i64) {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -400,7 +406,7 @@ pub unsafe extern "C" fn js_net_socket_end(handle: i64, chunk_bits: i64) {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_socket_end3(
     handle: i64,
     chunk_or_callback: f64,
@@ -427,7 +433,7 @@ pub unsafe extern "C" fn js_ext_net_socket_end3(
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_destroy(handle: i64) {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -441,7 +447,7 @@ pub unsafe extern "C" fn js_net_socket_destroy(handle: i64) {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_destroy_socket(handle: i64) {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -455,22 +461,24 @@ pub unsafe extern "C" fn js_ext_net_destroy_socket(handle: i64) {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_address(handle: i64) -> *mut StringHeader {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let handle_root = scope.root_addr(handle);
 
-    let value = {
-        let args = [];
-        call(handle_root.get(), "address", &args)
-    };
-    js_json_stringify(value, 0)
+        let value = {
+            let args = [];
+            call(handle_root.get(), "address", &args)
+        };
+        js_json_stringify(value, 0)
+    }
 }
 
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_once(handle: i64, event_ptr: i64, cb: i64) -> i64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -488,7 +496,7 @@ pub unsafe extern "C" fn js_net_socket_once(handle: i64, event_ptr: i64, cb: i64
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_prepend_listener(
     handle: i64,
     event_ptr: i64,
@@ -510,7 +518,7 @@ pub unsafe extern "C" fn js_net_socket_prepend_listener(
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_prepend_once_listener(
     handle: i64,
     event_ptr: i64,
@@ -532,7 +540,7 @@ pub unsafe extern "C" fn js_net_socket_prepend_once_listener(
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_remove_listener(
     handle: i64,
     event_ptr: i64,
@@ -554,7 +562,7 @@ pub unsafe extern "C" fn js_net_socket_remove_listener(
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_remove_all_listeners(handle: i64, event_ptr: i64) -> i64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -570,7 +578,7 @@ pub unsafe extern "C" fn js_net_socket_remove_all_listeners(handle: i64, event_p
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_listener_count(handle: i64, event_ptr: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -585,7 +593,7 @@ pub unsafe extern "C" fn js_net_socket_listener_count(handle: i64, event_ptr: i6
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_socket_listener_count(handle: i64, event_ptr: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -600,7 +608,7 @@ pub unsafe extern "C" fn js_ext_net_socket_listener_count(handle: i64, event_ptr
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_socket_get_max_listeners(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -614,7 +622,7 @@ pub unsafe extern "C" fn js_ext_net_socket_get_max_listeners(handle: i64) -> f64
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_socket_set_max_listeners(handle: i64, n: f64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -629,22 +637,24 @@ pub unsafe extern "C" fn js_ext_net_socket_set_max_listeners(handle: i64, n: f64
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_event_names(handle: i64) -> *mut StringHeader {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let handle_root = scope.root_addr(handle);
 
-    let value = {
-        let args = [];
-        call(handle_root.get(), "eventNames", &args)
-    };
-    js_json_stringify(value, 0)
+        let value = {
+            let args = [];
+            call(handle_root.get(), "eventNames", &args)
+        };
+        js_json_stringify(value, 0)
+    }
 }
 
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_listeners(handle: i64, event_ptr: i64) -> i64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -660,7 +670,7 @@ pub unsafe extern "C" fn js_net_socket_listeners(handle: i64, event_ptr: i64) ->
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_socket_listeners(handle: i64, event_ptr: i64) -> i64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -676,7 +686,7 @@ pub unsafe extern "C" fn js_ext_net_socket_listeners(handle: i64, event_ptr: i64
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_raw_listeners(handle: i64, event_ptr: i64) -> i64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -692,7 +702,7 @@ pub unsafe extern "C" fn js_net_socket_raw_listeners(handle: i64, event_ptr: i64
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_reset_and_destroy(handle: i64) -> i64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -707,7 +717,7 @@ pub unsafe extern "C" fn js_net_socket_reset_and_destroy(handle: i64) -> i64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_once(handle: i64, event_ptr: i64, cb: i64) -> i64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -725,7 +735,7 @@ pub unsafe extern "C" fn js_net_server_once(handle: i64, event_ptr: i64, cb: i64
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_prepend_listener(
     handle: i64,
     event_ptr: i64,
@@ -747,7 +757,7 @@ pub unsafe extern "C" fn js_net_server_prepend_listener(
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_prepend_once_listener(
     handle: i64,
     event_ptr: i64,
@@ -769,7 +779,7 @@ pub unsafe extern "C" fn js_net_server_prepend_once_listener(
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_remove_listener(
     handle: i64,
     event_ptr: i64,
@@ -791,7 +801,7 @@ pub unsafe extern "C" fn js_net_server_remove_listener(
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_remove_all_listeners(handle: i64, event_ptr: i64) -> i64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -807,7 +817,7 @@ pub unsafe extern "C" fn js_net_server_remove_all_listeners(handle: i64, event_p
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_listener_count(handle: i64, event_ptr: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -822,22 +832,24 @@ pub unsafe extern "C" fn js_net_server_listener_count(handle: i64, event_ptr: i6
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_event_names(handle: i64) -> *mut StringHeader {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let handle_root = scope.root_addr(handle);
 
-    let value = {
-        let args = [];
-        call(handle_root.get(), "eventNames", &args)
-    };
-    js_json_stringify(value, 0)
+        let value = {
+            let args = [];
+            call(handle_root.get(), "eventNames", &args)
+        };
+        js_json_stringify(value, 0)
+    }
 }
 
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_listeners(handle: i64, event_ptr: i64) -> i64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -853,7 +865,7 @@ pub unsafe extern "C" fn js_net_server_listeners(handle: i64, event_ptr: i64) ->
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_raw_listeners(handle: i64, event_ptr: i64) -> i64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -869,7 +881,7 @@ pub unsafe extern "C" fn js_net_server_raw_listeners(handle: i64, event_ptr: i64
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_noop_self(handle: i64) -> i64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -884,7 +896,7 @@ pub unsafe extern "C" fn js_net_socket_noop_self(handle: i64) -> i64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_ref(handle: i64) -> i64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -899,7 +911,7 @@ pub unsafe extern "C" fn js_net_socket_ref(handle: i64) -> i64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_unref(handle: i64) -> i64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -914,7 +926,7 @@ pub unsafe extern "C" fn js_net_socket_unref(handle: i64) -> i64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_set_timeout(
     handle: i64,
     msecs: f64,
@@ -939,7 +951,7 @@ pub unsafe extern "C" fn js_net_socket_set_timeout(
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_noop_self(handle: i64) -> i64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -954,7 +966,7 @@ pub unsafe extern "C" fn js_net_server_noop_self(handle: i64) -> i64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_type_of_service(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -968,7 +980,7 @@ pub unsafe extern "C" fn js_net_socket_get_type_of_service(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_set_type_of_service(handle: i64, tos: f64) -> i64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -984,7 +996,7 @@ pub unsafe extern "C" fn js_net_socket_set_type_of_service(handle: i64, tos: f64
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_set_no_delay(handle: i64, arg_bits: i64) -> i64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -1000,7 +1012,7 @@ pub unsafe extern "C" fn js_net_socket_set_no_delay(handle: i64, arg_bits: i64) 
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_set_encoding(handle: i64, enc_ptr: i64) -> i64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -1016,7 +1028,7 @@ pub unsafe extern "C" fn js_net_socket_set_encoding(handle: i64, enc_ptr: i64) -
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_on(handle: i64, event_ptr: i64, cb: i64) {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -1035,7 +1047,7 @@ pub unsafe extern "C" fn js_net_server_on(handle: i64, event_ptr: i64, cb: i64) 
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_socket_on(handle: i64, event_ptr: i64, cb: i64) -> i64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -1055,7 +1067,7 @@ pub unsafe extern "C" fn js_ext_net_socket_on(handle: i64, event_ptr: i64, cb: i
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_socket_once(handle: i64, event_ptr: i64, cb: i64) -> i64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -1073,7 +1085,7 @@ pub unsafe extern "C" fn js_ext_net_socket_once(handle: i64, event_ptr: i64, cb:
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_socket_remove_listener(
     handle: i64,
     event_ptr: i64,
@@ -1095,7 +1107,7 @@ pub unsafe extern "C" fn js_ext_net_socket_remove_listener(
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_socket_remove_all_listeners(
     handle: i64,
     event_ptr: i64,
@@ -1114,7 +1126,7 @@ pub unsafe extern "C" fn js_ext_net_socket_remove_all_listeners(
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_cork(handle: i64) -> i64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -1129,7 +1141,7 @@ pub unsafe extern "C" fn js_net_socket_cork(handle: i64) -> i64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_uncork(handle: i64) -> i64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -1144,7 +1156,7 @@ pub unsafe extern "C" fn js_net_socket_uncork(handle: i64) -> i64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_writable_corked(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -1155,7 +1167,7 @@ pub unsafe extern "C" fn js_net_socket_get_writable_corked(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_get_listening(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -1166,7 +1178,7 @@ pub unsafe extern "C" fn js_net_server_get_listening(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_get_connections(handle: i64) -> f64 {
     server::get(owner(handle), "_connections")
 }
@@ -1174,7 +1186,7 @@ pub unsafe extern "C" fn js_net_server_get_connections(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_get_max_connections(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -1185,7 +1197,7 @@ pub unsafe extern "C" fn js_net_server_get_max_connections(handle: i64) -> f64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_set_max_connections(handle: i64, value: f64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -1201,7 +1213,7 @@ pub unsafe extern "C" fn js_net_server_set_max_connections(handle: i64, value: f
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_get_drop_max_connection(handle: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -1212,7 +1224,7 @@ pub unsafe extern "C" fn js_net_server_get_drop_max_connection(handle: i64) -> f
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_set_drop_max_connection(handle: i64, value: f64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -1232,7 +1244,7 @@ pub unsafe extern "C" fn js_net_server_set_drop_max_connection(handle: i64, valu
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_pipe(handle: i64, dest: f64, options: f64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -1248,7 +1260,7 @@ pub unsafe extern "C" fn js_net_socket_pipe(handle: i64, dest: f64, options: f64
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_unpipe(handle: i64, dest: f64) -> i64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -1261,14 +1273,14 @@ pub unsafe extern "C" fn js_net_socket_unpipe(handle: i64, dest: f64) -> i64 {
     p::raw_owner(value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_has_pending() -> i32 {
     0
 }
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_process_pending() -> i32 {
     0
 }
@@ -1278,18 +1290,18 @@ pub fn is_net_socket_handle(raw: i64) -> bool {
 pub fn is_net_server_handle(raw: i64) -> bool {
     p::server_link(owner(raw)).is_ok()
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ext_net_is_server_handle(raw: i64) -> i32 {
     is_net_server_handle(raw) as i32
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_net_server_listening(raw: i64) -> i32 {
     JsValue::from_bits(server::get(owner(raw), "listening").to_bits()).to_bool() as i32
 }
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_on(raw: i64, event_ptr: i64, cb: i64) {
     let scope = TransientRootScope::enter();
     let raw_root = scope.root_addr(raw);
@@ -1307,32 +1319,34 @@ pub unsafe extern "C" fn js_net_socket_on(raw: i64, event_ptr: i64, cb: i64) {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_socket_emit(
     raw: i64,
     event_ptr: i64,
     args: *const f64,
     count: usize,
 ) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(owner(raw));
-    let args: Vec<_> = if args.is_null() {
-        Vec::new()
-    } else {
-        std::slice::from_raw_parts(args, count)
-            .iter()
-            .map(|arg| scope.root_nanbox(*arg))
-            .collect()
-    };
-    let name = scope.root_nanbox(event_value(event_ptr));
-    let mut values = vec![name.get()];
-    values.extend(args.iter().map(|arg| arg.get()));
-    call(p::raw_owner(owner.get()), "emit", &values)
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(owner(raw));
+        let args: Vec<_> = if args.is_null() {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(args, count)
+                .iter()
+                .map(|arg| scope.root_nanbox(*arg))
+                .collect()
+        };
+        let name = scope.root_nanbox(event_value(event_ptr));
+        let mut values = vec![name.get()];
+        values.extend(args.iter().map(|arg| arg.get()));
+        call(p::raw_owner(owner.get()), "emit", &values)
+    }
 }
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_socket_emit_abort_error(raw: i64) {
     let scope = TransientRootScope::enter();
     let raw_root = scope.root_addr(raw);
@@ -1345,26 +1359,28 @@ pub unsafe extern "C" fn js_ext_net_socket_emit_abort_error(raw: i64) {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_upgrade_tls(
     raw: i64,
     servername_ptr: i64,
     verify: f64,
 ) -> *mut perry_ffi::Promise {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(owner(raw));
-    socket::link(owner.get());
-    let name = string_from_header_i64(servername_ptr).unwrap_or_default();
-    let promise = scope.root_addr(perry_ffi::JsPromise::new().as_raw() as i64);
-    let state = scope.root_nanbox(socket::state(owner.get()));
-    p::record_set(state.get(), "upgradePromise", p::boxed_addr(promise.get()));
-    if let Err(message) = super::payload_tls::install_client(
-        owner.get(),
-        name,
-        verify != 0.0,
-        super::TlsClientConfigData::default(),
-    ) {
-        super::payload_tls::settle_upgrade(owner.get(), Some(&message));
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(owner(raw));
+        socket::link(owner.get());
+        let name = string_from_header_i64(servername_ptr).unwrap_or_default();
+        let promise = scope.root_addr(perry_ffi::JsPromise::new().as_raw() as i64);
+        let state = scope.root_nanbox(socket::state(owner.get()));
+        p::record_set(state.get(), "upgradePromise", p::boxed_addr(promise.get()));
+        if let Err(message) = super::payload_tls::install_client(
+            owner.get(),
+            name,
+            verify != 0.0,
+            super::TlsClientConfigData::default(),
+        ) {
+            super::payload_tls::settle_upgrade(owner.get(), Some(&message));
+        }
+        promise.get() as *mut perry_ffi::Promise
     }
-    promise.get() as *mut perry_ffi::Promise
 }

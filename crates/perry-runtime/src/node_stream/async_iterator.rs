@@ -341,7 +341,7 @@ fn iterator_set_error(iterator: f64, err: f64) {
 static READABLE_HANDLE_PREDICATE: std::sync::atomic::AtomicPtr<()> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_readable_handle_predicate(f: unsafe extern "C" fn(i64) -> i32) {
     READABLE_HANDLE_PREDICATE.store(f as *mut (), std::sync::atomic::Ordering::Relaxed);
 }
@@ -655,7 +655,14 @@ fn iterator_ensure_attached(iterator: f64, stream: f64) {
             return;
         }
     }
-    if has_truthy_hidden(stream, hidden_end_emitted_key()) || stream_destroyed(stream) {
+    // A `net.Socket` (child pipes included) keeps its EOF in its own payload
+    // state, which only its public `readableEnded` getter exposes.
+    if has_truthy_hidden(stream, hidden_end_emitted_key())
+        || stream_destroyed(stream)
+        || crate::value::js_is_truthy(
+            crate::runtime_state_key!(b"readableEnded").read_value(stream),
+        ) != 0
+    {
         iterator_set_stream_ended(iterator);
         return;
     }
@@ -945,13 +952,7 @@ extern "C" fn ns_readable_iterator_return(
             let stream = scope.root_nanbox_f64(stream);
             call_source_iterator_return(stream.get_nanbox_f64());
             let reason = if uses_async_generator_ordering(stream.get_nanbox_f64()) {
-                let msg =
-                    crate::string::js_string_from_bytes(b"The operation was aborted".as_ptr(), 25);
-                crate::node_submodules::register_error_code_pub(msg, "ABORT_ERR");
-                crate::value::js_nanbox_pointer(crate::error::js_error_new_with_name_message(
-                    b"AbortError",
-                    msg,
-                ) as i64)
+                crate::event_target::abort::js_abort_error_value()
             } else {
                 f64::from_bits(TAG_UNDEFINED)
             };
@@ -1089,7 +1090,7 @@ pub(super) fn build_readable_async_iterator(stream: f64, destroy_on_return: bool
 /// `is not iterable` and yield nothing, so Next.js's `requestToBodyStream` read
 /// an empty POST body and Auth.js rejected every credentials login with
 /// `MissingCSRF`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_make_single_value_async_iterator(value: f64) -> f64 {
     let methods = [
         ("next", crate::fn_info!(single_value_iterator_next, 0)),
@@ -1220,6 +1221,9 @@ pub(crate) fn install_method_listener_readable_async_iterator_symbol(stream: f64
 // The foreign readable under test is child_process's pre-socket stdout.
 #[cfg(all(test, not(unix)))]
 mod foreign_eof_tests;
+
+#[cfg(test)]
+mod public_eof_tests;
 
 #[cfg(test)]
 mod fifo_pending_tests {

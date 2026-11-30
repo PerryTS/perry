@@ -86,8 +86,8 @@ impl EnvVarGuard {
     fn set(key: &'static str, value: Option<&str>) -> Self {
         let prev = std::env::var_os(key);
         match value {
-            Some(value) => std::env::set_var(key, value),
-            None => std::env::remove_var(key),
+            Some(value) => unsafe { std::env::set_var(key, value) },
+            None => unsafe { std::env::remove_var(key) },
         }
         Self { key, prev }
     }
@@ -96,8 +96,8 @@ impl EnvVarGuard {
 impl Drop for EnvVarGuard {
     fn drop(&mut self) {
         match &self.prev {
-            Some(value) => std::env::set_var(self.key, value),
-            None => std::env::remove_var(self.key),
+            Some(value) => unsafe { std::env::set_var(self.key, value) },
+            None => unsafe { std::env::remove_var(self.key) },
         }
     }
 }
@@ -135,7 +135,6 @@ fn empty_opts() -> CompileOptions {
         imported_classes: Vec::new(),
         object_literal_method_candidates: std::sync::Arc::default(),
         imported_enums: Vec::new(),
-        imported_async_funcs: std::collections::HashSet::new(),
         type_aliases: Default::default(),
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
@@ -776,7 +775,6 @@ fn typed_feedback_guards_direct_class_field_specialization() {
 /// are indented, and are skipped. The body runs from the end of the label
 /// line to the blank line separating it from the next block (or to the
 /// function's closing brace).
-#[allow(dead_code)]
 fn block_body<'a>(ir: &'a str, label_prefix: &str) -> Option<&'a str> {
     let needle = format!("\n{label_prefix}");
     let mut from = 0;
@@ -1321,6 +1319,7 @@ fn typed_feedback_guards_direct_closure_call_specialization() {
                 ty: closure_ty,
                 mutable: false,
                 init: Some(Expr::Closure {
+                    type_params: Vec::new(),
                     byte_offset: 0,
                     func_id: 44,
                     params: vec![param(3, "x", Type::Number)],

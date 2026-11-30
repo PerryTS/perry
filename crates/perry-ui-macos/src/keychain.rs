@@ -1,14 +1,14 @@
 use crate::ffi::js_string_from_bytes;
 use std::ffi::c_void;
 
-extern "C" {
+unsafe extern "C" {
     fn js_nanbox_string(ptr: i64) -> f64;
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
 // Security framework functions
-extern "C" {
+unsafe extern "C" {
     fn SecItemAdd(attributes: *const c_void, result: *mut *const c_void) -> i32;
     fn SecItemCopyMatching(query: *const c_void, result: *mut *const c_void) -> i32;
     fn SecItemUpdate(query: *const c_void, attributes_to_update: *const c_void) -> i32;
@@ -39,7 +39,7 @@ unsafe fn make_query(key: &str) -> objc2::rc::Retained<objc2::runtime::AnyObject
 }
 
 // Link against Security framework constants (data symbols, not functions)
-extern "C" {
+unsafe extern "C" {
     static kSecClass: *const c_void;
     static kSecClassGenericPassword: *const c_void;
     static kSecAttrAccount: *const c_void;

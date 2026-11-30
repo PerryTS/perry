@@ -26,7 +26,6 @@ pub(crate) use own_guard::Region;
 mod primitives;
 mod private_methods;
 mod proto_first;
-mod record_steps;
 mod shared_closures;
 mod view;
 mod walk;
@@ -152,9 +151,9 @@ pub(crate) enum PendingWalk<'a> {
     ),
     Fields(u32, &'a perry_hir::Class),
     /// A closure's body (its emitted definition) in its creation context.
-    Closure(crate::gen::Fx, &'a perry_hir::Expr),
+    Closure(crate::r#gen::Fx, &'a perry_hir::Expr),
     #[cfg(test)]
-    OwnedClosure(crate::gen::Fx, Box<perry_hir::Expr>),
+    OwnedClosure(crate::r#gen::Fx, Box<perry_hir::Expr>),
     /// A module only `import()` loads: its body runs once an `import()`
     /// site a body that can run holds names it (or a module it loads
     /// imports it).
@@ -325,9 +324,6 @@ pub struct Gen<'a> {
     /// While a for-of binding is walked (`Gen::stmts`): its value local
     /// reads the value the loop's `arrayRecordForValue` just wrote.
     pub(crate) for_binding: Option<(u32, u32, NodeId)>,
-    /// Rule RP1 (`gen/record_steps.rs`): the address of the arguments of
-    /// each positional `arrayRecordIndex(c)` step read, with its index.
-    pub(crate) record_steps: FxHashMap<usize, u32>,
     /// Rule RP2: the (module, local) of each guarded iterator record
     /// source (`arrayRecordNeedsIterator(s = s)`) and payload
     /// (`arrayRecordPayload(.., p = ..)`), whose protocol arm never sees a
@@ -341,6 +337,9 @@ pub struct Gen<'a> {
     /// The (module, local, value node, `Fx::guard`) of the last local
     /// write walked (`narrow::Gen::narrow_assigned`).
     pub(crate) last_local_set: Option<(u32, u32, NodeId, Option<(NodeId, u8)>)>,
+    /// Rule CU: the `charCodeAt` call being generated reads a code unit
+    /// (`Gen::code_unit_read`), decided before its arguments are walked.
+    pub(crate) code_unit_arg: bool,
     /// Loop-test narrowings being walked (`gen/narrow.rs`).
     pub(crate) narrow: Vec<narrow::Narrow>,
     /// Rule DA collectors of the `if`/`switch` statements being walked
@@ -369,6 +368,9 @@ pub struct Gen<'a> {
     /// made with exactly these is fixed when it is made, before a builtin
     /// model (the console formatter, `builtin_args_view`) reads it.
     pub(crate) fixed_spreads: Option<Vec<NodeId>>,
+    /// Rule SPREAD-POS: the positional reads of a last spread, by its
+    /// spread node (`call_args`); `new_call` puts them on the call.
+    pub(crate) spread_pos_of: std::collections::HashMap<NodeId, crate::model::SpreadPosArgs>,
     /// The list births and the push sites of the bodies walked, the body
     /// the walk is in (a serial; its loop depth is `loop_depth`) and the
     /// number of bodies entered so far (`list_caps`).
@@ -444,6 +446,9 @@ pub struct Gen<'a> {
     /// DECISIONS 225: the bodies never walked (the activation set is final
     /// and does not hold them): `family_reach` reads their text.
     pub(crate) unwalked: Vec<PendingWalk<'a>>,
+    /// D2: the walks of bodies inert when generated; the ones still inert
+    /// at the fixpoint become `unwalked` (their code never runs).
+    pub(crate) inert_walks: Vec<(FnIdx, PendingWalk<'a>)>,
     pub class_envs: FxHashMap<String, NodeId>,
     /// The driver's resolution of each module's `export … from "src"`
     /// sources (module path → source → module path). A re-export declares
@@ -561,8 +566,15 @@ pub struct Gen<'a> {
     /// `H.call(o,k)`, `o` of `o.hasOwnProperty(k)`).
     pub(crate) own_test_recv: Option<NodeId>,
     /// FVA 4.3b: (module, `__keys` local) -> the `__forin_obj` local whose
-    /// `ForInKeys` it holds.
-    pub(crate) for_in_keys_of: FxHashMap<(u32, u32), u32>,
+    /// `ForInKeys` it holds; or (E1) the for-of source local (and its
+    /// `__forof_lit_arr_` copy) holding `Object.keys(o)` /
+    /// `Object.getOwnPropertyNames(o)` of local `o`, with the key list.
+    pub(crate) for_in_keys_of: FxHashMap<(u32, u32), (u32, crate::model::KeyList)>,
+    /// A keys local made by a namespace pair (`namespace_pair`): the node of
+    /// its generic arm's result (what a replaced member returns).
+    pub(crate) keys_generic: FxHashMap<(u32, u32), NodeId>,
+    /// The generic arm's result of the last namespace pair walked.
+    pub(crate) last_ns_generic: Option<NodeId>,
     /// The for-in bodies being walked: (module, loop variable, key parameter).
     pub(crate) for_in_key: Vec<(u32, u32, NodeId)>,
     /// ENUM1: the for-in loops being walked, outlined or not, whose key and
@@ -781,6 +793,7 @@ impl<'a> Gen<'a> {
         m.cjs_unknown = cjs_unknown_path;
         m.cjs_cache = m.node_l("CJSCACHE");
         m.cjs_ext = m.node_l("CJSEXT");
+        m.import_hook_url = m.node_l("IMPORTHOOKURL");
         // An ESM entry installs no main record: `require.main` is undefined.
         m.cjs_main = m.node_l("CJSMAIN");
         m.add_prim(m.cjs_main, prim::UNDEF);
@@ -859,10 +872,10 @@ impl<'a> Gen<'a> {
             effect_bad: Default::default(),
             binding_writes: FxHashMap::default(),
             for_binding: None,
-            record_steps: Default::default(),
             record_locals: Default::default(),
             record_sources: Default::default(),
             last_local_set: None,
+            code_unit_arg: false,
             narrow: Vec::new(),
             def_collect: Vec::new(),
             in_bounds: Default::default(),
@@ -872,6 +885,7 @@ impl<'a> Gen<'a> {
             call_results_at: Vec::new(),
             call_kinds_at: Vec::new(),
             fixed_spreads: None,
+            spread_pos_of: Default::default(),
             list_births: Vec::new(),
             list_pushes: Vec::new(),
             list_body: 0,
@@ -904,6 +918,7 @@ impl<'a> Gen<'a> {
             walked: Default::default(),
             pending_walk: Default::default(),
             unwalked: Vec::new(),
+            inert_walks: Vec::new(),
             shared_closures: Default::default(),
             class_envs: FxHashMap::default(),
             export_sources: Default::default(),
@@ -944,6 +959,8 @@ impl<'a> Gen<'a> {
             own_store_reads: Default::default(),
             own_test_recv: None,
             for_in_keys_of: FxHashMap::default(),
+            keys_generic: FxHashMap::default(),
+            last_ns_generic: None,
             for_in_key: Vec::new(),
             for_in_reads: Vec::new(),
             local_copies: FxHashMap::default(),
@@ -1071,9 +1088,17 @@ impl<'a> Gen<'a> {
                 // may write one (`global_in_top`, as for the global object
                 // given to unknown code). In per-unit mode a missing target
                 // is another unit.
+                // A module the realm declares (`builtin_module_tok`: its
+                // namespace object) is no unseen code either.
+                // An unresolved import (UNRES-IMPORT) is no module at all: no
+                // file backs it, nothing loads one at run time, so it runs no
+                // code and writes no global; its binding is the value the
+                // compiled program binds (`unresolved_import_value`).
                 if target.is_none()
                     && !self.m.unit_mode
+                    && !self.unresolved_import(imp)
                     && !crate::builtins::is_builtin_module(&imp.source)
+                    && crate::builtins::builtin_module_tok(&mut self.m, &imp.source).is_none()
                 {
                     let t = self.m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                     let what = format!("module {} runs unseen", imp.source);
@@ -1125,7 +1150,31 @@ impl<'a> Gen<'a> {
                                 .insert((mi, local.clone()), (imp, None));
                             continue;
                         }
-                        // Native / builtin / unresolved modules: ⊤ values.
+                        // A builtin module: the namespace object the realm
+                        // declares for it (the value of `require(m)`).
+                        (ImportSpecifier::Namespace { local }, None)
+                            if !self.m.unit_mode
+                                && crate::builtins::builtin_module_tok(
+                                    &mut self.m,
+                                    &imp.source,
+                                )
+                                .is_some() =>
+                        {
+                            let v = self
+                                .builtin_module_value(&imp.source)
+                                .expect("declared module");
+                            let n = self
+                                .m
+                                .node_named("ns-import", || format!("ns-import({local})"));
+                            self.m.edge(v, n);
+                            (local.clone(), n)
+                        }
+                        (ImportSpecifier::Namespace { local }, None)
+                            if self.unresolved_import(imp) =>
+                        {
+                            (local.clone(), self.unresolved_import_value(local))
+                        }
+                        // Native modules and files outside the program: ⊤ values.
                         (ImportSpecifier::Namespace { local }, None) => {
                             let why =
                                 format!("import from native/unresolved module {}", imp.source);
@@ -1278,6 +1327,7 @@ impl<'a> Gen<'a> {
         let mut rest = None;
         let mut mapped = None;
         let mut arguments = None;
+        let mut args_tm = None;
         // DEADFN15 C3 (c): `this` and the parameters but the rest one.
         self.m.rest_front_watch(this, fx);
         for (pi, p) in params.iter().enumerate() {
@@ -1295,10 +1345,17 @@ impl<'a> Gen<'a> {
                 // The rest local holds a fresh array whose elements are the
                 // extra arguments (and, for `arguments`, every argument).
                 let arr = match &p.arguments_object {
-                    Some(_) => self.new_args_template(mi),
+                    Some(_) => {
+                        let t = self.new_args_template(mi);
+                        args_tm = Some(t);
+                        t
+                    }
                     None => {
                         let t = self.new_arr_template(mi, "rest");
                         self.m.rest_param_tmpls.insert(t);
+                        // A rest parameter is CreateArrayFromList (ECMA-262
+                        // 10.2.11 step 26): an ordinary Array (rule RP2).
+                        self.m.ordinary_arrays.insert(t);
                         self.m.rest_owner.insert(t, self.m.cur_fn);
                         t
                     }
@@ -1358,6 +1415,15 @@ impl<'a> Gen<'a> {
             }
         }
         self.m.cur_fn = outer_fn;
+        // Rule ARGS-POS: an unmapped `arguments` object (10.4.4.6), or a
+        // mapped one with no formal parameter to alias (10.4.4.7 maps the
+        // indices below the formals' count only), holds argument `i` at
+        // index `i` alone.
+        if let (Some(tm), Some((_, strict))) = (args_tm, arguments) {
+            if strict || ps.is_empty() {
+                self.m.args_exact_tmpls.insert(tm);
+            }
+        }
         if let Some((fa, all)) = mapped {
             // Both directions: a write to `arguments[i]` reaches the
             // parameter, and an assignment to the parameter is read back
@@ -1462,6 +1528,15 @@ impl<'a> Gen<'a> {
             }
             v
         };
+        // CLS-ACC-ANY: an accessor under a computed key that names no one
+        // property key stands under a key not known (`STAR_KEY`), on the
+        // template as on its home object (`Gen::class_methods`).
+        if c.computed_members.iter().zip(&named).any(|(cm, n)| {
+            n.is_none() && !matches!(cm.kind, perry_hir::ClassComputedMemberKind::Method)
+        }) {
+            let star = self.m.atom(crate::STAR_KEY);
+            push_unique(&mut accessor_keys, star);
+        }
         if !c.is_literal_shape() {
             self.own_classes.entry(display.clone()).or_insert(tm);
         }
@@ -1663,6 +1738,23 @@ impl<'a> Gen<'a> {
                     &cm.function,
                 )),
             );
+            // Rule CLS-ACC-ANY: under a key that names no one property key
+            // it is the accessor of its home object under that key's value
+            // (ECMA-262 15.4.4 MethodDefinitionEvaluation: DefinePropertyOrThrow
+            // of the home object under ToPropertyKey of the key, evaluated
+            // with the class): an accessor under a key not known
+            // (`STAR_KEY`), as `Object.defineProperty` under a computed key
+            // installs one. It runs only where a [[Get]] / [[Set]] reaches the
+            // home object (10.1.8.1 step 7), with that receiver as `this`.
+            let named = named.or(match cm.kind {
+                perry_hir::ClassComputedMemberKind::Getter => {
+                    Some((self.m.atom(crate::STAR_KEY), false))
+                }
+                perry_hir::ClassComputedMemberKind::Setter => {
+                    Some((self.m.atom(crate::STAR_KEY), true))
+                }
+                perry_hir::ClassComputedMemberKind::Method => None,
+            });
             if let Some((a, setter)) = named {
                 // Under a constant key: that key's accessor, on the class
                 // object when it is static.
@@ -1693,34 +1785,9 @@ impl<'a> Gen<'a> {
                 }
                 continue;
             }
+            // A method under a computed key that names no one key.
             let any = self.m.field_any(holder);
             self.m.add_tok(any, t);
-            // A computed accessor may be named after any key.
-            if !matches!(cm.kind, perry_hir::ClassComputedMemberKind::Method) {
-                // Conservative: treat as a getter/setter on every key by
-                // making every read through the prototype call it.
-                let this = self.m.funcs[f as usize].this;
-                let pn = self.m.node_l("computed-accessor-this");
-                let _ = pn;
-                // Instances reaching any key read: approximate by making
-                // the accessor's `this` the whole class (instances).
-                let inst = self.m.tok(TokKind::Obj(tm, NO_CTX));
-                self.m.add_tok(this, inst);
-                self.m.funcs[f as usize].no_summary = true;
-                self.m.funcs[f as usize].foreign_params = true;
-                #[cfg(test)]
-                if self.m.packets_enabled {
-                    std::rc::Rc::make_mut(&mut self.m.funcs[f as usize].body_packet)
-                        .header
-                        .shared
-                        .push(crate::summary::packet::SharedEntry::ComputedAccessor {
-                            class: self.m.tmpls[tm as usize].display.clone(),
-                        });
-                }
-                let fa = self.m.field_any(proto);
-                let ret = self.m.funcs[f as usize].ret;
-                self.m.edge(ret, fa);
-            }
         }
         // Synthetic field-initializer and static-initializer contexts.
         let fi = self.synthetic_fn(mi, &format!("{}::<fields>", c.name));
@@ -1841,9 +1908,61 @@ impl<'a> Gen<'a> {
             let pa = self.m.atom("prototype");
             let pp = self.load(pv, Key::Named(pa));
             self.m.tmpls[tm as usize].parent_value = Some((pv, pp));
+            if let Some(identity) = binding.and_then(|n| self.realm_parent_named(mi, c, n)) {
+                self.m.realm_parent.insert(tm, identity);
+            }
             self.parent_values
                 .push((mi, tm, binding.map(str::to_string)));
         }
+    }
+
+    /// The realm constructor heritage binding `n` statically names: the node
+    /// module export HIR resolved it to (`import { Readable } from
+    /// "stream"`), else the global object's (`extends EventTarget`), when
+    /// the realm declares what `super(...)` into it does and its
+    /// `prototype`. The name is resolved by static scope (ECMA-262 9.1.2.1
+    /// GetIdentifierReference): only a name no module-level binding or
+    /// import of module `mi` holds reaches the global binding (a lexical
+    /// local takes HIR's `extends_expr` and names no binding here). Linked
+    /// like a program parent named in `extends`: the evaluated value is
+    /// checked after the solve (`settle_parent_values`).
+    fn realm_parent_named(&mut self, mi: u32, c: &Class, n: &str) -> Option<&'static str> {
+        if self.m.unit_mode {
+            return None;
+        }
+        let ns = match c.native_extends.as_ref().filter(|(_, name)| name == n) {
+            Some((module, _)) => crate::builtins::node_module_ns(module)?,
+            None if self.module_binds(mi as usize, n) => return None,
+            None => crate::model::BuiltinNs::GlobalThis,
+        };
+        let identity = self.m.namespace_property(ns, n)?.native?;
+        (crate::builtins::declared_super_construct(identity).is_some()
+            && crate::builtins::realm_ctor_prototype(identity).is_some())
+        .then_some(identity)
+    }
+
+    /// Does a binding of module `mi` (a top-level declaration, function,
+    /// class, global or a value import) hold name `n`, so that `n` does not
+    /// reach the global object there?
+    fn module_binds(&self, mi: usize, n: &str) -> bool {
+        use perry_hir::ImportSpecifier as S;
+        self.init_of(mi)
+            .iter()
+            .any(|s| matches!(s, Stmt::Let { name, .. } if name == n))
+            || self.functions_of(mi).iter().any(|f| f.name == n)
+            || self
+                .classes_of(mi)
+                .iter()
+                .any(|c| c.name == n || c.aliases.iter().any(|a| a == n))
+            || self.globals_of(mi).iter().any(|g| g.name == n)
+            || self.imports_of(mi).iter().any(|imp| {
+                !imp.type_only
+                    && imp.specifiers.iter().any(|sp| match sp {
+                        S::Named { local, .. } | S::Default { local } | S::Namespace { local } => {
+                            local == n
+                        }
+                    })
+            })
     }
 
     /// DECISIONS 95/96: per unit, a class and the evaluation of its parent

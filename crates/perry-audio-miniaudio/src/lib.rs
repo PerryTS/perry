@@ -21,6 +21,7 @@ use libc::{c_char, c_float, c_int, c_uint, c_void};
 use std::cell::RefCell;
 use std::ffi::CString;
 use std::sync::{Mutex, Once};
+use std::time::Instant;
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
@@ -42,17 +43,9 @@ type MaResult = c_int;
 const MA_SUCCESS: MaResult = 0;
 
 const MA_SOUND_FLAG_STREAM: c_uint = 0x00000001;
-#[allow(dead_code)]
-const MA_SOUND_FLAG_DECODE: c_uint = 0x00000002;
-#[allow(dead_code)]
-const MA_SOUND_FLAG_ASYNC: c_uint = 0x00000004;
-#[allow(dead_code)]
-const MA_SOUND_FLAG_NO_DEFAULT_ATTACHMENT: c_uint = 0x00000010;
 
-extern "C" {
+unsafe extern "C" {
     fn ma_engine_init(config: *const c_void, engine: *mut c_void) -> MaResult;
-    #[allow(dead_code)]
-    fn ma_engine_uninit(engine: *mut c_void);
     fn ma_engine_set_volume(engine: *mut c_void, volume: c_float) -> MaResult;
     fn ma_engine_start(engine: *mut c_void) -> MaResult;
     fn ma_engine_stop(engine: *mut c_void) -> MaResult;
@@ -106,7 +99,7 @@ extern "C" {
 // `cargo check -p perry-audio-miniaudio` is happy without them.
 // =============================================================================
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_promise_run_microtasks() -> i32;
@@ -196,8 +189,6 @@ struct SoundEntry {
 struct VoiceEntry {
     sound: MaBox<MA_SOUND_SIZE>,
     sound_idx: usize,
-    #[allow(dead_code)]
-    bus_handle: f64,
     is_playing: bool,
     is_paused: bool,
     looping: bool,
@@ -218,12 +209,10 @@ struct BusEntry {
 
 struct Fade {
     handle: f64,
-    #[allow(dead_code)]
     start_vol: f32,
     target_vol: f32,
-    #[allow(dead_code)]
-    ticks_total: u32,
-    ticks_left: u32,
+    started: Instant,
+    duration_ms: f64,
     then_stop: bool,
 }
 
@@ -352,6 +341,7 @@ fn drain_cross_ended() {
 
 fn drain_pending_callbacks() {
     drain_cross_ended();
+    advance_fades();
 
     let loaded: Vec<usize> = PENDING_LOADED.with(|p| std::mem::take(&mut *p.borrow_mut()));
     for idx in loaded {
@@ -415,7 +405,7 @@ fn drain_pending_callbacks() {
 // loadSound / unload / onLoaded
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_load_sound(path_ptr: i64, bus: f64, stream: f64) -> i64 {
     if !ensure_engine() {
         return 0;
@@ -470,7 +460,7 @@ pub extern "C" fn perry_audio_load_sound(path_ptr: i64, bus: f64, stream: f64) -
     sound_handle_id(idx)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_unload(sound: f64) {
     let idx = match classify(sound) {
         HandleKind::Sound(i) => i,
@@ -486,7 +476,7 @@ pub extern "C" fn perry_audio_unload(sound: f64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_on_loaded(sound: f64, callback: f64) {
     ensure_gc_scanner_registered();
     let idx = match classify(sound) {
@@ -514,7 +504,7 @@ pub extern "C" fn perry_audio_on_loaded(sound: f64, callback: f64) {
 // play / stop / pause / resume
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_play(
     sound: f64,
     volume: f64,
@@ -609,7 +599,6 @@ pub extern "C" fn perry_audio_play(
     let entry = VoiceEntry {
         sound: voice_sound,
         sound_idx,
-        bus_handle: bus_h,
         is_playing: true,
         is_paused: false,
         looping,
@@ -704,7 +693,7 @@ fn stop_voice(voice_idx: usize, fade_out_ms: f64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_stop(handle: f64, fade_out_ms: f64) {
     match classify(handle) {
         HandleKind::Playback(idx) => stop_voice(idx, fade_out_ms),
@@ -714,7 +703,7 @@ pub extern "C" fn perry_audio_stop(handle: f64, fade_out_ms: f64) {
     drain_pending_callbacks();
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_pause(playback: f64) {
     let idx = match classify(playback) {
         HandleKind::Playback(i) => i,
@@ -736,7 +725,7 @@ pub extern "C" fn perry_audio_pause(playback: f64) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_resume(playback: f64) {
     let idx = match classify(playback) {
         HandleKind::Playback(i) => i,
@@ -821,10 +810,11 @@ fn current_volume(handle: f64) -> Option<f32> {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_set_volume(handle: f64, volume: f64, fade_ms: f64) {
     let target = (volume as f32).clamp(0.0, 1.0);
     if fade_ms <= 0.0 {
+        cancel_fade(handle);
         apply_volume_now(handle, target);
         return;
     }
@@ -853,7 +843,7 @@ pub extern "C" fn perry_audio_set_volume(handle: f64, volume: f64, fade_ms: f64)
     schedule_fade(handle, start, target, fade_ms, false);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_set_rate(playback: f64, rate: f64) {
     let idx = match classify(playback) {
         HandleKind::Playback(i) => i,
@@ -868,7 +858,7 @@ pub extern "C" fn perry_audio_set_rate(playback: f64, rate: f64) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_set_pan(playback: f64, pan: f64) {
     let idx = match classify(playback) {
         HandleKind::Playback(i) => i,
@@ -887,10 +877,11 @@ pub extern "C" fn perry_audio_set_pan(playback: f64, pan: f64) {
 // fadeIn / fadeOut / crossfade
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_fade_in(playback: f64, duration_ms: f64, to_vol: f64) {
     let target = (to_vol as f32).clamp(0.0, 1.0);
     if duration_ms <= 0.0 {
+        cancel_fade(playback);
         apply_volume_now(playback, target);
         return;
     }
@@ -915,12 +906,15 @@ pub extern "C" fn perry_audio_fade_in(playback: f64, duration_ms: f64, to_vol: f
     schedule_fade(playback, start, target, duration_ms, false);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_fade_out(playback: f64, duration_ms: f64) {
     if duration_ms <= 0.0 {
         match classify(playback) {
             HandleKind::Playback(idx) => stop_voice(idx, 0.0),
-            _ => apply_volume_now(playback, 0.0),
+            _ => {
+                cancel_fade(playback);
+                apply_volume_now(playback, 0.0);
+            }
         }
         return;
     }
@@ -932,7 +926,7 @@ pub extern "C" fn perry_audio_fade_out(playback: f64, duration_ms: f64) {
     schedule_fade(playback, start, 0.0, duration_ms, false);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_crossfade(from: f64, to: f64, duration_ms: f64) {
     perry_audio_fade_out(from, duration_ms);
     perry_audio_fade_in(to, duration_ms, 1.0);
@@ -942,7 +936,7 @@ pub extern "C" fn perry_audio_crossfade(from: f64, to: f64, duration_ms: f64) {
 // Buses
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_create_bus(name_ptr: i64, parent: f64) -> i64 {
     if !ensure_engine() {
         return 0;
@@ -980,7 +974,7 @@ pub extern "C" fn perry_audio_create_bus(name_ptr: i64, parent: f64) -> i64 {
     bus_handle_id(idx)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_destroy_bus(bus: f64) {
     let idx = match classify(bus) {
         HandleKind::Bus(i) => i,
@@ -995,7 +989,7 @@ pub extern "C" fn perry_audio_destroy_bus(bus: f64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_mute_bus(bus: f64, muted: f64) {
     let idx = match classify(bus) {
         HandleKind::Bus(i) => i,
@@ -1017,7 +1011,7 @@ pub extern "C" fn perry_audio_mute_bus(bus: f64, muted: f64) {
     reapply_solo_state();
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_solo_bus(bus: f64, soloed: f64) {
     let idx = match classify(bus) {
         HandleKind::Bus(i) => i,
@@ -1094,10 +1088,11 @@ fn reapply_solo_state() {
 // Master / engine
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_set_master_volume(volume: f64, fade_ms: f64) {
     let target = (volume as f32).clamp(0.0, 1.0);
     if fade_ms <= 0.0 {
+        cancel_fade(0.0);
         apply_volume_now(0.0, target);
         return;
     }
@@ -1105,12 +1100,12 @@ pub extern "C" fn perry_audio_set_master_volume(volume: f64, fade_ms: f64) {
     schedule_fade(0.0, start, target, fade_ms, false);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_suspend() {
     let _ = with_engine_ptr(|p| unsafe { ma_engine_stop(p) });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_resume_all() {
     let _ = with_engine_ptr(|p| unsafe { ma_engine_start(p) });
 }
@@ -1119,7 +1114,7 @@ pub extern "C" fn perry_audio_resume_all() {
 // Introspection
 // =============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_is_playing(handle: f64) -> f64 {
     match classify(handle) {
         HandleKind::Playback(idx) => VOICES.with(|v| {
@@ -1151,7 +1146,7 @@ pub extern "C" fn perry_audio_is_playing(handle: f64) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_get_duration(sound: f64) -> f64 {
     let idx = match classify(sound) {
         HandleKind::Sound(i) => i,
@@ -1176,7 +1171,7 @@ pub extern "C" fn perry_audio_get_duration(sound: f64) -> f64 {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_get_position(playback: f64) -> f64 {
     let idx = match classify(playback) {
         HandleKind::Playback(i) => i,
@@ -1201,7 +1196,7 @@ pub extern "C" fn perry_audio_get_position(playback: f64) -> f64 {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_on_ended(playback: f64, callback: f64) {
     ensure_gc_scanner_registered();
     let idx = match classify(playback) {
@@ -1220,18 +1215,32 @@ pub extern "C" fn perry_audio_on_ended(playback: f64, callback: f64) {
 // Software fade timer
 //
 // miniaudio's native fade only covers ma_sound voices. For master / bus /
-// sound-default fades we tick a 60 Hz software fade in-process. Without a
-// platform timer (NSTimer / Win32 SetTimer) the tick is driven lazily by
-// the dispatch hot paths (every audio call drains pending callbacks /
-// advances any active fade). This is good enough for game-loop usage,
+// sound-default fades we run a linear software fade in-process, timed by the
+// wall clock. Without a platform timer (NSTimer / Win32 SetTimer) it advances
+// lazily: every audio call drains pending callbacks, and the drain moves each
+// active fade to the volume its elapsed time gives. This is good enough for game-loop usage,
 // where audio calls happen every frame anyway, and matches what AVAudio
 // would do if its fade was deferred to the run loop.
 // =============================================================================
 
-const FADE_HZ: f64 = 60.0;
+/// The volume `elapsed_ms` into a linear fade from `start` to `target` lasting
+/// `duration_ms`, and whether the fade has finished.
+/// A non-positive or non-finite duration ends the fade at once.
+fn fade_volume(start: f32, target: f32, elapsed_ms: f64, duration_ms: f64) -> (f32, bool) {
+    if !(duration_ms > 0.0 && duration_ms.is_finite()) || elapsed_ms >= duration_ms {
+        return (target, true);
+    }
+    let t = (elapsed_ms / duration_ms) as f32;
+    (start + (target - start) * t, false)
+}
+
+/// A direct volume set ends any fade running on the same handle, so the next
+/// drain does not overwrite it.
+fn cancel_fade(handle: f64) {
+    FADES.with(|f| f.borrow_mut().retain(|fade| fade.handle != handle));
+}
 
 fn schedule_fade(handle: f64, start: f32, target: f32, duration_ms: f64, then_stop: bool) {
-    let ticks = ((duration_ms / 1000.0) * FADE_HZ).max(1.0) as u32;
     FADES.with(|f| {
         let mut fades = f.borrow_mut();
         fades.retain(|fade| fade.handle != handle);
@@ -1239,8 +1248,8 @@ fn schedule_fade(handle: f64, start: f32, target: f32, duration_ms: f64, then_st
             handle,
             start_vol: start,
             target_vol: target,
-            ticks_total: ticks,
-            ticks_left: ticks,
+            started: Instant::now(),
+            duration_ms,
             then_stop,
         });
     });
@@ -1248,29 +1257,70 @@ fn schedule_fade(handle: f64, start: f32, target: f32, duration_ms: f64, then_st
 }
 
 fn advance_fades() {
+    let now = Instant::now();
     let to_apply: Vec<(f64, f32, bool)> = FADES.with(|f| {
-        let mut fades = f.borrow_mut();
-        let mut out: Vec<(f64, f32, bool)> = Vec::new();
-        fades.retain_mut(|fade| {
-            if fade.ticks_left == 0 {
-                return false;
-            }
-            // Jump straight to target — we don't have a real timer; the
-            // smooth-fade approximation is left to miniaudio's native
-            // fade where we can use it (voices).
-            let v = fade.target_vol;
-            fade.ticks_left = 0;
-            out.push((fade.handle, v, fade.then_stop));
-            !true
+        let mut out = Vec::new();
+        f.borrow_mut().retain(|fade| {
+            let elapsed_ms = now.duration_since(fade.started).as_secs_f64() * 1000.0;
+            let (vol, done) = fade_volume(
+                fade.start_vol,
+                fade.target_vol,
+                elapsed_ms,
+                fade.duration_ms,
+            );
+            out.push((fade.handle, vol, done && fade.then_stop));
+            !done
         });
         out
     });
-    for (handle, vol, then_stop) in to_apply {
+    for (handle, vol, stop) in to_apply {
         apply_volume_now(handle, vol);
-        if then_stop {
+        if stop {
             if let HandleKind::Playback(idx) = classify(handle) {
                 stop_voice(idx, 0.0);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{cancel_fade, fade_volume, Fade, FADES};
+    use std::time::Instant;
+
+    #[test]
+    fn a_fade_ramps_linearly_from_start_to_target() {
+        assert_eq!(fade_volume(1.0, 0.0, 0.0, 400.0), (1.0, false));
+        assert_eq!(fade_volume(1.0, 0.0, 100.0, 400.0), (0.75, false));
+        assert_eq!(fade_volume(0.25, 0.75, 200.0, 400.0), (0.5, false));
+    }
+
+    #[test]
+    fn a_fade_ends_on_its_target() {
+        assert_eq!(fade_volume(1.0, 0.0, 400.0, 400.0), (0.0, true));
+        assert_eq!(fade_volume(1.0, 0.0, 9000.0, 400.0), (0.0, true));
+        assert_eq!(fade_volume(0.3, 0.8, 0.0, 0.0), (0.8, true));
+    }
+
+    #[test]
+    fn a_non_finite_duration_ends_the_fade_at_once() {
+        assert_eq!(fade_volume(1.0, 0.25, 0.0, f64::NAN), (0.25, true));
+        assert_eq!(fade_volume(1.0, 0.25, 0.0, f64::INFINITY), (0.25, true));
+    }
+
+    #[test]
+    fn a_direct_set_cancels_only_that_handles_fade() {
+        let fade = |handle| Fade {
+            handle,
+            start_vol: 1.0,
+            target_vol: 0.0,
+            started: Instant::now(),
+            duration_ms: 400.0,
+            then_stop: false,
+        };
+        FADES.with(|f| f.borrow_mut().extend([fade(0.0), fade(2.0)]));
+        cancel_fade(0.0);
+        let left: Vec<f64> = FADES.with(|f| f.borrow().iter().map(|fade| fade.handle).collect());
+        assert_eq!(left, vec![2.0]);
     }
 }

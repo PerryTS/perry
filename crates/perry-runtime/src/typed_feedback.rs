@@ -400,7 +400,7 @@ pub(crate) fn no_sites_were_instrumented() -> bool {
     registry().sites.is_empty()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_register_site(
     site_id: u64,
     kind: u32,
@@ -890,17 +890,17 @@ fn record_fallback_call(site_id: u64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_record_guard_pass(site_id: u64) {
     record_guard_pass(site_id);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_record_guard_fail(site_id: u64) {
     record_guard_fail(site_id);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_record_fallback_call(site_id: u64) {
     record_fallback_call(site_id);
 }
@@ -931,7 +931,7 @@ fn observe_property(
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_observe_property_get(
     site_id: u64,
     obj: *const ObjectHeader,
@@ -940,7 +940,7 @@ pub extern "C" fn js_typed_feedback_observe_property_get(
     observe_property(site_id, TypedFeedbackSiteKind::PropertyGet, obj as u64, key);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_observe_property_set(
     site_id: u64,
     obj: *mut ObjectHeader,
@@ -969,7 +969,7 @@ pub extern "C" fn js_typed_feedback_observe_property_set(
 /// materialises the key, which can allocate and therefore move `obj`, so the
 /// receiver is rooted across it and re-read — the hazard the caller's own
 /// lowering comment describes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_object_get_field_by_value_f64(
     site_id: u64,
     obj: *const ObjectHeader,
@@ -1016,7 +1016,7 @@ pub extern "C" fn js_typed_feedback_object_get_field_by_value_f64(
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_object_get_field_by_name_f64(
     site_id: u64,
     obj: *const ObjectHeader,
@@ -1056,7 +1056,7 @@ pub extern "C" fn js_typed_feedback_object_get_field_by_name_f64(
     crate::object::js_object_get_field_by_name_f64(obj, key)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_object_set_field_by_name(
     site_id: u64,
     obj: *mut ObjectHeader,
@@ -1097,7 +1097,7 @@ pub extern "C" fn js_typed_feedback_object_set_field_by_name(
     crate::object::js_object_set_field_by_name(obj, key, value);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_object_set_field_by_name_fast(
     site_id: u64,
     obj: *mut ObjectHeader,
@@ -1490,7 +1490,7 @@ fn packed_f64_array_loop_range_guard(
 /// The guarded clone performs raw boxed-slot loads, so validate the ordinary
 /// array semantics that access would otherwise check on every iteration,
 /// prove the complete static window in bounds, and reject any non-string slot.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_array_range_loop_guard(
     receiver: f64,
     min_idx: i32,
@@ -1620,7 +1620,7 @@ fn packed_f64_range_dense_guard_impl(
 
 /// FFI wrapper for [`packed_f64_array_loop_range_guard_dense`] — the entry
 /// guard of the read-only masked-index packed-f64 range loop (f64 tier).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_packed_f64_range_loop_guard_dense(
     site_id: u64,
     receiver: f64,
@@ -1638,7 +1638,7 @@ pub extern "C" fn js_typed_feedback_packed_f64_range_loop_guard_dense(
 
 /// FFI wrapper for [`packed_f64_array_loop_range_guard_dense_i32`] — the i32
 /// tier of the dense range-loop guard.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_packed_f64_range_loop_guard_dense_i32(
     site_id: u64,
     receiver: f64,
@@ -1704,7 +1704,7 @@ fn masked_window_ta_kind(addr: usize, min_idx: i32, max_idx_exclusive: i32) -> i
 /// the read-only masked-index range loop. Returns the `MASKED_WINDOW_TA_KIND_*`
 /// code; the codegen requires every accessed array to probe to the same
 /// non-NONE code before entering the matching typed-array fast copy.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_masked_window_ta_kind(
     site_id: u64,
     receiver: f64,
@@ -1907,7 +1907,7 @@ fn observe_array(site_id: u64, arr: *const ArrayHeader, index: u32) {
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_array_get_f64(
     site_id: u64,
     arr: *const ArrayHeader,
@@ -1948,7 +1948,7 @@ pub extern "C" fn js_typed_feedback_array_get_f64(
     crate::array::js_array_get_f64(arr, index)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 // i32-index guard (see `js_typed_feedback_numeric_array_index_get_guard`).
 pub extern "C" fn js_typed_feedback_plain_array_index_get_guard(
     site_id: u64,
@@ -2009,7 +2009,7 @@ fn plain_array_index_get_guard_impl(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 // The index is always statically proven to be a non-negative `i32` at every
 // emit site (see `lower_guarded_array_index_get`), so the guard takes the i32
 // index directly — no `f64` index and no `is_plain_number` check (it would be
@@ -2075,7 +2075,7 @@ fn numeric_array_index_get_guard_impl(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_packed_f64_array_loop_guard(
     site_id: u64,
     receiver: f64,
@@ -2112,7 +2112,7 @@ pub extern "C" fn js_typed_feedback_packed_f64_array_loop_guard(
 /// `max_idx_exclusive` are the smallest and one-past-largest indices the
 /// candidate fast loop can touch (loop start + smallest offset, loop bound +
 /// largest offset), both precomputed as i32 by codegen.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_packed_f64_range_loop_guard(
     site_id: u64,
     receiver: f64,
@@ -2164,7 +2164,7 @@ static KEEP_JS_TYPED_FEEDBACK_PACKED_F64_RANGE_LOOP_GUARD: extern "C" fn(
     i32,
 ) -> i32 = js_typed_feedback_packed_f64_range_loop_guard;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_packed_i32_array_loop_guard(
     site_id: u64,
     receiver: f64,
@@ -2202,7 +2202,7 @@ pub extern "C" fn js_typed_feedback_packed_i32_array_loop_guard(
 static KEEP_JS_TYPED_FEEDBACK_PACKED_I32_ARRAY_LOOP_GUARD: extern "C" fn(u64, f64) -> i32 =
     js_typed_feedback_packed_i32_array_loop_guard;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_packed_u32_array_loop_guard(
     site_id: u64,
     receiver: f64,
@@ -2240,7 +2240,7 @@ pub extern "C" fn js_typed_feedback_packed_u32_array_loop_guard(
 static KEEP_JS_TYPED_FEEDBACK_PACKED_U32_ARRAY_LOOP_GUARD: extern "C" fn(u64, f64) -> i32 =
     js_typed_feedback_packed_u32_array_loop_guard;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_array_index_get_fallback_boxed(
     site_id: u64,
     receiver: f64,
@@ -2404,7 +2404,7 @@ fn index_value_to_property_key(index: f64) -> *const crate::StringHeader {
     crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_array_set_f64(
     site_id: u64,
     arr: *mut ArrayHeader,
@@ -2442,7 +2442,7 @@ pub extern "C" fn js_typed_feedback_array_set_f64(
     crate::array::js_array_set_f64(arr, index, value);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_array_set_f64_extend(
     site_id: u64,
     arr: *mut ArrayHeader,
@@ -2482,7 +2482,7 @@ pub extern "C" fn js_typed_feedback_array_set_f64_extend(
     crate::array::js_array_set_f64_extend_strict(arr, index, value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_plain_array_index_set_guard(
     site_id: u64,
     receiver: f64,
@@ -2530,7 +2530,7 @@ pub extern "C" fn js_typed_feedback_plain_array_index_set_guard(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_numeric_array_index_set_guard(
     site_id: u64,
     receiver: f64,
@@ -2580,7 +2580,7 @@ pub extern "C" fn js_typed_feedback_numeric_array_index_set_guard(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_numeric_array_push_guard(
     site_id: u64,
     receiver: f64,
@@ -2647,7 +2647,7 @@ fn throw_nullish_index_set(receiver: f64) -> ! {
 /// array, non-writable own or inherited index, non-extensible receiver) threw
 /// a TypeError in sloppy code where Node is silent — the guard declines
 /// exactly those shapes, so every one of them arrived here.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_array_index_set_fallback_boxed(
     site_id: u64,
     receiver: f64,
@@ -2779,7 +2779,7 @@ pub extern "C" fn js_typed_feedback_array_index_set_fallback_boxed(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_observe_array_element(
     site_id: u64,
     arr: *const ArrayHeader,
@@ -2788,7 +2788,7 @@ pub extern "C" fn js_typed_feedback_observe_array_element(
     observe_array(site_id, arr, index);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_array_set_string_key(
     site_id: u64,
     arr: *mut ArrayHeader,
@@ -2808,7 +2808,7 @@ pub extern "C" fn js_typed_feedback_array_set_string_key(
 
 /// Assignment-site wrapper for `arr[<runtime key>] = value`. `strict` is the
 /// assignment's own `Throw` flag (#9394).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_array_set_index_or_string(
     site_id: u64,
     arr: *mut ArrayHeader,
@@ -2842,7 +2842,7 @@ pub extern "C" fn js_typed_feedback_array_set_index_or_string(
     crate::array::js_array_set_index_or_string_with_strictness(arr, idx, value, strict != 0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_object_set_index_polymorphic(
     site_id: u64,
     obj_handle: i64,
@@ -2867,7 +2867,7 @@ pub extern "C" fn js_typed_feedback_object_set_index_polymorphic(
     crate::object::js_object_set_index_polymorphic(obj_handle, idx, value);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_object_set_unboxed_f64_field(
     site_id: u64,
     obj: *mut ObjectHeader,
@@ -2917,7 +2917,7 @@ pub extern "C" fn js_typed_feedback_object_set_unboxed_f64_field(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_observe_helper_return(site_id: u64, value: f64) -> f64 {
     // #5094's gate. The contract is unconditionally valid here, so with
     // recording off this wrapper is the identity function and `helper_return_facts`

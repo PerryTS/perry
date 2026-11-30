@@ -71,7 +71,7 @@
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-extern "C" {
+unsafe extern "C" {
     fn perry_ffi_pool_submit(
         ctx: *mut c_void,
         run_on_pool: extern "C" fn(*mut c_void),

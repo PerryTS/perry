@@ -129,7 +129,7 @@ pub(crate) fn buffer_new_with_options(
 }
 
 /// `new ArrayBuffer(length, options)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_buffer_new_with_options(
     size_value: f64,
     options: f64,
@@ -138,7 +138,7 @@ pub extern "C" fn js_array_buffer_new_with_options(
 }
 
 /// `new SharedArrayBuffer(length, { maxByteLength })`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_shared_array_buffer_new_with_options(
     size_value: f64,
     options: f64,

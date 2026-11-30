@@ -56,7 +56,7 @@ pub(super) fn contains(name: &str) -> bool {
 
 pub(super) fn set(name: &str, value: &str) {
     match current() {
-        Environment::Os => std::env::set_var(name, value),
+        Environment::Os => unsafe { std::env::set_var(name, value) },
         Environment::Private(entries) => {
             let mut entries = entries.lock().unwrap();
             if let Some((_, previous)) = entries.iter_mut().find(|(key, _)| key == name) {
@@ -70,7 +70,7 @@ pub(super) fn set(name: &str, value: &str) {
 
 pub(super) fn remove(name: &str) {
     match current() {
-        Environment::Os => std::env::remove_var(name),
+        Environment::Os => unsafe { std::env::remove_var(name) },
         Environment::Private(entries) => entries.lock().unwrap().retain(|(key, _)| key != name),
     }
 }

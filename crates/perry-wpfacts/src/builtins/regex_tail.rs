@@ -322,18 +322,10 @@ impl Parser {
 
 /// The derived part of an analysable regex literal (rule RT).
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 pub(crate) struct Tail {
-    /// The characters what precedes group k may end with (none in C), C,
-    /// and `(C*)` (`true`) or `(C+)`.
-    l: Class,
-    c: Class,
-    star: bool,
-    /// Group k's number.
+    /// Group k's number; only the unit tests read it.
+    #[cfg(test)]
     k: u32,
-    /// The capture groups numbered inside the tail.
-    tail_groups: Vec<u32>,
-    tail: Vec<Quant>,
     groups: u32,
     /// The whole pattern (rule RH) and whether it begins with `^`.
     full: Vec<Quant>,
@@ -501,7 +493,11 @@ pub(crate) fn analyse(src: &str, flags: &str) -> Option<Tail> {
     }
     for i in (1..seq.len()).rev() {
         let g = &seq[i];
-        let Item::Group { cap: Some(k), alts } = &g.item else {
+        let Item::Group {
+            cap: Some(_k),
+            alts,
+        } = &g.item
+        else {
             continue;
         };
         if (g.min, g.max) != (1, Some(1)) || alts.len() != 1 || alts[0].len() != 1 {
@@ -513,11 +509,12 @@ pub(crate) fn analyse(src: &str, flags: &str) -> Option<Tail> {
             Item::Lit(x) => Class(vec![(*x, *x)]),
             Item::Group { .. } => continue,
         };
-        let star = match (body.min, body.max, body.greedy) {
-            (0, None, true) => true,
-            (1, None, true) => false,
-            _ => continue,
-        };
+        if !matches!(
+            (body.min, body.max, body.greedy),
+            (0, None, true) | (1, None, true)
+        ) {
+            continue;
+        }
         // What precedes group k ends with a character not in C, or is
         // empty only at the input's start (`^`).
         let (last, nullable) = last_set(&seq[..i]);
@@ -535,12 +532,8 @@ pub(crate) fn analyse(src: &str, flags: &str) -> Option<Tail> {
             return None;
         }
         return Some(Tail {
-            l: last,
-            c,
-            star,
-            k: *k,
-            tail_groups,
-            tail: seq[i + 1..].to_vec(),
+            #[cfg(test)]
+            k: *_k,
             groups: p.groups,
             full: seq.clone(),
             anchored,
@@ -550,7 +543,6 @@ pub(crate) fn analyse(src: &str, flags: &str) -> Option<Tail> {
 }
 
 /// No rule for the input (kept for a pattern class the matcher refuses).
-#[allow(dead_code)]
 struct Escape;
 
 /// Rule RH: where a backward match stands. `K(p)` before the known

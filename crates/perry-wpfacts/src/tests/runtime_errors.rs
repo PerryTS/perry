@@ -118,7 +118,7 @@ try { h(); } catch (e) { console.log((e as any).d); }
 
 fn transformed(src: &str) -> ProgramFacts {
     let ast = perry_parser::parse_typescript(src, "t.ts").expect("parses");
-    let mut hir = perry_hir::lower_module(&ast, "t", "t.ts").expect("lowers");
+    let mut hir = super::foreign_bare(perry_hir::lower_module(&ast, "t", "t.ts").expect("lowers"));
     perry_transform::transform_generators(&mut hir);
     compute(&[("t.ts".to_string(), &hir)], &FactsConfig::default())
 }

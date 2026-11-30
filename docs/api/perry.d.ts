@@ -1,6 +1,6 @@
 // Auto-generated from Perry's API manifest (#465). Do not edit by hand.
 // Source: perry-api-manifest::API_MANIFEST
-// Coverage: 1976 entries across 105 modules
+// Coverage: 1985 entries across 105 modules
 
 type PerryI8 = number & { readonly __perryI8?: never };
 type PerryI16 = number & { readonly __perryI16?: never };
@@ -1079,6 +1079,8 @@ declare module "crypto" {
   /** stdlib */
   export function createHmac(...args: any[]): any;
   /** stdlib */
+  export function createMac(...args: any[]): any;
+  /** stdlib */
   export function createPrivateKey(...args: any[]): any;
   /** stdlib */
   export function createPublicKey(...args: any[]): any;
@@ -1119,6 +1121,8 @@ declare module "crypto" {
   /** stdlib */
   export function getHashes(...args: any[]): any;
   /** stdlib */
+  export function getMacs(...args: any[]): any;
+  /** stdlib */
   export function getRandomValues(...args: any[]): any;
   /** stdlib */
   export function hash(...args: any[]): any;
@@ -1126,6 +1130,8 @@ declare module "crypto" {
   export function hkdf(...args: any[]): any;
   /** stdlib */
   export function hkdfSync(...args: any[]): any;
+  /** stdlib */
+  export function parsePKCS12(...args: any[]): any;
   /** stdlib */
   export function pbkdf2(...args: any[]): any;
   /** stdlib */
@@ -1674,6 +1680,8 @@ declare module "fs" {
   export function open(...args: any[]): any;
   /** stdlib */
   export function openAsBlob(...args: any[]): any;
+  /** stdlib */
+  export function openAsBlobSync(...args: any[]): any;
   /** stdlib */
   export function openSync(...args: any[]): any;
   /** stdlib */
@@ -2911,6 +2919,8 @@ declare module "perry/ui" {
   /** stdlib */
   export function ProgressView(...args: any[]): any;
   /** stdlib */
+  export function RadioGroup(...args: any[]): any;
+  /** stdlib */
   export function ScrollView(...args: any[]): any;
   /** stdlib */
   export function Section(...args: any[]): any;
@@ -3053,6 +3063,8 @@ declare module "perry/ui" {
   /** stdlib */
   export function onAppKeyUp(...args: any[]): any;
   /** stdlib */
+  export function onBackPressed(...args: any[]): any;
+  /** stdlib */
   export function onKeyDown(...args: any[]): any;
   /** stdlib */
   export function onKeyUp(...args: any[]): any;
@@ -3064,6 +3076,12 @@ declare module "perry/ui" {
   export function openFolderDialog(...args: any[]): any;
   /** stdlib */
   export function pollOpenFile(...args: any[]): any;
+  /** stdlib */
+  export function radioGroupAddItem(...args: any[]): any;
+  /** stdlib */
+  export function radioGroupGetSelected(...args: any[]): any;
+  /** stdlib */
+  export function radioGroupSetSelected(...args: any[]): any;
   /** stdlib */
   export function registerGlobalHotkey(...args: any[]): any;
   /** stdlib */

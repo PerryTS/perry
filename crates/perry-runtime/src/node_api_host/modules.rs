@@ -152,7 +152,7 @@ fn emit_uncaught_callback_deprecation() {
     crate::process::js_process_emit_warning(message.get_nanbox_f64(), kind.get_nanbox_f64(), code);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn node_api_get_module_file_name(
     env: NapiEnv,
     result: *mut *const c_char,

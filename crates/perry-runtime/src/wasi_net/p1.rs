@@ -2,7 +2,7 @@
 //! (`super::park`, one `poll_oneoff` on preview 1) waits on it beside the
 //! sockets and stdin.
 
-extern "C" {
+unsafe extern "C" {
     fn perry_wasi_signal_fd() -> i32;
     fn perry_wasi_signal_retire();
     fn perry_wasi_stream_read(fd: i32, bytes: *mut u8, len: u32) -> i32;

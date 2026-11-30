@@ -73,28 +73,6 @@ fn has_active_server_session(server_handle: i64) -> bool {
     active
 }
 
-#[allow(dead_code)] // retained: server-session listener probe
-fn server_has_session_listener(server_handle: i64) -> bool {
-    get_handle::<Http2SecureServer>(server_handle)
-        .map(|server| crate::server::server::server_has_event_listener(&server.base, "session"))
-        .unwrap_or(false)
-}
-
-#[allow(dead_code)] // retained: server-session emit bookkeeping
-fn has_emitted_server_session(server_handle: i64) -> bool {
-    let mut emitted = false;
-    iter_handles_of::<Http2SessionHandle, _>(|session| {
-        if session.server_handle == server_handle
-            && session.session_event_emitted
-            && !session.closed
-            && !session.destroyed
-        {
-            emitted = true;
-        }
-    });
-    emitted
-}
-
 pub(crate) fn local_client_connect_ready(session_handle: i64) -> bool {
     let Some(server_handle) = local_server_handle_for_client(session_handle) else {
         return true;
@@ -134,95 +112,107 @@ pub(crate) fn local_server_session_event_ready(server_session_handle: i64) -> bo
     ready
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http2_connect(
     authority_f64: f64,
     options_f64: f64,
     listener: i64,
 ) -> i64 {
-    ensure_gc_scanner_registered();
-    let authority =
-        jsvalue_to_owned_string(authority_f64).unwrap_or_else(|| "http://localhost:80".to_string());
-    let callback = if listener != 0 {
-        listener
-    } else {
-        closure_arg(Some(options_f64))
-    };
-    let secure = authority.starts_with("https:");
-    let (host, port, host_port) = parse_authority(&authority);
-    let local_server_handle = h2_listening_server_for_authority(&host_port).unwrap_or(0);
-    let mut listeners = HashMap::new();
-    if callback != 0 {
-        listeners
-            .entry("connect".to_string())
-            .or_insert_with(Vec::new)
-            .push(callback);
-    }
-    let session_handle = register_handle(Http2SessionHandle {
-        activity_count: crate::server::server::activity::new_session_count(true),
-        socket_value: f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
-        socket_incarnation: None,
-        owner_agent: perry_ffi::agent_post::current_agent(),
-        server_handle: local_server_handle,
-        connection_port: 0,
-        session_event_emitted: false,
-        connect_event_emitted: false,
-        session_type: 1,
-        connected: false,
-        encrypted: secure,
-        // Replaced by whatever ALPN selected once the handshake completes; the
-        // placeholder is what a cleartext session keeps.
-        alpn_protocol: "h2c".to_string(),
-        connecting: true,
-        closed: false,
-        destroyed: false,
-        pending_settings_ack: false,
-        authority: host_port,
-        local_settings: Http2SettingsState::default(),
-        remote_settings: Http2SettingsState::default(),
-        local_window_size: 65_535,
-        listeners,
-        close_callbacks: Vec::new(),
-        pending_callbacks: Vec::new(),
-        ping_sent: Default::default(),
-        settings_sent: Default::default(),
-        timeout_callback: 0,
-        turnloop_conn: 0,
-    });
-
-    // Both schemes go on the loop. That removed **two** private
-    // `current_thread` tokio runtimes — one built here per session, one built
-    // in `start_client_request` per request (perry#10327) — and makes
-    // concurrent `session.request()` calls real multiplexed streams instead of
-    // a race for a single `h2::client::SendRequest`.
-    //
-    // `https://` kept the `h2` path only for want of a public TLS client
-    // installer on a turnloop socket, and `perry_ext_net::turnloop_tls_io`
-    // grew one (`install_client_session`), so `connect_client` installs a real
-    // client session with `h2` in ALPN. The `h2` path it replaced had never
-    // worked for `https://` anyway: `parse_authority` returned port 80 for
-    // every scheme and the connect opened a CLEARTEXT socket, so the HTTP/2
-    // preface went to a TLS listener and the peer answered
-    // `InvalidContentType`.
-    if crate::server::turnloop_h2::enabled() {
-        // Each option read can collect and move the options object.
-        let roots = perry_ffi::TransientRootScope::enter();
-        let options = roots.root_nanbox(options_f64);
-        let tls = secure.then(|| crate::server::turnloop_h2::ClientTls {
-            servername: client_servername(options.get()).unwrap_or_else(|| host.clone()),
-            verify: client_reject_unauthorized(options.get()),
-            ca: client_ca_material(options.get()),
-        });
-        if let Some(conn_id) =
-            crate::server::turnloop_h2::connect_client(session_handle, &host, port, tls)
-        {
-            bind_turnloop_session(session_handle, conn_id);
-            return session_handle;
+    unsafe {
+        ensure_gc_scanner_registered();
+        // node's `assertIsObject(authority, 'authority', ['string', 'Object', 'URL'])`.
+        let value = perry_ffi::JsValue::from_bits(authority_f64.to_bits());
+        if !(value.is_undefined() || value.is_any_string() || value.is_pointer()) {
+            perry_ffi::throw_with_code(
+            "The \"authority\" argument must be of type string or an instance of Object or URL.",
+            "ERR_INVALID_ARG_TYPE",
+            perry_ffi::ErrorKind::TypeError,
+        );
         }
-    }
+        let authority = jsvalue_to_owned_string(authority_f64)
+            .unwrap_or_else(|| "http://localhost:80".to_string());
+        let callback = if listener != 0 {
+            listener
+        } else {
+            closure_arg(Some(options_f64))
+        };
+        let secure = authority.starts_with("https:");
+        let (host, port, host_port) = parse_authority(&authority);
+        let local_server_handle = h2_listening_server_for_authority(&host_port).unwrap_or(0);
+        let mut listeners = HashMap::new();
+        if callback != 0 {
+            listeners
+                .entry("connect".to_string())
+                .or_insert_with(Vec::new)
+                .push(callback);
+        }
+        let session_handle = register_handle(Http2SessionHandle {
+            activity_count: crate::server::server::activity::new_session_count(true),
+            socket_value: f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
+            socket_incarnation: None,
+            owner_agent: perry_ffi::agent_post::current_agent(),
+            server_handle: local_server_handle,
+            connection_port: 0,
+            session_event_emitted: false,
+            connect_event_emitted: false,
+            session_type: 1,
+            connected: false,
+            encrypted: secure,
+            // Replaced by whatever ALPN selected once the handshake completes; the
+            // placeholder is what a cleartext session keeps.
+            alpn_protocol: "h2c".to_string(),
+            connecting: true,
+            closed: false,
+            destroyed: false,
+            pending_settings_ack: false,
+            authority: host_port,
+            local_settings: Http2SettingsState::default(),
+            remote_settings: Http2SettingsState::default(),
+            local_window_size: 65_535,
+            listeners,
+            close_callbacks: Vec::new(),
+            close_emitted: false,
+            pending_callbacks: Vec::new(),
+            ping_sent: Default::default(),
+            settings_sent: Default::default(),
+            timeout_callback: 0,
+            turnloop_conn: 0,
+        });
 
-    decline_client_session(session_handle);
-    session_handle
+        // Both schemes go on the loop. That removed **two** private
+        // `current_thread` tokio runtimes — one built here per session, one built
+        // in `start_client_request` per request (perry#10327) — and makes
+        // concurrent `session.request()` calls real multiplexed streams instead of
+        // a race for a single `h2::client::SendRequest`.
+        //
+        // `https://` kept the `h2` path only for want of a public TLS client
+        // installer on a turnloop socket, and `perry_ext_net::turnloop_tls_io`
+        // grew one (`install_client_session`), so `connect_client` installs a real
+        // client session with `h2` in ALPN. The `h2` path it replaced had never
+        // worked for `https://` anyway: `parse_authority` returned port 80 for
+        // every scheme and the connect opened a CLEARTEXT socket, so the HTTP/2
+        // preface went to a TLS listener and the peer answered
+        // `InvalidContentType`.
+        if crate::server::turnloop_h2::enabled() {
+            // Each option read can collect and move the options object.
+            let roots = perry_ffi::TransientRootScope::enter();
+            let options = roots.root_nanbox(options_f64);
+            let tls = secure.then(|| crate::server::turnloop_h2::ClientTls {
+                servername: client_servername(options.get()).unwrap_or_else(|| host.clone()),
+                verify: client_reject_unauthorized(options.get()),
+                ca: client_ca_material(options.get()),
+            });
+            if let Some(conn_id) =
+                crate::server::turnloop_h2::connect_client(session_handle, &host, port, tls)
+            {
+                bind_turnloop_session(session_handle, conn_id);
+                return session_handle;
+            }
+        }
+
+        decline_client_session(session_handle);
+        session_handle
+    }
 }
 
 /// The message a session gets when there is no transport for it.
@@ -252,6 +242,7 @@ pub(crate) fn decline_client_session(session_handle: i64) {
         message: NO_LOOP_MESSAGE.to_string(),
         code: None,
     });
+    push_h2_event(Http2PendingEvent::ClientClose { session_handle });
 }
 
 /// `options.rejectUnauthorized` for `http2.connect`, defaulting to Node's own
@@ -289,28 +280,32 @@ unsafe fn client_servername(options: f64) -> Option<String> {
 /// absent option has to stay an empty list here and mean "keep the defaults"
 /// downstream; returning a single empty blob would trust nothing.
 unsafe fn client_ca_material(options: f64) -> Vec<Vec<u8>> {
-    let value = perry_ffi::object_field_by_name(JsValue::from_bits(options.to_bits()), "ca");
-    if value.is_undefined() || value.is_null() {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let array = value.as_pointer::<perry_ffi::ArrayHeader>();
-    if !array.is_null() && is_js_array(value) {
-        let len = perry_ffi::js_array_length(array);
-        for index in 0..len {
-            out.push(pem_bytes(perry_ffi::js_array_get(array, index)));
+    unsafe {
+        let value = perry_ffi::object_field_by_name(JsValue::from_bits(options.to_bits()), "ca");
+        if value.is_undefined() || value.is_null() {
+            return Vec::new();
         }
-        return out;
+        let mut out = Vec::new();
+        let array = value.as_pointer::<perry_ffi::ArrayHeader>();
+        if !array.is_null() && is_js_array(value) {
+            let len = perry_ffi::js_array_length(array);
+            for index in 0..len {
+                out.push(pem_bytes(perry_ffi::js_array_get(array, index)));
+            }
+            return out;
+        }
+        out.push(pem_bytes(value));
+        out
     }
-    out.push(pem_bytes(value));
-    out
 }
 
 unsafe fn is_js_array(value: JsValue) -> bool {
-    extern "C" {
-        fn js_array_is_array(value: f64) -> f64;
+    unsafe {
+        unsafe extern "C" {
+            fn js_array_is_array(value: f64) -> f64;
+        }
+        JsValue::from_bits(js_array_is_array(f64::from_bits(value.bits())).to_bits()).to_bool()
     }
-    JsValue::from_bits(js_array_is_array(f64::from_bits(value.bits())).to_bits()).to_bool()
 }
 
 /// One PEM blob, from a string or a Buffer; any other value is an empty blob, so
@@ -473,6 +468,8 @@ pub(crate) fn start_client_request(stream_handle: i64, body: Vec<u8>) {
     // connection. No runtime, no thread, no `SendRequest` to race for.
     if let Some((session_handle, conn_id)) = get_handle::<Http2StreamHandle>(stream_handle)
         .map(|stream| stream.session_handle)
+        // A destroyed session's connection takes no new stream.
+        .filter(|&session| !get_handle::<Http2SessionHandle>(session).is_some_and(|s| s.destroyed))
         .and_then(|session| super::turnloop_conn_of_session(session).map(|conn| (session, conn)))
     {
         let headers = client_request_headers(stream_handle, session_handle);
@@ -562,6 +559,7 @@ pub(crate) mod tests {
             local_window_size: 65_535,
             listeners: HashMap::new(),
             close_callbacks: Vec::new(),
+            close_emitted: false,
             pending_callbacks: Vec::new(),
             ping_sent: Default::default(),
             settings_sent: Default::default(),
@@ -645,6 +643,86 @@ pub(crate) mod tests {
         );
         assert!(session.closed && session.destroyed);
         assert_eq!(errors_for(handle), vec![NO_LOOP_MESSAGE.to_string()]);
+    }
+
+    /// A server session's transport finishing queues no `'close'` and does
+    /// not destroy it: both belong to its socket's `'close'`, so the event
+    /// runs in the close-callbacks phase, once.
+    #[test]
+    fn a_server_session_waits_for_its_socket_to_close() {
+        let mut server = client_session(0);
+        server.session_type = 0;
+        let handle = register_handle(server);
+        crate::server::http2_server::mark_turnloop_session_closed(handle);
+        let session = get_handle::<Http2SessionHandle>(handle).expect("session");
+        assert!(!session.closed && !session.destroyed);
+        let events = H2_PENDING_EVENTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert!(!events.iter().any(|event| matches!(
+            event,
+            Http2PendingEvent::ClientClose { session_handle, .. } if *session_handle == handle
+        )));
+    }
+
+    extern "C" fn count_call(
+        closure: *const perry_ffi::RawClosureHeader,
+        _: perry_ffi::JsThis,
+    ) -> f64 {
+        unsafe {
+            let count = perry_ffi::closure_capture_f64(closure, 0);
+            perry_ffi::set_closure_capture_f64(closure as *mut _, 0, count + 1.0);
+        }
+        0.0
+    }
+
+    static COUNT_CALL: perry_ffi::JsFunctionInfo =
+        perry_ffi::JsFunctionInfo::of(count_call as perry_ffi::JsBody0);
+
+    /// A session emits `'close'` once, however many paths owe it (a
+    /// `close()` then a `destroy()` with no transport, or a `destroy()` from
+    /// an `'error'` listener while the transport's close is pending). A
+    /// `close(cb)` callback is removed from the listeners before it runs.
+    #[test]
+    fn a_session_emits_close_once() {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let counter = || {
+            let closure = scope.root_addr(perry_ffi::alloc_closure(&COUNT_CALL, 1) as i64);
+            unsafe { perry_ffi::set_closure_capture_f64(closure.get() as *mut _, 0, 0.0) };
+            closure
+        };
+        let (listener, once) = (counter(), counter());
+        let handle = register_handle(client_session(0));
+        if let Some(session) = get_handle_mut::<Http2SessionHandle>(handle) {
+            session
+                .listeners
+                .insert("close".into(), vec![listener.get(), once.get()]);
+            session.close_callbacks.push(once.get());
+        }
+        crate::server::http2_server::pump::emit_close_listeners(handle);
+        crate::server::http2_server::pump::emit_close_listeners(handle);
+        let calls = |closure: i64| unsafe {
+            perry_ffi::closure_capture_f64(closure as *const perry_ffi::RawClosureHeader, 0)
+        };
+        assert_eq!((calls(listener.get()), calls(once.get())), (1.0, 1.0));
+        let session = get_handle::<Http2SessionHandle>(handle).expect("session");
+        assert_eq!(session.listeners["close"], vec![listener.get()]);
+        assert!(session.close_callbacks.is_empty() && session.destroyed);
+    }
+
+    /// A `close(cb)` removes only its own entry, the last registered: the
+    /// same function added earlier with `on('close', cb)` stays, in order.
+    #[test]
+    fn a_close_callback_removes_only_its_own_listener() {
+        let mut session = client_session(0);
+        let (shared, other) = (i64::MAX - 15_530, i64::MAX - 15_531);
+        session
+            .listeners
+            .insert("close".into(), vec![shared, other, shared]);
+        session.close_callbacks.push(shared);
+        assert_eq!(session.take_close_listeners(), [shared, other, shared]);
+        assert_eq!(session.listeners["close"], [shared, other]);
+        assert!(session.close_callbacks.is_empty());
     }
 
     /// A failed TLS handshake reaches the session's `'error'` as Node's

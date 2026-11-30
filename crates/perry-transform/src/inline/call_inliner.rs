@@ -972,7 +972,7 @@ pub fn inline_calls_in_expr(
     // ahead of the operands before it. `ordered!` admits that setup only when
     // `EarlierOperands` proves the move unobservable.
     macro_rules! ordered {
-        ($operand:expr, $earlier:expr) => {
+        ($operand:expr_2021, $earlier:expr_2021) => {
             inline_calls_in_ordered_operand(
                 $operand,
                 $earlier,
@@ -2333,6 +2333,7 @@ mod tests {
         let mut expr = Expr::Integer(1);
         for func_id in 0..depth as u32 {
             expr = Expr::Closure {
+                type_params: Vec::new(),
                 byte_offset: 0,
                 func_id,
                 params: Vec::new(),

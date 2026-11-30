@@ -457,9 +457,15 @@ fn i32_chain_magnitude_bits(e: &Expr, env: I32ChainEnv<'_>) -> Option<u32> {
             op: BinaryOp::BitOr,
             left,
             right, ..
-        } if matches!(right.as_ref(), Expr::Integer(0)) => {
-            i32_chain_magnitude_bits(left, env).map(|l| l.min(I32_CHAIN_LEAF_BITS))
-        }
+        } if matches!(right.as_ref(), Expr::Integer(0)) => Some(
+            // `E | 0` is ToInt32(ToNumeric(E)) or a TypeError (a BigInt `E`
+            // against the Number `0`): an exact int32 whatever `E` is. A
+            // chain `E` keeps its tighter bound and lowers natively; any
+            // other `E` is a leaf lowered as the whole `E | 0`
+            // ([`lower_toint32_leaf`]).
+            i32_chain_magnitude_bits(left, env)
+                .map_or(I32_CHAIN_LEAF_BITS, |l| l.min(I32_CHAIN_LEAF_BITS)),
+        ),
         Expr::Binary { op, left, right, .. } if is_i32_chain_op(*op) => {
             let l = i32_chain_magnitude_bits(left, env)?;
             let r = i32_chain_magnitude_bits(right, env)?;
@@ -835,6 +841,14 @@ fn region_i32_chain_magnitude_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
     if matches!(e, Expr::IterResultGetValue) {
         return Some(I32_CHAIN_LEAF_BITS);
     }
+    // Before the ctx-free walk, which would give every `E | 0` the leaf
+    // default: a region leaf `E` keeps its tighter bound.
+    if let Some(left) = toint32_leaf_operand(e) {
+        return Some(
+            region_i32_chain_magnitude_bits(ctx, left)
+                .map_or(I32_CHAIN_LEAF_BITS, |l| l.min(I32_CHAIN_LEAF_BITS)),
+        );
+    }
     if let Some(bits) = i32_chain_magnitude_bits(e, ctx_i32_chain_env(ctx)) {
         return Some(bits);
     }
@@ -846,18 +860,10 @@ fn region_i32_chain_magnitude_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
             && imul_operand_i32_lowerable_in_current_region(ctx, right))
         .then_some(I32_CHAIN_LEAF_BITS),
         Expr::Binary {
-            op: BinaryOp::BitOr,
-            left,
-            right,
-            ..
-        } if matches!(right.as_ref(), Expr::Integer(0)) => {
-            region_i32_chain_magnitude_bits(ctx, left).map(|l| l.min(I32_CHAIN_LEAF_BITS))
-        }
-        Expr::Binary {
             op, left, right, ..
         } if is_i32_chain_op(*op) => {
-            let l = region_i32_chain_magnitude_bits(ctx, left)?;
-            let r = region_i32_chain_magnitude_bits(ctx, right)?;
+            let l = region_chain_operand_bits(ctx, *op, left)?;
+            let r = region_chain_operand_bits(ctx, *op, right)?;
             combine_i32_chain_bits(*op, left, right, l, r)
         }
         Expr::Unary {
@@ -891,6 +897,47 @@ fn region_i32_chain_magnitude_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
         }
         _ => None,
     }
+}
+
+/// An operand of a chain operator: a chain node, or (CHAIN-LEAF) a Number
+/// local read by a bitwise operator.
+fn region_chain_operand_bits(ctx: &FnCtx<'_>, op: BinaryOp, e: &Expr) -> Option<u32> {
+    region_i32_chain_magnitude_bits(ctx, e)
+        .or_else(|| number_local_bitwise_leaf(ctx, op, e).then_some(I32_CHAIN_LEAF_BITS))
+}
+
+/// CHAIN-LEAF: `x OP y` with OP one of `& | ^ << >> >>>` applies
+/// ToInt32/ToUint32 to each Number operand itself (a shift count is ToUint32
+/// of its operand, masked to 5 bits), and reading a local has no effect. So a
+/// Number local without an i32 slot, read directly by such an operator, is an
+/// int32 leaf: its i32 is `toint32_wrap` of the slot (the bitwise operators'
+/// own operand path, [`super::lower_bitwise_operand_i32`]), never the lean
+/// index `toint32`. The leaf is 32 bits wide and the operator bounds its
+/// result as before, so the 2^53 rule (#7232) is untouched:
+/// `(h + (f >>> 16)) | 0` with `f` a double lowers as `add i32`.
+fn number_local_bitwise_leaf(ctx: &FnCtx<'_>, op: BinaryOp, e: &Expr) -> bool {
+    matches!(
+        op,
+        BinaryOp::BitAnd
+            | BinaryOp::BitOr
+            | BinaryOp::BitXor
+            | BinaryOp::Shl
+            | BinaryOp::Shr
+            | BinaryOp::UShr
+    ) && matches!(e, Expr::LocalGet(id)
+        if !ctx.i32_counter_slots.contains_key(id)
+            && crate::type_analysis::local_is_number(ctx, *id))
+}
+
+/// A chain operator's operand as i32: a CHAIN-LEAF goes through the bitwise
+/// operand path (spec ToInt32), every other operand through the chain.
+fn lower_chain_operand_i32(ctx: &mut FnCtx<'_>, op: BinaryOp, e: &Expr) -> Result<String> {
+    if number_local_bitwise_leaf(ctx, op, e) {
+        if let Some(v) = super::lower_bitwise_operand_i32(ctx, e)? {
+            return Ok(v);
+        }
+    }
+    Ok(lower_expr_native_i32(ctx, e)?.value)
 }
 
 /// Typed native-expression lowering entry point. It deliberately returns a
@@ -1027,6 +1074,78 @@ fn lower_expr_native_string_ref(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Lowered
     Ok(string_ref_lowered(raw))
 }
 
+/// DESIGN-FLOOR C1: `e`, written to a loop-carried int32 local, produces an
+/// exact int32 at every evaluation, and its i32 chain lowers with `slots` as
+/// the only i32 locals. The top operator must itself yield an int32 (an i32
+/// literal, an i32 local, `& | ^ << >>`, `~`, `Math.imul`): a chain topped by
+/// `+ - *` computes low 32 bits of a value that can leave int32. Leaves are
+/// judged without `integer_locals` (an integer-valued local is not an
+/// i32-range one) and without i32 slots other than `slots`, which stay
+/// published for the whole loop copy, so the `LocalSet` lowering takes the
+/// i32 path at every one of these writes.
+pub(crate) fn is_exact_int32_write(
+    ctx: &FnCtx<'_>,
+    e: &Expr,
+    slots: &std::collections::HashMap<u32, String>,
+) -> bool {
+    let top = match e {
+        Expr::Integer(n) => i32::try_from(*n).is_ok(),
+        Expr::LocalGet(id) => slots.contains_key(id),
+        Expr::Binary { op, .. } => matches!(
+            op,
+            BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor | BinaryOp::Shl | BinaryOp::Shr
+        ),
+        Expr::Unary {
+            op: UnaryOp::BitNot,
+            ..
+        }
+        | Expr::MathImul(..) => true,
+        _ => false,
+    };
+    let no_integer_locals = std::collections::HashSet::new();
+    top && i32_chain_magnitude_bits(
+        e,
+        I32ChainEnv {
+            i32_slots: slots,
+            integer_locals: &no_integer_locals,
+            ..ctx_i32_chain_env(ctx)
+        },
+    )
+    .is_some()
+}
+
+/// The `E` of an `E | 0` node.
+fn toint32_leaf_operand(e: &Expr) -> Option<&Expr> {
+    match e {
+        Expr::Binary {
+            op: BinaryOp::BitOr,
+            left,
+            right,
+            ..
+        } if matches!(right.as_ref(), Expr::Integer(0)) => Some(left),
+        _ => None,
+    }
+}
+
+/// `e` = `left | 0` as an i32. A chain `left` lowers natively. Any other
+/// `left` lowers through the ordinary `|` (`expr/binary.rs`: ToNumeric with
+/// `valueOf` / string coercion, the BigInt TypeError, the guarded ToInt32),
+/// whose Number result is an exact int32, so `fptosi` to i32 is exact and
+/// folds against the `sitofp` that lowering ends in. `left` is evaluated
+/// once, at this point of the chain, so source order is kept.
+fn lower_toint32_leaf(ctx: &mut FnCtx<'_>, e: &Expr, left: &Expr) -> Result<String> {
+    if region_i32_chain_magnitude_bits(ctx, left).is_some() {
+        return Ok(lower_expr_native_i32(ctx, left)?.value);
+    }
+    // A Number local is the CHAIN-LEAF case: the bitwise operand path
+    // (`toint32_wrap`) is `ToInt32` of it, with no effects to order.
+    if number_local_bitwise_leaf(ctx, BinaryOp::BitOr, left) {
+        return lower_chain_operand_i32(ctx, BinaryOp::BitOr, left);
+    }
+    let d = lower_expr(ctx, e)?;
+    Ok(ctx.block().fptosi(DOUBLE, &d, I32))
+}
+
 fn try_lower_expr_native_i32_structural(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Option<String>> {
     if let Some(v) = temps::lower_selection(ctx, e)? {
         return Ok(Some(v));
@@ -1048,9 +1167,7 @@ fn try_lower_expr_native_i32_structural(ctx: &mut FnCtx<'_>, e: &Expr) -> Result
             left,
             right,
             ..
-        } if matches!(right.as_ref(), Expr::Integer(0)) => {
-            Some(lower_expr_native_i32(ctx, left)?.value)
-        }
+        } if matches!(right.as_ref(), Expr::Integer(0)) => Some(lower_toint32_leaf(ctx, e, left)?),
         Expr::Binary {
             op, left, right, ..
         } if matches!(
@@ -1066,8 +1183,8 @@ fn try_lower_expr_native_i32_structural(ctx: &mut FnCtx<'_>, e: &Expr) -> Result
                 | BinaryOp::UShr
         ) =>
         {
-            let l = lower_expr_native_i32(ctx, left)?.value;
-            let mut r = lower_expr_native_i32(ctx, right)?.value;
+            let l = lower_chain_operand_i32(ctx, *op, left)?;
+            let mut r = lower_chain_operand_i32(ctx, *op, right)?;
             let blk = ctx.block();
             if matches!(op, BinaryOp::Shl | BinaryOp::Shr | BinaryOp::UShr) {
                 r = blk.js_shift_count(&r);
@@ -1498,7 +1615,7 @@ fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
             left,
             right,
             ..
-        } if matches!(right.as_ref(), Expr::Integer(0)) => lower_expr_native_i32(ctx, left)?.value,
+        } if matches!(right.as_ref(), Expr::Integer(0)) => lower_toint32_leaf(ctx, e, left)?,
         // Last-resort ARITHMETIC, reached when `lower_expr_value` could not
         // produce a value at all. It is a SECOND emitter of the same
         // `add/sub/mul i32` the structural path above emits, so it carries the

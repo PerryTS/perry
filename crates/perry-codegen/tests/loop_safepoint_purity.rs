@@ -74,7 +74,6 @@ fn entry_opts() -> CompileOptions {
         imported_classes: Vec::new(),
         object_literal_method_candidates: std::sync::Arc::default(),
         imported_enums: Vec::new(),
-        imported_async_funcs: std::collections::HashSet::new(),
         type_aliases: Default::default(),
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
@@ -170,8 +169,8 @@ fn module_with_init(name: &str, init: Vec<Stmt>) -> Module {
 /// caches in a `OnceLock`, so this must run before the first codegen call —
 /// every helper that produces IR goes through here.
 fn enable_back_edge_polls() {
-    // Safe on edition 2021, and every test in this binary wants the same value.
-    std::env::set_var("PERRY_GC_MOVING_LOOP_POLLS", "1");
+    // Every test in this binary writes this same value, so racing writers agree.
+    unsafe { std::env::set_var("PERRY_GC_MOVING_LOOP_POLLS", "1") };
 }
 
 fn ir_for(name: &str, init: Vec<Stmt>) -> String {

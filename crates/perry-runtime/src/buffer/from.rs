@@ -10,7 +10,7 @@ fn throw_invalid_buffer_from_first_arg() -> ! {
 /// Create a Buffer from a string
 /// encoding: 0 = utf8 (default), 1 = hex, 2 = base64, 3 = base64url,
 /// 4 = latin1/binary, 5 = ascii, 6 = utf16le/ucs2.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_from_string(
     str_ptr: *const StringHeader,
     encoding: i32,
@@ -144,7 +144,7 @@ pub(crate) fn utf16le_string_bytes(str_bytes: &[u8]) -> Vec<u8> {
 /// Used by codegen for non-literal encoding arguments to `Buffer.from(str, enc)`
 /// and `buf.toString(enc)` where the encoding expression cannot be statically
 /// resolved to a string literal.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_encoding_tag_from_value(value: f64) -> i32 {
     let str_ptr = crate::value::js_get_string_pointer_unified(value) as *const StringHeader;
     if str_ptr.is_null() || (str_ptr as usize) < 0x1000 {
@@ -289,11 +289,14 @@ unsafe fn buffer_from_array_like_object(ptr: usize) -> Option<*mut BufferHeader>
     Some(result.with_mut_ptr(|r| r))
 }
 
+/// Node's `Buffer.from` only calls a callable `@@toPrimitive` and only takes a
+/// string result; anything else falls through to its argument-type error.
 unsafe fn buffer_from_object_to_primitive(value: f64, encoding: i32) -> Option<*mut BufferHeader> {
-    let primitive = crate::symbol::js_to_primitive(value, 2);
-    if primitive.to_bits() == value.to_bits() {
+    let crate::value::to_string_class_ref::CustomToPrimitiveOutcome::Primitive(primitive) =
+        crate::value::to_string_class_ref::custom_to_primitive(value, b"string")
+    else {
         return None;
-    }
+    };
     let primitive_value = crate::JSValue::from_bits(primitive.to_bits());
     if primitive_value.is_any_string() {
         return Some(js_buffer_from_value(primitive.to_bits() as i64, encoding));
@@ -303,7 +306,7 @@ unsafe fn buffer_from_object_to_primitive(value: f64, encoding: i32) -> Option<*
 
 /// Create a Buffer from a value (auto-detects string vs array vs buffer)
 /// This is used by Buffer.from() which accepts multiple input types.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_from_value(value: i64, encoding: i32) -> *mut BufferHeader {
     let bits = value as u64;
     let jsval = crate::JSValue::from_bits(bits);
@@ -381,14 +384,15 @@ pub extern "C" fn js_buffer_from_value(value: i64, encoding: i32) -> *mut Buffer
         buf
     } else if let Some(buf) = unsafe { buffer_from_object_to_primitive(value_f64, encoding) } {
         buf
+    } else if crate::array::clean_arr_ptr(ptr as *const ArrayHeader).is_null() {
+        throw_invalid_buffer_from_first_arg()
     } else {
-        // Assume it's an array of numbers
         js_buffer_from_array(ptr as *const ArrayHeader)
     }
 }
 
 /// Create a Buffer from an array of numbers
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_from_array(arr_ptr: *const ArrayHeader) -> *mut BufferHeader {
     buffer_from_array_with_brand(arr_ptr, crate::gc::GC_TYPE_BUFFER)
 }
@@ -438,7 +442,7 @@ fn buffer_from_array_with_brand(arr_ptr: *const ArrayHeader, brand: u8) -> *mut 
 /// Perry models ArrayBuffer and SharedArrayBuffer storage as BufferHeader
 /// allocations. Node returns a Buffer view over that storage, not a detached
 /// copy, so this allocates a header-only view over the selected byte window.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_from_arraybuffer_slice(
     value_bits: i64,
     byte_offset: i32,
@@ -475,7 +479,7 @@ pub extern "C" fn js_buffer_from_arraybuffer_slice(
 
 /// `new Uint8Array(arr)` — same as `js_buffer_from_array` but additionally
 /// marks the resulting buffer so it formats as `Uint8Array(N) [ ... ]`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_uint8array_from_array(arr_ptr: *const ArrayHeader) -> *mut BufferHeader {
     let buf = buffer_from_array_with_brand(arr_ptr, crate::gc::GC_TYPE_BUFFER_UINT8ARRAY);
 
@@ -547,7 +551,7 @@ fn uint8array_length_or_throw(val: f64) -> u32 {
 }
 
 /// `new Uint8Array(length)` — zero-filled buffer marked as Uint8Array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_uint8array_alloc(length: i32) -> *mut BufferHeader {
     let length = uint8array_length_or_throw(length as f64);
     super::store::store_alloc(
@@ -565,7 +569,7 @@ pub extern "C" fn js_uint8array_alloc(length: i32) -> *mut BufferHeader {
 /// routes accordingly. Before this helper the catch-all codegen arm always
 /// called `js_uint8array_from_array`, which treated numeric lengths as
 /// `ArrayHeader*` and silently produced a zero-length buffer (closes #38).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_uint8array_new(val: f64) -> *mut BufferHeader {
     let bits = val.to_bits();
     let top16 = (bits >> 48) as u16;
@@ -689,7 +693,7 @@ pub extern "C" fn js_uint8array_new(val: f64) -> *mut BufferHeader {
 /// ToIndex runs here — it can execute user code (`valueOf`) that detaches
 /// the source — and per spec the IsDetachedBuffer check and all bounds
 /// validation happen after both coercions.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_uint8array_view(
     source: f64,
     offset_value: f64,
@@ -779,9 +783,6 @@ pub(super) fn array_buffer_to_index(value: f64) -> i32 {
     // throwing one propagates) and throws TypeError on a Symbol. The bare
     // `JSValue::to_number()` previously produced NaN→0 for objects/symbols, so
     // `new ArrayBuffer({valueOf(){return 42}})` silently became length 0.
-    if jv.is_bigint() {
-        crate::collection_iter::throw_type_error("Cannot convert a BigInt value to a number");
-    }
     let n = crate::builtins::js_number_coerce(value);
     // ToIndex truncates toward zero (ToIntegerOrInfinity) BEFORE the range
     // check, so a fractional value in (-1, 0] like `-0.1` or `-0.99999` maps to
@@ -803,14 +804,14 @@ pub(super) fn array_buffer_to_index(value: f64) -> i32 {
 /// "Perry doesn't separate ArrayBuffer"); this constructor allocates a
 /// real buffer that subsequent `new Uint8Array(ab)` views can ALIAS by
 /// sharing the same pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_buffer_new(size: i32) -> *mut BufferHeader {
     let buf = zeroed_array_buffer_storage(size);
 
     buf
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_buffer_new_value(size_value: f64) -> *mut BufferHeader {
     js_array_buffer_new(array_buffer_to_index(size_value))
 }
@@ -823,7 +824,7 @@ pub extern "C" fn js_array_buffer_new_value(size_value: f64) -> *mut BufferHeade
 /// `crate::shared_sab`) instead of from the thread-local slab. That is what
 /// lets the same SAB alias the same physical bytes across `perry/thread`
 /// agents, so cross-agent `Atomics.wait`/`notify` actually coordinate (#4913).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_shared_array_buffer_new(size: i32) -> *mut BufferHeader {
     let size = size.max(0) as u32;
     let buf = crate::shared_sab::alloc_shared_sab(size);
@@ -835,7 +836,7 @@ pub extern "C" fn js_shared_array_buffer_new(size: i32) -> *mut BufferHeader {
     buf
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_shared_array_buffer_new_value(size_value: f64) -> *mut BufferHeader {
     js_shared_array_buffer_new(array_buffer_to_index(size_value))
 }
@@ -872,9 +873,6 @@ fn dataview_to_index(value: f64, what: &str) -> i64 {
     // and runs an object's `valueOf`/`toString`. The bare `JSValue::to_number()`
     // previously produced `NaN`→0 for those, so `new DataView(buf, Symbol())`
     // didn't throw and a `valueOf` never ran.
-    if jv.is_bigint() {
-        crate::collection_iter::throw_type_error("Cannot convert a BigInt value to a number");
-    }
     let n = crate::builtins::js_number_coerce(value);
     if n.is_nan() {
         // ToIntegerOrInfinity(NaN) = 0.
@@ -904,7 +902,7 @@ fn dataview_to_index(value: f64, what: &str) -> i64 {
 /// `undefined` when absent) so the spec's `ToIndex`/range validation can run
 /// here (#3657): a non-object `buffer` throws `TypeError`; negative or
 /// out-of-range `byteOffset`/`byteLength` throw `RangeError`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_data_view_new(value: f64, offset_value: f64, length_value: f64) -> f64 {
     let v = crate::value::JSValue::from_bits(value.to_bits());
     // Step 2: Type(buffer) must be Object holding [[ArrayBufferData]].
@@ -983,7 +981,7 @@ fn validate_buffer_alloc_size(size: i32) -> u32 {
 }
 
 /// Allocate a zero-filled buffer
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_alloc(size: i32, fill: i32) -> *mut BufferHeader {
     let size = validate_buffer_alloc_size(size);
     let buf = super::pool::place(crate::gc::GC_TYPE_BUFFER, super::pool::Init::Zero, size);
@@ -1001,7 +999,7 @@ pub extern "C" fn js_buffer_alloc(size: i32, fill: i32) -> *mut BufferHeader {
 /// Allocate a buffer and repeat/truncate a Node-compatible fill value.
 /// Numeric fills use the low byte; string/Buffer/Uint8Array/array fills reuse
 /// the same coercion path as `Buffer.from(value, encoding)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_alloc_fill_value(
     size: i32,
     fill_value: f64,
@@ -1017,14 +1015,14 @@ pub extern "C" fn js_buffer_alloc_fill_value(
 
 /// Fill an existing buffer with a byte value. Returns the same buffer pointer.
 /// Implements Uint8Array.prototype.fill(value)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_fill(buf: *mut BufferHeader, value: i32) -> *mut BufferHeader {
     js_buffer_fill_range(buf, value, 0, i32::MAX)
 }
 
 /// Fill an existing buffer with a byte value over a clamped [start, end) range.
 /// Implements the deterministic numeric subset of Buffer.prototype.fill.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_fill_range(
     buf: *mut BufferHeader,
     value: i32,
@@ -1071,7 +1069,7 @@ pub extern "C" fn js_buffer_fill_range(
 }
 
 /// Fill an existing buffer by repeating/truncating a Node-compatible fill value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_fill_value_range(
     buf: *mut BufferHeader,
     fill_value: f64,
@@ -1150,7 +1148,7 @@ pub extern "C" fn js_buffer_fill_value_range(
 }
 
 /// Allocate an uninitialized buffer
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_alloc_unsafe(size: i32) -> *mut BufferHeader {
     let size = validate_buffer_alloc_size(size);
     let buf = super::pool::place(
@@ -1165,7 +1163,7 @@ pub extern "C" fn js_buffer_alloc_unsafe(size: i32) -> *mut BufferHeader {
 }
 
 /// allocUnsafeSlow has unpooled provenance even when it fits in a pool.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_alloc_unsafe_slow(size: f64) -> *mut BufferHeader {
     let size = super::js_buffer_validate_size(size) as u32;
     super::store::store_alloc(crate::gc::GC_TYPE_BUFFER, size, super::store::Init::Uninit)
@@ -1293,13 +1291,13 @@ fn js_buffer_concat_impl(
 }
 
 /// Concatenate multiple buffers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_concat(arr_ptr: *const ArrayHeader) -> *mut BufferHeader {
     js_buffer_concat_impl(arr_ptr, None)
 }
 
 /// Concatenate multiple buffers using Node's optional totalLength semantics.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_concat_with_length(
     arr_ptr: *const ArrayHeader,
     total_length: f64,

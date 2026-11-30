@@ -18,6 +18,8 @@ pub(crate) fn emit_global_value_installs(ctx: &mut FnCtx<'_>, name: &str) {
     let sym = match name {
         "process" => "js_nm_install_process",
         "console" => "js_nm_install_console",
+        // The constructor read as a value reaches perry-ext-ws only if it is linked.
+        "WebSocket" => "js_ws_install",
         "globalThis" | "global" | "self" | "window" | "frames" => {
             "js_install_global_value_surfaces"
         }

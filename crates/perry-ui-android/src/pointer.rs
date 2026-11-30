@@ -18,7 +18,7 @@ use crate::callback;
 use crate::jni_bridge;
 use jni::JValue;
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_pointer_event_new(x: f64, y: f64, button: u32, pointer_type: u32) -> f64;
@@ -30,7 +30,7 @@ const POINTER_TYPE_TOUCH: u32 = 1;
 /// `key` indexes the per-phase callback registered in
 /// [`crate::callback`]. `button`: web-style 0/1/2 (always 0 on a
 /// finger touch).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokePointerCallback(
     _env: jni::EnvUnowned,
     _class: jni::objects::JClass,

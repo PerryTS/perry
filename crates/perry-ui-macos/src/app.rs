@@ -599,7 +599,7 @@ pub fn app_run(_app_handle: i64) {
     // Register UI function pointers for geisterhand dispatch
     #[cfg(feature = "geisterhand")]
     {
-        extern "C" {
+        unsafe extern "C" {
             fn perry_geisterhand_register_state_set(f: extern "C" fn(i64, f64));
             fn perry_geisterhand_register_screenshot_capture(
                 f: extern "C" fn(*mut usize) -> *mut u8,
@@ -627,6 +627,7 @@ pub fn app_run(_app_handle: i64) {
         }
     }
 
+    crate::display_link::install();
     install_test_mode_exit_timer();
 
     app.run();
@@ -792,7 +793,7 @@ fn invoke_global_hotkey_callback(key: usize) {
     }
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
 }
@@ -866,7 +867,7 @@ pub fn app_set_frameless(app_handle: i64, value: f64) {
                 // Borderless NSWindows don't become key by default.
                 // Force the window to accept key status so text fields work.
                 // Use raw ObjC runtime C calls to create a subclass.
-                extern "C" {
+                unsafe extern "C" {
                     fn objc_allocateClassPair(
                         superclass: *const std::ffi::c_void,
                         name: *const i8,
@@ -1272,12 +1273,11 @@ thread_local! {
     static TIMER_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_run_stdlib_pump();
     fn js_promise_run_microtasks() -> i32;
     fn js_callback_timer_tick() -> i32;
     fn js_interval_timer_tick() -> i32;
-    fn js_frame_pump_default() -> i32;
 }
 
 pub struct PerryTimerTargetIvars {
@@ -1333,7 +1333,7 @@ define_class!(
         #[unsafe(method(pump:))]
         fn pump(&self, _sender: &AnyObject) {
             crate::catch_callback_panic("pump", std::panic::AssertUnwindSafe(|| {
-                extern "C" {
+                unsafe extern "C" {
                     fn js_run_stdlib_pump();
                     fn js_loop_turn_nonblocking();
                     // perry-runtime's embedder GC stepper: spends up to
@@ -1345,10 +1345,9 @@ define_class!(
                 unsafe {
                     js_callback_timer_tick();
                     js_interval_timer_tick();
-                    // Issue #1865: perry/ui `onFrame` one-shot display-link
-                    // callbacks. Driven off the same ~8ms pump for now;
-                    // CADisplayLink-quality vsync alignment is a follow-up.
-                    js_frame_pump_default();
+                    // Resumes the `onFrame` display link, or ticks frames
+                    // itself while there is none.
+                    crate::display_link::pump();
                     js_promise_run_microtasks();
                     // Turn this agent's turnloop once (non-blocking). Since the
                     // tokio removal, fetch / node:net / node:http complete on
@@ -1357,7 +1356,7 @@ define_class!(
                     // calls that, so without this no network I/O ever finishes
                     // and `await fetch(...)` hangs forever.
                     {
-                        extern "C" { fn js_loop_settle_once(); }
+                        unsafe extern "C" { fn js_loop_settle_once(); }
                         js_loop_settle_once();
                     }
                     // Process deferred promise resolutions from perry-stdlib tokio workers.
@@ -1375,7 +1374,7 @@ define_class!(
                     js_gc_step_us(2_000, std::ptr::null_mut());
                     #[cfg(feature = "geisterhand")]
                     {
-                        extern "C" { fn perry_geisterhand_pump(); }
+                        unsafe extern "C" { fn perry_geisterhand_pump(); }
                         perry_geisterhand_pump();
                     }
                 }
@@ -1547,7 +1546,7 @@ define_class!(
 );
 
 fn invoke_terminate_callback() {
-    extern "C" {
+    unsafe extern "C" {
         fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
         fn js_nanbox_get_pointer(value: f64) -> i64;
     }
@@ -1567,7 +1566,7 @@ fn invoke_terminate_callback() {
 }
 
 fn invoke_activate_callback() {
-    extern "C" {
+    unsafe extern "C" {
         fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
         fn js_nanbox_get_pointer(value: f64) -> i64;
     }
@@ -1791,7 +1790,7 @@ thread_local! {
 
 /// Register a callback for when the window loses focus.
 pub fn window_on_focus_lost(window_handle: i64, callback: f64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_nanbox_get_pointer(value: f64) -> i64;
         fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     }
@@ -1928,7 +1927,7 @@ pub fn get_app_icon(path_ptr: *const u8) -> i64 {
 // Phase 2 v3.3: cross-platform showToast / setText wiring.
 // ============================================================================
 
-extern "C" {
+unsafe extern "C" {
     /// Defined in `perry-runtime/src/ui_text_registry.rs`. Stores the
     /// passed handler in an AtomicPtr that
     /// `perry_arkts_show_toast`/`perry_arkts_set_text`/`perry_arkts_register_text_id`

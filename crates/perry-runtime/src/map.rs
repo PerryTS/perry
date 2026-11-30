@@ -1199,7 +1199,7 @@ fn jsvalue_eq(a: f64, b: f64) -> bool {
 }
 
 /// Allocate a new empty map with the given initial capacity
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_alloc(capacity: u32) -> *mut MapHeader {
     // RULE 3 (`object/shape_rule3.rs`): `capacity` occupies payload `+4`, the
     // word the emitted property-read path compares against a cached ShapeId.
@@ -1239,7 +1239,7 @@ pub extern "C" fn js_map_alloc(capacity: u32) -> *mut MapHeader {
 }
 
 /// Get the number of entries in the map
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_size(map: *const MapHeader) -> u32 {
     let map = clean_map_ptr(map);
     if map.is_null() {
@@ -1275,7 +1275,7 @@ const SIDE_TABLE_THRESHOLD: u32 = 8;
 /// absent. Used by the delete-safe `for-of` fast path (#6075) to re-derive the
 /// cursor after a mid-iteration delete compacts the entries array. Only invoked
 /// from generated IR, so `#[used]` keeps it linked on the default compile path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_find_key_index(map_boxed: f64, key: f64) -> f64 {
     let map = clean_map_ptr(crate::value::js_nanbox_get_pointer(map_boxed) as *const MapHeader);
     if map.is_null() {
@@ -1292,7 +1292,7 @@ static KEEP_MAP_FIND_KEY_INDEX: extern "C" fn(f64, f64) -> f64 = js_map_find_key
 /// `cursor`, after rebasing it through every squeeze since `epoch`, or
 /// `-1.0` when the extent is exhausted. Takes the NaN-boxed collection; the
 /// cursor and epoch are the loop's Number state temps.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_cursor_next(map_boxed: f64, cursor: f64, epoch: f64) -> f64 {
     let map = clean_map_ptr(crate::value::js_nanbox_get_pointer(map_boxed) as *const MapHeader);
     if map.is_null() {
@@ -1311,7 +1311,7 @@ static KEEP_MAP_CURSOR_NEXT: extern "C" fn(f64, f64, f64) -> f64 = js_map_cursor
 
 /// C-ABI companion: the header's compaction epoch, which the loop stores
 /// after each step so the next `js_map_cursor_next` knows what it has seen.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_compaction_epoch(map_boxed: f64) -> f64 {
     let map = clean_map_ptr(crate::value::js_nanbox_get_pointer(map_boxed) as *const MapHeader);
     if map.is_null() {
@@ -2066,7 +2066,7 @@ fn map_op_returning_receiver(
 
 /// Set a key-value pair in the map
 /// The map pointer is stable (never reallocated)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_set(map: *mut MapHeader, key: f64, value: f64) -> *mut MapHeader {
     entry::set(map, key, value)
 }
@@ -2085,7 +2085,7 @@ fn map_set_string_returning_receiver(
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_set_number_key(
     map: *mut MapHeader,
     key: f64,
@@ -2097,7 +2097,7 @@ pub extern "C" fn js_map_set_number_key(
     js_map_set(map, key, value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_set_string_number(
     map: *mut MapHeader,
     key: *const StringHeader,
@@ -2106,7 +2106,7 @@ pub extern "C" fn js_map_set_string_number(
     map_set_string_returning_receiver(map, key, value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_set_string_key(
     map: *mut MapHeader,
     key: *const StringHeader,
@@ -2115,7 +2115,7 @@ pub extern "C" fn js_map_set_string_key(
     map_set_string_returning_receiver(map, key, value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_set_string_i32(
     map: *mut MapHeader,
     key: *const StringHeader,
@@ -2125,7 +2125,7 @@ pub extern "C" fn js_map_set_string_i32(
     map_set_string_returning_receiver(map, key, value as f64)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_set_string_u32(
     map: *mut MapHeader,
     key: *const StringHeader,
@@ -2134,7 +2134,7 @@ pub extern "C" fn js_map_set_string_u32(
     map_set_string_returning_receiver(map, key, f64::from(value))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_set_string_f32(
     map: *mut MapHeader,
     key: *const StringHeader,
@@ -2143,7 +2143,7 @@ pub extern "C" fn js_map_set_string_f32(
     map_set_string_returning_receiver(map, key, f64::from(value))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_set_string_bool(
     map: *mut MapHeader,
     key: *const StringHeader,
@@ -2157,7 +2157,7 @@ pub extern "C" fn js_map_set_string_bool(
     map_set_string_returning_receiver(map, key, f64::from_bits(value_bits))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_set_string_string(
     map: *mut MapHeader,
     key: *const StringHeader,
@@ -2168,7 +2168,7 @@ pub extern "C" fn js_map_set_string_string(
 
 /// Get a value from the map by key
 /// Returns the value, or TAG_UNDEFINED if not found
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_get(map: *const MapHeader, key: f64) -> f64 {
     if let Some(map) = entry::plain_receiver(map) {
         return map_get_resolved(map, key);
@@ -2179,7 +2179,7 @@ pub extern "C" fn js_map_get(map: *const MapHeader, key: f64) -> f64 {
 /// `m.get(k)` that also reports the entry's value slot (0 when absent) through
 /// `slot_out`, so a following `m.set(k, v)` on the same receiver and key bits
 /// can store straight into it. See [`entry::get_with_slot`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_get_entry(map: *const MapHeader, key: f64, slot_out: *mut u64) -> f64 {
     entry::get_with_slot(map, key, slot_out)
 }
@@ -2289,7 +2289,7 @@ unsafe fn heal_forwarded_array_value(
 /// Genuine `GC_TYPE_MAP` receivers bypass generic property/method dispatch;
 /// structural objects, proxies, subclasses, primitives, and nullish values
 /// retain ordinary `receiver.get(key)` behavior on a brand miss.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_declared_map_get(receiver: f64, key: f64) -> f64 {
     let receiver_value = crate::value::JSValue::from_bits(receiver.to_bits());
     if receiver_value.is_pointer() {
@@ -2322,7 +2322,7 @@ pub unsafe extern "C-unwind" fn js_declared_map_get(receiver: f64, key: f64) -> 
     crate::object::method_call::js_method_call_value(method, refreshed_receiver, &refreshed_key, 1)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_get_number_key(map: *const MapHeader, key: f64) -> f64 {
     let Some(key) = normalize_number_key_from_boxed(key) else {
         return js_map_get(map, key);
@@ -2330,7 +2330,7 @@ pub extern "C" fn js_map_get_number_key(map: *const MapHeader, key: f64) -> f64 
     js_map_get(map, key)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_get_string_key(map: *const MapHeader, key: *const StringHeader) -> f64 {
     let map = clean_map_ptr(map);
     if map.is_null() {
@@ -2350,7 +2350,7 @@ pub extern "C" fn js_map_get_string_key(map: *const MapHeader, key: *const Strin
 
 /// Check if the map has a key
 /// Returns 1 if found, 0 if not found
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_has(map: *const MapHeader, key: f64) -> i32 {
     if let Some(map) = entry::plain_receiver(map) {
         // Same shape as `js_map_get`: the bit-identity pass answers a hit, and
@@ -2383,7 +2383,7 @@ fn map_has_receiver_fallback(map: *const MapHeader, key: f64) -> i32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_has_number_key(map: *const MapHeader, key: f64) -> i32 {
     let Some(key) = normalize_number_key_from_boxed(key) else {
         return js_map_has(map, key);
@@ -2391,7 +2391,7 @@ pub extern "C" fn js_map_has_number_key(map: *const MapHeader, key: f64) -> i32 
     js_map_has(map, key)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_has_string_key(map: *const MapHeader, key: *const StringHeader) -> i32 {
     let map = clean_map_ptr(map);
     if map.is_null() {
@@ -2406,7 +2406,7 @@ pub extern "C" fn js_map_has_string_key(map: *const MapHeader, key: *const Strin
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_delete_string_key(map: *mut MapHeader, key: *const StringHeader) -> i32 {
     let map = clean_map_ptr_mut(map);
     if map.is_null() {
@@ -2418,7 +2418,7 @@ pub extern "C" fn js_map_delete_string_key(map: *mut MapHeader, key: *const Stri
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_delete_number_key(map: *mut MapHeader, key: f64) -> i32 {
     let Some(key) = normalize_number_key_from_boxed(key) else {
         return js_map_delete(map, key);
@@ -2513,7 +2513,7 @@ static KEEP_JS_MAP_DELETE_NUMBER_KEY: extern "C" fn(*mut MapHeader, f64) -> i32 
 
 /// Delete a key from the map
 /// Returns 1 if deleted, 0 if key not found
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_delete(map: *mut MapHeader, key: f64) -> i32 {
     if let Some(map) = entry::plain_receiver(map as *const MapHeader) {
         let map = map as *mut MapHeader;
@@ -2666,7 +2666,7 @@ pub(crate) unsafe fn rebuild_owned_map_ptr_index(store: *mut u8) {
 }
 
 /// Clear all entries from the map
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_clear(map: *mut MapHeader) {
     let map = clean_map_ptr_mut(map);
     if map.is_null() {
@@ -2747,7 +2747,7 @@ pub extern "C" fn js_map_clear(map: *mut MapHeader) {
 /// pair Arrays via `js_map_entries`. Returns `TAG_UNDEFINED` for an
 /// out-of-range index or null map; the caller is expected to bound
 /// the loop by `js_map_size`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_entry_key_at(map: *const MapHeader, idx: u32) -> f64 {
     let map = clean_map_ptr(map);
     if map.is_null() {
@@ -2811,7 +2811,7 @@ unsafe fn live_index_to_raw(map: *const MapHeader, idx: u32) -> Option<u32> {
 /// fast path's `MapEntryKeyAt` lowering): bounded by the raw extent `used`,
 /// never compacts. The index comes from `js_map_cursor_next`, which only
 /// ever yields a LIVE raw index, so no hole reaches user code.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_entry_key_raw_at(map: *const MapHeader, idx: u32) -> f64 {
     let map = clean_map_ptr(map);
     if map.is_null() {
@@ -2831,7 +2831,7 @@ static KEEP_MAP_ENTRY_KEY_RAW_AT: extern "C" fn(*const MapHeader, u32) -> f64 =
     js_map_entry_key_raw_at;
 
 /// Companion to `js_map_entry_key_at` — read the value at entry index `idx`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_entry_value_at(map: *const MapHeader, idx: u32) -> f64 {
     let map = clean_map_ptr(map);
     if map.is_null() {
@@ -2849,7 +2849,7 @@ pub extern "C" fn js_map_entry_value_at(map: *const MapHeader, idx: u32) -> f64 
 
 /// RAW twin of `js_map_entry_value_at` for the raw-index walkers: bounded by
 /// `used`, never compacts.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_entry_value_raw_at(map: *const MapHeader, idx: u32) -> f64 {
     let map = clean_map_ptr(map);
     if map.is_null() {
@@ -2870,7 +2870,7 @@ static KEEP_MAP_ENTRY_VALUE_RAW_AT: extern "C" fn(*const MapHeader, u32) -> f64 
 
 /// Get the entries of a map as an array of [key, value] pairs
 /// Returns an array where each element is a 2-element array [key, value]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_entries(map: *const MapHeader) -> *mut crate::array::ArrayHeader {
     let map = clean_map_ptr(map);
     if map.is_null() {
@@ -2923,7 +2923,7 @@ pub extern "C" fn js_map_entries(map: *const MapHeader) -> *mut crate::array::Ar
 }
 
 /// Get the keys of a map as an array
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_keys(map: *const MapHeader) -> *mut crate::array::ArrayHeader {
     let map = clean_map_ptr(map);
     if map.is_null() {
@@ -2955,7 +2955,7 @@ pub extern "C" fn js_map_keys(map: *const MapHeader) -> *mut crate::array::Array
 }
 
 /// Get the values of a map as an array
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_values(map: *const MapHeader) -> *mut crate::array::ArrayHeader {
     let map = clean_map_ptr(map);
     if map.is_null() {
@@ -3033,7 +3033,7 @@ fn copy_map_into_new(src: *const MapHeader) -> *mut MapHeader {
 /// share the same `(u32, u32)` prefix but mean different things, so casting
 /// a Map to ArrayHeader silently mis-reads it. Codegen passes the raw
 /// (unboxed) pointer here for both `Expr::MapNewFromArray` shapes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_from_array(arr: *const crate::array::ArrayHeader) -> *mut MapHeader {
     // `new Map(otherMap)`: a Map is iterable and yields [k, v] pairs. The
     // Type check (GcHeader.obj_type plus allocation-start validation) is robust
@@ -3117,7 +3117,7 @@ pub extern "C" fn js_map_from_array(arr: *const crate::array::ArrayHeader) -> *m
 ///
 /// The `new Map(existingMap)` fast path is preserved via `js_for_of_to_array`
 /// (Maps materialize to their `[k, v]` pair arrays) inside `classify_init`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_from_iterable(value: f64) -> *mut MapHeader {
     map_init_iterable(js_map_alloc(4), value)
 }
@@ -3232,7 +3232,7 @@ pub(crate) fn map_init_iterable(map: *mut MapHeader, value: f64) -> *mut MapHead
 // (codegen emits the `new Map(...)` call in
 // `perry-codegen/src/expr/misc_methods.rs`), so it has zero internal Rust
 // callers. The whole-program auto-optimize bitcode link would otherwise
-// internalize + dead-strip the `#[no_mangle]` export and break the default
+// internalize + dead-strip the `#[unsafe(no_mangle)]` export and break the default
 // compile path. The `#[used]` anchor pins it (see project_auto_optimize_keepalive).
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
@@ -3242,7 +3242,7 @@ static KEEP_JS_MAP_FROM_ITERABLE: extern "C" fn(f64) -> *mut MapHeader = js_map_
 /// full `(value, key, map)` argument triple (#2830) and binds `thisArg` as
 /// the callback's `this` for non-arrow functions. `this_arg` is `undefined`
 /// when omitted at the call site.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_map_foreach(map: *const MapHeader, callback: f64, this_arg: f64) {
     js_map_foreach_impl(map, callback, this_arg, collection_override(map));
 }
@@ -4083,4 +4083,6 @@ pub(crate) fn test_enter_catch_foreach(mark: usize) {
 #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) use store::snap_native_index_range;
 
-pub(crate) use store::{image_form, image_keys_derivable, MapStore};
+pub(crate) use store::MapStore;
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+pub(crate) use store::{image_form, image_keys_derivable};

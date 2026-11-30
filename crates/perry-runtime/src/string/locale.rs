@@ -273,7 +273,7 @@ fn upper_for_locale(s: &str, primary: Option<&str>) -> String {
 /// `String.prototype.toLocaleLowerCase(locales)` — resolves `locales` and
 /// applies Turkic / Lithuanian special casing when requested, else
 /// language-neutral.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_to_locale_lower_case(
     s: *const StringHeader,
     locales: f64,
@@ -282,7 +282,7 @@ pub extern "C" fn js_string_to_locale_lower_case(
 }
 
 /// `String.prototype.toLocaleUpperCase(locales)` — see `..lower_case`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_to_locale_upper_case(
     s: *const StringHeader,
     locales: f64,
@@ -298,12 +298,12 @@ pub extern "C" fn js_string_to_locale_upper_case(
 /// itself ([`super::js_string_locale_compare_resolved`]) takes that flag and
 /// reads no JS value, so no user code runs while it holds the two strings.
 /// Ordering stays locale-neutral otherwise (full ICU deferred, #5906).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_resolve_collator_args(locales: f64, options: f64) -> i32 {
     crate::intl::resolve_locale_compare(locales, options) as i32
 }
 
-// `#[used]` keepalive anchors: these `#[no_mangle]` entry points are reached
+// `#[used]` keepalive anchors: these `#[unsafe(no_mangle)]` entry points are reached
 // only from generated `.o`, so the whole-program auto-optimize bitcode rebuild
 // would otherwise dead-strip them (see project_auto_optimize_keepalive_3320).
 #[cfg(feature = "keepalive-anchors")]

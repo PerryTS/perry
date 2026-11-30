@@ -1,0 +1,1 @@
+Reassigning a generator function's `prototype` before anything read it no longer changes what earlier instances inherit from: they keep the function's original prototype object, whose own [[Prototype]] is `%GeneratorPrototype%`, as in node.

@@ -7,7 +7,7 @@
 
 use perry_ffi::copy_string_from_raw as keychain_str_from_header;
 
-extern "C" {
+unsafe extern "C" {
     fn SecItemAdd(attributes: *const std::ffi::c_void, result: *mut *const std::ffi::c_void)
         -> i32;
     fn SecItemCopyMatching(
@@ -37,7 +37,7 @@ unsafe fn keychain_make_query(key: &str) -> objc2::rc::Retained<objc2::runtime::
     dict
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_keychain_save(key_ptr: i64, value_ptr: i64) {
     let key = unsafe { keychain_str_from_header(key_ptr as *const u8) };
     let value = unsafe { keychain_str_from_header(value_ptr as *const u8) };
@@ -68,7 +68,7 @@ pub extern "C" fn perry_system_keychain_save(key_ptr: i64, value_ptr: i64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_keychain_get(key_ptr: i64) -> f64 {
     let key = unsafe { keychain_str_from_header(key_ptr as *const u8) };
     unsafe {
@@ -85,7 +85,7 @@ pub extern "C" fn perry_system_keychain_get(key_ptr: i64) -> f64 {
             let data = result as *const objc2::runtime::AnyObject;
             let bytes: *const u8 = objc2::msg_send![data, bytes];
             let length: usize = objc2::msg_send![data, length];
-            extern "C" {
+            unsafe extern "C" {
                 fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
                 fn js_nanbox_string(ptr: i64) -> f64;
             }
@@ -97,7 +97,7 @@ pub extern "C" fn perry_system_keychain_get(key_ptr: i64) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_keychain_delete(key_ptr: i64) {
     let key = unsafe { keychain_str_from_header(key_ptr as *const u8) };
     unsafe {

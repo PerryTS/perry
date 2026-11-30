@@ -173,7 +173,7 @@ fn fill_defaults_in_stmt(stmt: &mut Stmt, cx: &DefaultFill) {
             ..
         } => {
             fill_defaults_in_stmts(body, cx);
-            if let Some(ref mut c) = catch {
+            if let Some(c) = catch {
                 fill_defaults_in_stmts(&mut c.body, cx);
             }
             if let Some(f) = finally {

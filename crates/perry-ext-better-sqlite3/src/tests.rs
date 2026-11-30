@@ -130,11 +130,13 @@ unsafe extern "C" fn count_select_preparations(
     _database: *const std::ffi::c_char,
     _trigger: *const std::ffi::c_char,
 ) -> std::ffi::c_int {
-    let count = &*context.cast::<AuthorizationCount>();
-    if action == count.action {
-        count.value.fetch_add(1, Ordering::Relaxed);
+    unsafe {
+        let count = &*context.cast::<AuthorizationCount>();
+        if action == count.action {
+            count.value.fetch_add(1, Ordering::Relaxed);
+        }
+        rusqlite::ffi::SQLITE_OK
     }
-    rusqlite::ffi::SQLITE_OK
 }
 
 impl PrepareCounter {
@@ -229,15 +231,15 @@ fn exec(db: Handle, sql: &str) {
 }
 
 unsafe fn params(value: i32) -> *mut ArrayHeader {
-    js_array_push(js_array_alloc(1), JsValue::from_int32(value))
+    unsafe { js_array_push(js_array_alloc(1), JsValue::from_int32(value)) }
 }
 
 unsafe fn get(stmt: Handle, params: *const ArrayHeader) -> JsValue {
-    JsValue::from_bits(js_sqlite_stmt_get(stmt, params).to_bits())
+    unsafe { JsValue::from_bits(js_sqlite_stmt_get(stmt, params).to_bits()) }
 }
 
 unsafe fn field_number(row: JsValue, index: u32) -> f64 {
-    js_object_get_field(row.as_pointer(), index).to_number()
+    unsafe { js_object_get_field(row.as_pointer(), index).to_number() }
 }
 
 #[test]

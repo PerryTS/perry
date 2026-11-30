@@ -165,12 +165,16 @@ impl Model {
                 self.store_into(d, Key::Named(a), n, site);
             }
         }
+        // And every JSON-RT copy of `t` has it.
+        self.json_rt_replay(t, a, n);
     }
 
     /// `t` escaped: each own key of it may now be enumerable (`enum_own`):
     /// the fields not enumerable before join its for-in keys and its
     /// spreads.
     pub(crate) fn enum_escaped(&mut self, t: Tok) {
+        self.json_rt_escaped(t);
+        self.enum_lost_widen(t);
         for a in self.field_keys.get(&t).cloned().unwrap_or_default() {
             let f = self.field_r(t, a);
             if self.nodes[f as usize].enum_key || self.is_num_atom(a) {
@@ -181,6 +185,19 @@ impl Model {
             }
             self.spread_replay(t, a, f);
         }
+    }
+
+    /// K3BUILD7: `a` is class constructor `t`'s own `prototype`, which
+    /// ClassDefinitionEvaluation makes non-writable and non-configurable
+    /// (ECMA-262 15.7.14: MakeConstructor(F, false, proto), 10.2.5): no
+    /// [[Set]] (10.1.9.2 step 2.a) and no [[DefineOwnProperty]] (10.1.6.3
+    /// ValidateAndApplyPropertyDescriptor step 5) by any code changes it,
+    /// under a named or a computed key: its field holds what the class
+    /// definition put there and nothing a store writes.
+    pub(crate) fn final_class_proto(&self, t: Tok, a: Atom) -> bool {
+        matches!(self.toks[t as usize], TokKind::ClassObj(tm)
+            if matches!(self.tmpls[tm as usize].kind, crate::model::TmplKind::Class { literal_shape: false, .. }))
+            && self.atoms[a as usize] == "prototype"
     }
 
     /// Field `a` of `t` as a read or a non-enumerable definition finds it:
@@ -255,7 +272,9 @@ impl Model {
                 true => self.named_any(t),
                 false => self.field_any(t),
             };
-            self.edge(any, n);
+            if !self.final_class_proto(t, a) {
+                self.edge(any, n);
+            }
             // A JSON object's property named here: its own position class
             // (`json_pos`), distinct from every other name's.
             // Every property of a parsed object is an own enumerable data
@@ -293,6 +312,13 @@ impl Model {
         }
         let all = self.all_fields(t);
         self.edge(n, all);
+        // P-PROTOKEY: a field made later joins the class constructor's
+        // unknown-key read, `prototype` never (`class_any_read`).
+        if let Some(&w) = self.class_any_reads.get(&t) {
+            if self.atoms[a as usize] != "prototype" {
+                self.edge(n, w);
+            }
+        }
         if self.is_num_atom(a) || self.is_escaped(t) {
             self.enum_index_field(t, n);
         }
@@ -391,15 +417,27 @@ impl Model {
             return;
         }
         let opaque = !self.own_props_modelled(s);
-        // Any key of the source may be an index of an Array target.
-        self.mark_hole(d);
-        self.map_open(d);
-        let fa_d = self.any_key_node(d);
+        // Rule PXASSIGN: `Object.assign( px, s )` (20.1.2.1 step
+        // 4.b.iii.2.b): each copied key is Set( px, key, v, true ), the
+        // Proxy's [[Set]] (`store_into`); the values of keys the model does
+        // not name gather in `fa_d`, a [[Set]] of some key once one is there
+        // (`Cons::UnnamedSet`). A Proxy has no own fields of its own.
+        let px = matches!(self.toks[d as usize], TokKind::Proxy(_));
+        let fa_d = if px {
+            let w = self.node_l("proxy-assign-unnamed");
+            self.cons(w, Cons::UnnamedSet { target: d, site });
+            w
+        } else {
+            // Any key of the source may be an index of an Array target.
+            self.mark_hole(d);
+            self.map_open(d);
+            self.any_key_node(d)
+        };
         // A String wrapper's own indices are its characters (10.4.3.5).
         if !opaque && self.may_wrap_string(s) {
             self.add_prim(fa_d, prim::STR);
         }
-        self.builtin_field_use(s, Key::any(), ChainAct::Load(fa_d, self.thrown));
+        self.builtin_own_copy(s, fa_d);
         // A typed array's integer indices are own enumerable keys whose
         // values are its elements (ECMA-262 10.4.5.7, 10.4.5.15): the copy
         // stores them under index keys of the target (7.3.25).
@@ -441,6 +479,18 @@ impl Model {
             if s == TOP {
                 return;
             }
+            // An enumerable own member of the source's declaration that
+            // references a node module object is copied under its key
+            // (`{...Module}._cache`: the program's require cache).
+            for (k, ns, enumerable) in builtins::declared_own_module_members(self, s) {
+                if !enumerable {
+                    continue;
+                }
+                let v = self.node_l("spread-declared-module-object");
+                builtins::module_object_value(self, ns, v);
+                let a = self.atom(k);
+                self.store_into(d, Key::Named(a), v, site);
+            }
         }
         self.spread_to.entry(s).or_default().push((d, site));
         for a in self.field_keys.get(&s).cloned().unwrap_or_default() {
@@ -473,20 +523,24 @@ impl Model {
         // source has such a key (an unmodeled source may have any).
         // It is a write of the target under some key as well: onto a
         // builtin prototype, every key of it (`note_native_write`).
-        if opaque {
+        if px {
+            // `fa_s` reaches `fa_d` (above), whose rule is the Set.
+        } else if opaque {
             self.accessor_walk(d, d, Key::any(), ChainAct::Store(fa_s, self.thrown));
             self.note_unnamed_set(d);
         } else {
-            self.cons(fa_s, Cons::UnnamedSet { target: d });
+            self.cons(fa_s, Cons::UnnamedSet { target: d, site });
         }
-        // Numeric-only source properties keep their range through a copy.
-        let numeric_s = self.numeric_field(s);
-        let numeric_d = self.numeric_field(d);
-        self.edge(numeric_s, numeric_d);
+        if !px {
+            // Numeric-only source properties keep their range through a copy.
+            let numeric_s = self.numeric_field(s);
+            let numeric_d = self.numeric_field(d);
+            self.edge(numeric_s, numeric_d);
+        }
         // Getters of `s` (own and on the chain) run; their results have no
         // known key here.
         let act = ChainAct::Load(fa_d, self.thrown);
-        self.any_walk_holders.entry(s).or_default().push((s, act));
+        self.any_walk_holders.entry(s).or_default().push((s, Key::any(), act));
         self.accessor_hit(s, s, Key::any(), act);
     }
 
@@ -776,6 +830,11 @@ impl Model {
     pub(crate) fn own_values_of(&mut self, t: Tok, dst: NodeId) {
         self.rest_used(t);
         let opaque = !self.own_props_modelled(t);
+        // The node module objects a host object or builtin function the
+        // realm declares holds (`Module._cache`: the program's require cache).
+        if t != TOP {
+            crate::builtins::declared_own_module_objects(self, t, dst);
+        }
         if opaque {
             self.add_top(dst, |_| "own values of an unmodeled object".into());
             self.add_prim(dst, prim::ALL);
@@ -798,7 +857,7 @@ impl Model {
         let act = ChainAct::Load(dst, self.thrown);
         // Any-key lookups subscribe through the holder relation;
         // named-key replay in `visits` does not cover them.
-        self.any_walk_holders.entry(t).or_default().push((t, act));
+        self.any_walk_holders.entry(t).or_default().push((t, Key::any(), act));
         self.accessor_hit(t, t, Key::any(), act);
     }
 
@@ -969,6 +1028,11 @@ impl Model {
         self.nodes[n as usize].obs = self.obs_toks.contains(&t);
         self.nodes[n as usize].frame = self.fam_home(t);
         self.num_fields.insert(t, n);
+        // Rule W10-IDX: the global object's Number-key stores
+        // (`builtins::global_num_field`).
+        if let Some(g) = self.global_num_field.filter(|_| builtins::global_object(self, t)) {
+            self.edge(g, n);
+        }
         let fa = self.field_any(t);
         self.edge(fa, n);
         let numeric = self.numeric_field(t);
@@ -979,6 +1043,81 @@ impl Model {
                 self.edge(f, n);
             }
         }
+        n
+    }
+
+    /// Rule W10-IDX: `t` keeps the elements an Array.prototype method
+    /// reads and writes in its any-key field (`field_any`): an Array, an
+    /// arguments object, a collection, a box the runtime fills as an Array
+    /// (`iterates_indices`), and the tokens that stand for any object
+    /// (⊤, a marker) or trap every key (a Proxy).
+    pub(crate) fn elems_in_any(&self, t: Tok) -> bool {
+        t == TOP
+            || self.is_marker(t)
+            || self.is_elem_array(t)
+            || match self.toks[t as usize] {
+                TokKind::Proxy(_) => true,
+                TokKind::Obj(tm, _) => match self.tmpls[tm as usize].kind {
+                    TmplKind::Arr { .. } => true,
+                    TmplKind::BObj { what, .. } => builtins::iterates_indices(what),
+                    _ => false,
+                },
+                _ => false,
+            }
+    }
+
+    /// Rule W10-IDX: what an Array.prototype method run on `t`, an object
+    /// that keeps no elements in its any-key field (`elems_in_any`), reads
+    /// as its elements. ECMA-262 23.1.3 reads `this` at index keys only
+    /// (Get(O, ! ToString(𝔽(k)))): the fields a number key names
+    /// (`num_fields`: numeric names, the numeric field and what a computed
+    /// key stored) and past them its chain (`plain_key`: program
+    /// prototypes' numeric fields). One node per receiver.
+    pub(crate) fn array_like_elems(&mut self, t: Tok) -> NodeId {
+        if self.elems_in_any(t) {
+            return self.field_any(t);
+        }
+        if let Some(&n) = self.array_like_elems.get(&t) {
+            return n;
+        }
+        let n = self.node_l("array-like-elems");
+        self.array_like_elems.insert(t, n);
+        let own = self.num_fields(t);
+        self.edge(own, n);
+        let region = self.thrown;
+        self.plain_key(t, ChainAct::Load(n, region));
+        n
+    }
+
+    /// Rule W10-IDX: the values an Array.prototype method run on `t` (as in
+    /// `array_like_elems`) writes. ECMA-262 23.1.3 writes `this` at index
+    /// keys only (Set(O, ! ToString(𝔽(k)), v, true), CreateDataPropertyOrThrow
+    /// of an index) and at `length`: the program's own [[Set]] under the
+    /// element key on a node holding `t`, which names the numeric range
+    /// (`store_into`: `num_only`), never another name. One node per receiver.
+    pub(crate) fn array_like_put(&mut self, t: Tok) -> NodeId {
+        if self.elems_in_any(t) {
+            return self.field_any(t);
+        }
+        if let Some(&n) = self.array_like_put.get(&t) {
+            return n;
+        }
+        let n = self.node_l("array-like-put");
+        self.array_like_put.insert(t, n);
+        let recv = self.node_l("array-like-put-this");
+        self.add_tok(recv, t);
+        let key = self.elem_key();
+        let site = self.anon_store_site();
+        let region = self.thrown;
+        self.cons(
+            recv,
+            Cons::Store {
+                key,
+                src: n,
+                site,
+                region,
+            },
+        );
         n
     }
 
@@ -1002,6 +1141,18 @@ impl Model {
     }
 
     /// The index of slot atom `a` (`[[Index i]]`).
+    /// Rule REQLIT: the one Number a key node of a run of one Number holds
+    /// (`key_nodes` of a Number-only node: a for-in run's key is a String).
+    pub(crate) fn num_run_key(&self, n: NodeId) -> Option<u32> {
+        let nd = &self.nodes[n as usize];
+        if nd.prim != prim::NUM || !nd.pts.is_empty() {
+            return None;
+        }
+        self.key_nodes
+            .get(&n)
+            .and_then(|&a| self.atoms[a as usize].parse().ok())
+    }
+
     pub(crate) fn index_slot_atom(&self, a: Atom) -> Option<u32> {
         let s = &self.atoms[a as usize];
         s.strip_prefix("[[Index")?.strip_suffix("]]")?.parse().ok()
@@ -1070,6 +1221,18 @@ impl Model {
     /// fixed index (`index_slots_merge`).
     pub(crate) fn is_rest_arr(&self, t: Tok) -> bool {
         matches!(self.toks[t as usize], TokKind::Obj(tm, _) if self.rest_param_tmpls.contains(&tm))
+    }
+
+    /// Rule ARGS-POS: an `arguments` object born index-exact
+    /// (`Model::args_exact_tmpls`).
+    pub(crate) fn is_args_exact(&self, t: Tok) -> bool {
+        matches!(self.toks[t as usize], TokKind::Obj(tm, _) if self.args_exact_tmpls.contains(&tm))
+    }
+
+    /// Born index-exact: a rest array or an exact `arguments` object; a
+    /// call binding stores its arguments into their index slots.
+    pub(crate) fn is_index_exact(&self, t: Tok) -> bool {
+        self.is_rest_arr(t) || self.is_args_exact(t)
     }
 
     /// The function whose rest parameter makes rest array `t`.
@@ -1151,13 +1314,13 @@ impl Model {
 
     /// The slot a read of `obj` under key node `key` reads alone: `key` is
     /// a numeric literal (`Gen::num_literal`: one fixed integer `i`) and
-    /// `obj` has that index slot, or is a rest array (its slot `i` holds
-    /// what its index `i` holds).
+    /// `obj` has that index slot, or is a rest array or an exact `arguments`
+    /// object (its slot `i` holds what its index `i` holds).
     pub(crate) fn exact_index_slot(&mut self, key: NodeId, obj: Tok) -> Option<NodeId> {
         let i = self.num_literal_index(key)?;
         // Rule M7: an `exec` record waiting for its RegExp's pattern: the
         // slot, which the decided pattern fills (`exec_attach`).
-        if self.is_rest_arr(obj) || self.regexp_pending_recs.contains(&obj) {
+        if self.is_index_exact(obj) || self.regexp_pending_recs.contains(&obj) {
             return Some(self.index_slot(obj, i));
         }
         let a = self.atom(&format!("[[Index{i}]]"));
@@ -1185,6 +1348,17 @@ impl Model {
 
     /// The one array index key node `key` holds: a numeric literal
     /// (`Gen::num_literal`) of one integer in index range.
+    /// A key node holding the one integer `i` (`Gen::num_literal`'s node,
+    /// made by a rule): a read under it is the read `a[i]` is.
+    pub(crate) fn index_literal(&mut self, i: u32) -> NodeId {
+        let n = self.node_named("NUMLIT", || format!("NUMLIT{i}"));
+        let nd = &mut self.nodes[n as usize];
+        nd.ruled = true;
+        nd.range = crate::model::Iv::literal(i as f64);
+        self.add_prim(n, prim::NUM);
+        n
+    }
+
     pub(crate) fn num_literal_index(&self, key: NodeId) -> Option<u32> {
         let k = &self.nodes[key as usize];
         let (lo, hi) = (k.range.lo, k.range.hi);

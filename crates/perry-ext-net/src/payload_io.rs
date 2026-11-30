@@ -238,8 +238,9 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
                 // A listener may reopen either object during the first emit.
                 let wrapper_record = scope.root_nanbox(prepare_socket_closed(owner.get(), &closed));
                 let parent_record = scope.root_nanbox(prepare_socket_closed(original.get(), event));
-                queue_socket_closed(owner.get(), wrapper_record.get());
-                queue_socket_closed(original.get(), parent_record.get());
+                // Node's TLSSocket emits its 'close' from the parent's.
+                emit_socket_closed(original.get(), parent_record.get());
+                emit_socket_closed(owner.get(), wrapper_record.get());
             } else {
                 socket_closed(owner.get(), event);
             }
@@ -276,12 +277,32 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
                     unsafe { event.code() }.unwrap_or("EIO"),
                     target.as_ref(),
                 ));
+                // SAFETY: as above.
+                // SAFETY: as above.
+                let error = match unsafe { event.syscall() } {
+                    Some("getaddrinfo") => {
+                        super::payload_lookup::failed(owner.get(), error.get());
+                        error
+                    }
+                    Some("connect") => match super::payload_lookup::connect_error(
+                        owner.get(),
+                        error.get(),
+                        target.as_ref(),
+                    ) {
+                        Some(error) => scope.root_nanbox(error),
+                        None => return,
+                    },
+                    _ => error,
+                };
                 socket::destroy(owner.get(), error.get());
             }
         }
         tl::NET_TIMER => {
             events::emit(owner.get(), "timeout", &[]);
         }
+        // SAFETY: The runtime keeps the completion and its spans valid until this sink returns.
+        tl::NET_LOOKUP => super::payload_lookup::resolved(owner.get(), unsafe { event.bytes() }),
+        tl::NET_ATTEMPT => super::payload_lookup::attempted(owner.get(), event),
         _ => {}
     }
 }
@@ -500,7 +521,7 @@ fn eof_owner_matches(owner: f64, link: OwnerLink, snapshot: &tl::HandleSnapshot)
         && matches(link, snapshot)
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_queue_next_tick(callback: i64);
 }
 
@@ -541,33 +562,35 @@ fn queue_eof_end(owner: f64, link: OwnerLink, snapshot: &tl::HandleSnapshot) {
 }
 
 unsafe extern "C" fn eof_end_tick(closure: *const RawClosureHeader, _: JsThis) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    let parts = std::array::from_fn(|index| {
-        perry_ffi::closure_capture_f64(closure, index as u32 + 1) as u32
-    });
-    let Ok(link) = socket::transport_link(owner.get()) else {
-        return p::undefined();
-    };
-    let Some(snapshot) = snapshot(link) else {
-        return p::undefined();
-    };
-    if !eof_owner_matches(owner.get(), link, &snapshot) {
-        return p::undefined();
-    }
-    // SAFETY: No allocation or callback occurs within this projection. Both
-    // logical owner and transport were checked above; no borrow reaches end().
-    let should_end = p::socket_core(link)
-        .ok()
-        .and_then(|core| tl::link_handle_parts(&mut *core, link))
-        == Some(parts)
-        && p::socket_ptr(link)
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let parts = std::array::from_fn(|index| {
+            perry_ffi::closure_capture_f64(closure, index as u32 + 1) as u32
+        });
+        let Ok(link) = socket::transport_link(owner.get()) else {
+            return p::undefined();
+        };
+        let Some(snapshot) = snapshot(link) else {
+            return p::undefined();
+        };
+        if !eof_owner_matches(owner.get(), link, &snapshot) {
+            return p::undefined();
+        }
+        // SAFETY: No allocation or callback occurs within this projection. Both
+        // logical owner and transport were checked above; no borrow reaches end().
+        let should_end = p::socket_core(link)
             .ok()
-            .is_some_and(|payload| !(*payload).ext.write_ended);
-    if should_end {
-        socket::end(owner.get(), p::undefined(), p::undefined(), p::undefined());
+            .and_then(|core| tl::link_handle_parts(&mut *core, link))
+            == Some(parts)
+            && p::socket_ptr(link)
+                .ok()
+                .is_some_and(|payload| !(*payload).ext.write_ended);
+        if should_end {
+            socket::end(owner.get(), p::undefined(), p::undefined(), p::undefined());
+        }
+        p::undefined()
     }
-    p::undefined()
 }
 
 /// `sync`: the kernel took the write whole when it was written (Node's
@@ -661,13 +684,13 @@ pub(crate) fn wrote(owner: f64, user: u64, len: usize, queued: usize, sync: bool
         }
         if sync {
             // Node's `onwrite` for a write the kernel took at once defers
-            // `afterWrite` with `process.nextTick`: the callback runs as a
-            // `TickObject` in the socket's async context.
-            let tick =
-                scope.root_nanbox(provider::new(b"TickObject", provider::id(resource.get())));
-            provider::notify(tick.get());
-            events::call_in(tick.get(), callback.get(), JsThis::UNDEFINED, &[null]);
-            provider::retire(tick.get());
+            // `afterWrite` with `process.nextTick`. The transport already
+            // queued that tick inside the caller's `write()`
+            // (`turnloop_net::transport::post_whole`), and this completion
+            // runs in it: the real queued TickObject owns the job's async
+            // context, hooks and exception restoration, so the callback is a
+            // plain call, not a second TickObject.
+            events::call(callback.get(), JsThis::UNDEFINED, &[null]);
         } else {
             events::call_in(resource.get(), callback.get(), JsThis::UNDEFINED, &[null]);
         }
@@ -738,9 +761,11 @@ pub(crate) fn socket_closed(owner: f64, event: &tl::NetCompletion) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let record = scope.root_nanbox(prepare_socket_closed(owner.get(), event));
-    // Native acknowledgement may arrive before the logical destroy jobs run.
-    // Share their FIFO so cancellation and error precede close/provider retirement.
-    queue_socket_closed(owner.get(), record.get());
+    // The runtime delivers a closed socket's Closed in the close-callbacks
+    // phase, after the ticks that cancel its callbacks and emit its error:
+    // 'close' is emitted inside it, as Node emits it inside the handle's
+    // close callback.
+    emit_socket_closed(owner.get(), record.get());
 }
 
 fn prepare_socket_closed(owner: f64, event: &tl::NetCompletion) -> f64 {
@@ -754,13 +779,13 @@ fn prepare_socket_closed(owner: f64, event: &tl::NetCompletion) -> f64 {
     // immediately, before allocation.
     let parent = scope.root_nanbox(unsafe { np::link_event_owner(link) }.unwrap_or(owner.get()));
     let state = scope.root_nanbox(socket::state(owner.get()));
-    let mut record = scope.root_nanbox(
+    // A socket closed while resolving had no handle; destroy filed it as [0; 4].
+    let mut record = scope.root_nanbox(closed::take(
+        state.get(),
         // SAFETY: The runtime keeps the completion and its spans valid until this sink returns;
         // these reads do not retain the borrowed metadata.
-        unsafe { event.closed_handle_parts() }
-            .map(|parts| closed::take(state.get(), parts))
-            .unwrap_or_else(p::undefined),
-    );
+        unsafe { event.closed_handle_parts() }.unwrap_or([0; 4]),
+    ));
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
     // field/core access ends before allocation or JS.
     if event.flags & tl::NET_FLAG_STALE == 0 && unsafe { p::socket_ptr(link) }.is_ok() {
@@ -862,35 +887,39 @@ fn emit_socket_closed(owner: f64, record: f64) {
 }
 
 unsafe extern "C" fn close_tick(closure: *const RawClosureHeader, _: JsThis) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    let record = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
-    emit_socket_closed(owner.get(), record.get());
-    p::undefined()
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let record = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
+        emit_socket_closed(owner.get(), record.get());
+        p::undefined()
+    }
 }
 
 unsafe extern "C" fn closed_wrapper_tick(closure: *const RawClosureHeader, _: JsThis) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    let record = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
-    let state = scope.root_nanbox(socket::state(owner.get()));
-    // Only the wrapper's idle payload is ours. Its parent may already have
-    // reopened by this tick; never project or close that replacement core.
-    let Ok(own) = p::socket_link(owner.get()) else {
-        return p::undefined();
-    };
-    if !p::socket_ptr(own).is_ok_and(|payload| (*payload).ext.tls_parent) {
-        return p::undefined();
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let record = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
+        let state = scope.root_nanbox(socket::state(owner.get()));
+        // Only the wrapper's idle payload is ours. Its parent may already have
+        // reopened by this tick; never project or close that replacement core.
+        let Ok(own) = p::socket_link(owner.get()) else {
+            return p::undefined();
+        };
+        if !p::socket_ptr(own).is_ok_and(|payload| (*payload).ext.tls_parent) {
+            return p::undefined();
+        }
+        p::record_set(state.get(), "tlsParent", p::undefined());
+        p::record_set(
+            state.get(),
+            "destroyed",
+            f64::from_bits(JsValue::TRUE.bits()),
+        );
+        np::close_link(own, &p::SOCKET);
+        emit_socket_closed(owner.get(), record.get());
+        p::undefined()
     }
-    p::record_set(state.get(), "tlsParent", p::undefined());
-    p::record_set(
-        state.get(),
-        "destroyed",
-        f64::from_bits(JsValue::TRUE.bits()),
-    );
-    np::close_link(own, &p::SOCKET);
-    emit_socket_closed(owner.get(), record.get());
-    p::undefined()
 }
 
 pub(crate) fn queue_closed_wrapper(owner: f64) {
@@ -928,7 +957,7 @@ fn queue_close_job(owner: f64, record: f64, info: &'static perry_ffi::JsFunction
         let ptr = job.get() as *mut RawClosureHeader;
         perry_ffi::set_closure_capture_f64(ptr, 0, owner.get());
         perry_ffi::set_closure_capture_f64(ptr, 1, record.get());
-        extern "C" {
+        unsafe extern "C" {
             fn js_queue_next_tick(job: i64);
         }
         js_queue_next_tick(job.get());

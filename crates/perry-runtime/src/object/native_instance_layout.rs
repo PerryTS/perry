@@ -150,6 +150,9 @@ fn instance_layout_of_prototype(serial: u64) -> Option<LayoutEntry> {
         INTRINSIC_SERIAL_SERVER_RESPONSE_PROTOTYPE => {
             (rl::SERVER_RESPONSE::WORD, rl::SERVER_RESPONSE::desc)
         }
+        INTRINSIC_SERIAL_INCOMING_MESSAGE_PROTOTYPE => {
+            (rl::INCOMING_MESSAGE::WORD, rl::INCOMING_MESSAGE::desc)
+        }
         _ => return None,
     })
 }
@@ -266,7 +269,7 @@ pub(crate) unsafe fn birth_store(obj: *mut ObjectHeader, slot: u32, value: f64) 
 /// a program that does not reach a layout defines no descriptor for it, and
 /// naming one is a birth (`desc()` aborts). A matching word proves the layout
 /// was born, so its descriptor is defined and `desc()` cannot abort there.
-const INSTANCE_LAYOUTS: [(u32, fn() -> *mut PerryLayoutDesc); 8] = {
+const INSTANCE_LAYOUTS: [(u32, fn() -> *mut PerryLayoutDesc); 9] = {
     use crate::object::runtime_layouts as rl;
     [
         (rl::EVENT_EMITTER::WORD, rl::EVENT_EMITTER::desc),
@@ -277,6 +280,7 @@ const INSTANCE_LAYOUTS: [(u32, fn() -> *mut PerryLayoutDesc); 8] = {
         (rl::TRANSFORM::WORD, rl::TRANSFORM::desc),
         (rl::PASSTHROUGH::WORD, rl::PASSTHROUGH::desc),
         (rl::SERVER_RESPONSE::WORD, rl::SERVER_RESPONSE::desc),
+        (rl::INCOMING_MESSAGE::WORD, rl::INCOMING_MESSAGE::desc),
     ]
 };
 
@@ -349,6 +353,39 @@ pub(crate) unsafe fn instance_layout_slot(
     }
 }
 
+/// The storage slot of own key `bytes` (hash `hash`) of an object whose
+/// shape descends from a runtime instance layout by key adds
+/// (`shapes::runtime_base_of_word`: every base key at its base slot with its
+/// base entry): `Some(Some(slot))` when the base names the key as plain data
+/// (its slot may hold the hole: absent), `Some(None)` when the base does not
+/// name it (a program key: the caller reads the shape's key list), `None`
+/// when `obj` has no runtime base other than its own word. One load of the
+/// record's base field and one probe of the base's hash index.
+///
+/// # Safety
+/// `obj` is a live object header.
+pub(crate) unsafe fn runtime_base_slot(
+    obj: *const ObjectHeader,
+    bytes: &[u8],
+    hash: u64,
+) -> Option<Option<u32>> {
+    let word = (*obj).parent_class_id;
+    let base = crate::object::shapes::runtime_base_of_word(word);
+    if base == 0 || base == word {
+        return None;
+    }
+    let &(_, desc) = INSTANCE_LAYOUTS
+        .iter()
+        .find(|&&(layout, _)| layout == base)?;
+    let layout = &*desc();
+    Some(
+        crate::object::layout_desc::desc_position_hashed(layout, bytes, hash).and_then(|pos| {
+            let key = &*layout.keys.add(pos as usize);
+            (key.attrs & !crate::object::layout_desc::LAYOUT_KEY_LATE == 0).then_some(key.slot)
+        }),
+    )
+}
+
 /// Is `obj` on the layout of word `word` with a prototype chain that intercepts none of its
 /// keys: born on it with its sealed prototype unwritten ([`sealed_chain`]),
 /// or born on its keys under a derived chain ([`derived_layout`])? A native
@@ -416,7 +453,8 @@ pub(crate) unsafe fn state_object_slot(obj: *const ObjectHeader, readable: bool)
     let duplex =
         word == rl::DUPLEX::WORD || word == rl::TRANSFORM::WORD || word == rl::PASSTHROUGH::WORD;
     if readable {
-        (duplex || word == rl::READABLE::WORD).then_some(readable_slot::STATE)
+        (duplex || word == rl::READABLE::WORD || word == rl::INCOMING_MESSAGE::WORD)
+            .then_some(readable_slot::STATE)
     } else if duplex {
         Some(duplex_slot::WRITABLE_STATE)
     } else {

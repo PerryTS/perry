@@ -315,9 +315,6 @@ pub struct CompileOptions {
     /// Imported enum member lists, keyed by the local name under which
     /// the enum is visible in this module.
     pub imported_enums: Vec<(String, Vec<(String, perry_hir::EnumValue)>)>,
-    /// Names of imported functions that are async. Codegen needs this to
-    /// wrap calls in the promise machinery.
-    pub imported_async_funcs: std::collections::HashSet<String>,
     /// Type alias map (name → Type) aggregated from all modules. Codegen
     /// uses this to resolve `Named` types in function signatures.
     pub type_aliases: std::sync::Arc<std::collections::HashMap<String, perry_hir::types::Type>>,
@@ -931,7 +928,6 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// Issue #5924: per-namespace origin-name resolution. See doc on
     /// `CompileOptions::namespace_member_origin_names`.
     pub namespace_member_origin_names: std::collections::HashMap<(String, String), String>,
-    pub imported_async_funcs: std::collections::HashSet<String>,
     pub object_literal_method_candidates:
         std::sync::Arc<std::collections::HashMap<String, Vec<ObjectLiteralMethodCandidate>>>,
     /// FuncIds of locally-defined async functions in this module. Populated
@@ -1353,7 +1349,7 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// "pg" (named or default). See issue #602.
     pub imported_class_sources: std::collections::HashMap<String, String>,
     /// Per-module mapping: local alias → original imported export name, for
-    /// named imports where the binding was renamed (`import { AsyncLocalStorage
+    /// a native default constructor or a renamed named import (`import { AsyncLocalStorage
     /// as xQ5 } from "async_hooks"` records `xQ5 -> "AsyncLocalStorage"`). Built
     /// once in `compile_module` from `hir.imports`. Lets `lower_new` recover the
     /// real export name so the built-in constructor arms in `lower_builtin_new`

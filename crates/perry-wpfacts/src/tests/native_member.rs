@@ -390,7 +390,7 @@ fn interpreted_code_guards_a_native_member() {
             units,
             &cfg,
         );
-        assert!(pf.interp_guard.is_some(), "units={units}");
+        assert!(pf.interp.is_some(), "units={units}");
         let v = verdicts_in(&pf, 0, "indexOf", true);
         assert!(native(&v), "units={units}: {v:?}");
     }
@@ -552,7 +552,6 @@ fn a_buffer_reader_is_a_native_member_until_buffer_prototype_is_written() {
             let cfg = if dynamic {
                 FactsConfig {
                     dynamic_code: Some("E14 test: dynamic code".into()),
-                    interpreted_sources: true,
                     ..FactsConfig::default()
                 }
             } else {

@@ -217,7 +217,7 @@ fn an_array_unknown_code_holds_has_no_length() {
     let r = ranges(
         "const M = [1, 2, 3, 4];\n\
          function g(): number { let s = 0; for (let w = 0; w < M.length; w++) s += w; return s; }\n\
-         (globalThis as any).someHostHook?.(M);\n\
+         external(M);\n\
          setTimeout(() => console.log(g()), 0);",
     );
     assert!(unbounded(&r, "w"), "w: {:?}", r["w"]);
@@ -407,10 +407,10 @@ fn a_conjunction_and_an_expression_bound_a_for_counter() {
     );
 }
 
-// Soundness controls for the Step rule of member `++` (gen_expr.rs
-// PropertyUpdate / IndexUpdate): the interval is only what the field read
-// holds from every writer. `q` (never written but by `++`) keeps one, so
-// each program can fail.
+// Soundness controls for the Step rule of member `++` (gen_expr/properties:
+// named.rs PropertyUpdate, elements.rs IndexUpdate): the interval is only
+// what the field read holds from every writer. `q` (never written but by
+// `++`) keeps one, so each program can fail.
 #[test]
 fn member_step_of_a_field_written_with_a_fraction_has_no_interval() {
     let r = ranges(

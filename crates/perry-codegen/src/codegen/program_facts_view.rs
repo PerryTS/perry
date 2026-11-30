@@ -620,6 +620,13 @@ pub struct ElisionFacts {
     /// sees no lane and keeps its ordinary tiers.
     pub rest_lane_reads: std::collections::BTreeMap<u32, u32>,
     pub indexed_metadata_pristine: bool,
+    /// GUARDS1 class 3: compiled code never writes a typed view's metadata
+    /// accessors on a typed-array or Buffer prototype nor relinks one
+    /// (wpfacts `typed_metadata_written`), and no interpreted code runs: the
+    /// runtime's `PERRY_TYPED_NAMED_PROPS_INVALIDATED` is never set, so the
+    /// typed metadata fast paths test nothing
+    /// (`property_get::typed_named::emit_named_props_pristine`).
+    pub typed_metadata_unwritten: bool,
     pub numeric_functions: std::collections::BTreeMap<u32, FactsNumericFunction>,
     /// Class id → its own statics that hold their definition for the
     /// program's life (FVA 3.4): a call of one is its declaration, unguarded.
@@ -628,12 +635,6 @@ pub struct ElisionFacts {
     pub classes: std::collections::BTreeMap<u32, FactsClass>,
     /// Contract build: every elided site asserts its facts at run time.
     pub contracts: bool,
-    /// Interpreted code can run (decision 150, `ProgramFacts::interp_guard`):
-    /// every proof also tests the runtime's `PERRY_INTERP_PROTO_WRITTEN`
-    /// word (set-only: interpreted code wrote an intrinsic or marked
-    /// prototype) and takes the site's complete generic operation once it
-    /// is set.
-    pub interp_guard: bool,
     /// MATHC1 (`PatchedBuiltins::namespace_pairs_by_verdict`): each
     /// namespace pair `NamespacePatched(ns) ? generic : intrinsic` is lowered
     /// as one arm, the intrinsic when `native_member_calls` proves the
@@ -641,17 +642,16 @@ pub struct ElisionFacts {
     pub namespace_pair_arms: bool,
     /// Compiled code never writes `%Function.prototype%.bind`, `.name` or
     /// `.length` (wpfacts `fnproto_bind_written`): a `bind` site on a
-    /// base-shape function needs no `Pristine(Function)` test, only the
-    /// `interp_guard` word when that is set (`expr/function_bind.rs`).
+    /// base-shape function needs no `Pristine(Function)` test (`expr/function_bind.rs`).
     pub fnproto_bind_unwritten: bool,
     /// #13645: compiled code never changes which `@@iterator` an array
-    /// finds (wpfacts `array_iteration_written`), and no interpreted code
-    /// runs: array iteration needs no iteration-member read
+    /// finds (wpfacts `array_iteration_written`); interpreted code writes
+    /// none (owner rule 2026-11-29): array iteration needs no iteration-member read
     /// (`expr::array_iteration_facts`).
     pub array_iteration_unwritten: bool,
     /// #13645: `%ArrayIteratorPrototype%` and its chain never gain or change
-    /// `next` or `return` (wpfacts `array_iterator_close_written`), and no
-    /// interpreted code runs: an array record never checks `next`, and its
+    /// `next` or `return` (wpfacts `array_iterator_close_written`); interpreted
+    /// code writes none: an array record never checks `next`, and its
     /// IteratorClose finds no `return` (the closing of an array record is
     /// unobservable and emitted as nothing).
     pub array_iterator_close_unwritten: bool,
@@ -666,6 +666,12 @@ pub struct ElisionFacts {
     /// intrinsic. A host-object call (`console.log(...)`) binds to the
     /// intrinsic only here; every other one reads the property and calls it.
     pub native_member_calls: std::collections::BTreeSet<u32>,
+    /// The named reads (source offset, key) proven to call a `URL.prototype`
+    /// attribute getter (wpfacts `url_getter_reads_of`: every receiver a URL,
+    /// no store reaches the getter). Codegen calls the getter's body
+    /// (`expr::wpfacts_access::try_lower_url_getter`). Interpreted code
+    /// writes no builtin member (INTERP PREMISE, owner 2026-11-29).
+    pub url_getter_reads: std::collections::BTreeSet<(u32, String)>,
     /// The source offsets (the member's, as the solver records the site) of
     /// this module's named accessor sites, keyed by the site's kind: a store
     /// whose verdict is `Verdict::AccessorSet`, a read (or a compound's
@@ -740,6 +746,7 @@ impl ElisionFacts {
             && self.local_classes.is_empty()
             && self.class_statics.is_empty()
             && self.native_member_calls.is_empty()
+            && self.url_getter_reads.is_empty()
             && self.accessors.is_empty()
             && self.method_calls.is_empty()
             && self.late_call_bodies.is_empty()

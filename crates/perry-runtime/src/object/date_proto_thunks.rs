@@ -637,7 +637,7 @@ fn require_date_this(this: crate::closure::JsThis) -> f64 {
 /// 7=Time, plus 8=setYear (annexB; local-only). `is_utc != 0` picks the UTC
 /// rebuild.
 macro_rules! date_setter_thunk {
-    ($name:ident, $is_utc:expr, $field:expr) => {
+    ($name:ident, $is_utc:expr_2021, $field:expr_2021) => {
         extern "C" fn $name(
             _closure: *const crate::closure::ClosureHeader,
             this: crate::closure::JsThis,

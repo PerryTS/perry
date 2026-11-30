@@ -140,6 +140,8 @@ fn resolve_disk(specifier: &str, parent: &Path) -> Option<PathBuf> {
 
 fn decode_path(value: &str) -> PathBuf {
     if value.starts_with("file:") {
+        // A program that never imports `url` has not installed the decoder.
+        crate::feature_hooks::install_url_values();
         let decoded = crate::url_hooks::url_file_url_to_path(string_value(value), undefined());
         PathBuf::from(value_to_string(decoded, "parent"))
     } else {
@@ -147,7 +149,7 @@ fn decode_path(value: &str) -> PathBuf {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_import_meta_resolve(specifier: f64, parent: f64, fallback: f64) -> f64 {
     // Read all JS inputs before URL conversion can allocate/collect.
     let specifier = value_to_string(specifier, "specifier");
@@ -201,7 +203,7 @@ extern "C" fn resolve_closure(
     js_import_meta_resolve(specifier, parent, fallback)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_import_meta_resolve_value(fallback: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let fallback = scope.root_nanbox_f64(fallback);
@@ -238,5 +240,14 @@ mod tests {
         );
         assert_eq!(export_target(&exports, "./private"), None);
         assert_eq!(export_target(&exports, "./missing"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_url_parent_decodes_without_url_module() {
+        assert_eq!(
+            decode_path("file:///tmp/entry%20space/"),
+            PathBuf::from("/tmp/entry space/")
+        );
     }
 }

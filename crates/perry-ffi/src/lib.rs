@@ -45,6 +45,7 @@
 #![deny(missing_docs)]
 // Weak runtime-layout references (`runtime_layouts`).
 #![feature(linkage)]
+#![deny(unsafe_op_in_unsafe_fn)]
 
 mod runtime_state_key;
 pub use runtime_state_key::{runtime_call, runtime_get, runtime_set};
@@ -141,8 +142,8 @@ pub use json::json_stringify;
 
 mod error;
 pub use error::{
-    emit_warning, error_value_with_code, system_error_value, throw_with_code, value_byte_slice,
-    warn_stub, ErrorKind,
+    emit_warning, error_value_with_code, system_error_value, throw_program_value, throw_with_code,
+    value_byte_slice, warn_stub, ErrorKind,
 };
 
 mod event_pump;
@@ -167,7 +168,7 @@ pub use raw_net::{
 #[cfg(feature = "runtime-link")]
 extern crate perry_runtime as _perry_runtime_link;
 
-extern "C" {
+unsafe extern "C" {
     fn js_string_from_bytes(data: *const u8, len: u32) -> *mut StringHeader;
 }
 
@@ -223,7 +224,7 @@ impl JsString {
 ///
 /// ```ignore
 /// // Inside an FFI function:
-/// #[no_mangle]
+/// #[unsafe(no_mangle)]
 /// pub extern "C" fn js_my_module_greet() -> *mut perry_ffi::StringHeader {
 ///     perry_ffi::alloc_string("hello").as_raw()
 /// }
@@ -245,7 +246,7 @@ pub fn alloc_string(s: &str) -> JsString {
 /// that may allocate.
 ///
 /// ```ignore
-/// #[no_mangle]
+/// #[unsafe(no_mangle)]
 /// pub extern "C" fn js_my_module_echo(input: *const perry_ffi::StringHeader)
 ///     -> *mut perry_ffi::StringHeader {
 ///     // SAFETY: input is either null or a valid runtime-allocated header.

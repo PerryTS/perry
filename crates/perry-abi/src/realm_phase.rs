@@ -50,13 +50,13 @@ realm_names! {
     /// subclass).
     REALM_REST_GLOBALS, REALM_REST_NAMES,
     // Only a phase of a two-phase realm asks (the runtime's `.perry_tail`).
-    #[cfg_attr(target_os = "linux", link_section = ".perry_tail.realm_rest_global")]
+    #[cfg_attr(target_os = "linux", unsafe(link_section = ".perry_tail.realm_rest_global"))]
     #[inline(never)]
     realm_rest_global:
         "WeakMap" "WeakSet" "WeakRef" "Proxy" "FinalizationRegistry" "Atomics" "Intl"
         "WebAssembly" "Temporal" "PerformanceEntry" "PerformanceMark" "PerformanceMeasure"
         "PerformanceObserver" "PerformanceObserverEntryList" "PerformanceResourceTiming" "Date"
-        "DOMException" "Event" "CustomEvent" "MessageEvent" "AbortSignal" "AbortController"
+        "DOMException" "Event" "CustomEvent" "MessageEvent" "CloseEvent" "ErrorEvent" "AbortSignal" "AbortController"
         "Uint8Array" "Int8Array" "Uint16Array" "Int16Array" "Uint32Array" "Int32Array"
         "Float16Array" "Float32Array" "Float64Array" "Uint8ClampedArray" "BigInt64Array"
         "BigUint64Array" "ArrayBuffer" "SharedArrayBuffer" "DataView" "Buffer"

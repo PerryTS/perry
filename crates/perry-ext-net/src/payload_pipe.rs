@@ -3,7 +3,7 @@
 use super::{payload_events as events, payload_socket as socket, payload_transport as p};
 use perry_ffi::{ArrayHeader, JsThis, JsValue, RawClosureHeader, TransientRootScope};
 
-extern "C" {
+unsafe extern "C" {
     fn js_perry_event_get(owner: f64, key: f64) -> f64;
     fn js_node_stream_method_on(owner: i64, event: f64, callback: f64) -> f64;
     fn js_node_stream_method_remove_listener(owner: i64, event: f64, callback: f64) -> f64;
@@ -31,35 +31,41 @@ fn method(owner: f64, key: &str, args: &[f64]) -> f64 {
     events::call(callback.get(), JsThis::from_f64(owner.get()), &args)
 }
 unsafe extern "C" fn data(closure: *const RawClosureHeader, _: JsThis, chunk: f64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let source = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    let dest = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
-    let chunk = scope.root_nanbox(chunk);
-    let link = socket::link(source.get());
-    let snapshot = super::payload_io::snapshot(link);
-    let result = method(dest.get(), "write", &[chunk.get()]);
-    if result.to_bits() == JsValue::FALSE.bits()
-        && snapshot
-            .as_ref()
-            .is_some_and(|snapshot| super::payload_io::matches(link, snapshot))
-    {
-        socket::set_paused(source.get(), true);
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let source = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let dest = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
+        let chunk = scope.root_nanbox(chunk);
+        let link = socket::link(source.get());
+        let snapshot = super::payload_io::snapshot(link);
+        let result = method(dest.get(), "write", &[chunk.get()]);
+        if result.to_bits() == JsValue::FALSE.bits()
+            && snapshot
+                .as_ref()
+                .is_some_and(|snapshot| super::payload_io::matches(link, snapshot))
+        {
+            socket::set_paused(source.get(), true);
+        }
+        p::undefined()
     }
-    p::undefined()
 }
 unsafe extern "C" fn end(closure: *const RawClosureHeader, _: JsThis) -> f64 {
-    let scope = TransientRootScope::enter();
-    let dest = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    method(dest.get(), "end", &[]);
-    p::undefined()
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let dest = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        method(dest.get(), "end", &[]);
+        p::undefined()
+    }
 }
 unsafe extern "C" fn drain(closure: *const RawClosureHeader, _: JsThis) -> f64 {
-    let scope = TransientRootScope::enter();
-    let source = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    // This is an ordinary stream control callback. A released Socket remains
-    // the same owner; resume must not attach native state or create a handle.
-    socket::set_paused(source.get(), false);
-    p::undefined()
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let source = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        // This is an ordinary stream control callback. A released Socket remains
+        // the same owner; resume must not attach native state or create a handle.
+        socket::set_paused(source.get(), false);
+        p::undefined()
+    }
 }
 fn callback(info: &'static perry_ffi::JsFunctionInfo, captures: &[f64]) -> f64 {
     let scope = TransientRootScope::enter();

@@ -1334,7 +1334,7 @@ pub(super) fn key_of_init_addr(addr: usize) -> Option<String> {
         addrs
             .borrow()
             .iter()
-            .find(|(_, &a)| a == addr)
+            .find(|&(_, &a)| a == addr)
             .map(|(k, _)| k.clone())
     })
 }
@@ -1342,6 +1342,7 @@ pub(super) fn key_of_init_addr(addr: usize) -> Option<String> {
 impl PathModuleRegistry {
     /// (key, init address, status 0 registered / 1 initializing / 2 initialized / 3 failed,
     /// exports bits, factory bits), sorted by key.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     pub(super) fn snap_image_entries(
         &self,
     ) -> Vec<(String, Option<usize>, u8, Option<u64>, Option<u64>)> {

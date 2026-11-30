@@ -15,7 +15,7 @@ use crate::object::ObjectHeader;
 /// of `obj` (on `obj` or on its chain), with `obj` as `this`. `None` for a
 /// static class accessor, which the complete read calls.
 #[inline]
-pub(super) unsafe fn call_getter(
+pub(crate) unsafe fn call_getter(
     obj: *const ObjectHeader,
     acc: crate::object::accessor_pair::Accessor,
 ) -> Option<f64> {
@@ -56,7 +56,7 @@ pub(super) unsafe fn call_getter(
 /// walk reads what the probe reads (layout facts, the holder's accessor
 /// slot: one load where the key index names it, `ACCESSOR_ENTRY`). Every
 /// other key takes the complete read.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_object_get_field_slow(
     obj_handle: i64,
     key: *const crate::StringHeader,
@@ -124,7 +124,7 @@ pub extern "C-unwind" fn js_object_get_field_slow(
 /// The complete read of `key` on any receiver value `obj_bits`: the
 /// non-pointer tag ladder, else [`js_object_get_field_slow`]. Outlined sites
 /// call it after their probe declined.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_object_get_field_value(
     obj_bits: i64,
     key: *const crate::StringHeader,
@@ -145,7 +145,7 @@ pub extern "C-unwind" fn js_object_get_field_value(
 /// The read of `key` on a receiver that is not a heap object pointer: a heap
 /// or short string, an INT32 class reference, `null`/`undefined` (which
 /// throw), a small native handle, any other primitive.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_object_get_field_nonptr(
     obj_bits: i64,
     key: *const crate::StringHeader,
@@ -226,7 +226,7 @@ pub(crate) fn get_field_by_name_of_value(receiver: f64, key: *const crate::Strin
 ///
 /// # Safety
 /// `obj_box` and `key` are NaN-boxed values of the running agent.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_object_get_keyed_slow(
     obj_box: f64,
     key: f64,
@@ -261,7 +261,7 @@ pub unsafe extern "C-unwind" fn js_object_get_keyed_slow(
 /// load and call the holder's CURRENT accessor; no callable is remembered.
 /// # Safety
 /// memo is the shared atomic five-pair storage belonging to this fixed key.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_object_get_field_site_slow(
     obj_handle: i64,
     key: *const crate::StringHeader,
@@ -308,7 +308,7 @@ pub unsafe extern "C-unwind" fn js_object_get_field_site_slow(
 /// original representation migration and non-pointer dispatch unchanged.
 /// # Safety
 /// memo belongs to this fixed key (shared across agents), as for the raw entrance.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_object_get_field_value_site(
     obj_bits: i64,
     key: *const crate::StringHeader,

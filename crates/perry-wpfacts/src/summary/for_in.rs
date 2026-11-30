@@ -10,37 +10,44 @@ impl Model {
     /// `t[k]` in it reads that key only (ECMA-262 14.7.5.6
     /// ForIn/OfBodyEvaluation, 14.7.5.9 EnumerateObjectProperties), so the
     /// per-key runs are the loop's whole effect on `t`.
-    pub(crate) fn for_in_tok(&mut self, call: CallId, ft: Tok, t: Tok) {
+    pub(crate) fn for_in_tok(&mut self, call: CallId, ft: Tok, t: Tok, list: KeyList) {
         if self.act.is_some() {
             let f = self.tok_fn(ft);
             self.activate(f, "for-in");
         }
         if !self.sum.ready {
-            self.sum.deferred.push(Deferred::ForIn(call, ft, t));
+            self.defer(Deferred::ForIn(call, ft, t, list));
             return;
         }
         let f = self.tok_fn(ft);
         let runs = self.summarized(f) && self.instantiable(ft);
-        let Some(keys) = self.for_in_keys(f, t) else {
+        let Some(keys) = self.for_in_keys(f, t, list) else {
             if for_in_diag() {
                 self.for_in_diag_why(f, ft, t);
             }
-            return self.for_in_every_key(call, ft);
+            let refl = list == KeyList::OwnNames || self.reflective_box(t);
+            return self.for_in_every_key(call, ft, refl);
         };
         if !runs {
             self.for_in_named_run(call, ft, &keys);
-            self.for_in_named.push((call, ft, t));
+            self.for_in_named.push((call, ft, t, list));
             return;
         }
-        if self.for_in_key_runs(call, ft, &keys).is_some() {
-            self.for_in_runs.push((call, ft, t));
+        if self.for_in_key_runs(call, ft, &keys, list == KeyList::OwnNames).is_some() {
+            self.for_in_runs.push((call, ft, t, list));
         }
     }
 
     /// The runs of body `ft` for `keys`, made on first use. `None`: the body
     /// does not take its key as a fresh slot, so it ran with every key
     /// instead; else whether a run was new.
-    fn for_in_key_runs(&mut self, call: CallId, ft: Tok, keys: &[Atom]) -> Option<bool> {
+    fn for_in_key_runs(
+        &mut self,
+        call: CallId,
+        ft: Tok,
+        keys: &[Atom],
+        refl: bool,
+    ) -> Option<bool> {
         let mut made = false;
         for &k in keys {
             made |= !self
@@ -61,7 +68,7 @@ impl Model {
                     self.add_s(p, &[], prim::STR, set);
                 }
                 _ => {
-                    self.for_in_every_key(call, ft);
+                    self.for_in_every_key(call, ft, refl);
                     return None;
                 }
             }
@@ -109,7 +116,10 @@ impl Model {
 
     /// Run for-in body `ft` once with every key (the loop as it is).
     #[track_caller]
-    pub(crate) fn for_in_every_key(&mut self, call: CallId, ft: Tok) {
+    /// `refl` (P-PROTOKEY): the loop walks a reflective own-key list
+    /// (`Object.getOwnPropertyNames`, a descriptors object's keys), whose
+    /// keys are reflective (`reflective_key_strs`), not unknown Strings.
+    pub(crate) fn for_in_every_key(&mut self, call: CallId, ft: Tok, refl: bool) {
         if for_in_diag() {
             eprintln!(
                 "perry: wpfacts forindiag every-key body={} at={}",
@@ -117,12 +127,18 @@ impl Model {
                 std::panic::Location::caller()
             );
         }
-        if self.for_in_any.insert((call, ft)) {
-            // The loop as it is: its key is any String key of the value
-            // (14.7.5.10: a String, never a Symbol).
-            if let Some(&k) = self.calls[call as usize].args.first() {
+        // The loop as it is: its key is any String key of the value
+        // (14.7.5.10: a String, never a Symbol); per subject, since one
+        // loop may walk a reflective list and another value's keys.
+        if let Some(&k) = self.calls[call as usize].args.first() {
+            if refl {
+                let set = self.reflective_key_strs();
+                self.add_s(k, &[], prim::STR, set);
+            } else {
                 self.add_prim(k, prim::STR);
             }
+        }
+        if self.for_in_any.insert((call, ft)) {
             self.call_tok(call, ft, None);
         }
     }
@@ -141,8 +157,18 @@ impl Model {
     /// methods and every enumerable field the program wrote
     /// (`Node::enum_key`); keys written later get their run once the
     /// worklist is empty (`settle_for_in`).
-    fn for_in_keys(&self, f: FnIdx, t: Tok) -> Option<Vec<Atom>> {
-        let keys = self.enum_keys(t)?;
+    ///
+    /// A for-of over `Object.keys(o)` or `Object.getOwnPropertyNames(o)`
+    /// (`KeyList`) visits the keys rule EK or PK lists for `t`, the same
+    /// constants `Cons::OwnKeys` / `Cons::OwnNames` give its array.
+    fn for_in_keys(&self, f: FnIdx, t: Tok, list: KeyList) -> Option<Vec<Atom>> {
+        let keys = match list {
+            KeyList::ForIn => self.enum_keys(t)?,
+            KeyList::OwnKeys if t != TOP && self.own_props_modelled(t) => self.enum_keys(t)?,
+            KeyList::OwnKeys => return None,
+            KeyList::OwnNames if t != TOP => self.proto_names(t)?,
+            KeyList::OwnNames => return None,
+        };
         if self.for_in_defines.contains(&f)
             && keys.iter().any(|a| !self.for_in_define_keys.contains(a))
         {
@@ -191,7 +217,7 @@ impl Model {
                     .to_sorted()
                     .iter()
                     .all(|&p| match self.toks[p as usize] {
-                        TokKind::ObjectProto => true,
+                        _ if self.collapsed_end(t, p) => true,
                         TokKind::Proto(pm) => pm == tm,
                         _ => false,
                     })
@@ -267,6 +293,12 @@ impl Model {
         };
         let before = (self.nodes[dst as usize].prim, self.nodes[dst as usize].strs);
         match keys {
+            // P-PROTOKEY: the keys of a descriptors object are its source's
+            // own keys, enumerable or not: a reflective key.
+            None if self.reflective_box(t) => {
+                let set = self.reflective_key_strs();
+                self.add_s(dst, &[], prim::STR, set);
+            }
             None => self.add_prim(dst, prim::STR),
             Some(mut v) => {
                 if self.own_keys_seen.insert((t, dst)) {
@@ -315,7 +347,14 @@ impl Model {
         }
         let star = |a: Atom| self.atoms[a as usize] == crate::STAR_KEY;
         let acc = self.accessor_keys.get(&t).into_iter().flatten();
-        let written = self.field_keys.get(&t).into_iter().flatten();
+        // A field node a lookup made (`o.k` read through the chain, a realm
+        // read of `@@toStringTag`) names no property: [[Get]] creates none
+        // (ECMA-262 10.1.8.1). A written one holds the stored value.
+        let written = self.field_keys.get(&t).into_iter().flatten().filter(|&&a| {
+            self.fields
+                .get(&(t, a))
+                .is_some_and(|&n| self.node_held(n) || self.nodes[n as usize].enum_key)
+        });
         let named = self
             .proto_writers
             .keys()
@@ -353,7 +392,11 @@ impl Model {
         let keys = if t == TOP { None } else { self.proto_names(t) };
         let before = (self.nodes[dst as usize].prim, self.nodes[dst as usize].strs);
         match keys {
-            None => self.add_prim(dst, prim::STR),
+            // P-PROTOKEY: any String, a reflective key (`reflective_key_strs`).
+            None => {
+                let set = self.reflective_key_strs();
+                self.add_s(dst, &[], prim::STR, set);
+            }
             Some(mut v) => {
                 if self.own_names_seen.insert((t, dst)) {
                     self.own_names_on.push((t, dst));
@@ -392,28 +435,39 @@ impl Model {
     /// happened.
     pub(crate) fn settle_for_in(&mut self) -> bool {
         let mut more = false;
-        for (call, ft, t) in self.for_in_runs.clone() {
+        for (call, ft, t, list) in self.for_in_runs.clone() {
             if self.for_in_any.contains(&(call, ft)) {
                 continue;
             }
             let f = self.tok_fn(ft);
-            match self.for_in_keys(f, t) {
+            match self.for_in_keys(f, t, list) {
                 None => {
-                    self.for_in_every_key(call, ft);
+                    if for_in_diag() {
+                        self.for_in_diag_why(f, ft, t);
+                    }
+                    let refl = list == KeyList::OwnNames || self.reflective_box(t);
+                    self.for_in_every_key(call, ft, refl);
                     more = true;
                 }
-                Some(keys) => more |= self.for_in_key_runs(call, ft, &keys) != Some(false),
+                Some(keys) => {
+                    more |= self.for_in_key_runs(call, ft, &keys, list == KeyList::OwnNames)
+                        != Some(false)
+                }
             }
         }
         // FORIN1: the shared named runs, the same way.
-        for (call, ft, t) in self.for_in_named.clone() {
+        for (call, ft, t, list) in self.for_in_named.clone() {
             if self.for_in_any.contains(&(call, ft)) {
                 continue;
             }
             let f = self.tok_fn(ft);
-            match self.for_in_keys(f, t) {
+            match self.for_in_keys(f, t, list) {
                 None => {
-                    self.for_in_every_key(call, ft);
+                    if for_in_diag() {
+                        self.for_in_diag_why(f, ft, t);
+                    }
+                    let refl = list == KeyList::OwnNames || self.reflective_box(t);
+                    self.for_in_every_key(call, ft, refl);
                     more = true;
                 }
                 Some(keys) => more |= self.for_in_named_run(call, ft, &keys),
@@ -483,5 +537,23 @@ impl Model {
             .map(|&(k, n, _)| format!("shape{k}:{}", held(n)))
             .collect();
         eprintln!("perry: wpfacts forindiag   any={any:?} shaped={shaped:?}");
+        if let TokKind::Proto(tm) = self.toks[t as usize] {
+            let names = |v: &mut dyn Iterator<Item = Atom>| -> Vec<String> {
+                v.map(|a| {
+                    let late = self.spelled_atoms.is_some_and(|n| a as usize >= n);
+                    format!("{}{}", self.atoms[a as usize], if late { "(late)" } else { "" })
+                })
+                .collect()
+            };
+            eprintln!(
+                "perry: wpfacts forindiag   proto names={:?} computed={} foreign={} acc={:?} written={:?} writers={:?}",
+                self.proto_names(t).map(|v| v.len()),
+                self.tmpls[tm as usize].has_computed_members,
+                self.foreign.contains_key(&tm),
+                names(&mut self.accessor_keys.get(&t).into_iter().flatten().copied()),
+                names(&mut self.field_keys.get(&t).into_iter().flatten().copied()),
+                names(&mut self.proto_writers.keys().filter(|&&(w, _)| w == tm).map(|&(_, a)| a)),
+            );
+        }
     }
 }

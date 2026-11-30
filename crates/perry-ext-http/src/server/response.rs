@@ -380,7 +380,7 @@ impl ResponseState {
 // ============================================================================
 
 /// `res.statusCode = N` setter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_set_status(handle: i64, code: f64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -395,7 +395,7 @@ pub extern "C" fn js_node_http_res_set_status(handle: i64, code: f64) {
 }
 
 /// `res.statusCode` getter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_get_status(handle: i64) -> f64 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -414,7 +414,7 @@ pub extern "C" fn js_node_http_res_get_status(handle: i64) -> f64 {
 }
 
 /// `res.statusMessage = "..."` setter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_set_status_message(
     handle: i64,
     msg_ptr: *const StringHeader,
@@ -441,7 +441,7 @@ pub unsafe extern "C" fn js_node_http_res_set_status_message(
 
 /// `res.setHeader(name, value)`: retain the original value in the owner's
 /// traced header record. Coercion is for validation and wire rendering only.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_set_header(
     handle: i64,
     name_ptr: *const StringHeader,
@@ -460,33 +460,28 @@ pub unsafe extern "C" fn js_node_http_res_set_header(
             perry_ffi::ErrorKind::Error,
         );
     }
-    if !http_is_valid_token(&name) {
-        perry_ffi::throw_with_code(
-            &format!("Header name must be a valid HTTP token [\"{name}\"]"),
-            "ERR_INVALID_HTTP_TOKEN",
-            perry_ffi::ErrorKind::TypeError,
-        );
-    }
-
+    // `validate` checks the name first (node's order), then the value.
     header_values::validate(&name, value_root.get());
     header_values::set(response_root.get(), &name, value_root.get());
 }
 
 /// `res.setHeader(name, value)` chainable wrapper for static dispatch.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_set_header_self(
     handle: i64,
     name_ptr: *const StringHeader,
     value: f64,
 ) -> i64 {
-    let response_scope = perry_ffi::TransientRootScope::enter();
-    let response_root = response_scope.root_addr(handle);
-    js_node_http_res_set_header(response_root.get(), name_ptr, value);
-    response_root.get()
+    unsafe {
+        let response_scope = perry_ffi::TransientRootScope::enter();
+        let response_root = response_scope.root_addr(handle);
+        js_node_http_res_set_header(response_root.get(), name_ptr, value);
+        response_root.get()
+    }
 }
 
 /// Case-insensitive lookup of the original JS value, or undefined.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_get_header(
     handle: i64,
     name_ptr: *const StringHeader,
@@ -499,7 +494,7 @@ pub unsafe extern "C" fn js_node_http_res_get_header(
 }
 
 /// `res.removeHeader(name)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_remove_header(
     handle: i64,
     name_ptr: *const StringHeader,
@@ -538,7 +533,7 @@ pub unsafe extern "C" fn js_node_http_res_remove_header(
 }
 
 /// `res.hasHeader(name)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_has_header(
     handle: i64,
     name_ptr: *const StringHeader,
@@ -551,20 +546,23 @@ pub unsafe extern "C" fn js_node_http_res_has_header(
 }
 
 /// `res.hasHeader(name)` boolean wrapper for static dispatch.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_has_header_value(
     handle: i64,
     name_ptr: *const StringHeader,
 ) -> f64 {
-    let response_scope = perry_ffi::TransientRootScope::enter();
-    let response_root = response_scope.root_addr(handle);
-    f64::from_bits(
-        JsValue::from_bool(js_node_http_res_has_header(response_root.get(), name_ptr) != 0).bits(),
-    )
+    unsafe {
+        let response_scope = perry_ffi::TransientRootScope::enter();
+        let response_root = response_scope.root_addr(handle);
+        f64::from_bits(
+            JsValue::from_bool(js_node_http_res_has_header(response_root.get(), name_ptr) != 0)
+                .bits(),
+        )
+    }
 }
 
 /// Append originals, mutating an existing header array in place.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_append_header(
     handle: i64,
     name_ptr: *const StringHeader,
@@ -594,13 +592,13 @@ pub unsafe extern "C" fn js_node_http_res_append_header(
 }
 
 /// A fresh null-prototype map containing the original values (a shallow copy).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_get_headers(handle: i64) -> f64 {
     header_values::get_headers(handle)
 }
 
 /// Lowercase names in Node's own-property order.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_get_header_names(handle: i64) -> f64 {
     header_values::get_names(handle)
 }
@@ -613,7 +611,7 @@ pub extern "C" fn js_node_http_res_get_header_names(handle: i64) -> f64 {
 /// dereferencing a registry handle — the old path JSON-stringified the
 /// `Headers` handle directly, walking its fetch-band id (`0x40000`+) as a heap
 /// `GcHeader` and segfaulting nondeterministically (#4965).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_set_headers(handle: i64, headers_value: f64) -> i64 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -653,7 +651,7 @@ pub extern "C" fn js_node_http_res_set_headers(handle: i64, headers_value: f64) 
 }
 
 /// `res.statusMessage` getter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_get_status_message(handle: i64) -> f64 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -670,7 +668,7 @@ pub extern "C" fn js_node_http_res_get_status_message(handle: i64) -> f64 {
 }
 
 /// `res.finished` getter. Node aliases this to the ended state.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_finished(handle: i64) -> i32 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -683,7 +681,7 @@ pub extern "C" fn js_node_http_res_finished(handle: i64) -> i32 {
 }
 
 /// `res.sendDate` getter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_send_date(handle: i64) -> i32 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -696,7 +694,7 @@ pub extern "C" fn js_node_http_res_send_date(handle: i64) -> i32 {
 }
 
 /// `res.sendDate = bool` setter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_set_send_date(handle: i64, value: f64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -709,7 +707,7 @@ pub extern "C" fn js_node_http_res_set_send_date(handle: i64, value: f64) {
 }
 
 /// `res.strictContentLength` getter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_strict_content_length(handle: i64) -> i32 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -722,7 +720,7 @@ pub extern "C" fn js_node_http_res_strict_content_length(handle: i64) -> i32 {
 }
 
 /// `res.strictContentLength = bool` setter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_set_strict_content_length(handle: i64, value: f64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -735,23 +733,21 @@ pub extern "C" fn js_node_http_res_set_strict_content_length(handle: i64, value:
 }
 
 /// Paired request handle for `res.req`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_req_handle(handle: i64) -> i64 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
-    response_state(response_root.get())
-        .map(|sr| sr.req_handle)
-        .unwrap_or(0)
+    req_handle_of(response_root.get())
 }
 
 /// `res.headersSent` getter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_headers_sent(handle: i64) -> i32 {
     i32::from(response_headers_sent(handle))
 }
 
 /// `res.writableEnded` getter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_writable_ended(handle: i64) -> i32 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -764,12 +760,14 @@ pub extern "C" fn js_node_http_res_writable_ended(handle: i64) -> i32 {
 }
 
 /// `res.writableFinished` getter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_writable_finished(handle: i64) -> i32 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
-    if let Some(v) = heap::closed_field(response_root.get(), b"finished") {
-        return i32::from(heap::truthy(v));
+    // A heap response records node's `kWritableFinished` when it finishes.
+    if heap::is_response(response_root.get()) {
+        let finished = heap::get_existing(response_root.get(), ResponseKey::WritableFinished);
+        return i32::from(heap::truthy(finished));
     }
     response_state(response_root.get())
         .map(|sr| if sr.writable_finished { 1 } else { 0 })
@@ -785,7 +783,7 @@ pub extern "C" fn js_node_http_res_writable_finished(handle: i64) -> i32 {
 /// objects are read directly so their original values and identities survive.
 /// A previously created header map is merged; otherwise Node renders the
 /// supplied headers directly without making them visible through getHeader.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_write_head(
     handle: i64,
     status: f64,
@@ -892,7 +890,7 @@ fn store_encoded_head(handle: i64) {
     }
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_get_property(object: f64, name_ptr: i64, name_len: i64) -> f64;
 }
 
@@ -1031,7 +1029,7 @@ fn stream_write_with_cb(handle: i64, bytes: &[u8], callback: i64) -> Option<bool
 /// and stream the chunk to the wire; falls back to buffering for handle
 /// flavors that can't stream. Returns 0 (backpressure: "wait for drain")
 /// once the queued-but-unsent bytes pass the HWM, else 1.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_write(handle: i64, chunk: f64) -> i32 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -1100,7 +1098,7 @@ pub(crate) fn pick_trailing_callback(arg2: i64, arg3: i64) -> i64 {
 /// the buffered body passes the 16 KiB high-water mark (Node's backpressure
 /// signal, which terminates `while (res.write(buf))` producer loops), else
 /// `true` (#4909).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_write_full(
     handle: i64,
     chunk: f64,
@@ -1157,7 +1155,7 @@ pub extern "C" fn js_node_http_res_write_full(
 /// `res.addTrailers(headers)` — store HTTP trailers emitted after the
 /// response body, per Node's `ServerResponse.addTrailers`. Trailers carry
 /// metadata that isn't known until the body has been produced.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_add_trailers(handle: i64, headers_value: f64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -1242,9 +1240,20 @@ pub(crate) fn finalize_buffered_end(
     let has_explicit_length = original_headers.iter().any(|(n, _)| {
         n.eq_ignore_ascii_case("content-length") || n.eq_ignore_ascii_case("transfer-encoding")
     });
+    let socket = response_socket(response_root.get());
+    let socket_destroyed = JsValue::from_bits(socket.to_bits()).is_pointer()
+        && heap::truthy(unsafe { perry_ffi::runtime_get(socket, b"destroyed") });
     let sr = response_state_mut(response_root.get())?;
     if sr.writable_ended {
         return None;
+    }
+    if socket_destroyed {
+        // node's `_writeRaw`: a destroyed socket takes nothing, and the write's
+        // callback (`onFinish`: the end callbacks, then `'finish'`) never runs.
+        // The response's `'close'` comes from its socket's.
+        sr.writable_ended = true;
+        heap::mark_ended(response_root.get());
+        return Some(EndOutcome::Deferred);
     }
 
     // P5 streaming: the head already went to the wire on this thread, so the
@@ -1308,7 +1317,6 @@ pub(crate) fn finalize_buffered_end(
         auto_content_length,
     };
     let turnloop = sr.turnloop;
-    let req_handle = sr.req_handle;
     store_encoded_head(response_root.get());
     // P5: the handler, the codec and the socket are on the same thread, so
     // the response is encoded and submitted here. A response with no
@@ -1330,7 +1338,7 @@ pub(crate) fn finalize_buffered_end(
         sr.writable_finished = true;
     }
     heap::mark_ended(response_root.get());
-    crate::server::request::mark_connection_written(req_handle);
+    crate::server::request::mark_connection_written(req_handle_of(response_root.get()));
     Some(end_outcome(response_root.get(), deferred))
 }
 
@@ -1464,7 +1472,7 @@ pub(crate) fn drain_ready(handle: i64) -> bool {
 /// any body. Flushes the head to the wire and switches to the streaming
 /// body path; falls back to marking headers-sent for handle flavors that
 /// can't stream (standalone / bare OutgoingMessage).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_flush_headers(handle: i64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -1480,7 +1488,7 @@ pub extern "C" fn js_node_http_res_flush_headers(handle: i64) {
 
 /// `res.setTimeout(msecs[, callback])` — expose Node's chainable control
 /// surface; actual transport timeout scheduling is handled at the server.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_set_timeout(handle: i64, _msecs: f64, _callback: i64) -> i64 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -1491,99 +1499,103 @@ pub extern "C" fn js_node_http_res_set_timeout(handle: i64, _msecs: f64, _callba
 /// (accepted no-op), but the `hints` argument is validated to match Node
 /// (#4907): a non-object throws `ERR_INVALID_ARG_TYPE`, and a malformed
 /// `link` value throws `ERR_INVALID_ARG_VALUE`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_write_early_hints(
     _handle: i64,
     hints: f64,
     _callback: i64,
 ) {
-    // Serialize the hints object and inspect it. Node requires `typeof hints
-    // === 'object'` (and non-null); a string / number / null throws
-    // `ERR_INVALID_ARG_TYPE`.
-    let json = {
-        let ptr = js_json_stringify(hints, 0);
-        if ptr.is_null() {
-            None
-        } else {
-            read_string_header(ptr)
-        }
-    };
-    let value: Option<serde_json::Value> = json.and_then(|j| serde_json::from_str(&j).ok());
-    match value {
-        // Arrays are objects in JS — `hints.link` is simply undefined, so no
-        // validation fires.
-        Some(serde_json::Value::Object(map)) => {
-            if let Some(link) = map.get("link") {
-                let invalid = match link {
-                    serde_json::Value::Null => false,
-                    serde_json::Value::String(s) => !is_valid_link_header(s),
-                    serde_json::Value::Array(items) => items
-                        .iter()
-                        .any(|i| i.as_str().map(|s| !is_valid_link_header(s)).unwrap_or(true)),
-                    _ => true,
-                };
-                if invalid {
-                    perry_ffi::throw_with_code(
+    unsafe {
+        // Serialize the hints object and inspect it. Node requires `typeof hints
+        // === 'object'` (and non-null); a string / number / null throws
+        // `ERR_INVALID_ARG_TYPE`.
+        let json = {
+            let ptr = js_json_stringify(hints, 0);
+            if ptr.is_null() {
+                None
+            } else {
+                read_string_header(ptr)
+            }
+        };
+        let value: Option<serde_json::Value> = json.and_then(|j| serde_json::from_str(&j).ok());
+        match value {
+            // Arrays are objects in JS — `hints.link` is simply undefined, so no
+            // validation fires.
+            Some(serde_json::Value::Object(map)) => {
+                if let Some(link) = map.get("link") {
+                    let invalid = match link {
+                        serde_json::Value::Null => false,
+                        serde_json::Value::String(s) => !is_valid_link_header(s),
+                        serde_json::Value::Array(items) => items
+                            .iter()
+                            .any(|i| i.as_str().map(|s| !is_valid_link_header(s)).unwrap_or(true)),
+                        _ => true,
+                    };
+                    if invalid {
+                        perry_ffi::throw_with_code(
                         "The property 'hints.link' must be an array or string of format \"</styles.css>; rel=preload; as=style\".",
                         "ERR_INVALID_ARG_VALUE",
                         perry_ffi::ErrorKind::TypeError,
                     );
+                    }
                 }
             }
-        }
-        Some(serde_json::Value::Array(_)) => {}
-        _ => {
-            perry_ffi::throw_with_code(
-                "The \"hints\" argument must be of type object.",
-                "ERR_INVALID_ARG_TYPE",
-                perry_ffi::ErrorKind::TypeError,
-            );
+            Some(serde_json::Value::Array(_)) => {}
+            _ => {
+                perry_ffi::throw_with_code(
+                    "The \"hints\" argument must be of type object.",
+                    "ERR_INVALID_ARG_TYPE",
+                    perry_ffi::ErrorKind::TypeError,
+                );
+            }
         }
     }
 }
 
 /// `res.on(event, cb)` — register a listener.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_on(
     handle: i64,
     event_name_ptr: *const StringHeader,
     callback: i64,
 ) -> f64 {
-    let callback_scope = perry_ffi::TransientRootScope::enter();
-    let callback_root = callback_scope.root_addr(callback);
-    let response_scope = perry_ffi::TransientRootScope::enter();
-    let response_root = response_scope.root_addr(handle);
-    let event = read_string_header(event_name_ptr as *mut _).unwrap_or_default();
-    if heap::is_response(response_root.get()) {
-        // A heap response is node's emitter: its listeners live in its
-        // `_events`, through `EventEmitter.prototype.on`.
-        return heap::add_listener(response_root.get(), b"on", &event, callback_root.get());
-    }
-    let mut should_fire_now = false;
-    if let Some(sr) = get_handle_mut::<ServerResponse>(response_root.get()) {
-        sr.listeners
-            .entry(event.clone())
-            .or_default()
-            .push(callback_root.get());
-        // If `.end()` already fired, late listeners for `'finish'` /
-        // `'close'` should still see them (Node fires them
-        // asynchronously, so a late `on` registration is racy but
-        // observed; our synchronous emit means we fire on
-        // registration if already done).
-        if sr.writable_finished && (event == "finish" || event == "close") {
-            should_fire_now = true;
+    unsafe {
+        let callback_scope = perry_ffi::TransientRootScope::enter();
+        let callback_root = callback_scope.root_addr(callback);
+        let response_scope = perry_ffi::TransientRootScope::enter();
+        let response_root = response_scope.root_addr(handle);
+        let event = read_string_header(event_name_ptr as *mut _).unwrap_or_default();
+        if heap::is_response(response_root.get()) {
+            // A heap response is node's emitter: its listeners live in its
+            // `_events`, through `EventEmitter.prototype.on`.
+            return heap::add_listener(response_root.get(), b"on", &event, callback_root.get());
         }
-    } else {
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    if should_fire_now && callback_root.get() != 0 {
-        let raw = callback_root.get() as *const RawClosureHeader;
-        let closure = JsClosure::from_raw(raw);
-        if !closure.is_null() {
-            let _ = closure.call0(perry_ffi::JsThis::UNDEFINED);
+        let mut should_fire_now = false;
+        if let Some(sr) = get_handle_mut::<ServerResponse>(response_root.get()) {
+            sr.listeners
+                .entry(event.clone())
+                .or_default()
+                .push(callback_root.get());
+            // If `.end()` already fired, late listeners for `'finish'` /
+            // `'close'` should still see them (Node fires them
+            // asynchronously, so a late `on` registration is racy but
+            // observed; our synchronous emit means we fire on
+            // registration if already done).
+            if sr.writable_finished && (event == "finish" || event == "close") {
+                should_fire_now = true;
+            }
+        } else {
+            return f64::from_bits(TAG_UNDEFINED);
         }
+        if should_fire_now && callback_root.get() != 0 {
+            let raw = callback_root.get() as *const RawClosureHeader;
+            let closure = JsClosure::from_raw(raw);
+            if !closure.is_null() {
+                let _ = closure.call0(perry_ffi::JsThis::UNDEFINED);
+            }
+        }
+        handle_to_pointer_f64(response_root.get())
     }
-    handle_to_pointer_f64(response_root.get())
 }
 
 /// `res.once(event, cb)` — register a one-shot listener. Mirrors
@@ -1599,45 +1611,47 @@ pub unsafe extern "C" fn js_node_http_res_on(
 ///
 /// # Safety
 /// FFI entry; `event_name_ptr` must be a valid `StringHeader` for its length.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_once(
     handle: i64,
     event_name_ptr: *const StringHeader,
     callback: i64,
 ) -> f64 {
-    let callback_scope = perry_ffi::TransientRootScope::enter();
-    let callback_root = callback_scope.root_addr(callback);
-    let response_scope = perry_ffi::TransientRootScope::enter();
-    let response_root = response_scope.root_addr(handle);
-    let event = read_string_header(event_name_ptr as *mut _).unwrap_or_default();
-    if heap::is_response(response_root.get()) {
-        // A heap response is node's emitter: its listeners live in its
-        // `_events`, through `EventEmitter.prototype.once`.
-        return heap::add_listener(response_root.get(), b"once", &event, callback_root.get());
-    }
-    let mut should_fire_now = false;
-    if let Some(sr) = get_handle_mut::<ServerResponse>(response_root.get()) {
-        // `finish`/`close` already fired: run immediately without storing,
-        // matching the late-registration behavior of `js_node_http_res_on`.
-        if sr.writable_finished && (event == "finish" || event == "close") {
-            should_fire_now = true;
+    unsafe {
+        let callback_scope = perry_ffi::TransientRootScope::enter();
+        let callback_root = callback_scope.root_addr(callback);
+        let response_scope = perry_ffi::TransientRootScope::enter();
+        let response_root = response_scope.root_addr(handle);
+        let event = read_string_header(event_name_ptr as *mut _).unwrap_or_default();
+        if heap::is_response(response_root.get()) {
+            // A heap response is node's emitter: its listeners live in its
+            // `_events`, through `EventEmitter.prototype.once`.
+            return heap::add_listener(response_root.get(), b"once", &event, callback_root.get());
+        }
+        let mut should_fire_now = false;
+        if let Some(sr) = get_handle_mut::<ServerResponse>(response_root.get()) {
+            // `finish`/`close` already fired: run immediately without storing,
+            // matching the late-registration behavior of `js_node_http_res_on`.
+            if sr.writable_finished && (event == "finish" || event == "close") {
+                should_fire_now = true;
+            } else {
+                sr.once_listeners
+                    .entry(event)
+                    .or_default()
+                    .push(callback_root.get());
+            }
         } else {
-            sr.once_listeners
-                .entry(event)
-                .or_default()
-                .push(callback_root.get());
+            return f64::from_bits(TAG_UNDEFINED);
         }
-    } else {
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    if should_fire_now && callback_root.get() != 0 {
-        let raw = callback_root.get() as *const RawClosureHeader;
-        let closure = JsClosure::from_raw(raw);
-        if !closure.is_null() {
-            let _ = closure.call0(perry_ffi::JsThis::UNDEFINED);
+        if should_fire_now && callback_root.get() != 0 {
+            let raw = callback_root.get() as *const RawClosureHeader;
+            let closure = JsClosure::from_raw(raw);
+            if !closure.is_null() {
+                let _ = closure.call0(perry_ffi::JsThis::UNDEFINED);
+            }
         }
+        handle_to_pointer_f64(response_root.get())
     }
-    handle_to_pointer_f64(response_root.get())
 }
 
 /// Listeners to fire for `event`: persistent `on` listeners (cloned, retained)
@@ -1654,7 +1668,7 @@ pub(crate) fn take_event_listeners(sr: &mut ServerResponse, event: &str) -> Vec<
 // Allocation helper used by server.rs
 // ============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_outgoing_message_new() -> i64 {
     super::ensure_gc_scanner_registered();
     register_handle(ServerResponse::outgoing_message())
@@ -1668,14 +1682,16 @@ pub extern "C" fn js_node_http_outgoing_message_new() -> i64 {
 /// connection. `req` contributes only the method (Node skips the body on
 /// flush when it was a HEAD request); writes buffer until `.end()`, which
 /// flushes through the socket assigned via `res.assignSocket(socket)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_response_standalone_new(req: f64) -> i64 {
-    // Dispatch registration is independent of transport roots and pumps.
-    // A response can be the program's first HTTP object.
-    super::dispatch_ext::ensure_dispatch_extensions_registered();
-    let scope = perry_ffi::TransientRootScope::enter();
-    let req = scope.root_nanbox(req);
-    heap::alloc(standalone_state(req.get()), req.get())
+    unsafe {
+        // Dispatch registration is independent of transport roots and pumps.
+        // A response can be the program's first HTTP object.
+        super::dispatch_ext::ensure_dispatch_extensions_registered();
+        let scope = perry_ffi::TransientRootScope::enter();
+        let req = scope.root_nanbox(req);
+        heap::alloc(standalone_state(req.get()), req.get())
+    }
 }
 
 /// `ServerResponse.call(this, req)` / `super(req)`: the response is `this`
@@ -1685,14 +1701,16 @@ pub unsafe extern "C" fn js_node_http_server_response_standalone_new(req: f64) -
 /// # Safety
 /// FFI entry; `this` and `req` are live JS values.
 pub(crate) unsafe fn server_response_construct_this(this: f64, req: f64) -> i64 {
-    super::dispatch_ext::ensure_dispatch_extensions_registered();
-    let scope = perry_ffi::TransientRootScope::enter();
-    let this = scope.root_nanbox(this);
-    let req = scope.root_nanbox(req);
-    if !heap::attach_to(this.get(), standalone_state(req.get()), req.get()) {
-        return 0;
+    unsafe {
+        super::dispatch_ext::ensure_dispatch_extensions_registered();
+        let scope = perry_ffi::TransientRootScope::enter();
+        let this = scope.root_nanbox(this);
+        let req = scope.root_nanbox(req);
+        if !heap::attach_to(this.get(), standalone_state(req.get()), req.get()) {
+            return 0;
+        }
+        (this.get().to_bits() & PTR_MASK) as i64
     }
-    (this.get().to_bits() & PTR_MASK) as i64
 }
 
 /// `OutgoingMessage.call(this)` / `super()`: node's constructor fields on
@@ -1702,34 +1720,38 @@ pub(crate) unsafe fn server_response_construct_this(this: f64, req: f64) -> i64 
 /// # Safety
 /// FFI entry; `this` is a live JS value.
 pub(crate) unsafe fn outgoing_message_construct_this(this: f64) -> i64 {
-    extern "C" {
-        fn js_node_http_outgoing_message_init(this: f64);
+    unsafe {
+        unsafe extern "C" {
+            fn js_node_http_outgoing_message_init(this: f64);
+        }
+        let scope = perry_ffi::TransientRootScope::enter();
+        let this = scope.root_nanbox(this);
+        js_node_http_outgoing_message_init(this.get());
+        (this.get().to_bits() & PTR_MASK) as i64
     }
-    let scope = perry_ffi::TransientRootScope::enter();
-    let this = scope.root_nanbox(this);
-    js_node_http_outgoing_message_init(this.get());
-    (this.get().to_bits() & PTR_MASK) as i64
 }
 
 /// The native state of a response not bound to a live connection. `req`
 /// contributes only the method (a HEAD response has no body on flush).
 unsafe fn standalone_state(req: f64) -> ResponseState {
-    let mut sr = ResponseState::new();
-    sr.standalone = true;
-    sr.send_date = false;
-    if JsValue::from_bits(req.to_bits()).is_pointer() {
-        let m = perry_ffi::runtime_get(req, b"method");
-        // Heap or inline SSO (`"GET"`, `"POST"` built at runtime, #11519).
-        if let Some(method) = JsValue::from_bits(m.to_bits()).to_owned_string() {
-            sr.standalone_req_method = Some(method);
+    unsafe {
+        let mut sr = ResponseState::new();
+        sr.standalone = true;
+        sr.send_date = false;
+        if JsValue::from_bits(req.to_bits()).is_pointer() {
+            let m = perry_ffi::runtime_get(req, b"method");
+            // Heap or inline SSO (`"GET"`, `"POST"` built at runtime, #11519).
+            if let Some(method) = JsValue::from_bits(m.to_bits()).to_owned_string() {
+                sr.standalone_req_method = Some(method);
+            }
         }
+        sr
     }
-    sr
 }
 
 /// `res.assignSocket(socket)` — wire a (possibly userland) Writable as the
 /// flush target. Node throws `ERR_HTTP_SOCKET_ASSIGNED` on a second call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_assign_socket(handle: i64, socket: f64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -1752,7 +1774,7 @@ pub extern "C" fn js_node_http_res_assign_socket(handle: i64, socket: f64) {
 }
 
 /// `res.detachSocket(socket)` — counterpart of `assignSocket`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_detach_socket(handle: i64, _socket: f64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -1762,7 +1784,7 @@ pub extern "C" fn js_node_http_res_detach_socket(handle: i64, _socket: f64) {
 /// `res.write(chunk[, encoding][, callback])` — callback-aware variant of
 /// `js_node_http_res_write`. The callback queues until the buffered body
 /// flushes on `.end()`, preserving call order (#4904).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_write_with_cb(handle: i64, chunk: f64, callback: i64) -> i32 {
     let callback_scope = perry_ffi::TransientRootScope::enter();
     let callback_root = callback_scope.root_addr(callback);
@@ -1851,11 +1873,14 @@ pub extern "C" fn js_node_http_res_write_with_cb(handle: i64, chunk: f64, callba
 /// Invoke `socket.write(chunk)` on an arbitrary JS value through the
 /// runtime's dynamic method-call path.
 pub(crate) unsafe fn socket_write_str(socket: f64, chunk: &str) {
-    let scope = perry_ffi::TransientRootScope::enter();
-    let socket = scope.root_nanbox(socket);
-    let chunk_val = f64::from_bits(JsValue::from_string_ptr(alloc_string(chunk).as_raw()).bits());
-    let args = [chunk_val];
-    let _ = perry_ffi::runtime_call(socket.get(), b"write", &args);
+    unsafe {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let socket = scope.root_nanbox(socket);
+        let chunk_val =
+            f64::from_bits(JsValue::from_string_ptr(alloc_string(chunk).as_raw()).bits());
+        let args = [chunk_val];
+        let _ = perry_ffi::runtime_call(socket.get(), b"write", &args);
+    }
 }
 
 fn jsvalue_truthy(value: f64) -> bool {
@@ -1871,7 +1896,6 @@ fn jsvalue_truthy(value: f64) -> bool {
     }
 }
 
-#[allow(dead_code)]
 pub(crate) fn _force_link_helpers(v: f64) -> bool {
     f64::from_bits(TAG_NULL) == v
 }

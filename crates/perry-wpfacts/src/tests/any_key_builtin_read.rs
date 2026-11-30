@@ -17,7 +17,8 @@ use super::*;
 fn escapes(body: &str) -> bool {
     let src = format!(
         r#"
-        class Svc {{ size = 3; leak() {{ (globalThis as any).hostTake(this); }} }}
+        declare function external(x?: unknown): any;
+        class Svc {{ size = 3; leak() {{ external(this); }} }}
         function g(a: any) {{ return a.size; }}
         const k: any = process.argv[2];
         const k2: any = process.argv[3];
@@ -31,7 +32,7 @@ fn escapes(body: &str) -> bool {
 }
 
 macro_rules! case {
-    ($name:ident, $escapes:expr, $body:expr) => {
+    ($name:ident, $escapes:expr_2021, $body:expr_2021) => {
         #[test]
         fn $name() {
             assert_eq!(escapes($body), $escapes, "{}", $body);
@@ -67,7 +68,7 @@ fn holds_top(body: &str) -> bool {
 }
 
 macro_rules! top_case {
-    ($name:ident, $top:expr, $body:expr) => {
+    ($name:ident, $top:expr_2021, $body:expr_2021) => {
         #[test]
         fn $name() {
             assert_eq!(holds_top($body), $top, "{}", $body);
@@ -169,12 +170,12 @@ case!(
 case!(
     control_host_receiver_stays_unknown,
     true,
-    "const ab: any = (globalThis as any).hostGive(); const r: any = ab[k]; r(o);"
+    "const ab: any = external(); const r: any = ab[k]; r(o);"
 );
 case!(
     control_prototype_store_is_read,
     true,
-    "(ArrayBuffer.prototype as any).zz = (globalThis as any).hostGive(); const ab: any = new ArrayBuffer(8); const r: any = ab[k]; r(o);"
+    "(ArrayBuffer.prototype as any).zz = external(); const ab: any = new ArrayBuffer(8); const r: any = ab[k]; r(o);"
 );
 case!(
     control_expando_is_read,
@@ -197,5 +198,5 @@ case!(
 top_case!(
     control_host_value_read_holds_top,
     true,
-    "let x: any = (globalThis as any).hostGive(); x = x[k];"
+    "let x: any = external(); x = x[k];"
 );

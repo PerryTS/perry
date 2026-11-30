@@ -3,6 +3,79 @@
 use super::*;
 
 impl Model {
+    /// Unknown code calls `fi`: every argument is unknown (`args_all`), and
+    /// its `arguments` object holds ⊤ at any index: an element store, which
+    /// ends an exact object's exactness (rule ARGS-POS, `index_slots_merge`).
+    /// (An `arguments` object lowered as the rest local takes them as the
+    /// rest array does, below.)
+    fn args_unknown(&mut self, fi: &FuncInfo, why: impl Fn(&Self) -> String + Copy) {
+        self.add_top(fi.args_all, why);
+        if let Some((o, _)) = fi.arguments.filter(|a| fi.has_arguments && fi.rest != Some(a.0)) {
+            let d = self.rest_elem_node(o, None);
+            self.add_top(d, why);
+            self.add_prim(d, prim::ALL);
+        }
+    }
+
+    /// The prototype token of a literal-shape class (`__AnonShape_*`, HIR
+    /// `Class::is_literal_shape`): the model's link for the rest of an
+    /// object literal's chain. The runtime births such an object as a plain
+    /// literal (perry-codegen `static_shape_ids::BirthProto::Literal`), so
+    /// its [[Prototype]] is %Object.prototype% (ECMA-262 13.2.5.5
+    /// OrdinaryObjectCreate(%Object.prototype%)): unknown code reaching it
+    /// through a handed literal reaches that intrinsic, which it never
+    /// writes (owner premise 2026-11-19). It reads what the program stored
+    /// there; it writes no key (`escape_inner`).
+    pub(crate) fn literal_shape_proto(&self, t: Tok) -> bool {
+        match self.toks[t as usize] {
+            TokKind::Proto(tm) => matches!(
+                self.tmpls[tm as usize].kind,
+                TmplKind::Class {
+                    literal_shape: true,
+                    ..
+                }
+            ),
+            _ => false,
+        }
+    }
+
+    /// A program object, prototype, function or class (not an array, not a
+    /// built-in object): the runtime acts on it only by its contract
+    /// (owner premise Phase B, 2026-11-23), so handed to a builtin it gets
+    /// no write under any key (`escape_inner`).
+    pub(crate) fn contracted_tok(&self, t: Tok) -> bool {
+        match self.toks[t as usize] {
+            TokKind::Obj(tm, _) => {
+                !self.is_arr(t)
+                    && !matches!(self.tmpls[tm as usize].kind, TmplKind::BObj { .. })
+                    && !builtins::builtin_function(self, t)
+            }
+            TokKind::Proto(_) | TokKind::ClassObj(_) => true,
+            TokKind::Func(..) => !builtins::builtin_function(self, t),
+            _ => false,
+        }
+    }
+    /// May the code `t` escapes to (`reason`) write `t` under any key?
+    /// Code no builtin contract describes may (`writes_any`), and so may any
+    /// code holding a value no contract covers (`contracted_tok`), except an
+    /// intrinsic of the realm (a builtin function, an Object.prototype
+    /// method, a builtin namespace or constructor object): whole program
+    /// that code is the runtime and the host (closed world, owner
+    /// 2026-11-14), which never add or write a property of an intrinsic
+    /// (owner premise 2026-11-19), so its keys hold what the program stored
+    /// there (`Model::field`), nothing else. Only foreign code (per unit, an
+    /// unseen module, interpreted code) may write an intrinsic.
+    pub(crate) fn escape_writes(&self, t: Tok, reason: u32) -> bool {
+        if self.literal_shape_proto(t) {
+            return false;
+        }
+        if builtins::builtin_function(self, t)
+            || matches!(self.toks[t as usize], TokKind::Builtin(_))
+        {
+            return self.foreign_code();
+        }
+        self.writes_any(reason) || !self.contracted_tok(t)
+    }
     /// Escapes `t`, and whether that took effect: a stand-in published
     /// onward does not escape (`escape`), so only an escape that took
     /// effect is a change of a unit's contract check (DECISIONS 180).
@@ -11,6 +84,9 @@ impl Model {
             // The ledger's root set: this root escapes `t` again.
             if let Some(l) = self.ledger.as_mut() {
                 l.again(t, reason, std::panic::Location::caller());
+            }
+            if !self.is_escaped_writer(t) && self.escape_writes(t, reason) {
+                self.escape(t, reason);
             }
             return false;
         }
@@ -43,14 +119,23 @@ impl Model {
     }
 
     fn escape_at(&mut self, t: Tok, reason: u32) {
+        if self.foreign_reason == Some(reason) || self.foreign_call_reasons.contains(&reason) {
+            crate::builtins::note_foreign_holds(self);
+        }
         if let Some(c) = self.cur_native_call {
             let region = self.calls[c as usize].region;
             let ret = self.calls[c as usize].ret;
+            if let Some(s) = self.stop_top.as_mut() {
+                s.hand = Some((t, reason));
+            }
             self.raise_top(
                 region,
                 ret,
                 "a native hands a value to unknown code, which may throw",
             );
+            if let Some(s) = self.stop_top.as_mut() {
+                s.hand = None;
+            }
         }
         #[cfg(test)]
         if self.packet_emit(crate::summary::packet::Emission::Escape(t, reason)) {
@@ -93,20 +178,15 @@ impl Model {
         // that value and its chain. So the escape hands over the value, never
         // the realm. Per unit, or beside an unseen module or interpreted code,
         // other code may name the realm: it is held (`hold_realm`). A value
-        // the program stored onto a built-in object (E20) is a write into the
-        // realm the runtime reads by name: it is held then too.
+        // the program stored onto a built-in object under a name the runtime
+        // reads at run time (E20) escapes too, and only it: the runtime acts
+        // on it per its builtin contract and does not write intrinsics (owner
+        // 2026-11-24: the E20 realm hold is dropped).
         // PREMISE (owner-approved 2026-11-19): unknown code handed a value
         // never writes or replaces a member of an intrinsic it reaches along
         // that value's chain (`Array.from.k = v` through
         // `a.constructor.__proto__`).
-        let holds = !self.realm_held
-            && (self.unit_mode
-                || self.unseen_module_runs
-                || self.interp_runs
-                || self
-                    .reasons
-                    .get(reason as usize)
-                    .is_some_and(|r| r.starts_with("E20")));
+        let holds = !self.realm_held && self.realm_nameable();
         if crate::unksrc::on() {
             let why = format!(
                 "{} [tok {t} {:?}]",
@@ -155,7 +235,7 @@ impl Model {
             if fi.func_id == u32::MAX
                 && !self.broken_fns.is_empty()
                 && self.broken_fns.contains(&format!("fn:{}", fi.name))
-                && self.reasons[reason as usize] == crate::gen::UNDESCRIBED
+                && self.reasons[reason as usize] == crate::r#gen::UNDESCRIBED
             {
                 return;
             }
@@ -189,6 +269,12 @@ impl Model {
                         self.construct_unknown(t, f, reason);
                     }
                 }
+            }
+            // Handed by contract before, now to code that may write it under
+            // any key: it gets those writes, and what it reaches is held
+            // by that code too (once per token).
+            if !self.is_escaped_writer(t) && self.escape_writes(t, reason) {
+                self.with_s(|m| m.escape_inner(t, reason, true));
             }
             return;
         }
@@ -362,7 +448,7 @@ impl Model {
         if self.rel_phase != b'S' {
             self.rel(|| format!("escapeseed {t} {reason}"));
         }
-        self.with_s(|m| m.escape_inner(t, reason));
+        self.with_s(|m| m.escape_inner(t, reason, false));
         for s in self.wide_sites(t) {
             self.escape(s, reason);
         }
@@ -391,7 +477,7 @@ impl Model {
     /// unknown code then reads from it (DECISIONS 203, `UNDESCRIBED`).
     pub(crate) fn beyond_contract(&mut self, reason: u32) -> u32 {
         match self.pub_reason == Some(reason) || self.field_fn_reason == Some(reason) {
-            true => self.reason(crate::gen::UNDESCRIBED),
+            true => self.reason(crate::r#gen::UNDESCRIBED),
             false => reason,
         }
     }
@@ -416,6 +502,7 @@ impl Model {
             l.mark_escaped(t, reason);
         }
         self.escaped.insert(t, reason);
+        self.enum_note_escape(t);
         if self.objtag_watch.contains_key(&t) {
             self.objtag_widen(t);
         }
@@ -449,8 +536,39 @@ impl Model {
             self.top_marker_created(t, &why, std::panic::Location::caller());
         }
         if fresh {
-            self.late_esc.push(t);
             self.enum_escaped(t);
+        }
+        if self.escape_writes(t, reason) {
+            self.mark_writer(t, reason);
+        }
+    }
+
+    /// `t` is held by code that may write it under any key
+    /// (`is_escaped_writer`): beside ⊤ it is that ⊤ from now on.
+    #[track_caller]
+    fn mark_writer(&mut self, t: Tok, reason: u32) {
+        let w = (t >> 6) as usize;
+        if self.esc_writer_bits.len() <= w {
+            self.esc_writer_bits.resize(w + 1, 0);
+        }
+        let fresh = self.esc_writer_bits[w] & (1 << (t & 63)) == 0;
+        self.esc_writer_bits[w] |= 1 << (t & 63);
+        if fresh
+            && self.stop_top.is_some()
+            && super::escaped_beside_top(&self.esc_writer_bits, &self.param_marker, &self.arg_bits, t)
+        {
+            let why = format!(
+                "a value is marked escaped ({}): beside ⊤ it is that ⊤ (escaped_beside_top)",
+                self.reasons
+                    .get(reason as usize)
+                    .map_or("?", |s| s.as_str())
+                    .replace(['\n', '\r'], " ")
+            );
+            self.top_marker_created(t, &why, std::panic::Location::caller());
+        }
+        if fresh {
+            self.esc_writer_why.insert(t, reason);
+            self.late_esc.push(t);
         }
     }
 
@@ -465,7 +583,14 @@ impl Model {
         let r = self.node_l("escaped-load");
         self.sink_node(r, reason);
         self.accessor_walk(t, t, Key::any(), ChainAct::Load(r, self.thrown));
-        let fns = self.esc_accessors;
+        let fns = if crate::hold_ledger::blast() {
+            let n = self.node_l("escaped-accessors");
+            let r = self.reason("accessor function of a value unknown code holds");
+            self.sink_node(n, r);
+            n
+        } else {
+            self.esc_accessors
+        };
         for setter in [false, true] {
             self.accessor_walk(t, t, Key::any(), ChainAct::Lookup { dst: fns, setter });
         }
@@ -491,9 +616,7 @@ impl Model {
     }
     fn escape_fn_params_run(&mut self, ft: Tok, reason: u32) {
         if !self.sum.ready {
-            self.sum
-                .deferred
-                .push(crate::summary::Deferred::Escape(ft, reason));
+            self.defer(crate::summary::Deferred::Escape(ft, reason));
             return;
         }
         let f = self.tok_fn(ft);
@@ -569,14 +692,14 @@ impl Model {
                     }
                 }
             }
-            self.add_top(fi.args_all, why);
+            self.args_unknown(&fi, why);
             self.contract_rets.push((f, fi.ret));
             if self.unknown_caller(f, reason) {
                 self.sink_node(fi.ret, reason);
             }
             return;
         }
-        self.add_top(fi.args_all, why);
+        self.args_unknown(&fi, why);
         // A constructor's `this` is the instance it makes, whoever calls:
         // its result escapes as before. The activation pass (DECISIONS 225)
         // is the coarser analysis whose escapes cover the final solve's:
@@ -792,7 +915,7 @@ impl Model {
         let mut named: Vec<(Atom, NodeId)> = self
             .fields
             .iter()
-            .filter(|(&(h, a), _)| h == cobj && a != pa && !self.is_private_atom(a))
+            .filter(|&(&(h, a), _)| h == cobj && a != pa && !self.is_private_atom(a))
             .map(|(&(_, a), &n)| (a, n))
             .collect();
         named.sort_unstable();
@@ -847,7 +970,7 @@ impl Model {
             members.extend(
                 self.fields
                     .iter()
-                    .filter(|(&(h, a), _)| h == proto && a != ca)
+                    .filter(|&(&(h, a), _)| h == proto && a != ca)
                     .map(|(_, &n)| n),
             );
             members.extend(self.field_any.get(&proto).copied());
@@ -938,12 +1061,14 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Undef,
             args,
             spread: vec![],
             ret,
             site: 0,
             region: self.esc_raise,
+            fwd_of: None,
         });
         self.contract_new.insert(call);
         self.why_mint(call, None, u32::MAX);
@@ -1000,12 +1125,14 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: false,
+            spread_pos: None,
             this: ThisArg::Undef,
             args: vec![args_n; np],
             spread: vec![],
             ret,
             site: 0,
             region: self.esc_raise,
+            fwd_of: None,
         });
         self.why_mint(call, Some(t), reason);
         self.construct(call, t);
@@ -1022,7 +1149,7 @@ impl Model {
         if self.props_escaped.insert(t, reason).is_some() {
             return;
         }
-        let published = self.unit_mode && self.reasons[reason as usize] == crate::gen::UNDESCRIBED;
+        let published = self.unit_mode && self.reasons[reason as usize] == crate::r#gen::UNDESCRIBED;
         let pa = self.atom("prototype");
         let keys: Vec<Atom> = self.field_keys.get(&t).cloned().unwrap_or_default();
         for a in keys {
@@ -1145,7 +1272,7 @@ impl Model {
                     .get(f)
                     .is_some_and(|rs| rs.contains(&recv))
             })
-            .filter(|(&f, _)| sealed || self.join_holds(f, t))
+            .filter(|&(&f, _)| sealed || self.join_holds(f, t))
             .flat_map(|(_, ds)| ds.iter().copied())
             .collect();
         for d in ds {
@@ -1163,7 +1290,10 @@ impl Model {
         true
     }
 
-    pub(super) fn escape_inner(&mut self, t: Tok, reason: u32) {
+    /// `up`: `t` escaped by contract before and is now handed to code that
+    /// may write it (`writes_any`): only the writes and what carries the
+    /// escape on run again; what the first escape did once stays done.
+    pub(super) fn escape_inner(&mut self, t: Tok, reason: u32, up: bool) {
         // DECISIONS 212: a value that escapes beyond any contract under the
         // publication reason (no stand-in forwarded, no contract function)
         // is held by code no contract describes: what it reaches leaves
@@ -1178,8 +1308,15 @@ impl Model {
             Some(o) => format!("{o} / escape: {}", m.reasons[reason as usize]),
             None => format!("escape: {}", m.reasons[reason as usize]),
         });
-        self.virt_escape(t);
-        self.note_inst(t, false);
+        // Handed by contract (owner premise Phase B, 2026-11-23: the runtime
+        // and host act on a handed value only as the builtin's contract
+        // states): no write under any key, no unknown value stored. Code no
+        // contract describes (`writes_any`) may write it.
+        let wr = self.escape_writes(t, reason);
+        if !up {
+            self.virt_escape(t);
+            self.note_inst(t, false);
+        }
         if let Some(is) = self.contract_recv.get(&t).cloned() {
             self.recv_log
                 .entry(t)
@@ -1205,14 +1342,18 @@ impl Model {
             self.mark_escaped(t, reason);
             return;
         }
-        if matches!(self.toks[t as usize], TokKind::Proto(_)) {
+        if up {
+            self.mark_writer(t, reason);
+        } else {
+            if matches!(self.toks[t as usize], TokKind::Proto(_)) {
+                self.mark_escaped(t, reason);
+                self.resume_stopped(t);
+            }
             self.mark_escaped(t, reason);
-            self.resume_stopped(t);
+            self.rel(|| format!("escaped {t}"));
         }
-        self.mark_escaped(t, reason);
-        self.rel(|| format!("escaped {t}"));
         // DECISIONS 241: unknown code may store any key of a function.
-        if matches!(self.toks[t as usize], TokKind::Func(..)) {
+        if matches!(self.toks[t as usize], TokKind::Func(..)) && wr {
             self.fn_props_top.insert(t);
         }
         // Overlapping abstract native tokens contribute read values, never
@@ -1225,7 +1366,7 @@ impl Model {
             }
             self.sink_node(read, reason);
         }
-        // Unknown code reads every field and can write any key.
+        // Unknown code reads every field (and, `wr`, can write any key).
         let all = self.all_fields(t);
         self.cons(all, Cons::TopSink { reason });
         // An internal slot is no property (`Model::field`): no key reads it,
@@ -1260,15 +1401,17 @@ impl Model {
         if matches!(self.toks[t as usize], TokKind::ModNs(_)) {
             return;
         }
-        let any = self.any_key_node(t);
-        self.add_top_held(any, t, |m| {
-            format!(
-                "field of escaped {}: {}",
-                m.tok_kind_word(t),
-                m.reasons[reason as usize]
-            )
-        });
-        self.add_prim(any, prim::ALL);
+        if wr {
+            let any = self.any_key_node(t);
+            self.add_top_held(any, t, |m| {
+                format!(
+                    "field of escaped {}: {}",
+                    m.tok_kind_word(t),
+                    m.reasons[reason as usize]
+                )
+            });
+            self.add_prim(any, prim::ALL);
+        }
         // Its buffer is what unknown code reads as `.buffer` (`VIEWED_BUFFER`).
         if self.array_buffer_view(t) {
             let a = self.atom(VIEWED_BUFFER);
@@ -1278,7 +1421,7 @@ impl Model {
             });
             self.cons(v, Cons::TopSink { reason });
         }
-        if let Some(tm) = self.tmpl_of(t) {
+        if let Some(tm) = self.tmpl_of(t).filter(|_| !up) {
             *self.adds_keys.entry(tm).or_default() += 1;
         }
         // Its prototypes are reachable (`Object.getPrototypeOf`).
@@ -1295,17 +1438,27 @@ impl Model {
         // through the setters of its bindings object); and read any key:
         // every getter runs and its result reaches unknown code.
         let w = self.node_l("escaped-store");
-        self.add_top_held(w, t, |m| {
-            format!(
-                "stored into an escaped {}: {}",
-                m.tok_kind_word(t),
-                m.reasons[reason as usize]
-            )
-        });
-        self.add_prim(w, prim::ALL);
-        self.escaped_accessor_runs(t, w, reason);
+        if wr {
+            self.add_top_held(w, t, |m| {
+                format!(
+                    "stored into an escaped {}: {}",
+                    m.tok_kind_word(t),
+                    m.reasons[reason as usize]
+                )
+            });
+            self.add_prim(w, prim::ALL);
+        }
+        // K3 (A, Phase B, owner 2026-11-23): a value handed by contract only
+        // (`wr` false) is invoked only at its contract's invoke points, which
+        // the builtin's arm binds as program calls: no accessor runs, no call
+        // or construction by unknown code. The first escape that hands it to
+        // code that may write it (`wr`, the up path included: the contract
+        // escape before it ran none of this) runs them, once.
+        if wr {
+            self.escaped_accessor_runs(t, w, reason);
+        }
         match self.toks[t as usize].clone() {
-            TokKind::Func(f, _) => {
+            TokKind::Func(f, _) if wr => {
                 let fi = self.funcs[f as usize].clone();
                 if !fi.lexical_this {
                     self.escape_this(t, reason);
@@ -1316,7 +1469,7 @@ impl Model {
             TokKind::ClassObj(tm) => {
                 let p = self.tok(TokKind::Proto(tm));
                 self.escape(p, reason);
-                if !self.unknown_constructible(t) {
+                if !wr || !self.unknown_constructible(t) {
                     return;
                 }
                 // Unknown code may construct it with unknown arguments.
@@ -1332,12 +1485,14 @@ impl Model {
                 let call = self.calls.len() as CallId;
                 self.calls.push(CallSite {
                     first_arg_fixed: false,
+                    spread_pos: None,
                     this: ThisArg::Undef,
                     args: vec![args_n; 8],
                     spread: vec![],
                     ret,
                     site: 0,
                     region: self.esc_raise,
+                    fwd_of: None,
                 });
                 self.why_mint(call, Some(t), reason);
                 self.construct(call, t);
@@ -1366,8 +1521,10 @@ impl Model {
                     self.escape(c, reason);
                 }
             }
-            // PROXY2: unknown code may run any operation on a Proxy.
-            TokKind::Proxy(p) => self.proxy_degrade(p, "escape"),
+            // Rule PXESC: unknown code may run any internal method of a
+            // Proxy (`proxy_escape`), once, at its first escape (`up`: a
+            // contract escape upgraded to writer code adds nothing more).
+            TokKind::Proxy(p) if !up => self.proxy_escape(p, reason),
             TokKind::Bound(b) => {
                 let (target, bthis, bargs) = self.bound[b as usize].clone();
                 for n in [target, bthis].into_iter().chain(bargs) {
@@ -1405,6 +1562,11 @@ impl Model {
     /// object is written by unknown code. The object is HARD all the same
     /// (layout, escape and the runtime lock unchanged).
     pub fn mark_hard_as(&mut self, t: Tok, kind: Hard, reason: u32, seed: bool) {
+        // E7DEL2: a definition or `with` may add or redefine any key of
+        // `t`: its walk is no longer the program's keys (`enum_lost_exact`).
+        if t != TOP && !matches!(kind, Hard::E7Delete | Hard::B1Exposed) {
+            self.enum_lost_widen(t);
+        }
         // DEC 250: a delete that reaches the runtime's prototypes (the
         // collapsed `ObjectProto`) removes only a key the lock admits: the
         // runtime refuses (TypeError) to delete a member the image gives a
@@ -1414,8 +1576,28 @@ impl Model {
         // never sees (`members::locked_read`, the same decision). It removes
         // no key of a program object and installs no setter: no layout on a
         // chain through it changes, no own key stops shadowing it.
+        // B-del: a delete (or `with`, whose `delete x` deletes a key of the
+        // object) may take an own key of `t`: its enumerable reads go on to
+        // the chain (`Model::enum_kept`).
+        if matches!(kind, Hard::E7Delete | Hard::E15With) {
+            if t == TOP {
+                self.enum_top_lose();
+            } else {
+                self.enum_lose(t);
+            }
+        }
         self.arr_len_top(t);
         self.map_open(t);
+        // A delete, a definition or a `with` may remove or redefine an
+        // index: no slot of `t` stays exact (`index_slots_merge`).
+        if t != TOP
+            && matches!(
+                kind,
+                Hard::E5DefineProperty | Hard::E7Delete | Hard::E15With
+            )
+        {
+            self.index_slots_merge(t);
+        }
         let lock_delete =
             kind == Hard::E7Delete && matches!(self.toks[t as usize], TokKind::ObjectProto);
         self.virt_revoke(t, None);
@@ -1538,6 +1720,19 @@ impl Model {
         if lock_delete {
             return;
         }
+        // DELSEED1: a delete stores no value (ECMA-262 13.5.1.2,
+        // OrdinaryDelete 10.1.10): it may make own keys of `t` absent, never
+        // present, and gives no key a value. A read of a deleted key finds
+        // it absent (OrdinaryGet 10.1.8.1): `undefined` (an array's hole, a
+        // key an own-key test saw before the delete), or the chain's member
+        // (`keys_unsure` above). So its any-key field gets `undefined` alone,
+        // not every primitive: the object stays unseeded until a mark that
+        // may store a value (`hard_unseeded`).
+        if kind == Hard::E7Delete {
+            let any = self.any_key_node(t);
+            self.add_prim(any, prim::UNDEF);
+        }
+        let seed = seed && kind != Hard::E7Delete;
         // Rule B1E: an exposed buffer (B1: a `.buffer` read, a view over a
         // buffer another holder has) lets others write the view's BYTES
         // only, read back through an integer index as Numbers (BigInts,
@@ -1596,8 +1791,8 @@ impl Model {
         }
     }
 
-    /// Deleting / redefining can move values or install accessors: the
-    /// fields of HARD `t` are written by unknown code as well.
+    /// Redefining can install accessors or values: the fields of HARD `t`
+    /// are written by unknown code as well (a delete writes none, DELSEED1).
     fn seed_hard_fields(&mut self, t: Tok) {
         let any = self.any_key_node(t);
         self.add_prim(any, prim::ALL);

@@ -15,7 +15,7 @@
 
 use super::*;
 use crate::model::{
-    IDX_OWN_ANY, IDX_OWN_GATE, IDX_OWN_KEY, IDX_OWN_NUM, IDX_OWN_PRIM, IDX_OWN_STR,
+    EnumFiled, IDX_OWN_ANY, IDX_OWN_GATE, IDX_OWN_KEY, IDX_OWN_NUM, IDX_OWN_PRIM, IDX_OWN_STR,
 };
 
 impl Model {
@@ -87,6 +87,23 @@ impl Model {
         enumerable: bool,
         kept: bool,
     ) {
+        self.idx_load_from(t, idx, t, dst, shape, enumerable, kept)
+    }
+
+    /// `idx_load_tok` with receiver `origin` (rule PXRECV: a Proxy's
+    /// forward reads its target with the original receiver): the getters
+    /// the read runs have `this` = `origin`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn idx_load_from(
+        &mut self,
+        origin: Tok,
+        idx: NodeId,
+        t: Tok,
+        dst: NodeId,
+        shape: KeyShapeId,
+        enumerable: bool,
+        kept: bool,
+    ) {
         if enumerable
             && t != TOP
             && (self.enum_free(t)
@@ -94,11 +111,33 @@ impl Model {
                 || builtins::enum_free_instance(self, t)
                 || builtins::enum_free_buffer(self, t))
         {
-            return self.enum_read_tok(idx, t, dst, shape);
+            let e = EnumFiled::Idx {
+                origin,
+                idx,
+                dst,
+                shape,
+                kept,
+            };
+            if self.enum_kept(t) {
+                self.enum_file(t, e);
+                return self.enum_read_tok(idx, t, dst, shape);
+            }
+            // E7DEL2: `o[k]` of the walk on an object a delete may have
+            // taken keys from: OrdinaryGet under the keys of the walk.
+            if self.enum_lost_exact(t) {
+                if let Some(&a) = self.key_nodes.get(&idx) {
+                    return self.load_from(origin, t, Key::Named(a), dst);
+                }
+                self.enum_lost_read(t, e);
+                return self.enum_read_tok(idx, t, dst, shape);
+            }
         }
-        // A for-in run's key (FVA 4.3b): `o[k]` reads that one key.
-        if let Some(&a) = self.key_nodes.get(&idx) {
-            self.load_from(t, t, Key::Named(a), dst);
+        // A for-in run's key (FVA 4.3b): `o[k]` reads that one key. The key
+        // of a run of one Number (rule REQLIT) on an array-like reads as
+        // any Number key does (its elements, 10.4.2).
+        let num_arr = self.num_run_key(idx).is_some() && (t == TOP || self.is_array_like(t));
+        if let Some(&a) = self.key_nodes.get(&idx).filter(|_| !num_arr) {
+            self.load_from(origin, t, Key::Named(a), dst);
             return;
         }
         if t == TOP {
@@ -160,11 +199,14 @@ impl Model {
                     self.cons(len, c);
                 }
             }
-            self.plain_key(t, ChainAct::Load(dst, self.thrown));
+            if self.shape_may_be_numeric(shape) {
+                self.plain_key_from(origin, t, ChainAct::Load(dst, self.thrown));
+            }
             self.cons(
                 idx,
                 Cons::IdxKey {
                     obj: t,
+                    origin,
                     prim: 0,
                     dst,
                     shape,
@@ -177,14 +219,15 @@ impl Model {
     /// whose built-in properties is enumerable, or on a program object
     /// (`enum_obj`): `k` is a key the program wrote on `t` or on its chain
     /// (`Cons::EnumChain`, up to the first prototype with enumerable
-    /// built-in members); a deleted key reads `undefined`. No built-in
+    /// built-in members), while no delete may have taken a key of `t`
+    /// (`enum_kept`). No built-in
     /// member of a link the rule covers, no generic member.
     pub(super) fn enum_read_tok(&mut self, idx: NodeId, t: Tok, dst: NodeId, shape: KeyShapeId) {
         let key = match self.key_nodes.get(&idx) {
             Some(&a) => Key::Named(a),
             None => Key::Any(shape),
         };
-        self.enum_read_key(idx, t, key, dst);
+        self.enum_read_key_kept(idx, t, key, dst);
     }
 
     /// F-A on a primitive subject: `s[k]` inside `for (k in s)` reads an
@@ -216,17 +259,271 @@ impl Model {
             if p & b == 0 {
                 continue;
             }
-            let pt = match self.with_b(|m| builtins::builtin_proto_tok(m, ns)) {
-                Some(pt) => pt,
-                None => self.tok(TokKind::ObjectProto),
-            };
+            let pt = self.with_b(|m| builtins::realm_proto_tok(m, &format!("{ns:?}")));
             self.enum_read_key(idx, pt, key, dst);
         }
     }
 
-    /// The enumerable read of `key` on `t` (`enum_read_tok`, `Cons::EnumLoad`);
-    /// `idx` keys its one-time chain walk.
+    /// The enumerable read of `key` on `t` (`Cons::EnumLoad`, a primitive
+    /// subject's prototype) while no delete may have taken a key of `t`
+    /// (`enum_kept`); the ordinary read once one may.
     pub(super) fn enum_read_key(&mut self, idx: NodeId, t: Tok, key: Key, dst: NodeId) {
+        if !self.enum_kept(t) {
+            return self.load_from(t, t, key, dst);
+        }
+        self.enum_file(t, EnumFiled::Key { key, dst });
+        self.enum_read_key_kept(idx, t, key, dst)
+    }
+
+    /// B-del: does every object `t` denotes keep the own keys it had when a
+    /// for-in or an `Object.keys` walk listed them? A key the walk yields
+    /// may be deleted before `o[k]` reads it (by the body, a callee, an
+    /// alias: ECMA-262 14.7.5.9 skips a key deleted before it is processed,
+    /// not after; `Object.keys` snapshots the keys first, 20.1.2.18); the
+    /// read is then OrdinaryGet (10.1.8.1), which goes on to the prototype
+    /// and finds its NON-enumerable builtin members. So the enumerable read
+    /// holds only for an object no delete (`Hard::E7Delete`) or `with`
+    /// (`E15With`) met, and, once a delete went through ⊤, that ⊤ does not
+    /// denote: not escaped (DECISIONS 234/150) and not a builtin object (a
+    /// delete through ⊤ "changes that key of whatever it is, a builtin
+    /// prototype included", `Cons::DeleteKey`). Only turns false: the reads
+    /// it allowed are filed (`enum_file`) and run again (`enum_flush`).
+    pub(crate) fn enum_kept(&self, t: Tok) -> bool {
+        !self.enum_lost.contains(&t) && !(self.enum_top_lost && self.enum_top_reach(t))
+    }
+
+    fn enum_top_reach(&self, t: Tok) -> bool {
+        self.escaped.contains_key(&t) || self.is_builtin_proto(t)
+    }
+
+    /// Files enumerable read `e` of `t` for `enum_flush`.
+    pub(crate) fn enum_file(&mut self, t: Tok, e: EnumFiled) {
+        if self.enum_filed_seen.insert((t, e)) {
+            self.enum_filed.entry(t).or_default().push(e);
+        }
+    }
+
+    /// A delete or `with` met `t`: its enumerable reads are ordinary reads.
+    pub(crate) fn enum_lose(&mut self, t: Tok) {
+        if t != TOP && self.enum_lost.insert(t) {
+            self.enum_flush(t);
+        }
+    }
+
+    /// A delete went through ⊤: so on every token ⊤ may denote.
+    pub(crate) fn enum_top_lose(&mut self) {
+        if std::mem::replace(&mut self.enum_top_lost, true) {
+            return;
+        }
+        if std::env::var_os("PERRY_FACTS_ENUMDEL_DIAG").is_some() {
+            eprintln!("perry: wpfacts enumdel top-lost");
+        }
+        let mut ts: Vec<Tok> = self
+            .enum_filed
+            .keys()
+            .copied()
+            .filter(|&t| self.enum_top_reach(t))
+            .collect();
+        ts.sort_unstable();
+        for t in ts {
+            self.enum_flush(t);
+        }
+    }
+
+    /// `t` escaped: after a delete through ⊤ it is one ⊤ denotes.
+    pub(crate) fn enum_note_escape(&mut self, t: Tok) {
+        if self.enum_top_lost {
+            self.enum_flush(t);
+        }
+    }
+
+    /// The enumerable reads filed on `t` run again as the ordinary read.
+    fn enum_flush(&mut self, t: Tok) {
+        let Some(reads) = self.enum_filed.remove(&t) else {
+            return;
+        };
+        if std::env::var_os("PERRY_FACTS_ENUMDEL_DIAG").is_some() {
+            let why = match self.escaped.get(&t) {
+                Some(&r) if !self.enum_lost.contains(&t) => {
+                    format!("top-delete+escaped: {}", self.reasons[r as usize])
+                }
+                _ => "delete".to_string(),
+            };
+            eprintln!("perry: wpfacts enumdel tok={} reads={} {why}", self.tok_name(t), reads.len());
+        }
+        for e in reads {
+            match e {
+                EnumFiled::Idx {
+                    origin,
+                    idx,
+                    dst,
+                    shape,
+                    kept,
+                } => self.idx_load_from(origin, idx, t, dst, shape, true, kept),
+                EnumFiled::Chain { of, key, dst } => self.enum_chain_lost(of, t, key, dst),
+                EnumFiled::Key { key, dst } => self.load_from(t, t, key, dst),
+            }
+        }
+    }
+
+    /// E7DEL2 (B-del, exact): does the walk of `t` still yield only the
+    /// keys the program wrote on it? `t` is a program object whose own
+    /// properties are its fields (`enum_obj`, not an array), not escaped
+    /// (unknown code may make any own key enumerable, `enum_own`), not
+    /// joined with other units' keys, and met no HARD operation but a
+    /// delete (a delete stores no key, ECMA-262 10.1.10 OrdinaryDelete;
+    /// a definition or `with` may). A delete through ⊤ never denotes it
+    /// (`enum_top_reach`: it did not escape).
+    pub(crate) fn enum_lost_exact(&self, t: Tok) -> bool {
+        t != TOP
+            && self.enum_obj(t)
+            && !self.is_array_like(t)
+            && !self.is_escaped(t)
+            && self.joined_of(t).is_none()
+            && self
+                .hard
+                .get(&t)
+                .is_none_or(|&(k, _)| k == crate::model::Hard::E7Delete)
+    }
+
+    /// E7DEL2 (B-del, exact): enumerable read `e` of `t` once a delete may
+    /// have taken a key of `t`. The key `k` the walk gives is one of the
+    /// enumerable String keys of `t` and its chain when the walk lists it
+    /// (ECMA-262 14.7.5.9 EnumerateObjectProperties; a key added later is
+    /// one the program writes on `t` too); a delete may take it before
+    /// `o[k]` reads it, and the read is then OrdinaryGet(o, k) (10.1.8.1):
+    /// `undefined`, or the member named `k` further up the chain, a
+    /// non-enumerable builtin one included. So per key the walk can give:
+    /// a named key reads that name on `t` and its chain; the numeric keys
+    /// (a Number-keyed store, an index) read the numeric fields and the
+    /// chain under a numeric name (`plain_key_from`, which names no
+    /// builtin member); a key no name lists (a store under a key of
+    /// unknown content, `*`) may be any String: the ordinary read. The
+    /// keys of the chain's links are their own walk reads (`EnumChain`).
+    /// Keys `t` gains later are read as they appear (`enum_key_gained`,
+    /// `enum_index_field`).
+    pub(super) fn enum_lost_read(&mut self, t: Tok, e: EnumFiled) {
+        if !self.enum_lost_seen.insert((t, e)) {
+            return;
+        }
+        self.enum_lost_reads.entry(t).or_default().push(e);
+        let dst = match e {
+            EnumFiled::Idx { dst, .. } | EnumFiled::Chain { dst, .. } | EnumFiled::Key { dst, .. } => dst,
+        };
+        self.add_prim(dst, prim::UNDEF);
+        let mut keys: Vec<Atom> = Vec::new();
+        for a in self.field_keys.get(&t).cloned().unwrap_or_default() {
+            let f = self.fields[&(t, a)];
+            if self.enum_own(t, f, a) {
+                keys.push(a);
+            }
+        }
+        let num = self.atom(crate::model::NUM_KEY);
+        if self.fields.contains_key(&(t, num)) && !keys.contains(&num) {
+            keys.push(num);
+        }
+        for a in keys {
+            self.enum_lost_key(t, e, a);
+        }
+    }
+
+    /// E7DEL2: key `a` of the walk of `t` for lost read `e` (`enum_lost_read`).
+    fn enum_lost_key(&mut self, t: Tok, e: EnumFiled, a: Atom) {
+        if !self.enum_lost_keys.insert((t, e, a)) {
+            return;
+        }
+        let star = self.atoms[a as usize] == crate::STAR_KEY;
+        let num = self.atoms[a as usize] == crate::model::NUM_KEY;
+        match e {
+            EnumFiled::Idx {
+                origin,
+                idx,
+                dst,
+                shape,
+                kept,
+            } => {
+                if star {
+                    self.idx_load_from(origin, idx, t, dst, shape, false, kept);
+                } else if num {
+                    let f = self.num_fields(t);
+                    self.edge(f, dst);
+                    self.plain_key_from(origin, t, ChainAct::Load(dst, self.thrown));
+                } else {
+                    self.load_from(origin, t, Key::Named(a), dst);
+                }
+            }
+            EnumFiled::Chain { of, key, dst } => {
+                if star {
+                    self.load_from(of, t, key, dst);
+                } else if num {
+                    let f = self.num_fields(t);
+                    self.edge(f, dst);
+                    self.plain_key_from(of, t, ChainAct::Load(dst, self.thrown));
+                } else {
+                    self.load_from(of, t, Key::Named(a), dst);
+                }
+            }
+            EnumFiled::Key { key, dst } => self.load_from(t, t, key, dst),
+        }
+    }
+
+    /// E7DEL2: key `a` (`NUM_KEY`: a numeric one) joined the walk of `t`.
+    pub(super) fn enum_lost_gained(&mut self, t: Tok, a: Atom) {
+        if let Some(v) = self.enum_lost_reads.get(&t).cloned() {
+            for e in v {
+                self.enum_lost_key(t, e, a);
+            }
+        }
+    }
+
+    /// E7DEL2: `t` stopped holding only its walk's keys (`enum_lost_exact`:
+    /// it escaped, or met a definition or `with`): its lost reads are the
+    /// ordinary read.
+    pub(crate) fn enum_lost_widen(&mut self, t: Tok) {
+        let Some(v) = self.enum_lost_reads.remove(&t) else {
+            return;
+        };
+        for e in v {
+            match e {
+                EnumFiled::Idx {
+                    origin,
+                    idx,
+                    dst,
+                    shape,
+                    kept,
+                } => self.idx_load_from(origin, idx, t, dst, shape, false, kept),
+                EnumFiled::Chain { of, key, dst } => self.load_from(of, t, key, dst),
+                EnumFiled::Key { key, dst } => self.load_from(t, t, key, dst),
+            }
+        }
+    }
+
+    /// B-del on chain link `q` of `of` (`Cons::EnumChain`) a delete may have
+    /// taken a key from: OrdinaryGet under `key`; under a computed key, per
+    /// key of `q`'s walk (`enum_lost_read`) beside its enumerable read.
+    pub(super) fn enum_chain_lost(&mut self, of: Tok, q: Tok, key: Key, dst: NodeId) {
+        if matches!(key, Key::Any(_)) && self.enum_lost_exact(q) {
+            self.enum_lost_read(q, EnumFiled::Chain { of, key, dst });
+            self.enum_fields(of, q, key, dst);
+            self.accessor_walk(of, q, key, ChainAct::Load(dst, self.thrown));
+            let up = self.proto_node(q);
+            self.cons(
+                up,
+                Cons::EnumChain {
+                    key,
+                    dst,
+                    of,
+                    from: q,
+                },
+            );
+            return;
+        }
+        self.load_from(of, q, key, dst);
+    }
+
+    /// `enum_read_key` once `enum_kept(t)` holds; `idx` keys its one-time
+    /// chain walk.
+    fn enum_read_key_kept(&mut self, idx: NodeId, t: Tok, key: Key, dst: NodeId) {
         if self.enum_obj(t) {
             self.mark_use(t, crate::model::MARK_READ);
         }
@@ -404,7 +701,7 @@ impl Model {
                 .is_some_and(|v| v.iter().any(|&(_, n, store)| store && self.node_held(n)))
     }
 
-    fn node_held(&self, n: NodeId) -> bool {
+    pub(crate) fn node_held(&self, n: NodeId) -> bool {
         let nd = &self.nodes[n as usize];
         !nd.pts.is_empty() || nd.prim != 0
     }
@@ -425,7 +722,7 @@ impl Model {
     /// every shaped computed-key store into it (`key_store_node`), now and
     /// later. A node of its own: a field node of an observed token runs no
     /// rule (`sum_skip`).
-    fn enum_key_watch(&mut self, t: Tok) -> NodeId {
+    pub(super) fn enum_key_watch(&mut self, t: Tok) -> NodeId {
         if let Some(&w) = self.enum_key_watch.get(&t) {
             return w;
         }
@@ -496,14 +793,25 @@ impl Model {
         if let Some(&e) = self.enum_key_fields.get(&t) {
             self.edge(f, e);
         }
+        if self.enum_lost_reads.contains_key(&t) {
+            let num = self.atom(crate::model::NUM_KEY);
+            self.enum_lost_gained(t, num);
+        }
     }
 
     /// ENUM3: key `a` appeared on token `t`: the keyed stores `t`'s
     /// enumerated keys decide store under it too.
     pub(super) fn enum_key_gained(&mut self, t: Tok, a: Atom) {
+        self.enum_lost_gained(t, a);
         if let Some(v) = self.enum_key_stores.get(&t).cloned() {
             for (o, src, site) in v {
                 self.enum_key_named(o, src, site, a);
+            }
+        }
+        // ENUM-DEL: a for-in delete of the global object deletes it too.
+        if let Some(v) = self.enum_key_deletes.get(&t).cloned() {
+            for reason in v {
+                self.delete_enum_named(t, a, reason);
             }
         }
     }
@@ -628,7 +936,9 @@ impl Model {
         // again here: the two keys may differ. ⊤ may be such an object.
         if !toks.is_empty() && self.idx_done.insert((n, obj, dst, IDX_OWN_ANY)) {
             self.own_read_census[2] += 1;
-            self.plain_key(obj, ChainAct::Load(dst, self.thrown));
+            if self.shape_may_be_numeric(shape) {
+                self.plain_key(obj, ChainAct::Load(dst, self.thrown));
+            }
             self.load_from(obj, obj, Key::Any(shape), dst);
         }
         let key = Key::Any(shape);
@@ -645,7 +955,8 @@ impl Model {
             let f = self.num_fields(obj);
             self.edge(f, dst);
             if self.numeric_accessor {
-                self.accessor_walk(obj, obj, Key::any(), ChainAct::Load(dst, self.thrown));
+                let nk = Key::Any(self.number_key_shape());
+                self.accessor_walk(obj, obj, nk, ChainAct::Load(dst, self.thrown));
             }
         }
         // ToPropertyKey of `true`, `false`, `null`, `undefined` is a named key.
