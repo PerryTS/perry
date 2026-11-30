@@ -237,36 +237,36 @@ fn subtle_crypto_dispatch_rest(this: crate::closure::JsThis, method_name: &str, 
     }
 }
 
-pub(crate) extern "C" fn subtle_crypto_encapsulate_bits_thunk(
-    _closure: *const crate::closure::ClosureHeader,
-    this: crate::closure::JsThis,
-    rest: f64,
-) -> f64 {
-    subtle_crypto_dispatch_rest(this, "encapsulateBits", rest)
+macro_rules! subtle_crypto_thunks {
+    ($($thunk:ident => $method:literal),* $(,)?) => {$(
+        pub(crate) extern "C" fn $thunk(
+            _closure: *const crate::closure::ClosureHeader,
+            this: crate::closure::JsThis,
+            rest: f64,
+        ) -> f64 {
+            subtle_crypto_dispatch_rest(this, $method, rest)
+        }
+    )*};
 }
 
-pub(crate) extern "C" fn subtle_crypto_decapsulate_bits_thunk(
-    _closure: *const crate::closure::ClosureHeader,
-    this: crate::closure::JsThis,
-    rest: f64,
-) -> f64 {
-    subtle_crypto_dispatch_rest(this, "decapsulateBits", rest)
-}
-
-pub(crate) extern "C" fn subtle_crypto_encapsulate_key_thunk(
-    _closure: *const crate::closure::ClosureHeader,
-    this: crate::closure::JsThis,
-    rest: f64,
-) -> f64 {
-    subtle_crypto_dispatch_rest(this, "encapsulateKey", rest)
-}
-
-pub(crate) extern "C" fn subtle_crypto_decapsulate_key_thunk(
-    _closure: *const crate::closure::ClosureHeader,
-    this: crate::closure::JsThis,
-    rest: f64,
-) -> f64 {
-    subtle_crypto_dispatch_rest(this, "decapsulateKey", rest)
+subtle_crypto_thunks! {
+    subtle_crypto_encrypt_thunk => "encrypt",
+    subtle_crypto_decrypt_thunk => "decrypt",
+    subtle_crypto_sign_thunk => "sign",
+    subtle_crypto_verify_thunk => "verify",
+    subtle_crypto_digest_thunk => "digest",
+    subtle_crypto_generate_key_thunk => "generateKey",
+    subtle_crypto_derive_key_thunk => "deriveKey",
+    subtle_crypto_derive_bits_thunk => "deriveBits",
+    subtle_crypto_import_key_thunk => "importKey",
+    subtle_crypto_export_key_thunk => "exportKey",
+    subtle_crypto_wrap_key_thunk => "wrapKey",
+    subtle_crypto_unwrap_key_thunk => "unwrapKey",
+    subtle_crypto_get_public_key_thunk => "getPublicKey",
+    subtle_crypto_encapsulate_bits_thunk => "encapsulateBits",
+    subtle_crypto_encapsulate_key_thunk => "encapsulateKey",
+    subtle_crypto_decapsulate_bits_thunk => "decapsulateBits",
+    subtle_crypto_decapsulate_key_thunk => "decapsulateKey",
 }
 
 /// Install a single callable static method on a constructor closure as a

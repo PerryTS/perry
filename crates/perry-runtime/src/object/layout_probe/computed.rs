@@ -274,6 +274,14 @@ pub unsafe extern "C" fn perry_probe_get_value(
                     Next::End => return true,
                     Next::Unknown => return false,
                 };
+                // A desc whose chain intercepts no key but `__proto__`
+                // (`ChainDesc::store_clear`), which no family layout names
+                // (codegen `function_families::plan` asserts it), answers every key
+                // of `d` at once.
+                let pd = super::chain_glue::desc_of(next);
+                if !pd.is_null() && (*pd).store_clear {
+                    return true;
+                }
                 let w = (*next).parent_class_id;
                 // An unwritten `%Object.prototype%` (its sealed layout's word, no
                 // shadow bit) ends the chain and holds one accessor, `__proto__`,

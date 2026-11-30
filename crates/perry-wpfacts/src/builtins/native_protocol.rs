@@ -434,11 +434,18 @@ fn written_by(
     let field_named = |t: Tok, k: Option<Atom>| {
         k.is_some_and(|k| {
             let n = &m.atoms[k as usize];
-            n != crate::STAR_KEY && n != crate::model::NUM_KEY && stored_key(t, k)
+            n != crate::STAR_KEY
+                && n != crate::model::NUM_KEY
+                && n != crate::PROGRAM_GLOBAL_KEY
+                && stored_key(t, k)
         })
     };
+    let program_key = m.atom_index.get(crate::PROGRAM_GLOBAL_KEY).copied();
     let hit = |t: Tok| {
         has(t, None)
+            || program_key.is_some_and(|p| {
+                has(t, Some(p)) && super::global_object(m, t) && program_key_reads(m, a)
+            })
             || (has(t, Some(a)) && !stored(t))
             || (stored(t) && gone(t, Some(a)))
             || (any
@@ -491,6 +498,18 @@ fn written_by(
     )
 }
 
+/// Does a write of the global object under `PROGRAM_GLOBAL_KEY` reach a
+/// read of its key `a`? Yes unless `a` is a realm-declared global (an own
+/// string key of `%Global%`): a program global, a computed key (`STAR_KEY`)
+/// or a number (`NUM_KEY`). A realm-declared global is a builtin member of
+/// the global object, which interpreted code does not write (owner
+/// 2026-11-29).
+fn program_key_reads(m: &Model, a: Atom) -> bool {
+    let name = m.atoms[a as usize].as_str();
+    !members::realm_entry("%Global%")
+        .is_some_and(|e| e.own.iter().any(|q| !q.symbol && q.key == name))
+}
+
 /// The write entries [`written_by`] counts for `np`'s key `a`, each once, in
 /// key order: those `written_by(m, np, a, f, &|x| ptr::eq(x, w))` holds
 /// for, found in one walk of the entries it looks at instead of one
@@ -521,9 +540,13 @@ fn written_entries(
     let field_named = |t: Tok, k: Option<Atom>| {
         k.is_some_and(|k| {
             let n = &m.atoms[k as usize];
-            n != crate::STAR_KEY && n != crate::model::NUM_KEY && stored_key(t, k)
+            n != crate::STAR_KEY
+                && n != crate::model::NUM_KEY
+                && n != crate::PROGRAM_GLOBAL_KEY
+                && stored_key(t, k)
         })
     };
+    let program_key = m.atom_index.get(crate::PROGRAM_GLOBAL_KEY).copied();
     let mut out: Vec<(Tok, Option<Atom>)> = Vec::new();
     // `written_by`'s `hit(t)`, as the entries it matches.
     let mut on = |t: Tok| {
@@ -533,6 +556,14 @@ fn written_entries(
             }
         };
         key(None);
+        if let Some(p) = program_key.filter(|&p| {
+            p != a
+                && m.native_writes.contains_key(&(t, Some(p)))
+                && super::global_object(m, t)
+                && program_key_reads(m, a)
+        }) {
+            key(Some(p));
+        }
         if !stored_key(t, a) {
             key(Some(a));
         }
@@ -594,7 +625,10 @@ fn reached<V>(
         || super::global_object(m, t)
         || matches!(m.toks[t as usize], TokKind::ObjectProto);
     let tok_ok = |np: Tok| wide || np == t;
-    let Some(b) = k else {
+    // A write under every program key (`PROGRAM_GLOBAL_KEY`) replays as one
+    // under any key; `written_by` answers each lookup.
+    let class = m.atom_index.get(crate::PROGRAM_GLOBAL_KEY).copied();
+    let Some(b) = k.filter(|&b| Some(b) != class) else {
         return idx.keys().filter(|&&(_, np)| tok_ok(np)).copied().collect();
     };
     let mut out: Vec<(Atom, Tok)> = Vec::new();
@@ -847,7 +881,8 @@ fn note_write(
         Some(Key::Named(a)) if a != star => Some(a),
         _ => None,
     };
-    if k.is_none() && !m.shared_replay && t != TOP {
+    let class = k.is_some_and(|a| m.atoms[a as usize] == crate::PROGRAM_GLOBAL_KEY);
+    if (k.is_none() || class) && !m.shared_replay && t != TOP {
         m.global_written_own |= super::global_object(m, t);
     }
     if t != TOP

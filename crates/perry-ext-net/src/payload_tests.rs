@@ -81,13 +81,15 @@ fn explicit_socket_close_releases_its_separate_codec_immediately_and_once() {
 }
 
 unsafe extern "C" fn saw_close(closure: *const RawClosureHeader, this: JsThis, _: f64) -> f64 {
-    assert_eq!(
-        this.as_f64().to_bits(),
-        perry_ffi::closure_capture_f64(closure, 0).to_bits(),
-        "close receives its original owner"
-    );
-    CLOSES.with(|closes| closes.set(closes.get() + 1));
-    p::undefined()
+    unsafe {
+        assert_eq!(
+            this.as_f64().to_bits(),
+            perry_ffi::closure_capture_f64(closure, 0).to_bits(),
+            "close receives its original owner"
+        );
+        CLOSES.with(|closes| closes.set(closes.get() + 1));
+        p::undefined()
+    }
 }
 
 fn close_listener(owner: f64) {
@@ -209,18 +211,20 @@ fn listener_reopens_the_same_cell_before_its_previous_closed_is_dispatched() {
 }
 
 unsafe extern "C" fn received_echo(_: *const RawClosureHeader, this: JsThis, chunk: f64) -> f64 {
-    let owner = this.as_f64();
-    assert_eq!(
-        p::own_get(owner, "marker"),
-        23.0,
-        "the listener receives the original object"
-    );
-    let bytes = crate::jsvalue_to_socket_bytes(chunk).expect("data Buffer");
-    assert_eq!(bytes, b"phase-A");
-    ECHO_BYTES.with(|count| count.set(count.get() + bytes.len()));
-    socket::destroy(owner, p::undefined());
-    close_listener(owner); // Installed after explicit release, on a live TCP socket.
-    p::undefined()
+    unsafe {
+        let owner = this.as_f64();
+        assert_eq!(
+            p::own_get(owner, "marker"),
+            23.0,
+            "the listener receives the original object"
+        );
+        let bytes = crate::jsvalue_to_socket_bytes(chunk).expect("data Buffer");
+        assert_eq!(bytes, b"phase-A");
+        ECHO_BYTES.with(|count| count.set(count.get() + bytes.len()));
+        socket::destroy(owner, p::undefined());
+        close_listener(owner); // Installed after explicit release, on a live TCP socket.
+        p::undefined()
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -677,21 +681,23 @@ unsafe extern "C" fn saw_close_in_resource(
     _: JsThis,
     _: f64,
 ) -> f64 {
-    let scope = TransientRootScope::enter();
-    let expected = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    assert_eq!(
-        perry_runtime::async_hooks::js_async_hooks_execution_async_resource().to_bits(),
-        expected.get().to_bits()
-    );
-    // The provider token names its GC state; JavaScript exposes a separate serial.
-    let expected_id =
-        perry_runtime::async_hooks::js_async_resource_async_id(p::raw_owner(expected.get()));
-    assert_eq!(
-        perry_runtime::async_hooks::js_async_hooks_execution_async_id(),
-        expected_id
-    );
-    CLOSES.with(|closes| closes.set(closes.get() + 1));
-    p::undefined()
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let expected = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        assert_eq!(
+            perry_runtime::async_hooks::js_async_hooks_execution_async_resource().to_bits(),
+            expected.get().to_bits()
+        );
+        // The provider token names its GC state; JavaScript exposes a separate serial.
+        let expected_id =
+            perry_runtime::async_hooks::js_async_resource_async_id(p::raw_owner(expected.get()));
+        assert_eq!(
+            perry_runtime::async_hooks::js_async_hooks_execution_async_id(),
+            expected_id
+        );
+        CLOSES.with(|closes| closes.set(closes.get() + 1));
+        p::undefined()
+    }
 }
 
 #[test]
@@ -770,13 +776,15 @@ fn socket_and_server_initialize_the_actual_subclass_receiver() {
 
 thread_local! { static PIPE_BYTES: Cell<usize> = const { Cell::new(0) }; }
 unsafe extern "C" fn pipe_write(closure: *const RawClosureHeader, this: JsThis, chunk: f64) -> f64 {
-    assert_eq!(
-        this.as_f64().to_bits(),
-        perry_ffi::closure_capture_f64(closure, 0).to_bits()
-    );
-    let bytes = crate::jsvalue_to_socket_bytes(chunk).unwrap();
-    PIPE_BYTES.with(|count| count.set(count.get() + bytes.len()));
-    f64::from_bits(perry_ffi::JsValue::TRUE.bits())
+    unsafe {
+        assert_eq!(
+            this.as_f64().to_bits(),
+            perry_ffi::closure_capture_f64(closure, 0).to_bits()
+        );
+        let bytes = crate::jsvalue_to_socket_bytes(chunk).unwrap();
+        PIPE_BYTES.with(|count| count.set(count.get() + bytes.len()));
+        f64::from_bits(perry_ffi::JsValue::TRUE.bits())
+    }
 }
 #[test]
 fn socket_pipe_forwards_data_to_an_ordinary_destination_and_unpipe_removes_it() {
@@ -1059,13 +1067,15 @@ unsafe extern "C" fn reopen_parent_on_wrapper_close(
     _: JsThis,
     _: f64,
 ) -> f64 {
-    let scope = TransientRootScope::enter();
-    let parent = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    let port = perry_ffi::closure_capture_f64(closure, 1);
-    let host = scope.root_nanbox(events::string("127.0.0.1"));
-    socket::connect(parent.get(), port, host.get(), p::undefined());
-    CLOSES.with(|closes| closes.set(closes.get() + 1));
-    p::undefined()
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let parent = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let port = perry_ffi::closure_capture_f64(closure, 1);
+        let host = scope.root_nanbox(events::string("127.0.0.1"));
+        socket::connect(parent.get(), port, host.get(), p::undefined());
+        CLOSES.with(|closes| closes.set(closes.get() + 1));
+        p::undefined()
+    }
 }
 
 #[test]
@@ -1115,26 +1125,28 @@ unsafe extern "C" fn refused_then_live_lookup(
     _options: f64,
     callback: f64,
 ) -> f64 {
-    let scope = TransientRootScope::enter();
-    let callback = scope.root_nanbox(callback);
-    let mut addresses = scope.root_addr(perry_ffi::js_array_alloc(0) as i64);
-    for (address, family) in [("::1", 6.0), ("127.0.0.1", 4.0)] {
-        let entry = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
-        p::own_set(entry.get(), "address", events::string(address));
-        p::own_set(entry.get(), "family", family);
-        let grown = perry_ffi::js_array_push(
-            addresses.get() as *mut perry_ffi::ArrayHeader,
-            perry_ffi::JsValue::from_bits(entry.get().to_bits()),
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let callback = scope.root_nanbox(callback);
+        let mut addresses = scope.root_addr(perry_ffi::js_array_alloc(0) as i64);
+        for (address, family) in [("::1", 6.0), ("127.0.0.1", 4.0)] {
+            let entry = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
+            p::own_set(entry.get(), "address", events::string(address));
+            p::own_set(entry.get(), "family", family);
+            let grown = perry_ffi::js_array_push(
+                addresses.get() as *mut perry_ffi::ArrayHeader,
+                perry_ffi::JsValue::from_bits(entry.get().to_bits()),
+            );
+            addresses = scope.root_addr(grown as i64);
+        }
+        let null = f64::from_bits(perry_ffi::JsValue::NULL.bits());
+        events::call(
+            callback.get(),
+            JsThis::UNDEFINED,
+            &[null, p::boxed_addr(addresses.get())],
         );
-        addresses = scope.root_addr(grown as i64);
+        p::undefined()
     }
-    let null = f64::from_bits(perry_ffi::JsValue::NULL.bits());
-    events::call(
-        callback.get(),
-        JsThis::UNDEFINED,
-        &[null, p::boxed_addr(addresses.get())],
-    );
-    p::undefined()
 }
 
 unsafe extern "C" fn destroy_on_connect(_: *const RawClosureHeader, this: JsThis) -> f64 {
@@ -1219,12 +1231,14 @@ unsafe extern "C" fn park_lookup(
     _options: f64,
     callback: f64,
 ) -> f64 {
-    p::own_set(
-        perry_ffi::closure_capture_f64(closure, 0),
-        "parked",
-        callback,
-    );
-    p::undefined()
+    unsafe {
+        p::own_set(
+            perry_ffi::closure_capture_f64(closure, 0),
+            "parked",
+            callback,
+        );
+        p::undefined()
+    }
 }
 
 unsafe extern "C" fn fail_lookup(

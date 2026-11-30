@@ -13,14 +13,16 @@ use perry_runtime::{js_string_from_bytes, StringHeader};
 /// `i64` over the FFI). The codegen extracts the heap pointer via
 /// `js_get_string_pointer_unified` for `UiArgKind::Str` args.
 unsafe fn extract_str(ptr_val: i64) -> Option<String> {
-    if ptr_val == 0 || (ptr_val as usize) < 0x1000 {
-        return None;
+    unsafe {
+        if ptr_val == 0 || (ptr_val as usize) < 0x1000 {
+            return None;
+        }
+        let ptr = ptr_val as *const StringHeader;
+        let len = (*ptr).byte_len as usize;
+        let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
+        let bytes = std::slice::from_raw_parts(data, len);
+        std::str::from_utf8(bytes).ok().map(|s| s.to_string())
     }
-    let ptr = ptr_val as *const StringHeader;
-    let len = (*ptr).byte_len as usize;
-    let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-    let bytes = std::slice::from_raw_parts(data, len);
-    std::str::from_utf8(bytes).ok().map(|s| s.to_string())
 }
 
 fn alloc_string(s: &str) -> *mut StringHeader {

@@ -288,3 +288,51 @@ fn the_store_byte_travels_with_its_entry() {
         free_node(g);
     }
 }
+
+/// `store_clear`: complete up to the null link, every own entry ADD, and the
+/// parent's bit; an exotic or open-above node never has it.
+#[test]
+fn store_clear_needs_every_entry_add_the_parent_bit_and_no_boundary() {
+    unsafe {
+        let k = |key_bits: u64, store: u8| OwnKey {
+            load: 0,
+            key_bits,
+            hash: key_bits * 7,
+            loc: 0,
+            act: act::DATA_INLINE,
+            enumerable: true,
+            store,
+        };
+        let g = new_node(1, false);
+        link(g, ptr::null_mut());
+        (*g).desc = build(g, &[k(10, store::ADD)]);
+        assert!((*(*g).desc).store_clear, "ADD only, null link");
+        for byte in [store::WALK, store::REJECT, store::PAIR] {
+            let d = build(g, &[k(10, store::ADD), k(11, byte)]);
+            assert!(!(*d).store_clear, "own byte {byte}");
+            ChainDesc::free(d);
+        }
+        let p = new_node(2, false);
+        link(p, g);
+        (*p).desc = build(p, &[k(12, store::ADD)]);
+        assert!((*(*p).desc).store_clear);
+        let old = (*g).desc;
+        (*g).desc = build(g, &[k(10, store::PAIR)]);
+        ChainDesc::free(old);
+        let d = build(p, &[k(12, store::ADD)]);
+        assert!(!(*d).store_clear, "the parent's bit");
+        ChainDesc::free(d);
+        (*p).open_above = true;
+        let d = build(p, &[k(12, store::ADD)]);
+        assert!(!(*d).store_clear, "open above");
+        ChainDesc::free(d);
+        (*p).open_above = false;
+        (*p).exotic = true;
+        let d = build(p, &[]);
+        assert!(!(*d).store_clear, "exotic");
+        ChainDesc::free(d);
+        (*p).exotic = false;
+        free_node(p);
+        free_node(g);
+    }
+}

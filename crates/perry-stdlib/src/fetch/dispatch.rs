@@ -101,6 +101,17 @@ pub extern "C" fn js_response_body_init_ptr(value: f64) -> i64 {
                 return 0;
             }
         }
+        // A heap `IncomingMessage` (every server request): its body is still
+        // buffered in perry-ext-http, and reading it as an async iterable here
+        // would need the event loop the constructor cannot run.
+        if jsval.is_pointer() {
+            if let Some(bytes) = perry_runtime::object::http_incoming_body(value)
+                .and_then(|body| unsafe { body_value_buffer_bytes(body) })
+            {
+                set_pending_fetch_body_bytes(Some(bytes));
+                return 0;
+            }
+        }
     }
     // A heap-object body — a boxed `String` (hono's `raw()` / JSX `c.html()`
     // returns `new String(value)` with an `isEscaped` expando), an array, or a

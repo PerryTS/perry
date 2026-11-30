@@ -374,7 +374,10 @@ impl Model {
             return;
         };
         match k {
-            Some(a) if self.atoms[a as usize] != crate::STAR_KEY => {
+            Some(a)
+                if self.atoms[a as usize] != crate::STAR_KEY
+                    && self.atoms[a as usize] != crate::PROGRAM_GLOBAL_KEY =>
+            {
                 if self.enum_string_key(a) {
                     self.delete_global_key(t, a);
                 }

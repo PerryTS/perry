@@ -1090,6 +1090,7 @@ js_crypto_create_ecdh	f64	i64
 js_crypto_create_hash	f64	i64
 js_crypto_create_hash_options	f64	i64,f64
 js_crypto_create_hmac	f64	i64,i64
+js_crypto_create_mac	f64	f64,f64,f64
 js_crypto_create_private_key_value	ptr	f64
 js_crypto_create_public_key	ptr	i64
 js_crypto_create_public_key_value	ptr	f64
@@ -1118,6 +1119,7 @@ js_crypto_get_ciphers	ptr
 js_crypto_get_curves	ptr	
 js_crypto_get_diffie_hellman	f64	f64
 js_crypto_get_hashes	ptr	
+js_crypto_get_macs	ptr	
 js_crypto_hkdf_async_alg	f64	i64,i64,i64,i64,f64,f64
 js_crypto_hkdf_bytes_alg	ptr	i64,i64,i64,i64,f64
 js_crypto_hkdf_sha256	ptr	ptr,ptr,ptr,f64
@@ -1126,6 +1128,7 @@ js_crypto_hmac_sha256	ptr	ptr,ptr
 js_crypto_hmac_sha256_bytes	ptr	i64,i64
 js_crypto_md5	ptr	ptr
 js_crypto_native_dispatch	f64	ptr,usize,ptr,usize
+js_crypto_parse_pkcs12	f64	f64,f64
 js_crypto_pbkdf2	ptr	ptr,ptr,f64,f64
 js_crypto_pbkdf2_async_alg	f64	i64,i64,f64,f64,i64,f64
 js_crypto_pbkdf2_bytes	ptr	i64,i64,f64,f64,i64
@@ -4774,6 +4777,7 @@ js_webcrypto_digest	ptr	f64,f64
 js_webcrypto_encrypt	ptr	f64,f64,f64
 js_webcrypto_export_key	ptr	f64,f64
 js_webcrypto_generate_key	ptr	f64,f64,f64
+js_webcrypto_get_public_key	ptr	ptr,usize
 js_webcrypto_illegal_constructor	f64	
 js_webcrypto_import_key	ptr	f64,f64,f64,f64,f64
 js_webcrypto_native_dispatch	f64	ptr,usize,ptr,usize

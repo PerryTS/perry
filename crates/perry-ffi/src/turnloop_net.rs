@@ -122,14 +122,16 @@ impl NetCompletion {
     /// # Safety
     /// Only during the sink call receiving this runtime completion.
     pub unsafe fn closed_handle_parts(&self) -> Option<[u32; 4]> {
-        if self.kind != NET_CLOSED
-            || self.flags & NET_FLAG_HANDLE_PARTS == 0
-            || self.data.is_null()
-            || self.len != std::mem::size_of::<[u32; 4]>()
-        {
-            return None;
+        unsafe {
+            if self.kind != NET_CLOSED
+                || self.flags & NET_FLAG_HANDLE_PARTS == 0
+                || self.data.is_null()
+                || self.len != std::mem::size_of::<[u32; 4]>()
+            {
+                return None;
+            }
+            Some(std::ptr::read_unaligned(self.data.cast::<[u32; 4]>()))
         }
-        Some(std::ptr::read_unaligned(self.data.cast::<[u32; 4]>()))
     }
 
     /// The payload this completion is for, on a link route.
@@ -1940,22 +1942,24 @@ pub unsafe fn link_dispatch_plaintext(
     bytes: &[u8],
     eof: bool,
 ) -> Result<(), NetError> {
-    runtime_call!(
-        {
-            link_call(|err| {
-                js_perry_net_link_dispatch_plaintext(
-                    core.cast(),
-                    link.raw(),
-                    bytes.as_ptr(),
-                    bytes.len(),
-                    i32::from(eof),
-                    err,
-                )
-            })
-        },
-        {
-            let _ = (core, link, bytes, eof);
-            Err(unavailable())
-        }
-    )
+    unsafe {
+        runtime_call!(
+            {
+                link_call(|err| {
+                    js_perry_net_link_dispatch_plaintext(
+                        core.cast(),
+                        link.raw(),
+                        bytes.as_ptr(),
+                        bytes.len(),
+                        i32::from(eof),
+                        err,
+                    )
+                })
+            },
+            {
+                let _ = (core, link, bytes, eof);
+                Err(unavailable())
+            }
+        )
+    }
 }

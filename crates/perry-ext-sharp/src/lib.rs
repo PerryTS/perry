@@ -10,6 +10,7 @@
 //! `JsPromise::resolve_with` / `reject_string`, which queue the JSValue
 //! construction onto the thread that owns the heap (#1824). What moved is only
 //! which pool runs the pixels.
+#![deny(unsafe_op_in_unsafe_fn)]
 
 use image::{DynamicImage, GenericImageView, ImageFormat};
 use perry_ffi::{
@@ -37,15 +38,17 @@ unsafe extern "C" {
 /// `None` if `opts` isn't an object or the field isn't a number. Handles both
 /// int32- and f64-boxed numbers.
 unsafe fn opts_number_field(opts: f64, name: &str) -> Option<f64> {
-    let scope = TransientRootScope::enter();
-    let rooted_opts = scope.root_nanbox(opts);
-    let key = js_string_from_bytes(name.as_ptr(), name.len() as u32);
-    let field =
-        JsValue::from_bits(js_object_get_field_by_name_boxed(rooted_opts.get(), key).to_bits());
-    if field.is_number() {
-        Some(f64::from_bits(field.bits()))
-    } else {
-        None
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let rooted_opts = scope.root_nanbox(opts);
+        let key = js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        let field =
+            JsValue::from_bits(js_object_get_field_by_name_boxed(rooted_opts.get(), key).to_bits());
+        if field.is_number() {
+            Some(f64::from_bits(field.bits()))
+        } else {
+            None
+        }
     }
 }
 
@@ -53,35 +56,39 @@ unsafe fn opts_number_field(opts: f64, name: &str) -> Option<f64> {
 /// object field (e.g. `extend({ background })`). `None` if `obj` isn't an
 /// object.
 unsafe fn opts_field_bits(opts: f64, name: &str) -> Option<f64> {
-    let scope = TransientRootScope::enter();
-    let rooted_opts = scope.root_nanbox(opts);
-    let key = js_string_from_bytes(name.as_ptr(), name.len() as u32);
-    let field =
-        JsValue::from_bits(js_object_get_field_by_name_boxed(rooted_opts.get(), key).to_bits());
-    (!field.is_undefined()).then(|| f64::from_bits(field.bits()))
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let rooted_opts = scope.root_nanbox(opts);
+        let key = js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        let field =
+            JsValue::from_bits(js_object_get_field_by_name_boxed(rooted_opts.get(), key).to_bits());
+        (!field.is_undefined()).then(|| f64::from_bits(field.bits()))
+    }
 }
 
 /// Read a `{ r, g, b, alpha }` background colour from `opts.background`.
 /// sharp uses `r`/`g`/`b` in 0–255 and `alpha` in 0–1; defaults to opaque
 /// black when absent.
 unsafe fn read_background(opts: f64) -> image::Rgba<u8> {
-    let bg = match opts_field_bits(opts, "background") {
-        Some(b) => b,
-        None => return image::Rgba([0, 0, 0, 255]),
-    };
-    let scope = TransientRootScope::enter();
-    let rooted_bg = scope.root_nanbox(bg);
-    let chan = |n: &str, d: f64| {
-        opts_number_field(rooted_bg.get(), n)
-            .unwrap_or(d)
-            .clamp(0.0, 255.0) as u8
-    };
-    let alpha = (opts_number_field(rooted_bg.get(), "alpha")
-        .unwrap_or(1.0)
-        .clamp(0.0, 1.0)
-        * 255.0)
-        .round() as u8;
-    image::Rgba([chan("r", 0.0), chan("g", 0.0), chan("b", 0.0), alpha])
+    unsafe {
+        let bg = match opts_field_bits(opts, "background") {
+            Some(b) => b,
+            None => return image::Rgba([0, 0, 0, 255]),
+        };
+        let scope = TransientRootScope::enter();
+        let rooted_bg = scope.root_nanbox(bg);
+        let chan = |n: &str, d: f64| {
+            opts_number_field(rooted_bg.get(), n)
+                .unwrap_or(d)
+                .clamp(0.0, 255.0) as u8
+        };
+        let alpha = (opts_number_field(rooted_bg.get(), "alpha")
+            .unwrap_or(1.0)
+            .clamp(0.0, 1.0)
+            * 255.0)
+            .round() as u8;
+        image::Rgba([chan("r", 0.0), chan("g", 0.0), chan("b", 0.0), alpha])
+    }
 }
 
 /// Decode a composite-layer `input` (a path string or a Buffer) to an image.
@@ -89,21 +96,23 @@ unsafe fn read_background(opts: f64) -> image::Rgba<u8> {
 /// # Safety
 /// `input_bits` is the raw NaN-box bits of a JS string or Buffer value.
 unsafe fn decode_image_from_value(input_bits: i64) -> Option<DynamicImage> {
-    let ptr = js_get_string_pointer_unified(f64::from_bits(input_bits as u64));
-    if ptr == 0 {
-        return None;
-    }
-    if js_buffer_is_buffer(ptr) != 0 {
-        perry_ffi::bytes::no_gc(|scope| {
-            let bytes = read_buffer_bytes(ptr as *const BufferHeader, scope)?;
-            image::load_from_memory(bytes).ok()
-        })
-    } else if JsValue::from_bits(input_bits as u64).is_pointer() {
-        None // object/array — not a valid input
-    } else {
-        let path = read_string(JsString::from_raw(ptr as *mut StringHeader))?;
-        let bytes = std::fs::read(path).ok()?;
-        image::load_from_memory(&bytes).ok()
+    unsafe {
+        let ptr = js_get_string_pointer_unified(f64::from_bits(input_bits as u64));
+        if ptr == 0 {
+            return None;
+        }
+        if js_buffer_is_buffer(ptr) != 0 {
+            perry_ffi::bytes::no_gc(|scope| {
+                let bytes = read_buffer_bytes(ptr as *const BufferHeader, scope)?;
+                image::load_from_memory(bytes).ok()
+            })
+        } else if JsValue::from_bits(input_bits as u64).is_pointer() {
+            None // object/array — not a valid input
+        } else {
+            let path = read_string(JsString::from_raw(ptr as *mut StringHeader))?;
+            let bytes = std::fs::read(path).ok()?;
+            image::load_from_memory(&bytes).ok()
+        }
     }
 }
 
@@ -159,13 +168,17 @@ fn apply_orientation(img: DynamicImage, orientation: u8) -> DynamicImage {
 }
 
 unsafe fn read_str(ptr: *const StringHeader) -> Option<String> {
-    let handle = JsString::from_raw(ptr as *mut StringHeader);
-    read_string(handle).map(String::from)
+    unsafe {
+        let handle = JsString::from_raw(ptr as *mut StringHeader);
+        read_string(handle).map(String::from)
+    }
 }
 
 unsafe fn read_buf(ptr: *const StringHeader) -> Option<Vec<u8>> {
-    let handle = JsString::from_raw(ptr as *mut StringHeader);
-    read_bytes(handle).map(|b| b.to_vec())
+    unsafe {
+        let handle = JsString::from_raw(ptr as *mut StringHeader);
+        read_bytes(handle).map(|b| b.to_vec())
+    }
 }
 
 fn fmt_name(format: ImageFormat) -> &'static str {
@@ -183,9 +196,11 @@ fn fmt_name(format: ImageFormat) -> &'static str {
 /// `path_ptr` must be null or a Perry-runtime `StringHeader`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_from_file(path_ptr: *const StringHeader) -> Handle {
-    match read_str(path_ptr) {
-        Some(path) => open_image_path(&path),
-        None => -1,
+    unsafe {
+        match read_str(path_ptr) {
+            Some(path) => open_image_path(&path),
+            None => -1,
+        }
     }
 }
 
@@ -194,9 +209,11 @@ pub unsafe extern "C" fn js_sharp_from_file(path_ptr: *const StringHeader) -> Ha
 /// (binary bytes — UTF-8 not required).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_from_buffer(buffer_ptr: *const StringHeader) -> Handle {
-    match read_buf(buffer_ptr) {
-        Some(buffer) => decode_image_bytes(&buffer),
-        None => -1,
+    unsafe {
+        match read_buf(buffer_ptr) {
+            Some(buffer) => decode_image_bytes(&buffer),
+            None => -1,
+        }
     }
 }
 
@@ -273,27 +290,29 @@ fn create_solid_image(
 /// Sharp accepts only 3-channel RGB or 4-channel RGBA solid backgrounds. The
 /// dimension bounds and default pixel limit mirror its constructor checks.
 unsafe fn create_image_from_input(input: f64) -> Option<DynamicImage> {
-    let scope = TransientRootScope::enter();
-    let rooted_input = scope.root_nanbox(input);
-    let create = opts_field_bits(rooted_input.get(), "create")?;
-    if !JsValue::from_bits(create.to_bits()).is_pointer() {
-        return None;
-    }
-    let rooted_create = scope.root_nanbox(create);
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let rooted_input = scope.root_nanbox(input);
+        let create = opts_field_bits(rooted_input.get(), "create")?;
+        if !JsValue::from_bits(create.to_bits()).is_pointer() {
+            return None;
+        }
+        let rooted_create = scope.root_nanbox(create);
 
-    let width = valid_create_dimension(opts_number_field(rooted_create.get(), "width")?)?;
-    let height = valid_create_dimension(opts_number_field(rooted_create.get(), "height")?)?;
-    let channels = opts_number_field(rooted_create.get(), "channels")?;
-    if !channels.is_finite() || channels.fract() != 0.0 || !matches!(channels as u8, 3 | 4) {
-        return None;
-    }
+        let width = valid_create_dimension(opts_number_field(rooted_create.get(), "width")?)?;
+        let height = valid_create_dimension(opts_number_field(rooted_create.get(), "height")?)?;
+        let channels = opts_number_field(rooted_create.get(), "channels")?;
+        if !channels.is_finite() || channels.fract() != 0.0 || !matches!(channels as u8, 3 | 4) {
+            return None;
+        }
 
-    let background = opts_field_bits(rooted_create.get(), "background")?;
-    if !JsValue::from_bits(background.to_bits()).is_pointer() {
-        return None;
+        let background = opts_field_bits(rooted_create.get(), "background")?;
+        if !JsValue::from_bits(background.to_bits()).is_pointer() {
+            return None;
+        }
+        let rgba = read_background(rooted_create.get());
+        create_solid_image(width, height, channels as u8, rgba)
     }
-    let rgba = read_background(rooted_create.get());
-    create_solid_image(width, height, channels as u8, rgba)
 }
 
 /// `sharp(input)` factory — `input` is a file path string, a Buffer /
@@ -305,33 +324,35 @@ unsafe fn create_image_from_input(input: f64) -> Option<DynamicImage> {
 /// `input_bits` must be the raw NaN-box bits of a supported JS input value.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_from_input(input_bits: i64) -> Handle {
-    let ptr = js_get_string_pointer_unified(f64::from_bits(input_bits as u64));
-    if ptr == 0 {
-        return -1;
-    }
-    if js_buffer_is_buffer(ptr) != 0 {
-        return perry_ffi::bytes::no_gc(|scope| {
-            match read_buffer_bytes(ptr as *const BufferHeader, scope) {
-                Some(bytes) => decode_image_bytes(bytes),
+    unsafe {
+        let ptr = js_get_string_pointer_unified(f64::from_bits(input_bits as u64));
+        if ptr == 0 {
+            return -1;
+        }
+        if js_buffer_is_buffer(ptr) != 0 {
+            return perry_ffi::bytes::no_gc(|scope| {
+                match read_buffer_bytes(ptr as *const BufferHeader, scope) {
+                    Some(bytes) => decode_image_bytes(bytes),
+                    None => -1,
+                }
+            });
+        }
+        let input = JsValue::from_bits(input_bits as u64);
+        if input.is_pointer() {
+            return match create_image_from_input(f64::from_bits(input.bits())) {
+                Some(image) => register_handle(SharpHandle {
+                    image,
+                    format: ImageFormat::Png,
+                    quality: 80,
+                    orientation: 1,
+                }),
                 None => -1,
-            }
-        });
-    }
-    let input = JsValue::from_bits(input_bits as u64);
-    if input.is_pointer() {
-        return match create_image_from_input(f64::from_bits(input.bits())) {
-            Some(image) => register_handle(SharpHandle {
-                image,
-                format: ImageFormat::Png,
-                quality: 80,
-                orientation: 1,
-            }),
+            };
+        }
+        match read_string(JsString::from_raw(ptr as *mut StringHeader)) {
+            Some(path) => open_image_path(path),
             None => -1,
-        };
-    }
-    match read_string(JsString::from_raw(ptr as *mut StringHeader)) {
-        Some(path) => open_image_path(path),
-        None => -1,
+        }
     }
 }
 
@@ -539,21 +560,23 @@ pub extern "C" fn js_sharp_crop(
 /// `opts` carries the raw NaN-boxed bits of a JS object (passed as f64).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_extract(handle: Handle, opts: f64) -> Handle {
-    if let Some(sharp) = get_handle::<SharpHandle>(handle) {
-        let field = |name: &str| opts_number_field(opts, name).unwrap_or(0.0).max(0.0) as u32;
-        return register_handle(SharpHandle {
-            image: sharp.image.crop_imm(
-                field("left"),
-                field("top"),
-                field("width"),
-                field("height"),
-            ),
-            format: sharp.format,
-            quality: sharp.quality,
-            orientation: sharp.orientation,
-        });
+    unsafe {
+        if let Some(sharp) = get_handle::<SharpHandle>(handle) {
+            let field = |name: &str| opts_number_field(opts, name).unwrap_or(0.0).max(0.0) as u32;
+            return register_handle(SharpHandle {
+                image: sharp.image.crop_imm(
+                    field("left"),
+                    field("top"),
+                    field("width"),
+                    field("height"),
+                ),
+                format: sharp.format,
+                quality: sharp.quality,
+                orientation: sharp.orientation,
+            });
+        }
+        -1
     }
-    -1
 }
 
 /// `.extend({ top, bottom, left, right, background })` — pad the image with a
@@ -563,17 +586,22 @@ pub unsafe extern "C" fn js_sharp_extract(handle: Handle, opts: f64) -> Handle {
 /// `opts` carries the raw NaN-boxed bits of a JS object.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_extend(handle: Handle, opts: f64) -> Handle {
-    if let Some(sharp) = get_handle::<SharpHandle>(handle) {
-        let f = |name: &str| opts_number_field(opts, name).unwrap_or(0.0).max(0.0) as u32;
-        let (top, bottom, left, right) = (f("top"), f("bottom"), f("left"), f("right"));
-        let (w, h) = sharp.image.dimensions();
-        let mut canvas =
-            image::RgbaImage::from_pixel(w + left + right, h + top + bottom, read_background(opts));
-        let src = sharp.image.to_rgba8();
-        image::imageops::overlay(&mut canvas, &src, left as i64, top as i64);
-        return register_handle(sharp.with_image(DynamicImage::ImageRgba8(canvas)));
+    unsafe {
+        if let Some(sharp) = get_handle::<SharpHandle>(handle) {
+            let f = |name: &str| opts_number_field(opts, name).unwrap_or(0.0).max(0.0) as u32;
+            let (top, bottom, left, right) = (f("top"), f("bottom"), f("left"), f("right"));
+            let (w, h) = sharp.image.dimensions();
+            let mut canvas = image::RgbaImage::from_pixel(
+                w + left + right,
+                h + top + bottom,
+                read_background(opts),
+            );
+            let src = sharp.image.to_rgba8();
+            image::imageops::overlay(&mut canvas, &src, left as i64, top as i64);
+            return register_handle(sharp.with_image(DynamicImage::ImageRgba8(canvas)));
+        }
+        -1
     }
-    -1
 }
 
 /// `.trim()` — auto-crop a uniform border, detected from the top-left pixel
@@ -622,36 +650,38 @@ pub extern "C" fn js_sharp_trim(handle: Handle) -> Handle {
 /// `layers` carries the raw NaN-boxed bits of a JS array of objects.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sharp_composite(handle: Handle, layers: f64) -> Handle {
-    if let Some(sharp) = get_handle::<SharpHandle>(handle) {
-        let mut canvas = sharp.image.to_rgba8();
-        let jv = JsValue::from_bits(layers.to_bits());
-        if jv.is_pointer() {
-            let arr = jv.as_pointer::<ArrayHeader>();
-            if !arr.is_null() {
-                let len = js_array_length(arr);
-                for i in 0..len {
-                    let elem = js_array_get(arr, i);
-                    if !elem.is_pointer() {
-                        continue;
+    unsafe {
+        if let Some(sharp) = get_handle::<SharpHandle>(handle) {
+            let mut canvas = sharp.image.to_rgba8();
+            let jv = JsValue::from_bits(layers.to_bits());
+            if jv.is_pointer() {
+                let arr = jv.as_pointer::<ArrayHeader>();
+                if !arr.is_null() {
+                    let len = js_array_length(arr);
+                    for i in 0..len {
+                        let elem = js_array_get(arr, i);
+                        if !elem.is_pointer() {
+                            continue;
+                        }
+                        let elem_f64 = f64::from_bits(elem.bits());
+                        let input_bits = match opts_field_bits(elem_f64, "input") {
+                            Some(b) => b.to_bits() as i64,
+                            None => continue,
+                        };
+                        let layer = match decode_image_from_value(input_bits) {
+                            Some(img) => img.to_rgba8(),
+                            None => continue,
+                        };
+                        let top = opts_number_field(elem_f64, "top").unwrap_or(0.0) as i64;
+                        let left = opts_number_field(elem_f64, "left").unwrap_or(0.0) as i64;
+                        image::imageops::overlay(&mut canvas, &layer, left, top);
                     }
-                    let elem_f64 = f64::from_bits(elem.bits());
-                    let input_bits = match opts_field_bits(elem_f64, "input") {
-                        Some(b) => b.to_bits() as i64,
-                        None => continue,
-                    };
-                    let layer = match decode_image_from_value(input_bits) {
-                        Some(img) => img.to_rgba8(),
-                        None => continue,
-                    };
-                    let top = opts_number_field(elem_f64, "top").unwrap_or(0.0) as i64;
-                    let left = opts_number_field(elem_f64, "left").unwrap_or(0.0) as i64;
-                    image::imageops::overlay(&mut canvas, &layer, left, top);
                 }
             }
+            return register_handle(sharp.with_image(DynamicImage::ImageRgba8(canvas)));
         }
-        return register_handle(sharp.with_image(DynamicImage::ImageRgba8(canvas)));
+        -1
     }
-    -1
 }
 
 #[unsafe(no_mangle)]
@@ -739,52 +769,50 @@ pub unsafe extern "C" fn js_sharp_to_file(
     handle: Handle,
     path_ptr: *const StringHeader,
 ) -> *mut Promise {
-    let promise = JsPromise::new();
-    let raw = promise.as_raw();
+    unsafe {
+        let promise = JsPromise::new();
+        let raw = promise.as_raw();
 
-    let path = match read_str(path_ptr) {
-        Some(p) => p,
-        None => {
-            promise.reject_string("Invalid path");
-            return raw;
-        }
-    };
+        let path = match read_str(path_ptr) {
+            Some(p) => p,
+            None => {
+                promise.reject_string("Invalid path");
+                return raw;
+            }
+        };
 
-    pool::run(move || {
-        if let Some(sharp) = get_handle::<SharpHandle>(handle) {
-            // Output format follows the path extension (sharp behavior),
-            // falling back to the pipeline's selected format. Encoding through
-            // `encode_to_vec` honours quality (JPEG/AVIF) and supports AVIF
-            // output, which `image::save` would do at default quality only.
-            let out_format = ImageFormat::from_path(&path).unwrap_or(sharp.format);
-            match encode_to_vec(&sharp.image, out_format, sharp.quality).and_then(|bytes| {
-                std::fs::write(&path, &bytes)
-                    .map(|_| bytes)
-                    .map_err(Into::into)
-            }) {
-                Ok(bytes) => {
-                    // sharp's toFile resolves an `info` object, not a string:
-                    // `{ format, width, height, channels, size }`.
-                    let (width, height) = sharp.image.dimensions();
-                    // Report the ENCODED output's channel count by re-reading
-                    // the saved file (e.g. an RGBA source saved as JPEG is
-                    // 3-channel on disk), falling back to the in-memory count.
-                    // (AVIF re-read fails — no decoder — so it uses the fallback.)
-                    let channels = image::open(&path)
-                        .map(|saved| saved.color().channel_count())
-                        .unwrap_or_else(|_| sharp.image.color().channel_count());
-                    let format = fmt_name(out_format).to_string();
-                    let size = bytes.len() as u64;
-                    promise.resolve_with(move || {
-                        let _record_roots = perry_ffi::TransientRootScope::enter();
-                        let obj = _record_roots.root_addr(
-                            (unsafe {
+        pool::run(move || {
+            if let Some(sharp) = get_handle::<SharpHandle>(handle) {
+                // Output format follows the path extension (sharp behavior),
+                // falling back to the pipeline's selected format. Encoding through
+                // `encode_to_vec` honours quality (JPEG/AVIF) and supports AVIF
+                // output, which `image::save` would do at default quality only.
+                let out_format = ImageFormat::from_path(&path).unwrap_or(sharp.format);
+                match encode_to_vec(&sharp.image, out_format, sharp.quality).and_then(|bytes| {
+                    std::fs::write(&path, &bytes)
+                        .map(|_| bytes)
+                        .map_err(Into::into)
+                }) {
+                    Ok(bytes) => {
+                        // sharp's toFile resolves an `info` object, not a string:
+                        // `{ format, width, height, channels, size }`.
+                        let (width, height) = sharp.image.dimensions();
+                        // Report the ENCODED output's channel count by re-reading
+                        // the saved file (e.g. an RGBA source saved as JPEG is
+                        // 3-channel on disk), falling back to the in-memory count.
+                        // (AVIF re-read fails — no decoder — so it uses the fallback.)
+                        let channels = image::open(&path)
+                            .map(|saved| saved.color().channel_count())
+                            .unwrap_or_else(|_| sharp.image.color().channel_count());
+                        let format = fmt_name(out_format).to_string();
+                        let size = bytes.len() as u64;
+                        promise.resolve_with(move || {
+                            let _record_roots = perry_ffi::TransientRootScope::enter();
+                            let obj = _record_roots.root_addr(
                                 perry_ffi::runtime_layouts::alloc_runtime_record(
                                     perry_ffi::runtime_layouts::RECORD_F30_0::desc(),
-                                )
-                            }) as i64,
-                        );
-                        unsafe {
+                                ) as i64,
+                            );
                             perry_ffi::runtime_layouts::init_runtime_field(
                                 &obj,
                                 0,
@@ -810,17 +838,17 @@ pub unsafe extern "C" fn js_sharp_to_file(
                                 4,
                                 JsValue::from_number(size as f64),
                             );
-                        }
-                        JsValue::from_object_ptr(obj.get() as *mut perry_ffi::ObjectHeader)
-                    });
+                            JsValue::from_object_ptr(obj.get() as *mut perry_ffi::ObjectHeader)
+                        });
+                    }
+                    Err(e) => promise.reject_string(&format!("Failed to save image: {}", e)),
                 }
-                Err(e) => promise.reject_string(&format!("Failed to save image: {}", e)),
+            } else {
+                promise.reject_string("Invalid sharp handle");
             }
-        } else {
-            promise.reject_string("Invalid sharp handle");
-        }
-    });
-    raw
+        });
+        raw
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -949,29 +977,32 @@ mod tests {
     use perry_ffi::{build_object_shape, js_object_alloc_with_shape, js_object_set_field};
 
     unsafe fn object(fields: &[(&str, JsValue)]) -> JsValue {
-        let scope = TransientRootScope::enter();
-        let rooted_fields: Vec<_> = fields
-            .iter()
-            .map(|(_, value)| scope.root_nanbox(f64::from_bits(value.bits())))
-            .collect();
-        let keys: Vec<&str> = fields.iter().map(|(key, _)| *key).collect();
-        let (packed, shape_id) = build_object_shape(&keys);
-        let obj = js_object_alloc_with_shape(
-            shape_id,
-            fields.len() as u32,
-            packed.as_ptr(),
-            packed.len() as u32,
-        );
-        let rooted_obj = scope.root_nanbox(f64::from_bits(JsValue::from_object_ptr(obj).bits()));
-        for (index, value) in rooted_fields.iter().enumerate() {
-            let current_obj = JsValue::from_bits(rooted_obj.get().to_bits()).as_pointer();
-            js_object_set_field(
-                current_obj,
-                index as u32,
-                JsValue::from_bits(value.get().to_bits()),
+        unsafe {
+            let scope = TransientRootScope::enter();
+            let rooted_fields: Vec<_> = fields
+                .iter()
+                .map(|(_, value)| scope.root_nanbox(f64::from_bits(value.bits())))
+                .collect();
+            let keys: Vec<&str> = fields.iter().map(|(key, _)| *key).collect();
+            let (packed, shape_id) = build_object_shape(&keys);
+            let obj = js_object_alloc_with_shape(
+                shape_id,
+                fields.len() as u32,
+                packed.as_ptr(),
+                packed.len() as u32,
             );
+            let rooted_obj =
+                scope.root_nanbox(f64::from_bits(JsValue::from_object_ptr(obj).bits()));
+            for (index, value) in rooted_fields.iter().enumerate() {
+                let current_obj = JsValue::from_bits(rooted_obj.get().to_bits()).as_pointer();
+                js_object_set_field(
+                    current_obj,
+                    index as u32,
+                    JsValue::from_bits(value.get().to_bits()),
+                );
+            }
+            JsValue::from_bits(rooted_obj.get().to_bits())
         }
-        JsValue::from_bits(rooted_obj.get().to_bits())
     }
 
     unsafe fn create_input(
@@ -980,12 +1011,14 @@ mod tests {
         channels: JsValue,
         background: Option<JsValue>,
     ) -> JsValue {
-        let mut fields = vec![("width", width), ("height", height), ("channels", channels)];
-        if let Some(background) = background {
-            fields.push(("background", background));
+        unsafe {
+            let mut fields = vec![("width", width), ("height", height), ("channels", channels)];
+            if let Some(background) = background {
+                fields.push(("background", background));
+            }
+            let create = object(&fields);
+            object(&[("create", create)])
         }
-        let create = object(&fields);
-        object(&[("create", create)])
     }
 
     fn make_handle(w: u32, h: u32) -> Handle {

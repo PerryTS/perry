@@ -386,8 +386,10 @@ repository = "https://github.com/PerryTS/perry"
 [workspace.lints.rust]
 non_ascii_idents = "deny"
 # Edition 2024 warns on unsafe operations in an `unsafe fn` body without an
-# inner `unsafe {}`. The workspace has ~22k such sites; they migrate crate by
-# crate, each lifting this allow in its own `[lints]` once it is clean.
+# inner `unsafe {}`. Crates migrate one at a time: a clean crate declares
+# `#![deny(unsafe_op_in_unsafe_fn)]` at its root (Cargo does not allow a crate
+# to add entries next to `[lints] workspace = true`), and this allow goes once
+# every crate is clean.
 unsafe_op_in_unsafe_fn = "allow"
 
 [workspace.lints.clippy]

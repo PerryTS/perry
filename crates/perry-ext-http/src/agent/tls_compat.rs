@@ -79,20 +79,22 @@ fn default_https_agent_handle() -> Handle {
 /// user assignment to `https.globalAgent`; otherwise use the one real pool
 /// backing Perry's runtime-owned global Agent object.
 pub(crate) unsafe fn resolve_https_agent_handle(explicit: Handle) -> Handle {
-    if explicit != 0 {
-        return explicit;
-    }
-    let override_value = js_https_global_agent_override_value();
-    let value = JsValue::from_bits(override_value.to_bits());
-    let candidate = value
-        .is_handle()
-        .then(|| (value.bits() & 0x0000_FFFF_FFFF_FFFF) as Handle);
-    if let Some(candidate) = candidate
-        .filter(|candidate| *candidate != 0 && get_handle_mut::<AgentHandle>(*candidate).is_some())
-    {
-        candidate
-    } else {
-        default_https_agent_handle()
+    unsafe {
+        if explicit != 0 {
+            return explicit;
+        }
+        let override_value = js_https_global_agent_override_value();
+        let value = JsValue::from_bits(override_value.to_bits());
+        let candidate = value
+            .is_handle()
+            .then(|| (value.bits() & 0x0000_FFFF_FFFF_FFFF) as Handle);
+        if let Some(candidate) = candidate.filter(|candidate| {
+            *candidate != 0 && get_handle_mut::<AgentHandle>(*candidate).is_some()
+        }) {
+            candidate
+        } else {
+            default_https_agent_handle()
+        }
     }
 }
 
@@ -157,29 +159,31 @@ pub(crate) unsafe fn request_key_from_options(
     options_f64: f64,
     url: &str,
 ) -> String {
-    if handle == 0 {
-        return request_key(url);
-    }
-    let opts = crate::parse_options_object(options_f64);
-    let mut name = if opts
-        .as_ref()
-        .is_some_and(|value| value.get("host").is_some() || value.get("port").is_some())
-    {
-        build_http_agent_name(opts.as_ref())
-    } else {
-        request_key(url)
-    };
-    let is_https = get_handle_mut::<AgentHandle>(handle)
-        .and_then(|agent| agent.protocol.as_deref())
-        == Some("https:");
-    if is_https {
-        append_https_agent_name_fields(&mut name, opts.as_ref());
-        if let Some(identity) = parsed_pfx_identity(opts.as_ref(), options_f64) {
-            name.push_str(":pfxid=");
-            name.push_str(&identity);
+    unsafe {
+        if handle == 0 {
+            return request_key(url);
         }
+        let opts = crate::parse_options_object(options_f64);
+        let mut name = if opts
+            .as_ref()
+            .is_some_and(|value| value.get("host").is_some() || value.get("port").is_some())
+        {
+            build_http_agent_name(opts.as_ref())
+        } else {
+            request_key(url)
+        };
+        let is_https = get_handle_mut::<AgentHandle>(handle)
+            .and_then(|agent| agent.protocol.as_deref())
+            == Some("https:");
+        if is_https {
+            append_https_agent_name_fields(&mut name, opts.as_ref());
+            if let Some(identity) = parsed_pfx_identity(opts.as_ref(), options_f64) {
+                name.push_str(":pfxid=");
+                name.push_str(&identity);
+            }
+        }
+        name
     }
-    name
 }
 
 /// Hash object-form PFX entries into the HTTPS Agent key. JSON preserves
@@ -189,28 +193,30 @@ pub(crate) unsafe fn parsed_pfx_identity(
     opts: Option<&serde_json::Value>,
     options: f64,
 ) -> Option<String> {
-    let pfx = opts?.get("pfx")?;
-    if !pfx.is_array() {
-        return None;
+    unsafe {
+        let pfx = opts?.get("pfx")?;
+        if !pfx.is_array() {
+            return None;
+        }
+        if let Some(identity) = raw_pfx_identity(options) {
+            return Some(identity);
+        }
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        serde_json::to_string(pfx).ok()?.hash(&mut hasher);
+        let only_empty_objects = pfx.as_array().is_some_and(|values| {
+            !values.is_empty()
+                && values
+                    .iter()
+                    .all(|value| value.as_object().is_some_and(serde_json::Map::is_empty))
+        });
+        if only_empty_objects {
+            // JSON omits inherited `buf`/`passphrase`. The raw options object is
+            // nevertheless distinct for each call, preserving Node's required
+            // non-collision for this otherwise-unrepresentable edge.
+            options.to_bits().hash(&mut hasher);
+        }
+        Some(format!("{:016x}", hasher.finish()))
     }
-    if let Some(identity) = raw_pfx_identity(options) {
-        return Some(identity);
-    }
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    serde_json::to_string(pfx).ok()?.hash(&mut hasher);
-    let only_empty_objects = pfx.as_array().is_some_and(|values| {
-        !values.is_empty()
-            && values
-                .iter()
-                .all(|value| value.as_object().is_some_and(serde_json::Map::is_empty))
-    });
-    if only_empty_objects {
-        // JSON omits inherited `buf`/`passphrase`. The raw options object is
-        // nevertheless distinct for each call, preserving Node's required
-        // non-collision for this otherwise-unrepresentable edge.
-        options.to_bits().hash(&mut hasher);
-    }
-    Some(format!("{:016x}", hasher.finish()))
 }
 
 /// Hash the live PFX array rather than its JSON projection. Node permits each
@@ -218,77 +224,80 @@ pub(crate) unsafe fn parsed_pfx_identity(
 /// JSON serialization drops them, while an ordinary property read preserves
 /// the values that actually define the TLS identity.
 unsafe fn raw_pfx_identity(options: f64) -> Option<String> {
-    unsafe extern "C" {
-        fn js_array_is_array(value: f64) -> f64;
-        fn js_buffer_is_buffer(ptr: i64) -> i32;
-    }
-
-    let pfx_bits = read_field_bits(options, "pfx")?;
-    let pfx = f64::from_bits(pfx_bits);
-    let is_array = JsValue::from_bits(js_array_is_array(pfx).to_bits());
-    if !is_array.is_bool() || !is_array.to_bool() {
-        return None;
-    }
-    let array = JsValue::from_bits(pfx_bits).as_pointer::<perry_ffi::ArrayHeader>();
-    if array.is_null() {
-        return None;
-    }
-
-    fn hash_value(
-        value: JsValue,
-        hasher: &mut std::collections::hash_map::DefaultHasher,
-        is_buffer: unsafe extern "C" fn(i64) -> i32,
-    ) {
-        if value.is_string() {
-            1_u8.hash(hasher);
-            let ptr = value.as_string_ptr();
-            if let Some(text) = perry_ffi::read_string(unsafe { JsString::from_raw(ptr) }) {
-                text.hash(hasher);
-            }
-            return;
+    unsafe {
+        unsafe extern "C" {
+            fn js_array_is_array(value: f64) -> f64;
+            fn js_buffer_is_buffer(ptr: i64) -> i32;
         }
-        if value.is_pointer() {
-            let raw = value.as_pointer::<u8>() as i64;
-            if unsafe { is_buffer(raw) } != 0 {
-                2_u8.hash(hasher);
-                perry_ffi::bytes::no_gc(|scope| {
-                    if let Some(bytes) =
-                        perry_ffi::read_buffer_bytes(raw as *const perry_ffi::BufferHeader, scope)
-                    {
-                        bytes.hash(hasher);
-                    }
-                });
+
+        let pfx_bits = read_field_bits(options, "pfx")?;
+        let pfx = f64::from_bits(pfx_bits);
+        let is_array = JsValue::from_bits(js_array_is_array(pfx).to_bits());
+        if !is_array.is_bool() || !is_array.to_bool() {
+            return None;
+        }
+        let array = JsValue::from_bits(pfx_bits).as_pointer::<perry_ffi::ArrayHeader>();
+        if array.is_null() {
+            return None;
+        }
+
+        fn hash_value(
+            value: JsValue,
+            hasher: &mut std::collections::hash_map::DefaultHasher,
+            is_buffer: unsafe extern "C" fn(i64) -> i32,
+        ) {
+            if value.is_string() {
+                1_u8.hash(hasher);
+                let ptr = value.as_string_ptr();
+                if let Some(text) = perry_ffi::read_string(unsafe { JsString::from_raw(ptr) }) {
+                    text.hash(hasher);
+                }
                 return;
             }
+            if value.is_pointer() {
+                let raw = value.as_pointer::<u8>() as i64;
+                if unsafe { is_buffer(raw) } != 0 {
+                    2_u8.hash(hasher);
+                    perry_ffi::bytes::no_gc(|scope| {
+                        if let Some(bytes) = perry_ffi::read_buffer_bytes(
+                            raw as *const perry_ffi::BufferHeader,
+                            scope,
+                        ) {
+                            bytes.hash(hasher);
+                        }
+                    });
+                    return;
+                }
+            }
+            value.bits().hash(hasher);
         }
-        value.bits().hash(hasher);
-    }
 
-    let default_passphrase =
-        perry_ffi::object_field_by_name(JsValue::from_bits(options.to_bits()), "passphrase");
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    let len = perry_ffi::js_array_length(array);
-    len.hash(&mut hasher);
-    for index in 0..len {
-        let entry = perry_ffi::js_array_get(array, index);
-        let buf = perry_ffi::object_field_by_name(entry, "buf");
-        if buf.is_undefined() {
-            hash_value(entry, &mut hasher, js_buffer_is_buffer);
-        } else {
-            hash_value(buf, &mut hasher, js_buffer_is_buffer);
-        }
-        let passphrase = perry_ffi::object_field_by_name(entry, "passphrase");
-        hash_value(
-            if passphrase.is_undefined() {
-                default_passphrase
+        let default_passphrase =
+            perry_ffi::object_field_by_name(JsValue::from_bits(options.to_bits()), "passphrase");
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let len = perry_ffi::js_array_length(array);
+        len.hash(&mut hasher);
+        for index in 0..len {
+            let entry = perry_ffi::js_array_get(array, index);
+            let buf = perry_ffi::object_field_by_name(entry, "buf");
+            if buf.is_undefined() {
+                hash_value(entry, &mut hasher, js_buffer_is_buffer);
             } else {
-                passphrase
-            },
-            &mut hasher,
-            js_buffer_is_buffer,
-        );
+                hash_value(buf, &mut hasher, js_buffer_is_buffer);
+            }
+            let passphrase = perry_ffi::object_field_by_name(entry, "passphrase");
+            hash_value(
+                if passphrase.is_undefined() {
+                    default_passphrase
+                } else {
+                    passphrase
+                },
+                &mut hasher,
+                js_buffer_is_buffer,
+            );
+        }
+        Some(format!("{:016x}", hasher.finish()))
     }
-    Some(format!("{:016x}", hasher.finish()))
 }
 
 #[cfg(test)]

@@ -520,12 +520,18 @@ enum WebCompressionFormat {
     Brotli,
 }
 
+struct TextDecoderState {
+    fatal: bool,
+    ignore_bom: bool,
+    /// The first decoded character has been seen, so no later one is a BOM.
+    bom_checked: bool,
+    /// Bytes of a sequence the next chunk completes.
+    pending: Vec<u8>,
+}
+
 enum NativeTransformKind {
     TextEncoder,
-    TextDecoder {
-        fatal: bool,
-        pending: Vec<u8>,
-    },
+    TextDecoder(TextDecoderState),
     Compression {
         format: WebCompressionFormat,
         decompress: bool,
