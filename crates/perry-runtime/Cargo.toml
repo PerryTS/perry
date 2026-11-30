@@ -470,7 +470,7 @@ windows-sys = { version = "0.61", features = [
 # too, and gating the dependency more narrowly than the code silently drops
 # those targets into the no-section stub — i.e. a collector with no roots.
 [target.'cfg(target_vendor = "apple")'.dependencies]
-mach2 = "0.6"
+mach2 = "0.7"
 
 # build.rs auto-generates no-op `perry_ui_*` FFI stubs for the harmonyos
 # build (cfg(feature = "ohos-napi")) by reading the dispatch tables here.
