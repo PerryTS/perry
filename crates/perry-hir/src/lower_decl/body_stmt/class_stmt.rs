@@ -83,20 +83,28 @@ pub(super) fn lower_class_decl_stmt(
         // class through `ClassRef` reaches), and a guarded one
         // (#11759 (c′)) gives the first evaluation the environment's
         // slots and each later one its own capture array.
-        let per_evaluation_state = has_private_elements
-            || class.extends_expr.is_some()
-            || !computed_keys.is_empty()
-            || (!captured_exprs.is_empty() && !has_static_state && !ctx.is_class_env(&class.name));
         // #11759 (c′): a declaration that may be evaluated more than
-        // once and has no other per-evaluation state keeps the shared
-        // class for its FIRST evaluation; later ones are fresh.
-        let shares_first_evaluation = !per_evaluation_state
-            && crate::lower_decl::class_decl::may_evaluate_repeatedly(
-                ctx,
-                class_decl.class.span,
-                class.extends_expr.is_some(),
-                class.native_extends.is_some(),
-            );
+        // once keeps the shared class for its FIRST evaluation; later
+        // ones are fresh. The first evaluation is what a definition
+        // that runs once is: its runtime heritage (`evaluated_parent`,
+        // registered by codegen before the shared class exists) and
+        // its computed member names (`first_definition` below) are
+        // evaluated and recorded on the shared class, and each later
+        // evaluation records its own on its class object
+        // (`definition_steps`).
+        // Private brands and computed FIELD names (hidden slots of the
+        // shared class, read at every construction) stay per
+        // evaluation.
+        let evaluates_repeatedly = crate::lower_decl::class_decl::may_evaluate_repeatedly(
+            ctx,
+            class_decl.class.span,
+            class.native_extends.is_some(),
+        );
+        let per_evaluation_state = has_private_elements
+            || !computed_keys.is_empty()
+            || (class.extends_expr.is_some() && !evaluates_repeatedly)
+            || (!captured_exprs.is_empty() && !has_static_state && !ctx.is_class_env(&class.name));
+        let shares_first_evaluation = !per_evaluation_state && evaluates_repeatedly;
         let fresh_binding = per_evaluation_state
             || shares_first_evaluation
             // #11157: members that captured the self-binding need it.
@@ -115,7 +123,13 @@ pub(super) fn lower_class_decl_stmt(
                 .transpose()?,
             None => None,
         };
-        let definition_steps = if fresh_binding && !shares_first_evaluation {
+        let mut first_definition: Vec<Expr> = Vec::new();
+        let definition_steps = if shares_first_evaluation {
+            // The runtime heritage travels as `evaluated_parent`;
+            // codegen registers it ahead of the shared class.
+            first_definition.extend(computed_name_evaluations.iter().cloned());
+            computed_name_evaluations
+        } else if fresh_binding {
             computed_name_evaluations
         } else {
             if let Some(parent_expr) = dynamic_parent.clone() {
@@ -200,8 +214,10 @@ pub(super) fn lower_class_decl_stmt(
             if !fresh_binding {
                 result.extend(stmts);
             } else {
-                let exprs: Vec<Expr> = first_evaluation_snapshot
+                let exprs: Vec<Expr> = first_definition
                     .into_iter()
+                    .map(Stmt::Expr)
+                    .chain(first_evaluation_snapshot)
                     .chain(stmts)
                     .map(|stmt| match stmt {
                         Stmt::Expr(expr) => expr,
