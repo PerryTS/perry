@@ -11,8 +11,8 @@
 
 use super::*;
 use perry_hir::tdz_check::{
-    for_each_class_expr, for_each_expr_in, for_each_function_expr, for_each_stmt_deep,
-    for_each_stmt_shallow, for_each_stmts_expr, for_each_stmts_expr_shallow,
+    for_each_class_expr, for_each_expr_in, for_each_expr_stmt_deep, for_each_function_expr,
+    for_each_stmt_deep, for_each_stmt_shallow, for_each_stmts_expr, for_each_stmts_expr_shallow,
 };
 use perry_hir::{Class, Expr, Function, Stmt};
 
@@ -1016,6 +1016,48 @@ impl<'a> Walked<'a> {
         }
         for e in &self.globals {
             for_each_expr_in(e, f);
+        }
+    }
+
+    /// Every statement, closure bodies included, each once: the bodies (and
+    /// parameter defaults) of `fns`, the class heads, fields and computed
+    /// keys, the init and the global initializers. A closure's body is
+    /// reached through the one list or expression that holds it.
+    pub(super) fn each_stmt(&self, f: &mut dyn FnMut(&Stmt)) {
+        for func in &self.fns {
+            for p in &func.params {
+                if let Some(d) = &p.default {
+                    for_each_expr_stmt_deep(d, f);
+                }
+            }
+            for_each_stmt_deep(&func.body, f);
+        }
+        for c in &self.classes {
+            for d in &c.decorators {
+                for a in &d.args {
+                    for_each_expr_stmt_deep(a, f);
+                }
+            }
+            if let Some(x) = &c.extends_expr {
+                for_each_expr_stmt_deep(x, f);
+            }
+            for m in &c.computed_members {
+                for_each_expr_stmt_deep(&m.key_expr, f);
+            }
+            for field in c.fields.iter().chain(&c.static_fields) {
+                if let Some(k) = &field.key_expr {
+                    for_each_expr_stmt_deep(k, f);
+                }
+                if let Some(i) = &field.init {
+                    for_each_expr_stmt_deep(i, f);
+                }
+            }
+        }
+        for s in &self.init {
+            for_each_stmt_deep(std::slice::from_ref(*s), f);
+        }
+        for e in &self.globals {
+            for_each_expr_stmt_deep(e, f);
         }
     }
 }

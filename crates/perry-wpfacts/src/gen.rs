@@ -573,6 +573,10 @@ pub struct Gen<'a> {
     /// A keys local made by a namespace pair (`namespace_pair`): the node of
     /// its generic arm's result (what a replaced member returns).
     pub(crate) keys_generic: FxHashMap<(u32, u32), NodeId>,
+    /// Rule SF-PAIR (`Gen::symbol_for_pair`): a local bound to the pair
+    /// `NamespacePatched(Symbol) ? globalThis.Symbol.for(s) : Symbol.for(s)`
+    /// and the node of what its generic arm returns.
+    pub(crate) sf_pair_generic: FxHashMap<(u32, u32), NodeId>,
     /// The generic arm's result of the last namespace pair walked.
     pub(crate) last_ns_generic: Option<NodeId>,
     /// The for-in bodies being walked: (module, loop variable, key parameter).
@@ -959,6 +963,7 @@ impl<'a> Gen<'a> {
             own_test_recv: None,
             for_in_keys_of: FxHashMap::default(),
             keys_generic: FxHashMap::default(),
+            sf_pair_generic: FxHashMap::default(),
             last_ns_generic: None,
             for_in_key: Vec::new(),
             for_in_reads: Vec::new(),
