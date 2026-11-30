@@ -80,6 +80,11 @@ impl Model {
     /// starts synchronously (`Model::cons` applies at once) that reaches
     /// this key again joins it.
     ///
+    /// ROOTKEY: a run for a program call (`by` under no root) keys under
+    /// `by` itself: the runs of one program call at one code position
+    /// (one per receiver token the native runs for, and per re-run) join
+    /// one call, which is the root of the calls made below it.
+    ///
     /// TERMINATES (no cap, no depth limit): keys are (root program call,
     /// code position, finite discriminator, counts): a finite set (a root
     /// is a program call, a touch, `TOUCH_ROOT`, the first native call of
@@ -115,16 +120,13 @@ impl Model {
             // touch) its first maker ran for, as its births are sited
             // there (FRESHSITE R1, `made_site_root`).
             None if self.made_root.contains_key(&by) => self.made_root[&by],
-            None => {
-                // A program calls native run: its call is the runs own
-                // (its own this, arguments, result and callee), as a program
-                // call site makes one call per callee it reaches; only the
-                // calls made below it share keys.
-                let id = self.solver_call_raw(by, cs);
-                self.chain_root.insert(id, id);
-                callee(self, target, id);
-                return id;
-            }
+            // A program call's native run: keyed under the program call
+            // itself (ROOTKEY). A native runs once per (call, function,
+            // receiver token) (`bind_done`), so a call per run would be
+            // one per receiver token and re-run, each with its own callee
+            // fan-out under a new root; the program call site has one
+            // `this` and one result, which every such run already shares.
+            None => by,
         };
         let undef = matches!(cs.this, crate::model::ThisArg::Undef);
         let k = (
@@ -175,7 +177,7 @@ impl Model {
                     },
                 );
                 self.chain_calls.insert(k, (id, tg));
-                if root == TOUCH_ROOT {
+                if root == TOUCH_ROOT || root == by {
                     // The shared call is the root of the calls below it.
                     self.chain_root.insert(id, id);
                 }
