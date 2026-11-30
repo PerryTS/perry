@@ -956,54 +956,6 @@ impl<'a> Gen<'a> {
         n
     }
 
-    pub(crate) fn computed_accessor(
-        &mut self,
-        mi: u32,
-        tm: TmplId,
-        is_static: bool,
-        getter: &Option<String>,
-        setter: &Option<String>,
-    ) {
-        let holder = if is_static {
-            self.m.tok(TokKind::ClassObj(tm))
-        } else {
-            self.m.tok(TokKind::Proto(tm))
-        };
-        let find = |r#gen: &Self, n: &str| -> Option<FnIdx> {
-            let module = r#gen.modules[mi as usize].1;
-            let TmplKind::Class { name, .. } = &r#gen.m.tmpls[tm as usize].kind else {
-                return None;
-            };
-            let c = module.classes.iter().find(|c| &c.name == name)?;
-            c.methods
-                .iter()
-                .chain(c.static_methods.iter())
-                .chain(c.getters.iter().map(|(_, f)| f))
-                .chain(c.setters.iter().map(|(_, f)| f))
-                .chain(c.computed_members.iter().map(|m| &m.function))
-                .find(|f| f.name == n)
-                .and_then(|f| r#gen.mods[mi as usize].funcs.get(&f.id).copied())
-        };
-        // A computed-key accessor may answer any key: it runs as unknown
-        // code, and any key read through the holder may yield anything (the
-        // derivation kills the templates whose chain reaches it).
-        let r = self.m.reason("accessor under a computed key");
-        for name in [getter, setter].into_iter().flatten() {
-            if let Some(f) = find(self, name) {
-                let ft = self.m.funcs[f as usize].token;
-                self.m.escape(ft, r);
-            }
-        }
-        let fa = self.m.field_any(holder);
-        self.m
-            .add_top(fa, |_| "computed-key accessor on a class".into());
-        self.m.add_prim(fa, prim::ALL);
-        let star = self.m.atom(crate::STAR_KEY);
-        crate::r#gen::push_unique(self.m.accessor_keys.entry(holder).or_default(), star);
-        self.m.rel(|| format!("accstar {holder}"));
-        self.m.tmpls[tm as usize].has_computed_members = true;
-    }
-
     /// The home objects of a `super` access in a method of `fx`'s class:
     /// its prototype and its class object (`Fx` does not say whether the
     /// method is static); ⊤ outside a known class.

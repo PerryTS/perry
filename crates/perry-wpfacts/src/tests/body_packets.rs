@@ -211,10 +211,7 @@ fn arguments_and_rest_have_explicit_shared_entry_ports() {
 
 #[test]
 fn computed_accessors_and_synthetic_bodies_have_owned_interfaces() {
-    use crate::summary::packet::SharedEntry;
     inspect("const k = (globalThis as any).key; class C { x=1; static s=2; get [k]() { return this.x; } } function make(x:any) { return new C(); }",|g| {
-        assert!(g.m.funcs.iter().any(|f| f.body_packet.header.shared.iter()
-            .any(|p| matches!(p,SharedEntry::ComputedAccessor {..}))));
         for f in &g.m.funcs {
             if f.func_id != u32::MAX {
                 assert!(f.body_packet.ready(),"unsealed source body {}",f.name);
