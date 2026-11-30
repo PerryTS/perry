@@ -493,6 +493,7 @@ fn keepalive_counts_connecting_clients_but_not_failed_ones() {
         is_open,
         is_closing: false,
         is_closed,
+        close_queued: false,
         protocol: None,
         buffered_amount: 0,
     };
@@ -543,6 +544,7 @@ fn ready_state_reports_npm_ws_lifecycle() {
             is_open: false,
             is_closing: false,
             is_closed: false,
+            close_queued: false,
             protocol: None,
             buffered_amount: 0,
         },

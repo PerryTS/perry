@@ -41,8 +41,13 @@ pub(crate) const WEB_SOCKET_ONOPEN: u32 = 38;
 pub(crate) const WEB_SOCKET_ONERROR: u32 = 39;
 pub(crate) const WEB_SOCKET_ONCLOSE: u32 = 40;
 pub(crate) const WEB_SOCKET_ONMESSAGE: u32 = 41;
-pub(crate) const WEB_SOCKET_BINARY_TYPE: u32 = 42;
-pub(crate) const WEB_SOCKET_CLOSED_BUFFERED: u32 = 43;
+pub(crate) const ERROR_EVENT_MESSAGE: u32 = 42;
+pub(crate) const ERROR_EVENT_FILENAME: u32 = 43;
+pub(crate) const ERROR_EVENT_LINENO: u32 = 44;
+pub(crate) const ERROR_EVENT_COLNO: u32 = 45;
+pub(crate) const ERROR_EVENT_ERROR: u32 = 46;
+pub(crate) const WEB_SOCKET_BINARY_TYPE: u32 = 47;
+pub(crate) const WEB_SOCKET_CLOSED_BUFFERED: u32 = 48;
 const KEYS: &[(&str, bool)] = &[
     ("type", false),
     ("kTarget", false),
@@ -86,6 +91,11 @@ const KEYS: &[(&str, bool)] = &[
     ("kWebSocketOnError", true),
     ("kWebSocketOnClose", true),
     ("kWebSocketOnMessage", true),
+    ("message", true),
+    ("filename", true),
+    ("lineno", true),
+    ("colno", true),
+    ("error", true),
     ("kWebSocketBinaryType", true),
     ("kWebSocketClosedBuffered", true),
 ];

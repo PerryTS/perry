@@ -301,7 +301,7 @@ pub extern "C" fn js_web_socket_retain_buffered_amount(target: f64, amount: f64)
 pub extern "C" fn js_web_socket_fire_error(target: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
-    let event = scope.root_nanbox_f64(plain_event("error"));
+    let event = scope.root_nanbox_f64(crate::event_target_hook_slots::error_event());
     dispatch(target.get_nanbox_f64(), event.get_nanbox_f64());
 }
 
@@ -390,6 +390,15 @@ pub(super) extern "C" fn web_socket_send_thunk(
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
+/// WebIDL `[Clamp] unsigned short`: NaN is 0, out-of-range values clamp, and
+/// a half rounds to the even neighbour (`4999.5` is `5000`).
+fn clamp_unsigned_short(number: f64) -> f64 {
+    if number.is_nan() {
+        return 0.0;
+    }
+    number.clamp(0.0, 65535.0).round_ties_even()
+}
+
 pub(super) extern "C" fn web_socket_close_thunk(
     _closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
@@ -402,7 +411,7 @@ pub(super) extern "C" fn web_socket_close_thunk(
     let code = if code.to_bits() == crate::value::TAG_UNDEFINED {
         undefined
     } else {
-        let number = crate::builtins::js_number_coerce(code).trunc();
+        let number = clamp_unsigned_short(crate::builtins::js_number_coerce(code));
         if !(number == 1000.0 || (3000.0..=4999.0).contains(&number)) {
             throw_dom_exception("invalid code", "InvalidAccessError");
         }
@@ -649,4 +658,19 @@ pub(super) fn install_proto_methods(proto_obj: *mut ObjectHeader) {
         Some(crate::fn_info!(#[realm("WebSocket.prototype.onmessage.<set>")] export crate::object::websocket_global::onmessage_setter, 1; with_name("set onmessage"))), true);
     accessor(proto_obj, "binaryType", crate::fn_info!(#[realm("WebSocket.prototype.binaryType.<get>", effects = { returns(prim(str)) })] export crate::object::websocket_global::binary_type_getter, 0; with_name("get binaryType")),
         Some(crate::fn_info!(#[realm("WebSocket.prototype.binaryType.<set>")] export crate::object::websocket_global::binary_type_setter, 1; with_name("set binaryType"))), true);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clamp_unsigned_short;
+
+    #[test]
+    fn close_codes_clamp_and_round_half_to_even() {
+        assert_eq!(clamp_unsigned_short(4999.6), 5000.0);
+        assert_eq!(clamp_unsigned_short(4998.5), 4998.0);
+        assert_eq!(clamp_unsigned_short(4999.5), 5000.0);
+        assert_eq!(clamp_unsigned_short(-1.0), 0.0);
+        assert_eq!(clamp_unsigned_short(70000.0), 65535.0);
+        assert_eq!(clamp_unsigned_short(f64::NAN), 0.0);
+    }
 }

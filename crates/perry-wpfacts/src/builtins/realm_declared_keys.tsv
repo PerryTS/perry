@@ -151,6 +151,14 @@ accessor	DisposableStack.prototype	disposed	DisposableStack.prototype.disposed.<
 accessor	Error	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	Error	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	Error	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	ErrorEvent	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	ErrorEvent	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
+accessor	ErrorEvent	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	ErrorEvent.prototype	colno	ErrorEvent.prototype.colno.<get>
+accessor	ErrorEvent.prototype	error	ErrorEvent.prototype.error.<get>
+accessor	ErrorEvent.prototype	filename	ErrorEvent.prototype.filename.<get>
+accessor	ErrorEvent.prototype	lineno	ErrorEvent.prototype.lineno.<get>
+accessor	ErrorEvent.prototype	message	ErrorEvent.prototype.message.<get>
 accessor	EvalError	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	EvalError	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	EvalError	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
@@ -956,6 +964,7 @@ global	%Global%	Date
 global	%Global%	DecompressionStream
 global	%Global%	DisposableStack
 global	%Global%	Error
+global	%Global%	ErrorEvent
 global	%Global%	EvalError
 global	%Global%	Event
 global	%Global%	EventTarget
@@ -1172,6 +1181,7 @@ native	%Global%	Date	Date
 native	%Global%	DecompressionStream	DecompressionStream
 native	%Global%	DisposableStack	DisposableStack
 native	%Global%	Error	Error
+native	%Global%	ErrorEvent	ErrorEvent
 native	%Global%	EvalError	EvalError
 native	%Global%	Event	Event
 native	%Global%	EventTarget	EventTarget
@@ -2008,6 +2018,22 @@ native	Error	toString	Function.prototype.toString
 native	Error	valueOf	Object.prototype.valueOf
 native	Error.prototype	constructor	Error
 native	Error.prototype	toString	Error.prototype.toString
+native	ErrorEvent	@@hasInstance	Function.prototype["@@hasInstance"]
+native	ErrorEvent	__defineGetter__	Object.prototype.__defineGetter__
+native	ErrorEvent	__defineSetter__	Object.prototype.__defineSetter__
+native	ErrorEvent	__lookupGetter__	Object.prototype.__lookupGetter__
+native	ErrorEvent	__lookupSetter__	Object.prototype.__lookupSetter__
+native	ErrorEvent	apply	Function.prototype.apply
+native	ErrorEvent	bind	Function.prototype.bind
+native	ErrorEvent	call	Function.prototype.call
+native	ErrorEvent	constructor	Function
+native	ErrorEvent	hasOwnProperty	Object.prototype.hasOwnProperty
+native	ErrorEvent	isPrototypeOf	Object.prototype.isPrototypeOf
+native	ErrorEvent	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	ErrorEvent	toLocaleString	Object.prototype.toLocaleString
+native	ErrorEvent	toString	Function.prototype.toString
+native	ErrorEvent	valueOf	Object.prototype.valueOf
+native	ErrorEvent.prototype	constructor	ErrorEvent
 native	EvalError	@@hasInstance	Function.prototype["@@hasInstance"]
 native	EvalError	__defineGetter__	Object.prototype.__defineGetter__
 native	EvalError	__defineSetter__	Object.prototype.__defineSetter__
@@ -10469,6 +10495,9 @@ ns	Error	name
 ns	Error	prepareStackTrace
 ns	Error	prototype
 ns	Error	stackTraceLimit
+ns	ErrorEvent	length
+ns	ErrorEvent	name
+ns	ErrorEvent	prototype
 ns	EvalError	length
 ns	EvalError	name
 ns	EvalError	prototype

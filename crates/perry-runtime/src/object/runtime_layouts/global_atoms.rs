@@ -1006,6 +1006,13 @@ global_atom!(
     "perry_image_literal_0_436c6f73654576656e74",
     "perry_atom_436c6f73654576656e74"
 );
+global_atom!(
+    G134,
+    GA134,
+    "ErrorEvent",
+    "perry_image_literal_0_4572726f724576656e74",
+    "perry_atom_4572726f724576656e74"
+);
 
 // The global object's own builtin keys in their enumeration (populate) order,
 // each with its attribute byte: 2 = writable, configurable (not enumerable);
@@ -1087,6 +1094,7 @@ runtime_layout!(GLOBAL_OBJECT, 0x5254_0012, 0, crate::object::layout_desc::LAYOU
     GA62 => 2,
     GA127 => 2,
     GA133 => 2,
+    GA134 => 2,
     GA63 => 2,
     GA64 => 2,
     GA65 => 2,

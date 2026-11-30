@@ -150,6 +150,10 @@ struct WsConnection {
     /// failure): `readyState` reports CLOSED (3). Distinguishes a dead entry
     /// from a pre-open one (CONNECTING, 0) — both have `is_open == false`.
     is_closed: bool,
+    /// The connection's `close` event is queued: a later close is the same one.
+    /// A global WebSocket stays OPEN until that event is dispatched, so the
+    /// messages queued ahead of it are delivered.
+    close_queued: bool,
     /// The subprotocol the server selected in its `101`.
     protocol: Option<String>,
     /// Payload bytes `send` has accepted that the socket has not written yet:
@@ -595,13 +599,17 @@ pub(crate) fn connection_error(ws_id: usize, message: &str) {
 
 /// The connection is finished, with the status JS should see.
 pub(crate) fn connection_closed(ws_id: usize, code: u16, reason: String) {
+    let global = web_socket::target_of(ws_id).is_some();
     if let Some(c) = WS_CONNECTIONS.lock().unwrap().get_mut(&ws_id) {
-        if c.is_closed {
+        if c.is_closed || c.close_queued {
             // A close frame and then EOF is one close, not two.
             return;
         }
-        c.is_open = false;
-        c.is_closed = true;
+        c.close_queued = true;
+        if !global {
+            c.is_open = false;
+            c.is_closed = true;
+        }
         if matches!(c.transport, WsTransport::Socket { .. }) {
             c.transport = WsTransport::Closed;
         }
@@ -638,6 +646,7 @@ pub(crate) fn allocate_client_id() -> usize {
             is_open: false,
             is_closing: false,
             is_closed: false,
+            close_queued: false,
             protocol: None,
             buffered_amount: 0,
         },
@@ -695,6 +704,7 @@ pub(crate) fn abandon_connecting(ws_id: usize) -> bool {
         }
         c.transport = WsTransport::Closed;
         c.is_closing = true;
+        c.close_queued = true;
     }
     true
 }
@@ -722,13 +732,17 @@ pub(crate) fn connection_opened(ws_id: usize) {
 /// The connection never opened. `ws` raises `'error'` on a failed connect and
 /// `readyState` reports CLOSED (3) rather than CONNECTING (0) afterwards.
 pub(crate) fn connection_failed(ws_id: usize, message: &str) {
-    if let Some(c) = WS_CONNECTIONS.lock().unwrap().get_mut(&ws_id) {
-        if matches!(c.transport, WsTransport::Closed) {
-            // Abandoned while connecting: its events are already queued.
-            return;
+    match WS_CONNECTIONS.lock().unwrap().get_mut(&ws_id) {
+        // Abandoned while connecting: `close()` already fired its error and
+        // close events.
+        Some(c) if matches!(c.transport, WsTransport::Closed) => return,
+        Some(c) => {
+            c.is_closed = true;
+            c.is_open = false;
+            c.close_queued = true;
         }
-        c.is_closed = true;
-        c.is_open = false;
+        // Nothing is left to deliver to.
+        None => return,
     }
     push_ws_event(PendingWsEvent::Error(ws_id, message.to_string()));
     push_ws_event(PendingWsEvent::Close(

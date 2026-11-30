@@ -216,6 +216,9 @@ pub(super) unsafe fn construct(
         BuiltinConstructorIdentity::CloseEvent => {
             return Some(crate::event_target_hook_slots::construct_close_event(args));
         }
+        BuiltinConstructorIdentity::ErrorEvent => {
+            return Some(crate::event_target_hook_slots::construct_error_event(args));
+        }
         BuiltinConstructorIdentity::WebSocket => {
             let arg = |index: usize| {
                 args.get(index)
