@@ -6,8 +6,8 @@
 // lands whole, as does a write to a file descriptor (it has no open). Data node
 // rejects (an iterable given to the callback form included) or an invalid or
 // aborted signal never opens its file, while a signal aborted after the call leaves the
-// submitted request in place. An uncaught exception ends the process the same
-// way as process.exit().
+// submitted request in place. An uncaught exception or an unhandled rejection
+// ends the process the same way as process.exit().
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -63,9 +63,12 @@ if (role === "exit") {
   fs.writeFile(at("uncaught-callback-write"), "U", () => {});
   fs.appendFile(at("uncaught-aborted-append"), "X", { signal: AbortSignal.abort() }, () => {});
   throw new Error("uncaught");
+} else if (role === "reject") {
+  fs.writeFile(at("unhandled-rejection-write"), "R", () => {});
+  void Promise.reject(new Error("unhandled"));
 } else {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "perry-exit-fs-"));
-  for (const r of ["exit", "throw"]) {
+  for (const r of ["exit", "throw", "reject"]) {
     spawnSync(process.execPath, [...process.execArgv, ...process.argv.slice(1)], {
       env: { ...process.env, [ROLE_ENV]: r, [DIR_ENV]: tmp },
       stdio: "ignore",

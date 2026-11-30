@@ -325,17 +325,18 @@ fn perform_effect(mode: f64, path: f64, data: f64, options: f64) -> Result<(), f
     }
 }
 
-/// The longest source node's `fs.promises.writeFile` / `appendFile` writes in
-/// one request; a longer one is written chunk by chunk from JS after the open.
+/// The largest source that node's `fs.promises.writeFile` / `appendFile`
+/// writes in a single request; a larger one is written chunk by chunk from JS
+/// after the open.
 const PROMISE_ONE_REQUEST_BYTES: usize = 512 * 1024;
 
-/// The end of the process (`process.exit()`, a fatal exception) performs the
+/// The end of the process (`process.exit()`, a fatal exit) performs the
 /// operations still parked, in the order they were queued, as libuv's
 /// threadpool finishes the requests already queued. No promise or callback
 /// settles. A write whose later requests node issues from JS gets only its
 /// first one, the open: a source read from JS (an iterable), a `flush: true`
-/// write, or a promise-form source over one request. A source node rejects
-/// is never opened.
+/// write to a path, or a promise-form source over one request. A source that
+/// node rejects is never opened.
 pub(crate) fn perform_parked_at_exit() {
     let scope = crate::gc::RuntimeHandleScope::new();
     let parked: Vec<_> = crate::timer::take_native_turns(perform_deferred_fs_op as *const u8)
@@ -376,7 +377,7 @@ fn perform_at_exit(handle: &crate::gc::RuntimeHandle<'_>) -> Result<(), f64> {
             }
             // Only the promise form reads an iterable; the callback form rejects it.
             None if is_promise_mode(mode)
-                && super::stream::is_write_file_data_source(capture(CAP_DATA)) =>
+                && super::stream::is_write_file_iterable_source(capture(CAP_DATA)) =>
             {
                 true
             }
@@ -395,12 +396,8 @@ fn perform_at_exit(handle: &crate::gc::RuntimeHandle<'_>) -> Result<(), f64> {
     }
 }
 
-/// The open a write starts with: `w` truncates, `a` creates. A file
-/// descriptor has none.
+/// The open a write to a path starts with: `w` truncates, `a` creates.
 fn open_for_write(mode: f64, path: f64, options: f64) {
-    if super::numeric_fd_value(path).is_some() {
-        return;
-    }
     let Some(path) = (unsafe { super::decode_path_value(path) }) else {
         return;
     };

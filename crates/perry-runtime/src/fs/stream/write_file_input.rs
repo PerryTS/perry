@@ -331,11 +331,10 @@ fn fs_read_stream_id(value: f64) -> Option<usize> {
     })
 }
 
-/// Whether `data` is a source writeFile accepts; node rejects anything else
-/// before it opens the file.
-/// A source node's promise-form writeFile reads from JS: a symbol iterable
-/// (`isCustomIterable`). A bare `next` method is rejected before the open.
-pub(crate) fn is_write_file_data_source(data: f64) -> bool {
+/// `data` is a source that node's promise-form writeFile reads from JS: a read
+/// stream or a symbol iterable (`isCustomIterable`). Strings, Buffers and
+/// typed arrays are not; a bare `next` method is rejected before the open.
+pub(crate) fn is_write_file_iterable_source(data: f64) -> bool {
     if fs_read_stream_id(data).is_some() {
         return true;
     }
