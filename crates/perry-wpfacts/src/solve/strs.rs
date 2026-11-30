@@ -378,6 +378,27 @@ impl Model {
         self.run_born(set)
     }
 
+    /// Rule STR-KEYS: the own String keys of a String value (ECMA-262
+    /// 10.4.3.3 [[OwnPropertyKeys]] of a String exotic object: its integer
+    /// indices below its length, then `length`, which is not enumerable,
+    /// 10.4.3.1 / 10.4.3.5 StringGetOwnProperty): each index is ToString
+    /// of an integer, spelled of ASCII digits only (6.1.6.1.20). So the
+    /// keys are the exclusion entry "a String holding no ASCII character
+    /// but a digit" (`EXCL_MARK`), a superset of the index names that
+    /// holds no member name of an intrinsic prototype (each has a letter);
+    /// with `length` the own names (20.1.2.10). Born at run time
+    /// (`run_born`).
+    pub(crate) fn string_own_key_strs(&mut self, length: bool) -> StrSet {
+        let e = !ascii_mask("0123456789");
+        let mut v = vec![self.excl_atom(e, "").expect("a non-empty exclusion")];
+        if length {
+            v.push(self.atom("length"));
+        }
+        v.sort_unstable();
+        let set = self.str_set(&v);
+        self.run_born(set)
+    }
+
     /// May the key node `n` hold a reflective own key
     /// (`reflective_key_strs`)?
     pub(crate) fn key_may_be_reflective(&mut self, n: NodeId) -> bool {
