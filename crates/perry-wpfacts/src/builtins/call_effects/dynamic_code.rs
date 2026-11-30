@@ -69,8 +69,12 @@ pub fn interpreted_code_runs(m: &mut Model) {
     note_global_in_top(m);
     // It reads any built-in object's program fields by name (rule R1).
     m.builtin_fields_interp();
+    // It writes the program's globals, never a realm-declared one: those are
+    // the global object's builtin members (owner rule 2026-11-29), which it
+    // neither rebinds, defines nor deletes (`PROGRAM_GLOBAL_KEY`).
     let gt = m.tok(crate::model::TokKind::Builtin(BuiltinNs::GlobalThis));
-    note_native_write(m, gt, None, "interpreted code may run");
+    let pk = m.atom(crate::PROGRAM_GLOBAL_KEY);
+    note_native_write(m, gt, Some(Key::Named(pk)), "interpreted code may run");
     let r = m.reason("thrown where interpreted code can catch it");
     let thrown = m.thrown;
     // It throws what it holds too.

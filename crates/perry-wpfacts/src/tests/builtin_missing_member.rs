@@ -110,10 +110,21 @@ fn namespace_replaced_chain_is_called() {
     check("Object.__proto__ = { zap: g }; N.zap(o);", false);
 }
 
+/// Interpreted code writes no builtin member, a realm-declared global such as
+/// `Object` included (owner rule 2026-11-29), so
+/// `N.zap` stays absent and the call throws; what it may write is what it is
+/// handed. A direct eval is handed the module scope: it may write `o.field`
+/// itself. A `Function` body runs as global code and sees no module binding.
 #[test]
-fn dynamic_code_keeps_missing_member_open() {
+fn dynamic_code_writes_only_what_it_is_handed() {
     check("eval(process.argv[2]); N.zap(o);", false);
-    check("new Function(process.argv[2])(); N.zap(o);", false);
+    check("new Function(process.argv[2])(); N.zap(o);", true);
+    // A global the realm does not declare is the program's own: interpreted
+    // code holding the global object may replace it.
+    check(
+        "(globalThis as any).P = N; new Function(process.argv[2])(); (globalThis as any).P.zap(o);",
+        false,
+    );
 }
 
 /// A namespace handed to code the program does not see gains no member:
