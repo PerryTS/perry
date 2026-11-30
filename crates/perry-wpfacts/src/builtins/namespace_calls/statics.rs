@@ -628,6 +628,22 @@ pub(in crate::builtins) fn ns_method_inner(
         // declares absent is no method (TypeError); one the program added
         // is the receiver's own field or chain value (`method_on`).
         (_, n) if members::ns_member(ns, n) == Some(None) => {}
+        // The realm's own `node:module.createRequire` called as its value
+        // (`import { createRequire as cr } from "node:module"; cr(p)`, the
+        // perry-cjs support module's `__perry_cjs_support_create_require`;
+        // `const c = M.createRequire; c(p)`): perry-runtime
+        // `module_require.rs` `js_module_create_require`. It reads its
+        // argument as a string or a URL object's own slots (no conversion
+        // protocol runs; any other value throws), ignores `this`, and returns
+        // the require function `make_require` builds over that base: the
+        // program's `require`, the token the HIR's direct call and the devirt
+        // entry give (`gen_rest.rs`, `gen_call.rs`). A call of it resolves
+        // per specifier (`require_by_spec`); its `resolve`, `cache`,
+        // `extensions` and `main` are the loader's (`loads::tok_load`).
+        (BuiltinNs::Module(n), "createRequire") if identified && same_builtin(n, "module") => {
+            let t = m.tok(TokKind::Builtin(BuiltinNs::Require));
+            ret_tok(m, call, t);
+        }
         // A reached call of the native `createHook`: the hook it makes may
         // be enabled, and its `init` (unknown code: createHook is otherwise
         // undeclared) gets every value declared `async_resource`.
