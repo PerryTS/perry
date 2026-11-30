@@ -60,6 +60,49 @@ enum OptionValue {
 
 const BUFFER_SOURCE: &str = "an instance of ArrayBuffer, Buffer, TypedArray, or DataView";
 
+/// `util.inspect(value)`, for the `Received ...` of an `ERR_INVALID_ARG_VALUE`.
+pub(super) unsafe fn inspected(value: f64) -> String {
+    let undefined = f64::from_bits(JSValue::undefined().bits());
+    string_from_jsvalue(perry_runtime::builtins::js_util_inspect(value, undefined).to_bits())
+        .unwrap_or_default()
+}
+
+/// A `Mac`'s `inputEncoding` / `outputEncoding` argument, checked before the
+/// context changes: `None` when it is absent (or, for output, `'buffer'`).
+pub(super) unsafe fn mac_encoding(value: f64, name: &str, output: bool) -> Option<EncodingTag> {
+    if JSValue::from_bits(value.to_bits()).is_undefined() {
+        return None;
+    }
+    perry_runtime::validators::validate_string(value, name);
+    let text = string_from_jsvalue(value.to_bits())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if output && text == "buffer" {
+        return None;
+    }
+    match encoding_tag_from_name(&text) {
+        Some(tag) => Some(tag),
+        None => perry_runtime::validators::throw_invalid_arg_value(
+            name,
+            "is invalid",
+            &inspected(value),
+        ),
+    }
+}
+
+/// node's check of a provider name: non-empty, no NUL byte.
+unsafe fn validate_provider_name(value: f64, name: &str) -> String {
+    let text = string_from_jsvalue(value.to_bits()).unwrap_or_default();
+    if text.is_empty() || text.contains('\0') {
+        perry_runtime::validators::throw_invalid_arg_value(
+            name,
+            "must be non-empty and contain no NUL bytes",
+            &inspected(value),
+        );
+    }
+    text
+}
+
 /// The bytes of an `ArrayBuffer`, `Buffer`, `TypedArray` or `DataView`
 /// (a secret `KeyObject` is a branded Buffer); `None` for anything else.
 pub(super) unsafe fn buffer_source_bytes(value: f64) -> Option<Vec<u8>> {
@@ -83,18 +126,7 @@ unsafe fn validated_arguments(
     options: f64,
 ) -> (String, Vec<u8>, Vec<(&'static MacOption, OptionValue)>) {
     perry_runtime::validators::validate_string(algorithm, "algorithm");
-    let name = string_from_jsvalue(algorithm.to_bits()).unwrap_or_default();
-    if name.is_empty() || name.contains('\0') {
-        let inspected = perry_runtime::builtins::js_util_inspect(
-            algorithm,
-            f64::from_bits(JSValue::undefined().bits()),
-        );
-        perry_runtime::validators::throw_invalid_arg_value(
-            "algorithm",
-            "must be non-empty and contain no NUL bytes",
-            &string_from_jsvalue(inspected.to_bits()).unwrap_or_default(),
-        );
-    }
+    let name = validate_provider_name(algorithm, "algorithm");
     let Some(key_bytes) = buffer_source_bytes(key) else {
         perry_runtime::validators::throw_invalid_arg_type(
             "key",
@@ -119,7 +151,7 @@ unsafe fn validated_arguments(
         let value = match option.kind {
             OptionKind::Utf8 => {
                 perry_runtime::validators::validate_string(field, &property);
-                let text = string_from_jsvalue(bits).unwrap_or_default();
+                let text = validate_provider_name(field, &property);
                 OptionValue::Text(std::ffi::CString::new(text).unwrap_or_default())
             }
             OptionKind::Octets => match buffer_source_bytes(field) {

@@ -623,11 +623,6 @@ fn digest_update(this: f64, kind: DigestKind, data: f64, enc: f64) -> f64 {
     // Validation and string decoding precede the payload borrow. Feeding a
     // digest is native work only, so byte inputs stay in a B1 no-GC scope.
     unsafe { with_hash_update_bytes(passed_args(&args), |bytes| feed(this, kind, bytes)) };
-    // A failed MAC update drops its context; its error is thrown out here.
-    if matches!(kind, DigestKind::Mac) && payload_state(this, kind).is_err() {
-        native_payload::close(this, &MAC_FAMILY);
-        super::mac::throw_openssl_error(("ERR_CRYPTO_OPERATION_FAILED", "MAC update failed"));
-    }
     this
 }
 
@@ -642,7 +637,82 @@ fn throw_finalized(kind: DigestKind) -> ! {
 }
 
 extern "C" fn mac_update_thunk(_c: *const ClosureHeader, this: JsThis, data: f64, enc: f64) -> f64 {
-    digest_update(this.as_f64(), DigestKind::Mac, data, enc)
+    let this = this.as_f64();
+    match payload_state(this, DigestKind::Mac) {
+        Err(PayloadMiss::Foreign) => return UNDEFINED,
+        Err(PayloadMiss::Closed) => throw_finalized(DigestKind::Mac),
+        Ok(()) => {}
+    }
+    unsafe { mac_feed(this, data, enc) };
+    this
+}
+
+/// Feed `data` to an open Mac. A string is decoded per `inputEncoding`, which
+/// is validated first (node ignores it for byte views); a failed provider
+/// update drops the context and throws once no payload is borrowed.
+unsafe fn mac_feed(this: f64, data: f64, enc: f64) {
+    let data = validate_update_data(&[data]);
+    let bytes = match string_from_jsvalue(data.to_bits()) {
+        Some(text) => {
+            let tag = super::mac::mac_encoding(enc, "inputEncoding", false)
+                .unwrap_or(super::util::EncodingTag(0));
+            super::util::decode_string_bytes_with_tag(text.as_bytes(), tag)
+        }
+        None => super::mac::buffer_source_bytes(data).unwrap_or_default(),
+    };
+    feed(this, DigestKind::Mac, &bytes);
+    if payload_state(this, DigestKind::Mac).is_err() {
+        native_payload::close(this, &MAC_FAMILY);
+        super::mac::throw_openssl_error(("ERR_CRYPTO_OPERATION_FAILED", "MAC update failed"));
+    }
+}
+
+/// A Mac tag as `final()` returns it: a Buffer, or encoded per `tag`.
+unsafe fn mac_tag_value(tag_bytes: &[u8], tag: Option<super::util::EncodingTag>) -> f64 {
+    match tag {
+        Some(tag) => super::util::encode_bytes_with_tag(tag_bytes, tag),
+        None => f64::from_bits(
+            JSValue::pointer(super::util::alloc_buffer_from_slice(tag_bytes) as *const u8).bits(),
+        ),
+    }
+}
+
+/// node reports a `write()` / `end()` on a finalized Mac as an `error` event.
+unsafe fn schedule_mac_finalized_error(this: f64) {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let this = scope.root_nanbox_f64(this);
+    let message = "MAC already finalized";
+    let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
+    perry_runtime::node_submodules::register_error_code_pub(msg, "ERR_CRYPTO_MAC_FINALIZED");
+    let error = scope.root_nanbox_f64(perry_runtime::value::js_nanbox_pointer(
+        perry_runtime::error::js_error_new_with_message(msg) as i64,
+    ));
+    let tick =
+        perry_runtime::closure::js_closure_alloc(perry_runtime::fn_info!(mac_error_tick, 0), 2);
+    perry_runtime::closure::js_closure_set_capture_f64(tick, 0, this.get_nanbox_f64());
+    perry_runtime::closure::js_closure_set_capture_f64(tick, 1, error.get_nanbox_f64());
+    perry_runtime::builtins::js_queue_next_tick(tick as i64);
+}
+
+extern "C" fn mac_error_tick(closure: *const ClosureHeader, _this: JsThis) -> f64 {
+    unsafe {
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let this = scope.root_nanbox_f64(perry_runtime::closure::js_closure_get_capture_f64(
+            closure, 0,
+        ));
+        let error = scope.root_nanbox_f64(perry_runtime::closure::js_closure_get_capture_f64(
+            closure, 1,
+        ));
+        let state = native_payload::js_state(this.get_nanbox_f64(), &MAC_FAMILY, false);
+        if !JSValue::from_bits(state.to_bits()).is_pointer() {
+            return UNDEFINED;
+        }
+        let listeners = state_list(state, &listener_key("error"));
+        for cb in scope.root_nanbox_f64_slice(&listeners).iter() {
+            emit_callback1(cb.get_nanbox_f64(), error.get_nanbox_f64());
+        }
+    }
+    UNDEFINED
 }
 
 /// `mac.final(enc?)`: the tag as a Buffer, or encoded. Any later `update` or
@@ -654,10 +724,9 @@ extern "C" fn mac_final_thunk(_c: *const ClosureHeader, this: JsThis, enc: f64) 
         Err(PayloadMiss::Closed) => throw_finalized(DigestKind::Mac),
         Ok(()) => {}
     }
-    let arg = (!is_undefined(enc)).then_some(enc);
-    let encoding = unsafe { super::hash_chain::DigestEncoding::parse(arg) };
+    let encoding = unsafe { super::mac::mac_encoding(enc, "outputEncoding", true) };
     let tag = unsafe { finish(this, DigestKind::Mac, None) }.unwrap_or_default();
-    unsafe { encoding.output(&tag) }
+    unsafe { mac_tag_value(&tag, encoding) }
 }
 
 extern "C" fn hash_digest_thunk(_c: *const ClosureHeader, this: JsThis, enc: f64) -> f64 {
@@ -976,6 +1045,14 @@ fn digest_write(this: f64, kind: DigestKind, chunk: f64, enc: f64) -> f64 {
     if DigestKind::of(this).is_none() || is_undefined(chunk) {
         return UNDEFINED;
     }
+    if matches!(kind, DigestKind::Mac) {
+        if payload_state(this, kind).is_err() {
+            unsafe { schedule_mac_finalized_error(this) };
+            return js_bool(false);
+        }
+        unsafe { mac_feed(this, chunk, enc) };
+        return js_true();
+    }
     let args = [chunk, enc];
     let args = passed_args(&args);
     unsafe { with_hash_update_bytes(args, |bytes| feed(this, kind, bytes)) };
@@ -1008,7 +1085,20 @@ fn digest_end(this: f64, kind: DigestKind, chunk: f64, enc: f64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let this_root = scope.root_nanbox_f64(this);
     let v = JSValue::from_bits(chunk.to_bits());
-    if !v.is_undefined() && !v.is_null() {
+    let mac = matches!(kind, DigestKind::Mac);
+    if mac && payload_state(this, kind).is_err() {
+        // A second `end()` after the stream's own end is a no-op, as in node.
+        let state = native_payload::js_state(this, kind.family(), false);
+        let ended = JSValue::from_bits(state.to_bits()).is_pointer()
+            && unsafe { state_get(state, "ended") }.to_bits() == js_true().to_bits();
+        if !ended {
+            unsafe { schedule_mac_finalized_error(this) };
+        }
+        return this;
+    }
+    if mac && !v.is_undefined() && !v.is_null() {
+        unsafe { mac_feed(this, chunk, enc) };
+    } else if !v.is_undefined() && !v.is_null() {
         let args = [chunk, enc];
         let args = passed_args(&args);
         unsafe {
@@ -1033,6 +1123,11 @@ fn digest_end(this: f64, kind: DigestKind, chunk: f64, enc: f64) -> f64 {
     // node's streams emit no zero-length chunk (a MAC with `outputLength: 0`).
     let chunk = scope.root_nanbox_f64(if digest.is_empty() {
         UNDEFINED
+    } else if mac {
+        let tag = encoding
+            .as_deref()
+            .and_then(|name| super::util::encoding_tag_from_name(&name.to_ascii_lowercase()));
+        unsafe { mac_tag_value(&digest, tag) }
     } else {
         unsafe { digest_value(&digest, encoding.as_deref()) }
     });

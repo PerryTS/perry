@@ -48,6 +48,28 @@ report("zero output", () => crypto.createMac("kmac128", key, { outputLength: 0 }
 report("undefined option", () =>
   crypto.createMac("hmac", key, { digest: "sha256", customization: undefined }).final("hex").length);
 
+// Encodings are validated before the context changes; a byte view ignores one.
+const hmac = () => crypto.createMac("hmac", key, { digest: "sha256" });
+report("inputEncoding latin1", () => hmac().update("abc", "latin1").final("hex"));
+report("inputEncoding utf16le", () => hmac().update("abc", "utf16le").final("hex"));
+report("inputEncoding on bytes", () => hmac().update(Buffer.from("abc"), "nope" as any).final("hex"));
+report("inputEncoding unknown", () => hmac().update("abc", "nope" as any));
+report("inputEncoding type", () => hmac().update("abc", 1 as any));
+report("outputEncoding buffer", () => hmac().final("buffer" as any).length);
+report("outputEncoding utf16le", () => {
+  const tag = hmac().final("utf16le");
+  return [tag.length, tag === Buffer.from(hmac().final()).toString("utf16le")].join(" ");
+});
+report("outputEncoding unknown", () => hmac().final("nope" as any));
+report("outputEncoding type", () => hmac().final(1 as any));
+report("retry after bad outputEncoding", () => {
+  const mac = hmac();
+  try {
+    mac.final("nope" as any);
+  } catch (_e) {}
+  return mac.final("hex");
+});
+
 // Finalization.
 report("final twice", () => {
   const mac = crypto.createMac("hmac", key, { digest: "sha256" });
@@ -77,6 +99,13 @@ report("outputLength type", () => crypto.createMac("hmac", key, { digest: "sha25
 report("outputLength range", () => crypto.createMac("kmac128", key, { outputLength: 2 ** 32 }));
 report("outputLength integer", () => crypto.createMac("kmac128", key, { outputLength: 1.5 }));
 report("unknown MAC", () => crypto.createMac("nope", key));
+report("digest empty", () => crypto.createMac("hmac", key, { digest: "" }));
+report("cipher empty", () => crypto.createMac("cmac", key16, { cipher: "" }));
+try {
+  crypto.createMac("hmac", key, { digest: "sha256\0x" });
+} catch (e: any) {
+  console.log("digest NUL throw", e.name, e.code);
+}
 report("unsupported option", () => crypto.createMac("Poly1305", key, { digest: "sha256" }));
 report("unsupported cipher", () => crypto.createMac("hmac", key, { digest: "sha256", cipher: "aes-128-cbc" }));
 report("missing digest", () => crypto.createMac("HMAC", key));
@@ -93,6 +122,20 @@ const mac = crypto.createMac("hmac", key, { digest: "sha256" });
 console.log("stream:", mac.constructor.name, mac instanceof Transform, Object.keys(mac).join(","),
   typeof mac.write, typeof mac.pipe);
 mac.on("data", (tag: Buffer) => console.log("stream data", tag.toString("hex")));
-mac.on("end", () => console.log("stream end"));
+mac.on("end", () => {
+  console.log("stream end");
+  const encoded = crypto.createMac("hmac", key, { digest: "sha256" });
+  encoded.setEncoding("utf16le");
+  encoded.on("data", (tag: string) => console.log("stream utf16le", tag.length,
+    tag === crypto.createMac("hmac", key, { digest: "sha256" }).update("abc").final("utf16le")));
+  encoded.end("abc");
+});
 mac.write("ab");
 mac.end("c");
+
+setTimeout(() => {
+  const finished = crypto.createMac("hmac", key, { digest: "sha256" });
+  finished.final();
+  finished.on("error", (e: any) => console.log("write after final error", e.code, e.message));
+  console.log("write after final:", finished.write("x"));
+}, 10);

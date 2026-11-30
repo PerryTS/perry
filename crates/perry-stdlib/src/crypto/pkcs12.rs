@@ -2,7 +2,7 @@
 //! key handed to the `KeyObject` representation `createPrivateKey` makes and
 //! its certificates to `X509Certificate`.
 
-use super::mac::buffer_source_bytes;
+use super::mac::{buffer_source_bytes, inspected};
 use super::*;
 
 const BUNDLE: &str = "an instance of ArrayBuffer, TypedArray, DataView, or Buffer";
@@ -22,32 +22,61 @@ unsafe fn validated_arguments(bundle: f64, options: f64) -> (Vec<u8>, Vec<u8>) {
     let passphrase = match object_field_bits(options.to_bits(), b"passphrase") {
         None => Vec::new(),
         Some(bits) if JSValue::from_bits(bits).is_undefined() => Vec::new(),
-        Some(bits) => match string_from_jsvalue(bits) {
-            Some(text) => text.into_bytes(),
-            None => buffer_source_bytes(f64::from_bits(bits)).unwrap_or_else(|| {
-                perry_runtime::validators::throw_invalid_arg_type(
+        Some(bits) => {
+            let value = f64::from_bits(bits);
+            let bytes = match string_from_jsvalue(bits) {
+                Some(text) => text.into_bytes(),
+                None => buffer_source_bytes(value).unwrap_or_else(|| {
+                    perry_runtime::validators::throw_invalid_arg_type(
+                        "options.passphrase",
+                        PASSPHRASE,
+                        value,
+                    )
+                }),
+            };
+            // OpenSSL reads the passphrase as a C string.
+            if bytes.contains(&0) {
+                perry_runtime::validators::throw_invalid_arg_value(
                     "options.passphrase",
-                    PASSPHRASE,
-                    f64::from_bits(bits),
-                )
-            }),
-        },
+                    "must not contain null bytes",
+                    &inspected(value),
+                );
+            }
+            bytes
+        }
     };
     (der, passphrase)
 }
 
+/// The parts of a bundle as the encodings Perry's key and certificate values
+/// are built from: the private key as the string `createPrivateKey` returns
+/// for it, the certificates as DER.
+struct Parts {
+    private_key: Option<String>,
+    certificate_der: Option<Vec<u8>>,
+    additional_der: Vec<Vec<u8>>,
+}
+
+#[cfg(target_os = "wasi")]
+unsafe fn parse(_der: &[u8], _passphrase: &[u8]) -> Parts {
+    perry_runtime::fs::validate::throw_error_with_code(
+        "PKCS#12 parsing is not available on this platform",
+        "ERR_CRYPTO_OPERATION_FAILED",
+    )
+}
+
+#[cfg(not(target_os = "wasi"))]
+use openssl_backend::parse;
+
 #[cfg(not(target_os = "wasi"))]
 mod openssl_backend {
+    use super::Parts;
+
+    unsafe extern "C" {
+        fn ERR_peek_error() -> std::ffi::c_ulong;
+    }
     use openssl_sys as ffi;
     use std::ffi::{c_char, c_long, c_void};
-
-    /// The parts of a bundle as encodings Perry's key and certificate values
-    /// are built from.
-    pub(super) struct Parts {
-        pub(super) private_key_pem: Option<String>,
-        pub(super) certificate_der: Option<Vec<u8>>,
-        pub(super) additional_der: Vec<Vec<u8>>,
-    }
 
     unsafe fn certificate_der(cert: *mut ffi::X509) -> Vec<u8> {
         let len = ffi::i2d_X509(cert, std::ptr::null_mut());
@@ -55,6 +84,28 @@ mod openssl_backend {
         let mut out = der.as_mut_ptr();
         ffi::i2d_X509(cert, &mut out);
         der
+    }
+
+    /// Ed25519 and X25519 keys use Perry's surrogate encodings; every other
+    /// key its PKCS#8 PEM.
+    unsafe fn private_key_text(key: *mut ffi::EVP_PKEY) -> Option<String> {
+        let id = ffi::EVP_PKEY_get_id(key);
+        if id == ffi::EVP_PKEY_ED25519 || id == ffi::EVP_PKEY_X25519 {
+            let mut raw = [0u8; 32];
+            let mut len = raw.len();
+            if ffi::EVP_PKEY_get_raw_private_key(key, raw.as_mut_ptr(), &mut len) != 1 || len != 32
+            {
+                return None;
+            }
+            return Some(if id == ffi::EVP_PKEY_ED25519 {
+                crate::crypto::util::ed25519_private_surrogate(
+                    &ed25519_dalek::SigningKey::from_bytes(&raw),
+                )
+            } else {
+                crate::crypto::util::x25519_private_surrogate(&raw)
+            });
+        }
+        private_key_pem(key)
     }
 
     unsafe fn private_key_pem(key: *mut ffi::EVP_PKEY) -> Option<String> {
@@ -97,13 +148,21 @@ mod openssl_backend {
         let parsed = ffi::PKCS12_parse(p12, pass.as_ptr().cast(), &mut key, &mut cert, &mut ca);
         ffi::PKCS12_free(p12);
         if parsed != 1 {
+            let reason = ffi::ERR_reason_error_string(ERR_peek_error());
+            if !reason.is_null() && std::ffi::CStr::from_ptr(reason).to_bytes() == b"unsupported" {
+                ffi::ERR_clear_error();
+                perry_runtime::fs::validate::throw_error_with_code(
+                    "PKCS#12 bundle uses an unsupported algorithm; it may require the OpenSSL legacy provider",
+                    "ERR_CRYPTO_UNSUPPORTED_OPERATION",
+                );
+            }
             super::super::mac::throw_openssl_error((
                 "ERR_CRYPTO_OPERATION_FAILED",
                 "Failed to parse PKCS#12 structure",
             ));
         }
         let mut parts = Parts {
-            private_key_pem: (!key.is_null()).then(|| private_key_pem(key)).flatten(),
+            private_key: (!key.is_null()).then(|| private_key_text(key)).flatten(),
             certificate_der: (!cert.is_null()).then(|| certificate_der(cert)),
             additional_der: Vec::new(),
         };
@@ -130,7 +189,8 @@ mod openssl_backend {
     }
 }
 
-/// A `KeyObject` of type `private` for `pem`, as `createPrivateKey` makes it.
+/// A `KeyObject` of type `private` for `pem` (or a surrogate), as
+/// `createPrivateKey` makes it.
 unsafe fn private_key_value(pem: &str) -> f64 {
     let ptr = js_string_from_bytes(pem.as_ptr(), pem.len() as u32);
     if let Some(asym_type) = classify_private_key_surrogate(pem) {
@@ -150,20 +210,11 @@ unsafe fn certificate_value(der: &[u8]) -> f64 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_parse_pkcs12(bundle: f64, options: f64) -> f64 {
     let (der, passphrase) = validated_arguments(bundle, options);
-    #[cfg(not(target_os = "wasi"))]
-    let parts = openssl_backend::parse(&der, &passphrase);
-    #[cfg(target_os = "wasi")]
-    {
-        let _ = (der, passphrase);
-        perry_runtime::fs::validate::throw_error_with_code(
-            "PKCS#12 parsing is not available on this platform",
-            "ERR_CRYPTO_OPERATION_FAILED",
-        );
-    }
+    let parts = parse(&der, &passphrase);
     let null = f64::from_bits(JSValue::null().bits());
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let result = scope.root_raw_mut_ptr(perry_runtime::object::js_object_alloc(0, 3));
-    let private_key = scope.root_nanbox_f64(match &parts.private_key_pem {
+    let private_key = scope.root_nanbox_f64(match &parts.private_key {
         Some(pem) => private_key_value(pem),
         None => null,
     });
