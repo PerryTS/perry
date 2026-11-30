@@ -29,7 +29,8 @@ function step2(next: () => void) {
 function step3(next: () => void) {
   const script = path.join(os.tmpdir(), "perry_gap_fork_sock_" + process.pid + ".sh");
   fs.writeFileSync(script, "echo forked\nexit 4\n");
-  const c = fork(script, [], { execPath: "/bin/sh", silent: true });
+  // The parity harness runs node with its own execArgv, which fork() would pass to /bin/sh.
+  const c = fork(script, [], { execPath: "/bin/sh", execArgv: [], silent: true });
   const ev: string[] = [];
   console.log("fork stdio", c.stdin instanceof net.Socket, c.stdout instanceof net.Socket, c.stdio.length, c.stdio[3], (c as any)._closesNeeded);
   c.stdout!.on("data", (d) => ev.push("data:" + String(d).trim()));
@@ -38,9 +39,12 @@ function step3(next: () => void) {
   c.on("exit", (code) => ev.push("exit:" + code));
   c.on("close", (code) => {
     ev.push("close:" + code + " got=" + (c as any)._closesGot);
-    console.log("fork events", ev.sort().join(" "));
-    fs.unlinkSync(script);
-    next();
+    // Node orders a stdio stream's 'close' and the child's 'close' differently by platform.
+    setImmediate(() => {
+      console.log("fork events", ev.sort().join(" "));
+      fs.unlinkSync(script);
+      next();
+    });
   });
 }
 
@@ -53,7 +57,8 @@ function step4() {
   c.on("exit", (code) => ev.push("exit:" + code));
   c.on("close", (code) => {
     ev.push("close:" + code + " got=" + (c as any)._closesGot);
-    console.log("destroy events", ev.sort().join(" "), c.stdout!.destroyed);
+    // Node orders a stdio stream's 'close' and the child's 'close' differently by platform.
+    setImmediate(() => console.log("destroy events", ev.sort().join(" "), c.stdout!.destroyed));
   });
 }
 

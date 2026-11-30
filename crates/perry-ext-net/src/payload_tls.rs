@@ -220,31 +220,33 @@ pub(crate) unsafe fn write_proven(
     bytes: &[u8],
     user: u64,
 ) -> Result<usize, tl::NetError> {
-    let link = window.link;
-    let drive = {
-        let payload = &mut *window.payload;
-        let fields = &mut payload.ext;
-        if let Some(layer) = fields.tls.as_mut() {
-            layer.session.write(bytes);
-            layer.pending.push_back(TlsWrite {
-                user,
-                plain_len: bytes.len(),
-                mark: None,
-            });
-            layer.drive
-        } else if fields.direct_tls.is_some() {
-            fields.held_tls_writes.push((bytes.to_vec(), user));
-            return Ok(fields
-                .held_tls_writes
-                .iter()
-                .map(|write| write.0.len())
-                .sum());
-        } else {
-            return tl::link_write(&mut payload.core, link, bytes, user);
-        }
-    };
-    drive(owner);
-    Ok(queued(link))
+    unsafe {
+        let link = window.link;
+        let drive = {
+            let payload = &mut *window.payload;
+            let fields = &mut payload.ext;
+            if let Some(layer) = fields.tls.as_mut() {
+                layer.session.write(bytes);
+                layer.pending.push_back(TlsWrite {
+                    user,
+                    plain_len: bytes.len(),
+                    mark: None,
+                });
+                layer.drive
+            } else if fields.direct_tls.is_some() {
+                fields.held_tls_writes.push((bytes.to_vec(), user));
+                return Ok(fields
+                    .held_tls_writes
+                    .iter()
+                    .map(|write| write.0.len())
+                    .sum());
+            } else {
+                return tl::link_write(&mut payload.core, link, bytes, user);
+            }
+        };
+        drive(owner);
+        Ok(queued(link))
+    }
 }
 
 pub(crate) fn shutdown(owner: f64, user: u64) -> Result<(), tl::NetError> {

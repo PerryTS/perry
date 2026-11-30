@@ -39,37 +39,41 @@ impl Inventory {
 }
 
 unsafe fn name(value: LLVMValueRef) -> String {
-    let mut n = 0;
-    let p = LLVMGetValueName2(value, &mut n);
-    if n == 0 {
-        return String::new();
+    unsafe {
+        let mut n = 0;
+        let p = LLVMGetValueName2(value, &mut n);
+        if n == 0 {
+            return String::new();
+        }
+        String::from_utf8_lossy(std::slice::from_raw_parts(p.cast::<u8>(), n)).into_owned()
     }
-    String::from_utf8_lossy(std::slice::from_raw_parts(p.cast::<u8>(), n)).into_owned()
 }
 
 unsafe fn metadata(global: LLVMValueRef) -> Result<Option<Value>> {
-    if LLVMIsAGlobalVariable(global).is_null() {
-        return Ok(None);
+    unsafe {
+        if LLVMIsAGlobalVariable(global).is_null() {
+            return Ok(None);
+        }
+        let init = LLVMGetInitializer(global);
+        if init.is_null() || LLVMIsAConstantDataArray(init).is_null() {
+            return Ok(None);
+        }
+        let mut n = 0;
+        let p = LLVMGetAsString(init, &mut n);
+        let bytes = std::slice::from_raw_parts(p.cast::<u8>(), n);
+        if !bytes.starts_with(b"{") {
+            return Ok(None);
+        }
+        let mut bytes = bytes.to_vec();
+        bytes.push(b'}');
+        let Ok(meta) = serde_json::from_slice::<Value>(&bytes) else {
+            return Ok(None);
+        };
+        if meta["marker"] != "PERRY_FALSE_PROOF" {
+            return Ok(None);
+        }
+        Ok(Some(meta))
     }
-    let init = LLVMGetInitializer(global);
-    if init.is_null() || LLVMIsAConstantDataArray(init).is_null() {
-        return Ok(None);
-    }
-    let mut n = 0;
-    let p = LLVMGetAsString(init, &mut n);
-    let bytes = std::slice::from_raw_parts(p.cast::<u8>(), n);
-    if !bytes.starts_with(b"{") {
-        return Ok(None);
-    }
-    let mut bytes = bytes.to_vec();
-    bytes.push(b'}');
-    let Ok(meta) = serde_json::from_slice::<Value>(&bytes) else {
-        return Ok(None);
-    };
-    if meta["marker"] != "PERRY_FALSE_PROOF" {
-        return Ok(None);
-    }
-    Ok(Some(meta))
 }
 
 fn origin(meta: &Value) -> Result<(String, u64)> {
@@ -85,73 +89,77 @@ fn origin(meta: &Value) -> Result<(String, u64)> {
 }
 
 unsafe fn rewrite(module: LLVMModuleRef) -> Result<()> {
-    let context = LLVMGetModuleContext(module);
-    let builder = LLVMCreateBuilderInContext(context);
-    // Dispose the LLVM builder even when an unsupported operand rejects the compile.
-    let result = rewrite_with(module, builder);
-    LLVMDisposeBuilder(builder);
-    result
+    unsafe {
+        let context = LLVMGetModuleContext(module);
+        let builder = LLVMCreateBuilderInContext(context);
+        // Dispose the LLVM builder even when an unsupported operand rejects the compile.
+        let result = rewrite_with(module, builder);
+        LLVMDisposeBuilder(builder);
+        result
+    }
 }
 
 unsafe fn rewrite_with(module: LLVMModuleRef, builder: LLVMBuilderRef) -> Result<()> {
-    let mut ordinal = 0;
-    let mut function = LLVMGetFirstFunction(module);
-    while !function.is_null() {
-        let body = name(function);
-        let mut block = LLVMGetFirstBasicBlock(function);
-        while !block.is_null() {
-            let mut call = LLVMGetFirstInstruction(block);
-            while !call.is_null() {
-                let next = LLVMGetNextInstruction(call);
-                if !LLVMIsACallInst(call).is_null() || !LLVMIsAInvokeInst(call).is_null() {
-                    let mut callee = LLVMGetCalledValue(call);
-                    let mut first = 0;
-                    let mut count = LLVMGetNumArgOperands(call);
-                    if name(callee).starts_with("llvm.experimental.gc.statepoint") {
-                        callee = LLVMGetOperand(call, 2);
-                        count = LLVMConstIntGetZExtValue(LLVMGetOperand(call, 3)) as u32;
-                        first = 5;
+    unsafe {
+        let mut ordinal = 0;
+        let mut function = LLVMGetFirstFunction(module);
+        while !function.is_null() {
+            let body = name(function);
+            let mut block = LLVMGetFirstBasicBlock(function);
+            while !block.is_null() {
+                let mut call = LLVMGetFirstInstruction(block);
+                while !call.is_null() {
+                    let next = LLVMGetNextInstruction(call);
+                    if !LLVMIsACallInst(call).is_null() || !LLVMIsAInvokeInst(call).is_null() {
+                        let mut callee = LLVMGetCalledValue(call);
+                        let mut first = 0;
+                        let mut count = LLVMGetNumArgOperands(call);
+                        if name(callee).starts_with("llvm.experimental.gc.statepoint") {
+                            callee = LLVMGetOperand(call, 2);
+                            count = LLVMConstIntGetZExtValue(LLVMGetOperand(call, 3)) as u32;
+                            first = 5;
+                        }
+                        if matches!(
+                            name(callee).as_str(),
+                            "perry_verify_facts_field"
+                                | "perry_verify_facts_call"
+                                | "perry_verify_facts_call_miss"
+                                | "perry_verify_facts_miss"
+                                | "perry_verify_facts_record_identity"
+                                | "perry_verify_facts_record_array"
+                                | "perry_verify_facts_entry"
+                                | "perry_verify_facts_families"
+                                | "perry_verify_facts_family_observed"
+                                | "perry_verify_facts_life_dead"
+                                | "perry_verify_facts_life_arg_dead"
+                        ) {
+                            let pointer_index = first + count - 2;
+                            let pointer = LLVMGetOperand(call, pointer_index);
+                            let copy = json!({"body":body,"instruction":ordinal});
+                            let mut rewrite = Copy {
+                                module,
+                                builder,
+                                copy: &copy,
+                                ordinal,
+                                leaf: 0,
+                            };
+                            let (pointer, length) =
+                                rewrite.operand(pointer, call, 0).with_context(|| {
+                                    format!("diagnostic copy in {body}, call {ordinal}")
+                                })?;
+                            LLVMSetOperand(call, pointer_index, pointer);
+                            LLVMSetOperand(call, pointer_index + 1, length);
+                            ordinal += 1;
+                        }
                     }
-                    if matches!(
-                        name(callee).as_str(),
-                        "perry_verify_facts_field"
-                            | "perry_verify_facts_call"
-                            | "perry_verify_facts_call_miss"
-                            | "perry_verify_facts_miss"
-                            | "perry_verify_facts_record_identity"
-                            | "perry_verify_facts_record_array"
-                            | "perry_verify_facts_entry"
-                            | "perry_verify_facts_families"
-                            | "perry_verify_facts_family_observed"
-                            | "perry_verify_facts_life_dead"
-                            | "perry_verify_facts_life_arg_dead"
-                    ) {
-                        let pointer_index = first + count - 2;
-                        let pointer = LLVMGetOperand(call, pointer_index);
-                        let copy = json!({"body":body,"instruction":ordinal});
-                        let mut rewrite = Copy {
-                            module,
-                            builder,
-                            copy: &copy,
-                            ordinal,
-                            leaf: 0,
-                        };
-                        let (pointer, length) =
-                            rewrite.operand(pointer, call, 0).with_context(|| {
-                                format!("diagnostic copy in {body}, call {ordinal}")
-                            })?;
-                        LLVMSetOperand(call, pointer_index, pointer);
-                        LLVMSetOperand(call, pointer_index + 1, length);
-                        ordinal += 1;
-                    }
+                    call = next;
                 }
-                call = next;
+                block = LLVMGetNextBasicBlock(block);
             }
-            block = LLVMGetNextBasicBlock(block);
+            function = LLVMGetNextFunction(function);
         }
-        function = LLVMGetNextFunction(function);
+        Ok(())
     }
-    Ok(())
 }
 
 struct Copy<'a> {
@@ -169,65 +177,68 @@ impl Copy<'_> {
         before: LLVMValueRef,
         depth: usize,
     ) -> Result<(LLVMValueRef, LLVMValueRef)> {
-        if depth > 128 {
-            bail!("cyclic or excessively nested diagnostic metadata operand");
-        }
-        let context = LLVMGetModuleContext(self.module);
-        let i64t = LLVMInt64TypeInContext(context);
-        if !LLVMIsAConstantExpr(pointer).is_null()
-            && LLVMGetConstOpcode(pointer) == LLVMOpcode::LLVMPtrToInt
-        {
-            let global = LLVMGetOperand(pointer, 0);
-            let mut meta =
-                metadata(global)?.context("metadata pointer does not name static UTF-8")?;
-            let (module, emission) = origin(&meta)?;
-            meta["copy"]["lowered"] = self.copy.clone();
-            let mut bytes = serde_json::to_vec(&meta)?;
-            bytes.pop();
-            let init = LLVMConstStringInContext2(context, bytes.as_ptr().cast(), bytes.len(), 1);
-            let symbol = std::ffi::CString::new(format!(
-                "__perry_verify_copy_{}_{}",
-                self.ordinal, self.leaf
-            ))?;
-            self.leaf += 1;
-            let copy = LLVMAddGlobal(self.module, LLVMTypeOf(init), symbol.as_ptr());
-            LLVMSetInitializer(copy, init);
-            LLVMSetGlobalConstant(copy, 1);
-            LLVMSetLinkage(copy, LLVMLinkage::LLVMPrivateLinkage);
-            LLVMSetAlignment(copy, 1);
-            crate::verify_facts::emitted(&module, emission, meta["copy"].clone());
-            return Ok((
-                LLVMConstPtrToInt(copy, i64t),
-                LLVMConstInt(i64t, bytes.len() as u64, 0),
-            ));
-        }
-        if !LLVMIsAPHINode(pointer).is_null() {
-            let block = LLVMGetInstructionParent(pointer);
-            let insert = LLVMGetFirstInstruction(block);
-            LLVMPositionBuilderBefore(self.builder, insert);
-            let p = LLVMBuildPhi(self.builder, i64t, c"verify.copy".as_ptr());
-            let n = LLVMBuildPhi(self.builder, i64t, c"verify.copy.len".as_ptr());
-            for i in 0..LLVMCountIncoming(pointer) {
-                let incoming = LLVMGetIncomingValue(pointer, i);
-                let mut predecessor = LLVMGetIncomingBlock(pointer, i);
-                let end = LLVMGetBasicBlockTerminator(predecessor);
-                let (mut ip, mut il) = self.operand(incoming, end, depth + 1)?;
-                LLVMAddIncoming(p, &mut ip, &mut predecessor, 1);
-                LLVMAddIncoming(n, &mut il, &mut predecessor, 1);
+        unsafe {
+            if depth > 128 {
+                bail!("cyclic or excessively nested diagnostic metadata operand");
             }
-            return Ok((p, n));
+            let context = LLVMGetModuleContext(self.module);
+            let i64t = LLVMInt64TypeInContext(context);
+            if !LLVMIsAConstantExpr(pointer).is_null()
+                && LLVMGetConstOpcode(pointer) == LLVMOpcode::LLVMPtrToInt
+            {
+                let global = LLVMGetOperand(pointer, 0);
+                let mut meta =
+                    metadata(global)?.context("metadata pointer does not name static UTF-8")?;
+                let (module, emission) = origin(&meta)?;
+                meta["copy"]["lowered"] = self.copy.clone();
+                let mut bytes = serde_json::to_vec(&meta)?;
+                bytes.pop();
+                let init =
+                    LLVMConstStringInContext2(context, bytes.as_ptr().cast(), bytes.len(), 1);
+                let symbol = std::ffi::CString::new(format!(
+                    "__perry_verify_copy_{}_{}",
+                    self.ordinal, self.leaf
+                ))?;
+                self.leaf += 1;
+                let copy = LLVMAddGlobal(self.module, LLVMTypeOf(init), symbol.as_ptr());
+                LLVMSetInitializer(copy, init);
+                LLVMSetGlobalConstant(copy, 1);
+                LLVMSetLinkage(copy, LLVMLinkage::LLVMPrivateLinkage);
+                LLVMSetAlignment(copy, 1);
+                crate::verify_facts::emitted(&module, emission, meta["copy"].clone());
+                return Ok((
+                    LLVMConstPtrToInt(copy, i64t),
+                    LLVMConstInt(i64t, bytes.len() as u64, 0),
+                ));
+            }
+            if !LLVMIsAPHINode(pointer).is_null() {
+                let block = LLVMGetInstructionParent(pointer);
+                let insert = LLVMGetFirstInstruction(block);
+                LLVMPositionBuilderBefore(self.builder, insert);
+                let p = LLVMBuildPhi(self.builder, i64t, c"verify.copy".as_ptr());
+                let n = LLVMBuildPhi(self.builder, i64t, c"verify.copy.len".as_ptr());
+                for i in 0..LLVMCountIncoming(pointer) {
+                    let incoming = LLVMGetIncomingValue(pointer, i);
+                    let mut predecessor = LLVMGetIncomingBlock(pointer, i);
+                    let end = LLVMGetBasicBlockTerminator(predecessor);
+                    let (mut ip, mut il) = self.operand(incoming, end, depth + 1)?;
+                    LLVMAddIncoming(p, &mut ip, &mut predecessor, 1);
+                    LLVMAddIncoming(n, &mut il, &mut predecessor, 1);
+                }
+                return Ok((p, n));
+            }
+            if !LLVMIsASelectInst(pointer).is_null() {
+                let cond = LLVMGetOperand(pointer, 0);
+                let (ap, an) = self.operand(LLVMGetOperand(pointer, 1), before, depth + 1)?;
+                let (bp, bn) = self.operand(LLVMGetOperand(pointer, 2), before, depth + 1)?;
+                LLVMPositionBuilderBefore(self.builder, before);
+                return Ok((
+                    LLVMBuildSelect(self.builder, cond, ap, bp, c"verify.copy".as_ptr()),
+                    LLVMBuildSelect(self.builder, cond, an, bn, c"verify.copy.len".as_ptr()),
+                ));
+            }
+            bail!("unsupported diagnostic metadata operand; refusing an unchecked copy")
         }
-        if !LLVMIsASelectInst(pointer).is_null() {
-            let cond = LLVMGetOperand(pointer, 0);
-            let (ap, an) = self.operand(LLVMGetOperand(pointer, 1), before, depth + 1)?;
-            let (bp, bn) = self.operand(LLVMGetOperand(pointer, 2), before, depth + 1)?;
-            LLVMPositionBuilderBefore(self.builder, before);
-            return Ok((
-                LLVMBuildSelect(self.builder, cond, ap, bp, c"verify.copy".as_ptr()),
-                LLVMBuildSelect(self.builder, cond, an, bn, c"verify.copy.len".as_ptr()),
-            ));
-        }
-        bail!("unsupported diagnostic metadata operand; refusing an unchecked copy")
     }
 }
 
