@@ -61,12 +61,12 @@ pub(crate) fn construct(args: &[f64]) -> f64 {
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let event_type = scope.root_nanbox_f64(args[0]);
+    let options = scope.root_nanbox_f64(args.get(1).copied().unwrap_or(undefined_value()));
     let event_type = scope.root_string_ptr(super::message_event::dom_string(
         event_type.get_nanbox_f64(),
         "CloseEvent",
         "type",
     ));
-    let options = scope.root_nanbox_f64(args.get(1).copied().unwrap_or(undefined_value()));
     if !crate::collection_iter::is_null_or_undefined(options.get_nanbox_f64())
         && !is_entry_object(options.get_nanbox_f64())
     {
