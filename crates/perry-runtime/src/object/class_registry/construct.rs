@@ -984,6 +984,7 @@ pub unsafe extern "C" fn js_new_function_construct_with_new_target(
                     identity,
                     BuiltinConstructorIdentity::MessageEvent
                         | BuiltinConstructorIdentity::CloseEvent
+                        | BuiltinConstructorIdentity::ErrorEvent
                 );
             let proto = if deferred {
                 None

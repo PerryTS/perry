@@ -197,6 +197,7 @@ pub(crate) fn infer_decl_type(
                             | "CustomEvent"
                             | "MessageEvent"
                             | "CloseEvent"
+                            | "ErrorEvent"
                             | "DOMException"
                     ) {
                         ty = Type::Named(class_name.to_string());

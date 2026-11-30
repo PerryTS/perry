@@ -33,6 +33,7 @@ const STDLIB_STUB_SYMBOLS: &[&str] = &[
     // WebSocket
     "js_ws_connect",
     "js_ws_connect_start",
+    "js_ws_install",
     "js_ws_send",
     "js_ws_send_value",
     "js_ws_send_value_client_i64",

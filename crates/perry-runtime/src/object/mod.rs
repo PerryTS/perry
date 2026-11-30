@@ -342,6 +342,7 @@ mod util_types;
 pub(crate) mod view_brand;
 mod weakref_proto_thunks;
 mod websocket_global;
+pub(crate) use websocket_global::js_web_socket_new;
 mod with_env;
 // Issue #1103 follow-up: behavior-preserving split of the residual top-level
 // helpers that lived directly in `object/mod.rs`.

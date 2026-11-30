@@ -290,10 +290,10 @@ fn receive_upgrade(id: i64, plaintext: &[u8]) {
         };
         upgrade
             .receive(plaintext)
-            .map(|done| done.map(|u| u.leftover))
+            .map(|done| done.map(|u| (u.leftover, u.protocol)))
     });
     match outcome {
-        Some(Ok(Some(leftover))) => adopt(id, leftover),
+        Some(Ok(Some((leftover, protocol)))) => adopt(id, leftover, protocol),
         Some(Ok(None)) => {}
         Some(Err(e)) => fail(id, &e.message),
         None => {}
@@ -301,7 +301,7 @@ fn receive_upgrade(id: i64, plaintext: &[u8]) {
 }
 
 /// The handshake succeeded: hand the connection to the protocol layer.
-fn adopt(id: i64, leftover: Vec<u8>) {
+fn adopt(id: i64, leftover: Vec<u8>, protocol: Option<String>) {
     let ws_id = with_client(id, |client| {
         client.upgrade = None;
         client.adopted = true;
@@ -311,7 +311,11 @@ fn adopt(id: i64, leftover: Vec<u8>) {
     // `register_turnloop_client` would allocate a *second* JS id; this
     // connection already has one, handed out synchronously by `connect` so
     // listeners could be registered while it was still connecting.
-    let queued = crate::attach_turnloop_client(ws_id, id);
+    let Some(queued) = crate::attach_turnloop_client(ws_id, id) else {
+        destroy(id);
+        return;
+    };
+    crate::connection_protocol(ws_id, protocol);
     // `'open'` is queued BEFORE the leftover is decoded: a message the server
     // pipelined behind its `101` would otherwise reach the pump ahead of the
     // event that says the socket is open.
