@@ -154,11 +154,13 @@ pub fn emit_warning(message: &str, type_name: &str) {
 /// # Safety
 /// All strings must live for the process lifetime. Use C string literals.
 pub unsafe fn warn_stub(name: &'static CStr, reason: &'static CStr, issue: Option<&'static CStr>) {
-    perry_stub_warn_ffi(
-        name.as_ptr(),
-        reason.as_ptr(),
-        issue.map_or(std::ptr::null(), CStr::as_ptr),
-    )
+    unsafe {
+        perry_stub_warn_ffi(
+            name.as_ptr(),
+            reason.as_ptr(),
+            issue.map_or(std::ptr::null(), CStr::as_ptr),
+        )
+    }
 }
 
 /// Borrow the raw bytes of a `Buffer` or `TypedArray` value. Returns

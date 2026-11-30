@@ -1,0 +1,1 @@
+- **SNAP image links no longer leak `PERRY_EXTRA_LINK_ARGS`.** When the B0 or B1 link of an image run (`PERRY_SNAP_IMAGE_RUN`) fails, the image section flag is removed from `PERRY_EXTRA_LINK_ARGS` again, so a later link in the same process does not inherit it.

@@ -12,11 +12,13 @@ unsafe extern "C" fn exit_callback(
     results: *mut u64,
     _: usize,
 ) -> i32 {
-    if context == 1 {
-        return 1;
-    } // A user-defined JS override returns normally.
-    *results = *args;
-    perry_abi::wasi::IMPORT_EXIT
+    unsafe {
+        if context == 1 {
+            return 1;
+        } // A user-defined JS override returns normally.
+        *results = *args;
+        perry_abi::wasi::IMPORT_EXIT
+    }
 }
 #[test]
 fn exit_unwinds_before_next_instruction_and_preserves_unsigned_status() {
