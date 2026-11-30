@@ -57,72 +57,78 @@ pub(crate) fn apply(module: &Module<'_>, effective_target: &str) -> usize {
 }
 
 unsafe fn has_marker(f: LLVMValueRef) -> bool {
-    let attr = LLVMGetStringAttributeAtIndex(
-        f,
-        llvm_sys::LLVMAttributeFunctionIndex,
-        FUNCTION_ATTR.as_ptr().cast(),
-        FUNCTION_ATTR.len() as u32,
-    );
-    !attr.is_null()
+    unsafe {
+        let attr = LLVMGetStringAttributeAtIndex(
+            f,
+            llvm_sys::LLVMAttributeFunctionIndex,
+            FUNCTION_ATTR.as_ptr().cast(),
+            FUNCTION_ATTR.len() as u32,
+        );
+        !attr.is_null()
+    }
 }
 
 unsafe fn rewrite_module(m: LLVMModuleRef) -> usize {
-    let ctx = LLVMGetModuleContext(m);
-    let i64t = LLVMInt64TypeInContext(ctx);
-    let table_ty = LLVMArrayType2(i64t, TABLE.len() as u64);
-    let invariant_kind = LLVMGetMDKindIDInContext(ctx, c"invariant.load".as_ptr(), 14);
-    let empty_node = LLVMMDNodeInContext2(ctx, std::ptr::null_mut(), 0);
-    let empty_node = LLVMMetadataAsValue(ctx, empty_node);
-    let builder = LLVMCreateBuilderInContext(ctx);
-    let mut table: LLVMValueRef = std::ptr::null_mut();
-    let mut entries: Vec<LLVMValueRef> = vec![std::ptr::null_mut(); TABLE.len()];
-    let mut rewritten = 0usize;
-    let mut f = LLVMGetFirstFunction(m);
-    while !f.is_null() {
-        if LLVMCountBasicBlocks(f) > 0 && has_marker(f) {
-            let mut bb = LLVMGetFirstBasicBlock(f);
-            while !bb.is_null() {
-                let mut inst = LLVMGetFirstInstruction(bb);
-                while !inst.is_null() {
-                    for idx in rewritable_operands(inst) {
-                        let op = LLVMGetOperand(inst, idx);
-                        let Some(k) = table_operand(op, i64t) else {
-                            continue;
-                        };
-                        if table.is_null() {
-                            table = table_global(m, table_ty);
+    unsafe {
+        let ctx = LLVMGetModuleContext(m);
+        let i64t = LLVMInt64TypeInContext(ctx);
+        let table_ty = LLVMArrayType2(i64t, TABLE.len() as u64);
+        let invariant_kind = LLVMGetMDKindIDInContext(ctx, c"invariant.load".as_ptr(), 14);
+        let empty_node = LLVMMDNodeInContext2(ctx, std::ptr::null_mut(), 0);
+        let empty_node = LLVMMetadataAsValue(ctx, empty_node);
+        let builder = LLVMCreateBuilderInContext(ctx);
+        let mut table: LLVMValueRef = std::ptr::null_mut();
+        let mut entries: Vec<LLVMValueRef> = vec![std::ptr::null_mut(); TABLE.len()];
+        let mut rewritten = 0usize;
+        let mut f = LLVMGetFirstFunction(m);
+        while !f.is_null() {
+            if LLVMCountBasicBlocks(f) > 0 && has_marker(f) {
+                let mut bb = LLVMGetFirstBasicBlock(f);
+                while !bb.is_null() {
+                    let mut inst = LLVMGetFirstInstruction(bb);
+                    while !inst.is_null() {
+                        for idx in rewritable_operands(inst) {
+                            let op = LLVMGetOperand(inst, idx);
+                            let Some(k) = table_operand(op, i64t) else {
+                                continue;
+                            };
+                            if table.is_null() {
+                                table = table_global(m, table_ty);
+                            }
+                            if entries[k].is_null() {
+                                let mut gep_idx =
+                                    [LLVMConstInt(i64t, 0, 0), LLVMConstInt(i64t, k as u64, 0)];
+                                entries[k] =
+                                    LLVMConstInBoundsGEP2(table_ty, table, gep_idx.as_mut_ptr(), 2);
+                            }
+                            LLVMPositionBuilderBefore(builder, inst);
+                            let load = LLVMBuildLoad2(builder, i64t, entries[k], c"".as_ptr());
+                            LLVMSetAlignment(load, 8);
+                            LLVMSetMetadata(load, invariant_kind, empty_node);
+                            LLVMSetOperand(inst, idx, load);
+                            rewritten += 1;
                         }
-                        if entries[k].is_null() {
-                            let mut gep_idx =
-                                [LLVMConstInt(i64t, 0, 0), LLVMConstInt(i64t, k as u64, 0)];
-                            entries[k] =
-                                LLVMConstInBoundsGEP2(table_ty, table, gep_idx.as_mut_ptr(), 2);
-                        }
-                        LLVMPositionBuilderBefore(builder, inst);
-                        let load = LLVMBuildLoad2(builder, i64t, entries[k], c"".as_ptr());
-                        LLVMSetAlignment(load, 8);
-                        LLVMSetMetadata(load, invariant_kind, empty_node);
-                        LLVMSetOperand(inst, idx, load);
-                        rewritten += 1;
+                        inst = LLVMGetNextInstruction(inst);
                     }
-                    inst = LLVMGetNextInstruction(inst);
+                    bb = LLVMGetNextBasicBlock(bb);
                 }
-                bb = LLVMGetNextBasicBlock(bb);
             }
+            f = LLVMGetNextFunction(f);
         }
-        f = LLVMGetNextFunction(f);
+        LLVMDisposeBuilder(builder);
+        rewritten
     }
-    LLVMDisposeBuilder(builder);
-    rewritten
 }
 
 /// The table entry an operand names: an `i64` constant integer whose value is
 /// in the table.
 unsafe fn table_operand(op: LLVMValueRef, i64t: LLVMTypeRef) -> Option<usize> {
-    if op.is_null() || LLVMIsAConstantInt(op).is_null() || LLVMTypeOf(op) != i64t {
-        return None;
+    unsafe {
+        if op.is_null() || LLVMIsAConstantInt(op).is_null() || LLVMTypeOf(op) != i64t {
+            return None;
+        }
+        table_index(LLVMConstIntGetZExtValue(op))
     }
-    table_index(LLVMConstIntGetZExtValue(op))
 }
 
 /// Operand indices of `inst` that may hold a table value: both operands of an
@@ -132,63 +138,69 @@ unsafe fn table_operand(op: LLVMValueRef, i64t: LLVMTypeRef) -> Option<usize> {
 /// bundle (`gc-live`, `deopt`), never an intrinsic's argument (an `immarg`
 /// must stay a constant), never a phi's incoming value or a switch case.
 unsafe fn rewritable_operands(inst: LLVMValueRef) -> std::ops::Range<u32> {
-    match LLVMGetInstructionOpcode(inst) {
-        LLVMOpcode::LLVMAdd
-        | LLVMOpcode::LLVMSub
-        | LLVMOpcode::LLVMAnd
-        | LLVMOpcode::LLVMOr
-        | LLVMOpcode::LLVMXor
-        | LLVMOpcode::LLVMICmp => 0..2,
-        LLVMOpcode::LLVMGetElementPtr => 1..LLVMGetNumOperands(inst) as u32,
-        LLVMOpcode::LLVMSelect => 1..3,
-        LLVMOpcode::LLVMStore => 0..1,
-        LLVMOpcode::LLVMCall | LLVMOpcode::LLVMInvoke => call_arguments(inst),
-        _ => 0..0,
+    unsafe {
+        match LLVMGetInstructionOpcode(inst) {
+            LLVMOpcode::LLVMAdd
+            | LLVMOpcode::LLVMSub
+            | LLVMOpcode::LLVMAnd
+            | LLVMOpcode::LLVMOr
+            | LLVMOpcode::LLVMXor
+            | LLVMOpcode::LLVMICmp => 0..2,
+            LLVMOpcode::LLVMGetElementPtr => 1..LLVMGetNumOperands(inst) as u32,
+            LLVMOpcode::LLVMSelect => 1..3,
+            LLVMOpcode::LLVMStore => 0..1,
+            LLVMOpcode::LLVMCall | LLVMOpcode::LLVMInvoke => call_arguments(inst),
+            _ => 0..0,
+        }
     }
 }
 
 unsafe fn call_arguments(inst: LLVMValueRef) -> std::ops::Range<u32> {
-    let callee = LLVMGetCalledValue(inst);
-    if callee.is_null() || !LLVMIsAInlineAsm(callee).is_null() {
-        return 0..0;
+    unsafe {
+        let callee = LLVMGetCalledValue(inst);
+        if callee.is_null() || !LLVMIsAInlineAsm(callee).is_null() {
+            return 0..0;
+        }
+        let args = LLVMGetNumArgOperands(inst);
+        if LLVMIsAFunction(callee).is_null() {
+            return 0..args;
+        }
+        if LLVMGetIntrinsicID(callee) == 0 {
+            return 0..args;
+        }
+        // `gc.statepoint(i64 id, i32 patch, ptr target, i32 n, i32 flags,
+        // <n call args>, i32 0, i32 0)`: only the wrapped call's arguments.
+        let mut len = 0usize;
+        let name = LLVMGetValueName2(callee, &mut len);
+        let name = std::slice::from_raw_parts(name.cast::<u8>(), len);
+        if !name.starts_with(b"llvm.experimental.gc.statepoint") || args < 5 {
+            return 0..0;
+        }
+        let n = LLVMGetOperand(inst, 3);
+        if LLVMIsAConstantInt(n).is_null() {
+            return 0..0;
+        }
+        let n = LLVMConstIntGetZExtValue(n) as u32;
+        5..(5 + n).min(args)
     }
-    let args = LLVMGetNumArgOperands(inst);
-    if LLVMIsAFunction(callee).is_null() {
-        return 0..args;
-    }
-    if LLVMGetIntrinsicID(callee) == 0 {
-        return 0..args;
-    }
-    // `gc.statepoint(i64 id, i32 patch, ptr target, i32 n, i32 flags,
-    // <n call args>, i32 0, i32 0)`: only the wrapped call's arguments.
-    let mut len = 0usize;
-    let name = LLVMGetValueName2(callee, &mut len);
-    let name = std::slice::from_raw_parts(name.cast::<u8>(), len);
-    if !name.starts_with(b"llvm.experimental.gc.statepoint") || args < 5 {
-        return 0..0;
-    }
-    let n = LLVMGetOperand(inst, 3);
-    if LLVMIsAConstantInt(n).is_null() {
-        return 0..0;
-    }
-    let n = LLVMConstIntGetZExtValue(n) as u32;
-    5..(5 + n).min(args)
 }
 
 /// The module's declaration of the table, added on first use:
 /// `@PERRY_NANBOX_OPERANDS = external hidden constant [N x i64], align 8`.
 unsafe fn table_global(m: LLVMModuleRef, table_ty: LLVMTypeRef) -> LLVMValueRef {
-    let name = std::ffi::CString::new(TABLE_SYMBOL).expect("symbol has no NUL");
-    let existing = LLVMGetNamedGlobal(m, name.as_ptr());
-    if !existing.is_null() {
-        return existing;
+    unsafe {
+        let name = std::ffi::CString::new(TABLE_SYMBOL).expect("symbol has no NUL");
+        let existing = LLVMGetNamedGlobal(m, name.as_ptr());
+        if !existing.is_null() {
+            return existing;
+        }
+        let g = LLVMAddGlobal(m, table_ty, name.as_ptr());
+        LLVMSetLinkage(g, llvm_sys::LLVMLinkage::LLVMExternalLinkage);
+        LLVMSetVisibility(g, llvm_sys::LLVMVisibility::LLVMHiddenVisibility);
+        LLVMSetGlobalConstant(g, 1);
+        LLVMSetAlignment(g, 8);
+        g
     }
-    let g = LLVMAddGlobal(m, table_ty, name.as_ptr());
-    LLVMSetLinkage(g, llvm_sys::LLVMLinkage::LLVMExternalLinkage);
-    LLVMSetVisibility(g, llvm_sys::LLVMVisibility::LLVMHiddenVisibility);
-    LLVMSetGlobalConstant(g, 1);
-    LLVMSetAlignment(g, 8);
-    g
 }
 
 #[cfg(test)]
