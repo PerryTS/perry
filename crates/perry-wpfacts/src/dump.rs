@@ -341,6 +341,15 @@ pub fn dump_text(pf: &ProgramFacts) -> String {
         let v = match &st.verdict {
             Verdict::OwnLength => "native:own-length".to_string(),
             Verdict::NativeMember => "native:member".to_string(),
+            Verdict::HostMember { nullable } => {
+                format!("host:member{}", if *nullable { "?" } else { "" })
+            }
+            Verdict::HostGet { nullable } => {
+                format!("host:get{}", if *nullable { "?" } else { "" })
+            }
+            Verdict::HostSet { nullable } => {
+                format!("host:set{}", if *nullable { "?" } else { "" })
+            }
             Verdict::T0Mono => "T0".to_string(),
             Verdict::T0Set => "T0set".to_string(),
             Verdict::E0 => "E0".to_string(),

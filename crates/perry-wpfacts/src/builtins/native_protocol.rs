@@ -1771,7 +1771,7 @@ pub fn cjs_linked(m: &mut Model) -> NodeId {
     linked
 }
 
-pub(super) fn anon_tmpl(m: &mut Model, what: &'static str) -> Tok {
+pub(crate) fn anon_tmpl(m: &mut Model, what: &'static str) -> Tok {
     anon_tmpl_kind(m, what, false)
 }
 
@@ -1874,6 +1874,7 @@ pub fn sentinel_user_global(m: &Model, name: &str) -> bool {
     global_user_key(m, name)
         && !matches!(name, "resolve" | "reject" | "fromAsync")
         && super::host_of(BuiltinNs::Other, name, true).is_none()
+        && !crate::host::effects::console_sentinel(name)
 }
 
 /// A global function the realm declares (`fetch`, `setTimeout`), stored

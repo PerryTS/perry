@@ -81,6 +81,7 @@ pub(crate) use effects::{
     declared_receiver_method, declared_static, declared_super_construct, run_construct,
     run_function, run_member, run_native, run_super_construct,
 };
+pub(crate) use effects::{getter_load, interpretable};
 pub(crate) use intrinsic::family::{declared_box, declared_family, native_described, NativeFamily};
 pub(crate) use intrinsic::locked_chain::{
     chain_holder, family_chain_lacks, function_chain_lacks, locked_chain_defines,
@@ -140,6 +141,7 @@ pub(crate) use namespace_members::realm_accessors::{
     realm_proto_named, realm_proto_of, realm_proto_setter, realm_proto_setter_keys,
     realm_proto_value, realm_setter_store, RealmSetter,
 };
+pub(crate) use native_protocol::anon_tmpl;
 pub use native_protocol::sentinel_user_global;
 pub(crate) use native_protocol::{
     array_methods_writes, census_native_op_writes, census_native_written, typed_metadata_writes,
