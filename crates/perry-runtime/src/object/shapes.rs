@@ -84,7 +84,7 @@ mod shapes_evaluation_brand;
 #[path = "shapes_slot_list.rs"]
 mod shapes_slot_list;
 #[path = "shapes_store.rs"]
-mod shapes_store;
+pub(crate) mod shapes_store;
 pub(crate) use shapes_evaluation_brand::{
     evaluation_copy_birth_edges, evaluation_holder_slot, object_evaluation_brand,
     prepare_evaluation_holder, stamp_evaluation_holder, EVALUATION_HOLDER_BRAND,
@@ -558,7 +558,7 @@ impl ShapeRecordRef {
     /// (`shapes_linked_birth::evaluation_family_desc_index_plus_one`).
     #[inline]
     pub(crate) fn family_desc_index_plus_one(self) -> u32 {
-        unsafe { (*self.0.as_ptr()).family_desc_index_plus_one }
+        unsafe { (*self.0.as_ptr()).family_desc_index_plus_one() }
     }
 
     pub(crate) fn summary(self) -> u8 {

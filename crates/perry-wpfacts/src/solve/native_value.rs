@@ -36,6 +36,15 @@ impl Model {
             }
             return true;
         }
+        // `module.registerHooks(hooks)`: from then on each dynamic
+        // `import()` hands its specifier to the hooks' `resolve`, and the
+        // URL it returns, any string, is the specifier the no-match
+        // fallback resolves (`js_module_dynamic_import_apply_hooks`). The
+        // call itself stays the unknown callee's arm below.
+        if identity == "node:module.registerHooks" {
+            let n = self.import_hook_url;
+            self.add_prim(n, prim::STR);
+        }
         // A module member whose effects the runtime declares at the body
         // its dispatch arm calls: the declaration runs, whatever `this`.
         if let Some(e) = builtins::declared_member(identity) {

@@ -57,3 +57,42 @@ pub fn native_member_calls_of(
     out.retain(|o| !refused.contains(o));
     out
 }
+
+/// The driver's proven URL attribute reads of `module`, by (source offset,
+/// key): named reads (not a call, not a compound's GetValue) whose verdict is
+/// `Verdict::NativeMember` over the declared family `URL.prototype`: every
+/// receiver value a `new URL` birth, the key a `URL.prototype` attribute
+/// getter (`builtins::url_attribute`), no program store onto the member or
+/// the receivers (interpreted code writes none: INTERP PREMISE, owner
+/// 2026-11-29). Codegen calls the getter's body on the receiver.
+pub fn url_getter_reads_of(pf: &crate::ProgramFacts, module: usize) -> BTreeSet<(u32, String)> {
+    let mut out = BTreeSet::new();
+    let mut refused = BTreeSet::new();
+    for s in pf
+        .sites
+        .iter()
+        .filter(|s| s.module as usize == module && !s.is_call)
+    {
+        let site = (s.byte_offset, s.key.clone());
+        let url = matches!(s.access, super::Access::Read)
+            && matches!(s.verdict, crate::Verdict::NativeMember)
+            && s.receiver_prims == 0
+            && crate::builtins::url_attribute(&s.key)
+            && s.receiver_values.iter().any(|v| !v.closed_marker)
+            && s.receiver_values.iter().all(|v| {
+                v.closed_marker
+                    || matches!(
+                        v.template_kind,
+                        Some(crate::model::TmplKind::BObj { what: "URL", .. })
+                    )
+            });
+        if url {
+            out.insert(site);
+        } else {
+            refused.insert(site);
+        }
+    }
+    // Every record at an offset must agree (a site's function copies).
+    out.retain(|site| !refused.contains(site));
+    out
+}

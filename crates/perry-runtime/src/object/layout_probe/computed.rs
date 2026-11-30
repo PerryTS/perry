@@ -584,7 +584,7 @@ unsafe fn table_add_admitted_meta(
         || key & TAG_MASK != STRING_TAG
         || hash == super::write::PROTO_KEY_HASH
         || (*obj).class_id == crate::object::NATIVE_MODULE_CLASS_ID
-        || (*r).family_desc_index_plus_one != 0
+        || (*r).family_desc_index_plus_one() != 0
     {
         return false;
     }

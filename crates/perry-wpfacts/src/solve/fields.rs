@@ -479,6 +479,18 @@ impl Model {
             if s == TOP {
                 return;
             }
+            // An enumerable own member of the source's declaration that
+            // references a node module object is copied under its key
+            // (`{...Module}._cache`: the program's require cache).
+            for (k, ns, enumerable) in builtins::declared_own_module_members(self, s) {
+                if !enumerable {
+                    continue;
+                }
+                let v = self.node_l("spread-declared-module-object");
+                builtins::module_object_value(self, ns, v);
+                let a = self.atom(k);
+                self.store_into(d, Key::Named(a), v, site);
+            }
         }
         self.spread_to.entry(s).or_default().push((d, site));
         for a in self.field_keys.get(&s).cloned().unwrap_or_default() {
@@ -818,6 +830,11 @@ impl Model {
     pub(crate) fn own_values_of(&mut self, t: Tok, dst: NodeId) {
         self.rest_used(t);
         let opaque = !self.own_props_modelled(t);
+        // The node module objects a host object or builtin function the
+        // realm declares holds (`Module._cache`: the program's require cache).
+        if t != TOP {
+            crate::builtins::declared_own_module_objects(self, t, dst);
+        }
         if opaque {
             self.add_top(dst, |_| "own values of an unmodeled object".into());
             self.add_prim(dst, prim::ALL);

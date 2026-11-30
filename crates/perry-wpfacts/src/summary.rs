@@ -585,6 +585,7 @@ impl Model {
             | Cons::SuperCtorParent { call, .. }
             | Cons::CallArgs { call }
             | Cons::RequireSpec { call }
+            | Cons::ImportSpec { call, .. }
             | Cons::ForInBody { call, .. }
             | Cons::ForInKeys { call, .. } => call,
             Cons::Chain {
