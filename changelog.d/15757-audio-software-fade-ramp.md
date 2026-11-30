@@ -1,1 +1,1 @@
-perry/audio on Linux, Windows and Android: master, bus and sound volume fades now ramp over their duration instead of jumping to the target volume.
+perry/audio on Linux, Windows and Android: master, bus and sound volume fades now ramp over their duration instead of jumping to the target volume. With no platform timer, a fade advances on each `perry_audio_*` call, so an app that stops making audio calls holds the fade at its last volume.
