@@ -11,7 +11,7 @@ const C: u32 = 3;
 const RESULT: u32 = 4;
 
 fn any_local(id: u32, name: &str, init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -23,7 +23,7 @@ fn any_local(id: u32, name: &str, init: Expr) -> Stmt {
 
 fn erased_bigint_local(id: u32, name: &str, value: &str) -> Vec<Stmt> {
     vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: name.to_string(),
@@ -65,7 +65,7 @@ fn dynamic_locals() -> Vec<Stmt> {
 }
 
 fn result(expr: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id: RESULT,
         name: "result".to_string(),
@@ -279,7 +279,7 @@ fn left_chain_over_an_assigned_uncaptured_let_keeps_the_fold() {
     // function f(a, b) { let z = 1; z = 2; return a + b + z }: `let`, and
     // assigned, but only by this activation.
     let body = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: Z,
             name: "z".into(),
@@ -336,7 +336,7 @@ fn left_chain_declines_when_a_late_leaf_is_captured_and_assigned() {
     // `a`'s valueOf can call g. This is the must-fail control for the
     // local exemption: `z` is a local, but not one only this frame writes.
     let body = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: Z,
             name: "z".into(),
@@ -344,7 +344,7 @@ fn left_chain_declines_when_a_late_leaf_is_captured_and_assigned() {
             mutable: true,
             init: Some(Expr::Integer(1)),
         },
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: G,
             name: "g".into(),

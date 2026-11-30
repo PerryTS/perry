@@ -242,7 +242,7 @@ fn loop_new_module_with(name: &str, f1_ty: Type, first: Expr, second: Expr) -> M
     let mut m = Module::new("typed_shape_bake.ts");
     m.classes = vec![two_field_class(name, f1_ty)];
     m.init = vec![Stmt::For {
-        init: Some(Box::new(Stmt::Let {
+        init: Some(Box::new(Stmt::Let { lexical: false,
             byte_offset: 0,
             id: I_ID,
             name: "i".to_string(),
@@ -262,7 +262,7 @@ fn loop_new_module_with(name: &str, f1_ty: Type, first: Expr, second: Expr) -> M
             prefix: false,
         }),
         body: vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 20,
                 name: "x".to_string(),
@@ -336,7 +336,7 @@ fn loop_new_module_with(name: &str, f1_ty: Type, first: Expr, second: Expr) -> M
 pub(super) fn outlined_new_module(name: &str, f1_ty: Type, second: Expr) -> Module {
     let mut module = loop_new_module(name, f1_ty, second.clone());
     module.init = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 20,
             name: "x".to_string(),
@@ -528,7 +528,7 @@ fn a_local_class_shadowing_an_import_keeps_its_layout_proof() {
 #[test]
 fn imported_pointer_layout_does_not_invent_a_consumer_typed_shape_id() {
     let mut module = Module::new("imported_shape_consumer.ts");
-    module.init = vec![Stmt::Let {
+    module.init = vec![Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 20,
         name: "instance".to_string(),
@@ -563,7 +563,7 @@ fn imported_pointer_layout_does_not_invent_a_consumer_typed_shape_id() {
 fn imported_length_only_arguments_capability_uses_scalar_direct_abi() {
     let mut module = Module::new("imported_arguments_length_consumer.ts");
     module.init = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 20,
             name: "instance".to_string(),
@@ -629,7 +629,7 @@ fn imported_stub_mints_with_the_drivers_static_id_and_registers_no_slots() {
     use crate::{BirthShape, DefinedClassShape, ProgramClassShapeIds};
     let module = || {
         let mut module = Module::new("imported_shape_slots.ts");
-        module.init = vec![Stmt::Let {
+        module.init = vec![Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 20,
             name: "instance".to_string(),

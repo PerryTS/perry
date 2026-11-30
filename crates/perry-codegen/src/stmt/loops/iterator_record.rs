@@ -98,7 +98,7 @@ pub(super) fn lower(
     {
         return Ok(false);
     }
-    let candidate_init = Stmt::Let {
+    let candidate_init = Stmt::Let { lexical: false,
         byte_offset: 0, /*HPOS*/
         id: *counter,
         name: String::new(),
@@ -475,7 +475,7 @@ mod tests {
         }
     }
     fn local(id: u32, ty: Type, init: Expr) -> Stmt {
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: format!("record_{id}"),
@@ -824,7 +824,7 @@ mod tests {
                         )),
                     )),
                     Stmt::Expr(Expr::LocalSet(4, Box::new(Expr::Number(0.0)))),
-                    Stmt::Let {
+                    Stmt::Let { lexical: false,
                         byte_offset: 0,
                         id: 8,
                         name: "word".into(),
@@ -906,7 +906,7 @@ mod tests {
                 prefix: false,
             }),
             body: vec![
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 3,
                     name: "x".into(),

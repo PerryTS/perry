@@ -528,7 +528,7 @@ mod tests {
     /// `function f(x) { var x = … }` rebinds the parameter's slot id.
     #[test]
     fn rebound_parameter_is_not_summarized() {
-        let body = vec![Stmt::Let {
+        let body = vec![Stmt::Let { lexical: false,
             byte_offset: 0,
             id: PARAM_SIZE,
             name: "size".to_string(),

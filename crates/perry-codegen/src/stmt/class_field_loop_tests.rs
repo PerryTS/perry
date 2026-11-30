@@ -219,7 +219,7 @@ fn method_calls_module(bound: Expr, extra_init: Vec<Stmt>, strict: bool) -> Modu
     let mut m = Module::new("class_field_loop.ts");
     m.classes = vec![counter_class()];
     let mut init = extra_init;
-    init.push(Stmt::Let {
+    init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 1,
         name: "c".to_string(),
@@ -235,7 +235,7 @@ fn method_calls_module(bound: Expr, extra_init: Vec<Stmt>, strict: bool) -> Modu
         }),
     });
     init.push(Stmt::For {
-        init: Some(Box::new(Stmt::Let {
+        init: Some(Box::new(Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 7,
             name: "i".to_string(),
@@ -345,7 +345,7 @@ fn class_field_versioned_loop_fires_for_literal_bound() {
 /// bound half of the admission fix independently of the counter half.
 #[test]
 fn class_field_versioned_loop_fires_for_module_scope_counter() {
-    let iterations = Stmt::Let {
+    let iterations = Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 0,
         name: "ITERATIONS".to_string(),

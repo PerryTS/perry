@@ -238,7 +238,7 @@ fn module_with_tail(tail: Param) -> Module {
         specialized_from: None,
     }];
     m.init = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: RECV_ID,
             name: "t".to_string(),

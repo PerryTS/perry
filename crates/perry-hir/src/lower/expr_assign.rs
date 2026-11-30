@@ -1523,7 +1523,7 @@ pub(crate) fn hoist_compound_member_assign(
                 _ => Type::Any,
             };
             let id = ctx.fresh_local();
-            stmts.push(Stmt::Let {
+            stmts.push(Stmt::Let { lexical: false,
                 byte_offset: assign.span.lo.0,
                 id,
                 name: format!("__cmpd_{}_{}", tag, id),

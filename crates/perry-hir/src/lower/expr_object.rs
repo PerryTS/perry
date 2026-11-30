@@ -1473,7 +1473,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                         let key_name = format!("__perry_obj_iife_key_{}", body.len());
                         let key_id = ctx.define_local(key_name.clone(), Type::Any);
                         inner_local_ids.push(key_id);
-                        body.push(Stmt::Let {
+                        body.push(Stmt::Let { lexical: false,
                             byte_offset: 0, /*HPOS*/
                             id: key_id,
                             name: key_name,
@@ -1484,7 +1484,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                         let prop_key_name = format!("__perry_obj_iife_prop_key_{}", body.len());
                         let prop_key_id = ctx.define_local(prop_key_name.clone(), Type::Any);
                         inner_local_ids.push(prop_key_id);
-                        body.push(Stmt::Let {
+                        body.push(Stmt::Let { lexical: false,
                             byte_offset: 0, /*HPOS*/
                             id: prop_key_id,
                             name: prop_key_name,
@@ -1498,7 +1498,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                         let value_name = format!("__perry_obj_iife_value_{}", body.len());
                         let value_id = ctx.define_local(value_name.clone(), Type::Any);
                         inner_local_ids.push(value_id);
-                        body.push(Stmt::Let {
+                        body.push(Stmt::Let { lexical: false,
                             byte_offset: 0, /*HPOS*/
                             id: value_id,
                             name: value_name,
@@ -1527,7 +1527,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                         let value_name = format!("__perry_obj_iife_value_{}", body.len());
                         let value_id = ctx.define_local(value_name.clone(), Type::Any);
                         inner_local_ids.push(value_id);
-                        body.push(Stmt::Let {
+                        body.push(Stmt::Let { lexical: false,
                             byte_offset: 0, /*HPOS*/
                             id: value_id,
                             name: value_name,
@@ -1734,7 +1734,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                 let key_name = format!("__perry_obj_iife_key_{}", body.len());
                 let key_id = ctx.define_local(key_name.clone(), Type::Any);
                 inner_local_ids.push(key_id);
-                body.push(Stmt::Let {
+                body.push(Stmt::Let { lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id: key_id,
                     name: key_name,
@@ -1745,7 +1745,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                 let prop_key_name = format!("__perry_obj_iife_prop_key_{}", body.len());
                 let prop_key_id = ctx.define_local(prop_key_name.clone(), Type::Any);
                 inner_local_ids.push(prop_key_id);
-                body.push(Stmt::Let {
+                body.push(Stmt::Let { lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id: prop_key_id,
                     name: prop_key_name,
@@ -1759,7 +1759,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                 let value_name = format!("__perry_obj_iife_value_{}", body.len());
                 let value_id = ctx.define_local(value_name.clone(), Type::Any);
                 inner_local_ids.push(value_id);
-                body.push(Stmt::Let {
+                body.push(Stmt::Let { lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id: value_id,
                     name: value_name,

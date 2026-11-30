@@ -126,7 +126,7 @@ fn process_stmts(stmts: &mut Vec<Stmt>, fields: &[(String, Type)], next_local_id
             .expect("push_single carries one argument");
         let recv_id = alloc_local(next_local_id);
         let rewritten = [
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: recv_id,
                 name: FIELD_PUSH_RECEIVER_NAME.to_string(),

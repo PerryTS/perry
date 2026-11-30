@@ -416,7 +416,7 @@ fn ptr_shape_local_module() -> Module {
         Vec::new(),
         Type::Number,
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "total".to_string(),
@@ -424,7 +424,7 @@ fn ptr_shape_local_module() -> Module {
                 mutable: true,
                 init: Some(Expr::Number(0.0)),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "p".to_string(),
@@ -490,7 +490,7 @@ fn array_registry_class() -> Class {
         Vec::new(),
         Type::Number,
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 111,
                 name: "sum".to_string(),
@@ -499,7 +499,7 @@ fn array_registry_class() -> Class {
                 init: Some(Expr::Number(0.0)),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let {
+                init: Some(Box::new(Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 112,
                     name: "i".to_string(),
@@ -562,7 +562,7 @@ fn ptr_array_cache_module() -> Module {
             Vec::new(),
             Type::Number,
             vec![
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 121,
                     name: "result".to_string(),
@@ -570,7 +570,7 @@ fn ptr_array_cache_module() -> Module {
                     mutable: true,
                     init: Some(Expr::Number(0.0)),
                 },
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 122,
                     name: "registry".to_string(),

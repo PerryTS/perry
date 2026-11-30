@@ -73,7 +73,7 @@ pub(super) fn lower_web_stream_for_await(
             "readable_stream_reader".to_string(),
             "ReadableStreamDefaultReader".to_string(),
         );
-        result.push(Stmt::Let {
+        result.push(Stmt::Let { lexical: false,
             byte_offset: stmt.span().lo.0,
             id: reader_id,
             name: format!("__reader_{}", reader_id),
@@ -106,7 +106,7 @@ pub(super) fn lower_web_stream_for_await(
                 for_of_stmt.span.lo.0,
             )
         };
-        result.push(Stmt::Let {
+        result.push(Stmt::Let { lexical: false,
             byte_offset: stmt.span().lo.0,
             id: res_id,
             name: format!("__res_{}", res_id),
@@ -131,7 +131,7 @@ pub(super) fn lower_web_stream_for_await(
         let item_id = ctx.define_local(item_name.clone(), Type::Any);
 
         let mut body_stmts: Vec<Stmt> = Vec::new();
-        body_stmts.push(Stmt::Let {
+        body_stmts.push(Stmt::Let { lexical: false,
             byte_offset: stmt.span().lo.0,
             id: item_id,
             name: item_name,

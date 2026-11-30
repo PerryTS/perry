@@ -661,7 +661,7 @@ fn seq(mut list: Vec<Expr>, value: Expr) -> Expr {
 }
 
 fn let_stmt(id: LocalId, name: String, ty: Type, mutable: bool, init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0, /*HPOS*/
         id,
         name,

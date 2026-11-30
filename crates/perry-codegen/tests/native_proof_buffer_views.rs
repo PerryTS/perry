@@ -308,7 +308,7 @@ fn pod_type(fields: &[(&str, Type)]) -> Type {
 }
 
 fn pod_let(id: u32, name: &str, ty: Type, fields: Vec<(&str, Expr)>) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -324,7 +324,7 @@ fn pod_let(id: u32, name: &str, ty: Type, fields: Vec<(&str, Expr)>) -> Stmt {
 }
 
 fn number_let(id: u32, name: &str, mutable: bool, init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -335,7 +335,7 @@ fn number_let(id: u32, name: &str, mutable: bool, init: Expr) -> Stmt {
 }
 
 fn buffer_let(id: u32, name: &str, size: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -350,7 +350,7 @@ fn buffer_let(id: u32, name: &str, size: Expr) -> Stmt {
 }
 
 fn typed_array_let(id: u32, name: &str, class_name: &str, kind: u8, length: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -364,7 +364,7 @@ fn typed_array_let(id: u32, name: &str, class_name: &str, kind: u8, length: Expr
 }
 
 fn native_arena_owner_let(id: u32, name: &str, byte_length: Expr, mutable: bool) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -383,7 +383,7 @@ fn native_arena_view_let(
     byte_offset: Expr,
     length: Expr,
 ) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -399,7 +399,7 @@ fn native_arena_view_let(
 }
 
 fn native_arena_owner_alias_let(id: u32, name: &str, owner_id: u32, mutable: bool) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -428,7 +428,7 @@ fn closure_type(return_type: Type) -> Type {
 }
 
 fn number_array_let(id: u32, name: &str, values: Vec<i64>) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -1311,7 +1311,7 @@ fn bigint_typed_view_addition_keeps_dynamic_bigint_dispatch() {
             Type::Any,
             vec![
                 typed_array_let(1, "view", class_name, kind, int(1)),
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 2,
                     name: "sum".to_string(),
@@ -1766,7 +1766,7 @@ fn native_owned_closure_capture_through_owner_alias_invalidates_views() {
                 int(8),
             ),
             native_arena_owner_alias_let(3, "alias", 1, false),
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 4,
                 name: "f".to_string(),
@@ -1883,7 +1883,7 @@ fn uint8array_const_local_length_uses_inline_byte_get_set() {
         "uint8array_const_local_length_inline_byte_access.ts",
         vec![
             number_let(1, "size", false, int(16)),
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "buf".to_string(),

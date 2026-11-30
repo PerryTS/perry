@@ -269,7 +269,7 @@ pub(super) fn lower_class_decl_stmt(
                     .get(&template_name)
                     .map(|id| Box::new(Expr::LocalGet(*id)))
             });
-            result.push(Stmt::Let {
+            result.push(Stmt::Let { lexical: false,
                 byte_offset: stmt.span().lo.0,
                 id: class_local,
                 name: binding_name,
@@ -297,7 +297,7 @@ pub(super) fn lower_class_decl_stmt(
         // binding holds the template class value, and later
         // references keep resolving to the class itself.
         if let (false, Some(id)) = (fresh_binding, forward_binding) {
-            result.push(Stmt::Let {
+            result.push(Stmt::Let { lexical: false,
                 byte_offset: stmt.span().lo.0,
                 id,
                 name: class_decl.ident.sym.to_string(),
@@ -327,7 +327,7 @@ pub(super) fn lower_class_decl_stmt(
         if !fresh_binding && ctx.lookup_local(&class_name).is_some() {
             let class_local = ctx.define_local(class_name.clone(), Type::Any);
             ctx.record_local_source_span(class_local, class_decl.ident.span);
-            result.push(Stmt::Let {
+            result.push(Stmt::Let { lexical: false,
                 byte_offset: stmt.span().lo.0,
                 id: class_local,
                 name: class_name.clone(),
@@ -342,7 +342,7 @@ pub(super) fn lower_class_decl_stmt(
         // `push_deduped_class_computed_keys`.
         push_deduped_class_computed_keys(ctx, &class_decl.class, &mut result)?;
         if let Some(id) = forward_binding {
-            result.push(Stmt::Let {
+            result.push(Stmt::Let { lexical: false,
                 byte_offset: stmt.span().lo.0,
                 id,
                 name: class_decl.ident.sym.to_string(),

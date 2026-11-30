@@ -227,7 +227,7 @@ fn closure_display_module() -> Module {
     let mut m = empty_module("emission_order_names.ts");
     for k in 0..N {
         let func_id = 100 + k;
-        m.init.push(Stmt::Let {
+        m.init.push(Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 900 + k,
             name: format!("_f{:02}", k),

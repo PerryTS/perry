@@ -52,7 +52,7 @@ fn ir(module: &Module) -> String {
 /// `const f: (p0, …) => any = (p0, …) => p<last>; f(1, 2, …, argc)`.
 fn closure_value_call_ir(file: &str, argc: usize) -> String {
     let mut module = Module::new(file);
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 1,
         name: "f".to_string(),

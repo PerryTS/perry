@@ -5,7 +5,7 @@ use perry_hir::{
 };
 
 fn let_stmt(id: u32, mutable: bool, init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: format!("v{id}"),

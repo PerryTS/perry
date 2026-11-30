@@ -1314,7 +1314,7 @@ fn typed_feedback_guards_direct_closure_call_specialization() {
         Vec::new(),
         Type::Number,
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "cb".to_string(),
@@ -1409,7 +1409,7 @@ fn typed_feedback_guards_numeric_array_push_specialization() {
         vec![],
         array_ty.clone(),
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "xs".to_string(),
@@ -1496,7 +1496,7 @@ fn typed_feedback_inline_array_writes_note_numeric_downgrade() {
         Vec::new(),
         Type::Any,
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "xs".to_string(),
