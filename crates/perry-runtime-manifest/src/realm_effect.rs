@@ -206,6 +206,15 @@ pub enum RealmOperand {
         arg: u8,
         relation: Cow<'static, str>,
     },
+    /// The realm's global object (one realm, R0; HOSTSURF §2.2): the
+    /// `this` a provider calls a timer callback with. Host-surface
+    /// declarations only.
+    Global,
+    /// The slot's elements spread positionally, legal only as the last
+    /// argument of a `calls`: the callee's parameter at or past that
+    /// position reads the elements, or `undefined` past their end
+    /// (`setTimeout(f, t, ...args)`). Host-surface declarations only.
+    Spread(RealmSlot),
     /// Any one of these values (at least two; no union inside a union).
     Union(Cow<'static, [RealmOperand]>),
     /// No value: the call never returns normally (`returns(never)`, the
@@ -361,6 +370,8 @@ impl RealmOperand {
                 }
                 Ok(())
             }
+            Self::Global => Ok(()),
+            Self::Spread(slot) => slot.validate(at),
             Self::Union(members) => {
                 if members.len() < 2 {
                     return Err(format!("{at}: a union needs at least two values"));
@@ -483,16 +494,37 @@ fn host_forms(
             RealmOperand::FreshByTag { relation, .. } => {
                 form(at, host, "fresh_by_tag", relation, |h, n| h.relation(n))
             }
+            RealmOperand::Global => match host {
+                None => Err(format!(
+                    "{at}: global is a host-surface form; a runtime realm declaration names none"
+                )),
+                Some(_) => Ok(()),
+            },
+            RealmOperand::Spread(_) => Err(format!(
+                "{at}: spread(..) is legal only as the last argument of a calls"
+            )),
         }
     }
     let operand = |o: &RealmOperand| operand(at, host, o, &slot);
+    // `spread(..)` as a call's last argument: its slot, in a manifest only.
+    let arg = |i: usize, n: usize, o: &RealmOperand| match o {
+        RealmOperand::Spread(s) if i + 1 == n => match host {
+            None => Err(format!(
+                "{at}: spread(..) is a host-surface form; a runtime realm declaration names none"
+            )),
+            Some(_) => slot(s),
+        },
+        _ => operand(o),
+    };
     effects.iter().try_for_each(|e| match e {
         RealmEffect::Reads(slots) => slots.iter().try_for_each(slot),
         RealmEffect::Coerce { slot: s, .. } => slot(s),
         RealmEffect::Calls { callee, this, args } => {
             slot(callee)?;
             operand(this)?;
-            args.iter().try_for_each(operand)
+            args.iter()
+                .enumerate()
+                .try_for_each(|(i, o)| arg(i, args.len(), o))
         }
         RealmEffect::Stores { src, dst } => {
             slot(src)?;
@@ -573,7 +605,8 @@ fn effect_shapes(
             RealmOperand::Union(members) => members.iter().for_each(|m| slots_in(m, out)),
             RealmOperand::Is { slot, .. } => out.push(slot),
             // An argument: an input of the call, as `arg(i)` always is.
-            RealmOperand::FreshByTag { .. } => {}
+            RealmOperand::FreshByTag { .. } | RealmOperand::Global => {}
+            RealmOperand::Spread(slot) => out.push(slot),
         }
     }
     let operand = |o: &RealmOperand| {
@@ -780,6 +813,8 @@ pub mod emit {
             RealmOperand::FreshByTag { arg, relation } => format!(
                 "{p}RealmOperand::FreshByTag {{ arg: {arg}, relation: ::std::borrow::Cow::Borrowed({relation:?}) }}"
             ),
+            RealmOperand::Global => format!("{p}RealmOperand::Global"),
+            RealmOperand::Spread(s) => format!("{p}RealmOperand::Spread({})", slot(p, s)),
         }
     }
 
