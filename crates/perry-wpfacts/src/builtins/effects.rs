@@ -333,6 +333,12 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
             // BoundFunctionCreate binds the receiver.
             RealmOperand::Bound => this_tok,
             RealmOperand::Json | RealmOperand::Unknown | RealmOperand::Never => false,
+            RealmOperand::Is { slot: s, .. } => slot(s),
+            // The tag argument `arg` (HOSTSURF §1.4.4).
+            RealmOperand::FreshByTag { arg, .. } => slot(&RealmSlot {
+                root: RealmSlotRoot::Arg(*arg),
+                steps: Cow::Borrowed(&[]),
+            }),
         }
     }
     let operand = |o: &RealmOperand| operand(o, slot, this_tok);
@@ -566,6 +572,11 @@ pub(super) fn declared_at(owner: &str, name: &str) -> Option<&'static RealmEntry
 /// `islot` steps over the result (`field(islot(result, listeners), handleEvent)`).
 pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
     fn slot(s: &RealmSlot) -> bool {
+        // A provider pool is a host-surface root: the static realm names
+        // none, and run_native models host declarations from H2 on.
+        if matches!(s.root, RealmSlotRoot::Pool(_)) {
+            return false;
+        }
         matches!(
             (s.root, &s.steps[..]),
             (_, [])
@@ -622,6 +633,9 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
             RealmOperand::Json | RealmOperand::Unknown => true,
             // No value at all: a whole result only (the manifest's check).
             RealmOperand::Never => true,
+            // Host-surface forms (HOSTSURF §1.4): the static realm declares
+            // none; run_native models them from H2 on.
+            RealmOperand::Is { .. } | RealmOperand::FreshByTag { .. } => false,
         }
     }
     !effects.is_empty()
@@ -760,6 +774,7 @@ impl Run {
                 m.add_tok(n, f);
                 v.nodes.push(n);
             }
+            RealmSlotRoot::Pool(_) => unreachable!("interpretable() takes no pool root"),
         }
         v
     }
@@ -1052,6 +1067,9 @@ impl Run {
             RealmOperand::Bound => unreachable!("interpretable() takes bound as a result only"),
             // The manifest admits `never` as a whole result only.
             RealmOperand::Never => unreachable!("never is a whole result only"),
+            RealmOperand::Is { .. } | RealmOperand::FreshByTag { .. } => {
+                unreachable!("interpretable() takes no host-surface form")
+            }
             // What JSON.parse makes (`builtins::json_value`).
             RealmOperand::Json => {
                 let n = m.node_l("native-json");
@@ -1299,6 +1317,9 @@ impl Run {
             // The call returns no value on any path: it throws (a realm
             // TypeError, THROWN-REALM's), so nothing reaches the result.
             RealmOperand::Never => {}
+            RealmOperand::Is { .. } | RealmOperand::FreshByTag { .. } => {
+                unreachable!("interpretable() takes no host-surface form")
+            }
             // A constructor declaration never binds (`names_this`): a bound
             // function always has its receiver as the target.
             RealmOperand::Bound => {
@@ -1804,6 +1825,7 @@ fn slot_text(s: &RealmSlot) -> String {
         RealmSlotRoot::Result => "result".to_string(),
         RealmSlotRoot::Returned(i) => format!("returned({i})"),
         RealmSlotRoot::Callee => "callee".to_string(),
+        RealmSlotRoot::Pool(p) => format!("pool({})", p.0),
     };
     for st in s.steps.iter() {
         out = match st {

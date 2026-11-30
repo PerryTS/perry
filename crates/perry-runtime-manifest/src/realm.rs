@@ -7,6 +7,9 @@ pub use realm_layout_facts::*;
 #[path = "realm_effect.rs"]
 mod realm_effect;
 pub use realm_effect::*;
+/// Host-surface manifests: native providers' realm declarations (HOSTSURF).
+#[path = "host_surface.rs"]
+pub mod host_surface;
 
 pub use perry_runtime_manifest::realm_source::REALM_MANIFEST_VERSION;
 
