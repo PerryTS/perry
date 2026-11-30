@@ -966,8 +966,11 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
                                 } else {
                                     nanbox_false
                                 };
-                            } else if array_prototype_property_value(key_name, obj_ptr as usize)
-                                .is_some()
+                            } else if super::accessors::array_prototype_property_value_key(
+                                key_str,
+                                obj_ptr as usize,
+                            )
+                            .is_some()
                             {
                                 return nanbox_true;
                             }
