@@ -1,1 +1,1 @@
-- **`http2.connect` authority validation.** An authority that is neither a string nor an object (`1`, `null`) throws `TypeError [ERR_INVALID_ARG_TYPE]`, as in Node, instead of connecting to `localhost:80`.
+- **`http2.connect` authority validation.** An authority other than `undefined`, a string or an object (for example `1` or `null`) throws `TypeError [ERR_INVALID_ARG_TYPE]`, as in Node.
