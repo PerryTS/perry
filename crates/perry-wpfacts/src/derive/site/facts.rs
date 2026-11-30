@@ -13,8 +13,7 @@ pub enum Verdict {
     /// receiver holds the key as an own property and the program writes
     /// the key onto no builtin prototype, neither itself nor through ⊤
     /// (`native_member`): the read/call names that intrinsic member.
-    /// Interpreted code is the guard word's (`ProgramFacts::interp_guard`),
-    /// as for T0.
+    /// Interpreted code writes no prototype member (owner rule 2026-11-29).
     NativeMember,
     T0Mono,
     T0Set,

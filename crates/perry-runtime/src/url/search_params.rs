@@ -460,6 +460,34 @@ fn stored_pairs(params: *mut ObjectHeader) -> Vec<(f64, f64)> {
     out
 }
 
+/// The stored `[name, value]` strings at `index` of the list of the native
+/// params `params` as it is now, or `None` past its end.
+pub(crate) fn stored_pair_at(params: *mut ObjectHeader, index: u32) -> Option<(f64, f64)> {
+    let entries = entries_array(params);
+    if entries.is_null() || index >= unsafe { (*entries).length } {
+        return None;
+    }
+    let pair = entries_array_of(crate::array::js_array_get_f64(entries, index));
+    if pair.is_null() {
+        return None;
+    }
+    Some((
+        crate::array::js_array_get_f64(pair, 0),
+        crate::array::js_array_get_f64(pair, 1),
+    ))
+}
+
+/// A fresh `[name, value]` array over two stored strings.
+pub(crate) fn fresh_pair(name: f64, value: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let name = scope.root_nanbox_f64(name);
+    let value = scope.root_nanbox_f64(value);
+    let mut pair = js_array_alloc(2);
+    pair = js_array_push_f64(pair, name.get_nanbox_f64());
+    pair = js_array_push_f64(pair, value.get_nanbox_f64());
+    entries_value(pair)
+}
+
 /// True when the stored string `value` spells `text`.
 fn stored_eq(value: f64, text: &str) -> bool {
     crate::string::with_string_value_bytes(value, |bytes| bytes == text.as_bytes())
@@ -1169,16 +1197,6 @@ impl Method {
     }
 }
 
-/// The array iterator object over an eager view array (a boxed array).
-fn iterator_over(view: f64) -> f64 {
-    let array = (view.to_bits() & crate::value::POINTER_MASK) as *const crate::array::ArrayHeader;
-    if array.is_null() {
-        return view;
-    }
-    let iterator = crate::array::js_array_values_iter_obj(array);
-    f64::from_bits(crate::value::JSValue::pointer(iterator as usize as *const u8).bits())
-}
-
 fn call_method(
     params: *mut ObjectHeader,
     method: Method,
@@ -1235,16 +1253,21 @@ fn call_method(
         Method::ToString => {
             create_string_f64(&serialize_entries(&get_url_search_params_entries(params)))
         }
-        // mysql2's `parseUrl` iterates `url.searchParams` and Node code
-        // commonly calls `.entries()` / `.getAll()` on dynamic receivers.
-        // WHATWG: entries/keys/values (and [Symbol.iterator]) return an
-        // iterator, not an array — callers drive it with `.next()`. Each one
-        // walks a snapshot of the list with the standard array iterator
-        // object, which is itself iterable, so for-of/spread/Array.from over
-        // the result keep working.
-        Method::Entries => iterator_over(js_url_search_params_entries_arr(params)),
-        Method::Keys => iterator_over(js_url_search_params_keys_arr(params)),
-        Method::Values => iterator_over(js_url_search_params_values_arr(params)),
+        // WHATWG: entries/keys/values (and [Symbol.iterator], the same
+        // function as entries) return a URLSearchParams Iterator over the
+        // live list.
+        Method::Entries => super::search_params_iter::url_search_params_iterator(
+            params,
+            super::search_params_iter::KIND_ENTRIES,
+        ),
+        Method::Keys => super::search_params_iter::url_search_params_iterator(
+            params,
+            super::search_params_iter::KIND_KEYS,
+        ),
+        Method::Values => super::search_params_iter::url_search_params_iterator(
+            params,
+            super::search_params_iter::KIND_VALUES,
+        ),
         Method::GetAll => {
             // The FFI helper returns RAW pointer bits (the static lowering
             // boxes them); re-box for the dynamic call path.

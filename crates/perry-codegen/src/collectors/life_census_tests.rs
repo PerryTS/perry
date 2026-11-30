@@ -544,9 +544,6 @@ fn codegen_proof_stores_are_facts_store() {
         assert_eq!(p.store(7, "x"), None);
     }
     assert!(crate::expr::wpfacts_access::facts_store(&facts, &plain, "x").is_ok());
-    facts.interp_guard = true;
-    let p = CodegenProof { facts: &facts };
-    assert_eq!(p.store(5, "x"), None);
 }
 
 #[test]

@@ -194,7 +194,7 @@ fn sabotage_unknown_code_writes_a_helper_argument() {
         tmpl(&direct, "A").escape.is_some(),
         tmpl(&helper, "A").escape.is_some()
     );
-    assert_eq!(direct.interp_guard.is_some(), helper.interp_guard.is_some());
+    assert_eq!(direct.interp.is_some(), helper.interp.is_some());
 }
 
 /// A callback a helper hands to unknown code runs with unknown arguments.

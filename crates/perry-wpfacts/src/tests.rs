@@ -106,6 +106,7 @@ mod descriptor_reads;
 mod diagnostics;
 mod dynamic_code;
 mod dynamic_import;
+mod dynimp_fallback;
 mod dynamic_import_options;
 mod e20g2_self_store;
 mod globesc1;
@@ -646,10 +647,10 @@ fn dynamic_code_reach_guards_instead_of_killing() {
             ..Default::default()
         },
     );
-    assert!(pf.dynamic_code_reach.disables_builtin_constants());
+    assert!(pf.dynamic_code_reach.rebinds_global_functions());
     assert!(pf.relations_text().unwrap().contains("dynamicreach 1"));
     assert!(pf
-        .interp_guard
+        .interp
         .as_deref()
         .unwrap()
         .contains("dynamic_code_reach"));
@@ -684,7 +685,7 @@ fn interpreted_function_is_a_summary_node() {
         "#,
         interp_cfg(),
     );
-    assert!(pf.interp_guard.is_some(), "{}", pf.dump_text());
+    assert!(pf.interp.is_some(), "{}", pf.dump_text());
     let kept = tmpl(&pf, "Kept");
     assert!(
         kept.prefix_stable && kept.fixed_layout,
@@ -725,7 +726,7 @@ fn top_call_connects_only_top_values() {
         interp_cfg(),
     );
     assert!(pf.stats.top_calls > 0);
-    assert!(pf.interp_guard.is_some());
+    assert!(pf.interp.is_some());
     let kept = tmpl(&pf, "Kept");
     assert!(kept.prefix_stable, "{}", pf.dump_text());
     assert!(field(kept, "x").readonly);
@@ -1705,6 +1706,7 @@ mod uri_coercion;
 
 mod accessor_lookup_values;
 mod proxy_recv;
+mod proxy_self_target;
 mod proxy_full;
 mod buffer_iterator_absent;
 mod buffer_namespaces;
@@ -1770,6 +1772,7 @@ mod getter_forms;
 mod getter_producer_slots;
 mod evteff;
 mod getter_result_decls;
+mod url_setter_decls;
 mod given_proto_census;
 mod given_proto_members;
 mod global_define_navigator;
@@ -1888,3 +1891,4 @@ mod worker_msg;
 mod worker_then;
 mod oproto_red;
 mod unres_import;
+mod static_species_accessor;

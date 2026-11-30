@@ -1440,7 +1440,7 @@ pub fn run_with_parse_cache(
     // #11394: every method name the program writes onto a builtin prototype;
     // codegen routes those calls through a lookup-first runtime entry.
     for site in &ctx.patched_builtins.dynamic_code_reach.sites {
-        eprintln!("perry: dynamic code {site}: builtin prototype/namespace members are treated as replaceable (each direct site tests its holder's shadow bit), and the whole-program field facts are guarded by the runtime's interpreted-prototype-write word");
+        eprintln!("perry: dynamic code {site}: interpreted code writes no builtin or program prototype member and withholds no whole-program fact (owner rule 2026-11-29)");
     }
     perry_codegen::set_program_patched_proto_methods(perry_hir::patched_prototype_methods(
         &ctx.patched_builtins,
@@ -1494,14 +1494,16 @@ pub fn run_with_parse_cache(
     // devirt entry that arms the install-all hooks. Reached any other way — a
     // `const proc = process` alias, `process?.getBuiltinModule?.(id)` — the
     // returned module's methods had no dispatch and all returned undefined.
-    // The feature scan sees every spelling, so arm the hooks up front.
-    if !ctx.uses_get_builtin_module
+    // The feature scan sees every spelling, and interpreted source may hold any,
+    // so arm the hooks up front.
+    let resolves_builtins_at_run_time = optimized_libs::resolves_builtins_at_run_time(&ctx);
+    if !resolves_builtins_at_run_time
         && (ctx.uses_dynamic_native_constants
             || ctx.native_addons_reach(perry_runtime_manifest::NodeApiReach::World))
     {
         native_provider_installs.push("js_nm_install_all_constants".to_string());
     }
-    if ctx.uses_get_builtin_module {
+    if resolves_builtins_at_run_time {
         native_provider_installs.push("js_nm_enable_install_all".to_string());
         native_provider_installs.push("js_node_submod_enable_install_all".to_string());
     }
@@ -1936,9 +1938,7 @@ pub fn run_with_parse_cache(
         super::program_facts::export_sources(&ctx),
         // The dyn-eval interpreter is installed (E14 possible): the same
         // condition that selects `perry-runtime/dyn-eval` for the installer.
-        perry_hir::has_deferred_dynamic_code_sites()
-            || ctx.native_module_imports.contains("vm")
-            || ctx.uses_data_url_dynamic_import,
+        optimized_libs::installs_dyn_eval(&ctx),
         // A computed data-URL import (interpreted at no site of the model;
         // every other source site runs where its body runs, DECISIONS 235).
         ctx.uses_data_url_dynamic_import,
@@ -1953,6 +1953,9 @@ pub fn run_with_parse_cache(
         super::program_facts::native_externs(
             ctx.native_libraries.iter().flat_map(|l| l.functions.iter()),
         ),
+        // perry installs the Node-API host, the only loader of a `.node`
+        // file, for a program with an approved native addon.
+        !ctx.native_addons.is_empty(),
     );
     {
         let (index, methods) = super::program_facts::array_chain_facts(program_facts.as_deref());

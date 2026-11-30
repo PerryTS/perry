@@ -955,7 +955,6 @@ unsafe fn invoke_create_socket(
     agent_handle: Handle,
     host: &str,
     port: u16,
-    path: &str,
 ) {
     let cs = agent::create_socket_override(agent_handle);
     if cs == 0 {
@@ -981,12 +980,7 @@ unsafe fn invoke_create_socket(
     let req_val = f64::from_bits(
         perry_ffi::JsValue::from_object_ptr(request_handle as usize as *mut u8).bits(),
     );
-    let options = scope.root_nanbox(agent::build_connect_options(
-        Some(agent_handle),
-        host,
-        port,
-        path,
-    ));
+    let options = scope.root_nanbox(agent::build_connect_options(Some(agent_handle), host, port));
 
     let closure = JsClosure::from_raw(cs.get() as *const RawClosureHeader);
     closure.call3(
@@ -1574,11 +1568,11 @@ unsafe fn dispatch_request_snapshot(handle: Handle, snapshot: RequestSnapshot) {
             // (`http_create_socket_cb`) resumes the exchange — so we don't
             // fall through to the transport after dispatching it.
             if agent::create_socket_override(agent_handle) != 0 {
-                invoke_create_socket(handle, agent_handle, &host, port, &path);
+                invoke_create_socket(handle, agent_handle, &host, port);
                 return;
             }
             if let Some(socket_id) =
-                agent::try_create_connection_socket(agent_handle, &host, port, &path)
+                agent::try_create_connection_socket(agent_handle, &host, port)
             {
                 // Attach raw mode now (main thread) so no inbound byte can be
                 // dispatched as a JS 'data' event before the task takes over.

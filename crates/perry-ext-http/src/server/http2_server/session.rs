@@ -141,6 +141,15 @@ pub unsafe extern "C" fn js_node_http2_connect(
     listener: i64,
 ) -> i64 {
     ensure_gc_scanner_registered();
+    // node's `assertIsObject(authority, 'authority', ['string', 'Object', 'URL'])`.
+    let value = perry_ffi::JsValue::from_bits(authority_f64.to_bits());
+    if !(value.is_undefined() || value.is_any_string() || value.is_pointer()) {
+        perry_ffi::throw_with_code(
+            "The \"authority\" argument must be of type string or an instance of Object or URL.",
+            "ERR_INVALID_ARG_TYPE",
+            perry_ffi::ErrorKind::TypeError,
+        );
+    }
     let authority =
         jsvalue_to_owned_string(authority_f64).unwrap_or_else(|| "http://localhost:80".to_string());
     let callback = if listener != 0 {

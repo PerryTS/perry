@@ -47,11 +47,12 @@ pub unsafe extern "C" fn js_node_http_res_end_full(handle: i64, chunk: f64, arg2
         return;
     }
 
-    let (finish_listeners, close_listeners) =
+    // `None`: this response already ended, so this call finishes nothing.
+    let (finished, finish_listeners, close_listeners) =
         match finalize_buffered_end(response_root.get(), real_chunk, callback) {
             Some(EndOutcome::Deferred) => return,
-            Some(EndOutcome::Immediate { finish, close }) => (finish, close),
-            None => Default::default(),
+            Some(EndOutcome::Immediate { finish, close }) => (true, finish, close),
+            None => (false, Vec::new(), Vec::new()),
         };
     let write_cbs = super::response::take_write_callbacks(response_root.get());
     // #8163: every snapshot crosses the JS calls below — root them all first.
@@ -66,6 +67,9 @@ pub unsafe extern "C" fn js_node_http_res_end_full(handle: i64, chunk: f64, arg2
     );
     // node's `onFinish`: queued write callbacks, the end callbacks
     // (`flushEndCallbacks`), then `'finish'`, then `'close'`.
+    if finished {
+        tail.mark_finished();
+    }
     tail.run_write_callbacks();
     tail.run_end_callback();
     tail.emit_finish();
@@ -97,6 +101,7 @@ pub extern "C" fn js_node_http_res_end(handle: i64, chunk: f64) {
             &finish_listeners,
             &close_listeners,
         );
+        tail.mark_finished();
         tail.emit_finish();
         tail.emit_close();
     }
@@ -122,11 +127,11 @@ pub unsafe extern "C" fn js_node_http_res_end_with_cb(handle: i64, chunk: f64, c
     // #4909 — Node's flush ordering, matching `js_node_http_res_end_full`:
     // queued write callbacks → end callback → `'finish'` → `'close'` (node's
     // `onFinish` flushes the end callbacks before it emits).
-    let (finish_listeners, close_listeners) =
+    let (finished, finish_listeners, close_listeners) =
         match finalize_buffered_end(response_root.get(), chunk, callback_root.get()) {
             Some(EndOutcome::Deferred) => return,
-            Some(EndOutcome::Immediate { finish, close }) => (finish, close),
-            None => Default::default(),
+            Some(EndOutcome::Immediate { finish, close }) => (true, finish, close),
+            None => (false, Vec::new(), Vec::new()),
         };
     let write_cbs = super::response::take_write_callbacks(response_root.get());
     // #8163: every snapshot crosses the JS calls below — root them all first.
@@ -139,6 +144,9 @@ pub unsafe extern "C" fn js_node_http_res_end_with_cb(handle: i64, chunk: f64, c
         &finish_listeners,
         &close_listeners,
     );
+    if finished {
+        tail.mark_finished();
+    }
     tail.run_write_callbacks();
     tail.run_end_callback();
     tail.emit_finish();
@@ -310,6 +318,7 @@ unsafe fn standalone_end(handle: i64, chunk: f64, callback: i64) {
         socket_write_str(socket.get(), &String::from_utf8_lossy(&payload));
         socket_write_str(socket.get(), "");
     }
+    tail.mark_finished();
     tail.run_write_callbacks();
     tail.run_end_callback();
     tail.emit_finish();
@@ -366,6 +375,18 @@ impl<'a> EndTail<'a> {
             callback: scope.root_addr(callback),
             finish: scope.root_addrs(finish),
             close: scope.root_addrs(close),
+        }
+    }
+
+    /// node's `onFinish` sets `kWritableFinished` before its callbacks run.
+    fn mark_finished(&self) {
+        let owner = self.owner.get();
+        if owner != 0 && super::response_payload::is_response(owner) {
+            super::response_payload::set(
+                owner,
+                super::response_payload::Key::WritableFinished,
+                f64::from_bits(super::types::TAG_TRUE),
+            );
         }
     }
 
@@ -545,6 +566,7 @@ extern "C" fn tail_after_flush(closure: *const RawClosureHeader, _this: JsThis, 
         tail.run_end_callback_with(error);
     } else {
         // node's `onFinish`: `flushEndCallbacks`, then `emit('finish')`.
+        tail.mark_finished();
         tail.run_write_callbacks();
         tail.run_end_callback();
         tail.emit_finish();
