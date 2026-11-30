@@ -1811,7 +1811,7 @@ fn a_put_value_set_key_is_re_derived_below_the_value() {
     let module = module_with_init(
         "put_value_set_key.ts",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 0,
                 name: "o".to_string(),

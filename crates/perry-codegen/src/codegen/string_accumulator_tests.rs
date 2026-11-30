@@ -69,7 +69,7 @@ fn module(init: Expr, body: Vec<Stmt>) -> Module {
         references_global_this: false,
         annexb_global_undefined_names: Vec::new(),
         init_is_strict: false,
-        init: vec![Stmt::Let {
+        init: vec![Stmt::Let { lexical: false,
             byte_offset: 0,
             id: ACC,
             name: "output".to_string(),

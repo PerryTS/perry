@@ -208,7 +208,7 @@ const SUM: u32 = 2;
 const I: u32 = 3;
 
 fn let_stmt(id: u32, name: &str, ty: Type, init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),

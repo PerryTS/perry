@@ -225,7 +225,7 @@ fn hash_chain_lowers_to_frame_state_calls() {
 #[test]
 fn block_local_hmac_lowers_to_frame_state_calls() {
     let body = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1,
             name: "h".to_string(),

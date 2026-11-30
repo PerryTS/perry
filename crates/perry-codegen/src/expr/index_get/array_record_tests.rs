@@ -138,7 +138,7 @@ fn cursor_bodies(ll: &str) -> Vec<&str> {
 #[test]
 fn array_record_cursor_increment_keeps_full_unsigned_range() {
     let ll = ir_body(vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 3,
             name: "__idx_3".into(),
@@ -245,7 +245,7 @@ fn array_record_boolean_condition_stays_boolean_through_control_flow() {
 #[test]
 fn array_record_local_flow_preserves_numeric_cursor_and_boolean_entry() {
     let ll = ir_body(vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 3,
             name: "__idx_3".into(),
@@ -253,7 +253,7 @@ fn array_record_local_flow_preserves_numeric_cursor_and_boolean_entry() {
             mutable: true,
             init: Some(runtime("arrayRecordIndex", vec![Expr::Integer(0)])),
         },
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 4,
             name: "record_mode".into(),
@@ -474,7 +474,7 @@ fn stack_record_ir(fused: bool) -> String {
         left: Box::new(Expr::LocalGet(4)),
         right: Box::new(Expr::Bool(true)),
     };
-    let local = |id, ty, init| Stmt::Let {
+    let local = |id, ty, init| Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: format!("record_{id}"),
@@ -598,7 +598,7 @@ fn stack_record_ir(fused: bool) -> String {
                     )),
                 )),
                 Stmt::Expr(Expr::LocalSet(9, Box::new(Expr::Number(1.0)))),
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 10,
                     name: "element".into(),

@@ -70,7 +70,7 @@ fn mix_write() -> Stmt {
 }
 
 fn counter_let() -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id: I,
         name: "i".to_string(),
@@ -123,7 +123,7 @@ fn module_ir_with(
         params: vec![param(SEED, "seed", Type::Any), param(N, "n", Type::Number)],
         return_type: Type::Any,
         body: vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: H,
                 name: "h".to_string(),

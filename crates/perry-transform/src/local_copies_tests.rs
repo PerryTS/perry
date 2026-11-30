@@ -33,7 +33,7 @@ fn function(body: Vec<Stmt>) -> Function {
 }
 
 fn alias(id: u32, src: u32) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: format!("v{id}"),

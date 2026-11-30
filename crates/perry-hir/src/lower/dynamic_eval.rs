@@ -77,7 +77,7 @@ pub(crate) fn enter_function(
     let id = ctx.define_local("__perry_eval_scope".to_string(), Type::Any);
     ctx.push_with_env_at(id, mark);
     ctx.dynamic_eval_scopes.push((id, mark));
-    Some(Stmt::Let {
+    Some(Stmt::Let { lexical: false,
         byte_offset: 0, /*HPOS*/
         id,
         name: "__perry_eval_scope".to_string(),

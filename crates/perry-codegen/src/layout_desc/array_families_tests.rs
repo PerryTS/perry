@@ -85,7 +85,7 @@ fn merge_keeps_one_sorted_copy() {
 }
 
 fn binding(id: u32, init: perry_hir::Expr) -> perry_hir::Stmt {
-    perry_hir::Stmt::Let {
+    perry_hir::Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: format!("v{id}"),

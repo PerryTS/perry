@@ -1105,7 +1105,7 @@ fn try_extract(
     let bind = |id: u32, value: Expr, ctx: &BodyCtx<'_>| -> Stmt {
         let value = retype(id, value, ctx);
         if let Some((_, name, ty, mutable)) = top_lets.iter().find(|t| t.0 == id) {
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id,
                 name: name.clone(),
@@ -1120,7 +1120,7 @@ fn try_extract(
     let mut calls = Vec::new();
     for id in &decl_in_parent {
         if let Some((_, name, ty, _)) = top_lets.iter().find(|t| t.0 == *id) {
-            calls.push(Stmt::Let {
+            calls.push(Stmt::Let { lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: *id,
                 name: name.clone(),
@@ -1141,7 +1141,7 @@ fn try_extract(
         1 => calls.push(bind(outs[0], call, ctx)),
         _ => {
             let tmp = sh.fresh_local(u32::MAX);
-            calls.push(Stmt::Let {
+            calls.push(Stmt::Let { lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: tmp,
                 name: "__region_out".to_string(),

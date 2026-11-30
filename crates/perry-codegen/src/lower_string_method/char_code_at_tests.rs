@@ -26,7 +26,7 @@ fn scanner_ir_with(receiver_type: Type, prelude: Vec<Stmt>) -> String {
         body: prelude
             .into_iter()
             .chain([Stmt::For {
-                init: Some(Box::new(Stmt::Let {
+                init: Some(Box::new(Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 2,
                     name: "i".into(),

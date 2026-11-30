@@ -15,7 +15,7 @@ fn param(id: u32, ty: Type) -> Param {
     }
 }
 fn local(id: u32, ty: Type, mutable: bool, init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: format!("v{id}"),

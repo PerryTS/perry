@@ -847,7 +847,7 @@ fn lower_getter_method_in_scope(
     if let Some(arguments_id) = arguments_id {
         body.insert(
             0,
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: method.span.lo.0,
                 id: arguments_id,
                 name: "arguments".to_string(),
@@ -1047,7 +1047,7 @@ fn lower_setter_method_in_scope(
             .collect();
         body.insert(
             0,
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: method.span.lo.0,
                 id: arguments_id,
                 name: "arguments".to_string(),

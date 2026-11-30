@@ -8,7 +8,7 @@
 
 use super::*;
 use perry_hir::tdz_check::for_each_stmt_deep;
-use perry_hir::{Expr, Stmt};
+use perry_hir::{Expr, Stmt, WithSetFallback};
 
 /// A constant binding: a local (`false`) or a module global (`true`).
 type Binding = (u32, bool, u32);
@@ -38,6 +38,7 @@ impl ConstInit {
             | Expr::Compare { .. }
             | Expr::Logical { .. }
             | Expr::Conditional { .. }
+            | Expr::SymbolFor(_)
             | Expr::LocalGet(_)
             | Expr::GlobalGet(_) => Some(ConstInit::Value(e.clone())),
             _ => None,
@@ -182,6 +183,36 @@ impl<'a> Gen<'a> {
         self.const_eval(mi, &e)
     }
 
+    /// Rule SYMKEY: the registry key `s` when `e` is `Symbol.for(s)` of a
+    /// string literal `s`, or a constant binding (`const_inits`, rule
+    /// LET-ONCE included) whose initializer is one. `Symbol.for(s)` is the
+    /// one symbol of the GlobalSymbolRegistry for `s` (ECMA-262 20.4.2.2).
+    pub(crate) fn const_symbol_for(&self, mi: u32, e: &Expr) -> Option<String> {
+        let mut seen: Vec<Binding> = Vec::new();
+        let mut e = e;
+        loop {
+            let b = match e {
+                Expr::SymbolFor(k) => {
+                    return match k.as_ref() {
+                        Expr::String(s) => Some(s.clone()),
+                        _ => None,
+                    };
+                }
+                Expr::LocalGet(id) => (mi, false, *id),
+                Expr::GlobalGet(id) => (mi, true, *id),
+                _ => return None,
+            };
+            if seen.contains(&b) {
+                return None;
+            }
+            seen.push(b);
+            match self.const_inits.get(&b)? {
+                ConstInit::Value(x) => e = x,
+                ConstInit::Lit(_) => return None,
+            }
+        }
+    }
+
     /// The keys a store under computed key `e` may name, when they are a
     /// finite set of constant strings: a constant (`const_key`), a
     /// conditional whose branches are such sets, or a constant binding
@@ -240,19 +271,36 @@ impl<'a> Gen<'a> {
         for mi in 0..self.modules.len() {
             let w = self.walked(mi);
             let mut inits: Vec<(Binding, ConstInit)> = Vec::new();
+            // Rule LET-ONCE: a `let` binding (`Stmt::Let::lexical`) whose
+            // declaration is the only one of its id and that nothing writes
+            // (no `=`, `++` or compound assignment in any body or closure of
+            // the module, `LocalSet` / `Update`; no `with` fallback write,
+            // `WithSet`; no temp rebinding the id, `ScopedTemp`) holds its
+            // initializer's value at every read: a read before the
+            // initializer has run throws (TDZ, ECMA-262 9.1.1.1.6
+            // GetBindingValue), as a `const`'s does. A `var` is out: a read
+            // before its initializer is `undefined` (10.2.11).
+            let mut lets: Vec<(u32, ConstInit)> = Vec::new();
+            let mut decls: FxHashMap<u32, u32> = FxHashMap::default();
             {
-                let mut note = |s: &Stmt| {
-                    if let Stmt::Let {
+                let mut note = |s: &Stmt| match s {
+                    Stmt::Let {
                         id,
-                        mutable: false,
-                        init: Some(e),
+                        mutable,
+                        lexical,
+                        init,
                         ..
-                    } = s
-                    {
-                        if let Some(c) = ConstInit::of(e) {
-                            inits.push(((mi as u32, false, *id), c));
+                    } => {
+                        *decls.entry(*id).or_default() += 1;
+                        if let Some(c) = init.as_ref().and_then(ConstInit::of) {
+                            match (*mutable, *lexical) {
+                                (false, _) => inits.push(((mi as u32, false, *id), c)),
+                                (true, true) => lets.push((*id, c)),
+                                (true, false) => {}
+                            }
                         }
                     }
+                    _ => {}
                 };
                 for s in &w.init {
                     for_each_stmt_deep(std::slice::from_ref(*s), &mut note);
@@ -265,6 +313,26 @@ impl<'a> Gen<'a> {
                         for_each_stmt_deep(body, &mut note);
                     }
                 });
+            }
+            if !lets.is_empty() {
+                let mut written: crate::pts::FxHashSet<u32> = Default::default();
+                w.each_expr(&mut |e| match e {
+                    Expr::LocalSet(x, _) | Expr::Update { id: x, .. } | Expr::ScopedTemp { id: x, .. } => {
+                        written.insert(*x);
+                    }
+                    Expr::WithSet {
+                        fallback: WithSetFallback::Local(x) | WithSetFallback::SloppyImplicit(x),
+                        ..
+                    } => {
+                        written.insert(*x);
+                    }
+                    _ => {}
+                });
+                for (id, c) in lets {
+                    if decls.get(&id) == Some(&1) && !written.contains(&id) {
+                        inits.push(((mi as u32, false, id), c));
+                    }
+                }
             }
             for g in self.globals_of(mi) {
                 if let (false, Some(c)) = (g.mutable, g.init.as_ref().and_then(ConstInit::of)) {

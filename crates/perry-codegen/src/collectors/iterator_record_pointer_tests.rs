@@ -24,7 +24,7 @@ fn record_primitives_keep_only_opaque_values_in_pointer_slots() {
     let stmts: Vec<_> = methods
         .iter()
         .enumerate()
-        .map(|(i, (method, ty))| Stmt::Let {
+        .map(|(i, (method, ty))| Stmt::Let { lexical: false,
             byte_offset: 0,
             id: i as u32 + 1,
             name: format!("value{i}"),
