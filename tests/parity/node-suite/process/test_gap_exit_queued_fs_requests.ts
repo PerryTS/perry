@@ -3,8 +3,10 @@
 // promise-form writeFile/appendFile over one request (512 KiB), a `flush: true`
 // write and a write from an iterable get their open, so the file exists and
 // stays empty (a `w` open truncates it). A callback-form write of the same size
-// lands whole, data node rejects or an aborted signal never opens its file, and
-// an uncaught exception ends the process the same way as process.exit().
+// lands whole, as does a write to a file descriptor (it has no open). Data node
+// rejects (an iterable given to the callback form included) or an aborted
+// signal never opens its file, and an uncaught exception ends the process the
+// same way as process.exit().
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -22,6 +24,11 @@ if (role === "exit") {
   fs.writeFileSync(at("iterable-append"), "OLD");
   fs.writeFileSync(at("invalid-data"), "OLD");
   fs.writeFileSync(at("aborted-big"), "OLD");
+  fs.writeFileSync(at("callback-iterable"), "OLD");
+  fs.writeFile(fs.openSync(at("fd-flush"), "w"), "F", { flush: true }, () => {});
+  try {
+    fs.writeFile(at("callback-iterable"), ["x"] as any, () => {});
+  } catch {}
   void fs.promises.writeFile(at("promise-write-big"), big);
   void fs.promises.appendFile(at("promise-append-big"), big);
   void fs.promises.writeFile(at("promise-write-one-request"), "y".repeat(512 * 1024));
@@ -39,7 +46,9 @@ if (role === "exit") {
     .catch(() => {});
   process.exit(0);
 } else if (role === "throw") {
+  fs.writeFileSync(at("uncaught-aborted-append"), "OLD");
   fs.writeFile(at("uncaught-callback-write"), "U", () => {});
+  fs.appendFile(at("uncaught-aborted-append"), "X", { signal: AbortSignal.abort() }, () => {});
   throw new Error("uncaught");
 } else {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "perry-exit-fs-"));
