@@ -1,7 +1,10 @@
 pub(super) use std::collections::HashMap;
 pub(super) use std::sync::Mutex;
 
-pub(super) use crate::crypto::util::{rsa_public_key, rsa_public_key_from_spki_der};
+pub(super) use crate::crypto::util::{
+    rsa_e, rsa_n, rsa_private_key_from_components, rsa_public_key, rsa_public_key_from_spki_der,
+    RSA_MAX_SIGNATURE_LEN,
+};
 pub(super) use aes::cipher::{
     Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit as AesBlockKeyInit,
 };
@@ -11,6 +14,7 @@ pub(super) use cbc::{
     Decryptor, Encryptor,
 };
 pub(super) use hmac::{Hmac, Mac};
+pub(super) use num_bigint::BigUint as RsaBigUint;
 pub(super) use p256::ecdh::diffie_hellman as p256_diffie_hellman;
 pub(super) use p256::ecdsa::signature::{
     RandomizedSigner as SignatureRandomizedSigner, Signer as EcdsaSigner, Verifier as EcdsaVerifier,
@@ -46,20 +50,13 @@ pub(super) use rsa::pss::{
 };
 pub(super) use rsa::sha2::{Sha256 as RsaSha256, Sha384 as RsaSha384, Sha512 as RsaSha512};
 pub(super) use rsa::signature::SignatureEncoding as RsaSignatureEncoding;
-pub(super) use rsa::signature::{
-    RandomizedSigner as RsaRandomizedSigner, Signer as RsaSigner, Verifier as RsaVerifier,
-};
-pub(super) use rsa::traits::{PrivateKeyParts, PublicKeyParts};
-pub(super) use rsa::{BigUint as RsaBigUint, Oaep, RsaPrivateKey, RsaPublicKey};
+pub(super) use rsa::{Oaep, PrivateKey as RsaPrivateKey, PublicKey as RsaPublicKey};
 pub(super) use sha1::Sha1;
 pub(super) use sha2::{Digest as Sha2Digest, Sha256, Sha384, Sha512};
 pub(super) use std::sync::LazyLock as Lazy;
 
 pub(super) use ml_kem::kem::KeyExport as MlKemKeyExport;
-pub(super) use ml_kem::pkcs8::{
-    DecodePrivateKey as MlKemDecodePrivateKey, DecodePublicKey as MlKemDecodePublicKey,
-    EncodePrivateKey as MlKemEncodePrivateKey, EncodePublicKey as MlKemEncodePublicKey,
-};
+pub(super) use ml_kem::pkcs8::DecodePublicKey as MlKemDecodePublicKey;
 
 pub(super) use perry_runtime::{
     buffer::{is_registered_buffer, BufferHeader},
@@ -1210,14 +1207,12 @@ pub(super) fn generate_ecdh_key_pair_bytes(curve: EcNamedCurve) -> Option<(Vec<u
 }
 
 pub(super) fn rsa_oaep_encrypt(hash: HashAlgo, key: &RsaPublicKey, data: &[u8]) -> Option<Vec<u8>> {
-    let mut rng = rand_core_06::OsRng;
+    let mut rng = rand::rngs::SysRng;
     match hash {
-        HashAlgo::Sha1 => key
-            .encrypt(&mut rng, Oaep::new::<rsa_sha1::Sha1>(), data)
-            .ok(),
-        HashAlgo::Sha256 => key.encrypt(&mut rng, Oaep::new::<RsaSha256>(), data).ok(),
-        HashAlgo::Sha384 => key.encrypt(&mut rng, Oaep::new::<RsaSha384>(), data).ok(),
-        HashAlgo::Sha512 => key.encrypt(&mut rng, Oaep::new::<RsaSha512>(), data).ok(),
+        HashAlgo::Sha1 => key.encrypt(&mut rng, Oaep::<Sha1>::new(), data).ok(),
+        HashAlgo::Sha256 => key.encrypt(&mut rng, Oaep::<RsaSha256>::new(), data).ok(),
+        HashAlgo::Sha384 => key.encrypt(&mut rng, Oaep::<RsaSha384>::new(), data).ok(),
+        HashAlgo::Sha512 => key.encrypt(&mut rng, Oaep::<RsaSha512>::new(), data).ok(),
     }
 }
 
@@ -1226,19 +1221,19 @@ pub(super) fn rsa_oaep_decrypt(
     key: &RsaPrivateKey,
     data: &[u8],
 ) -> Option<Vec<u8>> {
-    let mut rng = rand_core_06::OsRng;
+    let mut rng = rand::rngs::SysRng;
     match hash {
         HashAlgo::Sha1 => key
-            .decrypt_blinded(&mut rng, Oaep::new::<rsa_sha1::Sha1>(), data)
+            .decrypt_blinded(&mut rng, Oaep::<Sha1>::new(), data)
             .ok(),
         HashAlgo::Sha256 => key
-            .decrypt_blinded(&mut rng, Oaep::new::<RsaSha256>(), data)
+            .decrypt_blinded(&mut rng, Oaep::<RsaSha256>::new(), data)
             .ok(),
         HashAlgo::Sha384 => key
-            .decrypt_blinded(&mut rng, Oaep::new::<RsaSha384>(), data)
+            .decrypt_blinded(&mut rng, Oaep::<RsaSha384>::new(), data)
             .ok(),
         HashAlgo::Sha512 => key
-            .decrypt_blinded(&mut rng, Oaep::new::<RsaSha512>(), data)
+            .decrypt_blinded(&mut rng, Oaep::<RsaSha512>::new(), data)
             .ok(),
     }
 }
@@ -1270,7 +1265,7 @@ pub(super) fn rsa_pkcs1_verify(
     data: &[u8],
     sig: &[u8],
 ) -> Option<bool> {
-    let sig = RsaPkcs1v15Signature::try_from(sig).ok()?;
+    let sig = RsaPkcs1v15Signature::from_bytes_with_max_len(sig, RSA_MAX_SIGNATURE_LEN).ok()?;
     let ok = match hash {
         HashAlgo::Sha256 => RsaPkcs1v15VerifyingKey::<RsaSha256>::new(key)
             .verify(data, &sig)
@@ -1292,7 +1287,7 @@ pub(super) fn rsa_pss_sign(
     data: &[u8],
     salt_len: usize,
 ) -> Option<Vec<u8>> {
-    let mut rng = rand_core_06::OsRng;
+    let mut rng = rand::rngs::SysRng;
     match hash {
         HashAlgo::Sha256 => RsaPssSigningKey::<RsaSha256>::new_with_salt_len(key, salt_len)
             .try_sign_with_rng(&mut rng, data)
@@ -1317,7 +1312,7 @@ pub(super) fn rsa_pss_verify(
     sig: &[u8],
     salt_len: usize,
 ) -> Option<bool> {
-    let sig = RsaPssSignature::try_from(sig).ok()?;
+    let sig = RsaPssSignature::from_bytes_with_max_len(sig, RSA_MAX_SIGNATURE_LEN).ok()?;
     let ok = match hash {
         HashAlgo::Sha256 => RsaPssVerifyingKey::<RsaSha256>::new_with_salt_len(key, salt_len)
             .verify(data, &sig)
