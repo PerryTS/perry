@@ -3,8 +3,9 @@
 //! value the update gives that local, not only its value at loop entry.
 use super::*;
 
-/// The `# rep` lines of `src`'s facts dump.
-fn reps(src: &str) -> Vec<String> {
+/// The `# rep` line of local `local` (module 0) in `src`'s facts dump, from
+/// a solve that completed (an aborted one has no rep lines at all).
+fn rep_of(src: &str, local: u32) -> String {
     let pf = facts_with(
         src,
         FactsConfig {
@@ -12,17 +13,19 @@ fn reps(src: &str) -> Vec<String> {
             ..Default::default()
         },
     );
+    assert!(!pf.stats.aborted, "the solve completes: {:?}", pf.stats);
+    let prefix = format!("# rep module=0 local={local} ");
     pf.dump_text()
         .lines()
-        .filter(|l| l.starts_with("# rep "))
-        .map(str::to_string)
-        .collect()
+        .find(|l| l.starts_with(&prefix))
+        .unwrap_or_else(|| panic!("no rep line for local {local}"))
+        .to_string()
 }
 
 #[test]
 fn a_condition_write_from_the_loop_counter_sees_every_iteration() {
     // `s` holds 5 on the first test and "g1", "g2" after: not a Number.
-    let r = reps(
+    let r = rep_of(
         r#"
 function gen(i: number): any { return i < 1 ? 5 : "g" + i; }
 function condFor(n: number): any {
@@ -36,29 +39,23 @@ function condFor(n: number): any {
 function main(): void { console.log(condFor(3)); }
 main();
 "#,
+        3,
     );
-    assert!(
-        !r.iter()
-            .any(|l| l.contains("rep=f64 prims=0x1 other=0 range=[1,5]")),
-        "a string reaches `s`: {r:#?}"
-    );
+    assert!(r.contains("rep=boxed"), "a string reaches `s`: {r}");
 }
 
 #[test]
 fn a_string_concatenated_with_a_guarded_parameter_is_a_string() {
     // `"g" + i` reads `i` through the guard's node, whose value arrives after
     // the String operand's: the result is still a String.
-    let r = reps(
+    let r = rep_of(
         r#"
 function gen(i: number): any { return i >= 1 ? "g" + i : 5; }
 let s: any = 1;
 s = gen(2);
 console.log(s);
 "#,
+        0,
     );
-    assert!(
-        !r.iter()
-            .any(|l| l.contains("local=0 ") && l.contains("rep=f64")),
-        "a string reaches `s`: {r:#?}"
-    );
+    assert!(r.contains("rep=boxed"), "a string reaches `s`: {r}");
 }
