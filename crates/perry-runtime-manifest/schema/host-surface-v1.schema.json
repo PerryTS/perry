@@ -1,0 +1,1117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://perryts.com/schema/host-surface-v1.schema.json",
+  "title": "perry host-surface-v1 manifest",
+  "description": "What a native provider puts into the program's realm (HOSTSURF §1). The structure only: the loader (perry-runtime-manifest host_surface.rs) also checks names, references, completeness and effects. Local names are bare; references to another provider carry its prefix (perry-realm:Object.prototype).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "provider",
+    "build",
+    "targets",
+    "binding",
+    "objects"
+  ],
+  "properties": {
+    "format": {
+      "const": "host-surface-v1"
+    },
+    "provider": {
+      "$ref": "#/$defs/localName"
+    },
+    "build": {
+      "type": "string",
+      "minLength": 1
+    },
+    "targets": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "extends": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "provider",
+          "objects"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string",
+            "minLength": 1
+          },
+          "objects": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "abi",
+        "kind"
+      ],
+      "properties": {
+        "abi": {
+          "enum": [
+            "perry-binding-call-v1",
+            "perry-extern-c"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "function-endpoint",
+            "symbol"
+          ]
+        },
+        "endpoint": {
+          "type": "string",
+          "minLength": 1
+        },
+        "shim": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "realm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "global",
+        "complete"
+      ],
+      "properties": {
+        "global": {
+          "type": "string",
+          "minLength": 1
+        },
+        "complete": {
+          "const": true
+        }
+      }
+    },
+    "pools": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/localName"
+          }
+        }
+      }
+    },
+    "tag_relations": {
+      "description": "Tag -> interface relations (Blink html_tag_names) by local name; fresh_by_tag results and births name them. Keys must be unique.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "map",
+          "default"
+        ],
+        "properties": {
+          "map": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "default": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "objects": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/object"
+      }
+    },
+    "globals": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/member"
+      }
+    },
+    "births": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/localName"
+          },
+          "interfaces": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "relation": {
+            "type": "string",
+            "minLength": 1
+          },
+          "pools": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "interfaces"
+            ]
+          },
+          {
+            "required": [
+              "relation"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "localName": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^:]+$"
+    },
+    "nodeRef": {
+      "type": "string",
+      "minLength": 1
+    },
+    "object": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "interface",
+        "parent",
+        "complete"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[^:.]+(\\.prototype|\\.instance)?$"
+        },
+        "interface": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parent": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/nodeRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "complete": {
+          "const": true
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/member"
+          }
+        }
+      }
+    },
+    "member": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "kind",
+        "attributes"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Ordinary spelling, or @@name for a symbol key."
+        },
+        "kind": {
+          "enum": [
+            "method",
+            "accessor",
+            "data",
+            "named-getter-method"
+          ]
+        },
+        "attributes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 7,
+          "description": "writable | enumerable << 1 | configurable << 2"
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "entry": {
+          "$ref": "#/$defs/entry"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/arg"
+          }
+        },
+        "effects": {
+          "$ref": "#/$defs/effects"
+        },
+        "throws": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/nodeRef"
+          }
+        },
+        "get": {
+          "$ref": "#/$defs/function"
+        },
+        "set": {
+          "$ref": "#/$defs/function"
+        },
+        "value": {
+          "$ref": "#/$defs/nodeRef"
+        },
+        "type": {
+          "enum": [
+            "undefined",
+            "null",
+            "boolean",
+            "number",
+            "string"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "method",
+                  "named-getter-method"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "entry",
+              "length",
+              "effects"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "get"
+                  ]
+                },
+                {
+                  "required": [
+                    "set"
+                  ]
+                },
+                {
+                  "required": [
+                    "value"
+                  ]
+                },
+                {
+                  "required": [
+                    "type"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "accessor"
+              }
+            }
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "get"
+                ]
+              },
+              {
+                "required": [
+                  "set"
+                ]
+              }
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "entry"
+                  ]
+                },
+                {
+                  "required": [
+                    "length"
+                  ]
+                },
+                {
+                  "required": [
+                    "args"
+                  ]
+                },
+                {
+                  "required": [
+                    "effects"
+                  ]
+                },
+                {
+                  "required": [
+                    "throws"
+                  ]
+                },
+                {
+                  "required": [
+                    "value"
+                  ]
+                },
+                {
+                  "required": [
+                    "type"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "data"
+              }
+            }
+          },
+          "then": {
+            "oneOf": [
+              {
+                "required": [
+                  "value"
+                ]
+              },
+              {
+                "required": [
+                  "type"
+                ]
+              }
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "entry"
+                  ]
+                },
+                {
+                  "required": [
+                    "length"
+                  ]
+                },
+                {
+                  "required": [
+                    "args"
+                  ]
+                },
+                {
+                  "required": [
+                    "effects"
+                  ]
+                },
+                {
+                  "required": [
+                    "throws"
+                  ]
+                },
+                {
+                  "required": [
+                    "get"
+                  ]
+                },
+                {
+                  "required": [
+                    "set"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "function": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entry",
+        "effects"
+      ],
+      "properties": {
+        "entry": {
+          "$ref": "#/$defs/entry"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/arg"
+          }
+        },
+        "effects": {
+          "$ref": "#/$defs/effects"
+        },
+        "throws": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/nodeRef"
+          }
+        }
+      }
+    },
+    "entry": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "operation"
+          ],
+          "properties": {
+            "operation": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "symbol"
+          ],
+          "properties": {
+            "symbol": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
+    "arg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "idl"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "idl": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "effects": {
+      "description": "The realm effect language (perry-runtime-manifest realm_effect.rs, serde spelling). [\"open\"] is unknown code and stands alone.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/effect"
+      }
+    },
+    "effect": {
+      "oneOf": [
+        {
+          "enum": [
+            "open",
+            "stores_fresh"
+          ]
+        },
+        {
+          "$ref": "#/$defs/one",
+          "properties": {
+            "reads": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/slot"
+              }
+            }
+          },
+          "required": [
+            "reads"
+          ]
+        },
+        {
+          "$ref": "#/$defs/one",
+          "properties": {
+            "coerce": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "slot",
+                "protocol"
+              ],
+              "properties": {
+                "slot": {
+                  "$ref": "#/$defs/slot"
+                },
+                "protocol": {
+                  "enum": [
+                    "to_primitive",
+                    "iterate",
+                    "iter_next",
+                    "iter_result",
+                    "async_iterate",
+                    "json",
+                    "has_instance",
+                    "own_keys",
+                    "shallow_inspect"
+                  ]
+                }
+              }
+            }
+          },
+          "required": [
+            "coerce"
+          ]
+        },
+        {
+          "$ref": "#/$defs/one",
+          "properties": {
+            "calls": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "callee",
+                "this",
+                "args"
+              ],
+              "properties": {
+                "callee": {
+                  "$ref": "#/$defs/slot"
+                },
+                "this": {
+                  "$ref": "#/$defs/operand"
+                },
+                "args": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/operand"
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "calls"
+          ]
+        },
+        {
+          "$ref": "#/$defs/one",
+          "properties": {
+            "stores": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "src",
+                "dst"
+              ],
+              "properties": {
+                "src": {
+                  "$ref": "#/$defs/slot"
+                },
+                "dst": {
+                  "$ref": "#/$defs/slot"
+                }
+              }
+            }
+          },
+          "required": [
+            "stores"
+          ]
+        },
+        {
+          "$ref": "#/$defs/one",
+          "properties": {
+            "escapes": {
+              "$ref": "#/$defs/slot"
+            }
+          },
+          "required": [
+            "escapes"
+          ]
+        },
+        {
+          "$ref": "#/$defs/one",
+          "properties": {
+            "async_resource": {
+              "$ref": "#/$defs/slot"
+            }
+          },
+          "required": [
+            "async_resource"
+          ]
+        },
+        {
+          "$ref": "#/$defs/one",
+          "properties": {
+            "stores_bytes": {
+              "$ref": "#/$defs/slot"
+            }
+          },
+          "required": [
+            "stores_bytes"
+          ]
+        },
+        {
+          "$ref": "#/$defs/one",
+          "properties": {
+            "identity": {
+              "$ref": "#/$defs/slot"
+            }
+          },
+          "required": [
+            "identity"
+          ]
+        },
+        {
+          "$ref": "#/$defs/one",
+          "properties": {
+            "returns": {
+              "$ref": "#/$defs/operand"
+            }
+          },
+          "required": [
+            "returns"
+          ]
+        }
+      ]
+    },
+    "one": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1
+    },
+    "slot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "root"
+      ],
+      "properties": {
+        "root": {
+          "oneOf": [
+            {
+              "enum": [
+                "this",
+                "result",
+                "callee"
+              ]
+            },
+            {
+              "$ref": "#/$defs/one",
+              "properties": {
+                "arg": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 255
+                }
+              },
+              "required": [
+                "arg"
+              ]
+            },
+            {
+              "$ref": "#/$defs/one",
+              "properties": {
+                "rest": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 255
+                }
+              },
+              "required": [
+                "rest"
+              ]
+            },
+            {
+              "$ref": "#/$defs/one",
+              "properties": {
+                "returned": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 255
+                }
+              },
+              "required": [
+                "returned"
+              ]
+            },
+            {
+              "$ref": "#/$defs/one",
+              "properties": {
+                "pool": {
+                  "$ref": "#/$defs/nodeRef"
+                }
+              },
+              "required": [
+                "pool"
+              ]
+            }
+          ]
+        },
+        "steps": {
+          "description": "Outermost step last: elems(field(this, k)) is [{\"field\": k}, \"elems\"].",
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "enum": [
+                  "elems",
+                  "iterated",
+                  "own_values",
+                  "str_key",
+                  "proto"
+                ]
+              },
+              {
+                "$ref": "#/$defs/one",
+                "properties": {
+                  "field": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "field"
+                ]
+              },
+              {
+                "$ref": "#/$defs/one",
+                "properties": {
+                  "internal": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "internal"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    "prim": {
+      "enum": [
+        "undefined",
+        "null",
+        "bool",
+        "num",
+        "str",
+        "bigint",
+        "symbol"
+      ]
+    },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "value"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "$ref": "#/$defs/operand"
+        }
+      }
+    },
+    "operand": {
+      "oneOf": [
+        {
+          "enum": [
+            "bound",
+            "json",
+            "unknown",
+            "never"
+          ]
+        },
+        {
+          "$ref": "#/$defs/one",
+          "properties": {
+            "prim": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/prim"
+              }
+            }
+          },
+          "required": [
+            "prim"
+          ]
+        },
+        {
+          "$ref": "#/$defs/one",
+          "properties": {
+            "slot": {
+              "$ref": "#/$defs/slot"
+            }
+          },
+          "required": [
+            "slot"
+          ]
+        },
+        {
+          "$ref": "#/$defs/one",
+          "properties": {
+            "fresh": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "proto"
+              ],
+              "properties": {
+                "proto": {
+                  "$ref": "#/$defs/nodeRef"
+                },
+                "elems": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/operand"
+                  }
+                },
+                "fields": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/field"
+                  }
+                },
+                "slots": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/field"
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "fresh"
+          ]
+        },
+        {
+          "$ref": "#/$defs/one",
+          "properties": {
+            "promise": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value"
+              ],
+              "properties": {
+                "value": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "$ref": "#/$defs/operand"
+                  }
+                },
+                "reject": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/operand"
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "promise"
+          ]
+        },
+        {
+          "$ref": "#/$defs/one",
+          "properties": {
+            "native": {
+              "$ref": "#/$defs/nodeRef"
+            }
+          },
+          "required": [
+            "native"
+          ]
+        },
+        {
+          "$ref": "#/$defs/one",
+          "properties": {
+            "namespace": {
+              "$ref": "#/$defs/nodeRef"
+            }
+          },
+          "required": [
+            "namespace"
+          ]
+        },
+        {
+          "$ref": "#/$defs/one",
+          "properties": {
+            "species": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "of"
+              ],
+              "properties": {
+                "of": {
+                  "$ref": "#/$defs/slot"
+                },
+                "args": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/operand"
+                  }
+                },
+                "elems": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/slot"
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "species"
+          ]
+        },
+        {
+          "$ref": "#/$defs/one",
+          "properties": {
+            "union": {
+              "type": "array",
+              "minItems": 2,
+              "items": {
+                "$ref": "#/$defs/operand"
+              }
+            }
+          },
+          "required": [
+            "union"
+          ]
+        },
+        {
+          "$ref": "#/$defs/one",
+          "properties": {
+            "is": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "slot",
+                "interface"
+              ],
+              "properties": {
+                "slot": {
+                  "$ref": "#/$defs/slot"
+                },
+                "interface": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "required": [
+            "is"
+          ]
+        },
+        {
+          "$ref": "#/$defs/one",
+          "properties": {
+            "fresh_by_tag": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "arg",
+                "relation"
+              ],
+              "properties": {
+                "arg": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 255
+                },
+                "relation": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "required": [
+            "fresh_by_tag"
+          ]
+        }
+      ]
+    }
+  }
+}
