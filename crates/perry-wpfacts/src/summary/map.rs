@@ -177,6 +177,10 @@ pub fn map_cons(
             reason,
         },
         RequireSpec { call } => RequireSpec { call: k(call) },
+        ImportSpec { call, loaders } => ImportSpec {
+            call: k(call),
+            loaders,
+        },
         TopIfTop { dst, reason } => TopIfTop {
             dst: n(dst),
             reason,
@@ -710,6 +714,7 @@ pub fn map_call(c: &CallSite, mut n: impl FnMut(NodeId) -> NodeId) -> CallSite {
         ret: n(c.ret),
         site: c.site,
         region: n(c.region),
+        fwd_of: None,
     }
 }
 
@@ -773,6 +778,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | OverrideThis { .. }
             | TopIfAny { .. }
             | RequireSpec { .. }
+            | ImportSpec { .. }
             | TopIfTop { .. }
             | Guard { .. }
             | NotNullish { .. }

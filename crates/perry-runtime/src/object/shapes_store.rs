@@ -217,8 +217,12 @@ pub(crate) struct ShapeRecord {
     /// or 0. Written once, by the prototype transition that reached the
     /// record from the family layout, after checking those facts; a function
     /// of the two records' immutable facts, never identity. Offset 76, in
-    /// what was the high half of `element_kind`.
-    pub(super) family_desc_index_plus_one: u32,
+    /// what was the high half of `element_kind`. Low 24 bits
+    /// ([`FAMILY_DESC_INDEX_MASK`], read through
+    /// [`ShapeRecord::family_desc_index_plus_one`]); the top 8 bits are the
+    /// record's ENUM facts byte ([`ShapeRecord::enum_facts`], DYNP2 step 3),
+    /// derived when the record is minted (`refresh_enum_facts`).
+    pub(super) family_and_enum: u32,
     /// The key index of this record's key list for the unknown-receiver
     /// probe (`object/layout_probe.rs`): 0 until the first probe derives it
     /// from the record's immutable key list, then `PROBE_*` bits plus the
@@ -310,7 +314,43 @@ const _: () = assert!(super::shapes_birth_width::TRACKING_BIRTHS <= RECORD_BIRTH
 
 const _: () = assert!(std::mem::size_of::<ShapeRecord>() == crate::codegen_abi::SHAPE_RECORD_SIZE);
 const _: () = assert!(std::mem::offset_of!(ShapeRecord, probe) == 80);
-const _: () = assert!(std::mem::offset_of!(ShapeRecord, family_desc_index_plus_one) == 76);
+const _: () = assert!(std::mem::offset_of!(ShapeRecord, family_and_enum) == 76);
+
+/// The family descriptor index (plus one) in `family_and_enum`: the low 24
+/// bits. The descriptor section of one program is far below 2^24 entries;
+/// the setter asserts it.
+pub(crate) const FAMILY_DESC_INDEX_MASK: u32 = (1 << 24) - 1;
+const ENUM_FACTS_SHIFT: u32 = 24;
+
+/// ENUM facts byte (DYNP2 step 3, R1): derived from the record's immutable
+/// key prefix when the record is minted (`refresh_enum_facts`), never on a
+/// read; a mutation that changes an input publishes a new record with its
+/// own byte.
+///
+/// The record's key list `K0[0..n]` is its own string key sequence in place:
+/// an ordinary layout kind, an immutable key prefix of `0 < n < 2^30` keys,
+/// no private, index-like, runtime-internal or symbol key.
+pub(crate) const EF_KEYS: u8 = 0x01;
+/// No key of the prefix is non-enumerable (`SUMMARY_NON_ENUMERABLE` clear).
+pub(crate) const EF_ALL_ENUM: u8 = 0x02;
+/// No key of the prefix is optional (`SUMMARY_HOLES` clear): every key is
+/// present on every receiver of the record.
+pub(crate) const EF_NO_HOLES: u8 = 0x04;
+/// With [`EF_KEYS`]: key position `p < n` is storage slot `p` (no key keeps
+/// its own storage slot in the attribute words) and `n` is at most the
+/// record's live inline slot count.
+pub(crate) const EF_SLOTS: u8 = 0x08;
+/// `K0[0..n]` is the own enumerable key sequence verbatim.
+pub(crate) const EF_PLAIN: u8 = EF_KEYS | EF_ALL_ENUM | EF_NO_HOLES;
+impl super::ShapeRecordRef {
+    /// The record's ENUM facts byte (`EF_*`, DYNP2 step 3): derived when it
+    /// was minted.
+    #[inline(always)]
+    pub(crate) fn enum_facts(self) -> u8 {
+        // SAFETY: a live slab record (type docs).
+        unsafe { (*self.0.as_ptr()).enum_facts() }
+    }
+}
 const _: () = assert!(
     std::mem::offset_of!(ShapeRecord, colour_mask) == crate::codegen_abi::SHAPE_RECORD_COLOUR_MASK
 );
@@ -329,6 +369,35 @@ const _: () = assert!(std::mem::offset_of!(ShapeRecord, extras) == 56);
 const _: () = assert!(std::mem::offset_of!(ShapeRecord, proto_cell) == 64);
 
 impl ShapeRecord {
+    /// The class family descriptor index plus one (see `family_and_enum`).
+    #[inline(always)]
+    pub(crate) fn family_desc_index_plus_one(&self) -> u32 {
+        self.family_and_enum & FAMILY_DESC_INDEX_MASK
+    }
+
+    /// Write the family descriptor index plus one; the ENUM facts byte is
+    /// kept.
+    #[inline]
+    pub(crate) fn set_family_desc_index_plus_one(&mut self, value: u32) {
+        assert!(
+            value <= FAMILY_DESC_INDEX_MASK,
+            "family descriptor index out of range"
+        );
+        self.family_and_enum = (self.family_and_enum & !FAMILY_DESC_INDEX_MASK) | value;
+    }
+
+    /// The ENUM facts byte (`EF_*`).
+    #[inline(always)]
+    pub(crate) fn enum_facts(&self) -> u8 {
+        (self.family_and_enum >> ENUM_FACTS_SHIFT) as u8
+    }
+
+    #[inline]
+    pub(super) fn set_enum_facts(&mut self, facts: u8) {
+        self.family_and_enum = (self.family_and_enum & FAMILY_DESC_INDEX_MASK)
+            | (u32::from(facts) << ENUM_FACTS_SHIFT);
+    }
+
     const EMPTY: ShapeRecord = ShapeRecord {
         keys: 0,
         semantic_generation: 0,
@@ -343,7 +412,7 @@ impl ShapeRecord {
         extras: 0,
         proto_cell: 0,
         keys_node_and_element_kind: 0,
-        family_desc_index_plus_one: 0,
+        family_and_enum: 0,
         probe: 0,
         colour_mask: [0; 2],
         colour_store_mask: [0; 2],
@@ -469,7 +538,7 @@ impl ShapeRecord {
             extras: 0,
             proto_cell: 0,
             keys_node_and_element_kind: 0,
-            family_desc_index_plus_one: 0,
+            family_and_enum: 0,
             probe: 0,
             colour_mask: [0; 2],
             colour_store_mask: [0; 2],
@@ -991,6 +1060,10 @@ fn new_extras(infos: &[ConstFnSlotInfo], brands: &[u64]) -> u64 {
 
 /// Image run: the object kind a mint record's kind code names, decoded by the record's own
 /// decoder.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(in crate::object) fn snap_image_kind_of_code(code: u8) -> ShapeObjectKind {
     let mut r = ShapeRecord::new(0, 0, 0, 0, ShapeObjectKind::Ordinary, 0);
     r.flags_and_kind = r.flags_and_kind & !RECORD_KIND_MASK | u32::from(code) << RECORD_KIND_SHIFT;
@@ -2038,7 +2111,7 @@ impl OwnedChunks {
 }
 
 /// Image replay (R1): the address of the shape chunk counter.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(super) fn snap_image_chunks_next_cell() -> usize {
     CHUNKS.next.as_ptr() as usize
 }

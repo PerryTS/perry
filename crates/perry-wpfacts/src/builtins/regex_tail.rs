@@ -322,6 +322,7 @@ impl Parser {
 
 /// The derived part of an analysable regex literal (rule RT).
 #[derive(Clone, Debug)]
+// fields describe the regex tail analysis and are read by only some of its consumers
 #[allow(dead_code)]
 pub(crate) struct Tail {
     /// The characters what precedes group k may end with (none in C), C,
@@ -550,7 +551,6 @@ pub(crate) fn analyse(src: &str, flags: &str) -> Option<Tail> {
 }
 
 /// No rule for the input (kept for a pattern class the matcher refuses).
-#[allow(dead_code)]
 struct Escape;
 
 /// Rule RH: where a backward match stands. `K(p)` before the known

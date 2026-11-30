@@ -51,6 +51,7 @@ fn ops() -> &'static WasmHostOps {
 macro_rules! define_wrappers {
     ($($name:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {
         $(
+            // A build that never instantiates WebAssembly calls none of these.
             #[allow(dead_code, clippy::too_many_arguments, clippy::unused_unit)]
             pub(crate) unsafe fn $name($($arg: $ty),*) -> $ret {
                 (ops().$name)($($arg),*)

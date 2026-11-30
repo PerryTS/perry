@@ -30,40 +30,46 @@ pub(crate) fn is_response(handle: i64) -> bool {
         && payload::has_attached(value(handle), &VTABLE)
 }
 pub(crate) unsafe fn state(handle: i64) -> Option<&'static mut ResponseState> {
-    if (handle as usize) < perry_ffi::RECEIVER_HANDLE_FLOOR {
-        return None;
+    unsafe {
+        if (handle as usize) < perry_ffi::RECEIVER_HANDLE_FLOOR {
+            return None;
+        }
+        payload::get_attached(value(handle), &VTABLE)
     }
-    payload::get_attached(value(handle), &VTABLE)
 }
 /// `new ServerResponse(req)`: born on node's response layout with node's
 /// constructor fields (`js_node_http_server_response_birth`), then the
 /// native state attached.
 pub(crate) unsafe fn alloc(state: ResponseState, req: f64) -> i64 {
-    let scope = TransientRootScope::enter();
-    let req = scope.root_nanbox(req);
-    let proto = payload::prototype(&FAMILY, "http");
-    let owner = scope.root_nanbox(js_node_http_server_response_birth(proto, req.get()));
-    let bytes = retained_bytes(&state);
-    if !payload::attach(owner.get(), &FAMILY, state, bytes) {
-        return 0;
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let req = scope.root_nanbox(req);
+        let proto = payload::prototype(&FAMILY, "http");
+        let owner = scope.root_nanbox(js_node_http_server_response_birth(proto, req.get()));
+        let bytes = retained_bytes(&state);
+        if !payload::attach(owner.get(), &FAMILY, state, bytes) {
+            return 0;
+        }
+        js_node_http_response_enter_shape_mode(owner.get());
+        (owner.get().to_bits() & PTR_MASK) as i64
     }
-    js_node_http_response_enter_shape_mode(owner.get());
-    (owner.get().to_bits() & PTR_MASK) as i64
 }
 /// `ServerResponse.call(this, req)` / `super(req)`: node's constructor runs
 /// on `this`, so the native state is attached to `this` itself and node's
 /// fields are stored on it.
 pub(crate) unsafe fn attach_to(this: f64, state: ResponseState, req: f64) -> bool {
-    let scope = TransientRootScope::enter();
-    let this = scope.root_nanbox(this);
-    let req = scope.root_nanbox(req);
-    let bytes = retained_bytes(&state);
-    if !payload::attach(this.get(), &FAMILY, state, bytes) {
-        return false;
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let this = scope.root_nanbox(this);
+        let req = scope.root_nanbox(req);
+        let bytes = retained_bytes(&state);
+        if !payload::attach(this.get(), &FAMILY, state, bytes) {
+            return false;
+        }
+        js_node_http_server_response_init(this.get(), req.get());
+        js_node_http_response_enter_shape_mode(this.get());
+        true
     }
-    js_node_http_server_response_init(this.get(), req.get());
-    js_node_http_response_enter_shape_mode(this.get());
-    true
 }
 fn retained_bytes(s: &ResponseState) -> usize {
     std::mem::size_of::<ResponseState>()

@@ -402,7 +402,6 @@ pub(crate) fn closure_get_dynamic_prop_keyed(
 /// the receiver, so it answers `link` itself (`undefined` past a null link,
 /// where no accessor is inherited). `None` when a level owns `__proto__`: the
 /// chain read resolves that property.
-#[cold]
 fn inherited_dunder_proto(link: u64) -> Option<f64> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let link = scope.root_nanbox_f64(f64::from_bits(link));

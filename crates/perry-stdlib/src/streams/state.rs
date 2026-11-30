@@ -40,14 +40,14 @@ macro_rules! stream_ref {
             /// The ref a JS value names (a ref that matches no record when the
             /// value is no stream-family handle).
             #[inline]
-            #[allow(dead_code)]
+            #[allow(dead_code)] // emitted for every stream table; each table uses a subset
             pub(crate) fn from_value(value: f64) -> Self {
                 Self(stream_id(value))
             }
 
             /// The JS value of this ref.
             #[inline]
-            #[allow(dead_code)]
+            #[allow(dead_code)] // emitted for every stream table; each table uses a subset
             pub(crate) fn value(self) -> f64 {
                 stream_value(self.0)
             }
@@ -668,7 +668,6 @@ impl Drop for ReadableStreamData {
     }
 }
 
-#[allow(dead_code)]
 pub(super) struct WritableStreamData {
     pub(super) props: perry_ffi::NativePropertyBag,
     pub(super) state: WritableState,
@@ -959,6 +958,7 @@ macro_rules! accessors {
 
         /// Run `f` on the record `r` names; None when there is none.
         #[inline]
+        // Every table gets the whole accessor set; each table uses a subset.
         #[allow(dead_code)]
         pub(super) fn $with<R>(r: $ref, f: impl FnOnce(&mut $data) -> R) -> Option<R> {
             $table.lock().unwrap().get_mut(&r.0).map(f)
@@ -966,7 +966,7 @@ macro_rules! accessors {
 
         /// True while `r` names a record.
         #[inline]
-        #[allow(dead_code)]
+        #[allow(dead_code)] // emitted for every stream table; each table uses a subset
         pub(super) fn $exists(r: $ref) -> bool {
             $table.lock().unwrap().contains_key(&r.0)
         }

@@ -42,7 +42,7 @@ impl ShadowStackState {
     }
 
     /// The live entries as a mutable slice.
-    #[allow(dead_code)]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn slots_mut(&mut self) -> &mut [ShadowEntry] {
         if self.ptr.is_null() {
@@ -53,7 +53,7 @@ impl ShadowStackState {
     }
 
     /// Drop every frame, keeping the buffer. Test/reset helper.
-    #[allow(dead_code)]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn clear_slots_for_reset(&mut self) {
         self.len = 0;

@@ -785,11 +785,13 @@ runtime_layout!(
     // `fetch`: its response body stream resolves a pending `read()` from the
     // body bridge (turnloop_bridge::response_chunk), with no ReadableStream
     // constructor in the program.
+    // URLSearchParams: its iterator ends with a done-first result.
     realm = [
         "ReadableStream",
         "fetch",
         "node:sqlite",
-        "node:better-sqlite3"
+        "node:better-sqlite3",
+        "URLSearchParams"
     ]
 );
 
@@ -1509,7 +1511,7 @@ const TEST_LAYOUT_ROWS: u32 = 0;
 /// carries the physical row minus [`LAYOUT_ROW_BIAS`] like every row word.
 ///
 /// [`LAYOUT_ROW_BIAS`]: crate::codegen_abi::LAYOUT_ROW_BIAS
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) const fn test_layout_word(k: u32) -> u32 {
     use crate::codegen_abi::{LAYOUT_ROW_BIAS, LAYOUT_ROW_MASK, LAYOUT_TAG, NATIVE_LAYOUT_ROWS};
     LAYOUT_TAG | ((NATIVE_LAYOUT_ROWS + k).wrapping_sub(LAYOUT_ROW_BIAS) & LAYOUT_ROW_MASK)

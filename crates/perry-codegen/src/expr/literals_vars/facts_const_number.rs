@@ -24,7 +24,7 @@ use crate::types::{DOUBLE, I32, I64};
 
 /// The constant the facts give module global `id`.
 fn of(ctx: &FnCtx<'_>, id: u32) -> Option<i64> {
-    if ctx.wpfacts_off || ctx.wpfacts.interp_guard || !ctx.module_globals.contains_key(&id) {
+    if ctx.wpfacts_off || !ctx.module_globals.contains_key(&id) {
         return None;
     }
     ctx.wpfacts.const_numbers.get(&id).copied()

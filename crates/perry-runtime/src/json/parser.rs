@@ -600,10 +600,6 @@ impl<'a> DirectParser<'a> {
             // → direct+SSO 150 ms / 76 MB (1.9× faster, 38% less
             // RSS). Main JSON benches also improve modestly on the
             // direct-forced path (7-12% time, 2-5% RSS).
-            //
-            // `PERRY_SSO_FORCE` env var retained as a no-op kept
-            // alive for release-note compatibility — any value
-            // still falls through to the unconditional SSO emit.
             if b.len() <= crate::value::SHORT_STRING_MAX_LEN
                 && !crate::string::bytes_have_lone_surrogate(b)
             {

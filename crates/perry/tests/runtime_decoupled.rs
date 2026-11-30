@@ -21,7 +21,7 @@
 //!
 //! Sabotage checks: make perry-runtime a normal dependency of perry again, or
 //! `include_str!` a perry-runtime source outside a test in perry-codegen, or
-//! call `find_stdlib_library` before codegen in run_pipeline.rs; each fails.
+//! call `find_stdlib_library` before codegen in run_pipeline; each fails.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -400,13 +400,47 @@ fn reaches_runtime_archives(ident: &str) -> bool {
 
 #[test]
 fn codegen_reads_the_runtime_only_through_the_sidecar() {
-    let pipeline =
-        std::fs::read_to_string(root().join("crates/perry/src/commands/compile/run_pipeline.rs"))
-            .unwrap();
-    let codegen = pipeline
-        .find("perry_codegen::compile_module(")
-        .expect("the codegen call in run_pipeline.rs");
-    let before: BTreeSet<&str> = identifiers(&pipeline[..codegen])
+    let compile = root().join("crates/perry/src/commands/compile");
+    let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+    // The orchestrator up to where it runs the module jobs, every phase module
+    // it runs before them, and the job itself up to its codegen call. The link
+    // stage and the artifact collection run after codegen.
+    let orchestrator = read(&compile.join("run_pipeline.rs"));
+    let jobs = orchestrator
+        .find("module_job::compile_module_job(")
+        .expect("the module job call in run_pipeline.rs");
+    let job = read(&compile.join("run_pipeline/module_job.rs"));
+    let codegen = job
+        .find("perry_codegen::compile_module_owned(")
+        .expect("the codegen call in run_pipeline/module_job.rs");
+    let mut pipeline = orchestrator[..jobs].to_string();
+    let after_codegen = [
+        "link_stage.rs",
+        "link_stage",
+        "artifacts.rs",
+        "module_job.rs",
+    ];
+    let mut dirs = vec![compile.join("run_pipeline")];
+    while let Some(dir) = dirs.pop() {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if dir == compile.join("run_pipeline") && after_codegen.contains(&name) {
+                continue;
+            }
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                pipeline.push_str(&read(&path));
+            }
+        }
+    }
+    pipeline.push_str(&job[..codegen]);
+    let before: BTreeSet<&str> = identifiers(&pipeline)
         .into_iter()
         .filter(|ident| reaches_runtime_archives(ident))
         .collect();
@@ -425,7 +459,7 @@ fn codegen_reads_the_runtime_only_through_the_sidecar() {
     let extra: Vec<&&str> = before.difference(&allowed).collect();
     assert!(
         extra.is_empty(),
-        "run_pipeline.rs reaches the runtime archives before codegen through {extra:?}. \
+        "run_pipeline reaches the runtime archives before codegen through {extra:?}. \
          Codegen may read the runtime only through the GC effects sidecar (its digest is \
          in the object key); anything else read from the archives before codegen would \
          let a cached object outlive the runtime it was compiled against."

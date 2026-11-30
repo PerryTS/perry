@@ -51,6 +51,7 @@
 //!     listeners, parent links, protocol state, handles — without queueing or
 //!     running anything.
 //!
+#![deny(unsafe_op_in_unsafe_fn)]
 pub mod codec;
 mod connect;
 mod dispatch;
@@ -104,11 +105,13 @@ const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 /// so no default is ever resolved on this path and installing one would only
 /// be a claim on a process-wide slot another binding may legitimately want.
 unsafe fn read_str(ptr: *const StringHeader) -> Option<String> {
-    if ptr.is_null() {
-        return None;
+    unsafe {
+        if ptr.is_null() {
+            return None;
+        }
+        let h = JsString::from_raw(ptr as *mut StringHeader);
+        perry_ffi::read_string(h).map(String::from)
     }
-    let h = JsString::from_raw(ptr as *mut StringHeader);
-    perry_ffi::read_string(h).map(String::from)
 }
 
 // ── Global state ──────────────────────────────────────────────────
@@ -434,7 +437,7 @@ pub unsafe extern "C" fn js_ext_ws_handle_property_dispatch(
     property_name_len: usize,
     out: *mut f64,
 ) -> i32 {
-    dispatch::property(handle, property_name_ptr, property_name_len, out)
+    unsafe { dispatch::property(handle, property_name_ptr, property_name_len, out) }
 }
 
 /// Visit the calling agent's ws roots, and only those: every slot below is a
@@ -882,25 +885,27 @@ fn untrack_server_client(ws_id: usize) -> Option<Handle> {
 /// `url_ptr` must be null or a Perry-runtime `StringHeader`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ws_connect(url_ptr: *const StringHeader) -> *mut perry_ffi::Promise {
-    ensure_runtime_hooks_registered();
-    // The runtime's pinned, root-scanned promise handle (#9552) rather than a
-    // bare `*mut Promise`: the connect settles from the completion sink, which
-    // is a different turn from this call, and a raw pointer parked across it
-    // is exactly the unrooted-cache shape `gc_runtime_root_holders.py` exists
-    // to catch.
-    let token = perry_ffi::JsNativeAsyncCompletion::new();
-    let promise = token.promise();
-    let Some(url) = read_str(url_ptr) else {
-        token.reject_string("Invalid URL");
-        return promise;
-    };
-    let ws_id = allocate_client_id();
-    if let Err(message) = start_connect(ws_id, &url, Vec::new(), Some(token)) {
-        // `start_connect` has already raised `'error'` on `ws_id`; the promise
-        // is this entry point's own contract.
-        let _ = message;
+    unsafe {
+        ensure_runtime_hooks_registered();
+        // The runtime's pinned, root-scanned promise handle (#9552) rather than a
+        // bare `*mut Promise`: the connect settles from the completion sink, which
+        // is a different turn from this call, and a raw pointer parked across it
+        // is exactly the unrooted-cache shape `gc_runtime_root_holders.py` exists
+        // to catch.
+        let token = perry_ffi::JsNativeAsyncCompletion::new();
+        let promise = token.promise();
+        let Some(url) = read_str(url_ptr) else {
+            token.reject_string("Invalid URL");
+            return promise;
+        };
+        let ws_id = allocate_client_id();
+        if let Err(message) = start_connect(ws_id, &url, Vec::new(), Some(token)) {
+            // `start_connect` has already raised `'error'` on `ws_id`; the promise
+            // is this entry point's own contract.
+            let _ = message;
+        }
+        promise
     }
-    promise
 }
 
 /// `js_ws_connect_start(url_nanboxed)` — sync alternative used by codegen sites
@@ -1060,10 +1065,12 @@ fn binary_option(options: f64) -> Option<bool> {
 /// `message_ptr` must be null or a Perry-runtime `StringHeader`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ws_send(handle: i64, message_ptr: *const StringHeader) {
-    let Some(msg) = read_str(message_ptr) else {
-        return;
-    };
-    send_on(handle as usize, WsOutgoing::Text(msg));
+    unsafe {
+        let Some(msg) = read_str(message_ptr) else {
+            return;
+        };
+        send_on(handle as usize, WsOutgoing::Text(msg));
+    }
 }
 
 /// `ws.ping([data])`.
@@ -1151,10 +1158,12 @@ fn close_args(code: f64, reason: f64) -> (Option<u16>, String) {
 /// `message_ptr` must be null or a Perry-runtime `StringHeader`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ws_send_client_i64(handle: i64, message_ptr: *const StringHeader) {
-    let Some(msg) = read_str(message_ptr) else {
-        return;
-    };
-    send_on(handle as usize, WsOutgoing::Text(msg));
+    unsafe {
+        let Some(msg) = read_str(message_ptr) else {
+            return;
+        };
+        send_on(handle as usize, WsOutgoing::Text(msg));
+    }
 }
 
 /// Issue #577 Phase 4 — `wsId.send(data)` on an upgrade-path Client, for any
@@ -1187,51 +1196,55 @@ pub unsafe extern "C" fn js_ws_on_client_i64(
     event_name_ptr: *const StringHeader,
     callback_ptr: i64,
 ) -> i64 {
-    ensure_runtime_hooks_registered();
-    let Some(event_name) = read_str(event_name_ptr) else {
-        return handle;
-    };
-    if callback_ptr == 0 {
-        return handle;
-    }
-    let ws_id = handle as usize;
-    {
-        let mut g = WS_CLIENT_LISTENERS.lock().unwrap();
-        let entry = g.entry(ws_id).or_insert_with(WsClientListeners::new);
-        entry
-            .listeners
-            .entry(event_name.clone())
-            .or_default()
-            .push(callback_ptr);
-    }
-    // Issue #577 Phase 4 — drain any messages that arrived before this
-    // listener was registered (race window: IO loop reads frames as
-    // soon as the WS handshake completes, but TS-side
-    // `wsId.on('message', cb)` only runs once the upgrade event
-    // fires). Republish queued messages as PendingWsEvents so the
-    // next `js_ws_process_pending` tick fires this freshly-registered
-    // listener against them.
-    if event_name == "message" {
-        let queued: Vec<WsPayload> = if let Some(c) = WS_CONNECTIONS.lock().unwrap().get_mut(&ws_id)
-        {
-            std::mem::take(&mut c.messages)
-        } else {
-            Vec::new()
+    unsafe {
+        ensure_runtime_hooks_registered();
+        let Some(event_name) = read_str(event_name_ptr) else {
+            return handle;
         };
-        for msg in queued {
-            push_ws_event(PendingWsEvent::Message(ws_id, msg));
+        if callback_ptr == 0 {
+            return handle;
         }
+        let ws_id = handle as usize;
+        {
+            let mut g = WS_CLIENT_LISTENERS.lock().unwrap();
+            let entry = g.entry(ws_id).or_insert_with(WsClientListeners::new);
+            entry
+                .listeners
+                .entry(event_name.clone())
+                .or_default()
+                .push(callback_ptr);
+        }
+        // Issue #577 Phase 4 — drain any messages that arrived before this
+        // listener was registered (race window: IO loop reads frames as
+        // soon as the WS handshake completes, but TS-side
+        // `wsId.on('message', cb)` only runs once the upgrade event
+        // fires). Republish queued messages as PendingWsEvents so the
+        // next `js_ws_process_pending` tick fires this freshly-registered
+        // listener against them.
+        if event_name == "message" {
+            let queued: Vec<WsPayload> =
+                if let Some(c) = WS_CONNECTIONS.lock().unwrap().get_mut(&ws_id) {
+                    std::mem::take(&mut c.messages)
+                } else {
+                    Vec::new()
+                };
+            for msg in queued {
+                push_ws_event(PendingWsEvent::Message(ws_id, msg));
+            }
+        }
+        handle
     }
-    handle
 }
 
 /// `message_ptr` must be null or a Perry-runtime `StringHeader`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ws_send_to_client(handle_f64: f64, message_ptr: *const StringHeader) {
-    let Some(msg) = read_str(message_ptr) else {
-        return;
-    };
-    send_on(decode_client_id(handle_f64), WsOutgoing::Text(msg));
+    unsafe {
+        let Some(msg) = read_str(message_ptr) else {
+            return;
+        };
+        send_on(decode_client_id(handle_f64), WsOutgoing::Text(msg));
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -1353,83 +1366,85 @@ pub unsafe extern "C" fn js_ws_on(
     event_name_ptr: *const StringHeader,
     callback_ptr: i64,
 ) -> i64 {
-    ensure_runtime_hooks_registered();
-    let Some(event_name) = read_str(event_name_ptr) else {
-        return handle;
-    };
-    if callback_ptr == 0 {
-        return handle;
-    }
-    // Client and server ids share the handle allocator, so routing is unambiguous.
-    let ws_id = handle as usize;
-    let is_client = WS_CONNECTIONS.lock().unwrap().contains_key(&ws_id);
-    if !is_client {
-        if let Some(server) = get_handle_mut::<WsServerHandle>(handle) {
-            // If the server has already bound and its `Listening` event has
-            // already been drained, re-emit it so a late-registered callback
-            // fires on the next event-loop pump instead of never.
-            //
-            // Only once drained: the standalone server binds synchronously
-            // and queues `Listening` in its constructor, so a listener
-            // registered in the same tick is reached by that event, and a
-            // replay on top of it fired every `'listening'` listener twice
-            // (#11309).
-            let already_listening = event_name == "listening"
-                && server.is_listening
-                && !replay_is_pending(ReplayKey::Listening(handle));
-            server
-                .listeners
-                .entry(event_name)
-                .or_insert_with(Vec::new)
-                .push(callback_ptr);
-            if already_listening {
-                push_ws_event(PendingWsEvent::Listening(handle));
-            }
+    unsafe {
+        ensure_runtime_hooks_registered();
+        let Some(event_name) = read_str(event_name_ptr) else {
+            return handle;
+        };
+        if callback_ptr == 0 {
             return handle;
         }
-    }
-    // Issue #606: same race fix as listening — if the client has
-    // already opened by the time the user registers an "open"
-    // handler, re-emit the event so the late-registered callback
-    // fires on the next pump tick.
-    let already_open = event_name == "open"
-        && WS_CONNECTIONS
-            .lock()
-            .unwrap()
-            .get(&ws_id)
-            .map(|c| c.is_open)
-            .unwrap_or(false)
-        && !replay_is_pending(ReplayKey::Open(ws_id));
-    let replay_messages = event_name == "message";
-    let mut g = WS_CLIENT_LISTENERS.lock().unwrap();
-    let entry = g.entry(ws_id).or_insert_with(WsClientListeners::new);
-    entry
-        .listeners
-        .entry(event_name)
-        .or_default()
-        .push(callback_ptr);
-    drop(g);
-    if already_open {
-        push_ws_event(PendingWsEvent::Open(ws_id));
-    }
-    // Replay whatever arrived before this listener existed. `js_ws_on_client_i64`
-    // has always done this; `js_ws_on` had not, which is the same race seen from
-    // the other receiver convention and it is reachable now: on the turnloop
-    // transport a frame pipelined behind the handshake is decoded inside the
-    // sink, one pump tick BEFORE `wss.on('connection')` runs and registers this
-    // listener.
-    if replay_messages {
-        let queued: Vec<WsPayload> = if let Some(c) = WS_CONNECTIONS.lock().unwrap().get_mut(&ws_id)
-        {
-            std::mem::take(&mut c.messages)
-        } else {
-            Vec::new()
-        };
-        for msg in queued {
-            push_ws_event(PendingWsEvent::Message(ws_id, msg));
+        // Client and server ids share the handle allocator, so routing is unambiguous.
+        let ws_id = handle as usize;
+        let is_client = WS_CONNECTIONS.lock().unwrap().contains_key(&ws_id);
+        if !is_client {
+            if let Some(server) = get_handle_mut::<WsServerHandle>(handle) {
+                // If the server has already bound and its `Listening` event has
+                // already been drained, re-emit it so a late-registered callback
+                // fires on the next event-loop pump instead of never.
+                //
+                // Only once drained: the standalone server binds synchronously
+                // and queues `Listening` in its constructor, so a listener
+                // registered in the same tick is reached by that event, and a
+                // replay on top of it fired every `'listening'` listener twice
+                // (#11309).
+                let already_listening = event_name == "listening"
+                    && server.is_listening
+                    && !replay_is_pending(ReplayKey::Listening(handle));
+                server
+                    .listeners
+                    .entry(event_name)
+                    .or_insert_with(Vec::new)
+                    .push(callback_ptr);
+                if already_listening {
+                    push_ws_event(PendingWsEvent::Listening(handle));
+                }
+                return handle;
+            }
         }
+        // Issue #606: same race fix as listening — if the client has
+        // already opened by the time the user registers an "open"
+        // handler, re-emit the event so the late-registered callback
+        // fires on the next pump tick.
+        let already_open = event_name == "open"
+            && WS_CONNECTIONS
+                .lock()
+                .unwrap()
+                .get(&ws_id)
+                .map(|c| c.is_open)
+                .unwrap_or(false)
+            && !replay_is_pending(ReplayKey::Open(ws_id));
+        let replay_messages = event_name == "message";
+        let mut g = WS_CLIENT_LISTENERS.lock().unwrap();
+        let entry = g.entry(ws_id).or_insert_with(WsClientListeners::new);
+        entry
+            .listeners
+            .entry(event_name)
+            .or_default()
+            .push(callback_ptr);
+        drop(g);
+        if already_open {
+            push_ws_event(PendingWsEvent::Open(ws_id));
+        }
+        // Replay whatever arrived before this listener existed. `js_ws_on_client_i64`
+        // has always done this; `js_ws_on` had not, which is the same race seen from
+        // the other receiver convention and it is reachable now: on the turnloop
+        // transport a frame pipelined behind the handshake is decoded inside the
+        // sink, one pump tick BEFORE `wss.on('connection')` runs and registers this
+        // listener.
+        if replay_messages {
+            let queued: Vec<WsPayload> =
+                if let Some(c) = WS_CONNECTIONS.lock().unwrap().get_mut(&ws_id) {
+                    std::mem::take(&mut c.messages)
+                } else {
+                    Vec::new()
+                };
+            for msg in queued {
+                push_ws_event(PendingWsEvent::Message(ws_id, msg));
+            }
+        }
+        handle
     }
-    handle
 }
 
 // ── Server ────────────────────────────────────────────────────────
@@ -1565,39 +1580,41 @@ pub unsafe extern "C" fn js_ws_handle_upgrade(
     head_f64: f64,
     cb: i64,
 ) {
-    ensure_runtime_hooks_registered();
-    let scope = perry_ffi::TransientRootScope::enter();
-    let cb = scope.root_addr((cb as u64 & POINTER_MASK) as i64);
-    let req = scope.root_nanbox(req_f64);
-    if get_handle_mut::<WsServerHandle>(server_handle).is_none() {
-        return;
-    }
-    let ws_id = if perry_ext_net::native_transport::socket_link(ws_id_f64).is_ok() {
-        let Some(id) = raw_upgrade::accept(req.get(), ws_id_f64, head_f64) else {
-            return;
-        };
-        id
-    } else {
-        let id = decode_client_id(ws_id_f64);
-        if !WS_CONNECTIONS.lock().unwrap().contains_key(&id) {
+    unsafe {
+        ensure_runtime_hooks_registered();
+        let scope = perry_ffi::TransientRootScope::enter();
+        let cb = scope.root_addr((cb as u64 & POINTER_MASK) as i64);
+        let req = scope.root_nanbox(req_f64);
+        if get_handle_mut::<WsServerHandle>(server_handle).is_none() {
             return;
         }
-        id
-    };
-    WS_CLIENT_PARENT_SERVER
-        .lock()
-        .unwrap()
-        .insert(ws_id, server_handle);
-    track_server_client(server_handle, ws_id);
-    // ws delegates connection emission to the callback. Emitting again here
-    // duplicates the usual `wss.emit("connection", ws, req)` idiom.
-    if cb.get() != 0 {
-        let closure = JsClosure::from_raw(cb.get() as *const RawClosureHeader);
-        let _ = closure.call2(
-            perry_ffi::JsThis::UNDEFINED,
-            f64::from_bits(client_js_value(ws_id).bits()),
-            req.get(),
-        );
+        let ws_id = if perry_ext_net::native_transport::socket_link(ws_id_f64).is_ok() {
+            let Some(id) = raw_upgrade::accept(req.get(), ws_id_f64, head_f64) else {
+                return;
+            };
+            id
+        } else {
+            let id = decode_client_id(ws_id_f64);
+            if !WS_CONNECTIONS.lock().unwrap().contains_key(&id) {
+                return;
+            }
+            id
+        };
+        WS_CLIENT_PARENT_SERVER
+            .lock()
+            .unwrap()
+            .insert(ws_id, server_handle);
+        track_server_client(server_handle, ws_id);
+        // ws delegates connection emission to the callback. Emitting again here
+        // duplicates the usual `wss.emit("connection", ws, req)` idiom.
+        if cb.get() != 0 {
+            let closure = JsClosure::from_raw(cb.get() as *const RawClosureHeader);
+            let _ = closure.call2(
+                perry_ffi::JsThis::UNDEFINED,
+                f64::from_bits(client_js_value(ws_id).bits()),
+                req.get(),
+            );
+        }
     }
 }
 

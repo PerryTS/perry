@@ -218,6 +218,25 @@ impl Model {
                     self.with_b(|m| builtins::require_by_spec(m, call, None));
                 }
             }
+            Cons::ImportSpec { call, loaders } => {
+                // As RequireSpec: each string constant once, as that
+                // literal; any string, a token or ⊤ once as a value no
+                // constant spells. Other primitives convert to strings no
+                // fallback outcome but the rejection takes.
+                let strs = self.nodes[n as usize].strs;
+                let any_str = prim & prim::STR != 0 && self.strs_any(strs);
+                if prim & prim::STR != 0 && !any_str {
+                    let atoms = self.str_atoms(strs).to_vec();
+                    for a in atoms {
+                        if self.require_spec_done.insert((call, Some(a))) {
+                            self.with_b(|m| builtins::import_by_spec(m, call, Some(a), loaders));
+                        }
+                    }
+                }
+                if (any_str || !toks.is_empty()) && self.require_spec_done.insert((call, None)) {
+                    self.with_b(|m| builtins::import_by_spec(m, call, None, loaders));
+                }
+            }
             Cons::TopIfTop { dst, reason } => {
                 if toks.contains(&TOP) {
                     self.add_top(dst, |m| m.reasons[reason as usize].clone());

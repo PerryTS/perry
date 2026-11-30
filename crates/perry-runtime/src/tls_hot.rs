@@ -1566,6 +1566,10 @@ mod tests {
 
 /// The claimed names from claim index `from` on, in index order (image run
 /// capture and its replay check).
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn claims_in_order(from: u32) -> Vec<(Vec<u8>, u32)> {
     let m = CLAIM_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let mut v: Vec<(Vec<u8>, u32)> = m

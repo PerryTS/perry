@@ -13,7 +13,6 @@ pub(super) struct RegisterResponse {
 }
 
 // #854: deserialized server response — full wire shape kept.
-#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 pub(super) struct BuildResponse {
     pub(super) job_id: String,

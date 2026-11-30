@@ -1446,6 +1446,7 @@ pub(crate) fn is_builtin_iterator_class_id(raw_ptr: usize) -> bool {
                 | crate::buffer::BUFFER_ITERATOR_CLASS_ID
                 | crate::regex::REGEXP_STRING_ITERATOR_CLASS_ID
                 | crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID
+                | crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID
         ) || class_id == crate::string::STRING_ITERATOR_CLASS_ID
     }
 }

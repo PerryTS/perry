@@ -87,6 +87,10 @@ impl ShapeRecord {
 
     /// Image run: this record as one entry of the mint record: the facts the runtime's mint
     /// takes and the state attached to the record.
+    #[cfg(any(
+        test,
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+    ))]
     pub(in crate::object) fn snap_image_mint(&self) -> crate::snap_image::format::MintRec {
         use std::sync::atomic::Ordering::Relaxed;
         let mut edges = Vec::new();
@@ -119,7 +123,7 @@ impl ShapeRecord {
                 .map(|i| (i.slot, i.info))
                 .collect(),
             handles: self.owned_handles().map(|w| w.0),
-            family_desc: self.family_desc_index_plus_one,
+            family_desc: self.family_desc_index_plus_one(),
             edges,
             route: crate::object::shapes::snap_image_mint_route(
                 self.shape_id.0,
@@ -137,6 +141,10 @@ impl ShapeRecord {
     /// the collector and the lazy probes own (carrier epochs, the facts-indexed bit, the
     /// keys word, the key probe and colour masks) and the address of a boxed extension
     /// are left out; the extension contributes its contents.
+    #[cfg(any(
+        test,
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+    ))]
     pub(in crate::object) fn snap_image_state(&self) -> Vec<u8> {
         use std::sync::atomic::Ordering::Relaxed;
         let mut r = *self;

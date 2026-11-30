@@ -106,8 +106,9 @@ impl<'a> Gen<'a> {
     /// of it, HIR's `NativeModuleRef`): the namespace object the realm
     /// declares. `process` (HIR also names it `process.namespace`) is the
     /// global process object (node: `require("process") ===
-    /// globalThis.process`). node:module as a value hands out
-    /// `Module._cache`. None: no realm declaration names the module.
+    /// globalThis.process`). node:module's `_cache` reads the program's
+    /// require cache (`loads.rs`). None: no realm declaration names the
+    /// module.
     pub(crate) fn builtin_module_value(&mut self, m: &str) -> Option<NodeId> {
         let name = m.strip_prefix("node:").unwrap_or(m);
         let name = if name == "process.namespace" {
@@ -116,10 +117,6 @@ impl<'a> Gen<'a> {
             name
         };
         let t = crate::builtins::builtin_module_tok(&mut self.m, name)?;
-        if name == "module" {
-            let cache = self.m.cjs_cache;
-            self.to_sink(cache, "node:module names Module._cache");
-        }
         Some(self.tok_node(t))
     }
 

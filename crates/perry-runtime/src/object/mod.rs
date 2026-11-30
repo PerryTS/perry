@@ -303,7 +303,7 @@ pub(crate) use shapes::layout_probe;
 mod layout_desc_tests;
 pub mod runtime_layouts;
 pub(crate) mod shadow;
-#[cfg_attr(not(feature = "shape-mint-diag"), allow(dead_code))]
+#[cfg(any(test, feature = "shape-mint-diag"))]
 pub(crate) mod shape_mint_census;
 pub(crate) mod shapes;
 pub(crate) mod static_shapes;
@@ -384,6 +384,7 @@ pub use instanceof::*;
 pub(crate) use iterator_prototypes::{
     attach_iterator_prototype, attach_wrap_for_valid_iterator_prototype,
     call_overridden_iterator_next, iterator_next_property_owner, iterator_prototype_for_class_id,
+    ensure_url_search_params_iterator_prototype,
     iterator_prototypes_materialized, iterator_step_method_is_builtin,
 };
 pub use namespace_create::*;
@@ -1627,6 +1628,7 @@ pub fn scan_object_cache_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'
         &iterator_prototypes::REGEXP_STRING_ITERATOR_PROTOTYPE_PTR,
         &iterator_prototypes::ITERATOR_HELPER_PROTOTYPE_PTR,
         &iterator_prototypes::WRAP_FOR_VALID_ITERATOR_PROTOTYPE_PTR,
+        &iterator_prototypes::URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR,
     ] {
         slot.with_slot(|slot| {
             visitor.visit_atomic_i64_slot(slot, Ordering::Acquire, Ordering::Release);

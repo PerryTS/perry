@@ -110,15 +110,31 @@ fn namespace_replaced_chain_is_called() {
     check("Object.__proto__ = { zap: g }; N.zap(o);", false);
 }
 
+/// Interpreted code writes no builtin member, a realm-declared global such as
+/// `Object` included (owner rule 2026-11-29), so
+/// `N.zap` stays absent and the call throws; what it may write is what it is
+/// handed. A direct eval is handed the module scope: it may write `o.field`
+/// itself. A `Function` body runs as global code and sees no module binding.
 #[test]
-fn dynamic_code_keeps_missing_member_open() {
+fn dynamic_code_writes_only_what_it_is_handed() {
     check("eval(process.argv[2]); N.zap(o);", false);
-    check("new Function(process.argv[2])(); N.zap(o);", false);
+    check("new Function(process.argv[2])(); N.zap(o);", true);
+    // A global the realm does not declare is the program's own: interpreted
+    // code holding the global object may replace it.
+    check(
+        "(globalThis as any).P = N; new Function(process.argv[2])(); (globalThis as any).P.zap(o);",
+        false,
+    );
 }
 
+/// A namespace handed to code the program does not see gains no member:
+/// whole program that code is the runtime and the host, which add no
+/// property to an intrinsic (owner premise 2026-11-19, `escape_writes`), or
+/// interpreted code, which writes no builtin member either (owner rule
+/// 2026-11-29). `N.zap` is absent, the call throws and `o` reaches no one.
 #[test]
-fn published_namespace_keeps_missing_member_open() {
-    check("external(N); N.zap(o);", false);
+fn published_namespace_gains_no_member() {
+    check("external(N); N.zap(o);", true);
 }
 
 #[test]
@@ -211,9 +227,11 @@ fn native_unknown_key_stores_are_called() {
     );
 }
 
+/// A builtin function handed to code the program does not see gains no
+/// member, as a namespace does not (`published_namespace_gains_no_member`).
 #[test]
-fn published_native_keeps_missing_member_open() {
-    natives("external(f); f.zap(o);", false);
+fn published_native_gains_no_member() {
+    natives("external(f); f.zap(o);", true);
 }
 
 #[test]
@@ -311,11 +329,13 @@ fn namespace_symbol_iterator_program_added_is_called() {
         format!("(Object as any)[process.argv[3]] = {gen};"),
         format!("Object.defineProperty(Object, Symbol.iterator, {{ get() {{ return {gen}; }} }});"),
         format!("Object.setPrototypeOf(Object, {{ [Symbol.iterator]: {gen} }});"),
-        "external(N);".to_string(),
         "eval(process.argv[3]);".to_string(),
     ] {
         sym_iter(&setup, "N", false);
     }
+    // Handed to code the program does not see, `Object` gains no @@iterator
+    // (`published_namespace_gains_no_member`): GetIterator throws.
+    sym_iter("external(N);", "N", true);
     // A store into ⊤ writes a built-in object only once that object, or the
     // global object, was handed to unknown code (`native_protocol::written_by`):
     // `Object` was not, so it gains no @@iterator.
