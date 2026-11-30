@@ -310,3 +310,207 @@ fn a_targeted_label_keeps_the_generic_loop() {
         "a targeted label must keep the generic loop\n{labelled}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// STR-RECV (NXETAG4): string receivers tested once.
+//
+// ```ts
+// function f(seed: any, n: any) {
+//   let h = 8997, i = 0;
+//   while (i < n) { h = h ^ seed.charCodeAt(i++); }   // the fnv1a52 ETag shape
+//   return h;
+// }
+// ```
+//
+// `seed` is never written and read only as the receiver; `n` is a read-only
+// operand. The clone tests `Pristine(String)`, the heap tag and the ASCII
+// header of `seed` and that `n` is a Number once; inside it the read is the
+// index test, the length bound and the byte load.
+
+const R_SEED: u32 = 1;
+const R_N: u32 = 2;
+const R_H: u32 = 3;
+const R_I: u32 = 4;
+const R_T: u32 = 5;
+
+fn char_code_at(receiver: u32, index: Expr) -> Expr {
+    Expr::Call {
+        byte_end: 0,
+        callee: Box::new(Expr::PropertyGet {
+            object: Box::new(Expr::LocalGet(receiver)),
+            property: "charCodeAt".to_string(),
+            byte_offset: 0,
+            byte_end: 0,
+        }),
+        args: vec![index],
+        type_args: Vec::new(),
+        byte_offset: 0,
+    }
+}
+
+/// `h = h ^ seed.charCodeAt(i++)`
+fn hash_step() -> Stmt {
+    Stmt::Expr(Expr::LocalSet(
+        R_H,
+        Box::new(bin(
+            BinaryOp::BitXor,
+            Expr::LocalGet(R_H),
+            char_code_at(
+                R_SEED,
+                Expr::Update {
+                    id: R_I,
+                    op: UpdateOp::Increment,
+                    prefix: false,
+                },
+            ),
+        )),
+    ))
+}
+
+fn num_let(id: u32, name: &str, value: i64) -> Stmt {
+    Stmt::Let {
+        byte_offset: 0,
+        id,
+        name: name.to_string(),
+        ty: Type::Number,
+        mutable: true,
+        init: Some(Expr::Integer(value)),
+    }
+}
+
+fn string_loop_ir(body: Vec<Stmt>) -> String {
+    let mut module = Module::new("string_receiver_loop");
+    module.init.push(Stmt::Expr(Expr::Call {
+        byte_end: 0,
+        callee: Box::new(Expr::FuncRef(1)),
+        args: vec![Expr::String("abc".to_string()), Expr::Integer(3)],
+        type_args: Vec::new(),
+        byte_offset: 0,
+    }));
+    module.functions.push(Function {
+        byte_offset: 0,
+        id: 1,
+        name: "f".to_string(),
+        type_params: Vec::new(),
+        params: vec![param(R_SEED, "seed", Type::Any), param(R_N, "n", Type::Any)],
+        return_type: Type::Any,
+        body: vec![
+            num_let(R_H, "h", 8997),
+            num_let(R_I, "i", 0),
+            Stmt::While {
+                condition: Expr::Compare {
+                    byte_offset: 0,
+                    op: CompareOp::Lt,
+                    left: Box::new(Expr::LocalGet(R_I)),
+                    right: Box::new(Expr::LocalGet(R_N)),
+                },
+                body,
+            },
+            Stmt::Return(Some(Expr::LocalGet(R_H)), 0),
+        ],
+        is_async: false,
+        is_generator: false,
+        is_strict: true,
+        is_exported: true,
+        captures: Vec::new(),
+        decorators: Vec::new(),
+        was_plain_async: false,
+        was_unrolled: false,
+        construct_only: false,
+    });
+    let opts = CompileOptions {
+        emit_ir_only: true,
+        output_type: "executable".to_string(),
+        disable_constfn_shapes: false,
+        ..Default::default()
+    };
+    String::from_utf8(compile_module(&module, opts).expect("module compiles"))
+        .expect("LLVM IR is UTF-8")
+}
+
+#[test]
+fn str_recv_tests_the_receiver_once() {
+    let ir = string_loop_ir(vec![hash_step()]);
+    assert!(
+        ir.contains("strrecv.hdr"),
+        "STR-RECV: the loop must take the clone with one receiver entry test\n{ir}"
+    );
+    let fast = blocks_between(&ir, "for.number_locals_fast", "for.number_locals_slow");
+    for (what, needle) in [
+        (
+            "the method dispatch",
+            "@js_typed_feedback_native_call_method_by_id",
+        ),
+        ("the checked entry", "@js_string_m_charCodeAt1"),
+        // `emit_unlikely` (the Pristine test) expects false; an arithmetic guard expects true.
+        ("a per-read prototype test", "i1 false)"),
+        ("the generic compare", "@js_rel_lt"),
+    ] {
+        assert!(
+            !fast.contains(needle),
+            "STR-RECV: the clone must not keep {what} ({needle})\n{fast}"
+        );
+    }
+    assert!(
+        fast.contains("cca.fast"),
+        "STR-RECV: the clone reads the byte inline\n{fast}"
+    );
+    // Premise: the ordinary loop keeps the per-read receiver dispatch.
+    let slow = blocks_between(&ir, "for.number_locals_slow", "for.number_locals.merge");
+    assert!(
+        slow.contains("i1 false)") || slow.contains("@js_typed_feedback_native_call_method_by_id"),
+        "premise: the ordinary loop tests the receiver at every read\n{slow}"
+    );
+}
+
+#[test]
+fn str_recv_declines_a_loop_that_runs_other_code() {
+    // `t = seed.length` reads a property: not inert.
+    let read_length = Stmt::Expr(Expr::LocalSet(
+        R_T,
+        Box::new(Expr::PropertyGet {
+            object: Box::new(Expr::LocalGet(R_N)),
+            property: "length".to_string(),
+            byte_offset: 0,
+            byte_end: 0,
+        }),
+    ));
+    let body = vec![num_let(R_T, "t", 0), hash_step(), read_length];
+    let ir = string_loop_ir(body);
+    assert!(
+        !ir.contains("strrecv.hdr"),
+        "STR-RECV: a loop with another property read keeps the ordinary lowering\n{ir}"
+    );
+}
+
+#[test]
+fn str_recv_declines_a_written_receiver() {
+    let rebind = Stmt::Expr(Expr::LocalSet(
+        R_SEED,
+        Box::new(Expr::String("x".to_string())),
+    ));
+    let ir = string_loop_ir(vec![hash_step(), rebind]);
+    assert!(
+        !ir.contains("strrecv.hdr"),
+        "STR-RECV: a receiver written in the loop is not tested once\n{ir}"
+    );
+}
+
+#[test]
+fn str_recv_declines_a_non_number_operand() {
+    // `h = h + seed.charCodeAt(i++) + n`: `+` with `n` (an unproven read-only
+    // local) is admitted only as an entry-tested Number; `h + "x"` is not.
+    let concat = Stmt::Expr(Expr::LocalSet(
+        R_H,
+        Box::new(bin(
+            BinaryOp::Add,
+            Expr::LocalGet(R_H),
+            Expr::String("x".to_string()),
+        )),
+    ));
+    let ir = string_loop_ir(vec![hash_step(), concat]);
+    assert!(
+        !ir.contains("strrecv.hdr"),
+        "STR-RECV: an operand that is not a Number may run program code\n{ir}"
+    );
+}
