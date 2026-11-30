@@ -320,6 +320,13 @@ pub enum Cons {
     /// string, a token, ⊤) resolves as anything. Other primitives resolve
     /// to nothing: the loader throws on a specifier that is no string.
     RequireSpec { call: CallId },
+    /// The no-match fallback of an async `import(spec)` (perry-runtime
+    /// `dynamic_import_fallback_promise`), per value of the specifier as
+    /// `RequireSpec`: a string constant resolves as that literal does
+    /// (`builtins::import_by_spec`), a value no constant spells as any
+    /// string. `loaders`: the site passes options, so an import attribute
+    /// `type` may pick a data loader.
+    ImportSpec { call: CallId, loaders: bool },
     /// Once ⊤ reaches the node, `dst` holds ⊤ (all kinds) for `reason`; a
     /// data value or a marker leaves it inert (an instance's ⊤ arrives as
     /// ⊤). The result of a rule that is unknown only when the node is: an
@@ -1229,6 +1236,7 @@ impl Cons {
                 | Cons::ClassReplace { .. }
                 | Cons::RegExpPattern { .. }
                 | Cons::RequireSpec { .. }
+                | Cons::ImportSpec { .. }
                 | Cons::Defined { .. }
                 | Cons::NotNullish { .. }
                 | Cons::FieldTruthy { .. }
@@ -1321,6 +1329,7 @@ impl Cons {
             Cons::OverrideThis { .. } => "overridethis",
             Cons::TopIfAny { .. } => "topifany",
             Cons::RequireSpec { .. } => "requirespec",
+            Cons::ImportSpec { .. } => "importspec",
             Cons::TopIfTop { .. } => "topiftop",
             Cons::Guard { .. } => "guard",
             Cons::Defined { .. } => "defined",
@@ -1670,6 +1679,7 @@ impl Cons {
             // that hold for a Proxy `this`, `Object.prototype`'s methods among them,
             // run in `proxy_apply`).
             // RequireSpec: perry-runtime's non-string specifier error
+            // (ImportSpec: the fallback's ToString of the specifier)
             // (`describe_received_js`) reads `constructor` and its `name` through the
             // get trap. CjsPublish: `registerPathModule` reads `__perry_cjs_record`
             // and `exports` (`cjs_record_exports`: `js_object_get_field_by_name`, the
@@ -1682,6 +1692,7 @@ impl Cons {
             | Cons::SuperCtorParent { .. }
             | Cons::NativeThis { .. }
             | Cons::RequireSpec { .. }
+            | Cons::ImportSpec { .. }
             | Cons::CjsPublish { .. } => ProxyOperand::Trap,
             // The operand reaches code the solve does not see (a bound target called
             // with unknown arguments, another unit's method or constructor, another

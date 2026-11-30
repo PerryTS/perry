@@ -3343,6 +3343,11 @@ pub struct Model {
     /// objects otherwise, and the main record or `undefined`.
     pub cjs_cache: NodeId,
     pub cjs_ext: NodeId,
+    /// A URL a program `module.registerHooks` resolve hook returns: the
+    /// specifier an async `import()`'s no-match fallback then gets
+    /// (`js_module_dynamic_import_apply_hooks`), any string once a
+    /// `registerHooks` call is reached.
+    pub import_hook_url: NodeId,
     pub cjs_main: NodeId,
     /// The keys of `process` the realm declares as host arrays of strings
     /// (`argv`, `execArgv`) or a host object of strings (`env`): per key,

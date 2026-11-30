@@ -112,7 +112,7 @@ pub(crate) use namespace_calls::host_calls::ns_is_ordinary;
 use namespace_calls::host_calls::{console_args, host_call, stream_write};
 pub(super) use namespace_calls::modules::declaration_answers_keys;
 pub(crate) use namespace_calls::modules::{
-    require_by_spec, solved_namespace_call, worker_global_call,
+    import_by_spec, require_by_spec, solved_namespace_call, worker_global_call,
 };
 pub(crate) use namespace_calls::statics::process_listener_registered;
 use namespace_calls::statics::{ns_method, ns_method_inner};

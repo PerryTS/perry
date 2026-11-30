@@ -344,19 +344,22 @@ impl<'a> Gen<'a> {
                 }
                 // DECISIONS 226: `paths` holds each specifier as written; the
                 // module's dynamic import entry for it names the module, as
-                // codegen's dispatch resolves it. A target outside this view
-                // (native, another unit) is the fallback's ⊤.
+                // codegen's dispatch resolves it. A native target matches
+                // only a specifier naming it, as the fallback's builtin
+                // module does (below); per unit, another unit's module is ⊤.
                 let out = self.tmp("dynimport");
                 for p in paths {
                     self.dynimport_seen.insert((mi, p.clone()));
                 }
                 let imports = self.imports_of(mi as usize);
+                let mut outside = false;
                 for p in paths {
                     let loads = imports
                         .iter()
                         .find(|i| &i.source == p && (i.is_dynamic || i.is_dynamic_target))
                         .and_then(|i| i.resolved_path.as_ref())
                         .and_then(|r| self.path_index.get(r).copied());
+                    outside |= loads.is_none();
                     // The site loads its target: its body runs.
                     if let Some(t) = loads.filter(|t| self.dynamic_only.contains(t)) {
                         let f = self.init_fn_of[&t];
@@ -390,12 +393,30 @@ impl<'a> Gen<'a> {
                     self.m.add_tok(r, self.runtime_error);
                     return out;
                 }
-                // Codegen always emits the no-match fallback (a builtin
-                // namespace, data, a data: URL module, a loader-hook redirect
-                // of any specifier): runtime-made values, never a compiled
-                // module outside `paths`.
-                self.m.add_tok(out, TOP);
-                self.promise_of(mi, out)
+                // Codegen always emits the no-match fallback
+                // (`js_module_dynamic_import_fallback`, `_deferred`): it
+                // resolves the specifier, as a registered loader hook may
+                // rewrite it, per value (`builtins::import_by_spec`: an
+                // import attribute loader's namespace, a builtin module, a
+                // data: URL module), else it rejects with a realm Error
+                // (ERR_MODULE_NOT_FOUND; also an invalid options TypeError,
+                // a loader's read or parse error). Per unit a path whose
+                // module is another unit's resolves to that unit's value.
+                if self.m.unit_mode && outside {
+                    self.m.add_tok(out, TOP);
+                }
+                let spec = self.tmp("dynimport specifier");
+                self.m.edge(a, spec);
+                let hooked = self.m.import_hook_url;
+                self.m.edge(hooked, spec);
+                let loaders = options.is_some();
+                let (call, ret) = self.new_call(ThisArg::Undef, vec![spec], vec![]);
+                self.m.cons(spec, Cons::ImportSpec { call, loaders });
+                self.m.edge(ret, out);
+                let (p, reason) = self.promise_of_r(mi, out);
+                let rt = self.runtime_error;
+                self.m.add_tok(reason, rt);
+                p
             }
 
             // Variants modeled in `gen_expr::expr` (never routed here).

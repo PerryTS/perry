@@ -106,6 +106,7 @@ mod descriptor_reads;
 mod diagnostics;
 mod dynamic_code;
 mod dynamic_import;
+mod dynimp_fallback;
 mod dynamic_import_options;
 mod e20g2_self_store;
 mod globesc1;

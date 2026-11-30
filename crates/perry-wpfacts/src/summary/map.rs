@@ -177,6 +177,10 @@ pub fn map_cons(
             reason,
         },
         RequireSpec { call } => RequireSpec { call: k(call) },
+        ImportSpec { call, loaders } => ImportSpec {
+            call: k(call),
+            loaders,
+        },
         TopIfTop { dst, reason } => TopIfTop {
             dst: n(dst),
             reason,
@@ -774,6 +778,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | OverrideThis { .. }
             | TopIfAny { .. }
             | RequireSpec { .. }
+            | ImportSpec { .. }
             | TopIfTop { .. }
             | Guard { .. }
             | NotNullish { .. }
