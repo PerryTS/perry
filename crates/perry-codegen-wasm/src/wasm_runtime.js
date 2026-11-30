@@ -4149,6 +4149,96 @@ function perry_ui_show_toast(message) {
   drain();
 }
 
+// ---------- Prerendered pages ----------
+// What the page holds of a reader who used the snapshot before boot. Focus, selection and
+// scroll go when the snapshot leaves the document, so they are read before that; a detached
+// control keeps its value.
+function uiReadSnapshot(root) {
+  const scroll = new Map();
+  for (const el of root.querySelectorAll("*")) {
+    if (el.scrollTop || el.scrollLeft) scroll.set(el, [el.scrollTop, el.scrollLeft]);
+  }
+  const focused = root.contains(document.activeElement) ? document.activeElement : null;
+  // Null on a control with no text selection: an email or number input, a checkbox.
+  const caret = focused && typeof focused.selectionStart === "number"
+    ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
+  const sel = typeof getSelection === "function" ? getSelection() : null;
+  const range = sel && sel.anchorNode && !sel.isCollapsed
+    ? [sel.anchorNode, sel.anchorOffset, sel.focusNode, sel.focusOffset] : null;
+  return { nodes: Array.from(root.childNodes), scroll, focused, caret, range };
+}
+const uiControls = new Set(["INPUT", "TEXTAREA", "SELECT"]);
+const uiHoldsControl = n => uiControls.has(n.nodeName) || (n.nodeType === 1 && n.querySelector("input,textarea,select") !== null);
+// Pairs the snapshot's nodes with the live ones by position, into `pairs`. A list whose
+// shapes differ is left unpaired, as is one that holds a control beside different text: what
+// was typed under one label never moves under another.
+function uiPairSnapshot(before, after, pairs) {
+  const identity = ["type", "name", "placeholder", "aria-label"];
+  const text = before.some(uiHoldsControl);
+  if (before.length !== after.length || !before.every((a, i) => {
+    const b = after[i];
+    if (a.nodeName !== b.nodeName) return false;
+    if (a.nodeName === "SELECT" && a.textContent !== b.textContent) return false;
+    if (uiControls.has(a.nodeName)) return identity.every(n => a.getAttribute(n) === b.getAttribute(n));
+    return !text || uiHoldsControl(a) || a.textContent === b.textContent;
+  })) return;
+  before.forEach((a, i) => {
+    const b = after[i];
+    if (a.nodeType === 3 && a.data !== b.data) return;
+    pairs.set(a, b);
+    if (a.nodeName !== "TEXTAREA") uiPairSnapshot(Array.from(a.childNodes), Array.from(b.childNodes), pairs);
+  });
+}
+// The same control as the reader first saw it. `defaultValue` is not that: a range input
+// without a value attribute starts at its midpoint.
+function uiPristineControl(el) {
+  const copy = document.createElement(el.nodeName);
+  for (const { name, value } of Array.from(el.attributes)) copy.setAttribute(name, value);
+  if (el.nodeName !== "INPUT") copy.innerHTML = el.innerHTML;
+  return copy;
+}
+function uiRestoreReader(root, { nodes, scroll, focused, caret, range }) {
+  const pairs = new Map();
+  uiPairSnapshot(nodes, Array.from(root.childNodes), pairs);
+  const changed = [];
+  for (const [a, b] of pairs) {
+    if (a.nodeName === "DETAILS" && a.open) b.open = true;
+    // A file input accepts no value from a script.
+    if (!uiControls.has(a.nodeName) || a.type === "file") continue;
+    const first = uiPristineControl(a);
+    if (a.type === "checkbox" || a.type === "radio") {
+      if (a.checked === first.checked || b.checked === a.checked) continue;
+      // Unchecking a radio is the other half of checking its sibling, which fires.
+      if (a.type === "radio" && !a.checked) continue;
+      b.checked = a.checked;
+    } else if (a.nodeName === "SELECT") {
+      if (a.selectedIndex === first.selectedIndex || b.selectedIndex === a.selectedIndex) continue;
+      b.selectedIndex = a.selectedIndex;
+    } else {
+      if (a.value === first.value || b.value === a.value) continue;
+      b.value = a.value;
+    }
+    changed.push(b);
+  }
+  const focus = pairs.get(focused);
+  if (focus) {
+    focus.focus({ preventScroll: true });
+    if (caret && typeof focus.selectionStart === "number") focus.setSelectionRange(...caret);
+  }
+  if (range && pairs.has(range[0]) && pairs.has(range[2])) {
+    getSelection().setBaseAndExtent(pairs.get(range[0]), range[1], pairs.get(range[2]), range[3]);
+  }
+  for (const [a, [top, left]] of scroll) {
+    const b = pairs.get(a);
+    if (b) { b.scrollTop = top; b.scrollLeft = left; }
+  }
+  // The program learns of the change the way it would have: one event per control.
+  for (const b of changed) {
+    const text = b.nodeName === "TEXTAREA" || (b.nodeName === "INPUT" && !["checkbox", "radio", "date"].includes(b.type));
+    b.dispatchEvent(new Event(text ? "input" : "change", { bubbles: true }));
+  }
+}
+
 function perry_ui_app_create(titleOrOpts, _width, _height) {
   let title = "Perry App", bodyH;
   if (typeof titleOrOpts === "object" && titleOrOpts !== null) {
@@ -4161,10 +4251,14 @@ function perry_ui_app_create(titleOrOpts, _width, _height) {
   // the viewport instead of drawing a fixed-size box inside it.
   const root = uiGetRoot();
   root.style.width = "100%"; root.style.height = "100%";
-  // A page snapshotted by scripts/web_prerender.mjs ships its rendered DOM inside the root
-  // for crawlers and for readers before the WASM boots; the live UI replaces it.
+  // A prerendered page ships its rendered DOM inside the root for crawlers and for readers
+  // before the WASM boots; the live UI replaces it and takes over what the reader did to it.
   if (root.hasAttribute("data-perry-prerendered")) {
+    const reader = uiReadSnapshot(root);
     root.replaceChildren(); root.removeAttribute("data-perry-prerendered");
+    // After the entry point returns: the tree is complete, and the events below cannot run
+    // a callback that reads a binding declared after `App(...)`.
+    queueMicrotask(() => uiRestoreReader(root, reader));
   }
   const h = uiAlloc(root);
   if (bodyH !== undefined) { const bodyEl = uiGet(bodyH); if (bodyEl) root.appendChild(bodyEl); }

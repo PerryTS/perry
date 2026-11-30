@@ -6327,6 +6327,7 @@ jobs:
         with:
           node-version-file: .node-version
       - run: node npm/perry/test/detect.test.cjs
+      - run: node npm/perry/test/web-prerender.test.mjs
       - name: install.sh is valid POSIX sh
         run: sh -n packaging/install.sh
     needs:

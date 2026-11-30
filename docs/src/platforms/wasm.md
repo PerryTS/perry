@@ -144,26 +144,56 @@ All host imports are wrapped via `wrapImportsForI64()` so they automatically rei
 
 Each worker instantiates its own WASM module with the same bytecode and bridge. Values cross between the main thread and workers via structured-clone serialization. See [Threading](../threading/overview.md).
 
-## Prerendering for crawlers
+## Prerendering
 
 A Perry page ships an empty `<div id="perry-root"></div>` and builds every
-element after the WASM boots, so a crawler, a link preview, or a reader on a
-slow connection sees a blank page until then. `scripts/web_prerender.mjs`
-loads the page in headless Chrome, takes the rendered root, and writes it into
-the HTML as `<div id="perry-root" data-perry-prerendered>…</div>`. At boot,
-`App` sees the attribute and replaces the snapshot with the live UI.
+element after the WASM boots, so a crawler that runs no script, or a reader on
+a slow connection, sees a blank page until then. `perry-web-prerender`, which
+the `@perryts/perry` npm package installs, renders the page in headless Chrome
+and writes the rendered root into the HTML as
+`<div id="perry-root" data-perry-prerendered>…</div>`.
 
 ```bash
 perry app.ts -o app --target web
-node scripts/web_prerender.mjs app.html                       # snapshot in place
-node scripts/web_prerender.mjs app.html --url http://localhost:8765/app.html --out app.prerendered.html
+perry-web-prerender app.html --out app.prerendered.html
 ```
 
-`--url` renders a served page: one whose content comes from `fetch()`, or a
-route other than `/`. The snapshot is still written into the given HTML file
-(or `--out`). The script needs Chrome or Chromium (`--chrome <exe>` or the
-`CHROME` environment variable). The snapshot is static HTML: it carries no
-event handlers, and a page that is already prerendered is refused.
+| Option | Meaning |
+|--------|---------|
+| `--out <file>` | Where to write the prerendered page |
+| `--in-place` | Overwrite the input page instead; one of the two is required |
+| `--url <url>` | Render this address, for example a served copy of the page or a route other than `/`; the snapshot still goes into the given HTML |
+| `--chrome <exe>` | The browser; otherwise the `CHROME` environment variable or an installed Chrome or Chromium |
+| `--timeout <seconds>` | How long the browser may take before it is killed (default 60) |
+
+A page that is already prerendered is refused.
+
+### What the snapshot holds
+
+The snapshot is what the page rendered at the moment it was taken. Content that
+arrives later or differs per visitor is not in it, in particular what the app
+loads with `fetch()` after the page was built. Form values the program sets are
+DOM properties, so they are not in the snapshot either; they appear at boot.
+
+Link previews (chat apps, social networks) read the `og:` tags in the HTML the
+server sends for each URL. A snapshot taken at build time does not give them
+per-URL content: have the server that answers the URL write `og:title`,
+`og:description` and `og:image` into the page it sends.
+
+### What happens at boot
+
+`App` replaces the snapshot with the live UI and carries over what the reader
+did to it in the meantime: entered text, checked boxes and radios, picked
+options, opened disclosures, the focused control with its caret, the text
+selection and the scroll positions. A control whose value the reader changed
+fires its callback once, after the program's entry point has returned.
+
+Snapshot and live elements are matched by position. Where a list of elements
+differs from the live one (another tag, another number of children, another
+placeholder, or a control beside different text), nothing beneath it is carried
+over, so a value never moves into another field. The elements themselves are
+new: a running input-method composition and the browser's undo history for a
+field do not survive, and neither does a chosen file.
 
 ## Limitations
 
