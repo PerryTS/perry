@@ -87,6 +87,7 @@ members = [
 # `exclude` entry could remove them. Keeping them out of `crates/` also keeps
 # them out of the `crates/perry-ui*` globs used by the GC/lint census gates.
 exclude = [
+    "third_party/perry-wasmi/*",
     "third_party/windows-winui",
     "third_party/wac-graph",
     "third_party/url",

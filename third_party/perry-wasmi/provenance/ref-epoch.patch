@@ -1,0 +1,313 @@
+# Perry reference-graph epoch for wasmi 1.1.0 (applies on top of native-extension.patch).
+# Generated with: git diff -- third_party/perry-wasmi/wasmi-1.1.0
+diff --git a/third_party/perry-wasmi/wasmi-1.1.0/src/engine/executor/cache.rs b/third_party/perry-wasmi/wasmi-1.1.0/src/engine/executor/cache.rs
+index 47870867a..42264e32e 100644
+--- a/third_party/perry-wasmi/wasmi-1.1.0/src/engine/executor/cache.rs
++++ b/third_party/perry-wasmi/wasmi-1.1.0/src/engine/executor/cache.rs
+@@ -249,6 +249,10 @@ pub struct CachedGlobal {
+     //
+     // We can and should use `NonNull<UntypedVal>` here once we bump the MSRV.
+     data: *mut UntypedVal,
++    /// Whether the cached global holds a reference: writes through the cache
++    /// must then advance the Store's reference-graph epoch.
++    #[cfg(feature = "perry-native-trace")]
++    is_ref: bool,
+ }
+ 
+ impl Default for CachedGlobal {
+@@ -256,6 +260,8 @@ impl Default for CachedGlobal {
+     fn default() -> Self {
+         Self {
+             data: ptr::null_mut(),
++            #[cfg(feature = "perry-native-trace")]
++            is_ref: false,
+         }
+     }
+ }
+@@ -264,8 +270,27 @@ impl CachedGlobal {
+     /// Create a new [`CachedGlobal`].
+     #[inline]
+     fn new(ctx: &mut StoreInner, global: &Global) -> Self {
++        #[cfg(feature = "perry-native-trace")]
++        let is_ref = ctx.resolve_global(global).ty().content().is_ref();
+         let data = Self::load_global(ctx, global);
+-        Self { data }
++        Self {
++            data,
++            #[cfg(feature = "perry-native-trace")]
++            is_ref,
++        }
++    }
++
++    /// Returns `true` if writes through this cache can change the reference graph.
++    #[inline(always)]
++    pub fn is_ref(&self) -> bool {
++        #[cfg(feature = "perry-native-trace")]
++        {
++            self.is_ref
++        }
++        #[cfg(not(feature = "perry-native-trace"))]
++        {
++            false
++        }
+     }
+ 
+     /// Loads the default [`Global`] of the currently used [`Instance`].
+@@ -282,7 +307,9 @@ impl CachedGlobal {
+     /// [`Global`]: crate::Global
+     #[inline]
+     fn load_global(ctx: &mut StoreInner, global: &Global) -> *mut UntypedVal {
+-        ctx.resolve_global_mut(global).get_untyped_ptr().as_ptr()
++        // Taking the pointer is not itself a write: writes through it are
++        // reported by `execute_global_set_impl` (see `CachedGlobal::is_ref`).
++        ctx.resolve_global_ptr_for_cache(global)
+     }
+ 
+     /// Returns the value of the cached global variable.
+diff --git a/third_party/perry-wasmi/wasmi-1.1.0/src/engine/executor/instrs/global.rs b/third_party/perry-wasmi/wasmi-1.1.0/src/engine/executor/instrs/global.rs
+index 1f6484cfa..5ce7163a1 100644
+--- a/third_party/perry-wasmi/wasmi-1.1.0/src/engine/executor/instrs/global.rs
++++ b/third_party/perry-wasmi/wasmi-1.1.0/src/engine/executor/instrs/global.rs
+@@ -64,7 +64,12 @@ impl Executor<'_> {
+         new_value: UntypedVal,
+     ) {
+         match u32::from(global) {
+-            0 => unsafe { self.cache.global.set(new_value) },
++            0 => {
++                unsafe { self.cache.global.set(new_value) };
++                if self.cache.global.is_ref() {
++                    store.perry_note_ref_mutation();
++                }
++            }
+             _ => {
+                 hint::cold();
+                 let global = self.get_global(global);
+diff --git a/third_party/perry-wasmi/wasmi-1.1.0/src/store/context.rs b/third_party/perry-wasmi/wasmi-1.1.0/src/store/context.rs
+index cafaa89f5..b82349397 100644
+--- a/third_party/perry-wasmi/wasmi-1.1.0/src/store/context.rs
++++ b/third_party/perry-wasmi/wasmi-1.1.0/src/store/context.rs
+@@ -32,6 +32,13 @@ impl<T> StoreContext<'_, T> {
+         self.store.perry_memory_bytes()
+     }
+ 
++    /// The Store's reference-graph epoch. Equal epochs guarantee that every
++    /// `perry_native_trace` walk yields the same edges as before.
++    #[cfg(feature = "perry-native-trace")]
++    pub fn perry_ref_epoch(&self) -> u64 {
++        self.store.perry_ref_epoch()
++    }
++
+     /// Returns the underlying [`Engine`] this store is connected to.
+     pub fn engine(&self) -> &Engine {
+         self.store.engine()
+diff --git a/third_party/perry-wasmi/wasmi-1.1.0/src/store/inner.rs b/third_party/perry-wasmi/wasmi-1.1.0/src/store/inner.rs
+index 474a00ae1..112262483 100644
+--- a/third_party/perry-wasmi/wasmi-1.1.0/src/store/inner.rs
++++ b/third_party/perry-wasmi/wasmi-1.1.0/src/store/inner.rs
+@@ -57,6 +57,14 @@ pub struct StoreInner {
+     store_idx: StoreIdx,
+     #[cfg(feature = "perry-native-memory")]
+     pub(crate) perry_memory_observer: Option<&'static crate::NativeMemoryObserver>,
++    /// Reference-graph epoch: changes whenever an operation may change the
++    /// precise resource graph `perry_native_trace` enumerates (a table, a
++    /// reference-typed global or an element segment is mutated, or an entity
++    /// that carries edges is created/initialized). Purely numeric execution,
++    /// memory accesses and reads never change it, so an embedder may reuse a
++    /// snapshot taken at the same epoch instead of re-walking the graph.
++    #[cfg(feature = "perry-native-trace")]
++    perry_ref_epoch: u64,
+     /// Stored Wasm or host functions.
+     funcs: Arena<FuncIdx, FuncEntity>,
+     /// Stored linear memories.
+@@ -84,6 +92,21 @@ pub struct StoreInner {
+ }
+ 
+ impl StoreInner {
++    /// Notes a (possible) change of the reference graph; see `perry_ref_epoch`.
++    #[inline(always)]
++    pub(crate) fn perry_note_ref_mutation(&mut self) {
++        #[cfg(feature = "perry-native-trace")]
++        {
++            self.perry_ref_epoch = self.perry_ref_epoch.wrapping_add(1);
++        }
++    }
++
++    /// The current reference-graph epoch; see the field documentation.
++    #[cfg(feature = "perry-native-trace")]
++    pub(crate) fn perry_ref_epoch(&self) -> u64 {
++        self.perry_ref_epoch
++    }
++
+     /// A checked identity usable only with the owning Store, never a raw value decoder.
+     #[cfg(feature = "perry-native-trace")]
+     pub(crate) fn perry_resource_key<Idx: ArenaIndex + Debug>(
+@@ -108,6 +131,7 @@ impl StoreInner {
+                     return old == context;
+                 }
+                 function.perry_host_context = Some(context);
++                self.perry_ref_epoch = self.perry_ref_epoch.wrapping_add(1);
+                 true
+             }
+             FuncEntity::Wasm(_) => false,
+@@ -150,6 +174,7 @@ impl StoreInner {
+     ) -> alloc::collections::BTreeSet<usize> {
+         use crate::perry_native_trace::ResourceKey;
+         let store = self.store_idx.into_usize();
++        self.perry_note_ref_mutation();
+         let retained = |kind, index| live.contains(&ResourceKey { kind, store, index });
+         let mut trampolines = alloc::collections::BTreeSet::new();
+         for (idx, function) in self.funcs.iter_mut() {
+@@ -223,6 +248,8 @@ impl StoreInner {
+             store_idx: StoreIdx::new(),
+             #[cfg(feature = "perry-native-memory")]
+             perry_memory_observer: None,
++            #[cfg(feature = "perry-native-trace")]
++            perry_ref_epoch: 1,
+             funcs: Arena::new(),
+             memories: Arena::new(),
+             tables: Arena::new(),
+@@ -313,12 +340,14 @@ impl StoreInner {
+ 
+     /// Allocates a new [`CoreGlobal`] and returns a [`Global`] reference to it.
+     pub fn alloc_global(&mut self, global: CoreGlobal) -> Global {
++        self.perry_note_ref_mutation();
+         let global = self.globals.alloc(global);
+         Global::from_inner(self.wrap_stored(global))
+     }
+ 
+     /// Allocates a new [`CoreTable`] and returns a [`Table`] reference to it.
+     pub fn alloc_table(&mut self, table: CoreTable) -> Table {
++        self.perry_note_ref_mutation();
+         let table = self.tables.alloc(table);
+         Table::from_inner(self.wrap_stored(table))
+     }
+@@ -337,6 +366,7 @@ impl StoreInner {
+ 
+     /// Allocates a new [`CoreElementSegment`] and returns a [`ElementSegment`] reference to it.
+     pub fn alloc_element_segment(&mut self, segment: CoreElementSegment) -> ElementSegment {
++        self.perry_note_ref_mutation();
+         let segment = self.elems.alloc(segment);
+         ElementSegment::from_inner(self.wrap_stored(segment))
+     }
+@@ -357,6 +387,7 @@ impl StoreInner {
+     /// - The returned [`Instance`] must later be initialized via the [`StoreInner::initialize_instance`]
+     ///   method. Afterwards the [`Instance`] may be used.
+     pub fn alloc_instance(&mut self) -> Instance {
++        self.perry_note_ref_mutation();
+         let instance = self.instances.alloc(InstanceEntity::uninitialized());
+         Instance::from_inner(self.wrap_stored(instance))
+     }
+@@ -391,6 +422,7 @@ impl StoreInner {
+             "encountered an already initialized instance: {uninit:?}",
+         );
+         *uninit = init;
++        self.perry_note_ref_mutation();
+     }
+ 
+     /// Returns a shared reference to the entity indexed by the given `idx`.
+@@ -482,7 +514,30 @@ impl StoreInner {
+         global: &Global,
+     ) -> Result<&mut CoreGlobal, InternalStoreError> {
+         let idx = self.unwrap_stored(global.as_inner())?;
++        if self
++            .globals
++            .get(idx)
++            .is_some_and(|global| global.ty().content().is_ref())
++        {
++            self.perry_note_ref_mutation();
++        }
++        Self::resolve_mut(idx, &mut self.globals)
++    }
++
++    /// Returns the value pointer of `global` for the executor's global-0 cache
++    /// WITHOUT noting a reference-graph mutation: the executor reports every
++    /// write through that pointer itself (`CachedGlobal::is_ref`).
++    pub(crate) fn resolve_global_ptr_for_cache(
++        &mut self,
++        global: &Global,
++    ) -> *mut crate::core::UntypedVal {
++        let idx = self
++            .unwrap_stored(global.as_inner())
++            .unwrap_or_else(|error| panic!("failed to resolve stored global: {error}"));
+         Self::resolve_mut(idx, &mut self.globals)
++            .unwrap_or_else(|error| panic!("failed to resolve stored global: {error}"))
++            .get_untyped_ptr()
++            .as_ptr()
+     }
+ 
+     /// Returns a shared reference to the [`CoreTable`] associated to the given [`Table`].
+@@ -506,6 +561,7 @@ impl StoreInner {
+         table: &Table,
+     ) -> Result<&mut CoreTable, InternalStoreError> {
+         let idx = self.unwrap_stored(table.as_inner())?;
++        self.perry_note_ref_mutation();
+         Self::resolve_mut(idx, &mut self.tables)
+     }
+ 
+@@ -524,6 +580,7 @@ impl StoreInner {
+     ) -> Result<(&mut CoreTable, &mut CoreElementSegment), InternalStoreError> {
+         let table_idx = self.unwrap_stored(table.as_inner())?;
+         let elem_idx = self.unwrap_stored(elem.as_inner())?;
++        self.perry_note_ref_mutation();
+         let table = Self::resolve_mut(table_idx, &mut self.tables)?;
+         let elem = Self::resolve_mut(elem_idx, &mut self.elems)?;
+         Ok((table, elem))
+@@ -543,6 +600,7 @@ impl StoreInner {
+         table: &Table,
+     ) -> Result<(&mut CoreTable, &mut Fuel), InternalStoreError> {
+         let idx = self.unwrap_stored(table.as_inner())?;
++        self.perry_note_ref_mutation();
+         let table = Self::resolve_mut(idx, &mut self.tables)?;
+         let fuel = &mut self.fuel;
+         Ok((table, fuel))
+@@ -561,6 +619,7 @@ impl StoreInner {
+     ) -> Result<(&mut CoreTable, &mut CoreTable, &mut Fuel), InternalStoreError> {
+         let fst = self.unwrap_stored(fst.as_inner())?;
+         let snd = self.unwrap_stored(snd.as_inner())?;
++        self.perry_note_ref_mutation();
+         let (fst, snd) = self.tables.get_pair_mut(fst, snd).unwrap_or_else(|| {
+             panic!("failed to resolve stored pair of entities: {fst:?} and {snd:?}")
+         });
+@@ -594,6 +653,7 @@ impl StoreInner {
+         segment: &ElementSegment,
+     ) -> Result<(&mut CoreTable, &CoreElementSegment, &mut Fuel), InternalStoreError> {
+         let mem_idx = self.unwrap_stored(table.as_inner())?;
++        self.perry_note_ref_mutation();
+         let elem_idx = segment.as_inner();
+         let elem = self.resolve(elem_idx, &self.elems)?;
+         let mem = Self::resolve_mut(mem_idx, &mut self.tables)?;
+@@ -625,6 +685,7 @@ impl StoreInner {
+         segment: &ElementSegment,
+     ) -> Result<&mut CoreElementSegment, InternalStoreError> {
+         let idx = self.unwrap_stored(segment.as_inner())?;
++        self.perry_note_ref_mutation();
+         Self::resolve_mut(idx, &mut self.elems)
+     }
+ 
+@@ -763,6 +824,7 @@ impl StoreInner {
+ 
+     /// Allocates a new Wasm or host [`FuncEntity`] and returns a [`Func`] reference to it.
+     pub fn alloc_func(&mut self, func: FuncEntity) -> Func {
++        self.perry_note_ref_mutation();
+         let idx = self.funcs.alloc(func);
+         Func::from_inner(self.wrap_stored(idx))
+     }
+diff --git a/third_party/perry-wasmi/wasmi-1.1.0/src/store/mod.rs b/third_party/perry-wasmi/wasmi-1.1.0/src/store/mod.rs
+index df8df468d..a8c25eeba 100644
+--- a/third_party/perry-wasmi/wasmi-1.1.0/src/store/mod.rs
++++ b/third_party/perry-wasmi/wasmi-1.1.0/src/store/mod.rs
+@@ -125,6 +125,14 @@ impl<T> Store<T> {
+         self.inner.perry_memory_bytes()
+     }
+ 
++    /// The reference-graph epoch: it changes whenever an operation may change
++    /// the edges `perry_native_trace` enumerates (table, reference-typed
++    /// global or element-segment mutation; creation of edge-carrying entities).
++    #[cfg(feature = "perry-native-trace")]
++    pub fn perry_ref_epoch(&self) -> u64 {
++        self.inner.perry_ref_epoch()
++    }
++
+     /// Returns a shared reference to the user provided data owned by this [`Store`].
+     pub fn data(&self) -> &T {
+         &self.typed.data
