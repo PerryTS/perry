@@ -48,7 +48,7 @@ pub(crate) mod native_factory;
 pub(crate) use expr_function::capture_function_source;
 mod expr_member;
 pub(crate) use expr_member::{
-    private_storage_property, wrap_private_guard, PRIV_OP_READ, PRIV_OP_WRITE,
+    is_fetch_response_getter_name, private_storage_property, wrap_private_guard, PRIV_OP_READ, PRIV_OP_WRITE,
 };
 mod expr_misc;
 mod expr_new;

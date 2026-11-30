@@ -67,6 +67,17 @@ impl Model {
             }
             return true;
         }
+        // A prototype getter whose effects the runtime declares without
+        // naming `this` (`Response.prototype.body.<get>`, called on the
+        // receiver of the HIR's folded read `res.body`): the declaration
+        // runs, whatever the receiver.
+        if let Some(e) = builtins::declared_proto_getter(identity) {
+            if self.bind_done.insert((call, t, u32::MAX - 7)) {
+                self.diagnostic_callee(call, t);
+                self.with_native(call, |m, call| builtins::run_function(m, e, call));
+            }
+            return true;
+        }
 
         // The realm's own accessors run per receiver token
         // (`builtins::realm_accessor_call`).

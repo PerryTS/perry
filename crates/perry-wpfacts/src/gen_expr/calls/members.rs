@@ -44,14 +44,31 @@ impl<'a> Gen<'a> {
                 .map(|e| e.name)
                 .or_else(|| {
                     // The HIR's fold of a realm constructor's static call
-                    // (`URL.createObjectURL(blob)`): a call of that static,
-                    // whose declaration the solver runs.
-                    let owner = perry_hir::folded_call::native_static_fold(module, method)?;
-                    crate::builtins::declared_static(&format!("{owner}.{method}")).map(|e| e.name)
+                    // (`URL.createObjectURL(blob)`, `Response.json(data,
+                    // init)`): a call of that static, whose declaration the
+                    // solver runs.
+                    let (owner, key) = perry_hir::folded_call::native_static_fold(module, method)?;
+                    crate::builtins::declared_static(&format!("{owner}.{key}")).map(|e| e.name)
                 })
         })?;
         Some(self.m.tok(TokKind::BuiltinFn(Native::Member {
             identity,
+            holder: None,
+        })))
+    }
+
+    /// The token of the getter `C.prototype.k.<get>` when `NativeMethodCall
+    /// { module, object: Some(recv), method: k, args: [] }` is the HIR's fold
+    /// of the read `recv.k` of that data getter
+    /// (`folded_call::native_getter_fold`: `res.body` on a Response) and the
+    /// runtime declares what a call of it does without naming `this`
+    /// (`builtins::declared_proto_getter`): a call of it runs that
+    /// declaration.
+    pub(crate) fn native_getter_callee(&mut self, module: &str, method: &str) -> Option<Tok> {
+        let class = perry_hir::folded_call::native_getter_fold(module, method)?;
+        let e = crate::builtins::declared_proto_getter(&format!("{class}.prototype.{method}.<get>"))?;
+        Some(self.m.tok(TokKind::BuiltinFn(Native::Member {
+            identity: e.name,
             holder: None,
         })))
     }
