@@ -144,7 +144,27 @@ fn supported(kind: u8) -> bool {
             | GC_TYPE_I32_BOX
             | GC_TYPE_BOOL_BOX
             | GC_TYPE_SCOPE
-    )
+    ) || (cfg!(feature = "native-host-objects")
+        // Current collection headers own GC stores and ObjectMeta edges. Store
+        // growth publishes a fresh allocation under the existing suppression
+        // callback; no relocation or general host realloc is enabled here.
+        && matches!(
+            kind,
+            GC_TYPE_MAP | GC_TYPE_SET | GC_TYPE_MAP_STORE | GC_TYPE_SET_STORE | GC_TYPE_DATE_CELL
+                // ProxyEntry has an audited fixed rewrite descriptor for its
+                // target/handler values and property bag. Keep Proxy host-GC
+                // admission behind the existing native-host-objects feature.
+                | GC_TYPE_PROXY
+                | GC_TYPE_BUFFER_UINT8ARRAY | GC_TYPE_BUFFER_ARRAY_BUFFER
+                // Exact view brands: Uint8Array view, .buffer alias view and
+                // DataView view. All three share the view cell descriptor
+                // (one traced `link` to the owning store).
+                | 0x60 | 0x6e | 0x6d
+                // The other typed-array element brands (Uint8Clamped..BigUint64)
+                // and their views: the same BufferHeader cell and descriptors as
+                // Uint8Array (0x40) / its view (0x60); the brand is the type byte.
+                | 0x41..=0x4b | 0x61..=0x6b
+        ))
         || (cfg!(feature = "regex-engine")
         // The program cell's lazy-automaton storage is a pointer-free leaf
         // (offsets only) reached through the cell's one traced edge, which
@@ -569,6 +589,46 @@ mod tests {
     fn external_foundation_admits_the_regex_automaton_leaf() {
         assert!(supported(GC_TYPE_REGEX_PROGRAM));
         assert!(supported(crate::gc::GC_TYPE_REGEX_CACHE));
+    }
+
+    #[cfg(feature = "native-host-objects")]
+    #[test]
+    fn external_foundation_admits_proxy_with_its_existing_fixed_descriptor() {
+        assert!(supported(GC_TYPE_PROXY));
+        assert_eq!(
+            gc_type_rewrite_descriptor_kind(GC_TYPE_PROXY),
+            GcRewriteDescriptorKind::Proxy
+        );
+    }
+
+    #[cfg(feature = "native-host-objects")]
+    #[test]
+    fn external_foundation_admits_data_view_with_the_view_cell_descriptor() {
+        let data_view = GC_TYPE_BUFFER_DATA_VIEW | crate::codegen_abi::BYTES_TYPE_VIEW;
+        assert_eq!(data_view, 0x6d);
+        assert!(supported(data_view));
+        let u8_view = GC_TYPE_BUFFER_UINT8ARRAY | crate::codegen_abi::BYTES_TYPE_VIEW;
+        assert!(supported(u8_view));
+        // Same tracing as an admitted Uint8Array view: the owner edge only.
+        assert_eq!(
+            gc_type_rewrite_descriptor_kind(data_view),
+            gc_type_rewrite_descriptor_kind(u8_view)
+        );
+        // Every typed-array element brand and its view share those descriptors.
+        for brand in 1u8..=11 {
+            let owned = GC_TYPE_BUFFER_UINT8ARRAY + brand;
+            let view = owned | crate::codegen_abi::BYTES_TYPE_VIEW;
+            assert!(supported(owned) && supported(view), "brand {brand}");
+            assert_eq!(
+                gc_type_rewrite_descriptor_kind(owned),
+                gc_type_rewrite_descriptor_kind(GC_TYPE_BUFFER_UINT8ARRAY)
+            );
+            assert_eq!(gc_type_rewrite_descriptor_kind(view), gc_type_rewrite_descriptor_kind(u8_view));
+        }
+        // Node Buffer (0x4c) is not a typed-array brand of the host foundation.
+        assert!(!supported(crate::gc::GC_TYPE_BUFFER));
+        // SharedArrayBuffer stays outside the single-GC host foundation.
+        assert!(!supported(GC_TYPE_BUFFER_SHARED_ARRAY_BUFFER));
     }
 
     #[test]
