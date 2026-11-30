@@ -216,7 +216,5 @@ pub(super) fn link(
         bundle_id: None,
         is_dylib: true,
         codegen_cache_stats,
-        link_cache_stats: None,
-        build_cache_stats: None,
     });
 }

@@ -360,8 +360,6 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
             bundle_id: None,
             is_dylib,
             codegen_cache_stats,
-            link_cache_stats: None,
-            build_cache_stats: None,
         });
     }
 
@@ -701,7 +699,5 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         bundle_id: result_bundle_id,
         is_dylib,
         codegen_cache_stats,
-        link_cache_stats: Some(link_cache_status.stats()),
-        build_cache_stats: Some(build_cache_stats),
     })
 }

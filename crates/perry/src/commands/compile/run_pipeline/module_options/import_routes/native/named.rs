@@ -20,7 +20,6 @@ pub(super) fn register(
         class_proven_this_methods,
         class_proven_this_tower_methods,
         ctx,
-        exported_async_funcs,
         exported_classes,
         exported_enums,
         exported_func_has_rest,
@@ -35,7 +34,6 @@ pub(super) fn register(
     let ImportRoutes {
         import_function_origin_names,
         import_function_prefixes,
-        imported_async_set,
         imported_classes,
         imported_enums,
         imported_has_rest,
@@ -374,14 +372,6 @@ pub(super) fn register(
         let imported = &mut imported_classes[imported_index];
         if !imported.return_shape_imports.contains(&local_name) {
             imported.return_shape_imports.push(local_name.clone());
-        }
-    }
-
-    // Imported async functions
-    if exported_async_funcs.contains(&key) {
-        imported_async_set.insert(local_name.clone());
-        if local_name != exported_name {
-            imported_async_set.insert(exported_name.clone());
         }
     }
 

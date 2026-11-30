@@ -89,7 +89,6 @@ pub(super) struct ImportRoutes {
     pub(super) namespace_member_nested: HashSet<(String, String)>,
     pub(super) imported_classes: Vec<perry_codegen::ImportedClass>,
     pub(super) imported_enums: Vec<(String, Vec<(String, perry_hir::EnumValue)>)>,
-    pub(super) imported_async_set: HashSet<String>,
     pub(super) imported_param_counts: HashMap<String, usize>,
     pub(super) imported_return_types: HashMap<String, perry_hir::types::Type>,
     /// Issue #608 — set of imported function names whose source-side

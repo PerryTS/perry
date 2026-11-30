@@ -171,7 +171,6 @@ pub(super) fn variables<'a>(
 
 pub(super) fn functions<'a>(
     native_modules: &'a BTreeMap<PathBuf, perry_hir::Module>,
-    exported_async_funcs: &mut BTreeSet<(String, String)>,
     exported_func_has_rest: &mut BTreeMap<(String, String), bool>,
     exported_func_param_counts: &mut BTreeMap<(String, String), usize>,
     exported_func_return_types: &mut BTreeMap<(String, String), perry_hir::types::Type>,
@@ -197,9 +196,6 @@ pub(super) fn functions<'a>(
                     (path_str.clone(), func.name.clone()),
                     func.return_type.clone(),
                 );
-                if func.is_async {
-                    exported_async_funcs.insert((path_str.clone(), func.name.clone()));
-                }
                 if func.params.last().is_some_and(|p| p.is_rest) {
                     exported_func_has_rest.insert((path_str.clone(), func.name.clone()), true);
                 }
@@ -223,9 +219,6 @@ pub(super) fn functions<'a>(
                 exported_func_return_types
                     .entry(key.clone())
                     .or_insert_with(|| func.return_type.clone());
-                if func.is_async {
-                    exported_async_funcs.insert(key.clone());
-                }
                 if func.params.last().is_some_and(|p| p.is_rest) {
                     exported_func_has_rest.entry(key.clone()).or_insert(true);
                 }
@@ -270,7 +263,6 @@ pub(super) fn functions<'a>(
                     if let perry_hir::ir::Expr::Closure {
                         params,
                         return_type,
-                        is_async,
                         ..
                     } = expr
                     {
@@ -278,9 +270,6 @@ pub(super) fn functions<'a>(
                             .insert((path_str.clone(), name.clone()), params.len());
                         exported_func_return_types
                             .insert((path_str.clone(), name.clone()), return_type.clone());
-                        if *is_async {
-                            exported_async_funcs.insert((path_str.clone(), name.clone()));
-                        }
                         if params.last().is_some_and(|p| p.is_rest) {
                             exported_func_has_rest.insert((path_str.clone(), name.clone()), true);
                         }

@@ -1055,16 +1055,6 @@ fn compute_object_cache_key_with_env(
         h.field("imported_enums", &buf);
     }
 
-    // Imported async function names (HashSet — MUST sort).
-    {
-        let mut v: Vec<&String> = opts.imported_async_funcs.iter().collect();
-        v.sort();
-        h.field(
-            "imported_async",
-            &v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(","),
-        );
-    }
-
     // Imported param counts (HashMap — MUST sort).
     {
         let mut v: Vec<(&String, &usize)> = opts.imported_func_param_counts.iter().collect();

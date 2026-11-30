@@ -1003,12 +1003,6 @@ pub(crate) struct FnCtx<'a> {
     /// namespace can't clobber another namespace's unrenamed member of the
     /// same name.
     pub namespace_member_origin_names: &'a std::collections::HashMap<(String, String), String>,
-    /// Names of imported functions that are async. Used to wrap
-    /// cross-module calls in promise machinery.
-    // #854: cross-module async-import wrapping context; currently routed via
-    // other async-detection paths, so this borrowed field is not read yet.
-    #[allow(dead_code)]
-    pub imported_async_funcs: &'a std::collections::HashSet<String>,
     /// FuncIds of locally-defined async functions in this module.
     /// Used by `is_promise_expr` to recognize that `let p = asyncFn();`
     /// produces a Promise so subsequent `p.then(cb)` chains route
