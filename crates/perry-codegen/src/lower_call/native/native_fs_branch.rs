@@ -235,7 +235,7 @@
                 return Ok(result);
             }
             name @ ("openAsBlob" | "openAsBlobSync") => {
-                let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
+                let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, args)?;
                 let path = arg_values.first().cloned().unwrap_or_else(|| double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
                 let options = if args.len() >= 2 {
                     arg_values[1].clone()

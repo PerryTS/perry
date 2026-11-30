@@ -23,6 +23,8 @@ console.log("slice:", slice.size, slice.type, await slice.text());
 const plain = fs.openAsBlobSync(new URL("file://" + file));
 console.log("url path:", plain.size, JSON.stringify(plain.type), await plain.text());
 const fromBuffer = fs.openAsBlobSync(Buffer.from(file));
+const extra = (fs.openAsBlobSync as any)(file, {}, console.log("extra argument evaluated"));
+console.log("extra argument:", extra.size);
 console.log("buffer path:", fromBuffer.size);
 
 const mutated = fs.openAsBlobSync(file);
