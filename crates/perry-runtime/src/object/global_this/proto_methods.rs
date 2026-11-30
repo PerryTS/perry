@@ -1331,7 +1331,7 @@ fn make_proto_member_enumerable(proto_obj: *mut ObjectHeader, name: &str) {
             unsafe { install_web_builtin_to_string_tag(proto_obj, builtin_name) };
         }
         "AbortController" | "AbortSignal" | "EventTarget" | "Event" | "CustomEvent"
-        | "DOMException" | "MessageEvent" | "CloseEvent" => {
+        | "DOMException" | "MessageEvent" | "CloseEvent" | "ErrorEvent" => {
             let _gc = crate::gc::GcSuppressScope::new();
             crate::event_target_hook_slots::install_web_event_proto_methods(
                 builtin_name,

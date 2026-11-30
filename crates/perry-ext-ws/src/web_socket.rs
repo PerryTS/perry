@@ -142,16 +142,22 @@ pub(crate) fn deliver(event: &PendingWsEvent) -> bool {
     };
     let scope = TransientRootScope::enter();
     let target = scope.root_nanbox(object);
-    if matches!(event, PendingWsEvent::Error(..) | PendingWsEvent::Close(..)) {
-        // `error` and `close` are dispatched on a CLOSED socket.
-        if let Some(c) = WS_CONNECTIONS.lock().unwrap().get_mut(&ws_id) {
-            c.is_open = false;
-            c.is_closed = true;
+    {
+        let mut connections = WS_CONNECTIONS.lock().unwrap();
+        let connection = connections.get_mut(&ws_id);
+        match (event, connection) {
+            // A message that arrives after `close()` is dropped, as Node's.
+            (PendingWsEvent::Message(..), Some(c)) if c.is_closing => return true,
+            // `error` and `close` are dispatched on a CLOSED socket; an error
+            // with no close behind it leaves the connection as it is.
+            (PendingWsEvent::Error(..) | PendingWsEvent::Close(..), Some(c))
+                if c.close_queued || matches!(event, PendingWsEvent::Close(..)) =>
+            {
+                c.is_open = false;
+                c.is_closed = true;
+            }
+            _ => {}
         }
-    }
-    if matches!(event, PendingWsEvent::Message(..)) && js_ws_ready_state(ws_id as i64) != 1.0 {
-        // A message queued before `close()` is dropped, not dispatched.
-        return true;
     }
     match event {
         PendingWsEvent::Open(_) => {
