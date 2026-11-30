@@ -164,7 +164,7 @@ impl Model {
     fn for_in_keys(&self, f: FnIdx, t: Tok, list: KeyList) -> Option<Vec<Atom>> {
         let keys = match list {
             KeyList::ForIn => self.enum_keys(t)?,
-            KeyList::OwnKeys if t != TOP && self.own_props_modelled(t) => self.enum_keys(t)?,
+            KeyList::OwnKeys if t != TOP && self.own_props_modelled(t) => self.own_enum_keys(t)?,
             KeyList::OwnKeys => return None,
             KeyList::OwnNames if t != TOP => self.proto_names(t)?,
             KeyList::OwnNames => return None,
@@ -278,6 +278,67 @@ impl Model {
         Some(keys)
     }
 
+    /// The own enumerable String keys of `t` as far as the solve knows
+    /// them now: a literal's (`enum_keys`) or an intrinsic's
+    /// (`intrinsic_enum_keys`).
+    fn own_enum_keys(&self, t: Tok) -> Option<Vec<Atom>> {
+        match self.toks[t as usize] {
+            TokKind::ObjectProto | TokKind::Builtin(_) | TokKind::BuiltinFn(_) => {
+                self.intrinsic_enum_keys(t)
+            }
+            _ => self.enum_keys(t),
+        }
+    }
+
+    /// Rule EK-INTRINSIC: the own enumerable String keys of an intrinsic
+    /// whose realm properties are all non-enumerable (`own_props_modelled`:
+    /// ECMA-262 18, every property the specification gives a built-in
+    /// object is `[[Enumerable]]: false`, and a [[Set]] of such a key keeps
+    /// it so) are the keys the program put on it: the fields it wrote
+    /// (`Node::enum_key`), the keys of its accessors and the keys a write
+    /// reached it under (`native_writes`), a superset of its enumerable
+    /// ones. `Object.prototype` (with every builtin prototype collapsed
+    /// into it, `TokKind::ObjectProto`), a global namespace or constructor,
+    /// a builtin function. `None` when it is HARD, was written under a key
+    /// no name lists (`enum_any_written`, a `native_writes` entry of every
+    /// key), or holds a key a solver rule made (`spelled_atoms`, as
+    /// `enum_keys`).
+    fn intrinsic_enum_keys(&self, t: Tok) -> Option<Vec<Atom>> {
+        if self.hard.contains_key(&t) || self.enum_any_written(t) {
+            return None;
+        }
+        let writes: Vec<Atom> = self
+            .native_writes
+            .range((t, None)..=(t, Some(Atom::MAX)))
+            .map(|(&(_, a), _)| a)
+            .collect::<Option<Vec<Atom>>>()?;
+        let written = self.field_keys.get(&t).into_iter().flatten().filter(|&&a| {
+            self.fields
+                .get(&(t, a))
+                .is_some_and(|&n| self.nodes[n as usize].enum_key)
+        });
+        let acc = self.accessor_keys.get(&t).into_iter().flatten();
+        let mut keys: Vec<Atom> = Vec::new();
+        for &a in written.chain(acc).chain(writes.iter()) {
+            let name = self.atoms[a as usize].as_str();
+            // A symbol or an internal key (the inspect hook) is no String
+            // key, whoever made its atom.
+            if name.starts_with(crate::builtins::WK_PREFIX) || !self.enum_string_key(a) {
+                continue;
+            }
+            if name == "__proto__"
+                || name == crate::STAR_KEY
+                || self.spelled_atoms.is_some_and(|n| a as usize >= n)
+            {
+                return None;
+            }
+            if !keys.contains(&a) {
+                keys.push(a);
+            }
+        }
+        Some(keys)
+    }
+
     /// Rule EK (`Cons::OwnKeys`): dst ⊇ the own enumerable String keys of
     /// `t` (ECMA-262 7.3.23 EnumerableOwnProperties, 10.1.11.1
     /// OrdinaryOwnPropertyKeys). A literal whose keys are known
@@ -289,7 +350,7 @@ impl Model {
         let keys = if t == TOP || !self.own_props_modelled(t) {
             None
         } else {
-            self.enum_keys(t)
+            self.own_enum_keys(t)
         };
         let before = (self.nodes[dst as usize].prim, self.nodes[dst as usize].strs);
         match keys {
