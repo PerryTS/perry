@@ -649,7 +649,7 @@ pub unsafe extern "C" fn js_register_http_agent_handle_probe(f: HttpAgentHandleP
     HTTP_AGENT_HANDLE_PROBE_PTR.store(f as *mut (), Ordering::Release);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_http_incoming_body_reader(f: HttpIncomingBodyFn) {
     HTTP_INCOMING_BODY_PTR.store(f as *mut (), Ordering::Release);
 }
