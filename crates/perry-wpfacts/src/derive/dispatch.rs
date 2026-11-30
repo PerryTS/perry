@@ -1,5 +1,5 @@
 //! Shared method-call elision and exact dispatcher-route certificates.
-use crate::{derive::Access, gen::Gen, DispatchObligation, ProgramFacts, SiteFacts, Verdict};
+use crate::{derive::Access, r#gen::Gen, DispatchObligation, ProgramFacts, SiteFacts, Verdict};
 use perry_hir::{walker, Class, Expr, Function};
 use std::collections::HashMap;
 

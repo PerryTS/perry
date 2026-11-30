@@ -21,7 +21,7 @@ fn require_url_receiver(name: &str, this: crate::closure::JsThis) -> *mut Object
 }
 
 macro_rules! url_getter {
-    ($fn_name:ident, $name:literal, $read:expr) => {
+    ($fn_name:ident, $name:literal, $read:expr_2021) => {
         extern "C" fn $fn_name(
             _closure: *const crate::closure::ClosureHeader,
             this: crate::closure::JsThis,

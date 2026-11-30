@@ -49,7 +49,7 @@ static IMAGE_NEVER: [AtomicU64; crate::feature_hooks::MAX_IMAGES] =
 /// (`perry_codegen::stubs::generate_feature_installer_object`), which
 /// `js_gc_init` runs after every image has registered. Idempotent: a thread
 /// that initializes later runs the installers again.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_families_never(never: i64, image: extern "C" fn()) {
     let images = crate::feature_hooks::registered_images();
     if let Some(index) = crate::feature_hooks::image_index(image) {

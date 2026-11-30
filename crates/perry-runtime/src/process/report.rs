@@ -345,7 +345,7 @@ fn glibc_version_runtime() -> String {
 /// the glibc they run on is the one they were linked against.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn glibc_version_compiler() -> String {
-    extern "C" {
+    unsafe extern "C" {
         #[linkage = "extern_weak"]
         static perry_glibc_version_compiler: *const u8;
     }

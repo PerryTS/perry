@@ -1,0 +1,262 @@
+//! Member presence: whether a builtin value holds, lacks or replaced a
+//! member, from its declaration and the stores into it.
+
+use crate::builtins::*;
+
+/// SITEB1: key `a` read off the global object `t` (`globalThis`, or the
+/// HIR's global sentinel a bare global name is read off: 9.1.1.4.6
+/// GetBindingValue of the global environment's object record, [[Get]] of
+/// the global object) is an own data property the realm gives the global
+/// object (`%Global%`'s declared own keys, ECMA-262 19.1-19.4: `Math`,
+/// `Map`, `console`, ...; not an accessor such as `localStorage`), and no
+/// write the solve sees reached the key on any global-object token or on ⊤:
+/// every [[Set]] (`globalThis.N = v`, a sloppy or strict `N = v`, a computed
+/// store whose key may be `N`), [[DefineOwnProperty]], [[Delete]] and a
+/// global object handed to unknown code record one in `native_writes`
+/// (as `derive::namespace_callee`'s "global binding not replaced"), and
+/// no program store left a value in a global-object field under the key or
+/// under any key. Then
+/// 10.1.8.1 OrdinaryGet finds that own property, the realm's value. No
+/// namespace object is a lock holder, so interpreted code or an unseen
+/// module, which may write any global, refuse. Whole-program solves only.
+pub(crate) fn global_declared_unwritten(m: &Model, t: Tok, a: Atom) -> bool {
+    use perry_hir::realm_manifest::RealmOwnValue;
+    if m.unit_mode
+        || m.interp_runs
+        || m.unseen_module_runs
+        || m.is_private_atom(a)
+        || !global_object(m, t)
+    {
+        return false;
+    }
+    let name = m.atoms[a as usize].as_str();
+    let data = members::realm_entry("%Global%").is_some_and(|e| {
+        e.own.iter().any(|p| {
+            !p.symbol && p.key == name && !matches!(p.value, RealmOwnValue::Accessor { .. })
+        })
+    });
+    let written = |w: Tok| {
+        m.native_writes.contains_key(&(w, None)) || m.native_writes.contains_key(&(w, Some(a)))
+    };
+    // A program store onto the global object (a named store, a computed
+    // one whose key may be `a`) puts its value in the global's field, not
+    // in `native_writes` (`native_protocol::written_by`, `stored_key`).
+    let empty = |n: Option<&NodeId>| {
+        n.is_none_or(|&n| {
+            let nd = &m.nodes[n as usize];
+            !nd.dropped && nd.pts.is_empty() && nd.prim == 0
+        })
+    };
+    let stored = [BuiltinNs::GlobalThis, BuiltinNs::Other]
+        .into_iter()
+        .any(|ns| {
+            m.tok_index
+                .get(&TokKind::Builtin(ns))
+                .is_some_and(|&g| !empty(m.fields.get(&(g, a))) || !empty(m.field_any.get(&g)))
+        });
+    // A program store onto the global object under a String key the solve
+    // cannot name (`globalThis[k] = v`, a computed-key define) takes the
+    // global's any-key field of its key shape (`global_any_field`), which a
+    // read of binding `a` takes when the shape can spell `a`
+    // (`global_any_read`): the same test makes it a write of `a`. A
+    // Number-key store (an index property, 7.1.19) shares the shape-0
+    // field here; under W10-IDX it has its own field (`global_num_field`),
+    // which no realm-declared name reads, so the test stays the same.
+    let any_stored = m
+        .global_any_fields
+        .iter()
+        .any(|&(s, f)| m.key_may_name_str(Key::Any(s), name) && !empty(Some(&f)));
+    data && !stored
+        && !any_stored
+        && !written(TOP)
+        && !m
+            .native_writes
+            .keys()
+            .any(|&(w, k)| w != TOP && global_object(m, w) && k.is_none_or(|k| k == a))
+}
+
+/// R9READ9: named key `a` is absent on builtin function value `t` and its
+/// whole chain: a described language constructor or namespace
+/// (`members::ns_member`: neither its own statics nor its chain,
+/// `Function.prototype` / `Object.prototype`, list the key), or a builtin
+/// method value (its own `length` and `name`, 10.3.4 CreateBuiltinFunction;
+/// no `prototype`; its chain `Function.prototype` then `Object.prototype`,
+/// `members::member(Function, _)`). No accessor and no write the solve sees
+/// reached the key on `t` (its own field values; `native_written`: a
+/// named or computed store, a write through ⊤). The caller adds the chain's own writes
+/// (`builtin_protos_unwritten`, `object_proto_unwritten`). Unknown code
+/// holding the realm or interpreted code may add the key: refused.
+/// 10.1.8.1 OrdinaryGet: `undefined`. Whole-program solves only.
+pub(crate) fn builtin_value_absent(m: &Model, t: Tok, a: Atom) -> bool {
+    if m.unit_mode || m.unseen_builtin_writer() || m.is_private_atom(a) {
+        return false;
+    }
+    let name = m.atoms[a as usize].as_str();
+    let absent = builtin_described_absent(m, t, name);
+    // The solve's own value of the key on `t`: a store onto the function
+    // object itself (a named store, a computed one, `__proto__`).
+    absent && m.native_property(t, name).is_none() && builtin_value_untouched(m, t, a)
+}
+
+/// R9READ10: is `a` the own `length` of the builtin function value `t` (a
+/// builtin constructor or namespace whose described chain is a function's,
+/// or a builtin method value), untouched by the program? Every builtin
+/// function has an own `length` data property, a Number (20.2.4.1, 10.2.9
+/// SetFunctionLength: { [[Writable]]: false, [[Enumerable]]: false,
+/// [[Configurable]]: true }). Being configurable, `delete` and
+/// `Object.defineProperty` may remove or replace it: either marks the token
+/// hard (E7Delete / E5DefineProperty), an accessor lands in its accessor
+/// keys. A plain store cannot change it (10.1.9.2 OrdinarySet step 2.a:
+/// non-writable: false; PutValue throws in strict code): the model still
+/// refuses any store that reaches the key on the token. Unknown code
+/// holding the realm and interpreted code refuse.
+pub(crate) fn builtin_fn_own_length(m: &Model, t: Tok, a: Atom) -> bool {
+    if m.unit_mode || m.unseen_builtin_writer() || m.is_private_atom(a) {
+        return false;
+    }
+    let name = m.atoms[a as usize].as_str();
+    if name != "length" {
+        return false;
+    }
+    let present = match &m.toks[t as usize] {
+        TokKind::Builtin(ns) => {
+            !members::is_host(*ns)
+                && matches!(
+                    members::ns_member(*ns, name),
+                    Some(Some(Mem::Prim(p))) if p == crate::model::prim::NUM
+                )
+        }
+        TokKind::BuiltinFn(Native::Member { .. }) => matches!(
+            members::member(Family::Function, name),
+            Some(Mem::Prim(p)) if p == crate::model::prim::NUM
+        ),
+        _ => false,
+    };
+    // The realm declaration of the own `length` (`native_property`) is that
+    // same property: it does not refuse here.
+    present && builtin_value_untouched(m, t, a)
+}
+
+/// R9READ11: is `a` a method of `Function.prototype` (`call`, `apply`,
+/// `bind`, ...: `members::member(Function, a)` a builtin function) that
+/// the builtin method value `t` reads off its chain, untouched by the
+/// program? A builtin method value is a builtin function object whose
+/// [[Prototype]] is %Function.prototype% (10.3.4 CreateBuiltinFunction
+/// step 6) with only `length` and `name` own (10.2.9, 10.2.8): no own
+/// `call`; no store, accessor, escape or hard operation reached the key on
+/// `t` (`builtin_value_untouched`). The caller adds that no builtin
+/// prototype is written under `a`. Unknown code holding the realm and
+/// interpreted code refuse.
+pub(crate) fn builtin_fn_proto_method(m: &Model, t: Tok, a: Atom) -> bool {
+    if m.unit_mode || m.unseen_builtin_writer() || m.is_private_atom(a) {
+        return false;
+    }
+    let name = m.atoms[a as usize].as_str();
+    matches!(
+        m.toks[t as usize],
+        TokKind::BuiltinFn(Native::Member { .. })
+    ) && matches!(members::member(Family::Function, name), Some(Mem::Fn))
+        && builtin_value_untouched(m, t, a)
+}
+
+/// FNPROTO1: the key `a` a program function value reads off its chain.
+/// A program function `t` (`Func`: a function declaration, expression,
+/// arrow or method body) born with %Function.prototype% as its
+/// [[Prototype]] (`born_with_function_proto`: no generator or async
+/// function, whose prototype is another intrinsic, 27.3.3, 27.7.3; 10.2.3
+/// OrdinaryFunctionCreate step 1) is an ordinary function object with own
+/// `length` and `name` (10.2.9,
+/// 10.2.8) and, for a constructor, `prototype` (10.2.5 MakeConstructor):
+/// every other own key is one the program stores, which the solve holds.
+/// A bound function `t` (`Bound`) has own `length` and `name` (20.2.3.2)
+/// and its root target's [[Prototype]] (10.4.1.3 BoundFunctionCreate step
+/// 2): the root must be a program function whose prototype no operation
+/// changed. `Some(true)`: `a` names a method of that chain (`call`,
+/// `apply`, `bind`, `toString`, ...: `members::member(Function, a)` a
+/// builtin function); `Some(false)`: the chain lacks `a` and so does `t`
+/// (10.1.8.1 OrdinaryGet: `undefined`). No store, accessor, escape or hard
+/// operation reached `a` on `t` (`builtin_value_untouched`). The caller
+/// adds that no builtin prototype is written under `a`. `None`: undecided
+/// (an own key, a touched value, unknown code holding the realm,
+/// interpreted code).
+pub(crate) fn program_fn_chain_member(m: &Model, t: Tok, a: Atom) -> Option<bool> {
+    if m.unit_mode || m.realm_held || m.interp_runs || m.is_private_atom(a) {
+        return None;
+    }
+    let root = bound_root(m, t);
+    if !matches!(m.toks[root as usize], TokKind::Func(f, _) if born_with_function_proto(m, f))
+        || !matches!(m.toks[t as usize], TokKind::Func(..) | TokKind::Bound(_))
+    {
+        return None;
+    }
+    let name = m.atoms[a as usize].as_str();
+    if matches!(name, "length" | "name" | "prototype") {
+        return None;
+    }
+    let root_chain_kept = root == t
+        || (!m.super_relink.contains(&root) && !m.is_escaped(root) && !m.hard.contains_key(&root));
+    if !root_chain_kept || !builtin_value_untouched(m, t, a) {
+        return None;
+    }
+    match members::member(Family::Function, name) {
+        Some(Mem::Fn) => Some(true),
+        None => Some(false),
+        Some(_) => None,
+    }
+}
+
+/// No store, accessor, `__proto__` store, escape or hard operation reaches
+/// key `a` on the builtin function value `t` in the solve.
+fn builtin_value_untouched(m: &Model, t: Tok, a: Atom) -> bool {
+    let holds_nothing = |n: Option<&NodeId>| {
+        n.is_none_or(|&n| {
+            let nd = &m.nodes[n as usize];
+            !nd.dropped && nd.pts.is_empty() && nd.prim == 0
+        })
+    };
+    holds_nothing(m.fields.get(&(t, a)))
+        && holds_nothing(m.field_any.get(&t))
+        && !m.super_relink.contains(&t)
+        && m.accessor_keys.get(&t).is_none_or(|k| !k.contains(&a))
+        && !m.is_escaped(t)
+        && !m.hard.contains_key(&t)
+        && !native_written(m, t, a)
+}
+
+/// The intrinsic description of builtin function value `t` lists no
+/// property `name`, own or on its chain (`builtin_value_absent`).
+fn builtin_described_absent(m: &Model, t: Tok, name: &str) -> bool {
+    match &m.toks[t as usize] {
+        TokKind::Builtin(ns) => {
+            !members::is_host(*ns) && matches!(members::ns_member(*ns, name), Some(None))
+        }
+        TokKind::BuiltinFn(Native::Member { .. }) => {
+            name != "prototype" && members::member(Family::Function, name).is_none()
+        }
+        _ => false,
+    }
+}
+
+/// R9STORE5 (i): a named store of key `a` onto builtin function value `t`
+/// adds or overwrites an own data property of `t` and runs no user code.
+/// The description lists `a` neither as an own property of `t` (so not the
+/// non-writable `length` / `name`, 10.3.4) nor on its chain
+/// (`Function.prototype` / `Object.prototype`: not the `caller` /
+/// `arguments` %ThrowTypeError% accessors, 10.2.4); no accessor, definition,
+/// delete or unknown writer reached `a` on `t` (a program store makes a
+/// writable data property, so it may), `t` is never HARD (freeze, seal,
+/// preventExtensions, defineProperty), never escaped and never relinked.
+/// ECMA-262 10.1.9.2 step 2.c-e: an own writable data property is set in
+/// place, else CreateDataProperty on the extensible `t` (10.3.4). The caller
+/// checks the builtin prototypes' writes under `a` (`builtin_chain_plain`).
+pub(crate) fn builtin_value_sets(m: &Model, t: Tok, a: Atom) -> bool {
+    let name = m.atoms[a as usize].as_str();
+    builtin_described_absent(m, t, name)
+        && m.native_property(t, name).is_none()
+        && !m.super_relink.contains(&t)
+        && !m.accessors.contains_key(&(t, a))
+        && m.accessor_keys.get(&t).is_none_or(|k| !k.contains(&a))
+        && !m.is_escaped(t)
+        && !m.hard.contains_key(&t)
+        && !native_nonplain_written(m, t, a)
+}

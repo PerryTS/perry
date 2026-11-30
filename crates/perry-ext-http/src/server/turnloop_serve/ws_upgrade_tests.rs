@@ -64,7 +64,7 @@ unsafe extern "C" fn accepted(c: *const RawClosureHeader, _: JsThis, ws: f64, _:
     perry_ext_ws::js_ws_on(id, name.as_raw(), cb.get());
     undefined()
 }
-extern "C" {
+unsafe extern "C" {
     fn js_run_agent_pumps() -> i32;
 }
 fn turn_until(mut done: impl FnMut() -> bool) {

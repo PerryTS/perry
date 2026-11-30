@@ -681,6 +681,7 @@ impl Model {
                 ret: c.ret,
                 site: c.site,
                 region: self.calls[call as usize].region,
+                fwd_of: None,
             },
         ) else {
             return;
@@ -726,6 +727,7 @@ impl Model {
             ret,
             site: 0,
             region: self.thrown,
+            fwd_of: None,
         });
         self.bound_merged.insert((b, k), call);
         self.bound_synth.insert(call);
@@ -827,10 +829,16 @@ impl Model {
                 ret: c.ret,
                 site: c.site,
                 region: c.region,
+                fwd_of: None,
             },
         );
         self.spread_view.insert(call, v);
         self.spread_view.insert(v, v);
+        // A view of a solver-made bound call is solver-made too: a bound
+        // value it reaches joins the merged call instead of nesting another.
+        if self.bound_synth.contains(&call) {
+            self.bound_synth.insert(v);
+        }
         v
     }
 
@@ -1197,6 +1205,7 @@ impl Model {
                         ret: c.ret,
                         site: c.site,
                         region: self.calls[call as usize].region,
+                        fwd_of: None,
                     },
                 ) else {
                     return;
@@ -1247,6 +1256,7 @@ impl Model {
                         ret: c.ret,
                         site: c.site,
                         region: self.calls[call as usize].region,
+                        fwd_of: None,
                     },
                 ) else {
                     return;

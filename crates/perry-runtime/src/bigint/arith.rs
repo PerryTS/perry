@@ -1,13 +1,13 @@
 //! BigInt arithmetic, using the same precision for constructors and operators.
 use super::*;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_is_negative(a: *const BigIntHeader) -> i32 {
     let a = clean_bigint_ptr(a);
     i32::from(!a.is_null() && unsafe { is_negative(crate::bigint::BigIntHeader::all_limbs(a)) })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_is_zero(a: *const BigIntHeader) -> i32 {
     let a = clean_bigint_ptr(a);
     i32::from(
@@ -20,19 +20,19 @@ pub extern "C" fn js_bigint_is_zero(a: *const BigIntHeader) -> i32 {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_neg(a: *const BigIntHeader) -> *mut BigIntHeader {
     bigint_alloc_integer(-bigint_integer(a))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_not(a: *const BigIntHeader) -> *mut BigIntHeader {
     bigint_alloc_integer(!bigint_integer(a))
 }
 
 macro_rules! binary {
     ($name:ident, $op:tt) => {
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn $name(a: *const BigIntHeader, b: *const BigIntHeader) -> *mut BigIntHeader {
             // Own both operands before the arena allocation can collect.
             bigint_alloc_integer(bigint_integer(a) $op bigint_integer(b))
@@ -43,7 +43,7 @@ binary!(js_bigint_add, +);
 binary!(js_bigint_sub, -);
 binary!(js_bigint_mul, *);
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_div(
     a: *const BigIntHeader,
     b: *const BigIntHeader,
@@ -56,7 +56,7 @@ pub extern "C" fn js_bigint_div(
     bigint_alloc_integer(a / b)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_mod(
     a: *const BigIntHeader,
     b: *const BigIntHeader,
@@ -69,7 +69,7 @@ pub extern "C" fn js_bigint_mod(
     bigint_alloc_integer(a % b)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_pow(
     a: *const BigIntHeader,
     b: *const BigIntHeader,

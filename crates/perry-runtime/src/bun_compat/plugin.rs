@@ -43,13 +43,13 @@ pub fn decorate_bun_plugin(value: f64) -> f64 {
 }
 
 #[cfg(panic = "abort")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_plugin(plugin: f64) -> f64 {
     register(plugin)
 }
 
 #[cfg(not(panic = "abort"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_bun_plugin(plugin: f64) -> f64 {
     register(plugin)
 }

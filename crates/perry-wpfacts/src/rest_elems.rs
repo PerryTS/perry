@@ -78,9 +78,9 @@
 //! plain doubles may be admitted.
 
 use crate::bindings::{owner_metadata_written, tok_arr_rep, ElemRep, ModuleBindings};
-use crate::gen::Gen;
 use crate::model::{Cons, Model, NodeId, SiteId, TmplId, TmplKind, Tok, TOP};
 use crate::pts::{FxHashMap, FxHashSet};
+use crate::r#gen::Gen;
 
 /// `PERRY_REST_ELEMS=0` turns the storage kind off.
 pub(crate) fn enabled() -> bool {

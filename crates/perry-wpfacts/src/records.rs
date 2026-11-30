@@ -27,9 +27,9 @@
 //! record holder are within `undefined`); two literal sites of one interface
 //! are two templates and their join rejects.
 use crate::derive::{SiteFacts, TemplateFacts};
-use crate::gen::Gen;
 use crate::model::*;
 use crate::pts::{FxHashMap, FxHashSet};
+use crate::r#gen::Gen;
 use std::fmt;
 
 /// The largest record in JSValue words (§8): a fact about the type, in the

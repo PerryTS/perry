@@ -15,13 +15,13 @@
 use super::box_computed_read::{run as witness, SETUP_ARGV};
 use crate::model::{TmplKind, TokKind};
 
-fn solved(src: &str) -> crate::gen::Gen<'static> {
+fn solved(src: &str) -> crate::r#gen::Gen<'static> {
     let src: &'static str = Box::leak(src.to_string().into_boxed_str());
     let ast = Box::leak(Box::new(
         perry_parser::parse_typescript(src, "t.ts").unwrap(),
     ));
     let hir = Box::leak(Box::new(perry_hir::lower_module(ast, "t", "t.ts").unwrap()));
-    let mut g = crate::gen::Gen::new(vec![("t.ts", &*hir)], false, false);
+    let mut g = crate::r#gen::Gen::new(vec![("t.ts", &*hir)], false, false);
     g.m.max_work = 5_000_000;
     g.register_all();
     g.link_exports();

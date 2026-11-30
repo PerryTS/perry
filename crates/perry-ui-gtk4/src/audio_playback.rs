@@ -7,7 +7,7 @@
 //!
 //! All 24 dispatch-table symbols (see
 //! `crates/perry-dispatch/src/audio_table.rs`) are exported by
-//! `perry-audio-miniaudio` as `#[no_mangle] extern "C"`. The thin
+//! `perry-audio-miniaudio` as `#[unsafe(no_mangle)] extern "C"`. The thin
 //! re-export wrappers below force the linker to keep them in
 //! `libperry_ui_gtk4.a` — Rust's dead-code elimination would otherwise
 //! drop transitive `no_mangle` symbols that nothing inside the crate
@@ -17,13 +17,13 @@ extern crate perry_audio_miniaudio;
 
 macro_rules! reexport {
     (fn $name:ident($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn $name($($arg: $ty),*) -> $ret {
             ::perry_audio_miniaudio::$name($($arg),*)
         }
     };
     (fn $name:ident($($arg:ident: $ty:ty),*)) => {
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn $name($($arg: $ty),*) {
             ::perry_audio_miniaudio::$name($($arg),*)
         }

@@ -568,7 +568,7 @@ pub(crate) unsafe fn seed_static_atom(bytes: &[u8], hash: u64, string: *const St
 /// same spelling (JSON.parse, a computed key) meets the program's literal at
 /// one address. A tabled string that is not a property atom (legacy layout
 /// seeding) is replaced by it, as registration replaces one.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_pool_atom(
     bytes: *const u8,
     len: u32,
@@ -693,7 +693,7 @@ fn publish_intern_entry(hash: u64, key: *const StringHeader) {
 
 /// Intern a property-name string. Returns the canonical pointer for
 /// the given content. `hash` is the pre-computed FNV-1a hash.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_intern(key: *const StringHeader, hash: u64) -> *const StringHeader {
     if key.is_null() || !is_valid_string_ptr(key) {
         return key;
@@ -1232,7 +1232,7 @@ pub(crate) unsafe fn property_atom_from_value(bits: u64) -> u64 {
 
 /// Called by literal initialization before module execution. The image itself
 /// is the program atom; no copied literal or per-site identity is installed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_string_register_property_atom(key: *const StringHeader) {
     let hash = property_atom_hash(key);
     let _ = ATOMS.try_with(|t| {
@@ -1330,7 +1330,7 @@ pub(crate) fn prune_property_atoms(is_dead: &dyn Fn(usize) -> bool) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_string_register_property_atoms(
     keys: *const *const StringHeader,
     count: u32,

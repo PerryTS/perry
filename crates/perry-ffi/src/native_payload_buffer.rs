@@ -24,7 +24,7 @@ use std::rc::Rc;
 pub const ALIGN: usize = 16;
 const ABI_VERSION: u64 = 1;
 
-extern "C" {
+unsafe extern "C" {
     fn js_perry_payload_buffer_abi() -> u64;
     fn js_perry_payload_buffer_alloc(
         owner: *const Cell<usize>,

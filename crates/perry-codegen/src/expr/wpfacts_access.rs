@@ -1743,7 +1743,7 @@ pub(crate) fn proven_accessor_fn(
     names.extend(
         ctx.class_ids
             .iter()
-            .filter(|(name, &id)| id == cid && ctx.classes.contains_key(*name))
+            .filter(|&(ref name, &id)| id == cid && ctx.classes.contains_key(*name))
             .map(|(name, _)| name.clone()),
     );
     let mut found: Option<String> = None;
@@ -1836,7 +1836,7 @@ pub(crate) fn proven_method_fn(
     names.extend(
         ctx.class_ids
             .iter()
-            .filter(|(name, &id)| id == cid && ctx.classes.contains_key(*name))
+            .filter(|&(ref name, &id)| id == cid && ctx.classes.contains_key(*name))
             .map(|(name, _)| name.clone()),
     );
     let mut found: Option<(String, String)> = None;

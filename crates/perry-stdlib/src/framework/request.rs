@@ -9,7 +9,7 @@ use super::server::RequestHandle;
 use crate::common::{get_handle, string_from_header_lossy as string_from_header, Handle};
 
 /// Get request ID (for debugging/logging)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_request_id(req_handle: Handle) -> f64 {
     if let Some(req) = get_handle::<RequestHandle>(req_handle) {
         return req.id as f64;
@@ -18,7 +18,7 @@ pub unsafe extern "C" fn js_http_request_id(req_handle: Handle) -> f64 {
 }
 
 /// Get a query parameter by name
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_request_query_param(
     req_handle: Handle,
     name_ptr: *const StringHeader,
@@ -68,7 +68,7 @@ fn urlencoding_decode(s: &str) -> String {
 }
 
 /// Get all query parameters as JSON string
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_request_query_all(req_handle: Handle) -> *mut StringHeader {
     if let Some(req) = get_handle::<RequestHandle>(req_handle) {
         let mut params = HashMap::new();
@@ -87,7 +87,7 @@ pub unsafe extern "C" fn js_http_request_query_all(req_handle: Handle) -> *mut S
 }
 
 /// Get all headers as JSON string
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_request_headers_all(req_handle: Handle) -> *mut StringHeader {
     if let Some(req) = get_handle::<RequestHandle>(req_handle) {
         if let Ok(json) = serde_json::to_string(&req.headers) {
@@ -98,7 +98,7 @@ pub unsafe extern "C" fn js_http_request_headers_all(req_handle: Handle) -> *mut
 }
 
 /// Check if request has a specific header
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_request_has_header(
     req_handle: Handle,
     name_ptr: *const StringHeader,
@@ -115,7 +115,7 @@ pub unsafe extern "C" fn js_http_request_has_header(
 }
 
 /// Get content type header
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_request_content_type(req_handle: Handle) -> *mut StringHeader {
     if let Some(req) = get_handle::<RequestHandle>(req_handle) {
         if let Some(value) = req.headers.get("content-type") {
@@ -126,7 +126,7 @@ pub unsafe extern "C" fn js_http_request_content_type(req_handle: Handle) -> *mu
 }
 
 /// Check if request method matches
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_request_is_method(
     req_handle: Handle,
     method_ptr: *const StringHeader,
@@ -143,7 +143,7 @@ pub unsafe extern "C" fn js_http_request_is_method(
 }
 
 /// Get body length
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_request_body_length(req_handle: Handle) -> f64 {
     if let Some(req) = get_handle::<RequestHandle>(req_handle) {
         if let Some(ref body) = req.body {

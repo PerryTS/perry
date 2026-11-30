@@ -38,12 +38,12 @@ unsafe fn js_bun_http_response_snapshot_json(_response_handle: f64) -> *mut Stri
 }
 
 #[cfg(not(test))]
-extern "C" {
+unsafe extern "C" {
     fn js_bun_http_request_from_json(snapshot_ptr: *const StringHeader) -> f64;
     fn js_bun_http_response_snapshot_json(response_handle: f64) -> *mut StringHeader;
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_value_is_promise(value: f64) -> i32;
     fn js_promise_state(ptr: *mut Promise) -> i32;
     fn js_promise_value(ptr: *mut Promise) -> f64;
@@ -58,7 +58,7 @@ extern "C" {
     ) -> JsValue;
 }
 
-extern "C" {
+unsafe extern "C" {
     /// perry-runtime's runtime trap (`exception::js_trap_call`): pushes a
     /// handler entry, runs `body(ctx)` under the landing-pad shim, pops the
     /// entry. 0 = returned, 1 = a JS throw landed (value in the exception
@@ -215,7 +215,7 @@ fn field_is_present(options: &perry_ffi::TransientRootedNanbox, name: &str) -> b
 }
 
 /// `Bun.serve(options)` — create and synchronously bind an HTTP server.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_serve(options: f64) -> i64 {
     let options_value = JsValue::from_bits(options.to_bits());
     if !options_value.is_pointer() {
@@ -707,7 +707,7 @@ pub(crate) fn process_pending_promises() -> i32 {
 }
 
 /// `server.requestIP(request)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_bun_server_request_ip(server_handle: i64, request: f64) -> f64 {
     let Some((address, port)) = REQUEST_IPS.lock().ok().and_then(|ips| {
         ips.get(&fetch_request_id(request))
@@ -751,7 +751,7 @@ fn cancel_pending_for_server(server_handle: i64) {
 }
 
 /// `server.stop(closeActiveConnections?)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_server_stop(server_handle: i64, close_active: f64) -> f64 {
     crate::server::server::js_node_http_server_close(server_handle, 0);
     if JsValue::from_bits(close_active.to_bits()).to_bool() {

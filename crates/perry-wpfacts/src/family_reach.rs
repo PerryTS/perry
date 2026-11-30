@@ -772,7 +772,7 @@ fn observe_tokens(m: &Model, v: &mut Verdicts) {
 }
 
 /// L2, L3 and L4: what the program observes in a closed world.
-fn closed_world(g: &crate::gen::Gen, dynamic_code: Option<&str>) -> Verdicts {
+fn closed_world(g: &crate::r#gen::Gen, dynamic_code: Option<&str>) -> Verdicts {
     let m = &g.m;
     let mut v = Verdicts::new();
     // `dyn_eval` is the driver's decision, an input of the solve.
@@ -826,7 +826,7 @@ fn closed_requested(m: &Model) -> bool {
 /// The fact, after the fixpoint. `cfg.unit`: the modules are one unit of a
 /// larger program (L0). `cfg.dynamic_code`: the driver linked the
 /// interpreter (an input of the solve, reported as such).
-pub(crate) fn derive(g: &crate::gen::Gen, cfg: &crate::FactsConfig) -> FamilyReach {
+pub(crate) fn derive(g: &crate::r#gen::Gen, cfg: &crate::FactsConfig) -> FamilyReach {
     let (unit, dynamic_code, sabotage) = (
         cfg.unit,
         cfg.dynamic_code.as_deref(),
@@ -925,7 +925,7 @@ impl NativeDispatch {
 /// assumption (the externs' own routes are not modeled). O3: a route the
 /// solve resolved that no site states ([`dispatch_route`]). O4: a
 /// HIR-specialized member op whose record states no receiver (`member_ops`).
-pub(crate) fn derive_dispatch(g: &crate::gen::Gen, cfg: &crate::FactsConfig) -> NativeDispatch {
+pub(crate) fn derive_dispatch(g: &crate::r#gen::Gen, cfg: &crate::FactsConfig) -> NativeDispatch {
     let m = &g.m;
     let open = unknown_world(m, cfg.unit)
         .map(|why| format!("O1:{why}"))

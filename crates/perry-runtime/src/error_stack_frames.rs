@@ -278,7 +278,7 @@ mod walk {
     /// one without compiled JS included; its own frame never appears (it is
     /// never called).
     #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
-    #[link_section = "perry_js_text"]
+    #[unsafe(link_section = "perry_js_text")]
     #[inline(never)]
     extern "C" fn js_text_anchor() {}
 
@@ -1143,7 +1143,7 @@ mod tests {
     // named body, the range the capture keeps frames of.
     #[cfg_attr(
         all(target_arch = "x86_64", target_os = "linux"),
-        link_section = "perry_js_text"
+        unsafe(link_section = "perry_js_text")
     )]
     // The probe's own frame must be on the stack while the constructor
     // captures: the result passes through `black_box`, so the construction

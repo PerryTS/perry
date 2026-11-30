@@ -380,7 +380,7 @@ impl ResponseState {
 // ============================================================================
 
 /// `res.statusCode = N` setter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_set_status(handle: i64, code: f64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -395,7 +395,7 @@ pub extern "C" fn js_node_http_res_set_status(handle: i64, code: f64) {
 }
 
 /// `res.statusCode` getter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_get_status(handle: i64) -> f64 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -414,7 +414,7 @@ pub extern "C" fn js_node_http_res_get_status(handle: i64) -> f64 {
 }
 
 /// `res.statusMessage = "..."` setter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_set_status_message(
     handle: i64,
     msg_ptr: *const StringHeader,
@@ -441,7 +441,7 @@ pub unsafe extern "C" fn js_node_http_res_set_status_message(
 
 /// `res.setHeader(name, value)`: retain the original value in the owner's
 /// traced header record. Coercion is for validation and wire rendering only.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_set_header(
     handle: i64,
     name_ptr: *const StringHeader,
@@ -466,7 +466,7 @@ pub unsafe extern "C" fn js_node_http_res_set_header(
 }
 
 /// `res.setHeader(name, value)` chainable wrapper for static dispatch.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_set_header_self(
     handle: i64,
     name_ptr: *const StringHeader,
@@ -479,7 +479,7 @@ pub unsafe extern "C" fn js_node_http_res_set_header_self(
 }
 
 /// Case-insensitive lookup of the original JS value, or undefined.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_get_header(
     handle: i64,
     name_ptr: *const StringHeader,
@@ -492,7 +492,7 @@ pub unsafe extern "C" fn js_node_http_res_get_header(
 }
 
 /// `res.removeHeader(name)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_remove_header(
     handle: i64,
     name_ptr: *const StringHeader,
@@ -531,7 +531,7 @@ pub unsafe extern "C" fn js_node_http_res_remove_header(
 }
 
 /// `res.hasHeader(name)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_has_header(
     handle: i64,
     name_ptr: *const StringHeader,
@@ -544,7 +544,7 @@ pub unsafe extern "C" fn js_node_http_res_has_header(
 }
 
 /// `res.hasHeader(name)` boolean wrapper for static dispatch.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_has_header_value(
     handle: i64,
     name_ptr: *const StringHeader,
@@ -557,7 +557,7 @@ pub unsafe extern "C" fn js_node_http_res_has_header_value(
 }
 
 /// Append originals, mutating an existing header array in place.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_append_header(
     handle: i64,
     name_ptr: *const StringHeader,
@@ -587,13 +587,13 @@ pub unsafe extern "C" fn js_node_http_res_append_header(
 }
 
 /// A fresh null-prototype map containing the original values (a shallow copy).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_get_headers(handle: i64) -> f64 {
     header_values::get_headers(handle)
 }
 
 /// Lowercase names in Node's own-property order.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_get_header_names(handle: i64) -> f64 {
     header_values::get_names(handle)
 }
@@ -606,7 +606,7 @@ pub extern "C" fn js_node_http_res_get_header_names(handle: i64) -> f64 {
 /// dereferencing a registry handle — the old path JSON-stringified the
 /// `Headers` handle directly, walking its fetch-band id (`0x40000`+) as a heap
 /// `GcHeader` and segfaulting nondeterministically (#4965).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_set_headers(handle: i64, headers_value: f64) -> i64 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -646,7 +646,7 @@ pub extern "C" fn js_node_http_res_set_headers(handle: i64, headers_value: f64) 
 }
 
 /// `res.statusMessage` getter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_get_status_message(handle: i64) -> f64 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -663,7 +663,7 @@ pub extern "C" fn js_node_http_res_get_status_message(handle: i64) -> f64 {
 }
 
 /// `res.finished` getter. Node aliases this to the ended state.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_finished(handle: i64) -> i32 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -676,7 +676,7 @@ pub extern "C" fn js_node_http_res_finished(handle: i64) -> i32 {
 }
 
 /// `res.sendDate` getter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_send_date(handle: i64) -> i32 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -689,7 +689,7 @@ pub extern "C" fn js_node_http_res_send_date(handle: i64) -> i32 {
 }
 
 /// `res.sendDate = bool` setter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_set_send_date(handle: i64, value: f64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -702,7 +702,7 @@ pub extern "C" fn js_node_http_res_set_send_date(handle: i64, value: f64) {
 }
 
 /// `res.strictContentLength` getter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_strict_content_length(handle: i64) -> i32 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -715,7 +715,7 @@ pub extern "C" fn js_node_http_res_strict_content_length(handle: i64) -> i32 {
 }
 
 /// `res.strictContentLength = bool` setter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_set_strict_content_length(handle: i64, value: f64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -728,7 +728,7 @@ pub extern "C" fn js_node_http_res_set_strict_content_length(handle: i64, value:
 }
 
 /// Paired request handle for `res.req`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_req_handle(handle: i64) -> i64 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -736,13 +736,13 @@ pub extern "C" fn js_node_http_res_req_handle(handle: i64) -> i64 {
 }
 
 /// `res.headersSent` getter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_headers_sent(handle: i64) -> i32 {
     i32::from(response_headers_sent(handle))
 }
 
 /// `res.writableEnded` getter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_writable_ended(handle: i64) -> i32 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -755,12 +755,14 @@ pub extern "C" fn js_node_http_res_writable_ended(handle: i64) -> i32 {
 }
 
 /// `res.writableFinished` getter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_writable_finished(handle: i64) -> i32 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
-    if let Some(v) = heap::closed_field(response_root.get(), b"finished") {
-        return i32::from(heap::truthy(v));
+    // A heap response records node's `kWritableFinished` when it finishes.
+    if heap::is_response(response_root.get()) {
+        let finished = heap::get_existing(response_root.get(), ResponseKey::WritableFinished);
+        return i32::from(heap::truthy(finished));
     }
     response_state(response_root.get())
         .map(|sr| if sr.writable_finished { 1 } else { 0 })
@@ -776,7 +778,7 @@ pub extern "C" fn js_node_http_res_writable_finished(handle: i64) -> i32 {
 /// objects are read directly so their original values and identities survive.
 /// A previously created header map is merged; otherwise Node renders the
 /// supplied headers directly without making them visible through getHeader.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_write_head(
     handle: i64,
     status: f64,
@@ -883,7 +885,7 @@ fn store_encoded_head(handle: i64) {
     }
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_get_property(object: f64, name_ptr: i64, name_len: i64) -> f64;
 }
 
@@ -1022,7 +1024,7 @@ fn stream_write_with_cb(handle: i64, bytes: &[u8], callback: i64) -> Option<bool
 /// and stream the chunk to the wire; falls back to buffering for handle
 /// flavors that can't stream. Returns 0 (backpressure: "wait for drain")
 /// once the queued-but-unsent bytes pass the HWM, else 1.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_write(handle: i64, chunk: f64) -> i32 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -1091,7 +1093,7 @@ pub(crate) fn pick_trailing_callback(arg2: i64, arg3: i64) -> i64 {
 /// the buffered body passes the 16 KiB high-water mark (Node's backpressure
 /// signal, which terminates `while (res.write(buf))` producer loops), else
 /// `true` (#4909).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_write_full(
     handle: i64,
     chunk: f64,
@@ -1148,7 +1150,7 @@ pub extern "C" fn js_node_http_res_write_full(
 /// `res.addTrailers(headers)` — store HTTP trailers emitted after the
 /// response body, per Node's `ServerResponse.addTrailers`. Trailers carry
 /// metadata that isn't known until the body has been produced.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_add_trailers(handle: i64, headers_value: f64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -1465,7 +1467,7 @@ pub(crate) fn drain_ready(handle: i64) -> bool {
 /// any body. Flushes the head to the wire and switches to the streaming
 /// body path; falls back to marking headers-sent for handle flavors that
 /// can't stream (standalone / bare OutgoingMessage).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_flush_headers(handle: i64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -1481,7 +1483,7 @@ pub extern "C" fn js_node_http_res_flush_headers(handle: i64) {
 
 /// `res.setTimeout(msecs[, callback])` — expose Node's chainable control
 /// surface; actual transport timeout scheduling is handled at the server.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_set_timeout(handle: i64, _msecs: f64, _callback: i64) -> i64 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -1492,7 +1494,7 @@ pub extern "C" fn js_node_http_res_set_timeout(handle: i64, _msecs: f64, _callba
 /// (accepted no-op), but the `hints` argument is validated to match Node
 /// (#4907): a non-object throws `ERR_INVALID_ARG_TYPE`, and a malformed
 /// `link` value throws `ERR_INVALID_ARG_VALUE`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_write_early_hints(
     _handle: i64,
     hints: f64,
@@ -1544,7 +1546,7 @@ pub unsafe extern "C" fn js_node_http_res_write_early_hints(
 }
 
 /// `res.on(event, cb)` — register a listener.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_on(
     handle: i64,
     event_name_ptr: *const StringHeader,
@@ -1600,7 +1602,7 @@ pub unsafe extern "C" fn js_node_http_res_on(
 ///
 /// # Safety
 /// FFI entry; `event_name_ptr` must be a valid `StringHeader` for its length.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_once(
     handle: i64,
     event_name_ptr: *const StringHeader,
@@ -1655,7 +1657,7 @@ pub(crate) fn take_event_listeners(sr: &mut ServerResponse, event: &str) -> Vec<
 // Allocation helper used by server.rs
 // ============================================================================
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_outgoing_message_new() -> i64 {
     super::ensure_gc_scanner_registered();
     register_handle(ServerResponse::outgoing_message())
@@ -1669,7 +1671,7 @@ pub extern "C" fn js_node_http_outgoing_message_new() -> i64 {
 /// connection. `req` contributes only the method (Node skips the body on
 /// flush when it was a HEAD request); writes buffer until `.end()`, which
 /// flushes through the socket assigned via `res.assignSocket(socket)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_response_standalone_new(req: f64) -> i64 {
     // Dispatch registration is independent of transport roots and pumps.
     // A response can be the program's first HTTP object.
@@ -1703,7 +1705,7 @@ pub(crate) unsafe fn server_response_construct_this(this: f64, req: f64) -> i64 
 /// # Safety
 /// FFI entry; `this` is a live JS value.
 pub(crate) unsafe fn outgoing_message_construct_this(this: f64) -> i64 {
-    extern "C" {
+    unsafe extern "C" {
         fn js_node_http_outgoing_message_init(this: f64);
     }
     let scope = perry_ffi::TransientRootScope::enter();
@@ -1730,7 +1732,7 @@ unsafe fn standalone_state(req: f64) -> ResponseState {
 
 /// `res.assignSocket(socket)` — wire a (possibly userland) Writable as the
 /// flush target. Node throws `ERR_HTTP_SOCKET_ASSIGNED` on a second call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_assign_socket(handle: i64, socket: f64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -1753,7 +1755,7 @@ pub extern "C" fn js_node_http_res_assign_socket(handle: i64, socket: f64) {
 }
 
 /// `res.detachSocket(socket)` — counterpart of `assignSocket`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_detach_socket(handle: i64, _socket: f64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
@@ -1763,7 +1765,7 @@ pub extern "C" fn js_node_http_res_detach_socket(handle: i64, _socket: f64) {
 /// `res.write(chunk[, encoding][, callback])` — callback-aware variant of
 /// `js_node_http_res_write`. The callback queues until the buffered body
 /// flushes on `.end()`, preserving call order (#4904).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_write_with_cb(handle: i64, chunk: f64, callback: i64) -> i32 {
     let callback_scope = perry_ffi::TransientRootScope::enter();
     let callback_root = callback_scope.root_addr(callback);

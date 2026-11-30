@@ -11,7 +11,7 @@
 
 /// Convert a method's retained lexical class owner to its home object.
 /// The caller selects instance versus static; the receiver never participates.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_class_method_home(mut owner: f64, is_static: i32) -> f64 {
     // The explicit owner ABI accepts the selected callable or its lexical
     // class. Constructor/class shape identity distinguishes the two; method
@@ -106,7 +106,7 @@ pub(super) unsafe fn super_call_with_lookup(
 
 /// GetSuperConstructor: read the lexical constructor's current [[Prototype]].
 /// The active evaluation disambiguates repeated evaluations of one template.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_super_parent(class_id: u32) -> f64 {
     if let Some(owner) =
         super::class_registry::evaluation_heritage::active_class_evaluation_value(class_id)
@@ -118,7 +118,7 @@ pub extern "C" fn js_class_super_parent(class_id: u32) -> f64 {
 }
 
 /// Spread super uses the same live constructor edge and Construct dispatcher.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_class_super_construct_apply(
     parent: f64,
     this: f64,

@@ -12,7 +12,7 @@ use crate::jni_bridge;
 use jni::objects::JObject;
 use jni::JValue;
 
-extern "C" {
+unsafe extern "C" {
     fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
     fn js_nanbox_string(ptr: i64) -> f64;
     fn __android_log_print(prio: i32, tag: *const u8, fmt: *const u8, ...) -> i32;

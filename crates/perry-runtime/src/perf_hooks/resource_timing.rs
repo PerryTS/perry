@@ -7,7 +7,7 @@
 use super::*;
 
 // ── clearResourceTimings() / setResourceTimingBufferSize(n) ──────────────────
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_clear_resource_timings() -> f64 {
     // Keep TLS address resolution separate from the vector operation so the
     // LocalKey accessor specializes to this const-initialized store.
@@ -36,7 +36,7 @@ crate::perry_thread_local! {
         const { Cell::new(RESOURCE_TIMING_BUFFER_DEFAULT) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_set_resource_timing_buffer_size(n: f64) -> f64 {
     // WebIDL unsigned long conversion, saturating at 0 for junk input.
     let size = if n.is_finite() && n > 0.0 {
@@ -61,7 +61,7 @@ fn resource_timing_buffer_has_room() -> bool {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perf_mark_resource_timing(
     timing_info: f64,
     requested_url: f64,

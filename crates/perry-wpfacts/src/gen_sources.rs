@@ -40,9 +40,9 @@
 //! Interpreted code is no gate (owner rule 2026-11-29).
 
 use crate::bindings::ModuleBindings;
-use crate::gen::Gen;
 use crate::model::{Model, NodeId, TmplKind, Tok, TokKind, TOP};
 use crate::pts::{FxHashMap, FxHashSet};
+use crate::r#gen::Gen;
 
 const UNDEF: u16 = crate::model::prim::UNDEF;
 const NULL: u16 = crate::model::prim::NULL;

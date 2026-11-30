@@ -1,4 +1,5 @@
 use super::*;
+use crate::types::{DOUBLE, I1, I32};
 
 /// Select the counter representation once, rather than hoping LLVM unswitches
 /// the dynamic-bound flag past the body's calls / safepoint polls. The entry

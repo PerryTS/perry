@@ -2,7 +2,7 @@
 //! backed by the same records as compiler-emitted decorator metadata.
 use crate::object::{self, property_ops::metadata};
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_install_metadata(reflect: f64) -> f64 {
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
     let _no_move = crate::gc::GcSuppressScope::new();

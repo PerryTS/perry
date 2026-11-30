@@ -827,7 +827,7 @@ pub(crate) unsafe fn test_apply_reviver_for_value(
 }
 
 /// JSON.parse(text, reviver) — parse JSON with a reviver function.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_json_parse_with_reviver(
     text_ptr: *const StringHeader,
     reviver_ptr: i64,

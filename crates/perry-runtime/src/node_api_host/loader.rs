@@ -184,7 +184,7 @@ mod linked {
 /// compile-time manifest (JSON) and `entries` holds each addon's
 /// `{register, version}` pair in manifest order. Both live in static data.
 #[cfg(target_os = "wasi")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_api_static_addons(
     manifest: *const u8,
     manifest_len: usize,
@@ -538,7 +538,7 @@ fn end_legacy_capture() -> Result<Option<usize>, String> {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_module_register(module: *mut NapiModule) {
     LEGACY_CAPTURE.with(|capture| {
         let mut capture = capture.borrow_mut();

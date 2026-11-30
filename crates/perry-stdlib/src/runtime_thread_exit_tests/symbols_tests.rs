@@ -13,7 +13,7 @@ use perry_runtime::value::{js_nanbox_pointer, js_nanbox_string};
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 const ADDR_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 
-extern "C" {
+unsafe extern "C" {
     fn js_buffer_set_crypto_key_meta_external(
         addr: usize,
         algo: u8,

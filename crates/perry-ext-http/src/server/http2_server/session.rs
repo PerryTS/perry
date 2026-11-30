@@ -134,7 +134,7 @@ pub(crate) fn local_server_session_event_ready(server_session_handle: i64) -> bo
     ready
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http2_connect(
     authority_f64: f64,
     options_f64: f64,
@@ -309,7 +309,7 @@ unsafe fn client_ca_material(options: f64) -> Vec<Vec<u8>> {
 }
 
 unsafe fn is_js_array(value: JsValue) -> bool {
-    extern "C" {
+    unsafe extern "C" {
         fn js_array_is_array(value: f64) -> f64;
     }
     JsValue::from_bits(js_array_is_array(f64::from_bits(value.bits())).to_bits()).to_bool()

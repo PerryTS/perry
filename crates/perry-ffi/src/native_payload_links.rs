@@ -36,7 +36,7 @@ pub enum PayloadMiss {
     Closed,
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_perry_payload_reopen(
         value: f64,
         family: *const PayloadFamily,
@@ -152,7 +152,7 @@ fn miss_code(code: i32) -> PayloadMiss {
     }
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_perry_payload_link_ptr(
         link: usize,
         family: *const PayloadFamily,

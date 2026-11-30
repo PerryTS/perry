@@ -630,7 +630,7 @@ pub fn run_with_parse_cache(
         perry_codegen::wasi_toolchain::check()?;
     }
     if perry_codegen::verify_facts::enabled() {
-        std::env::set_var("PERRY_NO_CACHE", "1");
+        unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
         perry_codegen::verify_facts::reset();
         // Life claims need the collector hooks of the instrumented variant.
         perry_codegen::verify_facts::set_instrumented_variant(
@@ -649,7 +649,7 @@ pub fn run_with_parse_cache(
     // It changes no emitted byte, so it is not a cache key; it forces the
     // uncached path instead.
     if perry_codegen::life_census_enabled() {
-        std::env::set_var("PERRY_NO_CACHE", "1");
+        unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
     }
     if perry_codegen::fallback_diag::enabled() {
         perry_codegen::fallback_diag::reset();
@@ -698,14 +698,16 @@ pub fn run_with_parse_cache(
     // detailed phase/unit reporter; enable it for human-readable CLI output
     // and keep JSON output machine-clean.
     if std::env::var_os("PERRY_CODEGEN_PROGRESS").is_none() {
-        std::env::set_var(
-            "PERRY_CODEGEN_PROGRESS",
-            if matches!(format, OutputFormat::Text) {
-                "1"
-            } else {
-                "0"
-            },
-        );
+        unsafe {
+            std::env::set_var(
+                "PERRY_CODEGEN_PROGRESS",
+                if matches!(format, OutputFormat::Text) {
+                    "1"
+                } else {
+                    "0"
+                },
+            )
+        };
     }
 
     // #1663: make `--debug-symbols` retain a symbol table on every native
@@ -731,7 +733,7 @@ pub fn run_with_parse_cache(
     // and the rest of the CLI. An explicit `--function-source` always wins;
     // only an omitted flag defers to an exported `PERRY_FUNCTION_SOURCE`.
     match args.function_source.as_deref() {
-        Some(value) => std::env::set_var("PERRY_FUNCTION_SOURCE", value),
+        Some(value) => unsafe { std::env::set_var("PERRY_FUNCTION_SOURCE", value) },
         None => {
             // An unknown exported value used to silently select full source, so
             // a typo (`headeer`) quietly produced a binary with every function
@@ -769,7 +771,7 @@ pub fn run_with_parse_cache(
     // rather than `PERRY_DEBUG_SYMBOLS`, so asking for a size report doesn't
     // also pay for `-g` debug info it has no use for.
     if args.report_size && std::env::var_os("PERRY_KEEP_SYMBOLS").is_none() {
-        std::env::set_var("PERRY_KEEP_SYMBOLS", "1");
+        unsafe { std::env::set_var("PERRY_KEEP_SYMBOLS", "1") };
     }
 
     // #6125: resolve the CPU-baseline knob (`--march` / env / perry.toml
@@ -814,7 +816,7 @@ pub fn run_with_parse_cache(
                 .join(".perry-trace")
                 .join("llvm");
             let _ = std::fs::create_dir_all(&dir);
-            std::env::set_var("PERRY_SAVE_LL", &dir);
+            unsafe { std::env::set_var("PERRY_SAVE_LL", &dir) };
             // Deliberately NOT `PERRY_LLVM_KEEP_IR` (#11495). `PERRY_SAVE_LL`
             // alone writes every module's `.ll` here, which is the whole
             // documented contract. KEEP_IR additionally parks a marked-keep
@@ -826,7 +828,7 @@ pub fn run_with_parse_cache(
             // modules — which means `emit_module` (and thus the .ll write)
             // never runs and the trace dir comes up empty. Force a full
             // recompile for this build, exactly like --verify-native-regions.
-            std::env::set_var("PERRY_NO_CACHE", "1");
+            unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
             if matches!(format, OutputFormat::Text) {
                 println!("[trace] LLVM IR → {}", dir.display());
             }
@@ -849,14 +851,16 @@ pub fn run_with_parse_cache(
                 _ => None,
             });
     if let Some(fmt) = opt_report_format {
-        std::env::set_var(
-            "PERRY_OPT_REPORT",
-            match fmt {
-                OptReportFormat::Json => "json",
-                OptReportFormat::Text => "text",
-            },
-        );
-        std::env::set_var("PERRY_NO_CACHE", "1");
+        unsafe {
+            std::env::set_var(
+                "PERRY_OPT_REPORT",
+                match fmt {
+                    OptReportFormat::Json => "json",
+                    OptReportFormat::Text => "text",
+                },
+            )
+        };
+        unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
     }
 
     // Native-stack GC root-pressure report. Like `--opt-report`, this is
@@ -884,19 +888,21 @@ pub fn run_with_parse_cache(
     //    only entry point in fact and not merely by convention.
     match statepoint_report_format {
         Some(fmt) => {
-            std::env::set_var(
-                "PERRY_STATEPOINT_REPORT",
-                match fmt {
-                    StatepointReportFormat::Json => "json",
-                    StatepointReportFormat::Text => "text",
-                },
-            );
-            std::env::set_var("PERRY_NO_CACHE", "1");
+            unsafe {
+                std::env::set_var(
+                    "PERRY_STATEPOINT_REPORT",
+                    match fmt {
+                        StatepointReportFormat::Json => "json",
+                        StatepointReportFormat::Text => "text",
+                    },
+                )
+            };
+            unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
             // `perry dev` reuses the process; discard records from its previous
             // build before starting this one.
             let _ = perry_codegen::statepoint_report::take_records();
         }
-        None => std::env::remove_var("PERRY_STATEPOINT_REPORT"),
+        None => unsafe { std::env::remove_var("PERRY_STATEPOINT_REPORT") },
     }
 
     // Canonicalize the input path first so its `.parent()` is an absolute directory.
@@ -1488,14 +1494,16 @@ pub fn run_with_parse_cache(
     // devirt entry that arms the install-all hooks. Reached any other way — a
     // `const proc = process` alias, `process?.getBuiltinModule?.(id)` — the
     // returned module's methods had no dispatch and all returned undefined.
-    // The feature scan sees every spelling, so arm the hooks up front.
-    if !ctx.uses_get_builtin_module
+    // The feature scan sees every spelling, and interpreted source may hold any,
+    // so arm the hooks up front.
+    let resolves_builtins_at_run_time = optimized_libs::resolves_builtins_at_run_time(&ctx);
+    if !resolves_builtins_at_run_time
         && (ctx.uses_dynamic_native_constants
             || ctx.native_addons_reach(perry_runtime_manifest::NodeApiReach::World))
     {
         native_provider_installs.push("js_nm_install_all_constants".to_string());
     }
-    if ctx.uses_get_builtin_module {
+    if resolves_builtins_at_run_time {
         native_provider_installs.push("js_nm_enable_install_all".to_string());
         native_provider_installs.push("js_node_submod_enable_install_all".to_string());
     }
@@ -1930,9 +1938,7 @@ pub fn run_with_parse_cache(
         super::program_facts::export_sources(&ctx),
         // The dyn-eval interpreter is installed (E14 possible): the same
         // condition that selects `perry-runtime/dyn-eval` for the installer.
-        perry_hir::has_deferred_dynamic_code_sites()
-            || ctx.native_module_imports.contains("vm")
-            || ctx.uses_data_url_dynamic_import,
+        optimized_libs::installs_dyn_eval(&ctx),
         // A computed data-URL import (interpreted at no site of the model;
         // every other source site runs where its body runs, DECISIONS 235).
         ctx.uses_data_url_dynamic_import,
@@ -1947,6 +1953,9 @@ pub fn run_with_parse_cache(
         super::program_facts::native_externs(
             ctx.native_libraries.iter().flat_map(|l| l.functions.iter()),
         ),
+        // perry installs the Node-API host, the only loader of a `.node`
+        // file, for a program with an approved native addon.
+        !ctx.native_addons.is_empty(),
     );
     {
         let (index, methods) = super::program_facts::array_chain_facts(program_facts.as_deref());
@@ -8893,10 +8902,12 @@ pub fn run_with_parse_cache(
         let mut b0_fps = obj_fingerprints.clone();
         b0_objs.push(hold_obj);
         b0_fps.push(None);
-        std::env::set_var(
-            "PERRY_EXTRA_LINK_ARGS",
-            format!("{} {hold_arg}", image_old_args.as_deref().unwrap_or("")),
-        );
+        unsafe {
+            std::env::set_var(
+                "PERRY_EXTRA_LINK_ARGS",
+                format!("{} {hold_arg}", image_old_args.as_deref().unwrap_or("")),
+            )
+        };
         let b0_link = build_and_run_link(
             &args.input,
             &ctx,
@@ -8916,18 +8927,20 @@ pub fn run_with_parse_cache(
             verbose,
         );
         match &image_old_args {
-            Some(v) => std::env::set_var("PERRY_EXTRA_LINK_ARGS", v),
-            None => std::env::remove_var("PERRY_EXTRA_LINK_ARGS"),
+            Some(v) => unsafe { std::env::set_var("PERRY_EXTRA_LINK_ARGS", v) },
+            None => unsafe { std::env::remove_var("PERRY_EXTRA_LINK_ARGS") },
         }
         b0_link?;
         match super::snap_image_emit::prepare(&b0, &object_output_dir, target.as_deref()) {
             Ok(p) => {
                 image_objs.push(p.object.clone());
                 image_fps.push(None);
-                std::env::set_var(
-                    "PERRY_EXTRA_LINK_ARGS",
-                    format!("{} {hold_arg}", image_old_args.as_deref().unwrap_or("")),
-                );
+                unsafe {
+                    std::env::set_var(
+                        "PERRY_EXTRA_LINK_ARGS",
+                        format!("{} {hold_arg}", image_old_args.as_deref().unwrap_or("")),
+                    )
+                };
                 image_prep = Some(p);
             }
             Err(why) => eprintln!("perry: snap image: no image: {why}"),
@@ -8954,8 +8967,8 @@ pub fn run_with_parse_cache(
     )?;
     if let Some(p) = image_prep.take() {
         match &image_old_args {
-            Some(v) => std::env::set_var("PERRY_EXTRA_LINK_ARGS", v),
-            None => std::env::remove_var("PERRY_EXTRA_LINK_ARGS"),
+            Some(v) => unsafe { std::env::set_var("PERRY_EXTRA_LINK_ARGS", v) },
+            None => unsafe { std::env::remove_var("PERRY_EXTRA_LINK_ARGS") },
         }
         match super::snap_image_emit::verify(&exe_path, &p) {
             Ok(report) => {

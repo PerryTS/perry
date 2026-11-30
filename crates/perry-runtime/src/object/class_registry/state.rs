@@ -1738,7 +1738,7 @@ pub(crate) fn evaluated_superclass_prototype(parent: f64) -> f64 {
 
 /// Definition-time preparation for a fresh class evaluation. The resolved
 /// prototype travels through rooted generated operands into the new object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_evaluation_parent_prototype(class_id: u32, parent: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let parent = scope.root_nanbox_f64(parent);

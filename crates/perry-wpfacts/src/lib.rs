@@ -37,7 +37,7 @@ mod element_keys;
 pub mod family_reach;
 pub mod field_read_calls;
 mod fill_births;
-mod gen;
+mod r#gen;
 mod gen_call;
 mod gen_cjs;
 mod gen_const;
@@ -190,6 +190,12 @@ pub struct FactsConfig {
     /// (`PERRY_FACTS_JSON_POSITIONS=1`): off, a parse's objects are one
     /// token (BATCHB28: on, the three.js skin solve runs past its bound).
     pub json_positions: bool,
+    /// The program links an approved Node-API addon (the driver's
+    /// `native_addons`): perry installs the runtime's Node-API host
+    /// (`js_runtime_install_node_api_host`) only then, and without it a
+    /// `require` of a `.node` file loads nothing (`node_api_host::hooks::
+    /// load_addon` is `None`).
+    pub node_addons: bool,
     /// Test-only negative control: plant a wrong fact
     /// (`readonly:T.f`, `prefix_stable:T`, `fixed_layout:T`,
     /// `kind:T.f=num|str|bool|obj`, `definite:T.f`).
@@ -512,12 +518,12 @@ fn generate<'a>(
     act: Option<model::Act>,
     hold: Hold,
     t0: std::time::Instant,
-) -> (gen::Gen<'a>, f64, std::time::Instant) {
+) -> (r#gen::Gen<'a>, f64, std::time::Instant) {
     let loud = act.as_ref().is_none_or(|a| a.fixed || a.inert);
     // Node IDs name the final observed model. Never apply its diagnostic
     // suppression selector to intermediate liveness models with other IDs.
     let birth_census = cfg.diagnostics && loud && cfg.birth_census;
-    let mut g = gen::Gen::new_observed(
+    let mut g = r#gen::Gen::new_observed(
         sorted.to_vec(),
         cfg.relations && loud,
         cfg.explain && loud,
@@ -592,9 +598,9 @@ fn generate<'a>(
     g.m.key_sign_sabotage = cfg.sabotage.as_deref() == Some("keysign");
     g.m.wide_keys = element_keys::wide_enabled();
     g.m.slice_births = builtins::slice_births_enabled();
-    g.m.inbounds_store = gen::in_bounds::enabled();
+    g.m.inbounds_store = r#gen::in_bounds::enabled();
     g.m.inbounds_sabotage = cfg.sabotage.as_deref() == Some("inbounds");
-    gen::in_bounds::configure_read(&mut g.m, cfg.sabotage.as_deref());
+    r#gen::in_bounds::configure_read(&mut g.m, cfg.sabotage.as_deref());
     g.m.no_hole_sabotage = cfg.sabotage.as_deref() == Some("nohole");
     g.m.slice_birth_sabotage = cfg.sabotage.as_deref() == Some("slicebirth");
     g.m.wide_key_sabotage = cfg.sabotage.as_deref() == Some("widekey");
@@ -622,6 +628,7 @@ fn generate<'a>(
     g.m.optimistic_json_key = cfg.optimistic_json_key;
     g.m.native_externs = cfg.native_externs.clone();
     g.m.json_positions = cfg.json_positions;
+    g.m.node_addons = cfg.node_addons;
     g.name_folds = reach::name_folds() && cfg.sabotage.as_deref() != Some("noreachfolds");
     g.m.reach_new_target =
         reach::new_target() && cfg.sabotage.as_deref() != Some("noreachnewtarget");
@@ -1335,8 +1342,8 @@ fn compute_act<'a>(
     element_keys::collect(&g, &mut bindings);
     element_keys::collect_signs(&g, &mut bindings);
     element_keys::collect_wide(&g, &mut bindings);
-    gen::in_bounds::collect(&g, &mut bindings);
-    gen::in_bounds::collect_reads(&g, &mut bindings);
+    r#gen::in_bounds::collect(&g, &mut bindings);
+    r#gen::in_bounds::collect_reads(&g, &mut bindings);
     if !g.m.aborted && signatures::enabled() {
         signatures::collect(
             &g,
@@ -1668,7 +1675,7 @@ pub fn enabled_from_env() -> bool {
 }
 
 /// A contract function's name and, when it is closed, its closed key.
-pub(crate) fn fn_contract_name(g: &gen::Gen, f: model::FnIdx) -> (String, Option<String>) {
+pub(crate) fn fn_contract_name(g: &r#gen::Gen, f: model::FnIdx) -> (String, Option<String>) {
     let fi = &g.m.funcs[f as usize];
     let fid = fi.func_id;
     let closed = g.view.and_then(|v| {

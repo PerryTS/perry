@@ -36,6 +36,7 @@
 //! prints one `[perry named len]` line per walk that asked.
 
 use super::*;
+use crate::types::{DOUBLE, I32};
 use perry_hir::Expr;
 
 /// `PERRY_FACTS_NAMED_LENGTHS=0` turns the question off.

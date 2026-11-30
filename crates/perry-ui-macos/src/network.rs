@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicI64, Ordering};
 
-extern "C" {
+unsafe extern "C" {
     fn js_run_stdlib_pump();
     fn js_promise_run_microtasks() -> i32;
     fn js_nanbox_get_pointer(value: f64) -> i64;
@@ -22,7 +22,7 @@ extern "C" {
     fn js_nanbox_string(ptr: i64) -> f64;
 }
 
-extern "C" {
+unsafe extern "C" {
     fn nw_path_monitor_create() -> *mut c_void;
     fn nw_path_monitor_set_update_handler(
         monitor: *mut c_void,

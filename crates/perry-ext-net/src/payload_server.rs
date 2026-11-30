@@ -9,7 +9,7 @@ use perry_ffi::native_payload::{self as np, OwnerLink, PayloadMiss};
 use perry_ffi::turnloop_net as tl;
 use perry_ffi::{ArrayHeader, JsThis, JsValue, RawClosureHeader, TransientRootScope};
 
-extern "C" {
+unsafe extern "C" {
     fn js_net_validate_listen_port(port: f64);
     fn js_node_stream_method_once(owner: i64, event: f64, callback: f64) -> f64;
 }
@@ -75,7 +75,7 @@ pub(crate) fn initialize_server(
         f64::from_bits(JsValue::from_bool(options.1).bits()),
     );
     if socket::is_callback(callback.get()) {
-        extern "C" {
+        unsafe extern "C" {
             fn js_node_stream_method_on(owner: i64, event: f64, callback: f64) -> f64;
         }
         // SAFETY: The receiver and callback are rooted; listener registration owns their traced

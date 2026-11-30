@@ -60,8 +60,8 @@
 
 use crate::bindings::{owner_metadata_written, ModuleBindings};
 use crate::derive::{SiteFacts, Verdict};
-use crate::gen::Gen;
 use crate::model::{prim, Model, NodeId, TokKind, TOP};
+use crate::r#gen::Gen;
 use std::collections::BTreeMap;
 
 /// `PERRY_FACTS_QUIET_SITES=0` turns the fact off.

@@ -8,7 +8,7 @@ static CHAOS_RUNNING: AtomicBool = AtomicBool::new(false);
 static EVENTS_FIRED: AtomicU64 = AtomicU64::new(0);
 static START_TIME: Mutex<Option<Instant>> = Mutex::new(None);
 
-extern "C" {
+unsafe extern "C" {
     fn perry_geisterhand_get_registry_json(out_len: *mut usize) -> *mut u8;
     fn perry_geisterhand_free_string(ptr: *mut u8, len: usize);
     fn perry_geisterhand_get_closure(handle: i64, callback_kind: u8) -> f64;
@@ -93,7 +93,7 @@ pub fn start(interval_ms: u64, _seed: Option<u64>) {
                                 }
                             })
                             .collect();
-                        extern "C" {
+                        unsafe extern "C" {
                             fn js_string_from_bytes(ptr: *const u8, len: usize) -> *mut u8;
                             fn js_nanbox_string(ptr: i64) -> f64;
                         }

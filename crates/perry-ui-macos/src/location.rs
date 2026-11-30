@@ -5,7 +5,7 @@ use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{msg_send, Encode, Encoding, RefEncode};
 use std::cell::RefCell;
 
-extern "C" {
+unsafe extern "C" {
     fn js_run_stdlib_pump();
     fn js_promise_run_microtasks() -> i32;
     fn js_nanbox_get_pointer(value: f64) -> i64;
@@ -13,7 +13,7 @@ extern "C" {
 }
 
 // Raw ObjC runtime FFI for dynamic class registration
-extern "C" {
+unsafe extern "C" {
     fn objc_allocateClassPair(
         superclass: *const std::ffi::c_void,
         name: *const i8,

@@ -49,30 +49,30 @@ macro_rules! fn_info {
         concat!("{ ", $crate::fn_info!(@image_tokens $($token)*), "}")
     };
     (@image_token $token:tt) => { stringify!($token) };
-    (@image_static $vis:vis $name:ident, $($body:ident)::+, $n:tt, [$($builder:ident($($arg:tt)*)),*], $init:expr) => {
-        #[export_name = $crate::fn_info!(@image_name $($body)::+, $n, [$($builder($($arg)*)),*])]
+    (@image_static $vis:vis $name:ident, $($body:ident)::+, $n:tt, [$($builder:ident($($arg:tt)*)),*], $init:expr_2021) => {
+        #[unsafe(export_name = $crate::fn_info!(@image_name $($body)::+, $n, [$($builder($($arg)*)),*]))]
         $vis static $name: $crate::JsFunctionInfo = $init;
     };
-    (@image_record plain $($body:ident)::+, $n:tt, [$($builder:ident($($arg:tt)*)),*], $init:expr) => {{
+    (@image_record plain $($body:ident)::+, $n:tt, [$($builder:ident($($arg:tt)*)),*], $init:expr_2021) => {{
         $crate::fn_info!(@image_static INFO, $($body)::+, $n, [$($builder($($arg)*)),*], $init);
         &INFO as *const $crate::JsFunctionInfo
     }};
     // A runtime-native record that names itself (`with_name("text")` first in
     // its builders) keeps the text in the same static, after its tails: the
     // JS-visible name is static data, read with no run-time naming call.
-    (@image_record owned $($body:ident)::+, $n:tt, [with_name($name:literal) $(, $builder:ident($($arg:tt)*))*], $init:expr) => {{
+    (@image_record owned $($body:ident)::+, $n:tt, [with_name($name:literal) $(, $builder:ident($($arg:tt)*))*], $init:expr_2021) => {{
         static OWNER: $crate::FunctionMetadataOwner = $crate::FunctionMetadataOwner::native();
         const NAME: &str = $name;
-        #[export_name = $crate::fn_info!(@image_name $($body)::+, $n, [with_name($name) $(, $builder($($arg)*))*])]
+        #[unsafe(export_name = $crate::fn_info!(@image_name $($body)::+, $n, [with_name($name) $(, $builder($($arg)*))*]))]
         static INFO: $crate::NamedNativeFunctionInfo<{ NAME.len() }> =
             $crate::NamedNativeFunctionInfo::new($init, &OWNER, NAME);
         &INFO.info as *const $crate::JsFunctionInfo
     }};
     // A runtime-native record owns its canonical metadata entry, exactly as
     // the runtime's unexported records do; the export names the same storage.
-    (@image_record owned $($body:ident)::+, $n:tt, [$($builder:ident($($arg:tt)*)),*], $init:expr) => {{
+    (@image_record owned $($body:ident)::+, $n:tt, [$($builder:ident($($arg:tt)*)),*], $init:expr_2021) => {{
         static OWNER: $crate::FunctionMetadataOwner = $crate::FunctionMetadataOwner::native();
-        #[export_name = $crate::fn_info!(@image_name $($body)::+, $n, [$($builder($($arg)*)),*])]
+        #[unsafe(export_name = $crate::fn_info!(@image_name $($body)::+, $n, [$($builder($($arg)*)),*]))]
         static INFO: $crate::NativeFunctionInfo = $crate::NativeFunctionInfo::new($init, &OWNER);
         &INFO.info as *const $crate::JsFunctionInfo
     }};

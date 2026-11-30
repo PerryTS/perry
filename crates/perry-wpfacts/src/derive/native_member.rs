@@ -25,7 +25,7 @@ use crate::model::{Model, TmplKind, Tok, TokKind};
 ///    replayed into the same facts (`SharedWrite`).
 pub(crate) fn native_member(
     m: &Model,
-    s: &crate::gen::ReadSite,
+    s: &crate::r#gen::ReadSite,
     toks: &[Tok],
     prim: u16,
 ) -> Result<Vec<String>, Option<String>> {
@@ -119,7 +119,7 @@ pub(crate) fn native_member(
 /// object or a primitive flows.
 pub(super) fn host_member(
     m: &Model,
-    s: &crate::gen::ReadSite,
+    s: &crate::r#gen::ReadSite,
     toks: &[Tok],
     prim: u16,
 ) -> Option<Result<Vec<String>, String>> {

@@ -12,7 +12,7 @@ use crate::server::types::{
     jsvalue_to_body_bytes, jsvalue_to_owned_string, read_string_header, TAG_UNDEFINED,
 };
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ext_http2_session_is_handle(handle: i64) -> i32 {
     if get_handle::<Http2SessionHandle>(handle).is_some() {
         1
@@ -21,7 +21,7 @@ pub extern "C" fn js_ext_http2_session_is_handle(handle: i64) -> i32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ext_http2_stream_is_handle(handle: i64) -> i32 {
     if get_handle::<Http2StreamHandle>(handle).is_some() {
         1
@@ -30,7 +30,7 @@ pub extern "C" fn js_ext_http2_stream_is_handle(handle: i64) -> i32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http2_session_dispatch_method(
     handle: i64,
     method_ptr: *const u8,
@@ -166,7 +166,7 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_method(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http2_session_dispatch_property(
     handle: i64,
     property_ptr: *const u8,
@@ -250,7 +250,7 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_property(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http2_stream_dispatch_method(
     handle: i64,
     method_ptr: *const u8,
@@ -389,7 +389,7 @@ fn end_server_h2_stream(handle: i64, body: Vec<u8>) {
 }
 
 /// `http2SecureServer.address()`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http2_server_address_json(handle: i64) -> *mut StringHeader {
     let s = get_handle::<Http2SecureServer>(handle)
         .map(|s| {
@@ -414,7 +414,7 @@ pub extern "C" fn js_node_http2_server_address_json(handle: i64) -> *mut StringH
 }
 
 /// `http2SecureServer.close(cb?)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http2_server_close(handle: i64, callback: i64) {
     // Stop accepting first: `'close'` follows the last session's close.
     crate::server::server::close_server(handle, callback);
@@ -424,7 +424,7 @@ pub unsafe extern "C" fn js_node_http2_server_close(handle: i64, callback: i64) 
 }
 
 /// `http2SecureServer.on(event, cb)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http2_server_on(
     handle: i64,
     event_name_ptr: *const StringHeader,

@@ -851,11 +851,11 @@ mod link_input_env_tests {
     #[test]
     fn link_inputs_split_on_whitespace_and_default_to_empty() {
         const NAME: &str = "PERRY_TEST_LINK_INPUT_SPLIT_ONLY";
-        std::env::remove_var(NAME);
+        unsafe { std::env::remove_var(NAME) };
         assert!(split_link_env(NAME).is_empty());
-        std::env::set_var(NAME, "  a.o\t-Wl,-x  b.o\n");
+        unsafe { std::env::set_var(NAME, "  a.o\t-Wl,-x  b.o\n") };
         assert_eq!(split_link_env(NAME), ["a.o", "-Wl,-x", "b.o"]);
-        std::env::remove_var(NAME);
+        unsafe { std::env::remove_var(NAME) };
     }
 }
 

@@ -289,7 +289,7 @@ pub(super) fn big_nodes(m: &model::Model) -> Vec<(String, usize, String)> {
             let mut owner = m
                 .fields
                 .iter()
-                .find(|(_, &n)| n as usize == i)
+                .find(|&(_, &n)| n as usize == i)
                 .map(|(&(t, a), _)| format!("({}.{})", m.tok_name(t), m.atoms[a as usize]))
                 .unwrap_or_default();
             if let Some(&f) = m.node_fn.get(i).filter(|&&f| f != model::NO_FN) {

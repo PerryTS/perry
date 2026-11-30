@@ -36,7 +36,7 @@ use crate::server::types::{
     js_value_is_closure, jsvalue_to_owned_string, PTR_MASK, STRING_TAG, TAG_NULL, TAG_UNDEFINED,
 };
 
-extern "C" {
+unsafe extern "C" {
     fn js_json_parse(text_ptr: *const StringHeader) -> u64;
     fn js_class_method_bind(
         instance: f64,
@@ -467,7 +467,7 @@ pub(crate) fn call3(callback: i64, arg0: f64, arg1: f64, arg2: f64) {
 /// PEM strings + the usual handler closure. ALPN advertises both
 /// `h2` and `http/1.1` so non-HTTP/2 clients are still served (matches
 /// Node's behavior with `allowHTTP1: true`, default in Node 14+).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handler: i64) -> i64 {
     ensure_gc_scanner_registered();
 
@@ -504,7 +504,7 @@ pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handl
 }
 
 /// `http2.createServer([options][, handler])` — plaintext h2c server.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg: f64) -> i64 {
     ensure_gc_scanner_registered();
     let first_bits = first_arg.to_bits();
@@ -536,7 +536,7 @@ pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg:
 /// `http2SecureServer.listen(port?, host?, backlog?, cb?)`. `args_array`
 /// carries the variadic `listen()` arguments; see `js_node_http_server_listen`
 /// / `parse_listen_args` for the overload resolution. Issue #2041.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http2_server_listen(server_handle: i64, args_array: i64) -> i64 {
     listen_http2_server(
         server_handle,

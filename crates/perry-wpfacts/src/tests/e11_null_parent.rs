@@ -78,7 +78,7 @@ fn e11_null_control_unseen_stays_unproven() {
 /// Whether `hit` can run in `src` (as in `static_native_parent.rs`).
 fn hit_runs(src: &str) -> bool {
     let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
-    let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+    let hir = super::foreign_code(perry_hir::lower_module(&module, "t", "t.ts").expect("lowers"));
     let cfg = FactsConfig {
         max_work: Some(50_000_000),
         ..FactsConfig::default()

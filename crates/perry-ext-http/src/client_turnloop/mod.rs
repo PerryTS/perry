@@ -402,7 +402,7 @@ pub fn purge_agent(handle: Handle) {
 /// A deferred request timeout is an ordinary runtime Timeout callback. It
 /// owns its callback on the current JS heap; no HTTP timer identity map.
 pub(crate) fn arm_request_timeout(request: Handle, ms: u64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_perry_schedule_native_timeout(callback: i64, delay: f64) -> i64;
         fn js_timer_unref(timer: i64);
     }

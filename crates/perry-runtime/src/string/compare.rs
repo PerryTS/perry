@@ -120,7 +120,7 @@ fn utf16_cmp_bytes_full(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
 
 /// Compare two strings lexicographically.
 /// Returns -1 if a < b, 0 if a == b, 1 if a > b.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_compare(a: *const StringHeader, b: *const StringHeader) -> i32 {
     let a_valid = is_valid_string_ptr(a);
     let b_valid = is_valid_string_ptr(b);
@@ -150,7 +150,7 @@ pub extern "C" fn js_string_compare(a: *const StringHeader, b: *const StringHead
 }
 
 /// Compare two strings for equality
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_equals(a: *const StringHeader, b: *const StringHeader) -> i32 {
     // Pointer identity fast path
     if std::ptr::eq(a, b) {
@@ -198,7 +198,7 @@ pub extern "C" fn js_string_equals(a: *const StringHeader, b: *const StringHeade
 /// other non-string value ranks like `js_string_compare`'s invalid-pointer
 /// handling (invalid < any valid string; two invalids compare equal).
 /// Returns -1 / 0 / 1.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_compare_value(a: f64, b: f64) -> i32 {
     if let Some(order) = compare_primitive_strings(a, b) {
         return order;
@@ -333,7 +333,7 @@ fn compare_inline_or_mixed_strings(a: f64, b: f64) -> i32 {
 /// The ECMAScript path is IsRegExp(searchString) before ToString(searchString):
 /// a real RegExp or an object with truthy Symbol.match must throw, while
 /// Symbol.match === false/null explicitly opts out and then stringifies.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_search_value_to_string(
     value: f64,
     method_id: i32,
@@ -353,7 +353,7 @@ pub extern "C" fn js_string_search_value_to_string(
 /// Search argument already proven to be a string. IsRegExp is false and
 /// ToString is identity. Return the boxed string so short-string
 /// materialization remains the caller's ordinary unboxing operation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_search_string_to_string(value: f64) -> f64 {
     value
 }
@@ -410,7 +410,7 @@ fn throw_regexp_search_type_error(method_id: i32) -> ! {
 }
 
 /// Check if a string starts with a prefix
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_starts_with(
     s: *const StringHeader,
     prefix: *const StringHeader,
@@ -441,7 +441,7 @@ pub extern "C" fn js_string_starts_with(
 }
 
 /// Check if a string ends with a suffix
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_ends_with(s: *const StringHeader, suffix: *const StringHeader) -> i32 {
     if !is_valid_string_ptr(s) || !is_valid_string_ptr(suffix) {
         return 0;
@@ -472,7 +472,7 @@ pub extern "C" fn js_string_ends_with(s: *const StringHeader, suffix: *const Str
 /// Check if a string starts with `prefix` at UTF-16 code-unit `position`.
 /// Mirrors `String.prototype.startsWith(searchString, position)` — clamps
 /// negative positions to 0 and positions past the end to length.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_starts_with_at(
     s: *const StringHeader,
     prefix: *const StringHeader,
@@ -515,7 +515,7 @@ pub extern "C" fn js_string_starts_with_at(
 /// Check if a string ends with `suffix` if truncated to UTF-16 code-unit
 /// `end_position`. Mirrors `String.prototype.endsWith(searchString, endPosition)`
 /// — clamps negative positions to 0 and positions past the end to length.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_ends_with_at(
     s: *const StringHeader,
     suffix: *const StringHeader,
@@ -586,7 +586,7 @@ mod position_wtf8_tests {
 /// with `ToString` and must be exactly one of `"NFC"`, `"NFD"`, `"NFKC"`,
 /// `"NFKD"` — anything else (including explicit `null` → `"null"`, the empty
 /// string, or `"BAD"`) throws a `RangeError`. (#2782)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_normalize(
     s: *const StringHeader,
     form_value: f64,
@@ -898,7 +898,7 @@ fn locale_compare_default(a_str: Wtf8Str<'_>, b_str: Wtf8Str<'_>) -> f64 {
 /// on distinct canonical forms), so `Array.prototype.sort` results are
 /// well-defined; `locale_compare_is_a_strict_weak_ordering` proves it over a
 /// mixed-script corpus.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_locale_compare(a: *const StringHeader, b: *const StringHeader) -> f64 {
     let a_valid = is_valid_string_ptr(a);
     let b_valid = is_valid_string_ptr(b);
@@ -992,7 +992,7 @@ fn locale_compare_numeric(a: Wtf8Str<'_>, b: Wtf8Str<'_>) -> f64 {
 /// `options` are NOT passed: they were read before the caller took `a` and `b`,
 /// and this function reads no JS value, so nothing can collect while it holds
 /// the two string addresses (#12539).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_locale_compare_resolved(
     a: *const StringHeader,
     b: *const StringHeader,
@@ -1010,7 +1010,7 @@ pub extern "C" fn js_string_locale_compare_resolved(
 
 /// String.prototype.isWellFormed() — returns NaN-boxed boolean.
 /// Construction flags prove well-formedness; unknown raw input is checked.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_is_well_formed(s: *const StringHeader) -> f64 {
     use crate::value::{TAG_FALSE, TAG_TRUE};
     if !is_valid_string_ptr(s) {
@@ -1028,7 +1028,7 @@ pub extern "C" fn js_string_is_well_formed(s: *const StringHeader) -> f64 {
 /// String.prototype.toWellFormed() — replaces lone surrogates with U+FFFD (U+FFFD = EF BF BD).
 /// Works directly on WTF-8 bytes: replaces each 3-byte surrogate sequence
 /// (ED A0..BF 80..BF) with the 3-byte U+FFFD encoding.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_to_well_formed(s: *const StringHeader) -> *mut StringHeader {
     if !is_valid_string_ptr(s) {
         return js_string_from_bytes(std::ptr::null(), 0);

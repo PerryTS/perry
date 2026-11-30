@@ -7,7 +7,7 @@ use std::ffi::c_void;
 
 pub(crate) fn throw_miss<T>(miss: PayloadMiss) -> T {
     #[cfg(panic = "abort")]
-    extern "C" {
+    unsafe extern "C" {
         fn js_throw_error_with_code(
             msg: *const u8,
             msg_len: usize,
@@ -17,7 +17,7 @@ pub(crate) fn throw_miss<T>(miss: PayloadMiss) -> T {
         ) -> !;
     }
     #[cfg(not(panic = "abort"))]
-    extern "C-unwind" {
+    unsafe extern "C-unwind" {
         fn js_throw_error_with_code(
             msg: *const u8,
             msg_len: usize,
@@ -34,7 +34,7 @@ pub(crate) fn throw_miss<T>(miss: PayloadMiss) -> T {
     unsafe { js_throw_error_with_code(text.as_ptr(), text.len(), std::ptr::null(), 0, 1) }
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_node_stream_method_on(owner: i64, event: f64, callback: f64) -> f64;
     fn js_node_stream_method_once(owner: i64, event: f64, callback: f64) -> f64;
     fn js_node_stream_method_prepend_listener(owner: i64, event: f64, callback: f64) -> f64;
@@ -48,7 +48,7 @@ extern "C" {
 /// so the member runs on that server by name (`js_native_alias_call_method`).
 /// `None` for every receiver without an alias: the member's body decides.
 fn aliased_server_call(this: JsThis, name: &str, args: &[f64]) -> Option<f64> {
-    extern "C" {
+    unsafe extern "C" {
         fn js_native_alias_call_method(
             receiver: f64,
             name_ptr: *const u8,
@@ -75,7 +75,7 @@ fn aliased_server_call(this: JsThis, name: &str, args: &[f64]) -> Option<f64> {
 
 /// [`aliased_server_call`] for a getter: the aliased server's property.
 fn aliased_server_get(this: JsThis, name: &str) -> Option<f64> {
-    extern "C" {
+    unsafe extern "C" {
         fn js_native_alias_get_property(
             receiver: f64,
             name_ptr: *const u8,
@@ -91,12 +91,12 @@ fn aliased_server_get(this: JsThis, name: &str) -> Option<f64> {
 }
 
 macro_rules! method0 {
-    ($name:ident, $body:expr) => {
+    ($name:ident, $body:expr_2021) => {
         unsafe extern "C" fn $name(_: *const RawClosureHeader, this: JsThis) -> f64 {
             $body(this.as_f64())
         }
     };
-    ($name:ident as $js:literal, $body:expr) => {
+    ($name:ident as $js:literal, $body:expr_2021) => {
         unsafe extern "C" fn $name(_: *const RawClosureHeader, this: JsThis) -> f64 {
             if let Some(value) = aliased_server_call(this, $js, &[]) {
                 return value;
@@ -106,12 +106,12 @@ macro_rules! method0 {
     };
 }
 macro_rules! method1 {
-    ($name:ident, $body:expr) => {
+    ($name:ident, $body:expr_2021) => {
         unsafe extern "C" fn $name(_: *const RawClosureHeader, this: JsThis, a: f64) -> f64 {
             $body(this.as_f64(), a)
         }
     };
-    ($name:ident as $js:literal, $body:expr) => {
+    ($name:ident as $js:literal, $body:expr_2021) => {
         unsafe extern "C" fn $name(_: *const RawClosureHeader, this: JsThis, a: f64) -> f64 {
             if let Some(value) = aliased_server_call(this, $js, &[a]) {
                 return value;
@@ -121,7 +121,7 @@ macro_rules! method1 {
     };
 }
 macro_rules! method3 {
-    ($name:ident, $body:expr) => {
+    ($name:ident, $body:expr_2021) => {
         unsafe extern "C" fn $name(
             _: *const RawClosureHeader,
             this: JsThis,
@@ -132,7 +132,7 @@ macro_rules! method3 {
             $body(this.as_f64(), a, b, c)
         }
     };
-    ($name:ident as $js:literal, $body:expr) => {
+    ($name:ident as $js:literal, $body:expr_2021) => {
         unsafe extern "C" fn $name(
             _: *const RawClosureHeader,
             this: JsThis,
@@ -321,7 +321,7 @@ method0!(tls_session, |owner| {
         p::boxed_addr(perry_ffi::alloc_buffer(&bytes[..bytes.len().min(64)]) as i64)
     }
 });
-extern "C" {
+unsafe extern "C" {
     fn js_tls_client_certificate(owner: i64, own: i32, detailed: f64) -> f64;
 }
 method1!(tls_peer_certificate, |owner, detailed| {

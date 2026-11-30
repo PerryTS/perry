@@ -4,7 +4,7 @@
 
 use super::*;
 
-extern "C" {
+unsafe extern "C" {
     /// perry-runtime method dispatch by string key (`obj[name](args)`,
     /// binding `this = obj`). Used to drive `dest.write(chunk)` / `dest.end()`
     /// on a `.pipe(dest)` destination.

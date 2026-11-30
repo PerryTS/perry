@@ -37,8 +37,8 @@
 
 use crate::bindings::{arr_rep, owner_metadata_written, ArrRep, ModuleBindings};
 use crate::derive::{SiteFacts, Verdict};
-use crate::gen::Gen;
 use crate::model::{TokKind, TOP};
+use crate::r#gen::Gen;
 use perry_hir::{Expr, LogicalOp, Stmt};
 
 /// The primitive literal `L` of `?? L`. A Number is its f64 bits.

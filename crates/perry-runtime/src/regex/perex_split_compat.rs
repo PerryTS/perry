@@ -40,14 +40,14 @@ fn boxed_limit(limit: i32) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_split_regex(
     s: *const StringHeader,
     re: *const RegExpHeader,
 ) -> *mut ArrayHeader {
     js_string_split_regex_n(s, re, -1)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_split_regex_n(
     s: *const StringHeader,
     re: *const RegExpHeader,
@@ -78,7 +78,7 @@ pub extern "C" fn js_string_split_n(
         boxed_limit(limit),
     ))
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_string_split_value(
     s: *const StringHeader,
     separator: f64,

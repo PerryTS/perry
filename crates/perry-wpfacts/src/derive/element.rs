@@ -133,7 +133,7 @@ impl ReceiverSet {
     }
 }
 
-fn key_fact(m: &Model, site: &crate::gen::ElementSite) -> ElementKey {
+fn key_fact(m: &Model, site: &crate::r#gen::ElementSite) -> ElementKey {
     if let Key::Named(a) = site.key {
         return ElementKey::Named(m.atoms[a as usize].clone());
     }
@@ -154,7 +154,7 @@ fn key_fact(m: &Model, site: &crate::gen::ElementSite) -> ElementKey {
 pub(crate) fn element_facts(g: &Gen) -> Vec<ElementFacts> {
     let m = &g.m;
     let mut first: FxHashMap<(u32, u32, ElementOp), usize> = FxHashMap::default();
-    let mut groups: Vec<Vec<&crate::gen::ElementSite>> = Vec::new();
+    let mut groups: Vec<Vec<&crate::r#gen::ElementSite>> = Vec::new();
     let copies = run_copies(m);
     for site in &g.element_sites {
         let k = (site.module, site.byte_offset, site.op);

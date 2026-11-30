@@ -348,7 +348,7 @@ pub(super) const THROWER_FROZEN_FLAGS: u16 =
 
 pub(super) fn thrower_closure_value() -> f64 {
     let closure = crate::closure::js_closure_alloc_singleton(
-        crate::fn_info!(#[realm("Function.prototype.arguments.<get>", integrity = frozen, effects = { returns(never) }, spec = {name = ""}, emit = metadata(realm_thrower_public))] export crate::object::arguments::arguments_throw_type_error, 0; with_name("get arguments"), with_declared(0)),
+        crate::fn_info!(#[realm("%ThrowTypeError%", integrity = frozen, effects = { returns(never) }, spec = {name = ""}, emit = metadata(realm_thrower_public))] export crate::object::arguments::arguments_throw_type_error, 0; with_name("get arguments"), with_declared(0)),
     );
     // #10509: configure the per-thread singleton once, not per strict call.
     // The frozen bits are the last step below and live in the closure's own
@@ -383,7 +383,7 @@ pub(super) fn thrower_closure_value() -> f64 {
 /// The attribute entry of a mapped/sloppy arguments object's `length` and
 /// `callee`: `{ writable: true, enumerable: false, configurable: true }`.
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arguments_object_alloc(
     raw_args: f64,
     callee: f64,
@@ -402,7 +402,7 @@ pub extern "C" fn js_arguments_object_alloc(
 /// The room is allocated HERE and never in `map_index`: the prologue holds
 /// the object in a bare register across its `map_index` calls, so those
 /// calls must not be able to collect.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arguments_object_alloc_mapped(
     raw_args: f64,
     callee: f64,
@@ -586,7 +586,7 @@ fn arguments_object_birth(
 /// out-of-range number, an INT32-tagged value, or a hole element — answers
 /// `TAG_HOLE`, which no JS read produces, and the caller takes
 /// [`js_arguments_bundle_get_slow`]. Cannot allocate, throw, or run user code.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arguments_bundle_index_get(raw_args: f64, key: f64) -> f64 {
     let not_own_element = f64::from_bits(crate::value::TAG_HOLE);
     // Only an exact non-negative integer below 2^32 - 1 is an array index. A
@@ -635,7 +635,7 @@ pub extern "C" fn js_arguments_bundle_index_get(raw_args: f64, key: f64) -> f64 
 /// object's `callee`, `length`, `Symbol.iterator` and `Object.prototype`
 /// surface. The object is not kept: codegen only takes this path for a
 /// function that never observes the object's identity.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arguments_bundle_get_slow(
     raw_args: f64,
     key: f64,
@@ -659,7 +659,7 @@ pub extern "C" fn js_arguments_bundle_get_slow(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arguments_object_map_index(
     obj: *mut ObjectHeader,
     index: u32,
@@ -1064,7 +1064,7 @@ pub(crate) unsafe fn arguments_object_to_vec(obj: *const ObjectHeader) -> Option
 /// function whose pristine `Function.prototype` holds it; an override returns
 /// the internal miss value and codegen invokes that already-selected value
 /// through its ordinary site.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_arguments_forward_apply(
     method: f64,
     target: f64,
@@ -1107,7 +1107,7 @@ pub extern "C-unwind" fn js_arguments_forward_apply(
 /// cold dispatch. Only the intrinsic call body and the
 /// exact unchanged Arguments layout and intrinsic iterator step admit the
 /// borrowed-list arm. The existing iterator owner shape proves the step.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_arguments_call_spread(
     method: f64,
     target: f64,
@@ -1194,7 +1194,7 @@ pub unsafe extern "C-unwind" fn js_arguments_call_spread(
 /// `call` enters the target as `apply(x, bundle)` does. Any other method or
 /// a patched `next` gets the object the binding stands for, rebuilt here, on
 /// [`js_arguments_call_spread`]'s complete path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_arguments_bundle_call_spread(
     method: f64,
     target: f64,
@@ -1235,7 +1235,7 @@ pub unsafe extern "C-unwind" fn js_arguments_bundle_call_spread(
 
 /// Exact shape admits the length SLOT; a mutated or mistyped receiver keeps
 /// the ordinary Get. Return the JS value, rather than a ToLength conversion.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_arguments_length_value(args: f64) -> f64 {
     let obj = crate::value::js_nanbox_get_pointer(args) as *const ObjectHeader;
     if is_arguments_object(obj) {
@@ -1308,7 +1308,7 @@ pub(crate) unsafe fn arguments_object_to_array(
 /// ([`crate::array::spread_values`], GetIterator semantics: a non-iterable
 /// operand throws). A proven dense array is returned as is (its readers copy
 /// the elements).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_like_to_array(value: f64) -> *mut ArrayHeader {
     let jsv = JSValue::from_bits(value.to_bits());
     if jsv.is_pointer()

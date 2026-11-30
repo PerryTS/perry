@@ -173,7 +173,7 @@ unsafe fn load_canonical(canonical: i64) -> f64 {
 /// `cell`: the binding's process-wide publication cell (0 = pending).
 /// `cache`: the publishing agent's `AgentGlobalCache` for the binding.
 /// `canonical`: the canonical `@perry_global_*` slot.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_thread_global_publish(cell: i64, cache: i64, canonical: i64) {
     let cell = &*(cell as *const AtomicUsize);
     let cache = cache as *mut AgentGlobalCache;
@@ -208,7 +208,7 @@ pub unsafe extern "C" fn js_thread_global_publish(cell: i64, cache: i64, canonic
 /// Cold read of an eligible binding on the current agent. The generated hot
 /// path handles `STATE_LOCAL_LEAF_READY` / `STATE_CANONICAL_NONLEAF` inline and
 /// calls this otherwise. May collect (it allocates the local replica).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_thread_global_materialize(
     cell: i64,
     cache: i64,
