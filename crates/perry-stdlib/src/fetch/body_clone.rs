@@ -108,7 +108,7 @@ pub unsafe extern "C" fn js_response_text_stream(handle: f64) -> f64 {
         .lock()
         .unwrap()
         .get(&resp_id)
-        .and_then(|r| r.body_stream)
+        .and_then(|r| r.body_stream.map(crate::streams::RsRef::from_bits))
         .is_some_and(|id| crate::streams::readable_body_state(id).0);
     if locked || response_body_is_used(resp_id) {
         throw_fetch_type_error(BODY_ALREADY_USED_MESSAGE);
