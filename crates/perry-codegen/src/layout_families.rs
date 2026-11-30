@@ -1773,6 +1773,12 @@ fn colouring(modules: &[&HirModule]) -> ProgramLayouts {
     // reads needs its colour as much as a read key does.
     let mut stores: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut layouts: Vec<Vec<String>> = Vec::new();
+    // Static reads of a declared data global (DYNP2 step 5 rule 1): the realm
+    // global holds the name at its declared position
+    // (`perry_abi::realm_data_global`), a layout of this program that weighs
+    // as many layouts as the program has such reads, so the key's colour is
+    // that position unless more of the program's own layouts hold it elsewhere.
+    let mut global_reads: HashMap<String, u32> = HashMap::new();
     let mut by_id: HashMap<u32, &Class> = HashMap::new();
     for hir in modules {
         for c in &hir.classes {
@@ -1782,8 +1788,29 @@ fn colouring(modules: &[&HirModule]) -> ProgramLayouts {
     for hir in modules {
         for body in module_bodies(hir) {
             visit_stmts(body, &mut |_| {}, &mut |e| match e {
-                Expr::PropertyGet { property, .. } => {
+                Expr::PropertyGet {
+                    object, property, ..
+                } => {
                     *reads.entry(property.clone()).or_default() += 1;
+                    if matches!(object.as_ref(), Expr::GlobalGet(_)) {
+                        *global_reads.entry(property.clone()).or_default() += 1;
+                    }
+                }
+                Expr::Call { callee, args, .. }
+                    if matches!(callee.as_ref(), Expr::ExternFuncRef { name, .. }
+                        if name == "js_global_get_optional"
+                            || name == "js_global_get_or_throw_unresolved") =>
+                {
+                    if let [Expr::String(key)] = args.as_slice() {
+                        *reads.entry(key.clone()).or_default() += 1;
+                        *global_reads.entry(key.clone()).or_default() += 1;
+                    }
+                }
+                Expr::ExternFuncRef { name, .. }
+                    if perry_abi::realm_data_global(name).is_some() =>
+                {
+                    *reads.entry(name.clone()).or_default() += 1;
+                    *global_reads.entry(name.clone()).or_default() += 1;
                 }
                 Expr::PropertySet { property, .. } | Expr::PropertyUpdate { property, .. } => {
                     stores.insert(property.clone());
@@ -1852,6 +1879,15 @@ fn colouring(modules: &[&HirModule]) -> ProgramLayouts {
                 .or_default()
                 .entry(pos as u32)
                 .or_default() += 1;
+        }
+    }
+    for (k, n) in &global_reads {
+        if let Some(pos) = perry_abi::realm_data_global(k) {
+            *positions
+                .entry(k.as_str())
+                .or_default()
+                .entry(pos)
+                .or_default() += n;
         }
     }
     let candidates = colour_candidates(&positions, &reads);
