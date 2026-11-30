@@ -4557,15 +4557,6 @@ dependencies = [
 
 [[package]]
 name = "object"
-version = "0.37.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff76201f031d8863c38aa7f905eca4f53abbfa15f609db4277d44cd8938f33fe"
-dependencies = [
- "memchr",
-]
-
-[[package]]
-name = "object"
 version = "0.39.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
@@ -4573,6 +4564,15 @@ dependencies = [
  "crc32fast",
  "hashbrown 0.17.2",
  "indexmap",
+ "memchr",
+]
+
+[[package]]
+name = "object"
+version = "0.41.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "11dbdb66876026054e4ffc8d757d862bdf5df5aebd5c0b95a41f17832a94f7d2"
+dependencies = [
  "memchr",
 ]
 
@@ -4897,7 +4897,7 @@ dependencies = [
  "libc",
  "log",
  "notify",
- "object 0.37.3",
+ "object 0.41.0",
  "p256",
  "perry-abi",
  "perry-api-manifest",
@@ -5338,7 +5338,7 @@ dependencies = [
  "anyhow",
  "clap",
  "llvm-sys",
- "object 0.37.3",
+ "object 0.41.0",
  "perry-abi",
  "perry-dispatch",
  "perry-perex",
