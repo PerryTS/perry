@@ -597,6 +597,14 @@ accessor	WebAssembly.Table.prototype	length	WebAssembly.Table.prototype.length.<
 accessor	WebSocket	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	WebSocket	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	WebSocket	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	WebSocket.prototype	extensions	WebSocket.prototype.extensions.<get>
+accessor	WebSocket.prototype	onclose	WebSocket.prototype.onclose.<get>	WebSocket.prototype.onclose.<set>
+accessor	WebSocket.prototype	onerror	WebSocket.prototype.onerror.<get>	WebSocket.prototype.onerror.<set>
+accessor	WebSocket.prototype	onmessage	WebSocket.prototype.onmessage.<get>	WebSocket.prototype.onmessage.<set>
+accessor	WebSocket.prototype	onopen	WebSocket.prototype.onopen.<get>	WebSocket.prototype.onopen.<set>
+accessor	WebSocket.prototype	protocol	WebSocket.prototype.protocol.<get>
+accessor	WebSocket.prototype	readyState	WebSocket.prototype.readyState.<get>
+accessor	WebSocket.prototype	url	WebSocket.prototype.url.<get>
 accessor	WritableStream	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	WritableStream	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	WritableStream	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>

@@ -92,6 +92,7 @@ fn pending_message_reloads_relocated_listener_and_payload() {
         WsClientListeners {
             agent: perry_ffi::agent_post::current_agent(),
             listeners: HashMap::from([("message".to_string(), vec![first_before, second_before])]),
+            target: None,
         },
     );
     FIRST_MESSAGE_BITS.store(0, Ordering::SeqCst);
@@ -146,6 +147,7 @@ fn gc_mutable_scanner_rewrites_client_and_server_listener_roots() {
         WsClientListeners {
             agent: perry_ffi::agent_post::current_agent(),
             listeners: HashMap::from([("message".to_string(), vec![client_callback_before])]),
+            target: None,
         },
     );
 
@@ -491,6 +493,7 @@ fn keepalive_counts_connecting_clients_but_not_failed_ones() {
         is_open,
         is_closing: false,
         is_closed,
+        protocol: None,
     };
     assert!(
         connection_is_live(&connection(
@@ -539,6 +542,7 @@ fn ready_state_reports_npm_ws_lifecycle() {
             is_open: false,
             is_closing: false,
             is_closed: false,
+            protocol: None,
         },
     );
 

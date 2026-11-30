@@ -1476,38 +1476,19 @@ pub(super) fn lower_builtin_new<'a>(
             Ok(Some(boxed))
         }
 
-        // Issue #606 — `new WebSocket(url)` on the GLOBAL `WebSocket` (npm
-        // `ws` compiles from source, so an import binding of that name is
-        // the package's class and skips this arm). The API is sync-ctor:
-        // returns the client handle immediately and connects in the
-        // background; the user's
-        // `client.on("open", cb)` then registers a listener that fires
-        // once the connect completes. The previous lower path treated
-        // `new WebSocket(...)` as a no-op `Expr::New` and let the
-        // method-dispatch tower invoke `js_ws_connect` (which returns a
-        // Promise, not a handle), so `client.on(...)` was being called
-        // against a promise pointer and silently no-op'd. Routing
-        // through `js_ws_connect_start` returns the handle synchronously
-        // and the connect runs as a sibling tokio task that pushes an
-        // Open / Error event when complete.
+        // The GLOBAL `WebSocket` (npm `ws` compiles from source, so an import
+        // binding of that name is the package's class and skips this arm).
+        // `js_ws_install` is what links perry-ext-ws and registers the
+        // connection operations the runtime constructor calls.
         "WebSocket" if import_src.is_none() => {
-            let url_box = if !args.is_empty() {
-                lower_expr(ctx, &args[0])?
-            } else {
-                double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-            };
-            ctx.pending_declares
-                .push(("js_ws_connect_start".to_string(), DOUBLE, vec![DOUBLE]));
+            let (url, protocols) = adopt_two_leading_args_discard_rest(ctx, args, group)?;
             let blk = ctx.block();
-            // js_ws_connect_start returns the ws_id as a plain f64
-            // (1.0, 2.0, …). Convert to i64 then NaN-box with
-            // POINTER_TAG so the standard `unbox_to_i64` receiver
-            // contract recovers the right ws_id at every method call
-            // site (`client.on(...)`, `.send(...)`, `.close()`).
-            let raw_f64 = blk.call(DOUBLE, "js_ws_connect_start", &[(DOUBLE, &url_box)]);
-            let raw_i64 = blk.fptosi(DOUBLE, &raw_f64, I64);
-            Ok(Some(crate::expr::nanbox_inline::nanbox_handle_inline(
-                blk, &raw_i64,
+            blk.call_void("js_ws_install", &[]);
+            let argc = args.len().to_string();
+            Ok(Some(blk.call(
+                DOUBLE,
+                "js_web_socket_new",
+                &[(DOUBLE, &url), (DOUBLE, &protocols), (I32, &argc)],
             )))
         }
 

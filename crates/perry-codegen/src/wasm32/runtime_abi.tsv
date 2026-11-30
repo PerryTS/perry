@@ -4748,6 +4748,12 @@ js_weakset_delete	f64	f64,f64
 js_weakset_has	f64	f64,f64
 js_weakset_init_iterable	f64	f64,f64
 js_weakset_new	ptr	
+js_web_socket_fire_close	void	f64,i32s,f64,f64
+js_web_socket_fire_error	void	f64
+js_web_socket_fire_message	void	f64,f64,f64
+js_web_socket_fire_open	void	f64,f64,f64
+js_web_socket_new	f64	f64,f64,i32u
+js_web_socket_register_ops	void	ptr,ptr,ptr,ptr
 js_webassembly_call_export_0	f64	f64,f64
 js_webassembly_call_export_1	f64	f64,f64,f64
 js_webassembly_call_export_2	f64	f64,f64,f64,f64
@@ -4874,6 +4880,7 @@ js_ws_connect_start	f64	f64
 js_ws_handle_to_i64	i64	f64
 js_ws_handle_upgrade	void	i64,f64,f64,f64,i64
 js_ws_has_pending	i32s	
+js_ws_install	void	
 js_ws_is_open	f64	i64
 js_ws_message_count	f64	i64
 js_ws_on	i64	i64,ptr,i64
