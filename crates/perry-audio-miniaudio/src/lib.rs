@@ -814,6 +814,7 @@ fn current_volume(handle: f64) -> Option<f32> {
 pub extern "C" fn perry_audio_set_volume(handle: f64, volume: f64, fade_ms: f64) {
     let target = (volume as f32).clamp(0.0, 1.0);
     if fade_ms <= 0.0 {
+        cancel_fade(handle);
         apply_volume_now(handle, target);
         return;
     }
@@ -880,6 +881,7 @@ pub extern "C" fn perry_audio_set_pan(playback: f64, pan: f64) {
 pub extern "C" fn perry_audio_fade_in(playback: f64, duration_ms: f64, to_vol: f64) {
     let target = (to_vol as f32).clamp(0.0, 1.0);
     if duration_ms <= 0.0 {
+        cancel_fade(playback);
         apply_volume_now(playback, target);
         return;
     }
@@ -909,7 +911,10 @@ pub extern "C" fn perry_audio_fade_out(playback: f64, duration_ms: f64) {
     if duration_ms <= 0.0 {
         match classify(playback) {
             HandleKind::Playback(idx) => stop_voice(idx, 0.0),
-            _ => apply_volume_now(playback, 0.0),
+            _ => {
+                cancel_fade(playback);
+                apply_volume_now(playback, 0.0);
+            }
         }
         return;
     }
@@ -1087,6 +1092,7 @@ fn reapply_solo_state() {
 pub extern "C" fn perry_audio_set_master_volume(volume: f64, fade_ms: f64) {
     let target = (volume as f32).clamp(0.0, 1.0);
     if fade_ms <= 0.0 {
+        cancel_fade(0.0);
         apply_volume_now(0.0, target);
         return;
     }
@@ -1219,12 +1225,19 @@ pub extern "C" fn perry_audio_on_ended(playback: f64, callback: f64) {
 
 /// The volume `elapsed_ms` into a linear fade from `start` to `target` lasting
 /// `duration_ms`, and whether the fade has finished.
+/// A non-positive or non-finite duration ends the fade at once.
 fn fade_volume(start: f32, target: f32, elapsed_ms: f64, duration_ms: f64) -> (f32, bool) {
-    if duration_ms <= 0.0 || elapsed_ms >= duration_ms {
+    if !(duration_ms > 0.0 && duration_ms.is_finite()) || elapsed_ms >= duration_ms {
         return (target, true);
     }
     let t = (elapsed_ms / duration_ms) as f32;
     (start + (target - start) * t, false)
+}
+
+/// A direct volume set ends any fade running on the same handle, so the next
+/// drain does not overwrite it.
+fn cancel_fade(handle: f64) {
+    FADES.with(|f| f.borrow_mut().retain(|fade| fade.handle != handle));
 }
 
 fn schedule_fade(handle: f64, start: f32, target: f32, duration_ms: f64, then_stop: bool) {
@@ -1286,5 +1299,11 @@ mod tests {
         assert_eq!(fade_volume(1.0, 0.0, 400.0, 400.0), (0.0, true));
         assert_eq!(fade_volume(1.0, 0.0, 9000.0, 400.0), (0.0, true));
         assert_eq!(fade_volume(0.3, 0.8, 0.0, 0.0), (0.8, true));
+    }
+
+    #[test]
+    fn a_non_finite_duration_ends_the_fade_at_once() {
+        assert_eq!(fade_volume(1.0, 0.25, 0.0, f64::NAN), (0.25, true));
+        assert_eq!(fade_volume(1.0, 0.25, 0.0, f64::INFINITY), (0.25, true));
     }
 }
