@@ -73,28 +73,6 @@ fn has_active_server_session(server_handle: i64) -> bool {
     active
 }
 
-#[allow(dead_code)] // retained: server-session listener probe
-fn server_has_session_listener(server_handle: i64) -> bool {
-    get_handle::<Http2SecureServer>(server_handle)
-        .map(|server| crate::server::server::server_has_event_listener(&server.base, "session"))
-        .unwrap_or(false)
-}
-
-#[allow(dead_code)] // retained: server-session emit bookkeeping
-fn has_emitted_server_session(server_handle: i64) -> bool {
-    let mut emitted = false;
-    iter_handles_of::<Http2SessionHandle, _>(|session| {
-        if session.server_handle == server_handle
-            && session.session_event_emitted
-            && !session.closed
-            && !session.destroyed
-        {
-            emitted = true;
-        }
-    });
-    emitted
-}
-
 pub(crate) fn local_client_connect_ready(session_handle: i64) -> bool {
     let Some(server_handle) = local_server_handle_for_client(session_handle) else {
         return true;

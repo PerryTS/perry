@@ -363,7 +363,7 @@ pub fn instantiate(module: &WasmModuleHandle) -> Result<WasmInstanceHandle, Wasm
     instantiate_with_import_callbacks(module, None, None, 0)
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 fn instantiate_with_import_callback(
     module: &WasmModuleHandle,
     import_callback: Option<WasmImportCallback>,

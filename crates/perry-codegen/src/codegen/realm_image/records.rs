@@ -3,6 +3,7 @@ use super::*;
 
 /// An object's metadata is a real GC cell. Heap overflow and prototype writes
 /// use the normal metadata fields and the image write barrier after startup.
+#[cfg(test)]
 pub(crate) fn emit_metadata_cell(
     module: &mut LlModule,
     name: &str,
@@ -15,6 +16,7 @@ pub(crate) fn emit_metadata_cell(
 
 /// A function's rare internal state is the ordinary metadata expando edge of
 /// its property bag. It uses the same cell and pointer encoding as other meta.
+#[cfg(test)]
 pub(crate) fn emit_metadata_with_expando(
     module: &mut LlModule,
     name: &str,
@@ -34,6 +36,7 @@ pub(crate) fn emit_metadata_with_expando(
     )
 }
 
+#[cfg(test)]
 pub(crate) fn emit_metadata_record(
     module: &mut LlModule,
     name: &str,
@@ -53,6 +56,7 @@ pub(crate) fn emit_metadata_record(
     emit_word_record(module, name, perry_abi::GC_TYPE_OBJECT_META, &words)
 }
 
+#[cfg(test)]
 fn emit_word_record(module: &mut LlModule, name: &str, kind: u8, words: &[Slot]) -> Vec<TagFixup> {
     let mut types = Vec::new();
     let mut values = Vec::new();
@@ -107,6 +111,7 @@ pub(crate) fn emit_symbol_cell(
 
 /// The ordinary four-word accessor pair, not a canonical/shared array.
 /// Absent JS halves are undefined; absent raw body entries are zero.
+#[cfg(test)]
 pub(crate) fn emit_accessor_pair(
     module: &mut LlModule,
     name: &str,

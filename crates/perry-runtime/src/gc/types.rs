@@ -443,7 +443,6 @@ pub(crate) fn young_large_storage_admits(obj_type: u8) -> bool {
     })
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GcAllocationPolicy {
     Arena,
@@ -452,7 +451,6 @@ pub(crate) enum GcAllocationPolicy {
     RawOrLargeOldArena,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GcRewriteDescriptorKind {
     WeakStorage,
@@ -492,7 +490,6 @@ pub(crate) enum GcRewriteDescriptorKind {
     RecordArray,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GcLayoutSlotKind {
     None,
@@ -509,7 +506,6 @@ pub(crate) enum GcLayoutSlotKind {
     ObjectMeta,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GcExternalBytePolicy {
     None,
@@ -517,7 +513,6 @@ pub(crate) enum GcExternalBytePolicy {
     SideAllocation,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GcLargeObjectPolicy {
     ArenaWhenOverThreshold,
@@ -525,7 +520,6 @@ pub(crate) enum GcLargeObjectPolicy {
     NotApplicable,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GcMoveHookKind {
     None,
@@ -543,7 +537,6 @@ pub(crate) enum GcMoveHookKind {
     LazyArrayTape,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GcRewriteHookKind {
     None,
@@ -559,7 +552,6 @@ pub(crate) enum GcRewriteHookKind {
     WeakStorageIndex,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GcFinalizeHookKind {
     None,
@@ -581,7 +573,6 @@ pub(crate) enum GcFinalizeHookKind {
     ByteStore,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct GcTypeInfo {
     pub(crate) type_id: u8,
@@ -1385,14 +1376,14 @@ pub(crate) fn gc_type_is_movable(obj_type: u8) -> bool {
 }
 
 // #854: part of GC type-metadata verification contract (exercised by gc/tests)
-#[allow(dead_code)]
+#[cfg(test)]
 #[inline]
 pub(crate) fn gc_type_external_byte_policy(obj_type: u8) -> GcExternalBytePolicy {
     gc_type_info(obj_type).map_or(GcExternalBytePolicy::None, |info| info.external_byte_policy)
 }
 
 // #854: part of GC type-metadata verification contract (exercised by gc/tests)
-#[allow(dead_code)]
+#[cfg(test)]
 #[inline]
 pub(crate) fn gc_type_large_object_policy(obj_type: u8) -> GcLargeObjectPolicy {
     gc_type_info(obj_type).map_or(GcLargeObjectPolicy::NotApplicable, |info| {
@@ -1401,7 +1392,6 @@ pub(crate) fn gc_type_large_object_policy(obj_type: u8) -> GcLargeObjectPolicy {
 }
 
 // #854: part of GC type-metadata verification contract (exercised by gc/tests)
-#[allow(dead_code)]
 #[inline]
 pub(crate) fn gc_type_is_pointer_free(obj_type: u8) -> bool {
     gc_type_info(obj_type).is_none_or(|info| info.pointer_free)
@@ -1459,7 +1449,7 @@ pub(crate) fn gc_type_after_payload_move(obj_type: u8, old_user: usize, new_user
 }
 
 #[cfg(test)]
-pub(crate) fn gc_type_clear_dead_payload_side_tables(obj_type: u8, user_ptr: usize) {
+pub(crate) fn gc_type_clear_dead_payload_side_tables(obj_type: u8, _user_ptr: usize) {
     match gc_type_info(obj_type).map_or(GcMoveHookKind::None, |info| info.move_hook_kind) {
         GcMoveHookKind::LazyArrayTape => {
             // The tape is released by `GcFinalizeHookKind::LazyArrayTape` and,

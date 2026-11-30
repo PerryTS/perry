@@ -29,8 +29,6 @@
 //! observable behavior, slower path. Windows x64 runs the same algorithm
 //! over the OS decoder (`eh_windows.rs`, `try_fast_transport`).
 
-#![allow(dead_code)]
-
 use std::sync::{Mutex, OnceLock};
 
 use gimli::{
@@ -284,9 +282,6 @@ struct EhFrameImage {
     text_end: u64,
     /// Sorted (function_start, function_end, fde_offset) index, built once.
     fde_index: Vec<(u64, u64, gimli::EhFrameOffset)>,
-    /// Image load address (mach header) — compact-unwind offsets are
-    /// relative to it.
-    image_base: u64,
     /// Sorted (function_addr, compact encoding) — one entry per function,
     /// flattened from `__unwind_info`'s second-level pages. On macOS this
     /// is the AUTHORITATIVE index: functions expressible compactly have NO
@@ -306,6 +301,7 @@ struct EhFrameImage {
     hdr_addr: u64,
     /// The `.eh_frame_hdr` segment's bytes (empty without one), for the
     /// `Error.stack` capture's direct table search (`eh_walker_trace.rs`).
+    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
     hdr_bytes: &'static [u8],
 }
 
@@ -330,6 +326,7 @@ const CU_D_PAIRS: [(u32, usize); 4] = [
 
 /// Parse `__unwind_info` into flat sorted (function, encoding) + LSDA
 /// indexes. Mirrors the layout libunwind's UnwindCursor reads.
+#[cfg(any(test, target_os = "macos"))]
 fn parse_unwind_info(ui: &[u8], image_base: u64) -> (Vec<(u64, u32)>, Vec<(u64, u64)>, Vec<u64>) {
     fn read_u16(bytes: &[u8], offset: usize) -> Option<u16> {
         let end = offset.checked_add(2)?;
@@ -601,12 +598,12 @@ fn find_eh_frame_images() -> Vec<EhFrameImage> {
             text_addr: text as u64,
             text_end: (text as u64).saturating_add(tsize as u64),
             fde_index: Vec::new(),
-            image_base: hdr as u64,
             compact_index,
             lsda_index,
             personality_slots,
             hdr: None,
             hdr_addr: 0,
+            #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
             hdr_bytes: &[],
         });
     }
@@ -682,12 +679,12 @@ fn find_eh_frame_images() -> Vec<EhFrameImage> {
             text_addr: text.0,
             text_end: text.1,
             fde_index: Vec::new(),
-            image_base: base,
             compact_index: Vec::new(),
             lsda_index: Vec::new(),
             personality_slots: Vec::new(),
             hdr: Some(parsed),
             hdr_addr,
+            #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
             hdr_bytes,
         });
         0
@@ -1179,6 +1176,7 @@ impl WalkerImage {
 impl Walker {
     /// Step one frame: given the register state AT `regs.pc`, produce the
     /// caller's state. None = undecodable (caller falls back).
+    #[cfg(test)]
     pub(crate) fn step(&mut self, regs: &WalkRegs, stack_low: u64) -> Option<WalkRegs> {
         // The stored pc is a return address: the relevant row is the one
         // covering the call instruction.
@@ -1235,6 +1233,7 @@ fn step_with(row: &StepRow, regs: &WalkRegs, stack_low: u64) -> Option<WalkRegs>
 /// this platform/build.
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 #[inline(never)]
+#[cfg(test)]
 pub(crate) fn walk_pcs_from_here(max: usize) -> Option<Vec<u64>> {
     let mut regs = capture_here();
     let mut guard = locked_walker_for_walk()?;

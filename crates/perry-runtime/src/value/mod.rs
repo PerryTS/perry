@@ -58,9 +58,8 @@ mod sso_length_tests;
 mod tests;
 
 // ----- Tag constants (load-bearing for codegen + cross-module match patterns) -----
-// `TAG_MARKER` lives in `tags.rs` with `#[allow(dead_code)]` — kept as a
-// named constant for documentation + external tooling but not re-exported
-// since no in-crate consumer references it directly.
+// `TAG_MARKER` lives in `tags.rs`, not re-exported: no in-crate consumer
+// outside it references it.
 pub(crate) use tags::{
     BIGINT_TAG, INTERNAL_WORD_TAG, JS_HANDLE_TAG, POINTER_MASK, POINTER_TAG,
     SHORT_STRING_DATA_MASK, SHORT_STRING_LEN_MASK, SHORT_STRING_LEN_SHIFT, SHORT_STRING_TAG,

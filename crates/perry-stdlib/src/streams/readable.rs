@@ -180,7 +180,7 @@ pub(crate) fn alloc_readable_from_bytes(bytes: Vec<u8>) -> RsRef {
 pub(crate) fn alloc_closed_readable() -> RsRef {
     ensure_gc_registered();
     let id = alloc_readable(0, 0, 0, 1.0);
-    unsafe {
+    {
         if let Some(s) = rs_rec(RsRef(id)).as_deref_mut() {
             s.started = true;
             s.state = ReadableState::Closed;

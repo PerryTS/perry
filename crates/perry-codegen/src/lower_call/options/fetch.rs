@@ -13,7 +13,7 @@ use super::get_raw_string_ptr;
 use crate::expr::{lower_expr, nanbox_pointer_inline, nanbox_string_inline, FnCtx};
 use crate::nanbox::double_literal;
 use crate::rooting::{any_operand_may_collect, with_rooted_group};
-use crate::types::{DOUBLE, I1, I64};
+use crate::types::{DOUBLE, I64};
 
 /// Dispatch for the Web Fetch API family: Response/Headers/Request
 /// methods and property getters. Called before the generic

@@ -282,20 +282,6 @@ impl<T> CatchStack<T> {
             .map_or(0, |i| i + 1)
     }
 
-    /// Pop every entry a frame below `sp` pushed (newest first), handing each
-    /// to `f`. Returns how many were popped.
-    #[allow(dead_code)] // mark-stack accessors kept as one complete API
-    pub(crate) fn unwind_to_with(&mut self, sp: usize, mut f: impl FnMut(T)) -> usize {
-        let keep = self.unwound_len(sp);
-        let popped = self.entries.len() - keep;
-        while self.entries.len() > keep {
-            if let Some((_, value)) = self.entries.pop() {
-                f(value);
-            }
-        }
-        popped
-    }
-
     /// Pop every entry a frame below `sp` pushed.
     #[inline]
     pub(crate) fn unwind_to(&mut self, sp: usize) -> usize {

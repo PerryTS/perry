@@ -41,6 +41,7 @@ fn show_class(tag: &str, pf: &crate::ProgramFacts, class: &str) {
     }
 }
 
+#[allow(dead_code)] // multi-module fixture builder; no SITEB4 case uses it
 fn facts_multi(mods: &[(&str, &str)]) -> crate::ProgramFacts {
     let h: Vec<(String, Module)> = mods
         .iter()

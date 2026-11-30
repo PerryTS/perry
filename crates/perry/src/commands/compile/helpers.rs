@@ -14,9 +14,14 @@ use std::path::{Path, PathBuf};
 use crate::OutputFormat;
 
 /// Error text for a `--target` whose codegen backend was compiled out (#5422).
-/// Always defined so the `#[cfg(not(...))]` routing arms can call it; unused in
-/// a full-cli build, hence the allow.
-#[allow(dead_code)]
+/// Defined exactly when one of the `#[cfg(not(feature = ...))]` routing arms in
+/// `run_pipeline.rs` exists to call it.
+#[cfg(any(
+    not(feature = "backend-wasm"),
+    not(feature = "backend-swiftui"),
+    not(feature = "backend-glance"),
+    not(feature = "backend-wear-tiles")
+))]
 pub(crate) fn backend_disabled_msg(target: &str, feature: &str) -> String {
     format!(
         "target '{target}' needs the '{feature}' codegen backend, but this perry \

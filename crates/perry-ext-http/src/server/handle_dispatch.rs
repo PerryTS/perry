@@ -137,17 +137,6 @@ unsafe extern "C" {
     fn js_node_http_res_set_status(handle: i64, code: f64);
     fn js_node_http_res_get_status(handle: i64) -> f64;
     fn js_node_http_res_set_status_message(handle: i64, msg_ptr: *const StringHeader);
-    fn js_node_http_res_get_header(handle: i64, name_ptr: *const StringHeader) -> f64;
-    fn js_node_http_res_remove_header(handle: i64, name_ptr: *const StringHeader);
-    fn js_node_http_res_has_header(handle: i64, name_ptr: *const StringHeader) -> i32;
-    fn js_node_http_res_get_headers(handle: i64) -> f64;
-    fn js_node_http_res_get_header_names(handle: i64) -> f64;
-    fn js_node_http_res_append_header(
-        handle: i64,
-        name_ptr: *const StringHeader,
-        value: f64,
-    ) -> i64;
-    fn js_node_http_res_set_headers(handle: i64, headers_value: f64) -> i64;
     fn js_node_http_res_get_status_message(handle: i64) -> f64;
     fn js_node_http_res_headers_sent(handle: i64) -> i32;
     fn js_node_http_res_writable_ended(handle: i64) -> i32;
@@ -159,7 +148,6 @@ unsafe extern "C" {
     fn js_node_http_res_set_strict_content_length(handle: i64, value: f64);
     fn js_node_http_res_req_handle(handle: i64) -> i64;
     fn js_node_http_res_add_trailers(handle: i64, headers_value: f64);
-    fn js_node_http_res_flush_headers(handle: i64);
     fn js_node_http_res_cork(handle: i64);
     fn js_node_http_res_uncork(handle: i64);
     fn js_node_http_res_set_timeout(handle: i64, msecs: f64, callback: i64) -> i64;

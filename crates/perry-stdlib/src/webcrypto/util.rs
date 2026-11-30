@@ -102,9 +102,8 @@ pub(super) unsafe fn buffer_payload_copy(addr: usize) -> Vec<u8> {
 #[allow(dead_code)]
 pub(super) const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
 pub(super) const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
-#[allow(dead_code)]
 pub(super) const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
-#[allow(dead_code)]
+#[allow(dead_code)] // NaN-box tag kept beside STRING_TAG; no webcrypto path builds a short string
 pub(super) const SHORT_STRING_TAG: u64 = 0x7FF9_0000_0000_0000;
 pub(super) const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 pub(super) const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;

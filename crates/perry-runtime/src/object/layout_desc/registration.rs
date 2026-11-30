@@ -219,6 +219,7 @@ pub(crate) unsafe fn register_function_layout(
 }
 
 /// A lazy image row at its first touch: its identity band follows its kind.
+#[cfg(test)]
 pub(super) unsafe fn register_lazy_row(desc: *const PerryLayoutDesc) -> u32 {
     register_bound(desc, 0, &[], None, true)
 }

@@ -189,10 +189,10 @@ pub use globals::{
 };
 
 #[cfg(perry_gc_instruments)]
-#[cfg_attr(
-    not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")),
-    allow(unused_imports)
-)]
+#[cfg(all(
+    perry_gc_instruments,
+    any(test, all(target_os = "linux", target_arch = "x86_64"))
+))]
 pub(crate) use globals::snap_pending_ticks;
 #[cfg(all(test, perry_gc_instruments))]
 pub(crate) use globals::test_push_tick;

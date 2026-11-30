@@ -70,6 +70,7 @@ mod tests {
 
 // Run the build-time collector's regression cases in the CLI test harness.
 #[cfg(test)]
+// Only the build script calls `emit`.
 #[allow(dead_code)]
 #[path = "../../../build/android_template.rs"]
 mod embedding;

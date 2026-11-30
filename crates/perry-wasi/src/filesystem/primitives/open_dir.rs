@@ -20,7 +20,7 @@ pub fn open_dir(start: &fs::File, path: &Path) -> io::Result<fs::File> {
 
 /// Open a directory by performing an unsandboxed `openat`-like operation.
 #[inline]
-#[allow(dead_code)]
+#[allow(dead_code)] // vendored from Wasmtime (PROVENANCE.md); no Perry caller uses it
 pub(crate) fn open_dir_unchecked(start: &fs::File, path: &Path) -> io::Result<fs::File> {
     open_unchecked(start, path, &dir_options()).map_err(Into::into)
 }
@@ -28,7 +28,6 @@ pub(crate) fn open_dir_unchecked(start: &fs::File, path: &Path) -> io::Result<fs
 /// Like `open_dir_unchecked`, but additionally request the ability to read the
 /// directory entries.
 #[inline]
-#[allow(dead_code)]
 pub(crate) fn open_dir_for_reading_unchecked(
     start: &fs::File,
     path: &Path,

@@ -133,7 +133,7 @@ impl ShapeRecord {
     }
 
     /// Image replay (R1, pass 2): set the handles `owned_handles` lists, in its order (0: none).
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(in super::super) fn snap_image_set_handles(&mut self, h: [LayoutWord; 6]) {
         let [rollback, birth, define, i0, i1, i2] = h;
         if rollback.0 != 0 {

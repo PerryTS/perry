@@ -269,6 +269,7 @@ pub(in crate::gc) struct RememberedSetRootMarkState {
 }
 
 impl RememberedSetRootMarkState {
+    #[cfg(test)]
     pub(in crate::gc) fn new() -> Self {
         Self::new_with_marking(true)
     }
@@ -288,6 +289,7 @@ impl RememberedSetRootMarkState {
     ///
     /// A minor keeps marking: it deliberately does not trace the old
     /// generation, so there old-to-young edges genuinely are roots.
+    #[cfg(test)]
     pub(in crate::gc) fn new_with_marking(mark: bool) -> Self {
         Self::new_for_cycle::<{ cfg!(test) }>(mark)
     }
@@ -336,6 +338,7 @@ impl RememberedSetRootMarkState {
         }
     }
 
+    #[cfg(test)]
     pub(in crate::gc) fn step(&mut self, valid_ptrs: &ValidPointerSet, budget: usize) -> bool {
         self.step_with::<{ cfg!(test) }>(valid_ptrs, budget)
     }

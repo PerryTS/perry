@@ -21,7 +21,7 @@ unsafe fn format_error_headline(error_ptr: *const crate::error::ErrorHeader) -> 
             crate::node_submodules::error_user_prop(error_ptr as usize, "name")
         })
         .map(|value| scope.root_nanbox_f64(value));
-    let (own_message_h, error_ptr) = error_h.across_const::<crate::error::ErrorHeader, _>(|| {
+    let (own_message_h, _) = error_h.across_const::<crate::error::ErrorHeader, _>(|| {
         error_h
             .with_const_ptr::<crate::error::ErrorHeader, _>(|error_ptr| {
                 crate::node_submodules::error_user_prop(error_ptr as usize, "message")

@@ -24,7 +24,7 @@ use crate::nanbox::double_literal;
 use crate::rooting::{self, RootedGroup};
 use crate::types::{DOUBLE, I32, I64};
 
-use super::{extract_options_fields, get_raw_string_ptr};
+use super::extract_options_fields;
 
 /// Lower `args[idx]` into `group`, rooted across everything from
 /// `args[idx + 1..]` — the same #6969/#6986 discipline `new.rs`'s
