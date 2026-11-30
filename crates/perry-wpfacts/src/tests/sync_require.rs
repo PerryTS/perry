@@ -192,18 +192,17 @@ fn a_sync_require_never_calls_the_modules_then() {
     );
 }
 
-/// Control: the same program with an ESM `import(p)` still adopts its ⊤
-/// fallback (a promise: `then(resolve, reject)` runs on it), so the shared
-/// rejecter still escapes and the unrelated catch stays ⊤ (per-promise
-/// rejection is a separate rule).
+/// Control: the same program with an ESM `import(p)`: its no-match
+/// fallback resolves per specifier (`builtins::import_by_spec`), so no ⊤
+/// value is adopted and the unrelated catch reads only the realm Error.
 #[test]
 fn an_esm_import_of_the_fallback_still_adopts() {
     let pf = program(FIXTURE, &[], false);
     let m = reads(&pf, "message");
     assert_eq!(m.len(), 2, "two e.message sites\n{}", pf.dump_text());
     assert!(
-        m[1].top,
-        "f's catch not ⊤: {:?}\n{}",
+        !m[1].top && m[1].receivers == ["obj:runtime:Error"],
+        "f's catch: {:?}\n{}",
         m[1].receivers,
         pf.dump_text()
     );

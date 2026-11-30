@@ -44,17 +44,22 @@ pub(crate) fn worker_global_call(m: &mut Model, n: &str, call: CallId) {
     }
 }
 
-/// The realm identity of module member `module.method` (`async_hooks`,
-/// `createHook`) whose call `ns_method_inner` models by name in the solve:
-/// a direct HIR call of it is a call of that token.
+/// The realm identity of module member `module.method` whose call the
+/// solve models by its token: `async_hooks.createHook` (`ns_method_inner`)
+/// and `module.registerHooks` (`native_call`: the import fallback's
+/// specifier becomes any string). A direct HIR call of it (`import {
+/// registerHooks } from "node:module"`) is a call of that token, as a call
+/// through the namespace or the default export is.
 pub(crate) fn solved_namespace_call(module: &str, method: &str) -> Option<&'static str> {
     let bare = module.strip_prefix("node:").unwrap_or(module);
-    if (bare, method) != ("async_hooks", "createHook") {
-        return None;
-    }
+    let identity = match (bare, method) {
+        ("async_hooks", "createHook") => "node:async_hooks.createHook",
+        ("module", "registerHooks") => "node:module.registerHooks",
+        _ => return None,
+    };
     crate::native_effects::realm()
         .iter()
-        .find(|e| e.name == "node:async_hooks.createHook")
+        .find(|e| e.name == identity)
         .map(|e| e.name)
 }
 
@@ -300,7 +305,7 @@ pub(crate) fn import_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>, lo
         m.add_tok(v, j);
         m.add_tok(v, ja);
         m.add_prim(v, prim::JSON | prim::STR);
-        let ns = null_proto_namespace(m, "ImportAttributeNamespace");
+        let ns = null_proto_namespace(m, call);
         let a = m.atom("default");
         let f = m.field(ns, a);
         m.edge(v, f);
@@ -324,7 +329,7 @@ pub(crate) fn import_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>, lo
         };
         if let Some(key) = key {
             set_dyn_eval(m, "E14 data: URL import");
-            let ns = null_proto_namespace(m, "DataUrlNamespace");
+            let ns = null_proto_namespace(m, call);
             let f = match key {
                 Some(k) => {
                     let a = m.atom(&k);
@@ -371,13 +376,13 @@ fn data_url_export_name(spec: &str) -> Option<String> {
     ok.then(|| name.to_string())
 }
 
-/// A namespace object the import fallback makes (`js_object_alloc_null_proto`).
-fn null_proto_namespace(m: &mut Model, what: &'static str) -> Tok {
-    let t = crate::builtins::native_protocol::anon_tmpl(m, what);
-    if let TokKind::Obj(tm, _) = m.toks[t as usize] {
-        m.tmpls[tm as usize].null_proto = true;
-    }
-    t
+/// A namespace object the import fallback makes at the `import()` site
+/// (`js_object_alloc_null_proto`: an ordinary object whose chain ends at
+/// itself, one own key): the site's `nullrecord`, as a realm record born
+/// with a null prototype is (`effects.rs`). Its `then` is absent, so the
+/// promise fulfils with it (27.2.1.3.2).
+fn null_proto_namespace(m: &mut Model, call: CallId) -> Tok {
+    crate::builtins::call_effects::site_births::site_tmpl(m, call, "nullrecord")
 }
 
 /// The record `module_require.rs` `cache_exports` makes for a value

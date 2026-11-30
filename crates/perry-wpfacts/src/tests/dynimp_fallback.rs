@@ -41,14 +41,25 @@ async function load(p: any) { const m: any = await import(p); return m.cpus; }
 load(s);
 "#;
 
-/// A resolve hook rewrites the specifier to any URL.
+/// A resolve hook rewrites the specifier to any URL: the program after one
+/// way of calling `registerHooks` (`HOOK_CALLS`).
 const HOOKED: &str = r#"
-import { registerHooks } from "node:module";
-registerHooks({ resolve(s: any, c: any, next: any) { return { url: "node:os", shortCircuit: true }; } });
+const H: any = { resolve(s: any, c: any, next: any) { return { url: "node:os", shortCircuit: true }; } };
 const s: any = process.argv.length > 9 ? "./nope.js" : "./gone.js";
 async function load(p: any) { const m: any = await import(p); return m.cpus; }
 load(s);
 "#;
+
+/// Every way a program calls `module.registerHooks`: a named import (the
+/// HIR calls the member directly), aliased, through the namespace, the
+/// default export, and the `require`d module object.
+const HOOK_CALLS: &[&str] = &[
+    "import { registerHooks } from \"node:module\";\nregisterHooks(H);",
+    "import { registerHooks as rh } from \"module\";\nrh(H);",
+    "import * as M from \"node:module\";\nM.registerHooks(H);",
+    "import module from \"node:module\";\nmodule.registerHooks(H);",
+    "const M: any = require(\"node:module\");\nM.registerHooks(H);",
+];
 
 /// An import attribute loader on a computed path.
 const JSON_ATTR: &str = r#"
@@ -184,27 +195,79 @@ fn a_constant_builtin_resolves_to_its_module_object() {
 /// string: the constants no longer bound it (every builtin module).
 #[test]
 fn a_registered_resolve_hook_makes_the_specifier_any_string() {
-    let pf = program(HOOKED, &[]);
-    let v = one(&pf, "cpus");
+    for call in HOOK_CALLS {
+        // The hooks object is declared before the call: `H` is in scope.
+        let (imports, rest) = match call.split_once('\n') {
+            Some((head, tail)) if head.starts_with("import") => (head, tail),
+            _ => ("", *call),
+        };
+        let src = format!("{imports}\n{HOOKED}\n{rest}\n");
+        let pf = program(&src, &[]);
+        let v = one(&pf, "cpus");
+        assert!(
+            !v.top && v.receivers.len() > 1,
+            "{call}: m.cpus: {:?} top={}\n{}",
+            v.receivers,
+            v.top,
+            pf.dump_text()
+        );
+    }
+}
+
+/// An import attribute loader's namespace (a null-prototype record born at
+/// the site; no `then`, so the promise fulfils with it): `default` holds
+/// parsed data.
+#[test]
+fn an_import_attribute_loader_yields_its_namespace() {
+    let pf = program(JSON_ATTR, &[]);
+    let v = one(&pf, "default");
     assert!(
-        !v.top && v.receivers.len() > 1,
-        "m.cpus: {:?} top={}\n{}",
+        !v.top && v.receivers.iter().any(|r| r.contains("nullrecord")),
+        "m.default: {:?} top={}\n{}",
         v.receivers,
         v.top,
         pf.dump_text()
     );
 }
 
-/// An import attribute loader's namespace: `default` holds parsed data.
+/// A getter of the options (`options.with`, or a value of the attributes
+/// `with` holds) that throws: the runtime's `check_options` turns the throw
+/// into the promise's rejection, so the await's catch reads it
+/// (`an_options_getter_throw_rejects_the_promise`) and a catch around the
+/// call itself does not (`an_options_getter_throw_skips_the_calls_catch`).
+const OPTIONS_THROW: &str = r#"
+class Boom { why = 1; how = 2; }
+const o1: any = { get with() { throw new Boom(); } };
+const o2: any = { with: { get type() { throw new Boom(); } } };
+async function load(p: any, o: any) { try { return await import(p, o); } catch (e: any) { return e.why; } }
+function call(p: any, o: any) { try { return import(p, o); } catch (e: any) { return e.how; } }
+load(process.argv[2], o1); load(process.argv[2], o2);
+call(process.argv[2], o1); call(process.argv[2], o2);
+"#;
+
 #[test]
-fn an_import_attribute_loader_yields_its_namespace() {
-    let pf = program(JSON_ATTR, &[]);
-    let v = one(&pf, "default");
+fn an_options_getter_throw_rejects_the_promise() {
+    let pf = program(OPTIONS_THROW, &[]);
+    let why = one(&pf, "why");
     assert!(
-        !v.top && v.receivers.iter().any(|r| r.contains("ImportAttributeNamespace")),
-        "m.default: {:?} top={}\n{}",
-        v.receivers,
-        v.top,
+        !why.top && why.receivers.iter().any(|r| r.ends_with("Boom")),
+        "e.why: {:?} top={}\n{}",
+        why.receivers,
+        why.top,
+        pf.dump_text()
+    );
+}
+
+#[test]
+#[ignore = "ACCREGION step 2: a Cons::Load carries no region yet, so a getter it runs still throws into THROWN"]
+fn an_options_getter_throw_skips_the_calls_catch() {
+    let pf = program(OPTIONS_THROW, &[]);
+    let how = one(&pf, "how");
+    assert!(
+        !how.top && !how.receivers.iter().any(|r| r.ends_with("Boom")),
+        "e.how: {:?} top={}\n{}",
+        how.receivers,
+        how.top,
         pf.dump_text()
     );
 }

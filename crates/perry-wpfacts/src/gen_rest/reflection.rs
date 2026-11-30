@@ -335,12 +335,22 @@ impl<'a> Gen<'a> {
                 );
                 // EvaluateImportCall step 10: the runtime reads `options.with`
                 // and every enumerable own value of it (#13488), so a getter
-                // on either runs.
+                // on either runs. A throw there is no throw of the call: the
+                // runtime's `check_options` (module_require/data_import.rs)
+                // rejects the promise with the thrown value
+                // (IfAbruptRejectPromise), whichever arm the site then takes.
+                // (A getter's own throw still reaches THROWN as well until a
+                // `Cons::Load` carries its region, ACCREGION step 2.)
+                let mut options_thrown = None;
                 if let Some(o) = options {
                     let o = self.expr(fx, o);
+                    let thrown = self.tmp("import options throw");
+                    let region = std::mem::replace(&mut self.m.gen_region, Some(thrown));
                     let with = self.m.atom("with");
                     let attributes = self.load(o, Key::Named(with));
                     let _ = self.own_values(attributes);
+                    self.m.gen_region = region;
+                    options_thrown = Some(thrown);
                 }
                 // DECISIONS 226: `paths` holds each specifier as written; the
                 // module's dynamic import entry for it names the module, as
@@ -391,6 +401,9 @@ impl<'a> Gen<'a> {
                     self.m.edge(ret, out);
                     let r = self.region();
                     self.m.add_tok(r, self.runtime_error);
+                    if let Some(t) = options_thrown {
+                        self.m.edge(t, r);
+                    }
                     return out;
                 }
                 // Codegen always emits the no-match fallback
@@ -416,6 +429,9 @@ impl<'a> Gen<'a> {
                 let (p, reason) = self.promise_of_r(mi, out);
                 let rt = self.runtime_error;
                 self.m.add_tok(reason, rt);
+                if let Some(t) = options_thrown {
+                    self.m.edge(t, reason);
+                }
                 p
             }
 
