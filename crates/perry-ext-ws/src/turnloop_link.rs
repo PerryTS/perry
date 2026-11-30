@@ -300,6 +300,8 @@ pub(crate) fn send(conn_id: i64, outgoing: crate::WsOutgoing) -> bool {
             true
         }
         Err(e) => {
+            // Never written, so never retired by a write completion.
+            crate::account_buffered(ws_id, payload, false);
             crate::connection_error(ws_id, &crate::codec_error_message(&e));
             false
         }

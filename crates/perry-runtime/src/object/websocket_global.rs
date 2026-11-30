@@ -317,8 +317,10 @@ pub extern "C" fn js_web_socket_fire_close(target: f64, was_clean: i32, code: f6
     dispatch(target.get_nanbox_f64(), event.get_nanbox_f64());
 }
 
-/// A Blob's bytes as an ArrayBuffer. Perry's Blobs hold their bytes, so the
-/// promise `arrayBuffer()` returns is already fulfilled.
+/// A Blob's bytes as an ArrayBuffer. `send()` counts a Blob synchronously, as
+/// Node does, so this relies on `arrayBuffer()` returning an already-fulfilled
+/// promise: Perry's Blobs hold their bytes. A Blob that stops holding them
+/// must change this to send once the promise settles.
 fn blob_bytes(blob: f64) -> f64 {
     let name = b"arrayBuffer";
     let promise = unsafe {
@@ -335,6 +337,7 @@ fn blob_bytes(blob: f64) -> f64 {
     {
         return unsafe { (*promise).value };
     }
+    debug_assert!(false, "Blob.arrayBuffer() must settle synchronously");
     crate::collection_iter::throw_type_error("WebSocket.send: the Blob's bytes are not available")
 }
 
