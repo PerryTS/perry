@@ -328,7 +328,8 @@ const ENUM_FACTS_SHIFT: u32 = 24;
 /// own byte.
 ///
 /// The record's key list `K0[0..n]` is its own string key sequence in place:
-/// an ordinary layout kind, an immutable key prefix of `0 < n < 2^30` keys,
+/// an ordinary layout kind, an immutable key prefix of `0 < n < 2^29` keys
+/// (the for-in loop fact's `n` field, `ordinary_keys::FACT_N_LIMIT`),
 /// no private, index-like, runtime-internal or symbol key.
 pub(crate) const EF_KEYS: u8 = 0x01;
 /// No key of the prefix is non-enumerable (`SUMMARY_NON_ENUMERABLE` clear).
