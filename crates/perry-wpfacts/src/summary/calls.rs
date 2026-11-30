@@ -80,10 +80,16 @@ impl Model {
     /// starts synchronously (`Model::cons` applies at once) that reaches
     /// this key again joins it.
     ///
-    /// ROOTKEY: a run for a program call (`by` under no root) keys under
-    /// `by` itself: the runs of one program call at one code position
-    /// (one per receiver token the native runs for, and per re-run) join
-    /// one call, which is the root of the calls made below it.
+    /// ROOTKEY: a run for a program call (`by` under no root) makes its
+    /// own call, with the run's own nodes, as a program call site makes
+    /// one call per callee it reaches; it is the root of the calls made
+    /// below it. Key: (`by`, code position, disc, counts, `this`
+    /// undefined, the TARGET node): a later run of the same program call
+    /// at that position on the same target node (the next receiver token
+    /// of a native that runs per (call, function, receiver), or a re-run)
+    /// joins it with edges only, instead of making one call and one root
+    /// per run. A run's calls on distinct target nodes (one per item of
+    /// `Promise.all`'s list) stay distinct calls.
     ///
     /// TERMINATES (no cap, no depth limit): keys are (root program call,
     /// code position, finite discriminator, counts): a finite set (a root
@@ -120,19 +126,33 @@ impl Model {
             // touch) its first maker ran for, as its births are sited
             // there (FRESHSITE R1, `made_site_root`).
             None if self.made_root.contains_key(&by) => self.made_root[&by],
-            // A program call's native run: keyed under the program call
-            // itself (ROOTKEY). A native runs once per (call, function,
-            // receiver token) (`bind_done`), so a call per run would be
-            // one per receiver token and re-run, each with its own callee
-            // fan-out under a new root; the program call site has one
-            // `this` and one result, which every such run already shares.
-            None => by,
+            None => {
+                // A program call's native run (ROOTKEY): its call is the
+                // run's own (its own this, arguments, result and callee),
+                // keyed by the program call and the target node. A native
+                // runs once per (call, function, receiver token)
+                // (`bind_done`): the runs on one target node join one call.
+                let undef = matches!(cs.this, crate::model::ThisArg::Undef);
+                let k = (
+                    by,
+                    loc,
+                    disc,
+                    cs.args.len() as u32,
+                    cs.spread.len() as u32,
+                    undef,
+                    target,
+                );
+                if let Some(&(c, tg)) = self.chain_calls.get(&k) {
+                    self.chain_join(c, tg, target, &cs);
+                    return c;
+                }
+                let id = self.solver_call_raw(by, cs);
+                self.chain_calls.insert(k, (id, target));
+                self.chain_root.insert(id, id);
+                callee(self, target, id);
+                return id;
+            }
         };
-        // ROOTKEY: the run is the program call's own (no chain holds
-        // `by`): the shared call it makes is the root of the calls below
-        // it. A run for a call that is itself a root (`chain_root[by] ==
-        // by`) keys under it and is no new root.
-        let prog_run = root == by && !self.chain_root.contains_key(&by);
         let undef = matches!(cs.this, crate::model::ThisArg::Undef);
         let k = (
             root,
@@ -141,6 +161,7 @@ impl Model {
             cs.args.len() as u32,
             cs.spread.len() as u32,
             undef,
+            crate::model::NO_NODE,
         );
         let (c, tg, made) = match self.chain_calls.get(&k) {
             Some(&(c, tg)) => (c, tg, false),
@@ -182,13 +203,24 @@ impl Model {
                     },
                 );
                 self.chain_calls.insert(k, (id, tg));
-                if root == TOUCH_ROOT || prog_run {
+                if root == TOUCH_ROOT {
                     // The shared call is the root of the calls below it.
                     self.chain_root.insert(id, id);
                 }
                 (id, tg, true)
             }
         };
+        self.chain_join(c, tg, target, &cs);
+        if made {
+            callee(self, tg, c);
+        }
+        c
+    }
+
+    /// `chain_call`'s JOIN: the caller's `this`, arguments, spreads and
+    /// `target` into the shared call `c`'s (target `tg`), the shared result
+    /// and throw node into the caller's.
+    fn chain_join(&mut self, c: CallId, tg: NodeId, target: NodeId, cs: &CallSite) {
         let sc = self.calls[c as usize].clone();
         if let crate::model::ThisArg::Node(th) = sc.this {
             match cs.this {
@@ -214,10 +246,6 @@ impl Model {
         if target != tg {
             self.edge(target, tg);
         }
-        if made {
-            callee(self, tg, c);
-        }
-        c
     }
 
     /// Is `by` a protocol touch (`Model::implicit`), or a call made for one
