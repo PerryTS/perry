@@ -1,6 +1,6 @@
 //! Win32 clipboard — read/write text via OpenClipboard/GetClipboardData/SetClipboardData
 
-extern "C" {
+unsafe extern "C" {
     fn js_nanbox_string(ptr: i64) -> f64;
 }
 

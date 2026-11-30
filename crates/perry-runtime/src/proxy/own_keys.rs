@@ -121,7 +121,7 @@ fn target_key_is_configurable(target: f64, key: f64) -> bool {
 /// keys (strings + symbols). Dispatches the `ownKeys` trap with the handler
 /// bound as `this`, applies the element-type / duplicate / invariant checks, or
 /// forwards to the target when no trap is present.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_proxy_own_keys(proxy_boxed: f64) -> f64 {
     let _proxy_pin = pin_proxy_for_native_call(proxy_boxed);
     let id = match lookup(proxy_boxed) {

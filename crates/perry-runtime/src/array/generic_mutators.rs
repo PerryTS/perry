@@ -1,6 +1,6 @@
 //! Generic `Array.prototype.{pop,shift,push,unshift}` over a *value* receiver.
 //!
-//! These `#[no_mangle]` entry points back the explicit
+//! These `#[unsafe(no_mangle)]` entry points back the explicit
 //! `Array.prototype.<m>.call/apply(recv, …)` (and bound-local) lowering
 //! (`Expr::ArrayLikeMethod`), where `recv` may be a primitive or a plain
 //! array-like object — distinct from the hot `arr.<m>(…)` member-call paths.
@@ -38,19 +38,19 @@ fn guard_string_receiver(recv: f64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_pop(recv: f64) -> f64 {
     guard_string_receiver(recv);
     array_proto_mutator(recv, "pop", ptr::null(), 0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_shift(recv: f64) -> f64 {
     guard_string_receiver(recv);
     array_proto_mutator(recv, "shift", ptr::null(), 0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_push(recv: f64, args_ptr: *const f64, count: i32) -> f64 {
     guard_string_receiver(recv);
     let n = count.max(0) as usize;
@@ -64,7 +64,7 @@ pub extern "C" fn js_arraylike_push(recv: f64, args_ptr: *const f64, count: i32)
     pushlike_primitive_result(recv, n)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_unshift(recv: f64, args_ptr: *const f64, count: i32) -> f64 {
     guard_string_receiver(recv);
     let n = count.max(0) as usize;

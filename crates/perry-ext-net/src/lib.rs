@@ -1,5 +1,6 @@
 //! Ordinary net.Socket and net.Server owners with link-routed transports.
 //! Rust payloads own resources; callbacks and protocol owners are traced JS edges.
+#![deny(unsafe_op_in_unsafe_fn)]
 use perry_ffi::{alloc_buffer, alloc_string, JsValue, StringHeader, TransientRootScope};
 mod bun_tcp;
 mod ip;
@@ -43,19 +44,19 @@ pub const TURNLOOP_SUBSYSTEM: u8 = 0;
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_socket_connect(
     arg1_f64: f64,
     arg2_f64: f64,
     arg3_f64: f64,
 ) -> i64 {
-    js_net_socket_connect(arg1_f64, arg2_f64, arg3_f64)
+    unsafe { js_net_socket_connect(arg1_f64, arg2_f64, arg3_f64) }
 }
 
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_connect(arg1_f64: f64, arg2_f64: f64, arg3_f64: f64) -> i64 {
     let scope = TransientRootScope::enter();
     let a = scope.root_nanbox(arg1_f64);
@@ -69,7 +70,7 @@ pub unsafe extern "C" fn js_net_socket_connect(arg1_f64: f64, arg2_f64: f64, arg
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_alloc() -> i64 {
     payload_transport::raw_owner(payload_socket::new_socket(
         payload_io::ROUTE,
@@ -80,7 +81,7 @@ pub unsafe extern "C" fn js_net_socket_alloc() -> i64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_socket_alloc(options: f64) -> i64 {
     payload_transport::raw_owner(payload_socket::new_socket(payload_io::ROUTE, options))
 }
@@ -88,7 +89,7 @@ pub unsafe extern "C" fn js_ext_net_socket_alloc(options: f64) -> i64 {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_create_server(
     _options_i64: i64,
     connection_listener_i64: i64,
@@ -114,18 +115,18 @@ pub unsafe extern "C" fn js_net_create_server(
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_create_server(
     options_i64: i64,
     connection_listener_i64: i64,
 ) -> i64 {
-    js_net_create_server(options_i64, connection_listener_i64)
+    unsafe { js_net_create_server(options_i64, connection_listener_i64) }
 }
 
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_listen(handle: i64, port: f64, arg2: f64, arg3: f64) {
     payload_server::listen(payload_transport::boxed_addr(handle), port, arg2, arg3);
 }
@@ -133,7 +134,7 @@ pub unsafe extern "C" fn js_net_server_listen(handle: i64, port: f64, arg2: f64,
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_close(handle: i64, callback_i64: i64) {
     payload_server::close(
         payload_transport::boxed_addr(handle),
@@ -150,7 +151,7 @@ pub unsafe extern "C" fn js_net_server_close(handle: i64, callback_i64: i64) {
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_address(handle: i64) -> *mut StringHeader {
     alloc_string(&payload_server::address_json(
         payload_transport::boxed_addr(handle),
@@ -161,20 +162,22 @@ pub unsafe extern "C" fn js_net_server_address(handle: i64) -> *mut StringHeader
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_socket_method_connect(
     handle: i64,
     arg1: f64,
     arg2: f64,
     arg3: f64,
 ) {
-    js_net_socket_method_connect(handle, arg1, arg2, arg3);
+    unsafe {
+        js_net_socket_method_connect(handle, arg1, arg2, arg3);
+    }
 }
 
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_method_connect(
     handle: i64,
     arg1: f64,

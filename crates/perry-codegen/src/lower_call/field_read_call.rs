@@ -42,7 +42,7 @@ pub(crate) fn field_read_call_at(ctx: &FnCtx<'_>, callee: &Expr, args: &[Expr]) 
     else {
         return None;
     };
-    if ctx.wpfacts_off || ctx.wpfacts.interp_guard {
+    if ctx.wpfacts_off {
         return None;
     }
     let fact = ctx.wpfacts.field_read_calls.get(byte_offset)?;

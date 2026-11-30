@@ -80,33 +80,37 @@ fn build(config: Config, stdio: &[i64]) -> Result<WasiCtx, String> {
     Ok(builder.build())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_wasm_host_wasi_new(
     config: *const u8,
     len: usize,
     stdio: *const i64,
     out_err: *mut *mut c_char,
 ) -> *mut c_void {
-    if config.is_null() || stdio.is_null() {
-        error(out_err, "missing WASI configuration");
-        return std::ptr::null_mut();
-    }
-    let result = serde_json::from_slice(std::slice::from_raw_parts(config, len))
-        .map_err(|e| e.to_string())
-        .and_then(|config| build(config, std::slice::from_raw_parts(stdio, 3)));
-    match result {
-        Ok(ctx) => Box::into_raw(Box::new(ctx)).cast(),
-        Err(e) => {
-            error(out_err, e);
-            std::ptr::null_mut()
+    unsafe {
+        if config.is_null() || stdio.is_null() {
+            error(out_err, "missing WASI configuration");
+            return std::ptr::null_mut();
+        }
+        let result = serde_json::from_slice(std::slice::from_raw_parts(config, len))
+            .map_err(|e| e.to_string())
+            .and_then(|config| build(config, std::slice::from_raw_parts(stdio, 3)));
+        match result {
+            Ok(ctx) => Box::into_raw(Box::new(ctx)).cast(),
+            Err(e) => {
+                error(out_err, e);
+                std::ptr::null_mut()
+            }
         }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_wasm_host_wasi_drop(context: *mut c_void) {
-    if !context.is_null() {
-        drop(Box::from_raw(context.cast::<WasiCtx>()));
+    unsafe {
+        if !context.is_null() {
+            drop(Box::from_raw(context.cast::<WasiCtx>()));
+        }
     }
 }
 
@@ -181,7 +185,7 @@ perry_abi::wasi_preview1_functions!(dispatch);
 
 /// Returns a WASI errno, IMPORT_EXIT, or IMPORT_TRAP. The caller handles exit
 /// only after this function has returned, so Rust resources always unwind.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_wasm_host_wasi_call(
     context: *mut c_void,
     syscall: usize,
@@ -191,36 +195,38 @@ pub unsafe extern "C" fn perry_wasm_host_wasi_call(
     argc: usize,
     out_err: *mut *mut c_char,
 ) -> i32 {
-    use perry_abi::wasi::{IMPORT_EXIT, IMPORT_TRAP, NAMES, PARAMS};
-    if context.is_null()
-        || memory.is_null()
-        || (argc != 0 && args.is_null())
-        || PARAMS
-            .get(syscall)
-            .is_none_or(|params| params.len() != argc)
-    {
-        error(out_err, "invalid WASI call boundary");
-        return IMPORT_TRAP;
-    }
-    let args = if argc == 0 {
-        &[]
-    } else {
-        std::slice::from_raw_parts(args, argc)
-    };
-    match invoke(
-        &mut *context.cast::<WasiCtx>(),
-        std::slice::from_raw_parts_mut(memory, memory_len),
-        NAMES[syscall],
-        args,
-    ) {
-        Ok(errno) => errno,
-        Err(e) => match e.downcast::<wasi_common::I32Exit>() {
-            Ok(_) => IMPORT_EXIT,
-            Err(e) => {
-                error(out_err, e);
-                IMPORT_TRAP
-            }
-        },
+    unsafe {
+        use perry_abi::wasi::{IMPORT_EXIT, IMPORT_TRAP, NAMES, PARAMS};
+        if context.is_null()
+            || memory.is_null()
+            || (argc != 0 && args.is_null())
+            || PARAMS
+                .get(syscall)
+                .is_none_or(|params| params.len() != argc)
+        {
+            error(out_err, "invalid WASI call boundary");
+            return IMPORT_TRAP;
+        }
+        let args = if argc == 0 {
+            &[]
+        } else {
+            std::slice::from_raw_parts(args, argc)
+        };
+        match invoke(
+            &mut *context.cast::<WasiCtx>(),
+            std::slice::from_raw_parts_mut(memory, memory_len),
+            NAMES[syscall],
+            args,
+        ) {
+            Ok(errno) => errno,
+            Err(e) => match e.downcast::<wasi_common::I32Exit>() {
+                Ok(_) => IMPORT_EXIT,
+                Err(e) => {
+                    error(out_err, e);
+                    IMPORT_TRAP
+                }
+            },
+        }
     }
 }
 

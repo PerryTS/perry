@@ -710,7 +710,7 @@ pub(super) static DECIPHERIV_FAMILY: perry_runtime::native_payload::NativePayloa
     };
 
 #[rustfmt::skip] macro_rules! cipher_method {
-    ($proto:expr, $name:literal, $body:ident, $n:tt) => {
+    ($proto:expr_2021, $name:literal, $body:ident, $n:tt) => {
         $proto.method(
             $name,
             perry_runtime::fn_info!(
@@ -795,7 +795,7 @@ extern "C" fn cipher_set_aad_thunk(
 /// # Safety
 /// Pointers must point at a Buffer or StringHeader (both layouts are
 /// handled by `bytes_from_ptr`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_create_cipheriv(
     alg_ptr: i64,
     key_ptr: i64,
@@ -811,7 +811,7 @@ pub unsafe extern "C" fn js_crypto_create_cipheriv(
 /// # Safety
 /// Pointers must point at a Buffer or StringHeader (both layouts are
 /// handled by `bytes_from_ptr`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_create_decipheriv(
     alg_ptr: i64,
     key_ptr: i64,

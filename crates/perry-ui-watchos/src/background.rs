@@ -25,7 +25,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::CStr;
 
-extern "C" {
+unsafe extern "C" {
     fn js_run_stdlib_pump();
     fn js_promise_run_microtasks() -> i32;
     fn js_nanbox_get_pointer(value: f64) -> i64;
@@ -143,7 +143,7 @@ pub fn cancel(identifier_ptr: *const u8) {
 /// when a `WKRefreshBackgroundTask` is delivered. The Swift side reads
 /// the identifier out of the task's userInfo dictionary and forwards
 /// the C-string here.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_dispatch_background_task(identifier_cstr: *const i8) {
     if identifier_cstr.is_null() {
         return;

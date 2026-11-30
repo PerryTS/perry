@@ -65,8 +65,10 @@ impl Wake for Notification {
     }
 }
 unsafe fn operation<'a>(pointer: *mut c_void) -> Result<&'a Operation> {
-    ensure!(!pointer.is_null(), "null HTTP operation");
-    Ok(&*pointer.cast::<Operation>())
+    unsafe {
+        ensure!(!pointer.is_null(), "null HTTP operation");
+        Ok(&*pointer.cast::<Operation>())
+    }
 }
 
 /// Transfer one ready exchange into a persistent driver's native queue. This
@@ -75,7 +77,7 @@ unsafe fn operation<'a>(pointer: *mut c_void) -> Result<&'a Operation> {
 /// # Safety
 /// Live owner-thread handles and readable interface bytes; writable output
 /// freed with buffer_drop. Drop the accept exactly once after submission.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_driver_http_submit(
     handle: *mut c_void,
     op: *mut c_void,
@@ -83,32 +85,34 @@ pub unsafe extern "C" fn perry_component_driver_http_submit(
     interface_len: usize,
     out: *mut Buffer,
 ) -> i32 {
-    respond(
-        out,
-        (|| {
-            let interface = std::str::from_utf8(bytes(interface, interface_len)?)?;
-            let actor = super::driver::actor(bridge(handle)?)?;
-            let operation = operation(op)?;
-            ensure!(
-                operation.server_alive.load(Ordering::Acquire),
-                "HTTP server is closed"
-            );
-            let id = operation.with(|state| {
+    unsafe {
+        respond(
+            out,
+            (|| {
+                let interface = std::str::from_utf8(bytes(interface, interface_len)?)?;
+                let actor = super::driver::actor(bridge(handle)?)?;
+                let operation = operation(op)?;
                 ensure!(
-                    matches!(state, State::Ready(..)),
-                    "HTTP request is not ready or was already handled"
+                    operation.server_alive.load(Ordering::Acquire),
+                    "HTTP server is closed"
                 );
-                let State::Ready(request, completion) = std::mem::replace(state, State::Done)
-                else {
-                    unreachable!()
-                };
-                actor.submit_http(interface, *request, completion)
-            })?;
-            Ok(serde_json::to_vec(
-                &serde_json::json!({"id":id.to_string()}),
-            )?)
-        })(),
-    )
+                let id = operation.with(|state| {
+                    ensure!(
+                        matches!(state, State::Ready(..)),
+                        "HTTP request is not ready or was already handled"
+                    );
+                    let State::Ready(request, completion) = std::mem::replace(state, State::Done)
+                    else {
+                        unreachable!()
+                    };
+                    actor.submit_http(interface, *request, completion)
+                })?;
+                Ok(serde_json::to_vec(
+                    &serde_json::json!({"id":id.to_string()}),
+                )?)
+            })(),
+        )
+    }
 }
 
 /// Bind an explicit host listener. Success returns an owned server handle and
@@ -118,36 +122,39 @@ pub unsafe extern "C" fn perry_component_driver_http_submit(
 /// Options must be a readable byte span; output must be writable Buffer storage
 /// or null. Use the returned handle on its owning thread and drop it once.
 /// Free every returned buffer with this engine's buffer-drop entry.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_http_server_new(
     options: *const u8,
     options_len: usize,
     out: *mut Buffer,
 ) -> *mut c_void {
-    let result = (|| -> Result<server::Server> {
-        let options: options::ServerOptions = serde_json::from_slice(bytes(options, options_len)?)?;
-        let transport = options.transport()?;
-        Ok(futures_lite::future::block_on(server::Server::bind(
-            options.address,
-            transport,
-            options.max_connections,
-        ))?)
-    })();
-    match result {
-        Ok(server) => {
-            output(
-                out,
-                serde_json::to_vec(&server.local_addr().to_string()).unwrap(),
-            );
-            Box::into_raw(Box::new(Listener {
-                server,
-                alive: Arc::new(std::sync::atomic::AtomicBool::new(true)),
-            }))
-            .cast()
-        }
-        Err(error) => {
-            output(out, format!("{error:#}").into_bytes());
-            std::ptr::null_mut()
+    unsafe {
+        let result = (|| -> Result<server::Server> {
+            let options: options::ServerOptions =
+                serde_json::from_slice(bytes(options, options_len)?)?;
+            let transport = options.transport()?;
+            Ok(futures_lite::future::block_on(server::Server::bind(
+                options.address,
+                transport,
+                options.max_connections,
+            ))?)
+        })();
+        match result {
+            Ok(server) => {
+                output(
+                    out,
+                    serde_json::to_vec(&server.local_addr().to_string()).unwrap(),
+                );
+                Box::into_raw(Box::new(Listener {
+                    server,
+                    alive: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+                }))
+                .cast()
+            }
+            Err(error) => {
+                output(out, format!("{error:#}").into_bytes());
+                std::ptr::null_mut()
+            }
         }
     }
 }
@@ -156,39 +163,43 @@ pub unsafe extern "C" fn perry_component_http_server_new(
 /// # Safety
 /// Server must be null or an exclusively owned live handle from server_new;
 /// call once on its owner thread. No simultaneous operation may borrow it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_http_server_drop(server: *mut c_void) {
-    if !server.is_null() {
-        drop(Box::from_raw(server.cast::<Listener>()));
+    unsafe {
+        if !server.is_null() {
+            drop(Box::from_raw(server.cast::<Listener>()));
+        }
     }
 }
 /// Start one bounded accept/exchange. This returns immediately, before input.
 /// # Safety
 /// Server must be a live handle on its owning thread; output must be writable
 /// Buffer storage or null. Free returned errors with the engine allocator.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_http_accept(
     server: *mut c_void,
     out: *mut Buffer,
 ) -> *mut c_void {
-    if !out.is_null() {
-        *out = Buffer::default();
-    }
-    let result = (|| -> Result<Operation> {
-        ensure!(!server.is_null(), "null HTTP server");
-        let listener = &*server.cast::<Listener>();
-        let pending = listener.server.accept()?;
-        Ok(Operation {
-            state: UnsafeCell::new(State::Accept(Box::pin(pending.receive()))),
-            busy: Cell::new(false),
-            server_alive: listener.alive.clone(),
-        })
-    })();
-    match result {
-        Ok(operation) => Box::into_raw(Box::new(operation)).cast(),
-        Err(error) => {
-            output(out, format!("{error:#}").into_bytes());
-            std::ptr::null_mut()
+    unsafe {
+        if !out.is_null() {
+            *out = Buffer::default();
+        }
+        let result = (|| -> Result<Operation> {
+            ensure!(!server.is_null(), "null HTTP server");
+            let listener = &*server.cast::<Listener>();
+            let pending = listener.server.accept()?;
+            Ok(Operation {
+                state: UnsafeCell::new(State::Accept(Box::pin(pending.receive()))),
+                busy: Cell::new(false),
+                server_alive: listener.alive.clone(),
+            })
+        })();
+        match result {
+            Ok(operation) => Box::into_raw(Box::new(operation)).cast(),
+            Err(error) => {
+                output(out, format!("{error:#}").into_bytes());
+                std::ptr::null_mut()
+            }
         }
     }
 }
@@ -201,56 +212,58 @@ pub unsafe extern "C" fn perry_component_http_accept(
 /// Wake must remain callable for the process lifetime and may only notify the
 /// owning agent; it must never execute JS or touch a heap. Agent is native data.
 /// Output must be writable Buffer storage or null, freed by this engine.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_http_poll(
     op: *mut c_void,
     wake: Option<WakeCallback>,
     agent: u64,
     out: *mut Buffer,
 ) -> i32 {
-    if !out.is_null() {
-        *out = Buffer::default();
-    }
-    let result = (|| -> Result<i32> {
-        let wake = wake.context("HTTP polling requires a native wake callback")?;
-        let waker = Waker::from(Arc::new(Notification(wake, agent)));
-        let mut context = TaskContext::from_waker(&waker);
-        let operation = operation(op)?;
-        operation.with(|state| {
-            if !operation.server_alive.load(Ordering::Acquire) {
-                *state = State::Done;
-                bail!("HTTP server is closed");
+    unsafe {
+        if !out.is_null() {
+            *out = Buffer::default();
+        }
+        let result = (|| -> Result<i32> {
+            let wake = wake.context("HTTP polling requires a native wake callback")?;
+            let waker = Waker::from(Arc::new(Notification(wake, agent)));
+            let mut context = TaskContext::from_waker(&waker);
+            let operation = operation(op)?;
+            operation.with(|state| {
+                if !operation.server_alive.load(Ordering::Acquire) {
+                    *state = State::Done;
+                    bail!("HTTP server is closed");
+                }
+                match state {
+                    State::Accept(future) => match future.as_mut().poll(&mut context) {
+                        Poll::Pending => Ok(HTTP_PENDING),
+                        Poll::Ready(Ok((request, completion))) => {
+                            *state = State::Ready(Box::new(request), completion);
+                            Ok(HTTP_READY)
+                        }
+                        Poll::Ready(Err(error)) => {
+                            *state = State::Done;
+                            Err(error.into())
+                        }
+                    },
+                    State::Ready(..) => Ok(HTTP_READY),
+                    State::Completing(future) => match future.as_mut().poll(&mut context) {
+                        Poll::Pending => Ok(HTTP_PENDING),
+                        Poll::Ready(result) => {
+                            *state = State::Done;
+                            result?;
+                            Ok(OK)
+                        }
+                    },
+                    State::Done => bail!("HTTP operation is already complete"),
+                }
+            })
+        })();
+        match result {
+            Ok(status) => status,
+            Err(error) => {
+                output(out, format!("{error:#}").into_bytes());
+                ERROR
             }
-            match state {
-                State::Accept(future) => match future.as_mut().poll(&mut context) {
-                    Poll::Pending => Ok(HTTP_PENDING),
-                    Poll::Ready(Ok((request, completion))) => {
-                        *state = State::Ready(Box::new(request), completion);
-                        Ok(HTTP_READY)
-                    }
-                    Poll::Ready(Err(error)) => {
-                        *state = State::Done;
-                        Err(error.into())
-                    }
-                },
-                State::Ready(..) => Ok(HTTP_READY),
-                State::Completing(future) => match future.as_mut().poll(&mut context) {
-                    Poll::Pending => Ok(HTTP_PENDING),
-                    Poll::Ready(result) => {
-                        *state = State::Done;
-                        result?;
-                        Ok(OK)
-                    }
-                },
-                State::Done => bail!("HTTP operation is already complete"),
-            }
-        })
-    })();
-    match result {
-        Ok(status) => status,
-        Err(error) => {
-            output(out, format!("{error:#}").into_bytes());
-            ERROR
         }
     }
 }
@@ -265,7 +278,7 @@ pub unsafe extern "C" fn perry_component_http_poll(
 /// contexts must remain live throughout this call and catch JS exceptions.
 /// Cleanup has a separate exception slot so it cannot overwrite a primary trap. Output is caller-owned
 /// Buffer storage or null; returned bytes are freed by the engine allocator.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_http_handle(
     handle: *mut c_void,
     op: *mut c_void,
@@ -275,60 +288,64 @@ pub unsafe extern "C" fn perry_component_http_handle(
     cleanup_context: u64,
     out: *mut Buffer,
 ) -> i32 {
-    let mut retired = false;
-    let result = (|| -> Result<Vec<u8>> {
-        let interface = std::str::from_utf8(bytes(interface, interface_len)?)?;
-        let operation = operation(op)?;
-        ensure!(
-            operation.server_alive.load(Ordering::Acquire),
-            "HTTP server is closed"
-        );
-        operation.with(|state| {
+    unsafe {
+        let mut retired = false;
+        let result = (|| -> Result<Vec<u8>> {
+            let interface = std::str::from_utf8(bytes(interface, interface_len)?)?;
+            let operation = operation(op)?;
             ensure!(
-                matches!(state, State::Ready(..)),
-                "HTTP request is not ready or was already handled"
+                operation.server_alive.load(Ordering::Acquire),
+                "HTTP server is closed"
             );
-            // Check both reentry guards before taking request ownership. Guest
-            // callbacks cannot alias this operation or this Wasmtime Store.
-            let bridge = bridge(handle)?;
-            bridge.with(context, |host| {
-                let State::Ready(request, completion) = std::mem::replace(state, State::Done)
-                else {
-                    unreachable!()
-                };
-                *state = State::Completing(Box::pin(completion.finish()));
-                let result = host.handle_http_with_retirement(
-                    interface,
-                    request.request,
-                    request.response,
-                    || bridge.context.store(cleanup_context, Ordering::Release),
+            operation.with(|state| {
+                ensure!(
+                    matches!(state, State::Ready(..)),
+                    "HTTP request is not ready or was already handled"
                 );
-                retired = host.live.is_none();
-                result
-            })
-        })?;
-        Ok(Vec::new())
-    })();
-    let status = respond(out, result);
-    if retired && status == ERROR {
-        RELEASED_ERROR
-    } else {
-        status
+                // Check both reentry guards before taking request ownership. Guest
+                // callbacks cannot alias this operation or this Wasmtime Store.
+                let bridge = bridge(handle)?;
+                bridge.with(context, |host| {
+                    let State::Ready(request, completion) = std::mem::replace(state, State::Done)
+                    else {
+                        unreachable!()
+                    };
+                    *state = State::Completing(Box::pin(completion.finish()));
+                    let result = host.handle_http_with_retirement(
+                        interface,
+                        request.request,
+                        request.response,
+                        || bridge.context.store(cleanup_context, Ordering::Release),
+                    );
+                    retired = host.live.is_none();
+                    result
+                })
+            })?;
+            Ok(Vec::new())
+        })();
+        let status = respond(out, result);
+        if retired && status == ERROR {
+            RELEASED_ERROR
+        } else {
+            status
+        }
     }
 }
 /// Cancel and free an operation. Never invokes guest code or JS callbacks.
 /// # Safety
 /// Operation must be null or an exclusively owned live handle. Drop exactly once
 /// on its owner thread, outside any active poll/handle call using this operation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_http_drop(op: *mut c_void) {
-    if !op.is_null() {
-        let operation = Box::from_raw(op.cast::<Operation>());
-        assert!(
-            !operation.busy.get(),
-            "a live HTTP call retains its operation owner"
-        );
-        drop(operation);
+    unsafe {
+        if !op.is_null() {
+            let operation = Box::from_raw(op.cast::<Operation>());
+            assert!(
+                !operation.busy.get(),
+                "a live HTTP call retains its operation owner"
+            );
+            drop(operation);
+        }
     }
 }
 
@@ -340,7 +357,7 @@ pub unsafe extern "C" fn perry_component_http_drop(op: *mut c_void) {
 /// Handles and interface bytes must be live on their owner thread. Both frame
 /// tokens are valid only for this poll; wake must be process-lifetime and only
 /// notify the agent. Free output with buffer_drop, and drop the accept once.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_http_handle_async_start(
     handle: *mut c_void,
     op: *mut c_void,
@@ -352,70 +369,74 @@ pub unsafe extern "C" fn perry_component_http_handle_async_start(
     agent: u64,
     out: *mut Buffer,
 ) -> i32 {
-    if !out.is_null() {
-        *out = Buffer::default();
-    }
-    let result = (|| -> Result<i32> {
-        let interface = std::str::from_utf8(bytes(interface, interface_len)?)?.to_owned();
-        let wake = wake.context("async HTTP handling requires a native wake callback")?;
-        let operation = operation(op)?;
-        ensure!(
-            operation.server_alive.load(Ordering::Acquire),
-            "HTTP server is closed"
-        );
-        operation.with(|state| {
+    unsafe {
+        if !out.is_null() {
+            *out = Buffer::default();
+        }
+        let result = (|| -> Result<i32> {
+            let interface = std::str::from_utf8(bytes(interface, interface_len)?)?.to_owned();
+            let wake = wake.context("async HTTP handling requires a native wake callback")?;
+            let operation = operation(op)?;
             ensure!(
-                matches!(state, State::Ready(..)),
-                "HTTP request is not ready or was already handled"
+                operation.server_alive.load(Ordering::Acquire),
+                "HTTP server is closed"
             );
-            let bridge = bridge(handle)?;
-            bridge.entered(context, cleanup_context, || {
+            operation.with(|state| {
                 ensure!(
-                    bridge.driver.is_none(),
-                    "operation requires a legacy component handle"
+                    matches!(state, State::Ready(..)),
+                    "HTTP request is not ready or was already handled"
                 );
-                ensure!(
-                    (&*bridge.pending.get()).is_none(),
-                    "component has a pending async call"
-                );
-                let original = &mut *bridge.host.get();
-                ensure!(original.live.is_some(), "component is disposed");
-                let mut host = Host {
-                    engine: original.engine.clone(),
-                    live: original.live.take(),
-                    dispatcher: original.dispatcher.clone(),
-                };
-                let State::Ready(request, completion) = std::mem::replace(state, State::Done)
-                else {
-                    unreachable!()
-                };
-                let current = bridge.context.clone();
-                let cleanup = bridge.cleanup_context.clone();
-                *bridge.pending.get() = Some(PendingCall {
-                    http: true,
-                    future: Box::pin(async move {
-                        let result = host
-                            .handle_http_async_with_retirement(
-                                &interface,
-                                *request,
-                                completion,
-                                move || {
-                                    current
-                                        .store(cleanup.load(Ordering::Acquire), Ordering::Release);
-                                },
-                            )
-                            .await
-                            .and_then(|transport| transport.map(|()| None).map_err(Into::into));
-                        (host, result)
-                    }),
-                });
-                // Poll immediately so cancellation owns a started invocation.
-                poll_call(bridge, wake, agent, out)
+                let bridge = bridge(handle)?;
+                bridge.entered(context, cleanup_context, || {
+                    ensure!(
+                        bridge.driver.is_none(),
+                        "operation requires a legacy component handle"
+                    );
+                    ensure!(
+                        (&*bridge.pending.get()).is_none(),
+                        "component has a pending async call"
+                    );
+                    let original = &mut *bridge.host.get();
+                    ensure!(original.live.is_some(), "component is disposed");
+                    let mut host = Host {
+                        engine: original.engine.clone(),
+                        live: original.live.take(),
+                        dispatcher: original.dispatcher.clone(),
+                    };
+                    let State::Ready(request, completion) = std::mem::replace(state, State::Done)
+                    else {
+                        unreachable!()
+                    };
+                    let current = bridge.context.clone();
+                    let cleanup = bridge.cleanup_context.clone();
+                    *bridge.pending.get() = Some(PendingCall {
+                        http: true,
+                        future: Box::pin(async move {
+                            let result = host
+                                .handle_http_async_with_retirement(
+                                    &interface,
+                                    *request,
+                                    completion,
+                                    move || {
+                                        current.store(
+                                            cleanup.load(Ordering::Acquire),
+                                            Ordering::Release,
+                                        );
+                                    },
+                                )
+                                .await
+                                .and_then(|transport| transport.map(|()| None).map_err(Into::into));
+                            (host, result)
+                        }),
+                    });
+                    // Poll immediately so cancellation owns a started invocation.
+                    poll_call(bridge, wake, agent, out)
+                })
             })
-        })
-    })();
-    match result {
-        Ok(status) => status,
-        Err(error) => respond(out, Err(error)),
+        })();
+        match result {
+            Ok(status) => status,
+            Err(error) => respond(out, Err(error)),
+        }
     }
 }

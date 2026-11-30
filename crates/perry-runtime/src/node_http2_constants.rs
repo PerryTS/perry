@@ -22,7 +22,7 @@ pub(crate) const HTTP2_NAMESPACE_KEYS: &[&[u8]] = &[
 ];
 
 macro_rules! with_http2_constants {
-    ($callback:ident $(, $arg:expr)?) => {
+    ($callback:ident $(, $arg:expr_2021)?) => {
         $callback! {
             $($arg,)?
             NGHTTP2_ERR_FRAME_SIZE_ERROR => Http2ConstantValue::Number(-522.0),
@@ -270,13 +270,13 @@ macro_rules! with_http2_constants {
 }
 
 macro_rules! http2_constant_keys {
-    ($($name:ident => $value:expr,)*) => {
+    ($($name:ident => $value:expr_2021,)*) => {
         &[$(stringify!($name).as_bytes()),*]
     };
 }
 
 macro_rules! http2_constant_match {
-    ($prop:expr, $($name:ident => $value:expr,)*) => {
+    ($prop:expr_2021, $($name:ident => $value:expr_2021,)*) => {
         match $prop {
             $(stringify!($name) => Some(materialize($value)),)*
             _ => None,

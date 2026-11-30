@@ -17,7 +17,7 @@ use super::*;
 ///
 /// Method-name pointer is expected to be stable for the closure's lifetime;
 /// codegen emits it from the per-module `.str.N.bytes` rodata global.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_method_bind(
     instance: f64,
     method_name_ptr: *const u8,
@@ -188,7 +188,7 @@ unsafe fn own_property_shadow(instance: f64, name: &[u8]) -> Option<f64> {
 /// An own value that already exists wins at read time. This keeps constructor
 /// arrow overrides (`this.m = () => ...; const f = this.m`) on the ordinary
 /// property path instead of replacing them with a prototype-method snapshot.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_method_snapshot_bind(
     instance: f64,
     method_name_ptr: *const u8,
@@ -216,7 +216,7 @@ pub extern "C" fn js_class_method_snapshot_bind(
 ///
 /// Current codegen passes an immutable AOT descriptor. Legacy heap/short-string
 /// ids remain accepted for ABI compatibility.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_class_method_bind_by_id(instance: f64, method_id: i64) -> f64 {
     let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     let Some(name_ref) = crate::string::perry_string_ref_from_dispatch_id(method_id, &mut scratch)

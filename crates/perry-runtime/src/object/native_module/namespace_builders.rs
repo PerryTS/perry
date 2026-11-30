@@ -610,7 +610,7 @@ unsafe fn global_agent_prototype(is_https: bool, agent: *mut ObjectHeader) -> f6
 /// Return the user-assigned `https.globalAgent`, if one exists. Ext-http uses
 /// this to route requests without `options.agent` through an assigned native
 /// Agent handle instead of the built-in Agent.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_https_global_agent_override_value() -> f64 {
     native_namespace_prop_override_get("https", "globalAgent")
         .unwrap_or_else(|| f64::from_bits(JSValue::undefined().bits()))
@@ -618,7 +618,7 @@ pub extern "C" fn js_https_global_agent_override_value() -> f64 {
 
 /// Replace the built-in global Agent's public lifecycle maps with the values
 /// maintained by ext-http's real pool.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_global_agent_sync_maps(
     sockets: f64,
     free_sockets: f64,
@@ -653,7 +653,7 @@ pub unsafe extern "C" fn js_https_global_agent_sync_maps(
 
 /// Emit one built-in global Agent event. Listener removal happens before JS is
 /// invoked so recursive emissions preserve EventEmitter `.once()` semantics.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_global_agent_emit(
     event_ptr: *const u8,
     event_len: usize,

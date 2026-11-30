@@ -832,7 +832,7 @@ pub(crate) fn recv_route_note_runtime(route: u32) {
 /// Emitted ONLY by a build compiled with `PERRY_RECV_ROUTE_COUNT=1` — a
 /// COMPILE-time knob, so a product build contains no call and pays nothing.
 /// Reported once, on stderr, at exit, as one `PERRY_RECV_ROUTES` line.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_recv_route_note(route: u32) {
     RECV_ROUTES_REPORT.call_once(|| unsafe {
         RECV_ROUTES_ARMED.store(true, Ordering::Relaxed);

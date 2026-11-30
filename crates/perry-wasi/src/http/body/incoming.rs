@@ -19,7 +19,7 @@ pub struct FutureTrailers {
 
 impl IncomingBody {
     #[cfg(feature = "p3")]
-    pub(crate) fn abort_handle(&self) -> impl FnOnce(Error) + Send + 'static {
+    pub(crate) fn abort_handle(&self) -> impl FnOnce(Error) + Send + 'static + use<> {
         let shared = self.shared.as_ref().unwrap().clone();
         move |error| shared.abort(error)
     }

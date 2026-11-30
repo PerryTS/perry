@@ -7,7 +7,7 @@ use std::ffi::c_void;
 
 pub(crate) fn throw_miss<T>(miss: PayloadMiss) -> T {
     #[cfg(panic = "abort")]
-    extern "C" {
+    unsafe extern "C" {
         fn js_throw_error_with_code(
             msg: *const u8,
             msg_len: usize,
@@ -17,7 +17,7 @@ pub(crate) fn throw_miss<T>(miss: PayloadMiss) -> T {
         ) -> !;
     }
     #[cfg(not(panic = "abort"))]
-    extern "C-unwind" {
+    unsafe extern "C-unwind" {
         fn js_throw_error_with_code(
             msg: *const u8,
             msg_len: usize,
@@ -34,7 +34,7 @@ pub(crate) fn throw_miss<T>(miss: PayloadMiss) -> T {
     unsafe { js_throw_error_with_code(text.as_ptr(), text.len(), std::ptr::null(), 0, 1) }
 }
 
-extern "C" {
+unsafe extern "C" {
     fn js_node_stream_method_on(owner: i64, event: f64, callback: f64) -> f64;
     fn js_node_stream_method_once(owner: i64, event: f64, callback: f64) -> f64;
     fn js_node_stream_method_prepend_listener(owner: i64, event: f64, callback: f64) -> f64;
@@ -48,7 +48,7 @@ extern "C" {
 /// so the member runs on that server by name (`js_native_alias_call_method`).
 /// `None` for every receiver without an alias: the member's body decides.
 fn aliased_server_call(this: JsThis, name: &str, args: &[f64]) -> Option<f64> {
-    extern "C" {
+    unsafe extern "C" {
         fn js_native_alias_call_method(
             receiver: f64,
             name_ptr: *const u8,
@@ -75,7 +75,7 @@ fn aliased_server_call(this: JsThis, name: &str, args: &[f64]) -> Option<f64> {
 
 /// [`aliased_server_call`] for a getter: the aliased server's property.
 fn aliased_server_get(this: JsThis, name: &str) -> Option<f64> {
-    extern "C" {
+    unsafe extern "C" {
         fn js_native_alias_get_property(
             receiver: f64,
             name_ptr: *const u8,
@@ -91,12 +91,14 @@ fn aliased_server_get(this: JsThis, name: &str) -> Option<f64> {
 }
 
 macro_rules! method0 {
-    ($name:ident, $body:expr) => {
+    ($name:ident, $body:expr_2021) => {
+        // `$body` is an unsafe fn in some expansions and a safe closure in others.
+        #[allow(unused_unsafe)]
         unsafe extern "C" fn $name(_: *const RawClosureHeader, this: JsThis) -> f64 {
-            $body(this.as_f64())
+            unsafe { $body(this.as_f64()) }
         }
     };
-    ($name:ident as $js:literal, $body:expr) => {
+    ($name:ident as $js:literal, $body:expr_2021) => {
         unsafe extern "C" fn $name(_: *const RawClosureHeader, this: JsThis) -> f64 {
             if let Some(value) = aliased_server_call(this, $js, &[]) {
                 return value;
@@ -106,12 +108,12 @@ macro_rules! method0 {
     };
 }
 macro_rules! method1 {
-    ($name:ident, $body:expr) => {
+    ($name:ident, $body:expr_2021) => {
         unsafe extern "C" fn $name(_: *const RawClosureHeader, this: JsThis, a: f64) -> f64 {
             $body(this.as_f64(), a)
         }
     };
-    ($name:ident as $js:literal, $body:expr) => {
+    ($name:ident as $js:literal, $body:expr_2021) => {
         unsafe extern "C" fn $name(_: *const RawClosureHeader, this: JsThis, a: f64) -> f64 {
             if let Some(value) = aliased_server_call(this, $js, &[a]) {
                 return value;
@@ -121,7 +123,7 @@ macro_rules! method1 {
     };
 }
 macro_rules! method3 {
-    ($name:ident, $body:expr) => {
+    ($name:ident, $body:expr_2021) => {
         unsafe extern "C" fn $name(
             _: *const RawClosureHeader,
             this: JsThis,
@@ -132,7 +134,7 @@ macro_rules! method3 {
             $body(this.as_f64(), a, b, c)
         }
     };
-    ($name:ident as $js:literal, $body:expr) => {
+    ($name:ident as $js:literal, $body:expr_2021) => {
         unsafe extern "C" fn $name(
             _: *const RawClosureHeader,
             this: JsThis,
@@ -219,18 +221,20 @@ macro_rules! add_listener {
             event: f64,
             callback: f64,
         ) -> f64 {
-            let scope = TransientRootScope::enter();
-            let owner = scope.root_nanbox(this.as_f64());
-            let event = scope.root_nanbox(event);
-            let callback = scope.root_nanbox(callback);
-            socket::link(owner.get());
-            $runtime(p::raw_owner(owner.get()), event.get(), callback.get());
-            match crate::jsvalue_to_owned_string(event.get()).as_deref() {
-                Some("data") => socket::flow(owner.get()),
-                Some("readable") => socket::readable_listener(owner.get()),
-                _ => {}
+            unsafe {
+                let scope = TransientRootScope::enter();
+                let owner = scope.root_nanbox(this.as_f64());
+                let event = scope.root_nanbox(event);
+                let callback = scope.root_nanbox(callback);
+                socket::link(owner.get());
+                $runtime(p::raw_owner(owner.get()), event.get(), callback.get());
+                match crate::jsvalue_to_owned_string(event.get()).as_deref() {
+                    Some("data") => socket::flow(owner.get()),
+                    Some("readable") => socket::readable_listener(owner.get()),
+                    _ => {}
+                }
+                owner.get()
             }
-            owner.get()
         }
     };
 }
@@ -321,7 +325,7 @@ method0!(tls_session, |owner| {
         p::boxed_addr(perry_ffi::alloc_buffer(&bytes[..bytes.len().min(64)]) as i64)
     }
 });
-extern "C" {
+unsafe extern "C" {
     fn js_tls_client_certificate(owner: i64, own: i32, detailed: f64) -> f64;
 }
 method1!(tls_peer_certificate, |owner, detailed| {
@@ -338,25 +342,27 @@ unsafe extern "C" fn tls_upgrade(
     name: f64,
     verify: f64,
 ) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(this.as_f64());
-    let verify = scope.root_nanbox(verify);
-    let name = scope.root_nanbox(name);
-    let name = crate::jsvalue_to_owned_string(name.get()).unwrap_or_default();
-    let name = scope.root_addr(perry_ffi::alloc_string(&name).as_raw() as i64);
-    p::boxed_addr(crate::js_net_socket_upgrade_tls(
-        p::raw_owner(owner.get()),
-        name.get(),
-        if JsValue::from_bits(verify.get().to_bits()).is_undefined() {
-            1.0
-        } else {
-            if JsValue::from_bits(verify.get().to_bits()).to_bool() {
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(this.as_f64());
+        let verify = scope.root_nanbox(verify);
+        let name = scope.root_nanbox(name);
+        let name = crate::jsvalue_to_owned_string(name.get()).unwrap_or_default();
+        let name = scope.root_addr(perry_ffi::alloc_string(&name).as_raw() as i64);
+        p::boxed_addr(crate::js_net_socket_upgrade_tls(
+            p::raw_owner(owner.get()),
+            name.get(),
+            if JsValue::from_bits(verify.get().to_bits()).is_undefined() {
                 1.0
             } else {
-                0.0
-            }
-        },
-    ) as i64)
+                if JsValue::from_bits(verify.get().to_bits()).to_bool() {
+                    1.0
+                } else {
+                    0.0
+                }
+            },
+        ) as i64)
+    }
 }
 
 macro_rules! methods {
@@ -371,40 +377,42 @@ macro_rules! getters {
 }
 
 pub(crate) unsafe extern "C" fn install_socket(raw: *mut c_void) {
-    let mut proto = PayloadPrototype::from_raw(raw);
-    // The canonical net.Socket constructor already links this prototype to
-    // Duplex.prototype. Keep that exact chain and its EventEmitter parent.
-    methods!(proto;
-        "connect" => connect/3/0, "write" => write/3/3, "end" => end/3/3,
-        "destroy" => destroy/1/1, "resetAndDestroy" => reset_destroy/0/0,
-        "read" => read/1/1, "cork" => cork/0/0, "uncork" => uncork/0/0,
-        "ref" => reference/0/0, "unref" => unreference/0/0,
-        "pause" => pause/0/0, "resume" => resume/0/0, "isPaused" => is_paused/0/0,
-        "address" => address/0/0, "setTimeout" => timeout/2/2,
-        "setEncoding" => encoding/1/1, "setTypeOfService" => tos/1/1,
-        "getTypeOfService" => get_tos/0/0, "setNoDelay" => no_delay/1/0,
-        "setKeepAlive" => keep_alive/3/0, "pipe" => pipe/2/2, "unpipe" => unpipe/1/1,
-        "on" => on/2/2, "addListener" => on/2/2, "once" => once/2/2,
-        "prependListener" => prepend/2/2, "prependOnceListener" => prepend_once/2/2
-    );
-    getters!(proto;
-        "destroyed" => destroyed, "connecting" => connecting, "pending" => pending,
-        "writable" => writable, "readable" => readable, "writableEnded" => writable_ended,
-        "readableEnded" => readable_ended, "writableFinished" => writable_finished,
-        "writableNeedDrain" => need_drain, "bytesRead" => bytes_read, "bytesWritten" => bytes_written,
-        "writableLength" => length, "bufferSize" => buffer_size, "writableCorked" => corked,
-        "writableHighWaterMark" => hwm, "readableHighWaterMark" => read_hwm,
-        "timeout" => timeout_value, "typeOfService" => tos_value, "readyState" => ready_state,
-        "readableEncoding" => readable_encoding, "localAddress" => local_address,
-        "localPort" => local_port, "localFamily" => local_family, "remoteAddress" => remote_address,
-        "remotePort" => remote_port, "remoteFamily" => remote_family,
-        "_readableState" => readable_state, "_writableState" => writable_state,
-        "readableFlowing" => flowing, "closed" => closed,
-        "writableObjectMode" => writable_object_mode, "readableObjectMode" => readable_object_mode,
-        "readableLength" => readable_length
-    );
-    if let Some(install) = SOCKET_TLS_MEMBERS.get() {
-        install(&mut proto);
+    unsafe {
+        let mut proto = PayloadPrototype::from_raw(raw);
+        // The canonical net.Socket constructor already links this prototype to
+        // Duplex.prototype. Keep that exact chain and its EventEmitter parent.
+        methods!(proto;
+            "connect" => connect/3/0, "write" => write/3/3, "end" => end/3/3,
+            "destroy" => destroy/1/1, "resetAndDestroy" => reset_destroy/0/0,
+            "read" => read/1/1, "cork" => cork/0/0, "uncork" => uncork/0/0,
+            "ref" => reference/0/0, "unref" => unreference/0/0,
+            "pause" => pause/0/0, "resume" => resume/0/0, "isPaused" => is_paused/0/0,
+            "address" => address/0/0, "setTimeout" => timeout/2/2,
+            "setEncoding" => encoding/1/1, "setTypeOfService" => tos/1/1,
+            "getTypeOfService" => get_tos/0/0, "setNoDelay" => no_delay/1/0,
+            "setKeepAlive" => keep_alive/3/0, "pipe" => pipe/2/2, "unpipe" => unpipe/1/1,
+            "on" => on/2/2, "addListener" => on/2/2, "once" => once/2/2,
+            "prependListener" => prepend/2/2, "prependOnceListener" => prepend_once/2/2
+        );
+        getters!(proto;
+            "destroyed" => destroyed, "connecting" => connecting, "pending" => pending,
+            "writable" => writable, "readable" => readable, "writableEnded" => writable_ended,
+            "readableEnded" => readable_ended, "writableFinished" => writable_finished,
+            "writableNeedDrain" => need_drain, "bytesRead" => bytes_read, "bytesWritten" => bytes_written,
+            "writableLength" => length, "bufferSize" => buffer_size, "writableCorked" => corked,
+            "writableHighWaterMark" => hwm, "readableHighWaterMark" => read_hwm,
+            "timeout" => timeout_value, "typeOfService" => tos_value, "readyState" => ready_state,
+            "readableEncoding" => readable_encoding, "localAddress" => local_address,
+            "localPort" => local_port, "localFamily" => local_family, "remoteAddress" => remote_address,
+            "remotePort" => remote_port, "remoteFamily" => remote_family,
+            "_readableState" => readable_state, "_writableState" => writable_state,
+            "readableFlowing" => flowing, "closed" => closed,
+            "writableObjectMode" => writable_object_mode, "readableObjectMode" => readable_object_mode,
+            "readableLength" => readable_length
+        );
+        if let Some(install) = SOCKET_TLS_MEMBERS.get() {
+            install(&mut proto);
+        }
     }
 }
 
@@ -437,11 +445,13 @@ unsafe fn install_socket_tls(proto: &mut PayloadPrototype) {
 }
 
 pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
-    let mut proto = PayloadPrototype::from_raw(raw);
-    // net.Server's canonical prototype already inherits EventEmitter.
-    methods!(proto; "listen" => listen/3/0, "close" => close_server/1/1,
-        "address" => server_address/0/0, "getConnections" => connections/1/1,
-        "ref" => server_reference/0/0, "unref" => server_unreference/0/0
-    );
-    getters!(proto; "listening" => listening);
+    unsafe {
+        let mut proto = PayloadPrototype::from_raw(raw);
+        // net.Server's canonical prototype already inherits EventEmitter.
+        methods!(proto; "listen" => listen/3/0, "close" => close_server/1/1,
+            "address" => server_address/0/0, "getConnections" => connections/1/1,
+            "ref" => server_reference/0/0, "unref" => server_unreference/0/0
+        );
+        getters!(proto; "listening" => listening);
+    }
 }

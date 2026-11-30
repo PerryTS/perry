@@ -29,69 +29,71 @@ use crate::server::tls::{
 /// back to empty PEMs (which the cert-chain parser then rejects) on
 /// any extraction failure so the user sees a clear bind error.
 unsafe fn parse_https_opts(opts_f64: f64) -> (Vec<u8>, Vec<u8>, bool, Option<Vec<u8>>, i64, u32) {
-    use perry_ffi::JsValue;
-    let mut v = JsValue::from_bits(opts_f64.to_bits());
-    if !v.is_pointer_or_raw() {
-        return (Vec::new(), Vec::new(), true, Some(default_alpn()), 0, 300);
-    }
-    // Native-call lowering may pass a heap options object as its legacy raw
-    // pointer. `json_stringify` expects the canonical POINTER_TAG shape.
-    if !v.is_pointer() {
-        v = JsValue::from_object_ptr((v.bits() & PTR_MASK) as *mut u8);
-    }
-    let json = match perry_ffi::json_stringify(v) {
-        Some(j) => j,
-        None => return (Vec::new(), Vec::new(), true, Some(default_alpn()), 0, 300),
-    };
-    let parsed: serde_json::Value = match serde_json::from_str(&json) {
-        Ok(p) => p,
-        Err(_) => return (Vec::new(), Vec::new(), true, Some(default_alpn()), 0, 300),
-    };
-    let key_pem = json_value_to_pem_bytes(parsed.get("key"));
-    let cert_pem = json_value_to_pem_bytes(parsed.get("cert"));
-    // Default ALPN to `[http/1.1]` only — node:https is HTTP/1.1
-    // by spec; users wanting HTTP/2 should reach for node:http2's
-    // createSecureServer instead. Opt-in via `alpnProtocols: ["h2", "http/1.1"]`.
-    // Without this, an HTTP/2-aware client (curl --http2) negotiates h2
-    // via ALPN against our http1::Builder accept loop and the request
-    // hangs because we never speak h2 frames back.
-    let alpn_values = parsed
-        .get("ALPNProtocols")
-        .or_else(|| parsed.get("alpnProtocols"))
-        .and_then(|a| a.as_array());
-    let enable_h2 = alpn_values
-        .map(|arr| arr.iter().any(|v| v.as_str() == Some("h2")))
-        .unwrap_or(false);
-    let alpn_callback = raw_closure_field(f64::from_bits(v.bits()), "ALPNCallback");
-    if alpn_callback != 0 && alpn_values.is_some() {
-        perry_ffi::throw_with_code(
-            "The ALPNCallback and ALPNProtocols TLS options are mutually exclusive",
-            "ERR_TLS_ALPN_CALLBACK_WITH_PROTOCOLS",
-            perry_ffi::ErrorKind::TypeError,
-        );
-    }
-    let alpn_protocols = if alpn_callback != 0 {
-        None
-    } else {
-        Some(
-            alpn_values
-                .map(|values| encode_alpn(values))
-                .unwrap_or_else(default_alpn),
+    unsafe {
+        use perry_ffi::JsValue;
+        let mut v = JsValue::from_bits(opts_f64.to_bits());
+        if !v.is_pointer_or_raw() {
+            return (Vec::new(), Vec::new(), true, Some(default_alpn()), 0, 300);
+        }
+        // Native-call lowering may pass a heap options object as its legacy raw
+        // pointer. `json_stringify` expects the canonical POINTER_TAG shape.
+        if !v.is_pointer() {
+            v = JsValue::from_object_ptr((v.bits() & PTR_MASK) as *mut u8);
+        }
+        let json = match perry_ffi::json_stringify(v) {
+            Some(j) => j,
+            None => return (Vec::new(), Vec::new(), true, Some(default_alpn()), 0, 300),
+        };
+        let parsed: serde_json::Value = match serde_json::from_str(&json) {
+            Ok(p) => p,
+            Err(_) => return (Vec::new(), Vec::new(), true, Some(default_alpn()), 0, 300),
+        };
+        let key_pem = json_value_to_pem_bytes(parsed.get("key"));
+        let cert_pem = json_value_to_pem_bytes(parsed.get("cert"));
+        // Default ALPN to `[http/1.1]` only — node:https is HTTP/1.1
+        // by spec; users wanting HTTP/2 should reach for node:http2's
+        // createSecureServer instead. Opt-in via `alpnProtocols: ["h2", "http/1.1"]`.
+        // Without this, an HTTP/2-aware client (curl --http2) negotiates h2
+        // via ALPN against our http1::Builder accept loop and the request
+        // hangs because we never speak h2 frames back.
+        let alpn_values = parsed
+            .get("ALPNProtocols")
+            .or_else(|| parsed.get("alpnProtocols"))
+            .and_then(|a| a.as_array());
+        let enable_h2 = alpn_values
+            .map(|arr| arr.iter().any(|v| v.as_str() == Some("h2")))
+            .unwrap_or(false);
+        let alpn_callback = raw_closure_field(f64::from_bits(v.bits()), "ALPNCallback");
+        if alpn_callback != 0 && alpn_values.is_some() {
+            perry_ffi::throw_with_code(
+                "The ALPNCallback and ALPNProtocols TLS options are mutually exclusive",
+                "ERR_TLS_ALPN_CALLBACK_WITH_PROTOCOLS",
+                perry_ffi::ErrorKind::TypeError,
+            );
+        }
+        let alpn_protocols = if alpn_callback != 0 {
+            None
+        } else {
+            Some(
+                alpn_values
+                    .map(|values| encode_alpn(values))
+                    .unwrap_or_else(default_alpn),
+            )
+        };
+        let session_timeout = parsed
+            .get("sessionTimeout")
+            .and_then(|value| value.as_u64())
+            .and_then(|value| u32::try_from(value).ok())
+            .unwrap_or(300);
+        (
+            key_pem,
+            cert_pem,
+            enable_h2,
+            alpn_protocols,
+            alpn_callback,
+            session_timeout,
         )
-    };
-    let session_timeout = parsed
-        .get("sessionTimeout")
-        .and_then(|value| value.as_u64())
-        .and_then(|value| u32::try_from(value).ok())
-        .unwrap_or(300);
-    (
-        key_pem,
-        cert_pem,
-        enable_h2,
-        alpn_protocols,
-        alpn_callback,
-        session_timeout,
-    )
+    }
 }
 
 fn default_alpn() -> Vec<u8> {
@@ -127,57 +129,42 @@ use crate::server::types::{js_promise_run_microtasks, read_string_header, PTR_MA
 /// the TS user passes to `https.createServer(opts, handler)`. Read
 /// via `json_stringify` so binary cert data has to fit through a
 /// PEM round-trip — fine since key + cert PEM are both ASCII.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_https_create_server(mut opts_f64: f64, mut handler: i64) -> i64 {
-    ensure_gc_scanner_registered();
+    unsafe {
+        ensure_gc_scanner_registered();
 
-    if handler == 0 && crate::server::types::js_value_is_closure(opts_f64.to_bits() as i64) != 0 {
-        handler = (opts_f64.to_bits() & PTR_MASK) as i64;
-        opts_f64 = f64::from_bits(crate::server::types::TAG_UNDEFINED);
-    }
+        if handler == 0 && crate::server::types::js_value_is_closure(opts_f64.to_bits() as i64) != 0
+        {
+            handler = (opts_f64.to_bits() & PTR_MASK) as i64;
+            opts_f64 = f64::from_bits(crate::server::types::TAG_UNDEFINED);
+        }
 
-    let (key_pem, cert_pem, enable_http2_alpn, alpn_protocols, alpn_callback, session_timeout) =
-        parse_https_opts(opts_f64);
-    let mut base = HttpServer::with_handler(handler);
-    crate::server::server::apply_server_options(&mut base, opts_f64);
-    let ticket_key = NodeTicketKey::random(session_timeout).unwrap_or_else(|error| {
-        eprintln!("[node:https] {error}; TLS session tickets disabled");
-        NodeTicketKey::disabled(session_timeout)
-    });
-
-    let cert_chain = parse_cert_chain(&cert_pem);
-    let certificate_cn = cert_chain
-        .first()
-        .and_then(|certificate| crate::tls_client::certificate_common_name(certificate.as_ref()));
-    let has_tls_material = has_pem_material(&key_pem, &cert_pem);
-    if !has_tls_material {
-        // `https.createServer()` with no key/cert — Node constructs and
-        // listens fine; the handshake fails per-connection instead. A
-        // `None` config here used to make `listen()` refuse outright
-        // ("tls config unavailable"), so the 'listening' callback never
-        // fired (#4974).
-        let mut tls_config = build_certless_server_config(enable_http2_alpn);
-        crate::server::tls::install_ticket_key(&mut tls_config, ticket_key.clone());
-        return register_handle(HttpsServer {
-            handler,
-            tls_config: Some(tls_config),
-            base,
-            alpn_protocols,
-            alpn_callback,
-            ticket_key,
-            certificate_cn,
+        let (key_pem, cert_pem, enable_http2_alpn, alpn_protocols, alpn_callback, session_timeout) =
+            parse_https_opts(opts_f64);
+        let mut base = HttpServer::with_handler(handler);
+        crate::server::server::apply_server_options(&mut base, opts_f64);
+        let ticket_key = NodeTicketKey::random(session_timeout).unwrap_or_else(|error| {
+            eprintln!("[node:https] {error}; TLS session tickets disabled");
+            NodeTicketKey::disabled(session_timeout)
         });
-    }
-    let private_key = match parse_private_key(&key_pem) {
-        Some(k) => k,
-        None => {
-            eprintln!("[node:https] no recognized PEM private key");
-            // Still register the handle so the user gets a `.listen`
-            // call that fails with a clear bind error rather than a
-            // silent zero-handle.
+
+        let cert_chain = parse_cert_chain(&cert_pem);
+        let certificate_cn = cert_chain.first().and_then(|certificate| {
+            crate::tls_client::certificate_common_name(certificate.as_ref())
+        });
+        let has_tls_material = has_pem_material(&key_pem, &cert_pem);
+        if !has_tls_material {
+            // `https.createServer()` with no key/cert — Node constructs and
+            // listens fine; the handshake fails per-connection instead. A
+            // `None` config here used to make `listen()` refuse outright
+            // ("tls config unavailable"), so the 'listening' callback never
+            // fired (#4974).
+            let mut tls_config = build_certless_server_config(enable_http2_alpn);
+            crate::server::tls::install_ticket_key(&mut tls_config, ticket_key.clone());
             return register_handle(HttpsServer {
                 handler,
-                tls_config: None,
+                tls_config: Some(tls_config),
                 base,
                 alpn_protocols,
                 alpn_callback,
@@ -185,27 +172,45 @@ pub unsafe extern "C" fn js_node_https_create_server(mut opts_f64: f64, mut hand
                 certificate_cn,
             });
         }
-    };
-    let tls_config = match build_server_config(cert_chain, private_key, enable_http2_alpn) {
-        Ok(mut config) => {
-            crate::server::tls::install_ticket_key(&mut config, ticket_key.clone());
-            Some(config)
-        }
-        Err(e) => {
-            eprintln!("[node:https] {}", e);
-            None
-        }
-    };
+        let private_key = match parse_private_key(&key_pem) {
+            Some(k) => k,
+            None => {
+                eprintln!("[node:https] no recognized PEM private key");
+                // Still register the handle so the user gets a `.listen`
+                // call that fails with a clear bind error rather than a
+                // silent zero-handle.
+                return register_handle(HttpsServer {
+                    handler,
+                    tls_config: None,
+                    base,
+                    alpn_protocols,
+                    alpn_callback,
+                    ticket_key,
+                    certificate_cn,
+                });
+            }
+        };
+        let tls_config = match build_server_config(cert_chain, private_key, enable_http2_alpn) {
+            Ok(mut config) => {
+                crate::server::tls::install_ticket_key(&mut config, ticket_key.clone());
+                Some(config)
+            }
+            Err(e) => {
+                eprintln!("[node:https] {}", e);
+                None
+            }
+        };
 
-    register_handle(HttpsServer {
-        handler,
-        tls_config,
-        base,
-        alpn_protocols,
-        alpn_callback,
-        ticket_key,
-        certificate_cn,
-    })
+        register_handle(HttpsServer {
+            handler,
+            tls_config,
+            base,
+            alpn_protocols,
+            alpn_callback,
+            ticket_key,
+            certificate_cn,
+        })
+    }
 }
 
 /// Backing struct for an `https.Server` JS-side handle. Wraps the
@@ -265,68 +270,72 @@ pub(crate) fn set_ticket_keys(server_handle: i64, value: f64) {
 /// accepting TLS-wrapped connections. `args_array` carries the variadic
 /// `listen()` arguments; see `js_node_http_server_listen` / `parse_listen_args`
 /// for the overload resolution. Issue #2041.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_https_server_listen(server_handle: i64, args_array: i64) -> i64 {
-    listen_https_server(
-        server_handle,
-        crate::server::types::parse_listen_args(args_array),
-    )
+    unsafe {
+        listen_https_server(
+            server_handle,
+            crate::server::types::parse_listen_args(args_array),
+        )
+    }
 }
 
 pub(super) unsafe fn listen_https_server(
     server_handle: i64,
     parsed: crate::server::types::ListenArgs,
 ) -> i64 {
-    // Returns `server_handle` for chainability (#2129).
-    let crate::server::types::ListenTarget { port, host } = parsed.settle(
-        |callback| {
-            if let Some(s) = get_handle_mut::<HttpsServer>(server_handle) {
-                crate::server::server::register_listen_callback(&mut s.base, callback);
-            }
-        },
-        443,
-    );
-
-    // P5: bind and accept on the agent's turnloop loop, with the server's
-    // rustls configuration driven through perry-ext-net's unbuffered session
-    // (`turnloop_tls_io`). A thread acting for an agent another thread owns
-    // posts the bind to the owner, exactly as `http.Server.listen` does.
-    if crate::server::turnloop_serve::enabled() {
-        if turnloop_https_listen(server_handle, &host, port) {
-            finish_https_listen(server_handle);
-        } else if let Some(s) = get_handle_mut::<HttpsServer>(server_handle) {
-            crate::server::server::withdraw_listen_callbacks(&mut s.base);
-        }
-        return server_handle;
-    }
-    let job_host = host.clone();
-    let posted = crate::server::turnloop_serve::post_to_owner(Box::new(move || {
-        if crate::server::turnloop_serve::enabled()
-            && turnloop_https_listen(server_handle, &job_host, port)
-        {
-            finish_https_listen(server_handle);
-        } else if let Some(s) = get_handle_mut::<HttpsServer>(server_handle) {
-            crate::server::server::withdraw_listen_callbacks(&mut s.base);
-        }
-    }));
-    if let Some(code) = posted.error_code() {
-        crate::server::server::queue_listen_error_parts(
-            server_handle,
-            &host,
-            port,
-            code,
-            0,
-            "listen",
+    unsafe {
+        // Returns `server_handle` for chainability (#2129).
+        let crate::server::types::ListenTarget { port, host } = parsed.settle(
+            |callback| {
+                if let Some(s) = get_handle_mut::<HttpsServer>(server_handle) {
+                    crate::server::server::register_listen_callback(&mut s.base, callback);
+                }
+            },
+            443,
         );
-        if let Some(s) = get_handle_mut::<HttpsServer>(server_handle) {
-            crate::server::server::withdraw_listen_callbacks(&mut s.base);
-        }
-    }
 
-    // Closes #604 — `listen()` is non-blocking. Pending requests are drained
-    // via the unified `js_node_http_server_process_pending` pump in
-    // `server.rs`, which iterates HTTP/1, HTTPS, and HTTP/2 handles each tick.
-    server_handle
+        // P5: bind and accept on the agent's turnloop loop, with the server's
+        // rustls configuration driven through perry-ext-net's unbuffered session
+        // (`turnloop_tls_io`). A thread acting for an agent another thread owns
+        // posts the bind to the owner, exactly as `http.Server.listen` does.
+        if crate::server::turnloop_serve::enabled() {
+            if turnloop_https_listen(server_handle, &host, port) {
+                finish_https_listen(server_handle);
+            } else if let Some(s) = get_handle_mut::<HttpsServer>(server_handle) {
+                crate::server::server::withdraw_listen_callbacks(&mut s.base);
+            }
+            return server_handle;
+        }
+        let job_host = host.clone();
+        let posted = crate::server::turnloop_serve::post_to_owner(Box::new(move || {
+            if crate::server::turnloop_serve::enabled()
+                && turnloop_https_listen(server_handle, &job_host, port)
+            {
+                finish_https_listen(server_handle);
+            } else if let Some(s) = get_handle_mut::<HttpsServer>(server_handle) {
+                crate::server::server::withdraw_listen_callbacks(&mut s.base);
+            }
+        }));
+        if let Some(code) = posted.error_code() {
+            crate::server::server::queue_listen_error_parts(
+                server_handle,
+                &host,
+                port,
+                code,
+                0,
+                "listen",
+            );
+            if let Some(s) = get_handle_mut::<HttpsServer>(server_handle) {
+                crate::server::server::withdraw_listen_callbacks(&mut s.base);
+            }
+        }
+
+        // Closes #604 — `listen()` is non-blocking. Pending requests are drained
+        // via the unified `js_node_http_server_process_pending` pump in
+        // `server.rs`, which iterates HTTP/1, HTTPS, and HTTP/2 handles each tick.
+        server_handle
+    }
 }
 
 /// A listen that succeeded: create the server's async resource and queue the
@@ -535,7 +544,7 @@ pub(crate) fn process_pending_https(mut pending: HttpPendingRequest) {
 }
 
 /// `httpsServer.address()` mirroring `http.Server.address()`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_https_server_address_json(handle: i64) -> *mut StringHeader {
     let s = get_handle::<HttpsServer>(handle)
         .map(|s| {
@@ -560,7 +569,7 @@ pub extern "C" fn js_node_https_server_address_json(handle: i64) -> *mut StringH
 }
 
 /// `httpsServer.close(cb?)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_https_server_close(handle: i64, callback: i64) {
     if let Some(s) = get_handle_mut::<HttpsServer>(handle) {
         crate::tls_client::unregister_internal_https_server(s.base.bound_port);
@@ -573,7 +582,7 @@ pub unsafe extern "C" fn js_node_https_server_close(handle: i64, callback: i64) 
 }
 
 /// `httpsServer.on(event, cb)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_https_server_on(
     handle: i64,
     event_name_ptr: *const StringHeader,
@@ -589,7 +598,7 @@ pub unsafe extern "C" fn js_node_https_server_on(
 /// `httpsServer.closeAllConnections()` — destroy every tracked
 /// connection of this server, including ones with an in-flight request.
 /// Was a no-op stub pre-#4971.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_https_server_close_all_connections(handle: i64) {
     // Delegate to the HTTP variant: the connection and IN_FLIGHT
     // registries are shared and keyed by server handle, and the HTTP
@@ -600,7 +609,7 @@ pub extern "C" fn js_node_https_server_close_all_connections(handle: i64) {
 
 /// `httpsServer.closeIdleConnections()` — destroy connections with no
 /// in-flight request and no half-received one (#4971).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_https_server_close_idle_connections(handle: i64) {
     signal_connections_close(handle, true);
 }
@@ -608,7 +617,7 @@ pub extern "C" fn js_node_https_server_close_idle_connections(handle: i64) {
 /// `httpsServer.ref()` — keep the loop alive (default) and return the
 /// receiver handle so chains work. Sets the flag on the wrapped base
 /// `HttpServer`, which `server_is_active` reads for HTTPS too. #5011.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_https_server_ref(handle: i64) -> i64 {
     if let Some(s) = get_handle_mut::<HttpsServer>(handle) {
         s.base.set_refed(true);
@@ -618,7 +627,7 @@ pub extern "C" fn js_node_https_server_ref(handle: i64) -> i64 {
 
 /// `httpsServer.unref()` — stop keeping the process alive and return the
 /// receiver handle (Node returns `this`). #5011.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_https_server_unref(handle: i64) -> i64 {
     if let Some(s) = get_handle_mut::<HttpsServer>(handle) {
         s.base.set_refed(false);
@@ -628,7 +637,7 @@ pub extern "C" fn js_node_https_server_unref(handle: i64) -> i64 {
 
 macro_rules! https_server_getter {
     ($name:ident, $field:ident) => {
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn $name(handle: i64) -> f64 {
             get_handle::<HttpsServer>(handle)
                 .map(|s| s.base.$field)
@@ -639,7 +648,7 @@ macro_rules! https_server_getter {
 
 macro_rules! https_server_setter {
     ($name:ident, $field:ident) => {
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn $name(handle: i64, value: f64) -> f64 {
             if let Some(s) = get_handle_mut::<HttpsServer>(handle) {
                 s.base.$field = value;
@@ -669,7 +678,7 @@ https_server_getter!(js_node_https_server_request_timeout, request_timeout);
 /// macro-generated, mirroring the HTTP setter, so the stored value
 /// stays in Node's finite/non-negative/`MAX_SAFE_INTEGER` domain and
 /// the in-flight reaper's `as u64` cast can't overflow.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_https_server_set_request_timeout(handle: i64, value: f64) -> f64 {
     let sanitized = sanitize_request_timeout(value);
     if let Some(s) = get_handle_mut::<HttpsServer>(handle) {
@@ -693,7 +702,7 @@ https_server_setter!(
     max_requests_per_socket
 );
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_https_server_listening_value(handle: i64) -> f64 {
     f64::from_bits(
         JsValue::from_bool(
@@ -705,7 +714,7 @@ pub extern "C" fn js_node_https_server_listening_value(handle: i64) -> f64 {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_https_server_set_timeout_method(
     handle: i64,
     msecs: f64,

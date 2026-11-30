@@ -35,7 +35,7 @@ const ID_MAX_FRAME_SIZE: u16 = 0x5;
 const ID_MAX_HEADER_LIST_SIZE: u16 = 0x6;
 const ID_ENABLE_CONNECT_PROTOCOL: u16 = 0x8;
 
-extern "C" {
+unsafe extern "C" {
     fn js_jsvalue_to_string(value: f64) -> *mut StringHeader;
 }
 
@@ -47,7 +47,7 @@ const FRAME_MAX: u64 = 16_777_215;
 /// `http2.getDefaultSettings()` — Node's default SETTINGS object. The JSON
 /// is hand-written so the key order survives the round trip through
 /// `js_json_parse_or_null` and matches Node's `Object.keys()` ordering.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http2_get_default_settings() -> *mut StringHeader {
     const DEFAULTS: &str = concat!(
         "{",
@@ -68,7 +68,7 @@ pub extern "C" fn js_node_http2_get_default_settings() -> *mut StringHeader {
 /// Buffer. Validates each setting in identifier order; an out-of-range
 /// numeric value throws a `RangeError` and a non-boolean push/connect flag
 /// throws a `TypeError`, both with code `ERR_HTTP2_INVALID_SETTING_VALUE`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http2_get_packed_settings(settings_bits: i64) -> *mut BufferHeader {
     // Rooted: the JSON round trip allocates, and nonfinite values are read
     // back from the object afterwards.
@@ -151,7 +151,7 @@ pub extern "C" fn js_node_http2_get_packed_settings(settings_bits: i64) -> *mut 
 /// an object. Throws `ERR_INVALID_ARG_TYPE` for non-Buffer/TypedArray
 /// input and `ERR_HTTP2_INVALID_PACKED_SETTINGS_LENGTH` when the byte
 /// length is not a multiple of six.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_http2_get_unpacked_settings(buf_bits: i64) -> *mut StringHeader {
     let value = JsValue::from_bits(buf_bits as u64);
     let len = perry_ffi::bytes::no_gc(|scope| value_byte_slice(value, scope).map(<[u8]>::len));

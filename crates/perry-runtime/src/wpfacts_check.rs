@@ -159,7 +159,7 @@ fn describe(bits: u64) -> String {
 }
 
 macro_rules! field_failure {
-    ($site:ident, $key:ident, $name:ident, $predicate:literal, $detail:expr $(,)?) => {{
+    ($site:ident, $key:ident, $name:ident, $predicate:literal, $detail:expr_2021 $(,)?) => {{
         if !$site.is_legacy() {
             $name = String::from_utf8_lossy($key).into_owned();
         }
@@ -168,7 +168,7 @@ macro_rules! field_failure {
 }
 
 macro_rules! check_field {
-    ($obj:expr, $value:expr, $key:expr, $cids:expr, $ncids:expr, $slot:expr, $off:expr, $kind_mask:expr, $flags:expr, $site:expr $(,)?) => {{
+    ($obj:expr_2021, $value:expr_2021, $key:expr_2021, $cids:expr_2021, $ncids:expr_2021, $slot:expr_2021, $off:expr_2021, $kind_mask:expr_2021, $flags:expr_2021, $site:expr_2021 $(,)?) => {{
         let obj = $obj;
         let value = $value;
         let key = $key;
@@ -335,7 +335,7 @@ macro_rules! check_field {
 /// One elided field access. `cids` points at the site's `ncids` proven
 /// receiver class ids (a private `[ncids x i32]` constant); `slot` names the key, `off` is the
 /// byte offset from the object the access used. Returns 0.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn perry_wpfacts_check_field(
     obj: f64,
@@ -365,7 +365,7 @@ pub extern "C" fn perry_wpfacts_check_field(
 }
 
 macro_rules! check_call {
-    ($callee:expr, $argc:expr, $site:expr) => {{
+    ($callee:expr_2021, $argc:expr_2021, $site:expr_2021) => {{
         let (callee, argc, site) = ($callee, $argc, $site);
         let site = site.callee(callee.to_bits());
         CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -401,7 +401,7 @@ macro_rules! check_call {
 /// `argc` parameters (the arguments the site passes, padded). Returns the
 /// body's info: the site compares it with the proven bodies' infos and calls
 /// [`perry_wpfacts_check_call_miss`] when it is none of them.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wpfacts_check_call(
     callee: f64,
     argc: i64,
@@ -411,7 +411,7 @@ pub extern "C" fn perry_wpfacts_check_call(
 }
 
 /// The callee's body is none of the proven set (`perry_wpfacts_check_call`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wpfacts_check_call_miss(
     info: *const crate::closure::JsFunctionInfo,
     site: i64,
@@ -426,7 +426,7 @@ pub extern "C" fn perry_wpfacts_check_call_miss(
 /// A site whose lowering checked its proof inline (a method switch over the
 /// proven receiver classes, a static call's guard, a dispatch-tower layout
 /// recheck) found a value outside it: `value` is what it found.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wpfacts_check_miss(value: f64, site: i64) -> i32 {
     violate(site as u64, "inline check", describe(value.to_bits()));
 }
@@ -488,7 +488,7 @@ mod tests {
 }
 
 /// Raw metadata ABI used only by the compile-time verification mode.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn perry_verify_facts_field(
     obj: f64,
@@ -509,7 +509,7 @@ pub unsafe extern "C" fn perry_verify_facts_field(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn zzz_perry_verify_facts_field(
@@ -540,7 +540,7 @@ pub unsafe extern "C" fn zzz_perry_verify_facts_field(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_verify_facts_call(
     callee: f64,
     argc: i64,
@@ -550,7 +550,7 @@ pub extern "C" fn perry_verify_facts_call(
     zzz_perry_verify_facts_call(callee, argc, site, site_len)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn zzz_perry_verify_facts_call(
     callee: f64,
@@ -561,7 +561,7 @@ pub extern "C" fn zzz_perry_verify_facts_call(
     check_call!(callee, argc, Witness::raw(site, site_len))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_verify_facts_call_miss(
     info: *const crate::closure::JsFunctionInfo,
     site: i64,
@@ -572,14 +572,14 @@ pub extern "C" fn perry_verify_facts_call_miss(
         .fail("callee set", String::new())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_verify_facts_miss(value: f64, site: i64, site_len: i64) -> i32 {
     Witness::raw(site, site_len)
         .receiver(value.to_bits())
         .fail_static(describe(value.to_bits()))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_verify_facts_entry(site: i64, site_len: i64) {
     CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     Witness::raw(site, site_len).fail("inactive body", "body entered".into())
@@ -587,7 +587,7 @@ pub extern "C" fn perry_verify_facts_entry(site: i64, site_len: i64) {
 
 /// Diagnostic startup only. Witnesses themselves neither inspect the environment
 /// nor register process callbacks on the passing path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_verify_facts_init() {
     crate::layout_slot::set_verify();
     REPORT.call_once(|| {
@@ -600,7 +600,7 @@ pub extern "C" fn perry_verify_facts_init() {
 }
 
 /// Count one already-emitted inline predicate without allocating or collecting.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_verify_facts_tick() {
     CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }

@@ -835,7 +835,7 @@ impl Model {
                 }
             }
         }
-        if let Some((t, _)) = self.fields.iter().find(|(_, &v)| v == n).map(|(k, _)| *k) {
+        if let Some((t, _)) = self.fields.iter().find(|&(_, &v)| v == n).map(|(k, _)| *k) {
             if let crate::model::TokKind::Func(f, _) = self.toks[t as usize] {
                 if let Some(&p) = s.fn_pos.get(&(f as u32)) {
                     return p;
@@ -1208,7 +1208,7 @@ impl Model {
         if let Some(c) = self.calls.iter().position(|c| c.region == n) {
             return format!("what call #{c} may throw (its throw region)");
         }
-        if let Some((t, a)) = self.fields.iter().find(|(_, &v)| v == n).map(|(k, _)| *k) {
+        if let Some((t, a)) = self.fields.iter().find(|&(_, &v)| v == n).map(|(k, _)| *k) {
             return format!("field `{}` of {}", self.atoms[a as usize], self.tok_name(t));
         }
         let pts: Vec<String> = self.nodes[n as usize]

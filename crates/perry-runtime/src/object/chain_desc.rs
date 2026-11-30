@@ -102,6 +102,16 @@ pub(crate) struct ChainDesc {
     /// `boundary` proves a for-in past the receiver emits nothing. Computed
     /// at build from the holders' own attributes, never by a read.
     pub(crate) enum_count: u32,
+    /// `[[Set]]` of any key but `__proto__` on a receiver that does not own
+    /// it adds an own data property on this chain: the map is complete up to
+    /// the null prototype (`boundary` null), every own entry of this node
+    /// (the `__proto__` key aside) is plain writable data of a holder that is
+    /// not frozen ([`store::ADD`]), and so is every entry of the parent's map
+    /// (its `store_clear`). An ADD entry whose slot is a hole walks on to
+    /// holders that are ADD too or absent, so that walk also adds. Computed
+    /// at build beside `enum_count`, never by a read; every mutation of a
+    /// node on the chain rebuilds it (pre-order) before control returns.
+    pub(crate) store_clear: bool,
     /// First node (this one or an ancestor) whose misses prove nothing; null
     /// when the map is complete up to the null prototype.
     pub(crate) boundary: *mut ChainNode,
@@ -367,8 +377,27 @@ pub(crate) unsafe fn build(node: *mut ChainNode, own: &[OwnKey]) -> *const Chain
             } else {
                 (*pd).enum_count
             };
+        (*d).store_clear = boundary.is_null()
+            && (pd.is_null() || (*pd).store_clear)
+            && own
+                .iter()
+                .all(|k| k.store == store::ADD || own_key_is_proto(k));
         return d;
     }
+}
+
+/// Is `k` the `__proto__` string key (the Annex-B accessor of
+/// `%Object.prototype%`, which every `store_clear` user excludes before
+/// asking)? Exact: the hash selects, the bytes decide.
+unsafe fn own_key_is_proto(k: &OwnKey) -> bool {
+    if k.hash != crate::object::layout_probe::PROTO_KEY_HASH
+        || k.key_bits & crate::value::TAG_MASK != crate::value::STRING_TAG
+    {
+        return false;
+    }
+    let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    crate::string::js_string_key_bytes(crate::value::JSValue::from_bits(k.key_bits), &mut scratch)
+        .is_some_and(|b| b == b"__proto__")
 }
 
 pub(crate) unsafe fn new_node(obj: u64, exotic: bool) -> *mut ChainNode {

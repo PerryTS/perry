@@ -302,7 +302,7 @@ fn init_event_fields(
 /// Event. The subclass's own class id stays on the header — the
 /// `Subclass → Event` registry edge registered at class-definition time
 /// keeps `instanceof Event` and dispatch acceptance working.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_event_subclass_init(
     this_value: f64,
     type_value: f64,
@@ -359,7 +359,7 @@ static KEEP_JS_EVENT_SUBCLASS_INIT: extern "C" fn(f64, f64, f64, u32, u32) -> f6
 /// DOMException surface onto `this`: `message`, `name` (default `"Error"`,
 /// matching `js_dom_exception_new`), and the legacy numeric `code` for that
 /// name.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dom_exception_subclass_init(this_value: f64, message: f64, name: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let exception = scope.root_nanbox_f64(this_value);
@@ -422,7 +422,7 @@ fn is_event_instance(event: *const ObjectHeader) -> bool {
 }
 
 /// `new Event(type, options?)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_event_new(type_value: f64, options: f64, argc: u32) -> *mut ObjectHeader {
     if argc == 0 {
         throw_missing_arg("type");
@@ -431,7 +431,7 @@ pub extern "C" fn js_event_new(type_value: f64, options: f64, argc: u32) -> *mut
 }
 
 /// `new CustomEvent(type, options?)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_custom_event_new(
     type_value: f64,
     options: f64,
@@ -485,7 +485,7 @@ fn dom_exception_code(name: &str) -> f64 {
 }
 
 /// `new DOMException(message?, name?)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dom_exception_new(message: f64, name: f64) -> *mut crate::error::ErrorHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
     let name = scope.root_nanbox_f64(name);
@@ -739,7 +739,7 @@ extern "C" fn event_target_abort_remove_listener(
 /// `construct_event`'s `CLASS_ID_EVENT`), so `t instanceof EventTarget` holds
 /// for the base the same way it holds for a subclass through the registered
 /// parent edge. Internal listener state is traced through the instance's symbol properties.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_event_target_new() -> *mut ObjectHeader {
     let _gc = crate::gc::GcSuppressScope::new();
     note_constructed();
@@ -747,7 +747,7 @@ pub extern "C" fn js_event_target_new() -> *mut ObjectHeader {
 }
 
 /// `target.addEventListener(type, listener)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_event_target_add_event_listener(
     target: *mut ObjectHeader,
     event_name_ptr: *const StringHeader,
@@ -762,7 +762,7 @@ pub unsafe extern "C" fn js_event_target_add_event_listener(
 }
 
 /// `target.addEventListener(type, listener, options)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_event_target_add_event_listener_with_options(
     target: *mut ObjectHeader,
     event_name_ptr: *const StringHeader,
@@ -833,7 +833,7 @@ pub unsafe extern "C" fn js_event_target_add_event_listener_with_options(
 }
 
 /// `target.removeEventListener(type, listener)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_event_target_remove_event_listener(
     target: *mut ObjectHeader,
     event_name_ptr: *const StringHeader,
@@ -848,7 +848,7 @@ pub unsafe extern "C" fn js_event_target_remove_event_listener(
 }
 
 /// `target.removeEventListener(type, listener, options)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_event_target_remove_event_listener_with_options(
     target: *mut ObjectHeader,
     event_name_ptr: *const StringHeader,
@@ -910,7 +910,7 @@ unsafe fn compact_removed_listeners(target: *mut ObjectHeader, name: *const Stri
 }
 
 /// `target.dispatchEvent(event)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_event_target_dispatch_event(
     target: *mut ObjectHeader,
     event: f64,
@@ -1065,7 +1065,7 @@ pub unsafe extern "C" fn js_event_target_dispatch_event(
 }
 
 /// Runtime predicate used by the Node `events` module helpers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_event_target_is_event_target(target: *const ObjectHeader) -> i32 {
     if is_event_target(target) {
         1
@@ -1075,7 +1075,7 @@ pub unsafe extern "C" fn js_event_target_is_event_target(target: *const ObjectHe
 }
 
 /// `events.getEventListeners(target, type)` for EventTarget receivers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_event_target_get_event_listeners(
     target: *mut ObjectHeader,
     event_name_ptr: *const StringHeader,
@@ -1105,7 +1105,7 @@ pub unsafe extern "C" fn js_event_target_get_event_listeners(
 }
 
 /// `events.getMaxListeners(target)` for EventTarget receivers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_event_target_get_max_listeners(target: *mut ObjectHeader) -> f64 {
     if !is_event_target(target) {
         return 10.0;
@@ -1119,7 +1119,7 @@ pub unsafe extern "C" fn js_event_target_get_max_listeners(target: *mut ObjectHe
 }
 
 /// `events.setMaxListeners(n, target)` for EventTarget receivers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_event_target_set_max_listeners(
     target: *mut ObjectHeader,
     n: f64,
@@ -1356,7 +1356,7 @@ pub(crate) mod honest_tests;
 
 /// Initialize the native base through super(), retaining the derived shape
 /// and prototype. Merely creating a class host does not run this constructor.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_event_target_subclass_init(this: f64, kind: u32) -> f64 {
     if kind == 2 {
         prototype::throw_receiver("AbortSignal");

@@ -335,28 +335,41 @@ impl<'a> Gen<'a> {
                 );
                 // EvaluateImportCall step 10: the runtime reads `options.with`
                 // and every enumerable own value of it (#13488), so a getter
-                // on either runs.
+                // on either runs. A throw there is no throw of the call: the
+                // runtime's `check_options` (module_require/data_import.rs)
+                // rejects the promise with the thrown value
+                // (IfAbruptRejectPromise), whichever arm the site then takes.
+                // (A getter's own throw still reaches THROWN as well until a
+                // `Cons::Load` carries its region, ACCREGION step 2.)
+                let mut options_thrown = None;
                 if let Some(o) = options {
                     let o = self.expr(fx, o);
+                    let thrown = self.tmp("import options throw");
+                    let region = std::mem::replace(&mut self.m.gen_region, Some(thrown));
                     let with = self.m.atom("with");
                     let attributes = self.load(o, Key::Named(with));
                     let _ = self.own_values(attributes);
+                    self.m.gen_region = region;
+                    options_thrown = Some(thrown);
                 }
                 // DECISIONS 226: `paths` holds each specifier as written; the
                 // module's dynamic import entry for it names the module, as
-                // codegen's dispatch resolves it. A target outside this view
-                // (native, another unit) is the fallback's ⊤.
+                // codegen's dispatch resolves it. A native target matches
+                // only a specifier naming it, as the fallback's builtin
+                // module does (below); per unit, another unit's module is ⊤.
                 let out = self.tmp("dynimport");
                 for p in paths {
                     self.dynimport_seen.insert((mi, p.clone()));
                 }
                 let imports = self.imports_of(mi as usize);
+                let mut outside = false;
                 for p in paths {
                     let loads = imports
                         .iter()
                         .find(|i| &i.source == p && (i.is_dynamic || i.is_dynamic_target))
                         .and_then(|i| i.resolved_path.as_ref())
                         .and_then(|r| self.path_index.get(r).copied());
+                    outside |= loads.is_none();
                     // The site loads its target: its body runs.
                     if let Some(t) = loads.filter(|t| self.dynamic_only.contains(t)) {
                         let f = self.init_fn_of[&t];
@@ -370,25 +383,56 @@ impl<'a> Gen<'a> {
                         self.m.add_tok(out, ns);
                     }
                 }
-                // Codegen always emits the no-match fallback (a builtin
-                // namespace, data, a data: URL module, a loader-hook redirect
-                // of any specifier): runtime-made values, never a compiled
-                // module outside `paths`.
-                self.m.add_tok(out, TOP);
                 // A synchronous CommonJS `require(expr)` (codegen
-                // `lower_dynamic_require`) returns the target value itself: no
-                // promise, and no `then` adoption (node's CJS loader never calls
-                // `then` on `module.exports`). The ⊤ fallback stays ⊤; what goes
-                // is a `then(resolve, reject)` call on it, which handed the
-                // program-wide rejecter to unknown code and so made every
-                // `catch` ⊤. A require that fails (MODULE_NOT_FOUND, the ambient
-                // require's own errors) throws a realm error at the site.
+                // `lower_dynamic_require`): its no-match fallback is
+                // `js_module_ambient_require_apply`, the require function's
+                // own `require_thunk`, so it resolves as a `require` call of
+                // the specifier does (R-SPEC, `builtins::require_by_spec`).
+                // node's CJS loader returns the target value itself: no
+                // promise, and no `then` adoption. A require that fails
+                // (MODULE_NOT_FOUND, the ambient require's own errors) throws
+                // a realm error at the site.
                 if *synchronous {
+                    let (call, ret) = self.new_call(ThisArg::Undef, vec![a], vec![]);
+                    self.m.cons(a, Cons::RequireSpec { call });
+                    // The path registry may run a lazy module body inside it.
+                    let (lazy, region) = (self.m.lazy_raise, self.m.calls[call as usize].region);
+                    self.m.edge(lazy, region);
+                    self.m.edge(ret, out);
                     let r = self.region();
                     self.m.add_tok(r, self.runtime_error);
+                    if let Some(t) = options_thrown {
+                        self.m.edge(t, r);
+                    }
                     return out;
                 }
-                self.promise_of(mi, out)
+                // Codegen always emits the no-match fallback
+                // (`js_module_dynamic_import_fallback`, `_deferred`): it
+                // resolves the specifier, as a registered loader hook may
+                // rewrite it, per value (`builtins::import_by_spec`: an
+                // import attribute loader's namespace, a builtin module, a
+                // data: URL module), else it rejects with a realm Error
+                // (ERR_MODULE_NOT_FOUND; also an invalid options TypeError,
+                // a loader's read or parse error). Per unit a path whose
+                // module is another unit's resolves to that unit's value.
+                if self.m.unit_mode && outside {
+                    self.m.add_tok(out, TOP);
+                }
+                let spec = self.tmp("dynimport specifier");
+                self.m.edge(a, spec);
+                let hooked = self.m.import_hook_url;
+                self.m.edge(hooked, spec);
+                let loaders = options.is_some();
+                let (call, ret) = self.new_call(ThisArg::Undef, vec![spec], vec![]);
+                self.m.cons(spec, Cons::ImportSpec { call, loaders });
+                self.m.edge(ret, out);
+                let (p, reason) = self.promise_of_r(mi, out);
+                let rt = self.runtime_error;
+                self.m.add_tok(reason, rt);
+                if let Some(t) = options_thrown {
+                    self.m.edge(t, reason);
+                }
+                p
             }
 
             // Variants modeled in `gen_expr::expr` (never routed here).

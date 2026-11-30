@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 /// This is called from compiled code when the value type is not known at compile time.
 /// For strings, returns the character at the given index as a NaN-boxed string.
 /// For arrays, returns the element at the given index.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dynamic_array_get(value: f64, index: i32) -> f64 {
     let bits = value.to_bits();
     let jsval = JSValue::from_bits(bits);
@@ -70,7 +70,7 @@ pub extern "C" fn js_dynamic_array_get(value: f64, index: i32) -> f64 {
 }
 
 /// Unified array length access that handles both JS handle arrays and native arrays.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dynamic_array_length(arr_value: f64) -> i32 {
     let bits = arr_value.to_bits();
     let _top16 = bits >> 48;
@@ -97,7 +97,7 @@ pub extern "C" fn js_dynamic_array_length(arr_value: f64) -> i32 {
 /// Dynamic array find that handles both JS handle arrays and native arrays.
 /// Takes the array as f64 (may be NaN-boxed or JS handle) and a callback closure.
 /// Returns the found element as f64, or NaN (undefined) if not found.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_dynamic_array_find(
     arr_value: f64,
     callback: *const crate::closure::ClosureHeader,
@@ -140,7 +140,7 @@ pub extern "C" fn js_dynamic_array_find(
 /// Dynamic array findIndex that handles both JS handle arrays and native arrays.
 /// Takes the array as f64 (may be NaN-boxed or JS handle) and a callback closure.
 /// Returns the index as f64 (-1.0 if not found).
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(non_snake_case)]
 pub extern "C" fn js_dynamic_array_findIndex(
     arr_value: f64,

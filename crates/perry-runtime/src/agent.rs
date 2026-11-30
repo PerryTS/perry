@@ -150,7 +150,7 @@ pub fn register_retire_hook(hook: fn(AgentId)) {
 
 /// Native bindings share the existing retire-hook list. Hooks release their
 /// logical JS edges while the dying heap still exists; no JS may run here.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_agent_register_retire_hook(hook: extern "C" fn(AgentId)) {
     let mut hooks = RETIRE_HOOKS.lock().unwrap_or_else(PoisonError::into_inner);
     if !hooks.iter().any(|existing| matches!(existing, RetireHook::Ffi(existing) if std::ptr::fn_addr_eq(*existing, hook))) {

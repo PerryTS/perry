@@ -58,8 +58,10 @@ impl RootedSocket {
         &self,
         f: impl FnOnce(&mut TransportCore, f64) -> R,
     ) -> Option<R> {
-        let (own, transport) = self.project_current()?;
-        Some(f(&mut (*transport.payload).core, own.state))
+        unsafe {
+            let (own, transport) = self.project_current()?;
+            Some(f(&mut (*transport.payload).core, own.state))
+        }
     }
     /// Root and prove an incoming completion once, then decode plaintext using
     /// that same socket proof for TLS selection, accounting and the deadline.
@@ -74,27 +76,30 @@ impl RootedSocket {
         park_idle: bool,
         f: impl FnOnce(&RootedSocket, f64) -> R,
     ) -> Option<(Self, Option<R>)> {
-        let scope = TransientRootScope::enter();
-        let root = scope.root_nanbox(value);
-        let (own, transport) = Self::project_windows(root.get())?;
-        let incarnation = tl::link_snapshot_handle(&mut (*transport.payload).core, transport.link);
-        let socket = Self {
-            root,
-            incarnation,
-            _scope: scope,
-        };
-        let result = if !plaintext && (*transport.payload).ext.tls.is_some() {
-            None
-        } else {
-            let payload = &mut *own.payload;
-            payload.ext.bytes_read = payload.ext.bytes_read.saturating_add(len as u64);
-            socket::refresh_timeout_proven(payload, own.link);
-            if park_idle {
-                let _ = tl::link_deadline_park(&mut (*transport.payload).core, transport.link);
-            }
-            Some(f(&socket, own.state))
-        };
-        Some((socket, result))
+        unsafe {
+            let scope = TransientRootScope::enter();
+            let root = scope.root_nanbox(value);
+            let (own, transport) = Self::project_windows(root.get())?;
+            let incarnation =
+                tl::link_snapshot_handle(&mut (*transport.payload).core, transport.link);
+            let socket = Self {
+                root,
+                incarnation,
+                _scope: scope,
+            };
+            let result = if !plaintext && (*transport.payload).ext.tls.is_some() {
+                None
+            } else {
+                let payload = &mut *own.payload;
+                payload.ext.bytes_read = payload.ext.bytes_read.saturating_add(len as u64);
+                socket::refresh_timeout_proven(payload, own.link);
+                if park_idle {
+                    let _ = tl::link_deadline_park(&mut (*transport.payload).core, transport.link);
+                }
+                Some(f(&socket, own.state))
+            };
+            Some((socket, result))
+        }
     }
     unsafe fn project_current(
         &self,
@@ -102,13 +107,15 @@ impl RootedSocket {
         perry_ffi::native_payload::PayloadWindow<p::SocketPayload>,
         perry_ffi::native_payload::PayloadWindow<p::SocketPayload>,
     )> {
-        let (own, transport) = Self::project_windows(self.value())?;
-        if self.incarnation.as_ref().is_some_and(|snapshot| {
-            !tl::link_handle_matches(&mut (*transport.payload).core, transport.link, snapshot)
-        }) {
-            return None;
+        unsafe {
+            let (own, transport) = Self::project_windows(self.value())?;
+            if self.incarnation.as_ref().is_some_and(|snapshot| {
+                !tl::link_handle_matches(&mut (*transport.payload).core, transport.link, snapshot)
+            }) {
+                return None;
+            }
+            Some((own, transport))
         }
-        Some((own, transport))
     }
     unsafe fn project_windows(
         value: f64,
@@ -116,32 +123,37 @@ impl RootedSocket {
         perry_ffi::native_payload::PayloadWindow<p::SocketPayload>,
         perry_ffi::native_payload::PayloadWindow<p::SocketPayload>,
     )> {
-        let own = perry_ffi::native_payload::project::<p::SocketPayload>(value, &p::SOCKET).ok()?;
-        let transport = if (*own.payload).ext.tls_parent {
-            let parent = p::record_get(own.state, "tlsParent");
-            perry_ffi::native_payload::project::<p::SocketPayload>(parent, &p::SOCKET).ok()?
-        } else {
-            perry_ffi::native_payload::PayloadWindow {
-                payload: own.payload,
-                link: own.link,
-                state: own.state,
-            }
-        };
-        Some((own, transport))
+        unsafe {
+            let own =
+                perry_ffi::native_payload::project::<p::SocketPayload>(value, &p::SOCKET).ok()?;
+            let transport = if (*own.payload).ext.tls_parent {
+                let parent = p::record_get(own.state, "tlsParent");
+                perry_ffi::native_payload::project::<p::SocketPayload>(parent, &p::SOCKET).ok()?
+            } else {
+                perry_ffi::native_payload::PayloadWindow {
+                    payload: own.payload,
+                    link: own.link,
+                    state: own.state,
+                }
+            };
+            Some((own, transport))
+        }
     }
     /// Execute consecutive native effects with one incarnation proof.
     /// # Safety
     /// f must not allocate JS, invoke JS, release/reopen or retain the view.
     pub unsafe fn with_native_io<R>(&self, f: impl FnOnce(&mut NativeIo<'_>) -> R) -> Option<R> {
-        let (own, transport) = self.project_current()?;
-        let mut io = NativeIo {
-            payload: &mut *transport.payload,
-            link: transport.link,
-            state: own.state,
-        };
-        let result = f(&mut io);
-        p::account_socket_proven(io.payload, io.link);
-        Some(result)
+        unsafe {
+            let (own, transport) = self.project_current()?;
+            let mut io = NativeIo {
+                payload: &mut *transport.payload,
+                link: transport.link,
+                state: own.state,
+            };
+            let result = f(&mut io);
+            p::account_socket_proven(io.payload, io.link);
+            Some(result)
+        }
     }
     /// Submit with one proof when the physical transport cannot drive TLS JS.
     /// Drop the native view and recheck the expected generation on fallback.
@@ -162,8 +174,10 @@ impl RootedSocket {
     /// # Safety
     /// End the projected borrow before JS, close or reopen.
     pub unsafe fn core(&self) -> Result<*mut TransportCore, PayloadMiss> {
-        self.with_current(|core, _| core as *mut _)
-            .ok_or(PayloadMiss::Closed)
+        unsafe {
+            self.with_current(|core, _| core as *mut _)
+                .ok_or(PayloadMiss::Closed)
+        }
     }
 }
 
@@ -250,13 +264,15 @@ pub fn server_link(owner: f64) -> Result<OwnerLink, PayloadMiss> {
 /// Root the owner before calling. End the projection before any operation
 /// that can run JS, explicitly close the owner or attach a new incarnation.
 pub unsafe fn core(owner: f64) -> Result<*mut TransportCore, PayloadMiss> {
-    let window = transport_window(owner)?;
-    Ok(std::ptr::addr_of_mut!((*window.payload).core))
+    unsafe {
+        let window = transport_window(owner)?;
+        Ok(std::ptr::addr_of_mut!((*window.payload).core))
+    }
 }
 /// # Safety
 /// Same projection contract as `core`, for a listener.
 pub unsafe fn listener_core(owner: f64) -> Result<*mut TransportCore, PayloadMiss> {
-    p::server_core(p::server_link(owner)?)
+    unsafe { p::server_core(p::server_link(owner)?) }
 }
 
 /// The result is a JS value; root it before allocating or running JS.
@@ -331,19 +347,21 @@ pub fn own_set(object: f64, key: &str, value: f64) {
 /// `release` must be static code which neither runs JS nor reaches the
 /// driver. The parser's Rust payload must contain no JS values or GC pointers.
 pub unsafe fn set_codec(owner: f64, key: &str, codec: f64, release: unsafe fn(f64)) {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(owner);
-    let codec = scope.root_nanbox(codec);
-    let link = socket::link(owner.get());
-    let state = scope.root_nanbox(socket::state(owner.get()));
-    p::own_set(state.get(), key, codec.get());
-    let physical =
-        scope.root_nanbox(unsafe { perry_ffi::native_payload::link_event_owner(link) }.unwrap());
-    let physical_state = scope.root_nanbox(socket::state(physical.get()));
-    p::own_set(physical_state.get(), "codecOwner", owner.get());
-    (*p::socket_ptr(link).unwrap_or_else(crate::payload_prototype::throw_miss))
-        .ext
-        .close_codec = Some(release);
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(owner);
+        let codec = scope.root_nanbox(codec);
+        let link = socket::link(owner.get());
+        let state = scope.root_nanbox(socket::state(owner.get()));
+        p::own_set(state.get(), key, codec.get());
+        let physical =
+            scope.root_nanbox(perry_ffi::native_payload::link_event_owner(link).unwrap());
+        let physical_state = scope.root_nanbox(socket::state(physical.get()));
+        p::own_set(physical_state.get(), "codecOwner", owner.get());
+        (*p::socket_ptr(link).unwrap_or_else(crate::payload_prototype::throw_miss))
+            .ext
+            .close_codec = Some(release);
+    }
 }
 
 pub(crate) fn release_codec(owner: f64) {
@@ -488,11 +506,13 @@ pub fn queued_bytes(owner: f64) -> usize {
 pub(crate) unsafe fn transport_window(
     owner: f64,
 ) -> Result<perry_ffi::native_payload::PayloadWindow<p::SocketPayload>, PayloadMiss> {
-    let own = perry_ffi::native_payload::project::<p::SocketPayload>(owner, &p::SOCKET)?;
-    if (*own.payload).ext.tls_parent {
-        perry_ffi::native_payload::project(p::record_get(own.state, "tlsParent"), &p::SOCKET)
-    } else {
-        Ok(own)
+    unsafe {
+        let own = perry_ffi::native_payload::project::<p::SocketPayload>(owner, &p::SOCKET)?;
+        if (*own.payload).ext.tls_parent {
+            perry_ffi::native_payload::project(p::record_get(own.state, "tlsParent"), &p::SOCKET)
+        } else {
+            Ok(own)
+        }
     }
 }
 
@@ -623,39 +643,41 @@ pub fn receive_tls(owner: f64, bytes: &[u8]) {
 /// # Safety
 /// `event` must be the live completion supplied by the runtime to this sink.
 pub unsafe fn dispatch_common(event: &tl::NetCompletion) -> bool {
-    let Some(link) = event.link() else {
-        return false;
-    };
-    let Some(owner) = perry_ffi::native_payload::link_event_owner(link) else {
-        return true;
-    };
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(owner);
-    if socket::transport_link(owner.get()).is_err() {
-        return true;
-    }
-    match event.kind {
-        tl::NET_CONNECT => io::connected(owner.get()),
-        tl::NET_WROTE => {
-            if crate::payload_tls::installed(link) {
-                crate::payload_tls::wrote(owner.get(), event.len);
-            } else {
-                io::wrote(
-                    owner.get(),
-                    event.user,
-                    event.len,
-                    event.queued,
-                    event.flags & tl::NET_FLAG_SYNC_WRITE != 0,
-                );
-            }
+    unsafe {
+        let Some(link) = event.link() else {
+            return false;
+        };
+        let Some(owner) = perry_ffi::native_payload::link_event_owner(link) else {
+            return true;
+        };
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(owner);
+        if socket::transport_link(owner.get()).is_err() {
+            return true;
         }
-        tl::NET_SHUTDOWN => io::shutdown(owner.get(), event.user),
-        tl::NET_CLOSED => io::socket_closed(owner.get(), event),
-        tl::NET_LOOKUP => crate::payload_lookup::resolved(owner.get(), event.bytes()),
-        tl::NET_ATTEMPT => crate::payload_lookup::attempted(owner.get(), event),
-        _ => return false,
+        match event.kind {
+            tl::NET_CONNECT => io::connected(owner.get()),
+            tl::NET_WROTE => {
+                if crate::payload_tls::installed(link) {
+                    crate::payload_tls::wrote(owner.get(), event.len);
+                } else {
+                    io::wrote(
+                        owner.get(),
+                        event.user,
+                        event.len,
+                        event.queued,
+                        event.flags & tl::NET_FLAG_SYNC_WRITE != 0,
+                    );
+                }
+            }
+            tl::NET_SHUTDOWN => io::shutdown(owner.get(), event.user),
+            tl::NET_CLOSED => io::socket_closed(owner.get(), event),
+            tl::NET_LOOKUP => crate::payload_lookup::resolved(owner.get(), event.bytes()),
+            tl::NET_ATTEMPT => crate::payload_lookup::attempted(owner.get(), event),
+            _ => return false,
+        }
+        true
     }
-    true
 }
 
 /// Install an ordinary emitter listener; callbacks remain solely in JS fields.
@@ -664,7 +686,7 @@ pub fn once(owner: f64, event: &str, callback: f64) {
     let owner = scope.root_nanbox(owner);
     let callback = scope.root_nanbox(callback);
     let event = scope.root_nanbox(crate::payload_events::string(event));
-    extern "C" {
+    unsafe extern "C" {
         fn js_node_stream_method_once(owner: i64, event: f64, callback: f64) -> f64;
     }
     unsafe {
@@ -685,7 +707,7 @@ pub fn remove_listener(owner: f64, event: &str, callback: f64) {
     let owner = scope.root_nanbox(owner);
     let callback = scope.root_nanbox(callback);
     let event = scope.root_nanbox(crate::payload_events::string(event));
-    extern "C" {
+    unsafe extern "C" {
         fn js_node_stream_method_remove_listener(owner: i64, event: f64, callback: f64) -> f64;
     }
     unsafe {

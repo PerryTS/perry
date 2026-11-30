@@ -37,6 +37,7 @@
 //! flushes the current page, serializes the document, writes the
 //! file, and removes the entry from the table — subsequent calls on
 //! the freed handle become no-ops with a `warn-once` log line.
+#![deny(unsafe_op_in_unsafe_fn)]
 
 use std::collections::HashMap;
 use std::fs;
@@ -142,7 +143,7 @@ fn warn_stale_handle_once(handle: i64) {
 /// `POINTER_TAG` by the `NR_PTR` codegen path). Returns 0 on bad input
 /// — codegen NaN-boxes 0 as a small pointer, which the JS side sees as
 /// a number that subsequent ops will treat as a stale handle and skip.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_pdf_create_pdf(opts_f64: f64) -> i64 {
     let opts_value = perry_ffi::JsValue::from_bits(opts_f64.to_bits());
     let json = match perry_ffi::json_stringify(opts_value) {
@@ -207,7 +208,7 @@ pub unsafe extern "C" fn js_pdf_create_pdf(opts_f64: f64) -> i64 {
 /// negative.
 ///
 /// Coordinates: bottom-left origin, PDF points.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_pdf_add_text(
     handle: i64,
     text_ptr: *const StringHeader,
@@ -215,57 +216,59 @@ pub unsafe extern "C" fn js_pdf_add_text(
     y: f64,
     font_size: f64,
 ) {
-    let text_handle = JsString::from_raw(text_ptr as *mut StringHeader);
-    let text = match read_string(text_handle) {
-        Some(s) => s.to_string(),
-        None => return,
-    };
+    unsafe {
+        let text_handle = JsString::from_raw(text_ptr as *mut StringHeader);
+        let text = match read_string(text_handle) {
+            Some(s) => s.to_string(),
+            None => return,
+        };
 
-    let size = if font_size > 0.0 {
-        font_size as f32
-    } else {
-        DEFAULT_FONT_SIZE_PT
-    };
+        let size = if font_size > 0.0 {
+            font_size as f32
+        } else {
+            DEFAULT_FONT_SIZE_PT
+        };
 
-    let mut guard = match state().lock() {
-        Ok(g) => g,
-        Err(_) => return,
-    };
-    let Some(doc) = guard.get_mut(&handle) else {
-        warn_stale_handle_once(handle);
-        return;
-    };
+        let mut guard = match state().lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        let Some(doc) = guard.get_mut(&handle) else {
+            warn_stale_handle_once(handle);
+            return;
+        };
 
-    // Each text emission is a self-contained `BT ... ET` block: set
-    // font, position the cursor, show the text, end the block. We
-    // don't try to share font state across calls because that would
-    // require tracking "current font size" in `OpenDoc` and re-
-    // emitting the SetFont op only when it changes — overkill for the
-    // v1 surface, which has no font selector beyond fontSize.
-    let font = PdfFontHandle::Builtin(BuiltinFont::Helvetica);
-    doc.current_ops.push(Op::StartTextSection);
-    doc.current_ops.push(Op::SetFont {
-        font,
-        size: Pt(size),
-    });
-    doc.current_ops.push(Op::SetFillColor {
-        col: Color::Rgb(Rgb {
-            r: 0.0,
-            g: 0.0,
-            b: 0.0,
-            icc_profile: None,
-        }),
-    });
-    doc.current_ops.push(Op::SetTextCursor {
-        pos: Point {
-            x: Pt(x as f32),
-            y: Pt(y as f32),
-        },
-    });
-    doc.current_ops.push(Op::ShowText {
-        items: vec![TextItem::Text(text)],
-    });
-    doc.current_ops.push(Op::EndTextSection);
+        // Each text emission is a self-contained `BT ... ET` block: set
+        // font, position the cursor, show the text, end the block. We
+        // don't try to share font state across calls because that would
+        // require tracking "current font size" in `OpenDoc` and re-
+        // emitting the SetFont op only when it changes — overkill for the
+        // v1 surface, which has no font selector beyond fontSize.
+        let font = PdfFontHandle::Builtin(BuiltinFont::Helvetica);
+        doc.current_ops.push(Op::StartTextSection);
+        doc.current_ops.push(Op::SetFont {
+            font,
+            size: Pt(size),
+        });
+        doc.current_ops.push(Op::SetFillColor {
+            col: Color::Rgb(Rgb {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                icc_profile: None,
+            }),
+        });
+        doc.current_ops.push(Op::SetTextCursor {
+            pos: Point {
+                x: Pt(x as f32),
+                y: Pt(y as f32),
+            },
+        });
+        doc.current_ops.push(Op::ShowText {
+            items: vec![TextItem::Text(text)],
+        });
+        doc.current_ops.push(Op::EndTextSection);
+    }
 }
 
 // ============================================================================
@@ -276,7 +279,7 @@ pub unsafe extern "C" fn js_pdf_add_text(
 ///
 /// Draws a single straight line in black with the default 1pt stroke
 /// width. Coordinates: bottom-left origin, PDF points.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_pdf_add_line(handle: i64, x1: f64, y1: f64, x2: f64, y2: f64) {
     let mut guard = match state().lock() {
         Ok(g) => g,
@@ -328,7 +331,7 @@ pub unsafe extern "C" fn js_pdf_add_line(handle: i64, x1: f64, y1: f64, x2: f64,
 /// with the same dimensions. No-op when the current page has no ops
 /// yet (so calling `createPdf` immediately followed by `pdfNewPage`
 /// doesn't emit a blank page).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_pdf_new_page(handle: i64) {
     let mut guard = match state().lock() {
         Ok(g) => g,
@@ -351,7 +354,7 @@ pub unsafe extern "C" fn js_pdf_new_page(handle: i64) {
 /// serialize warnings) are logged but not raised — the v1 surface
 /// returns `void`, so failure modes are best-effort observable via
 /// stderr.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_pdf_save(handle: i64) {
     let mut doc = {
         let mut guard = match state().lock() {

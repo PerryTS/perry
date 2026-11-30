@@ -9,7 +9,7 @@ use perry_ffi::turnloop_net as tl;
 use perry_ffi::{JsThis, JsValue, RawClosureHeader, TransientRootScope, TransientRootedNanbox};
 use std::net::{IpAddr, SocketAddr, SocketAddrV6};
 
-extern "C" {
+unsafe extern "C" {
     fn js_runtime_describe_received(value: f64) -> f64;
     fn js_jsvalue_to_string(value: f64) -> i64;
     fn js_is_truthy(value: f64) -> i32;
@@ -314,53 +314,55 @@ unsafe extern "C" fn answer(
     address: f64,
     family: f64,
 ) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    let host = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
-    let port = perry_ffi::closure_capture_f64(closure, 2) as u16;
-    let timeout = perry_ffi::closure_capture_f64(closure, 3);
-    let wanted = if timeout >= 0.0 {
-        Wanted::All(timeout as u32)
-    } else {
-        Wanted::One(0)
-    };
-    let attempt = Attempt {
-        owner,
-        token: scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 4)),
-    };
-    let err = scope.root_nanbox(err);
-    let address = scope.root_nanbox(address);
-    let family = scope.root_nanbox(family);
-    let host_text = string(host.get()).unwrap_or_default();
-    if let Wanted::All(_) = wanted {
-        answer_all(
-            &scope,
-            &attempt,
-            &host,
-            &host_text,
-            port,
-            wanted,
-            &err,
-            address.get(),
-        );
-    } else {
-        events::emit(
-            attempt.owner.get(),
-            "lookup",
-            &[err.get(), address.get(), family.get(), host.get()],
-        );
-        if !attempt.current() {
-            return undefined();
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let host = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
+        let port = perry_ffi::closure_capture_f64(closure, 2) as u16;
+        let timeout = perry_ffi::closure_capture_f64(closure, 3);
+        let wanted = if timeout >= 0.0 {
+            Wanted::All(timeout as u32)
+        } else {
+            Wanted::One(0)
+        };
+        let attempt = Attempt {
+            owner,
+            token: scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 4)),
+        };
+        let err = scope.root_nanbox(err);
+        let address = scope.root_nanbox(address);
+        let family = scope.root_nanbox(family);
+        let host_text = string(host.get()).unwrap_or_default();
+        if let Wanted::All(_) = wanted {
+            answer_all(
+                &scope,
+                &attempt,
+                &host,
+                &host_text,
+                port,
+                wanted,
+                &err,
+                address.get(),
+            );
+        } else {
+            events::emit(
+                attempt.owner.get(),
+                "lookup",
+                &[err.get(), address.get(), family.get(), host.get()],
+            );
+            if !attempt.current() {
+                return undefined();
+            }
+            if js_is_truthy(err.get()) != 0 {
+                attempt.fail(err.get());
+            } else if let Some(problem) = invalid(address.get(), family.get(), &host_text, port) {
+                attempt.fail(problem);
+            } else if let Some(endpoint) = endpoint(address.get(), port) {
+                connect(attempt.owner.get(), &[endpoint], wanted);
+            }
         }
-        if js_is_truthy(err.get()) != 0 {
-            attempt.fail(err.get());
-        } else if let Some(problem) = invalid(address.get(), family.get(), &host_text, port) {
-            attempt.fail(problem);
-        } else if let Some(endpoint) = endpoint(address.get(), port) {
-            connect(attempt.owner.get(), &[endpoint], wanted);
-        }
+        undefined()
     }
-    undefined()
 }
 
 /// The `connect` a lookup answers, named by its [`CONNECTION`] token. A late
@@ -551,22 +553,24 @@ fn connect(owner: f64, endpoints: &[SocketAddr], wanted: Wanted) {
 }
 
 unsafe extern "C" fn attempt_tick(closure: *const RawClosureHeader, _: JsThis) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    let token = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
-    let address = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 2));
-    if is_current(owner.get(), token.get()) {
-        events::emit(
-            owner.get(),
-            "connectionAttempt",
-            &[
-                address.get(),
-                perry_ffi::closure_capture_f64(closure, 3),
-                perry_ffi::closure_capture_f64(closure, 4),
-            ],
-        );
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let token = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
+        let address = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 2));
+        if is_current(owner.get(), token.get()) {
+            events::emit(
+                owner.get(),
+                "connectionAttempt",
+                &[
+                    address.get(),
+                    perry_ffi::closure_capture_f64(closure, 3),
+                    perry_ffi::closure_capture_f64(closure, 4),
+                ],
+            );
+        }
+        undefined()
     }
-    undefined()
 }
 
 /// An IP host's attempt, reported on the next tick as Node's `internalConnect`
@@ -816,14 +820,16 @@ fn connecting(owner: f64) -> bool {
 }
 
 unsafe extern "C" fn fail_tick(closure: *const RawClosureHeader, _: JsThis) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-    let err = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
-    let token = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 2));
-    if is_current(owner.get(), token.get()) {
-        socket::destroy(owner.get(), err.get());
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let err = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
+        let token = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 2));
+        if is_current(owner.get(), token.get()) {
+            socket::destroy(owner.get(), err.get());
+        }
+        undefined()
     }
-    undefined()
 }
 
 /// V8's message for destructuring `addresses[0]` of an empty answer, or

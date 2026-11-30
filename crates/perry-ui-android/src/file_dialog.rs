@@ -2,7 +2,7 @@ use crate::callback;
 use crate::jni_bridge;
 use jni::JValue;
 
-extern "C" {
+unsafe extern "C" {
     fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
     fn js_nanbox_string(ptr: i64) -> f64;
 }
@@ -28,7 +28,7 @@ pub fn open_dialog(cb: f64) {
 
 /// JNI entry point: called from Java when a file is selected.
 /// Receives the file content as a Java String (or null if cancelled).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_perry_app_PerryBridge_nativeFileDialogResult(
     mut env: jni::EnvUnowned,
     _class: jni::objects::JClass,

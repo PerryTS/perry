@@ -88,6 +88,7 @@
 //! one `await` site without juggling `try`/`catch` and
 //! `.then(onFulfilled, onRejected)` branches. The bcrypt / argon2
 //! / google-auth wrappers follow the same convention.
+#![deny(unsafe_op_in_unsafe_fn)]
 
 use perry_ffi::{read_string, spawn_blocking, JsPromise, JsString, StringHeader};
 
@@ -377,28 +378,32 @@ mod platform {
 /// `StringHeader`. The runtime guarantees this when it dispatches
 /// `NA_STR` args.
 unsafe fn str_arg_to_owned(ptr: *const StringHeader) -> String {
-    let handle = JsString::from_raw(ptr as *mut StringHeader);
-    read_string(handle).map(str::to_owned).unwrap_or_default()
+    unsafe {
+        let handle = JsString::from_raw(ptr as *mut StringHeader);
+        read_string(handle).map(str::to_owned).unwrap_or_default()
+    }
 }
 
 /// `js_ads_interstitial_load(unitId)` — preload an interstitial
 /// against `unitId`. Resolves to a JSON-stringified
 /// `AdLoadResult`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ads_interstitial_load(
     unit_id: *const StringHeader,
 ) -> *mut perry_ffi::Promise {
-    let unit_id = str_arg_to_owned(unit_id);
-    let promise = JsPromise::new();
-    let raw = promise.as_raw();
-    platform::interstitial_load(promise, unit_id);
-    raw
+    unsafe {
+        let unit_id = str_arg_to_owned(unit_id);
+        let promise = JsPromise::new();
+        let raw = promise.as_raw();
+        platform::interstitial_load(promise, unit_id);
+        raw
+    }
 }
 
 /// `js_ads_interstitial_show()` — present the previously-loaded
 /// interstitial. Resolves to a JSON-stringified
 /// `AdShowResult` (interstitial variant).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ads_interstitial_show() -> *mut perry_ffi::Promise {
     let promise = JsPromise::new();
     let raw = promise.as_raw();
@@ -407,22 +412,24 @@ pub extern "C" fn js_ads_interstitial_show() -> *mut perry_ffi::Promise {
 }
 
 /// `js_ads_rewarded_load(unitId)` — preload a rewarded ad.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ads_rewarded_load(
     unit_id: *const StringHeader,
 ) -> *mut perry_ffi::Promise {
-    let unit_id = str_arg_to_owned(unit_id);
-    let promise = JsPromise::new();
-    let raw = promise.as_raw();
-    platform::rewarded_load(promise, unit_id);
-    raw
+    unsafe {
+        let unit_id = str_arg_to_owned(unit_id);
+        let promise = JsPromise::new();
+        let raw = promise.as_raw();
+        platform::rewarded_load(promise, unit_id);
+        raw
+    }
 }
 
 /// `js_ads_rewarded_show()` — present the previously-loaded
 /// rewarded ad. Resolves to a JSON-stringified `AdShowResult`
 /// (rewarded variant — includes optional `amount` / `type` fields
 /// when the user earned the reward).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ads_rewarded_show() -> *mut perry_ffi::Promise {
     let promise = JsPromise::new();
     let raw = promise.as_raw();
@@ -445,14 +452,16 @@ pub extern "C" fn js_ads_rewarded_show() -> *mut perry_ffi::Promise {
 /// so the result NaN-boxes through `NR_F64` codegen without a
 /// pointer-tag detour. Small integer handle IDs round-trip
 /// losslessly through f64 mantissa.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ads_banner_create(
     unit_id: *const StringHeader,
     size_key: *const StringHeader,
 ) -> f64 {
-    let unit_id = str_arg_to_owned(unit_id);
-    let size_key = str_arg_to_owned(size_key);
-    platform::banner_create(unit_id, size_key) as f64
+    unsafe {
+        let unit_id = str_arg_to_owned(unit_id);
+        let size_key = str_arg_to_owned(size_key);
+        platform::banner_create(unit_id, size_key) as f64
+    }
 }
 
 /// `js_ads_banner_destroy(handle)` — release the banner.
@@ -460,7 +469,7 @@ pub unsafe extern "C" fn js_ads_banner_create(
 /// Arg type is `f64` (matches the codegen `NA_F64` calling
 /// convention for `number` parameters). We narrow to `i64` for
 /// the handle-table lookup.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ads_banner_destroy(handle: f64) {
     platform::banner_destroy(handle as i64);
 }
@@ -474,7 +483,7 @@ pub extern "C" fn js_ads_banner_destroy(handle: f64) {
 /// (`ConsentInformation`/`ConsentForm`). The result `status` is one of
 /// `"authorized"` / `"denied"` / `"not-determined"` / `"restricted"`.
 /// Call this before loading ads so requests honour GDPR / ATT.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ads_request_consent() -> *mut perry_ffi::Promise {
     let promise = JsPromise::new();
     let raw = promise.as_raw();

@@ -28,17 +28,19 @@ const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 type HttpDispatchFn =
     unsafe extern "C" fn(*const u8, usize, *const u8, usize, *const f64, usize) -> f64;
 
-extern "C" {
+unsafe extern "C" {
     fn js_set_native_http_dispatch(f: HttpDispatchFn);
     fn js_nm_install_http();
 }
 
 /// Install the runtime's http dispatch bucket together with this crate's
 /// export dispatcher, so the first value-form call already has a provider.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_nm_install() {
-    js_set_native_http_dispatch(js_ext_http_native_dispatch);
-    js_nm_install_http();
+    unsafe {
+        js_set_native_http_dispatch(js_ext_http_native_dispatch);
+        js_nm_install_http();
+    }
 }
 
 /// The caller's argument buffer. Slots are re-read at each use rather than
@@ -52,10 +54,12 @@ struct Args {
 
 impl Args {
     unsafe fn get(self, n: usize) -> f64 {
-        if n < self.len {
-            *self.ptr.add(n)
-        } else {
-            f64::from_bits(TAG_UNDEFINED)
+        unsafe {
+            if n < self.len {
+                *self.ptr.add(n)
+            } else {
+                f64::from_bits(TAG_UNDEFINED)
+            }
         }
     }
 }
@@ -73,23 +77,25 @@ fn handle_value(handle: i64) -> f64 {
 /// first non-closure argument lost `(url, options, callback)` and treated
 /// WHATWG URL objects as plain option bags.
 unsafe fn client_overload(module: &str, method: &str, args: Args) -> i64 {
-    let roots = TransientRootScope::enter();
-    let rooted_args = (0..args.len)
-        .map(|n| roots.root_nanbox(args.get(n)))
-        .collect::<Vec<_>>();
-    let array = roots.root_addr(perry_ffi::js_array_alloc(args.len as u32) as i64);
-    for arg in rooted_args {
-        let _ = perry_ffi::js_array_push(
-            array.get() as *mut ArrayHeader,
-            JsValue::from_bits(arg.get().to_bits()),
-        );
-    }
-    let array = array.get();
-    match (module, method) {
-        ("http", "get") => crate::js_http_get_overload(array),
-        ("http", "request") => crate::js_http_request_overload(array),
-        ("https", "get") => crate::js_https_get_overload(array),
-        _ => crate::js_https_request_overload(array),
+    unsafe {
+        let roots = TransientRootScope::enter();
+        let rooted_args = (0..args.len)
+            .map(|n| roots.root_nanbox(args.get(n)))
+            .collect::<Vec<_>>();
+        let array = roots.root_addr(perry_ffi::js_array_alloc(args.len as u32) as i64);
+        for arg in rooted_args {
+            let _ = perry_ffi::js_array_push(
+                array.get() as *mut ArrayHeader,
+                JsValue::from_bits(arg.get().to_bits()),
+            );
+        }
+        let array = array.get();
+        match (module, method) {
+            ("http", "get") => crate::js_http_get_overload(array),
+            ("http", "request") => crate::js_http_request_overload(array),
+            ("https", "get") => crate::js_https_get_overload(array),
+            _ => crate::js_https_request_overload(array),
+        }
     }
 }
 
@@ -99,25 +105,27 @@ unsafe fn client_overload(module: &str, method: &str, args: Args) -> i64 {
 /// arg is the handler, the remaining object arg is the options — so both
 /// orders work.
 unsafe fn create_server(module: &str, method: &str, args: Args) -> i64 {
-    let mut handler_ptr: i64 = 0;
-    let mut options = f64::from_bits(TAG_UNDEFINED);
-    for n in 0..args.len.min(2) {
-        let arg = args.get(n);
-        if js_value_is_closure(arg.to_bits() as i64) != 0 {
-            handler_ptr = (arg.to_bits() & POINTER_MASK) as i64;
-        } else if JsValue::from_bits(arg.to_bits()).is_pointer() {
-            options = arg;
+    unsafe {
+        let mut handler_ptr: i64 = 0;
+        let mut options = f64::from_bits(TAG_UNDEFINED);
+        for n in 0..args.len.min(2) {
+            let arg = args.get(n);
+            if js_value_is_closure(arg.to_bits() as i64) != 0 {
+                handler_ptr = (arg.to_bits() & POINTER_MASK) as i64;
+            } else if JsValue::from_bits(arg.to_bits()).is_pointer() {
+                options = arg;
+            }
         }
-    }
-    let handler = handle_value(handler_ptr);
-    match module {
-        "http" => super::js_node_http_create_server_with_options(options, handler),
-        "https" => super::js_node_https_create_server(options, handler_ptr),
-        "http2" if method == "createSecureServer" => {
-            super::js_node_http2_create_secure_server(options, handler_ptr)
+        let handler = handle_value(handler_ptr);
+        match module {
+            "http" => super::js_node_http_create_server_with_options(options, handler),
+            "https" => super::js_node_https_create_server(options, handler_ptr),
+            "http2" if method == "createSecureServer" => {
+                super::js_node_http2_create_secure_server(options, handler_ptr)
+            }
+            "http2" => super::js_node_http2_create_server(options, handler),
+            _ => 0,
         }
-        "http2" => super::js_node_http2_create_server(options, handler),
-        _ => 0,
     }
 }
 
@@ -129,7 +137,7 @@ unsafe fn create_server(module: &str, method: &str, args: Args) -> i64 {
 /// # Safety
 /// The name pointers must describe UTF-8 bytes; `args_ptr` must point to
 /// `args_len` NaN-boxed values (or be null when `args_len` is 0).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_native_dispatch(
     module_ptr: *const u8,
     module_len: usize,
@@ -138,56 +146,62 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
     args_ptr: *const f64,
     args_len: usize,
 ) -> f64 {
-    let name = |ptr: *const u8, len: usize| {
-        if ptr.is_null() {
-            ""
-        } else {
-            std::str::from_utf8(std::slice::from_raw_parts(ptr, len)).unwrap_or("")
-        }
-    };
-    let module = name(module_ptr, module_len);
-    let method = name(method_ptr, method_len);
-    // Private cold protocol: select the body once while the runtime builds
-    // the sealed prototype. Calls themselves enter that body directly.
-    if module == "#http-prototype-method-info" {
-        return super::response_methods::info(method);
-    }
-
-    let args = Args {
-        ptr: args_ptr,
-        len: if args_ptr.is_null() { 0 } else { args_len },
-    };
-    let arg = |n: usize| args.get(n);
-    let handle = match (module, method) {
-        ("bun", "serve") => super::bun_server::js_bun_serve(arg(0)),
-        ("http", "OutgoingMessage") => super::js_node_http_outgoing_message_new(),
-        ("http", "IncomingMessage") => super::js_node_http_incoming_message_standalone_new(arg(0)),
-        ("http", "ServerResponse") => super::js_node_http_server_response_standalone_new(arg(0)),
-        // `ServerResponse.call(this, req)` / `super(req)` (perry-runtime's
-        // native_this_alias): `this` becomes the response.
-        ("http", "#ServerResponse.call") => {
-            super::response::server_response_construct_this(arg(0), arg(1))
-        }
-        // `OutgoingMessage.call(this)` / `super()`: node's constructor on
-        // `this`, which carries no native state.
-        ("http", "#OutgoingMessage.call") => {
-            super::response::outgoing_message_construct_this(arg(0))
-        }
-        ("http", "#IncomingMessage.call") => {
-            extern "C" {
-                fn js_node_http_incoming_message_init(this: f64, socket: f64);
+    unsafe {
+        let name = |ptr: *const u8, len: usize| {
+            if ptr.is_null() {
+                ""
+            } else {
+                std::str::from_utf8(std::slice::from_raw_parts(ptr, len)).unwrap_or("")
             }
-            let scope = perry_ffi::TransientRootScope::enter();
-            let receiver = scope.root_nanbox(arg(0));
-            js_node_http_incoming_message_init(receiver.get(), arg(1));
-            (receiver.get().to_bits() & POINTER_MASK) as i64
+        };
+        let module = name(module_ptr, module_len);
+        let method = name(method_ptr, method_len);
+        // Private cold protocol: select the body once while the runtime builds
+        // the sealed prototype. Calls themselves enter that body directly.
+        if module == "#http-prototype-method-info" {
+            return super::response_methods::info(method);
         }
-        ("http" | "https", "get" | "request") => client_overload(module, method, args),
-        ("http", "Agent") => crate::js_http_agent_new(arg(0)),
-        ("https", "Agent") => crate::js_https_agent_new(arg(0)),
-        ("http", "ClientRequest") => crate::js_http_client_request_standalone_new(arg(0)),
-        ("http" | "https" | "http2", _) => create_server(module, method, args),
-        _ => 0,
-    };
-    handle_value(handle)
+
+        let args = Args {
+            ptr: args_ptr,
+            len: if args_ptr.is_null() { 0 } else { args_len },
+        };
+        let arg = |n: usize| args.get(n);
+        let handle = match (module, method) {
+            ("bun", "serve") => super::bun_server::js_bun_serve(arg(0)),
+            ("http", "OutgoingMessage") => super::js_node_http_outgoing_message_new(),
+            ("http", "IncomingMessage") => {
+                super::js_node_http_incoming_message_standalone_new(arg(0))
+            }
+            ("http", "ServerResponse") => {
+                super::js_node_http_server_response_standalone_new(arg(0))
+            }
+            // `ServerResponse.call(this, req)` / `super(req)` (perry-runtime's
+            // native_this_alias): `this` becomes the response.
+            ("http", "#ServerResponse.call") => {
+                super::response::server_response_construct_this(arg(0), arg(1))
+            }
+            // `OutgoingMessage.call(this)` / `super()`: node's constructor on
+            // `this`, which carries no native state.
+            ("http", "#OutgoingMessage.call") => {
+                super::response::outgoing_message_construct_this(arg(0))
+            }
+            ("http", "#IncomingMessage.call") => {
+                unsafe extern "C" {
+                    fn js_node_http_incoming_message_init(this: f64, socket: f64);
+                }
+                let scope = perry_ffi::TransientRootScope::enter();
+                let receiver = scope.root_nanbox(arg(0));
+                js_node_http_incoming_message_init(receiver.get(), arg(1));
+                (receiver.get().to_bits() & POINTER_MASK) as i64
+            }
+            ("http" | "https", "get" | "request") => client_overload(module, method, args),
+            ("http", "Agent") => crate::js_http_agent_new(arg(0)),
+            ("https", "Agent") => crate::js_https_agent_new(arg(0)),
+            ("http", "ClientRequest") => crate::js_http_client_request_standalone_new(arg(0)),
+            ("http" | "https" | "http2", _) => create_server(module, method, args),
+            _ => 0,
+        };
+        handle_value(handle)
+    }
 }

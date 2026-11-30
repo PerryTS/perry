@@ -780,7 +780,7 @@ mod multi_image_memo_tests;
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) fn snap_image_table_sizes() -> [usize; crate::snap_image::format::CLASS_TABLE_COUNT] {
     macro_rules! n {
-        ($f:expr) => {
+        ($f:expr_2021) => {
             $f.read()
                 .unwrap_or_else(|p| p.into_inner())
                 .as_ref()

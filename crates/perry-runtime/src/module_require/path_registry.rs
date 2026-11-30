@@ -1334,7 +1334,7 @@ pub(super) fn key_of_init_addr(addr: usize) -> Option<String> {
         addrs
             .borrow()
             .iter()
-            .find(|(_, &a)| a == addr)
+            .find(|&(_, &a)| a == addr)
             .map(|(k, _)| k.clone())
     })
 }

@@ -64,21 +64,18 @@ impl PatchedBuiltins {
     pub fn new() -> Self {
         Self::default()
     }
-    /// Is anything recorded: a program write, or dynamic code that can name
-    /// the global scope (whose writes the runtime reports: every builtin
-    /// prototype and namespace holder carries a shadow bit, and the direct
-    /// sites under such reach test it — `Pristine(family)` in perry-codegen
-    /// `builtin_proto`, and [`namespace_call_guarded`])?
-    /// MATHC1: the namespace pairs are the facts lowering's and no dynamic
-    /// code reaches the global scope: codegen lowers each pair as ONE arm,
-    /// the one its call site's `IntrinsicCallee` verdict picks, with no
-    /// shadow-bit test. A dynamic-code program keeps the guarded pair.
+    /// MATHC1: the namespace pairs are the facts lowering's: codegen lowers
+    /// each pair as ONE arm, the one its call site's `IntrinsicCallee`
+    /// verdict picks, with no shadow-bit test. Dynamic code writes no
+    /// namespace member (owner rule 2026-11-29), so it changes nothing here.
     pub fn namespace_pairs_by_verdict(&self) -> bool {
-        self.namespace_pairs && !self.dynamic_code_reach.disables_builtin_constants()
+        self.namespace_pairs
     }
+    /// Is anything recorded: a program write, dynamic code that may rebind a
+    /// global function ([`global_function_patched`]), or the facts pairs?
     pub fn is_inert(&self) -> bool {
         self.entries.is_empty()
-            && !self.dynamic_code_reach.disables_builtin_constants()
+            && !self.dynamic_code_reach.rebinds_global_functions()
             && !self.namespace_pairs
     }
 }
@@ -859,14 +856,15 @@ pub fn global_function_patched(name: &str) -> bool {
         && with_set(|s| {
             s.contains(&(GLOBAL_FUNCTION.to_string(), name.to_string()))
                 || s.contains(&(GLOBAL_ANY_KEY.to_string(), ANY_MEMBER.to_string()))
-                || s.dynamic_code_reach.disables_builtin_constants()
+                || s.dynamic_code_reach.rebinds_global_functions()
         })
         .unwrap_or(false)
 }
 
-/// May something the scan cannot name replace a builtin namespace member or
-/// binding: dynamic code that reaches the global scope, or a program store
-/// into the global object under a non-static key ([`GLOBAL_ANY_KEY`])? Then a
+/// May something the scan cannot name replace a builtin namespace binding: a
+/// program store into the global object under a non-static key
+/// ([`GLOBAL_ANY_KEY`])? Dynamic code does not: it writes no builtin namespace
+/// member (owner rule 2026-11-29), so it guards no call. Then a
 /// direct namespace call that binds its intrinsic is guarded by
 /// `Pristine(namespace)`, the shadow bit of the namespace's member holder
 /// (`Expr::NamespacePatched`), and takes the generic call when it is set. The
@@ -878,11 +876,8 @@ pub fn namespace_call_guarded() -> bool {
 /// [`namespace_call_guarded`] without the facts lowering's pairs: what the
 /// syntactic scan alone guards.
 pub fn namespace_call_guarded_by_scan() -> bool {
-    with_set(|s| {
-        s.dynamic_code_reach.disables_builtin_constants()
-            || s.contains(&(GLOBAL_ANY_KEY.to_string(), ANY_MEMBER.to_string()))
-    })
-    .unwrap_or(false)
+    with_set(|s| s.contains(&(GLOBAL_ANY_KEY.to_string(), ANY_MEMBER.to_string())))
+        .unwrap_or(false)
 }
 
 /// Was a method named `member` written onto the prototype of a builtin whose

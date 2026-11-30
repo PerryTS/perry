@@ -103,6 +103,10 @@ pub(crate) fn ensure_gc_scanner_registered() {
     gc_register_mutable_root_scanner_named("perry-ext-http-server", scan_http_server_roots);
     GC_REGISTERED.call_once(|| {
         perry_ffi::agent_post::register_retire_hook(retire_transport_edges);
+        unsafe extern "C" {
+            fn js_register_http_incoming_body_reader(f: unsafe extern "C" fn(f64) -> f64);
+        }
+        unsafe { js_register_http_incoming_body_reader(request::incoming_body_reader) };
         // The pump below walks the server handles every tick (keepalive
         // probe + drain). Index them so that walk costs O(servers), not
         // O(every live handle): each keep-alive connection holds a
@@ -124,7 +128,7 @@ pub(crate) fn ensure_gc_scanner_registered() {
         // `dispatch_ext.rs`.
         crate::server::dispatch_ext::ensure_dispatch_extensions_registered();
         // #13802: `Object.getPrototypeOf(req|res)` for the handles above.
-        extern "C" {
+        unsafe extern "C" {
             fn js_register_http_server_handle_kind_probe(f: extern "C" fn(i64) -> u8);
         }
         unsafe {

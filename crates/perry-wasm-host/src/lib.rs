@@ -10,6 +10,7 @@
 //! (`perry-runtime::webassembly`) never touch a `wasmi::*` type directly.
 //! That keeps the wasmi version surface small and lets us swap engines
 //! (wasmtime, etc.) behind the same shape later.
+#![deny(unsafe_op_in_unsafe_fn)]
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -742,7 +743,7 @@ fn capture_err(out_err: *mut *mut c_char, e: WasmHostError) {
     unsafe { *out_err = cs.into_raw() };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_string_free(s: *mut c_char) {
     if !s.is_null() {
         unsafe {
@@ -751,7 +752,7 @@ pub extern "C" fn perry_wasm_host_string_free(s: *mut c_char) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_validate(bytes: *const u8, len: usize) -> i32 {
     if bytes.is_null() {
         return 0;
@@ -767,7 +768,7 @@ pub extern "C" fn perry_wasm_host_validate(bytes: *const u8, len: usize) -> i32 
 /// Compile bytes to an opaque module handle. Returns NULL on error and writes
 /// a heap-allocated error message into `*out_err`. Caller frees the message
 /// via `perry_wasm_host_string_free`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_module_new(
     bytes: *const u8,
     len: usize,
@@ -787,7 +788,7 @@ pub extern "C" fn perry_wasm_host_module_new(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_module_drop(module: *mut WasmModuleHandle) {
     if !module.is_null() {
         unsafe { drop(Box::from_raw(module)) };
@@ -821,7 +822,7 @@ fn extern_kind_label(kind: u8) -> &'static str {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_module_exports_len(module: *mut WasmModuleHandle) -> usize {
     if module.is_null() {
         return 0;
@@ -830,7 +831,7 @@ pub extern "C" fn perry_wasm_host_module_exports_len(module: *mut WasmModuleHand
     module.0.module.exports().count()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_module_export_at(
     module: *mut WasmModuleHandle,
     index: usize,
@@ -876,7 +877,7 @@ fn val_from_kind_bits(kind: u8, bits: u64) -> Val {
 
 /// Return the declared parameter count for a function export. `usize::MAX`
 /// denotes either a non-function export or an invalid module/index.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_module_export_func_arity(
     module: *mut WasmModuleHandle,
     index: usize,
@@ -893,7 +894,7 @@ pub extern "C" fn perry_wasm_host_module_export_func_arity(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_module_imports_len(module: *mut WasmModuleHandle) -> usize {
     if module.is_null() {
         return 0;
@@ -902,7 +903,7 @@ pub extern "C" fn perry_wasm_host_module_imports_len(module: *mut WasmModuleHand
     module.0.module.imports().len()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_module_import_at(
     module: *mut WasmModuleHandle,
     index: usize,
@@ -945,7 +946,7 @@ fn utf8_arg<'a>(ptr: *const c_char, len: usize) -> Option<&'a str> {
     std::str::from_utf8(bytes).ok()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_module_custom_sections_len(
     module: *mut WasmModuleHandle,
     name: *const c_char,
@@ -966,7 +967,7 @@ pub extern "C" fn perry_wasm_host_module_custom_sections_len(
         .count()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_module_custom_section_at(
     module: *mut WasmModuleHandle,
     name: *const c_char,
@@ -999,7 +1000,7 @@ pub extern "C" fn perry_wasm_host_module_custom_section_at(
     1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_instance_new(
     module: *mut WasmModuleHandle,
     import_callback: Option<WasmImportCallback>,
@@ -1026,7 +1027,7 @@ pub extern "C" fn perry_wasm_host_instance_new(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_instance_set_import_context(
     inst: *mut WasmInstanceHandle,
     import_context: u64,
@@ -1038,12 +1039,12 @@ pub extern "C" fn perry_wasm_host_instance_set_import_context(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_instance_import_context(inst: *mut WasmInstanceHandle) -> u64 {
     unsafe { inst.as_ref() }.map_or(0, |inst| inst.inner.import_context.load(Ordering::Relaxed))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_instance_drop(inst: *mut WasmInstanceHandle) {
     if !inst.is_null() {
         unsafe { drop(Box::from_raw(inst)) };
@@ -1059,7 +1060,7 @@ pub(crate) fn extern_from_handle(handle: *mut c_void) -> Option<Extern> {
 }
 
 /// Release an opaque external handle after its JavaScript wrapper dies.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_extern_drop(handle: *mut c_void) {
     if !handle.is_null() {
         unsafe { drop(Box::from_raw(handle as *mut WasmExternHandle)) };
@@ -1069,7 +1070,7 @@ pub extern "C" fn perry_wasm_host_extern_drop(handle: *mut c_void) {
 mod externals;
 
 /// Return the byte length of the exported `memory`, or zero when absent.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_instance_memory_len(inst: *mut WasmInstanceHandle) -> usize {
     let Some(inst) = (unsafe { inst.as_ref() }) else {
         return 0;
@@ -1098,7 +1099,7 @@ pub extern "C" fn perry_wasm_host_instance_memory_len(inst: *mut WasmInstanceHan
 /// MUTATING re-entry has to be deferred (see `ACTIVE_INSTANCE_TABLES`).
 ///
 /// Returns null with `*out_len == 0` when the instance exports no memory.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_instance_memory_span(
     inst: *mut WasmInstanceHandle,
     out_len: *mut usize,
@@ -1119,7 +1120,7 @@ pub extern "C" fn perry_wasm_host_instance_memory_span(
 }
 
 /// Copy the exported `memory` into caller-provided storage.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_instance_memory_copy(
     inst: *mut WasmInstanceHandle,
     out: *mut u8,
@@ -1143,7 +1144,7 @@ pub extern "C" fn perry_wasm_host_instance_memory_copy(
 /// Copy caller-provided bytes into the exported `memory`. This keeps the
 /// wasmi allocation coherent with writes made through the JavaScript-facing
 /// `memory.buffer` between exported function calls.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_instance_memory_write(
     inst: *mut WasmInstanceHandle,
     data: *const u8,
@@ -1247,7 +1248,7 @@ fn call_export_c_abi(
 
 /// Call an export previously resolved by
 /// [`perry_wasm_host_instance_export_handle`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn perry_wasm_host_call_export_by_handle(
     inst: *mut WasmInstanceHandle,
@@ -1285,7 +1286,7 @@ pub extern "C" fn perry_wasm_host_call_export_by_handle(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn perry_wasm_host_call_export(
     inst: *mut WasmInstanceHandle,
@@ -1530,20 +1531,22 @@ mod tests {
         result_bits: *mut u64,
         result_count: usize,
     ) -> i32 {
-        assert_eq!(arg_count, 1);
-        assert_eq!(result_count, 1);
-        let offset = *arg_bits as u32 as usize;
-        let inst = context as *mut WasmInstanceHandle;
-        let mut len = 0usize;
-        let ptr = perry_wasm_host_instance_memory_span(inst, &mut len);
-        assert!(!ptr.is_null());
-        assert_eq!(len, 131072, "the re-read span sees the grow that just ran");
-        assert!(offset < len, "the grown tail is inside the re-read span");
-        // Write through the re-read span exactly as a JS import handler would
-        // through `memory.buffer`; the caller checks wasm can read it back.
-        *ptr.add(offset) = 42;
-        *result_bits = len as u32 as u64;
-        1
+        unsafe {
+            assert_eq!(arg_count, 1);
+            assert_eq!(result_count, 1);
+            let offset = *arg_bits as u32 as usize;
+            let inst = context as *mut WasmInstanceHandle;
+            let mut len = 0usize;
+            let ptr = perry_wasm_host_instance_memory_span(inst, &mut len);
+            assert!(!ptr.is_null());
+            assert_eq!(len, 131072, "the re-read span sees the grow that just ran");
+            assert!(offset < len, "the grown tail is inside the re-read span");
+            // Write through the re-read span exactly as a JS import handler would
+            // through `memory.buffer`; the caller checks wasm can read it back.
+            *ptr.add(offset) = 42;
+            *result_bits = len as u32 as u64;
+            1
+        }
     }
 
     #[test]
@@ -1905,13 +1908,15 @@ mod tests {
         result_bits: *mut u64,
         result_count: usize,
     ) -> i32 {
-        assert_eq!(std::slice::from_raw_parts(module, module_len), b"env");
-        assert_eq!(std::slice::from_raw_parts(name, name_len), b"f");
-        assert_eq!(arg_count, 0);
-        assert_eq!(result_count, 1);
-        assert_eq!(*result_kinds, WASM_VAL_KIND_F64);
-        *result_bits = f64::from_bits(context).to_bits();
-        1
+        unsafe {
+            assert_eq!(std::slice::from_raw_parts(module, module_len), b"env");
+            assert_eq!(std::slice::from_raw_parts(name, name_len), b"f");
+            assert_eq!(arg_count, 0);
+            assert_eq!(result_count, 1);
+            assert_eq!(*result_kinds, WASM_VAL_KIND_F64);
+            *result_bits = f64::from_bits(context).to_bits();
+            1
+        }
     }
 
     #[test]

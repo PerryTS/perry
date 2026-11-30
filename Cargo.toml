@@ -375,7 +375,7 @@ codegen-units = 1
 
 [workspace.package]
 version = "0.5.1663"
-edition = "2021"
+edition = "2024"
 license = "MIT"
 repository = "https://github.com/PerryTS/perry"
 
@@ -385,6 +385,12 @@ repository = "https://github.com/PerryTS/perry"
 # lints in here once the codebase is clean for them.
 [workspace.lints.rust]
 non_ascii_idents = "deny"
+# Edition 2024 warns on unsafe operations in an `unsafe fn` body without an
+# inner `unsafe {}`. Crates migrate one at a time: a clean crate declares
+# `#![deny(unsafe_op_in_unsafe_fn)]` at its root (Cargo does not allow a crate
+# to add entries next to `[lints] workspace = true`), and this allow goes once
+# every crate is clean.
+unsafe_op_in_unsafe_fn = "allow"
 
 [workspace.lints.clippy]
 dbg_macro = "deny"

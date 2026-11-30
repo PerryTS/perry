@@ -26,7 +26,7 @@ pub(super) fn throw_invalid_index(index: f64) -> ! {
 }
 
 /// `arr.toReversed()` — return a new reversed copy (immutable)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_to_reversed(arr: *const ArrayHeader) -> *mut ArrayHeader {
     // #3148/#2879/#8096: %TypedArray% receiver — reverse over element-typed
     // storage. Asked BEFORE `clean_arr_ptr` for the reason
@@ -83,7 +83,7 @@ pub extern "C" fn js_array_to_reversed(arr: *const ArrayHeader) -> *mut ArrayHea
 }
 
 /// `arr.toSorted()` — return a new sorted copy (default string sort, immutable)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_to_sorted_default(arr: *const ArrayHeader) -> *mut ArrayHeader {
     // #3148/#2879/#8096: %TypedArray% receiver — sort over element-typed
     // storage. Asked BEFORE `clean_arr_ptr` for the reason
@@ -146,7 +146,7 @@ pub extern "C" fn js_array_to_sorted_default(arr: *const ArrayHeader) -> *mut Ar
 }
 
 /// `arr.toSorted(comparator)` — return a new sorted copy with comparator (immutable)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_to_sorted_with_comparator(
     arr: *const ArrayHeader,
     comparator: *const ClosureHeader,
@@ -218,7 +218,7 @@ pub extern "C" fn js_array_to_sorted_with_comparator(
 }
 
 /// `arr.toSpliced(start, deleteCount, ...items)` — return a new array with splice applied (immutable)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_to_spliced(
     arr: *const ArrayHeader,
     start: f64,
@@ -334,7 +334,7 @@ pub extern "C" fn js_array_to_spliced(
 }
 
 /// `arr.with(index, value)` — return a new array with one element replaced (immutable)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_with(
     arr: *const ArrayHeader,
     index: f64,
@@ -413,7 +413,7 @@ pub extern "C" fn js_array_with(
 }
 
 /// `arr.copyWithin(target, start, end?)` — copy a sequence of elements within the array (in-place)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_copy_within(
     arr: *mut ArrayHeader,
     target: f64,
@@ -647,7 +647,7 @@ fn copy_within_has_property(receiver: f64, index: i64) -> bool {
 /// This keeps the original `this` value rather than materializing an Array:
 /// the spec mutates the receiver's indexed properties and returns that same
 /// receiver after ToObject coercion.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_copy_within_value(
     receiver: f64,
     target: f64,
@@ -728,7 +728,7 @@ pub extern "C" fn js_array_copy_within_value(
 /// dense helper (mirroring the dynamic-dispatch #2802 arm); everything else —
 /// Proxy / array-like object / primitive — runs [`js_array_copy_within_value`],
 /// which ToObject-throws on nullish receivers and trap-routes proxies.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_copy_within(
     recv: f64,
     target: f64,

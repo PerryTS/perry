@@ -658,7 +658,7 @@ fn ensure_stdin_listeners_provider_registered() {
     use std::sync::Once;
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        extern "C" {
+        unsafe extern "C" {
             fn js_register_stdin_listeners_provider(f: extern "C" fn(*const u8, usize) -> f64);
             fn js_register_stdin_listener_ops(
                 on: extern "C" fn(*const u8, usize, i64, i32),
@@ -679,7 +679,7 @@ fn ensure_stdin_listeners_provider_registered() {
     // the runtime fallback lists. Adopt them before fd-0's already-buffered
     // bytes are handed to `stdin_reader_data`, preserving both ownership and
     // event order.
-    extern "C" {
+    unsafe extern "C" {
         fn js_migrate_stdin_listeners_to_provider();
     }
     unsafe {
@@ -688,7 +688,7 @@ fn ensure_stdin_listeners_provider_registered() {
 
     static READER_CONSUMER_ONCE: Once = Once::new();
     READER_CONSUMER_ONCE.call_once(|| {
-        extern "C" {
+        unsafe extern "C" {
             fn js_register_stdin_reader_consumer(
                 on_data: extern "C" fn(*const u8, usize),
                 on_eof: extern "C" fn(),
@@ -1098,7 +1098,7 @@ extern "C" fn readline_aiter_self(
 /// `rl.iterator()` / `rl[Symbol.asyncIterator]()` — build the async iterator
 /// object backing `for await (const line of rl)`. Lines from the interface's
 /// input stream feed this iterator (see `deliver_async_iter_line`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_iterator(handle: i64) -> i64 {
     // The interface state this iterator feeds holds NaN-boxed stream values
     // and a raw pending-promise pointer — make sure the moving collector
@@ -1358,7 +1358,7 @@ use raw_mode::termios_impl;
 /// pointing at an interface handle. Explicit Node stream inputs are
 /// wired through their data/end events; the legacy no-options path keeps
 /// the stdin-backed singleton behavior.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_create_interface(opts: f64) -> i64 {
     // The interface state stores NaN-boxed input/output stream values the
     // moving collector must rewrite even if `question`/`on` are never
@@ -1383,7 +1383,7 @@ pub extern "C" fn js_readline_create_interface(opts: f64) -> i64 {
 /// rl.question(prompt, callback) — write `prompt` to stdout (no
 /// trailing newline) and register `callback` as a one-shot to fire with
 /// the next line read.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_question(
     handle: i64,
     prompt_ptr: *const StringHeader,
@@ -1418,7 +1418,7 @@ pub extern "C" fn js_readline_question(
 
 /// rl.on(event, callback) — register a persistent callback for the
 /// `'line'` or `'close'` event.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_on(
     handle: i64,
     event_ptr: *const StringHeader,
@@ -1499,7 +1499,7 @@ pub extern "C" fn js_readline_on(
 
 /// rl.close() — synchronously pause the input and fire the close callback,
 /// matching Node's `Interface.close()` semantics.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_close(_handle: i64) -> f64 {
     match with_interface(_handle, |state| state.uses_custom_stream) {
         Some(true) => {
@@ -1536,7 +1536,7 @@ pub extern "C" fn js_readline_close(_handle: i64) -> f64 {
     undefined()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_pause(handle: i64) -> i64 {
     match with_interface(handle, |state| (state.uses_custom_stream, state.input)) {
         Some((true, input)) => {
@@ -1555,7 +1555,7 @@ pub extern "C" fn js_readline_pause(handle: i64) -> i64 {
     handle
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_resume(handle: i64) -> i64 {
     match with_interface(handle, |state| (state.uses_custom_stream, state.input)) {
         Some((true, input)) => {
@@ -1575,7 +1575,7 @@ pub extern "C" fn js_readline_resume(handle: i64) -> i64 {
     handle
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_prompt(handle: i64) -> f64 {
     // Write outside the interface borrow: `call_write_value` can run a JS
     // `write` method that re-enters the interface (RefCell) or allocates
@@ -1590,7 +1590,7 @@ pub extern "C" fn js_readline_prompt(handle: i64) -> f64 {
     undefined()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_set_prompt(handle: i64, prompt_ptr: *const StringHeader) -> f64 {
     let prompt = string_header_to_string(prompt_ptr);
     with_interface_mut(handle, |state| {
@@ -1599,13 +1599,13 @@ pub extern "C" fn js_readline_set_prompt(handle: i64, prompt_ptr: *const StringH
     undefined()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_get_prompt(handle: i64) -> *mut StringHeader {
     let prompt = with_interface(handle, |state| state.prompt.clone()).unwrap_or_default();
     js_string_from_bytes(prompt.as_ptr(), prompt.len() as u32)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_write(handle: i64, chunk: f64) -> f64 {
     let text = value_to_string(chunk);
     // Node's Interface.write() writes the chunk to the output stream; this
@@ -1621,7 +1621,7 @@ pub extern "C" fn js_readline_write(handle: i64, chunk: f64) -> f64 {
     undefined()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_get_cursor_pos(handle: i64) -> i64 {
     let (cols, rows) =
         with_interface(handle, |state| (state.cursor_cols, state.cursor_rows)).unwrap_or((0, 0));
@@ -1635,13 +1635,13 @@ pub extern "C" fn js_readline_get_cursor_pos(handle: i64) -> i64 {
     obj as i64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_line(handle: i64) -> *mut StringHeader {
     let line = with_interface(handle, |state| state.line.clone()).unwrap_or_default();
     js_string_from_bytes(line.as_ptr(), line.len() as u32)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_terminal(handle: i64) -> f64 {
     bool_to_f64(with_interface(handle, |state| state.terminal).unwrap_or(false))
 }
@@ -1655,7 +1655,7 @@ pub extern "C" fn js_readline_terminal(handle: i64) -> f64 {
 /// `js_is_truthy` semantics (any value other than false/null/undefined/0
 /// counts as enable). Returns the stdin handle (Node returns the
 /// ReadStream itself for chaining).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_set_raw_mode(enabled: f64) -> f64 {
     ensure_stdin_listeners_provider_registered();
     if STDIN_DESTROYED.load(Ordering::Acquire) {
@@ -1682,7 +1682,7 @@ pub extern "C" fn js_readline_set_raw_mode(enabled: f64) -> f64 {
 /// stdin events. Supported events: "data" (raw byte chunk as a string),
 /// "keypress" (parsed key info — see below), "end" (alias for the
 /// readline 'close' event since Node fires 'end' on stdin EOF).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_stdin_on(event_ptr: *const StringHeader, callback: i64) -> f64 {
     // This is the extern codegen lowers `process.stdin.on(...)` to directly
     // (bypassing stdin_on_op) — the listener lists it fills are GC roots the
@@ -1743,7 +1743,7 @@ pub extern "C" fn js_readline_stdin_on(event_ptr: *const StringHeader, callback:
     undefined()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_stdin_remove_listener(
     event_ptr: *const StringHeader,
     callback: i64,
@@ -1784,14 +1784,14 @@ pub extern "C" fn js_readline_stdin_remove_listener(
     perry_runtime::value::js_nanbox_handle(STDIN_READLINE_HANDLE)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_stdin_pause() -> f64 {
     STDIN_PAUSED.store(true, Ordering::Release);
     perry_runtime::os::note_process_stdin_paused();
     perry_runtime::value::js_nanbox_handle(STDIN_READLINE_HANDLE)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_stdin_resume() -> f64 {
     if !STDIN_DESTROYED.load(Ordering::Acquire) {
         STDIN_PAUSED.store(false, Ordering::Release);
@@ -1802,13 +1802,13 @@ pub extern "C" fn js_readline_stdin_resume() -> f64 {
     perry_runtime::value::js_nanbox_handle(STDIN_READLINE_HANDLE)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_stdin_unref() -> f64 {
     STDIN_REFED.store(false, Ordering::Release);
     perry_runtime::value::js_nanbox_handle(STDIN_READLINE_HANDLE)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_stdin_ref() -> f64 {
     if !STDIN_DESTROYED.load(Ordering::Acquire) {
         STDIN_REFED.store(true, Ordering::Release);
@@ -1816,7 +1816,7 @@ pub extern "C" fn js_readline_stdin_ref() -> f64 {
     perry_runtime::value::js_nanbox_handle(STDIN_READLINE_HANDLE)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_stdin_destroy() -> f64 {
     STDIN_DESTROYED.store(true, Ordering::Release);
     STDIN_REFED.store(false, Ordering::Release);

@@ -24,7 +24,7 @@
 /// changes, relinks of a family prototype) and by the marked-prototype
 /// funnels (`proto_validity::note_object_shape_stamped` /
 /// `note_object_own_keys_changed`, `builtin_proto::note_prototype_value_store`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static PERRY_INTERP_PROTO_WRITTEN: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);
 

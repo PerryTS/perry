@@ -13,14 +13,16 @@ use perry_runtime::{js_string_from_bytes, StringHeader};
 /// `i64` over the FFI). The codegen extracts the heap pointer via
 /// `js_get_string_pointer_unified` for `UiArgKind::Str` args.
 unsafe fn extract_str(ptr_val: i64) -> Option<String> {
-    if ptr_val == 0 || (ptr_val as usize) < 0x1000 {
-        return None;
+    unsafe {
+        if ptr_val == 0 || (ptr_val as usize) < 0x1000 {
+            return None;
+        }
+        let ptr = ptr_val as *const StringHeader;
+        let len = (*ptr).byte_len as usize;
+        let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
+        let bytes = std::slice::from_raw_parts(data, len);
+        std::str::from_utf8(bytes).ok().map(|s| s.to_string())
     }
-    let ptr = ptr_val as *const StringHeader;
-    let len = (*ptr).byte_len as usize;
-    let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-    let bytes = std::slice::from_raw_parts(data, len);
-    std::str::from_utf8(bytes).ok().map(|s| s.to_string())
 }
 
 fn alloc_string(s: &str) -> *mut StringHeader {
@@ -36,7 +38,7 @@ fn alloc_string(s: &str) -> *mut StringHeader {
 /// Linux: honors `$APPIMAGE` when set (the AppImage runtime points
 /// `current_exe()` inside the squashfs mount, which is read-only — the real
 /// target to replace is the AppImage file itself).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_get_exe_path() -> *mut StringHeader {
     // AppImage detection (Linux): $APPIMAGE points at the actual file on disk.
     if let Ok(app_image) = std::env::var("APPIMAGE") {
@@ -69,7 +71,7 @@ pub extern "C" fn perry_updater_get_exe_path() -> *mut StringHeader {
 }
 
 /// Sibling backup path: `<exe>.prev` (or `<bundle>.app.prev` on macOS).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_get_backup_path() -> *mut StringHeader {
     let p = perry_updater_get_exe_path();
     if p.is_null() {
@@ -97,7 +99,7 @@ pub extern "C" fn perry_updater_get_backup_path() -> *mut StringHeader {
 /// back to the basename of the running exe. Apps that ship the updater
 /// SHOULD set `PERRY_APP_ID` at compile/launch time so the path is stable
 /// across renames.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_get_sentinel_path() -> *mut StringHeader {
     let app = app_id();
 
@@ -157,7 +159,7 @@ fn app_id() -> String {
 /// This is namespace atomicity, not power-loss durability or a snapshot of
 /// concurrently modified bundles. See the updater guide for recovery states.
 /// Returns 1 after publication, even if subsequent cleanup fails, or 0 on error.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_install(staged_path_val: i64, target_path_val: i64) -> i64 {
     let staged = match unsafe { extract_str(staged_path_val) } {
         Some(s) => s,
@@ -237,7 +239,7 @@ where
 
 /// Restore a completed backup without first removing the live target.
 /// Windows and uncertified directory protocols return 0 without mutation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_perform_rollback(target_path_val: i64) -> i64 {
     let target = match unsafe { extract_str(target_path_val) } {
         Some(s) => s,
@@ -485,7 +487,7 @@ fn remove_path(p: &str) -> std::io::Result<()> {
 /// runtime exposes a NaN-boxed array reader here. For most autoupdate flows
 /// the relaunched binary does not need extra args (it inspects its own
 /// sentinel file at startup).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_relaunch(exe_path_val: i64) -> f64 {
     let exe = match unsafe { extract_str(exe_path_val) } {
         Some(s) => s,

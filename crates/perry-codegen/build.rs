@@ -51,10 +51,14 @@ fn main() {
         let mut build = cc::Build::new();
         build.cpp(true);
         // A system include: LLVM's headers trip -Wextra warnings that are not this crate's.
-        if build.get_compiler().is_like_msvc() {
-            build.include(include);
-        } else {
-            build.flag("-isystem").flag(include);
+        match include.to_str() {
+            Some(dir) if !build.get_compiler().is_like_msvc() => {
+                build.flag("-isystem").flag(dir);
+            }
+            // MSVC, or a non-UTF-8 path `flag` cannot take: a plain include.
+            _ => {
+                build.include(&include);
+            }
         }
         build
             .flag_if_supported("-std=c++17")

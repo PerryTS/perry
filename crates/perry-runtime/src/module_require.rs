@@ -49,7 +49,7 @@ crate::perry_thread_local! {
 /// on this heap sees it already set. First call wins (idempotent): there
 /// should never be a second, but a re-entrant load must not let a later
 /// module overwrite the true entry.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_set_cjs_main_module(module_value: f64) {
     CJS_MAIN_MODULE.with(|slot| {
         let mut slot = slot.borrow_mut();
@@ -63,7 +63,7 @@ pub extern "C" fn js_set_cjs_main_module(module_value: f64) {
 /// [`js_set_cjs_main_module`] published, or JS `undefined` if this heap's
 /// process entry never called it (an ESM entry, or a heap whose entry point
 /// was never CommonJS-wrapped).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_get_cjs_main_module() -> f64 {
     CJS_MAIN_MODULE.with(|slot| slot.borrow().map(f64::from_bits).unwrap_or_else(undefined))
 }
@@ -76,7 +76,7 @@ pub extern "C" fn js_get_cjs_main_module() -> f64 {
 /// stays `undefined`, as in Node). From here on `Module._cache`,
 /// `createRequire().cache` and `process.mainModule` are these objects.
 /// Returns `require.extensions`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_cjs_install(cache: f64, main: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let main = scope.root_nanbox_f64(main);
@@ -1013,7 +1013,7 @@ fn make_require(base: f64, main_value: f64) -> f64 {
     require_handle.get_nanbox_f64()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_create_require(filename_or_url: f64) -> f64 {
     validate_create_require_base(filename_or_url);
     let base = crate::module_require::file_url_text::module_base_to_path(filename_or_url)
@@ -1062,7 +1062,7 @@ mod directory_base_tests {
 /// plain `js_module_create_require` (reachable from the always-pinned ambient
 /// require keepalives via the module dispatch bucket) stays free of that
 /// reference, preserving per-module stripping.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_create_require_devirt(filename_or_url: f64) -> f64 {
     crate::object::js_nm_enable_install_all();
     crate::node_submodules::js_node_submod_enable_install_all();
@@ -1154,7 +1154,7 @@ fn module_lookup_key(path: &str) -> String {
 /// `path_ptr`/`path_len` describe a valid UTF-8 byte range (a codegen string
 /// constant). `init_addr` is the address of an `extern "C" fn()` module
 /// initializer (from `ptrtoint` of the symbol).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_path_init(path_ptr: *const u8, path_len: i64, init_addr: i64) {
     let slice = std::slice::from_raw_parts(path_ptr, path_len as usize);
     let key = String::from_utf8_lossy(slice).into_owned();
@@ -1171,7 +1171,7 @@ pub unsafe extern "C" fn js_register_path_init(path_ptr: *const u8, path_len: i6
 ///
 /// # Safety
 /// `registrar` is a generated `extern "C" fn()` of this program image.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_path_inits_lazily(registrar: unsafe extern "C" fn()) {
     path_registry::defer_path_inits(registrar);
 }
@@ -1180,7 +1180,7 @@ pub unsafe extern "C" fn js_register_path_inits_lazily(registrar: unsafe extern 
 /// executing its body. This is visible only to recursive loads by the owning
 /// thread; concurrent callers wait for [`js_register_path_module`] and the
 /// generated initializer to complete.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_path_module_partial(path_value: f64, exports: f64, factory: f64) {
     let key = value_to_string(path_value, "path");
     let factory = is_closure_value(factory).then(|| factory.to_bits());
@@ -1203,7 +1203,7 @@ pub extern "C" fn js_register_path_module_partial(path_value: f64, exports: f64,
 /// fresh `{ id }` object here would satisfy `.id` and fail `===`. This does
 /// NOT touch the path-module registry — publication stays with the
 /// partial/final pair so the cycle state machine is untouched.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_link_path_module_parent(record: f64) {
     let Some(parent_filename) = PENDING_REQUIRE_PARENT.with(|pending| pending.borrow_mut().take())
     else {
@@ -1224,7 +1224,7 @@ pub extern "C" fn js_link_path_module_parent(record: f64) {
 /// Codegen FFI: register an AOT-compiled module's exports under its absolute
 /// source path (emitted at the tail of each CJS wrapper). See
 /// [`MODULE_PATH_REGISTRY`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_path_module(path_value: f64, exports: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let exports = scope.root_nanbox_f64(exports);
@@ -1247,7 +1247,7 @@ pub extern "C" fn js_register_path_module(path_value: f64, exports: f64) {
 ///
 /// # Safety
 /// `init_addr` is codegen's `ptrtoint` of an `extern "C" fn()` module body.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_run_module_init_catching(init_addr: i64) {
     crate::snap_census::init_part();
     if crate::snap_census::skip_body() {
@@ -1304,7 +1304,7 @@ unsafe fn module_init_record_number(guard_addr: i64) -> u32 {
 /// `init_addr` names an `extern "C" fn()` evaluation body; `guard_addr` names
 /// its stable generated eight-byte global (guard byte, then the record number),
 /// thread-local for worker programs.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_run_module_init_guarded(init_addr: i64, guard_addr: i64) {
     let key = format!("\0module-init:{:x}", module_init_record_number(guard_addr));
     let outcome = MODULE_PATH_REGISTRY.with(|registry| {
@@ -1377,7 +1377,7 @@ fn require_path_key(key: &str) -> Result<Option<u64>, PathModuleRequireError> {
 /// Codegen FFI: resolve a runtime `require(absolutePath.js)` to an AOT module.
 /// Initialization is once-only and waitable; recursive CommonJS loads receive
 /// partial exports, while unrelated waiters receive only the final namespace.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_require_path_module(path_value: f64) -> f64 {
     let _require = crate::snap_census::require_scope();
     let path = value_to_string(path_value, "id");
@@ -1415,7 +1415,7 @@ pub extern "C" fn js_require_path_module(path_value: f64) -> f64 {
 /// Presence bit paired with [`js_require_path_module`]. A real module may
 /// export JavaScript `undefined`, so the CJS wrapper calls this only when the
 /// returned value is undefined to distinguish that value from a registry miss.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_has_path_module(path_value: f64) -> f64 {
     let path = value_to_string(path_value, "id");
     let key = module_lookup_key(&path);
@@ -1459,7 +1459,7 @@ pub(crate) fn test_remove_path_module_root(key: &str) {
 /// `node_modules` directories upward from `from_dir`, trying the exact file,
 /// then `.js`, `.json`, and `/index.js` — returning the absolute path string
 /// or `undefined` for the caller's MODULE_NOT_FOUND path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_require_resolve_node_modules(from_dir: f64, specifier: f64) -> f64 {
     let from = value_to_string(from_dir, "from");
     let spec = value_to_string(specifier, "specifier");
@@ -1555,7 +1555,7 @@ pub extern "C" fn js_require_resolve_node_modules(from_dir: f64, specifier: f64)
 /// reads + `JSON.parse`s `.json` files; `.json` is pure data so this needs no
 /// code evaluation. Reads the file from disk and parses it, throwing
 /// `MODULE_NOT_FOUND` (matching Node's require) when the path doesn't exist.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_require_json_disk(specifier: f64) -> f64 {
     let path = value_to_string(specifier, "id");
     let content = match std::fs::read_to_string(&path) {
@@ -1575,7 +1575,7 @@ pub extern "C" fn js_require_json_disk(specifier: f64) -> f64 {
 /// bare `require` identifier appears, not from an explicit `createRequire(base)`).
 /// Builtins resolve by string; unresolved package/file specifiers throw Node's
 /// `MODULE_NOT_FOUND` error code.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_ambient_require() -> f64 {
     let base = std::env::current_dir()
         .unwrap_or_else(|_| std::path::PathBuf::from("."))
@@ -1598,7 +1598,7 @@ static KEEP_JS_MODULE_AMBIENT_REQUIRE: extern "C" fn() -> f64 = js_module_ambien
 /// createRequire-backed `require(spec)` — builtins (`node:os`, …) by string,
 /// unknown package/file specifiers throw Node-compatible `MODULE_NOT_FOUND`.
 /// Returns the required value directly (no Promise).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_ambient_require_apply(spec: f64) -> f64 {
     require_thunk(
         std::ptr::null(),
@@ -1767,7 +1767,7 @@ pub(crate) fn dynamic_import_javascript_data_url(specifier: &str) -> Option<f64>
 /// Codegen entry for the unresolved / no-match dynamic-`import()` fallthrough
 /// arms (#6660). Returns a NaN-boxed promise; never throws synchronously
 /// (`import()` always rejects, per spec).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_dynamic_import_fallback(spec: f64, options: f64) -> f64 {
     dynamic_import_fallback_promise(spec, options, None)
 }
@@ -1783,7 +1783,7 @@ static KEEP_JS_MODULE_DYNAMIC_IMPORT_FALLBACK: extern "C" fn(f64, f64) -> f64 =
 /// fallback, adding the compile-time deferral message (which names the site's
 /// `file:line`) to the requested module and native-build guidance. `msg` is the
 /// NaN-boxed deferral string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_module_dynamic_import_deferred(spec: f64, options: f64, msg: f64) -> f64 {
     let note = {
         let jv = JSValue::from_bits(msg.to_bits());

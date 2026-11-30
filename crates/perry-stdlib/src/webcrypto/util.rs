@@ -70,7 +70,7 @@ pub(super) use perry_runtime::{
     StringHeader,
 };
 
-extern "C" {
+unsafe extern "C" {
     fn js_buffer_set_crypto_key_meta_external(
         addr: usize,
         algo: u8,
@@ -414,7 +414,7 @@ fn release_crypto_keys_in_freed_ranges(freed: &perry_runtime::arena::thread_exit
 /// the calling thread's arena, as `subtle.importKey` does. Returns its address.
 /// Exported by symbol because `webcrypto::util` is private to `webcrypto`.
 #[cfg(test)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_test_11471_register_crypto_key() -> usize {
     let buf = unsafe { alloc_crypto_key_from_slice(&[7u8; 32]) };
     let addr = buf as usize;
@@ -428,7 +428,7 @@ pub extern "C" fn perry_test_11471_register_crypto_key() -> usize {
 /// #11471 test probe: is `buf_addr` in the stdlib CryptoKey registry itself
 /// (not the runtime metadata fallback `lookup_crypto_key` also consults)?
 #[cfg(test)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_test_11471_crypto_key_registered(buf_addr: usize) -> bool {
     CRYPTO_KEY_REGISTRY.lock().unwrap().contains_key(&buf_addr)
 }

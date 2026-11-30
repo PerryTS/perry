@@ -28,8 +28,8 @@
 
 use crate::bindings::{Enc, ModuleBindings, Rep};
 use crate::derive::{SiteFacts, Verdict};
-use crate::gen::Gen;
 use crate::model::{NodeId, TokKind, TOP};
+use crate::r#gen::Gen;
 
 /// One call site as gen walks it (`Gen::call_sites_at`).
 #[derive(Clone, Debug)]
@@ -133,12 +133,11 @@ pub(crate) fn collect(
     g: &Gen<'_>,
     sites: &[SiteFacts],
     bindings: &mut [ModuleBindings],
-    interpreted: bool,
     sabotage: Option<&str>,
     mut probe: Option<&mut Vec<String>>,
 ) {
     let m = &g.m;
-    if m.aborted || interpreted {
+    if m.aborted {
         return;
     }
     // Instance copies of every summarized node.

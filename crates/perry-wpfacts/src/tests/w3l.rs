@@ -55,7 +55,7 @@ pub(super) fn solve(
             &*Box::leak(Box::new(hir)),
         ));
     }
-    let mut g = crate::gen::Gen::new(hirs, false, true);
+    let mut g = crate::r#gen::Gen::new(hirs, false, true);
     g.roots = roots.iter().map(|r| r.to_string()).collect();
     g.m.max_work = 50_000_000;
     g.register_all();

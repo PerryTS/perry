@@ -16,7 +16,7 @@ use super::*;
 /// # Safety
 /// `out_len` must be a valid writable `*mut u32` or null. The returned
 /// pointer borrows the live allocation and is valid only until the next GC.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_value_buffer_or_typedarray_data(
     bits: f64,
     out_len: *mut u32,
@@ -76,7 +76,7 @@ fn buffer_addr_from_raw(ptr: i64) -> Option<usize> {
 ///
 /// Native consumers intentionally accept Buffer-backed Uint8Arrays and other
 /// byte views, so this remains broader than the JavaScript Buffer brand check.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_is_buffer(ptr: i64) -> i32 {
     buffer_addr_from_raw(ptr).is_some_and(is_registered_buffer) as i32
 }
@@ -88,7 +88,7 @@ pub extern "C" fn js_buffer_is_buffer(ptr: i64) -> i32 {
 /// `BUFFER_REGISTRY`. Keep [`js_buffer_is_buffer`] as the broader storage
 /// predicate used by native APIs that accept either representation, and use
 /// this discriminator for the public `Buffer.isBuffer()` identity check.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_is_node_buffer(ptr: i64) -> i32 {
     buffer_addr_from_raw(ptr).is_some_and(is_node_buffer) as i32
 }
@@ -110,7 +110,7 @@ mod buffer_brand_tests {
 }
 
 /// Check if a value is a Node Buffer encoding name.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_is_encoding(value: f64) -> i32 {
     let str_ptr = crate::value::js_get_string_pointer_unified(value) as *const StringHeader;
     if str_ptr.is_null() || (str_ptr as usize) < 0x1000 {
@@ -153,7 +153,7 @@ fn raw_addr_from_value(value: f64) -> usize {
     crate::value::addr_class::object_ref_addr(value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_buffer_data_ptr(value: f64) -> *const u8 {
     let addr = raw_addr_from_value(value);
     if addr == 0 {
@@ -164,7 +164,7 @@ pub extern "C" fn js_native_buffer_data_ptr(value: f64) -> *const u8 {
         .unwrap_or(std::ptr::null())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_native_buffer_byte_len(value: f64) -> usize {
     let addr = raw_addr_from_value(value);
     if addr == 0 {
@@ -210,18 +210,18 @@ fn inspect_binary_input(value: f64, utf8: bool) -> bool {
     result.unwrap_or_else(|| throw_invalid_binary_input(value))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_is_ascii(value: f64) -> f64 {
     f64::from_bits(crate::JSValue::bool(inspect_binary_input(value, false)).bits())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_is_utf8(value: f64) -> f64 {
     f64::from_bits(crate::JSValue::bool(inspect_binary_input(value, true)).bits())
 }
 
 /// Get the byte length of a string (when encoded to UTF-8)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_byte_length(str_ptr: *const StringHeader) -> i32 {
     if str_ptr.is_null() || (str_ptr as usize) < 0x1000 {
         return 0;
@@ -230,7 +230,7 @@ pub extern "C" fn js_buffer_byte_length(str_ptr: *const StringHeader) -> i32 {
 }
 
 /// Node-style `Buffer.byteLength(value, encoding?)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_byte_length_value(value: f64, encoding: f64) -> i32 {
     // #2013: reject a non string/Buffer/ArrayBuffer/TypedArray first argument
     // with `ERR_INVALID_ARG_TYPE`, matching Node.

@@ -1077,7 +1077,7 @@ pub(super) fn gc_mutator_assist_scaled_work_units() -> usize {
 
 /// Threshold-based GC trigger (safe for use from the event loop).
 /// Only runs collection if arena or malloc thresholds are exceeded.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn gc_check_trigger_export() {
     gc_check_trigger();
 }

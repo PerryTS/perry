@@ -347,7 +347,7 @@ fn next_idx() -> usize {
 /// `js_perry_tui_use_state_slot` which returns the slot index instead
 /// of the value (used by the destructuring expansion when we eventually
 /// ship `const [v, setV] = useState(0)`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_use_state(initial: f64) -> f64 {
     let idx = next_idx();
     let mut s = lock_slots_for_insert();
@@ -376,7 +376,7 @@ pub extern "C" fn js_perry_tui_use_state(initial: f64) -> f64 {
 /// Setter for a useState slot. The slot index matches the hook index
 /// observed by the matching `useState` call. Writes through to the
 /// slot and flips STATE_DIRTY when the bits change. Returns undefined.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_use_state_set(slot_idx: f64, value: f64) -> f64 {
     let idx = slot_idx as usize;
     let mut s = crate::gc::lock_gc_root_registry(&SLOTS);
@@ -408,7 +408,7 @@ pub extern "C" fn js_perry_tui_use_state_set(slot_idx: f64, value: f64) -> f64 {
 
 /// Setter trampoline — matches the Perry closure calling convention.
 /// `captures[0]` (as f64) carries the slot index assigned at allocation.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_tui_state_setter_trampoline(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -441,7 +441,7 @@ pub extern "C" fn perry_tui_state_setter_trampoline(
 /// NR_PTR wraps it with POINTER_TAG. The array is GC-managed; subsequent
 /// renders will allocate fresh arrays each time, with the previous one
 /// reclaimed on GC. That's fine — perry's tracing GC handles it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_use_state_tuple(initial: f64) -> i64 {
     let idx = next_idx();
     let mut s = lock_slots_for_insert();
@@ -479,7 +479,7 @@ pub extern "C" fn js_perry_tui_use_state_tuple(initial: f64) -> i64 {
 /// consuming the hook position. Used by the destructuring rewrite to
 /// build `const setV = (v) => useStateSet(__slot, v)`. (Reserved for a
 /// follow-on commit — not currently emitted by the compiler.)
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_use_state_slot(initial: f64) -> f64 {
     let idx = next_idx();
     let mut s = lock_slots_for_insert();
@@ -514,7 +514,7 @@ pub extern "C" fn js_perry_tui_use_state_slot(initial: f64) -> f64 {
 /// closure may return another closure (the cleanup); v1 ignores the
 /// return — cleanup-on-dep-change lands in a follow-up.
 /// `deps_array` is an unboxed pointer to an ArrayHeader, or 0 for no deps.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_use_effect(fn_closure: i64, deps_array: i64) -> f64 {
     let deps_hash = hash_deps_array(deps_array);
     let idx = next_idx();
@@ -601,7 +601,7 @@ fn hash_deps_array(deps_array: i64) -> u64 {
 /// `useMemo(fn, deps)` — runs fn() on first call or when deps change,
 /// caches the result, returns the cached value otherwise. Deps are
 /// hashed the same way as useEffect (FNV-1a over per-element bits).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_use_memo(fn_closure: i64, deps_array: i64) -> f64 {
     let deps_hash = hash_deps_array(deps_array);
     let idx = next_idx();
@@ -663,7 +663,7 @@ pub extern "C" fn js_perry_tui_use_memo(fn_closure: i64, deps_array: i64) -> f64
 /// render's `useRef` at the same index hands back the same one — React's
 /// `useRef` is stable across renders, and it used to be stable here only
 /// because the id was a pure function of the index.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_use_ref(initial: f64) -> i64 {
     let idx = next_idx();
     let id = {
@@ -711,7 +711,7 @@ pub extern "C" fn js_perry_tui_use_ref(initial: f64) -> i64 {
 /// `ref.get()` — read the slot's stored value. `handle` is the unboxed
 /// receiver payload: the handle OBJECT's address since #340/#341, resolved to
 /// a slot id at entry before anything that could allocate.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_ref_get(handle: i64) -> f64 {
     match super::handle_object::tui_handle_id(handle, super::handle_object::TuiKind::RefBox) {
         Some(id) => ref_get_by_id(id),
@@ -732,7 +732,7 @@ pub(super) fn ref_get_by_id(id: i64) -> f64 {
 }
 
 /// `ref.set(v)` — write the slot. Does NOT flip STATE_DIRTY.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_ref_set(handle: i64, value: f64) -> f64 {
     if let Some(id) =
         super::handle_object::tui_handle_id(handle, super::handle_object::TuiKind::RefBox)
@@ -775,7 +775,7 @@ const APP_HANDLE: i64 = 1;
 ///
 /// The SAME object every time: ink's `useApp()` is stable across renders and
 /// perry's was too, trivially, while the handle was a constant.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_use_app() -> i64 {
     if crate::hot_diag::receiver_repr_on() {
         crate::hot_diag::receiver_repr_note_constructed(crate::hot_diag::ReceiverReprFamily::Tui);
@@ -785,7 +785,7 @@ pub extern "C" fn js_perry_tui_use_app() -> i64 {
 
 /// `app.exit()` — flips the run-loop's EXIT_FLAG. Receiver argument is
 /// the App handle (ignored — there's only one).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_app_exit(_handle: i64) -> f64 {
     super::input::EXIT_FLAG.store(true, Ordering::Release);
     f64::from_bits(TAG_UNDEFINED)
@@ -797,7 +797,7 @@ pub extern "C" fn js_perry_tui_app_exit(_handle: i64) -> f64 {
 /// treats non-promises as already-resolved). For perry/tui v1 this is
 /// good enough — the run loop itself blocks on input, so users
 /// typically don't need waitUntilExit() outside an effect.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_app_wait_until_exit(_handle: i64) -> f64 {
     wait_until_exit_blocking();
     f64::from_bits(TAG_UNDEFINED)
@@ -822,7 +822,7 @@ const STDOUT_HANDLE: i64 = 2;
 /// `useStdout()` — returns a Stdout handle whose `.write(str)`,
 /// `.columns()`, `.rows()` methods dispatch through class_filter:
 /// Some("Stdout") rows.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_use_stdout() -> i64 {
     if crate::hot_diag::receiver_repr_on() {
         crate::hot_diag::receiver_repr_note_constructed(crate::hot_diag::ReceiverReprFamily::Tui);
@@ -833,7 +833,7 @@ pub extern "C" fn js_perry_tui_use_stdout() -> i64 {
 /// `stdout.write(s)` — write the string to stdout raw. Used as the
 /// ink escape-hatch for emitting content that bypasses the TUI's
 /// cell-grid diff (e.g. printing logs interleaved with the rendered UI).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_stdout_write(
     _handle: i64,
     s_ptr: *const crate::string::StringHeader,
@@ -865,14 +865,14 @@ pub(super) fn stdout_write_string_ptr(s_ptr: *mut crate::string::StringHeader) {
 /// `stdout.columns()` — current terminal column count. Used by ink
 /// programs that want to size content to terminal width. Falls back to
 /// 80 when stdout isn't a TTY.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_stdout_columns(_handle: i64) -> f64 {
     let (w, _h) = term_size();
     w as f64
 }
 
 /// `stdout.rows()` — current terminal row count. Falls back to 24.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_stdout_rows(_handle: i64) -> f64 {
     let (_w, h) = term_size();
     h as f64
@@ -912,7 +912,7 @@ static FOCUS_CURRENT: AtomicU64 = AtomicU64::new(0);
 /// the currently focused one, else 0.0. autoFocus=1 means take focus
 /// on the first render. isActive=0 removes this widget from the Tab
 /// cycle (matches ink's `isActive: false`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_use_focus(auto_focus: f64, is_active: f64) -> f64 {
     let idx = next_idx();
     let auto = auto_focus != 0.0;
@@ -946,14 +946,14 @@ pub extern "C" fn js_perry_tui_use_focus(auto_focus: f64, is_active: f64) -> f64
 /// `focusNext()` — advance focus to the next registered active widget.
 /// Wraps around at the end of the ring. Called by the Tab key handler
 /// in input.rs and by user code via useFocusManager().focusNext().
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_focus_next() -> f64 {
     focus_step(true);
     f64::from_bits(TAG_UNDEFINED)
 }
 
 /// `focusPrevious()` — opposite of focusNext.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_focus_previous() -> f64 {
     focus_step(false);
     f64::from_bits(TAG_UNDEFINED)
@@ -962,7 +962,7 @@ pub extern "C" fn js_perry_tui_focus_previous() -> f64 {
 /// `focus(id)` — focus a specific id by number. Mostly useful from
 /// useFocusManager().focus(...) for tests; ink users typically use
 /// focusNext/Previous.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_focus(id: f64) -> f64 {
     let target = id as u64;
     if target > 0 {
@@ -1017,7 +1017,7 @@ fn focus_step(forward: bool) {
 /// Methods dispatch via class_filter Some("FocusManager") rows.
 const FOCUS_MANAGER_HANDLE: i64 = 3;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_use_focus_manager() -> i64 {
     if crate::hot_diag::receiver_repr_on() {
         crate::hot_diag::receiver_repr_note_constructed(crate::hot_diag::ReceiverReprFamily::Tui);
@@ -1028,17 +1028,17 @@ pub extern "C" fn js_perry_tui_use_focus_manager() -> i64 {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_focus_manager_focus_next(_handle: i64) -> f64 {
     js_perry_tui_focus_next()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_focus_manager_focus_previous(_handle: i64) -> f64 {
     js_perry_tui_focus_previous()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_focus_manager_focus(_handle: i64, id: f64) -> f64 {
     js_perry_tui_focus(id)
 }
@@ -1051,7 +1051,7 @@ pub extern "C" fn js_perry_tui_focus_manager_focus(_handle: i64, id: f64) -> f64
 
 /// Top-level wait-until-exit, callable without useApp(). Identical to
 /// `app.waitUntilExit()` minus the receiver arg.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_wait_until_exit() -> f64 {
     wait_until_exit_blocking();
     f64::from_bits(TAG_UNDEFINED)

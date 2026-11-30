@@ -6,12 +6,12 @@ static SET: Hook<extern "C" fn(f64, f64) -> f64> = Hook::empty();
 type CallableDispatch = unsafe extern "C" fn(*const u8, usize, *const f64, usize, *mut f64) -> bool;
 static CALL: Hook<CallableDispatch> = Hook::empty();
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_worker_threads_callable_dispatch(dispatch: CallableDispatch) {
     CALL.set(dispatch);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_register_worker_threads_environment_data(
     get: extern "C" fn(f64) -> f64,
     set: extern "C" fn(f64, f64) -> f64,

@@ -571,12 +571,12 @@ pub mod drift {
     /// symbol it exports as a `pub extern "C" fn`.
     ///
     /// Historically the native backends kept all FFI entry points directly
-    /// in `lib.rs`, but the large-file split moved many `#[no_mangle]`
+    /// in `lib.rs`, but the large-file split moved many `#[unsafe(no_mangle)]`
     /// functions into topical `src/ffi*/` or `src/lib_ffi/` modules that are
     /// re-exported or otherwise linker-visible from the crate. Start from the
     /// supplied `lib.rs`, then scan sibling Rust source files recursively so
     /// the drift check follows that split while preserving the old call site.
-    /// Handles both multi-line and single-line `#[no_mangle] pub extern "C"
+    /// Handles both multi-line and single-line `#[unsafe(no_mangle)] pub extern "C"
     /// fn ...` styles (watchOS uses single-line for compactness).
     pub fn scan_exports(lib_rs: &Path) -> Vec<String> {
         let mut out = Vec::new();

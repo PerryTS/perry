@@ -4,7 +4,7 @@
 //! (`scripts/check_file_size.sh`). Included from there with
 //! `#[path = "error_subclass_stack.rs"] mod subclass_stack;` plus a
 //! `pub use`, so `use super::*` resolves against `error.rs` and the
-//! `#[no_mangle]` entry keeps its symbol.
+//! `#[unsafe(no_mangle)]` entry keeps its symbol.
 //!
 //! `class A extends Error {}` produces an ordinary `GC_TYPE_OBJECT` class
 //! instance, not a `GC_TYPE_ERROR` `ErrorHeader` — deliberately, so the
@@ -206,7 +206,7 @@ extern "C" fn error_subclass_stack_setter(
 /// has its own `stack` (a subclass with a `stack` class field, or a second
 /// call on the same instance), and a failed closure allocation all return
 /// without touching anything.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_error_subclass_capture_stack(this_val: f64) {
     unsafe {
         let ptr = crate::value::js_nanbox_get_pointer(this_val);

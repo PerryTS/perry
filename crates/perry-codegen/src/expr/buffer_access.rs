@@ -819,7 +819,7 @@ pub(crate) fn lower_typed_array_load(
     let result = {
         let blk = ctx.block();
         macro_rules! load_raw {
-            ($ty:expr) => {{
+            ($ty:expr_2021) => {{
                 let raw = blk.fresh_reg();
                 blk.emit_raw(format!(
                     "{} = load {}, ptr {}{}",

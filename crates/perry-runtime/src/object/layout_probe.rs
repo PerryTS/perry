@@ -853,7 +853,7 @@ unsafe fn entry_load(table: *const KeyIndex, entry: u32, i: u32) -> u32 {
 /// `dir` is this agent's ordinary directory or `PERRY_EMPTY_SHAPE_DIR`;
 /// `obj_biased` a POINTER payload above the handle band, minus the floor;
 /// `key_bits` a property atom (STRING-tagged) or a symbol; `hash` its hash.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_probe_get(
     dir: *const u8,
     obj_biased: i64,
@@ -878,7 +878,7 @@ pub unsafe extern "C" fn perry_probe_get(
 ///
 /// # Safety
 /// As [`perry_probe_get`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_probe_get_binding(
     dir: *const u8,
     obj_biased: i64,
@@ -903,7 +903,7 @@ pub unsafe extern "C" fn perry_probe_get_binding(
 ///
 /// # Safety
 /// As [`perry_probe_get`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_probe_get_length(
     dir: *const u8,
     obj_biased: i64,
@@ -1682,7 +1682,7 @@ pub(crate) unsafe fn own_private_value(
 /// # Safety
 /// `dir` is this agent's ordinary directory or `PERRY_EMPTY_SHAPE_DIR`;
 /// `key_bits` a STRING-tagged property atom; `recv` any value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_probe_own_method(
     dir: *const u8,
     recv: f64,
@@ -1760,7 +1760,7 @@ pub(crate) use has::probe_has_walk;
 /// # Safety
 /// `dir` as for [`perry_probe_get`]; `obj_bits` any NaN-boxed value;
 /// `key_bits` a property atom or a symbol; `hash` its hash.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_probe_set(
     dir: *const u8,
     obj_bits: u64,
@@ -2193,7 +2193,7 @@ unsafe fn own_store_slot(
 ///
 /// # Safety
 /// As for [`perry_probe_set`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_store_or_put(
     dir: *const u8,
     obj_bits: u64,
@@ -2402,6 +2402,7 @@ mod write;
 use write::hole_fill_admitted;
 pub(crate) use write::layouts_admit_add;
 use write::probe_add;
+pub(crate) use write::PROTO_KEY_HASH;
 pub(crate) use write::{
     function_link_admits_add, function_put_plan, symbol_link_admits_add, FunctionPut,
 };

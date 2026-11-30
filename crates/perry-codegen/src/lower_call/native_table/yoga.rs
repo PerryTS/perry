@@ -7,7 +7,7 @@
 use super::*;
 
 macro_rules! yoga_fn {
-    ($method:literal, $runtime:literal, $argc:expr) => {
+    ($method:literal, $runtime:literal, $argc:expr_2021) => {
         NativeModSig {
             module: "perry/yoga",
             has_receiver: false,

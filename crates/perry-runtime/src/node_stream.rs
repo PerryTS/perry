@@ -66,8 +66,9 @@ pub(crate) fn has_stream_listeners(stream: f64, event: &[u8]) -> bool {
 pub(crate) use event_emitter::validate_max_listeners;
 // node EventEmitter instance state (EventEmitter.init) and the prototype defaults.
 pub(crate) use event_emitter::{
-    init_event_emitter_capture, init_event_emitter_state, init_event_emitter_state_with_presence,
-    install_event_emitter_prototype_state, new_events_object,
+    init_event_emitter_capture, init_event_emitter_fields, init_event_emitter_state,
+    init_event_emitter_state_with_presence, install_event_emitter_prototype_state,
+    new_events_object, new_outgoing_message_events_object,
 };
 pub use event_emitter::{
     js_node_stream_method_event_names, js_node_stream_method_get_max_listeners,
@@ -1521,7 +1522,7 @@ fn stream_value_from_handle(stream_handle: i64) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_emit(stream_handle: i64, event: f64, arg: f64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     if let Some(result) = crate::fs_hook_slots::utf8_stream_emit_value(stream, event, arg) {
@@ -1534,7 +1535,7 @@ pub extern "C" fn js_node_stream_method_emit(stream_handle: i64, event: f64, arg
     emit_stream_event_from_array(stream, event, args)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_emit_args(
     stream_handle: i64,
     event: f64,
@@ -1562,12 +1563,12 @@ pub extern "C" fn js_node_stream_method_emit_args(
 /// highWaterMark, `false` once it reaches/exceeds it — Node's backpressure
 /// signal. The hidden buffered/hwm fields are seeded by `init_readable_state`
 /// at construction. Pushing `null`/`undefined` (EOF) returns `false`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_push(stream_handle: i64, chunk: f64) -> f64 {
     push_chunk(stream_value_from_handle(stream_handle), chunk)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_unshift(stream_handle: i64, chunk: f64) -> f64 {
     unshift_chunk(stream_value_from_handle(stream_handle), chunk)
 }
@@ -1575,21 +1576,21 @@ pub extern "C" fn js_node_stream_method_unshift(stream_handle: i64, chunk: f64) 
 /// `stream.readableHighWaterMark` property getter on a typed instance
 /// (#1539). Returns the effective readable highWaterMark stored at
 /// construction (default 16384).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_readable_hwm(stream_handle: i64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     get_hidden_value(stream, StateData::ReadableHwm).unwrap_or(16384.0)
 }
 
 /// `stream.readableLength` property getter on a typed instance.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_readable_length(stream_handle: i64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     get_hidden_value(stream, hidden_buffered_key()).unwrap_or(0.0)
 }
 
 /// `stream.readableObjectMode` property getter on a typed instance.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_readable_object_mode(stream_handle: i64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     get_hidden_value(stream, Slot::ReadableObjectMode).unwrap_or_else(|| f64::from_bits(TAG_FALSE))
@@ -1597,13 +1598,13 @@ pub extern "C" fn js_node_stream_method_readable_object_mode(stream_handle: i64)
 
 /// `stream.readable` property getter on a typed readable-side instance.
 /// Mirrors `Readable.isReadable(stream)` for the current stub state.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_readable(stream_handle: i64) -> f64 {
     js_node_stream_is_readable(stream_value_from_handle(stream_handle))
 }
 
 /// `stream.readableEnded` property getter on a typed readable-side instance.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_readable_ended(stream_handle: i64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     // Node's `readableEnded` is `endEmitted`; "EOF pushed" is `ended`.
@@ -1615,7 +1616,7 @@ pub extern "C" fn js_node_stream_method_readable_ended(stream_handle: i64) -> f6
 }
 
 /// `stream.readableEncoding` property getter on typed readable-side instances.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_readable_encoding(stream_handle: i64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     if get_hidden_value(stream, hidden_readable_flag_key()).is_none() {
@@ -1626,20 +1627,20 @@ pub extern "C" fn js_node_stream_method_readable_encoding(stream_handle: i64) ->
 
 /// `stream.writableHighWaterMark` property getter on a typed instance
 /// (#1539).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_writable_hwm(stream_handle: i64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     get_hidden_value(stream, StateData::WritableHwm).unwrap_or(16384.0)
 }
 
 /// `stream.writableLength` property getter on a typed instance.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_writable_length(stream_handle: i64) -> f64 {
     writable_length(stream_value_from_handle(stream_handle))
 }
 
 /// `stream.writableNeedDrain` property getter on a typed instance.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_writable_need_drain(stream_handle: i64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     f64::from_bits(if writable_need_drain(stream) {
@@ -1650,34 +1651,34 @@ pub extern "C" fn js_node_stream_method_writable_need_drain(stream_handle: i64) 
 }
 
 /// `stream.writableObjectMode` property getter on a typed instance.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_writable_object_mode(stream_handle: i64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     get_hidden_value(stream, Slot::WritableObjectMode).unwrap_or_else(|| f64::from_bits(TAG_FALSE))
 }
 
 /// `stream.readableAborted` property getter on a typed readable-side instance.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_readable_aborted(stream_handle: i64) -> f64 {
     readable_aborted_value(stream_value_from_handle(stream_handle))
 }
 
 /// `stream.closed` property getter on typed stream instances.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_closed(stream_handle: i64) -> f64 {
     get_hidden_value(stream_value_from_handle(stream_handle), Slot::Closed)
         .unwrap_or(f64::from_bits(TAG_FALSE))
 }
 
 /// `stream.errored` property getter on typed stream instances.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_errored(stream_handle: i64) -> f64 {
     readable_hidden_error(stream_value_from_handle(stream_handle))
         .unwrap_or(f64::from_bits(TAG_NULL))
 }
 
 /// `stream.readableDidRead` property getter on typed readable-side instances.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_readable_did_read(stream_handle: i64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     f64::from_bits(if has_truthy_hidden(stream, hidden_disturbed_key()) {
@@ -1688,13 +1689,13 @@ pub extern "C" fn js_node_stream_method_readable_did_read(stream_handle: i64) ->
 }
 
 /// `stream.writableCorked` property getter on a typed writable-side instance.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_writable_corked(stream_handle: i64) -> f64 {
     writable_corked_count(stream_value_from_handle(stream_handle))
 }
 
 /// `stream.writable` property getter on typed writable-side instances.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_writable(stream_handle: i64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     if get_hidden_value(stream, hidden_writable_flag_key()).is_none() {
@@ -1705,7 +1706,7 @@ pub extern "C" fn js_node_stream_method_writable(stream_handle: i64) -> f64 {
 }
 
 /// `stream.writableEnded` property getter on typed writable-side instances.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_writable_ended(stream_handle: i64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     if get_hidden_value(stream, hidden_writable_flag_key()).is_none() {
@@ -1719,7 +1720,7 @@ pub extern "C" fn js_node_stream_method_writable_ended(stream_handle: i64) -> f6
 }
 
 /// `stream.writableFinished` property getter on typed writable-side instances.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_writable_finished(stream_handle: i64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     if get_hidden_value(stream, hidden_writable_flag_key()).is_none() {
@@ -1732,37 +1733,37 @@ pub extern "C" fn js_node_stream_method_writable_finished(stream_handle: i64) ->
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_allow_half_open(stream_handle: i64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     get_hidden_value(stream, crate::runtime_state_key!(b"allowHalfOpen"))
         .unwrap_or_else(|| f64::from_bits(TAG_UNDEFINED))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_read(stream_handle: i64, n: f64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     read_stream_with_size_arg(stream, n)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_set_encoding(stream_handle: i64, encoding: f64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     set_visible_readable_encoding(stream, normalize_readable_encoding(encoding));
     stream
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_resume(stream_handle: i64) -> f64 {
     resume_readable_stream(stream_value_from_handle(stream_handle))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_pause(stream_handle: i64) -> f64 {
     pause_readable_stream(stream_value_from_handle(stream_handle))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_is_paused(stream_handle: i64) -> f64 {
     f64::from_bits(
         if readable_is_paused(stream_value_from_handle(stream_handle)) {
@@ -1773,12 +1774,12 @@ pub extern "C" fn js_node_stream_method_is_paused(stream_handle: i64) -> f64 {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_readable_flowing(stream_handle: i64) -> f64 {
     readable_flowing_value(stream_value_from_handle(stream_handle))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_pipe(stream_handle: i64, dest: f64, options: f64) -> f64 {
     if pipe_destination_is_missing(dest) {
         throw_readable_pipe_missing_destination();
@@ -1787,7 +1788,7 @@ pub extern "C" fn js_node_stream_method_pipe(stream_handle: i64, dest: f64, opti
     pipe_stream_to_destination(stream, dest, pipe_options_end(options))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_unpipe(stream_handle: i64, dest: f64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     if dest.to_bits() == TAG_UNDEFINED {
@@ -1798,7 +1799,7 @@ pub extern "C" fn js_node_stream_method_unpipe(stream_handle: i64, dest: f64) ->
     stream
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_write(
     stream_handle: i64,
     chunk: f64,
@@ -1812,7 +1813,7 @@ pub extern "C" fn js_node_stream_method_write(
     write_writable_chunk(stream, chunk, enc, cb)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_write3(
     stream_handle: i64,
     chunk: f64,
@@ -1822,7 +1823,7 @@ pub extern "C" fn js_node_stream_method_write3(
     js_node_stream_method_write(stream_handle, chunk, enc, cb)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_end(stream_handle: i64, chunk: f64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     if let Some(result) = crate::fs_hook_slots::utf8_stream_end_value(stream, chunk) {
@@ -1837,7 +1838,7 @@ pub extern "C" fn js_node_stream_method_end(stream_handle: i64, chunk: f64) -> f
     stream
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_end3(
     stream_handle: i64,
     chunk: f64,
@@ -1852,12 +1853,12 @@ pub extern "C" fn js_node_stream_method_end3(
     stream
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_cork(stream_handle: i64) -> f64 {
     cork_stream(stream_value_from_handle(stream_handle))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_uncork(stream_handle: i64) -> f64 {
     uncork_stream(stream_value_from_handle(stream_handle))
 }

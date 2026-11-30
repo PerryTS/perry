@@ -58,7 +58,7 @@ unsafe fn receiver_has_by_name_builtins(receiver: f64) -> bool {
 /// Same contract as [`js_native_call_method`]: `method_name_ptr` /
 /// `method_name_len` describe a UTF-8 method name, and `args_ptr` points at
 /// `args_len` NaN-boxed values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_native_call_method_patched_proto(
     object: f64,
     method_name_ptr: *const i8,
@@ -87,7 +87,7 @@ pub unsafe extern "C-unwind" fn js_native_call_method_patched_proto(
 /// # Safety
 /// As [`js_native_call_method_patched_proto`]; `args_array_handle` is null or
 /// a live array.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_native_call_method_patched_proto_apply(
     object: f64,
     method_name_ptr: *const i8,

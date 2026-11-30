@@ -28,7 +28,7 @@ fn fetch_prototype_getter(this: crate::closure::JsThis, name: &'static str) -> f
     }
 }
 macro_rules! fetch_getter_bodies {
-    ($($body:ident => $name:literal, $info:expr),+ $(,)?) => {
+    ($($body:ident => $name:literal, $info:expr_2021),+ $(,)?) => {
         $(extern "C" fn $body(
             _closure: *const crate::closure::ClosureHeader,
             this: crate::closure::JsThis,
@@ -303,27 +303,79 @@ fn install_object_prototype_dunder_proto(proto_obj: *mut ObjectHeader) {
 }
 
 /// `Function.prototype.caller` and `.arguments` (ECMA-262 §10.2.4
-/// AddRestrictedFunctionProperties): each an accessor whose getter and setter
-/// are `%ThrowTypeError%`, in the slots the static layout lists.
+/// AddRestrictedFunctionProperties), in the slots the static layout lists.
+/// Each half is its own function (`get caller`, `set caller`, ...) as in V8,
+/// none of them `%ThrowTypeError%`; every one throws the restricted TypeError.
 fn install_function_restricted_accessors(proto_obj: *mut ObjectHeader) {
     if proto_obj.is_null() {
         return;
     }
-    let thrower = super::super::arguments::thrower_closure_value().to_bits();
-    for key in [&b"arguments"[..], b"caller"] {
+    let pairs = [
+        (
+            &b"arguments"[..],
+            crate::fn_info!(#[realm("Function.prototype.arguments.<get>", effects = { returns(never) })] export crate::object::global_this::proto_methods::function_restricted_getter_thunk, 0; with_name("get arguments"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
+            crate::fn_info!(#[realm("Function.prototype.arguments.<set>", effects = { returns(never) })] export crate::object::global_this::proto_methods::function_restricted_setter_thunk, 1; with_name("set arguments"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
+        ),
+        (
+            &b"caller"[..],
+            crate::fn_info!(#[realm("Function.prototype.caller.<get>", effects = { returns(never) })] export crate::object::global_this::proto_methods::function_restricted_getter_thunk, 0; with_name("get caller"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
+            crate::fn_info!(#[realm("Function.prototype.caller.<set>", effects = { returns(never) })] export crate::object::global_this::proto_methods::function_restricted_setter_thunk, 1; with_name("set caller"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
+        ),
+    ];
+    let half = |info, label: &str, length: u32| {
+        let closure = crate::closure::js_closure_alloc(info, 0);
+        if closure.is_null() {
+            return None;
+        }
+        super::super::native_module::set_bound_native_closure_name(closure, label);
+        super::super::native_module::set_builtin_closure_length(closure as usize, length);
+        super::super::native_module::set_builtin_closure_non_constructable(closure as usize);
+        Some(crate::value::js_nanbox_pointer(closure as i64).to_bits())
+    };
+    // Every half is born before any slot is written: a failed allocation
+    // leaves both slots as the static layout made them, never one pair.
+    let mut accessors = Vec::with_capacity(pairs.len());
+    for (key, get_info, set_info) in pairs {
+        let name = std::str::from_utf8(key).unwrap_or_default();
+        let (Some(get), Some(set)) = (
+            half(get_info, &format!("get {name}"), 0),
+            half(set_info, &format!("set {name}"), 1),
+        ) else {
+            return;
+        };
+        accessors.push((key, get, set));
+    }
+    for (key, get, set) in accessors {
         // SAFETY: the fresh intrinsic, under the bootstrap's no-move scope.
         unsafe {
             crate::object::accessor_pair::store_own_accessor_bytes(
                 proto_obj as usize,
                 key,
                 Some(crate::object::accessor_pair::Accessor {
-                    get: thrower,
-                    set: thrower,
+                    get,
+                    set,
                     ..Default::default()
                 }),
             );
         }
     }
+}
+
+const RESTRICTED_ACCESS: &[u8] = b"'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them";
+
+extern "C" fn function_restricted_getter_thunk(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    crate::object::throw_object_type_error(RESTRICTED_ACCESS);
+}
+
+extern "C" fn function_restricted_setter_thunk(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    _value: f64,
+) -> f64 {
+    crate::object::throw_object_type_error(RESTRICTED_ACCESS);
 }
 
 extern "C" fn object_prototype_dunder_proto_getter_thunk(
@@ -1575,18 +1627,6 @@ pub(super) fn web_webfetch_proto_methods(builtin_name: &str, proto_obj: *mut Obj
             unsafe { install_web_builtin_to_string_tag(proto_obj, "Headers") };
         }
         "Request" | "Response" => {
-            install_noop_proto_methods(
-                proto_obj,
-                &[
-                    ("arrayBuffer", realm_noop_arraybuffer_0_metadata!(length)),
-                    ("blob", realm_noop_blob_0_metadata!(length)),
-                    ("bytes", realm_noop_bytes_0_metadata!(length)),
-                    ("clone", realm_noop_clone_0_metadata!(length)),
-                    ("formData", realm_noop_formdata_0_metadata!(length)),
-                    ("json", realm_noop_json_0_metadata!(length)),
-                    ("text", realm_noop_text_0_metadata!(length)),
-                ],
-            );
             // Web Fetch accessors must be visible as accessor descriptors on
             // the intrinsic prototype, not just as compiler-known handle
             // fields. Libraries such as srvx copy `Response.prototype`
@@ -1597,15 +1637,15 @@ pub(super) fn web_webfetch_proto_methods(builtin_name: &str, proto_obj: *mut Obj
             // is ever pulled.
             let accessors: &[&str] = if builtin_name == "Response" {
                 &[
-                    "body",
-                    "bodyUsed",
-                    "headers",
-                    "ok",
-                    "redirected",
-                    "status",
-                    "statusText",
                     "type",
                     "url",
+                    "redirected",
+                    "status",
+                    "ok",
+                    "statusText",
+                    "headers",
+                    "body",
+                    "bodyUsed",
                 ]
             } else {
                 &[
@@ -1631,6 +1671,24 @@ pub(super) fn web_webfetch_proto_methods(builtin_name: &str, proto_obj: *mut Obj
                 for name in accessors {
                     install_fetch_prototype_getter(proto_obj, name);
                 }
+            }
+            install_noop_proto_methods(
+                proto_obj,
+                &[
+                    ("clone", realm_noop_clone_0_metadata!(length)),
+                    ("blob", realm_noop_blob_0_metadata!(length)),
+                    ("arrayBuffer", realm_noop_arraybuffer_0_metadata!(length)),
+                    ("text", realm_noop_text_0_metadata!(length)),
+                    ("json", realm_noop_json_0_metadata!(length)),
+                    ("formData", realm_noop_formdata_0_metadata!(length)),
+                    ("bytes", realm_noop_bytes_0_metadata!(length)),
+                ],
+            );
+            if builtin_name == "Response" {
+                install_noop_proto_methods(
+                    proto_obj,
+                    &[("textStream", realm_noop_textstream_0_metadata!(length))],
+                );
             }
             unsafe { install_web_builtin_to_string_tag(proto_obj, builtin_name) };
         }
@@ -1748,19 +1806,84 @@ pub(super) fn web_webcrypto_proto_methods(builtin_name: &str, proto_obj: *mut Ob
         "SubtleCrypto" => {
             for (name, func_ptr, length) in [
                 (
+                    "encrypt",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.encrypt, spec = {length = 3}, emit = metadata(realm_subtlecrypto_prototype_encrypt_metadata))] export crate::object::global_this::install_static::subtle_crypto_encrypt_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_encrypt_metadata!(length),
+                ),
+                (
+                    "decrypt",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.decrypt, spec = {length = 3}, emit = metadata(realm_subtlecrypto_prototype_decrypt_metadata))] export crate::object::global_this::install_static::subtle_crypto_decrypt_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_decrypt_metadata!(length),
+                ),
+                (
+                    "sign",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.sign, spec = {length = 3}, emit = metadata(realm_subtlecrypto_prototype_sign_metadata))] export crate::object::global_this::install_static::subtle_crypto_sign_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_sign_metadata!(length),
+                ),
+                (
+                    "verify",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.verify, spec = {length = 4}, emit = metadata(realm_subtlecrypto_prototype_verify_metadata))] export crate::object::global_this::install_static::subtle_crypto_verify_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_verify_metadata!(length),
+                ),
+                (
+                    "digest",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.digest, spec = {length = 2}, emit = metadata(realm_subtlecrypto_prototype_digest_metadata))] export crate::object::global_this::install_static::subtle_crypto_digest_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_digest_metadata!(length),
+                ),
+                (
+                    "generateKey",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.generateKey, spec = {length = 3}, emit = metadata(realm_subtlecrypto_prototype_generatekey_metadata))] export crate::object::global_this::install_static::subtle_crypto_generate_key_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_generatekey_metadata!(length),
+                ),
+                (
+                    "deriveKey",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.deriveKey, spec = {length = 5}, emit = metadata(realm_subtlecrypto_prototype_derivekey_metadata))] export crate::object::global_this::install_static::subtle_crypto_derive_key_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_derivekey_metadata!(length),
+                ),
+                (
+                    "deriveBits",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.deriveBits, spec = {length = 2}, emit = metadata(realm_subtlecrypto_prototype_derivebits_metadata))] export crate::object::global_this::install_static::subtle_crypto_derive_bits_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_derivebits_metadata!(length),
+                ),
+                (
+                    "importKey",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.importKey, spec = {length = 5}, emit = metadata(realm_subtlecrypto_prototype_importkey_metadata))] export crate::object::global_this::install_static::subtle_crypto_import_key_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_importkey_metadata!(length),
+                ),
+                (
+                    "exportKey",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.exportKey, spec = {length = 2}, emit = metadata(realm_subtlecrypto_prototype_exportkey_metadata))] export crate::object::global_this::install_static::subtle_crypto_export_key_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_exportkey_metadata!(length),
+                ),
+                (
+                    "wrapKey",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.wrapKey, spec = {length = 4}, emit = metadata(realm_subtlecrypto_prototype_wrapkey_metadata))] export crate::object::global_this::install_static::subtle_crypto_wrap_key_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_wrapkey_metadata!(length),
+                ),
+                (
+                    "unwrapKey",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.unwrapKey, spec = {length = 7}, emit = metadata(realm_subtlecrypto_prototype_unwrapkey_metadata))] export crate::object::global_this::install_static::subtle_crypto_unwrap_key_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_unwrapkey_metadata!(length),
+                ),
+                (
+                    "getPublicKey",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.getPublicKey, spec = {length = 2}, emit = metadata(realm_subtlecrypto_prototype_getpublickey_metadata))] export crate::object::global_this::install_static::subtle_crypto_get_public_key_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_getpublickey_metadata!(length),
+                ),
+                (
                     "encapsulateBits",
                     crate::fn_info!(#[realm(SubtleCrypto.prototype.encapsulateBits, spec = {length = 2}, emit = metadata(realm_subtlecrypto_prototype_encapsulatebits_metadata))] export crate::object::global_this::install_static::subtle_crypto_encapsulate_bits_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                     realm_subtlecrypto_prototype_encapsulatebits_metadata!(length),
                 ),
                 (
-                    "decapsulateBits",
-                    crate::fn_info!(#[realm(SubtleCrypto.prototype.decapsulateBits, spec = {length = 3}, emit = metadata(realm_subtlecrypto_prototype_decapsulatebits_metadata))] export crate::object::global_this::install_static::subtle_crypto_decapsulate_bits_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                    realm_subtlecrypto_prototype_decapsulatebits_metadata!(length),
-                ),
-                (
                     "encapsulateKey",
                     crate::fn_info!(#[realm(SubtleCrypto.prototype.encapsulateKey, spec = {length = 5}, emit = metadata(realm_subtlecrypto_prototype_encapsulatekey_metadata))] export crate::object::global_this::install_static::subtle_crypto_encapsulate_key_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                     realm_subtlecrypto_prototype_encapsulatekey_metadata!(length),
+                ),
+                (
+                    "decapsulateBits",
+                    crate::fn_info!(#[realm(SubtleCrypto.prototype.decapsulateBits, spec = {length = 3}, emit = metadata(realm_subtlecrypto_prototype_decapsulatebits_metadata))] export crate::object::global_this::install_static::subtle_crypto_decapsulate_bits_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    realm_subtlecrypto_prototype_decapsulatebits_metadata!(length),
                 ),
                 (
                     "decapsulateKey",

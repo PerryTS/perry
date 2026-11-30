@@ -1,7 +1,7 @@
 //! Constraint generation, part 3: calls, closures, `new`, `super`, class
 //! environments and runtime externs (`ExternFuncRef js_*`).
 
-use crate::gen::{Fx, Gen, ReadSite};
+use crate::r#gen::{Fx, Gen, ReadSite};
 use crate::model::*;
 use perry_hir::{Expr, Stmt};
 
@@ -609,7 +609,7 @@ impl<'a> Gen<'a> {
         );
         let f = self.register_fn(mi, *func_id, &name, params, *is_arrow, true, Some(kind));
         self.m.funcs[f as usize].ret_param =
-            crate::gen::ret_param::ret_param(params, body, *is_async || *is_generator);
+            crate::r#gen::ret_param::ret_param(params, body, *is_async || *is_generator);
         let info = self.m.funcs[f as usize].clone();
         // An arrow captures the enclosing `this` only when its body (or an
         // arrow nested in it) reads `this` or `super` (design §14.2 rule
@@ -641,13 +641,13 @@ impl<'a> Gen<'a> {
             }
             // DECISIONS 225: its body is walked once the closure can run.
             let deferred = match self.emitted_closure(mi, *func_id) {
-                Some(c) => self.defer_walk(f, crate::gen::PendingWalk::Closure(cfx.clone(), c)),
+                Some(c) => self.defer_walk(f, crate::r#gen::PendingWalk::Closure(cfx.clone(), c)),
                 None => {
                     #[cfg(test)]
                     {
                         if self.m.packets_inert {
                             self.pending_walk.entry(f).or_default().push(
-                                crate::gen::PendingWalk::OwnedClosure(
+                                crate::r#gen::PendingWalk::OwnedClosure(
                                     cfx.clone(),
                                     Box::new(canonical.clone()),
                                 ),
@@ -773,7 +773,7 @@ impl<'a> Gen<'a> {
         let own = self.own_helper_shape(params, body, *is_async || *is_generator);
         let scope = self.narrow_enter_body(cfx.module, f, params, body, captures);
         self.stmts(cfx, body);
-        if crate::gen::narrow::may_complete(body) {
+        if crate::r#gen::narrow::may_complete(body) {
             // The body's normal completion returns `undefined`.
             self.m.add_prim(ret, prim::UNDEF);
         }
@@ -872,7 +872,7 @@ impl<'a> Gen<'a> {
             [a] if self.arr_lengths && name == "Array" && spread.is_empty() => self
                 .num_lits
                 .iter()
-                .find(|(_, &n)| n == *a)
+                .find(|&(_, &n)| n == *a)
                 .map(|(&k, _)| k)
                 .filter(|k| (0..=i64::from(dense)).contains(k)),
             _ => None,
@@ -954,54 +954,6 @@ impl<'a> Gen<'a> {
             .node_named("classenv", || format!("classenv({name}.{index})"));
         self.class_envs.insert(key, n);
         n
-    }
-
-    pub(crate) fn computed_accessor(
-        &mut self,
-        mi: u32,
-        tm: TmplId,
-        is_static: bool,
-        getter: &Option<String>,
-        setter: &Option<String>,
-    ) {
-        let holder = if is_static {
-            self.m.tok(TokKind::ClassObj(tm))
-        } else {
-            self.m.tok(TokKind::Proto(tm))
-        };
-        let find = |gen: &Self, n: &str| -> Option<FnIdx> {
-            let module = gen.modules[mi as usize].1;
-            let TmplKind::Class { name, .. } = &gen.m.tmpls[tm as usize].kind else {
-                return None;
-            };
-            let c = module.classes.iter().find(|c| &c.name == name)?;
-            c.methods
-                .iter()
-                .chain(c.static_methods.iter())
-                .chain(c.getters.iter().map(|(_, f)| f))
-                .chain(c.setters.iter().map(|(_, f)| f))
-                .chain(c.computed_members.iter().map(|m| &m.function))
-                .find(|f| f.name == n)
-                .and_then(|f| gen.mods[mi as usize].funcs.get(&f.id).copied())
-        };
-        // A computed-key accessor may answer any key: it runs as unknown
-        // code, and any key read through the holder may yield anything (the
-        // derivation kills the templates whose chain reaches it).
-        let r = self.m.reason("accessor under a computed key");
-        for name in [getter, setter].into_iter().flatten() {
-            if let Some(f) = find(self, name) {
-                let ft = self.m.funcs[f as usize].token;
-                self.m.escape(ft, r);
-            }
-        }
-        let fa = self.m.field_any(holder);
-        self.m
-            .add_top(fa, |_| "computed-key accessor on a class".into());
-        self.m.add_prim(fa, prim::ALL);
-        let star = self.m.atom(crate::STAR_KEY);
-        crate::gen::push_unique(self.m.accessor_keys.entry(holder).or_default(), star);
-        self.m.rel(|| format!("accstar {holder}"));
-        self.m.tmpls[tm as usize].has_computed_members = true;
     }
 
     /// The home objects of a `super` access in a method of `fx`'s class:
@@ -1106,8 +1058,8 @@ impl<'a> Gen<'a> {
                 };
                 if let Key::Named(a) = key {
                     if let Some(tm) = birth_tm {
-                        crate::gen::push_unique(&mut self.m.tmpls[tm as usize].birth_keys, a);
-                        crate::gen::push_unique(&mut self.m.tmpls[tm as usize].definite, a);
+                        crate::r#gen::push_unique(&mut self.m.tmpls[tm as usize].birth_keys, a);
+                        crate::r#gen::push_unique(&mut self.m.tmpls[tm as usize].definite, a);
                     }
                 } else if let Some(tm) = birth_tm {
                     self.m.tmpls[tm as usize].birth_keys.clear();
@@ -1152,7 +1104,7 @@ impl<'a> Gen<'a> {
                 self.m.define_on.insert((o, a, false));
                 if let Some(tm) = birth_tm {
                     // An accessor is never a data field (E25).
-                    crate::gen::push_unique(&mut self.m.tmpls[tm as usize].accessor_keys, a);
+                    crate::r#gen::push_unique(&mut self.m.tmpls[tm as usize].accessor_keys, a);
                     if k.is_none() {
                         self.m.tmpls[tm as usize].has_computed_members = true;
                     }
@@ -1459,7 +1411,7 @@ impl<'a> Gen<'a> {
                 };
                 // Under a rule T5 test (`gen/narrow.rs`): the global object
                 // as the test narrowed it.
-                let narrowed = self.narrowed_read(fx.module, crate::gen::narrow::GLOBAL_LOCAL);
+                let narrowed = self.narrowed_read(fx.module, crate::r#gen::narrow::GLOBAL_LOCAL);
                 let recv = narrowed.unwrap_or_else(|| {
                     let t = self.m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                     self.tok_node(t)

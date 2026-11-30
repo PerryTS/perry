@@ -10,7 +10,7 @@ use crate::string::js_string_from_bytes;
 ///
 /// Returns a raw `*mut ArrayHeader` as i64 (unboxed). Callers should NaN-box
 /// with POINTER_TAG before handing the result to user code.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_get_own_property_symbols(obj_f64: f64) -> i64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(obj_f64);
@@ -181,7 +181,7 @@ pub(crate) fn class_ref_resolves_iterator(val_f64: f64) -> bool {
 #[used(compiler)]
 static KEEP_JS_ITERATOR_RESULT_VALIDATE: extern "C" fn(f64) -> f64 = js_iterator_result_validate;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_iterator_result_validate(result: f64) -> f64 {
     if !is_object_value(result) {
         crate::array::iter_bt_dump("js_iterator_result_validate", result);
@@ -208,7 +208,7 @@ pub extern "C" fn js_iterator_result_validate(result: f64) -> f64 {
 /// that drives `js_get_iterator(...).next()` works on a plain array. The
 /// for-of and spread fast paths still special-case arrays earlier (in the
 /// array-memcpy / index-loop arms) so they don't reach this helper.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     // Probes and symbol accessors may allocate before the iterator is found.
@@ -310,8 +310,10 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
             let obj =
                 jsv.as_pointer::<crate::object::ObjectHeader>() as *mut crate::object::ObjectHeader;
             if crate::url_hooks::shape_is_url_search_params(obj) {
-                let entries = crate::url_hooks::url_search_params_entries_arr(obj);
-                return crate::array::array_values_iter(entries);
+                return crate::url_hooks::url_search_params_iterator(
+                    obj,
+                    crate::url_hooks::USP_ITER_ENTRIES,
+                );
             }
             // #6710: a `class X extends URLSearchParams` instance (Next's
             // `ReadonlyURLSearchParams`) stores its entries on a hidden native
@@ -321,8 +323,10 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
             if let Some(backing) =
                 crate::url_hooks::url_search_params_backing_of(val_h.get_nanbox_f64())
             {
-                let entries = crate::url_hooks::url_search_params_entries_arr(backing);
-                return crate::array::array_values_iter(entries);
+                return crate::url_hooks::url_search_params_iterator(
+                    backing,
+                    crate::url_hooks::USP_ITER_ENTRIES,
+                );
             }
         }
     }
@@ -452,7 +456,7 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
 /// Used by `js_number_coerce` (unary `+`, binary `+` numeric coercion),
 /// `js_jsvalue_to_string` (template literals, String(x)), and the
 /// lower_string_coerce_concat path.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_to_primitive(value: f64, hint: i32) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_handle = scope.root_nanbox_f64(value);

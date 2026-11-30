@@ -284,7 +284,7 @@ pub(crate) fn lower_namespace_guard(
     // intrinsic is that member's call), else the generic call. No test.
     if ctx.wpfacts.namespace_pair_arms {
         if let Some(callee) = pair_callee(ns, generic) {
-            if !ctx.wpfacts.interp_guard && native_member_proven(ctx, callee) {
+            if native_member_proven(ctx, callee) {
                 return crate::expr::lower_expr(ctx, fast);
             }
             return match compact_generic(ns, generic) {

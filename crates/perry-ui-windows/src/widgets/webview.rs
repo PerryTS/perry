@@ -48,7 +48,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::{alloc_control_id, register_widget, WidgetKind};
 
-extern "C" {
+unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg1: f64, arg2: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
@@ -840,7 +840,7 @@ pub fn set_user_agent(handle: i64, ua_ptr: *const u8) {
 }
 
 pub fn set_allowed_domains(handle: i64, domains_arr_handle: i64) {
-    extern "C" {
+    unsafe extern "C" {
         fn js_array_get_length(arr: i64) -> i64;
         fn js_array_get_element_f64(arr: i64, index: i64) -> f64;
         fn js_get_string_pointer_unified(value: f64) -> *const u8;

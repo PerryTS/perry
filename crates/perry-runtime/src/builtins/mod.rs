@@ -8,7 +8,7 @@
 //! Re-exports below preserve the historical `crate::builtins::js_*` import
 //! paths used by sibling runtime modules (`gc`, `object`, `promise`,
 //! `proxy`, `value`, …) and by the rest of the crate's externally-visible
-//! `#[no_mangle] pub extern "C"` FFI surface consumed by perry-emitted LLVM.
+//! `#[unsafe(no_mangle)] pub extern "C"` FFI surface consumed by perry-emitted LLVM.
 
 // On harmonyos, the .so is loaded by ArkTS and stdout/stderr have no
 // terminal — every `println!("foo")` from inside Perry's runtime

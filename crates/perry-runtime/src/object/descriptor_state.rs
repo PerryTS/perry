@@ -99,7 +99,7 @@ pub(crate) fn object_proto_may_intercept_any() -> bool {
 /// The `%Object.prototype%` whose own keys answer a realm-default store
 /// ([`object_proto_may_intercept_any`]), read once; null when it can block
 /// no key.
-#[inline]
+#[inline(always)]
 fn object_proto_key_holder() -> *const ObjectHeader {
     let intrinsic =
         crate::agent_ptrs::intrinsic_proto(super::builtin_proto::BuiltinProto::Object as usize);
@@ -109,7 +109,17 @@ fn object_proto_key_holder() -> *const ObjectHeader {
     if crate::codegen_abi::is_ordinary_record_word(word) {
         return std::ptr::null();
     }
-    crate::array::object_prototype_addr_if_resolved() as *const ObjectHeader
+    let proto = crate::array::object_prototype_addr_if_resolved() as *const ObjectHeader;
+    // A program-written intrinsic with a node: its desc says whether any key
+    // but `__proto__` is intercepted (`ChainDesc::store_clear`, rebuilt by
+    // the write that changed it). Without a node only its keys can tell.
+    if !proto.is_null() {
+        let d = unsafe { super::layout_probe::chain_glue::desc_of(proto) };
+        if !d.is_null() && unsafe { (*d).store_clear } {
+            return std::ptr::null();
+        }
+    }
+    proto
 }
 
 /// The realm-default answer for an already decoded property name.
@@ -187,6 +197,9 @@ pub(crate) unsafe fn class_instance_set_may_intercept(
             let p = (bits & crate::value::POINTER_MASK) as usize;
             if p == 0 {
                 return false;
+            }
+            if crate::value::addr_class::is_proxy_cell(p) {
+                return true;
             }
             p
         } else if top16 == 0 && bits >= (crate::gc::GC_HEADER_SIZE as u64) + 0x1000 {

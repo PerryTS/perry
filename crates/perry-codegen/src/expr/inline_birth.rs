@@ -25,7 +25,7 @@ pub(crate) fn calling_convention(name: &str) -> Option<&'static str> {
 /// into (`collectors::loop_pushed_arrays`, all main knows with the facts
 /// off or silent).
 pub(crate) fn list_slots(ctx: &FnCtx<'_>, id: u32) -> u64 {
-    let facts = (!ctx.wpfacts_off && !ctx.wpfacts.interp_guard)
+    let facts = (!ctx.wpfacts_off)
         .then(|| ctx.wpfacts.list_capacities.get(&id).copied())
         .flatten();
     match facts {

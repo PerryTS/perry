@@ -36,7 +36,7 @@ use crate::server::types::{
     js_value_is_closure, jsvalue_to_owned_string, PTR_MASK, STRING_TAG, TAG_NULL, TAG_UNDEFINED,
 };
 
-extern "C" {
+unsafe extern "C" {
     fn js_json_parse(text_ptr: *const StringHeader) -> u64;
     fn js_class_method_bind(
         instance: f64,
@@ -467,159 +467,170 @@ pub(crate) fn call3(callback: i64, arg0: f64, arg1: f64, arg2: f64) {
 /// PEM strings + the usual handler closure. ALPN advertises both
 /// `h2` and `http/1.1` so non-HTTP/2 clients are still served (matches
 /// Node's behavior with `allowHTTP1: true`, default in Node 14+).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handler: i64) -> i64 {
-    ensure_gc_scanner_registered();
+    unsafe {
+        ensure_gc_scanner_registered();
 
-    let (key_pem, cert_pem) = parse_h2_opts(opts_f64);
-    let cert_chain = parse_cert_chain(&cert_pem);
-    let has_tls_material = has_pem_material(&key_pem, &cert_pem);
-    let private_key = parse_private_key(&key_pem);
+        let (key_pem, cert_pem) = parse_h2_opts(opts_f64);
+        let cert_chain = parse_cert_chain(&cert_pem);
+        let has_tls_material = has_pem_material(&key_pem, &cert_pem);
+        let private_key = parse_private_key(&key_pem);
 
-    let tls_config = match private_key {
-        Some(k) => match build_server_config(cert_chain, k, true) {
-            Ok(c) => Some(c),
-            Err(e) => {
-                eprintln!("[node:http2] {}", e);
+        let tls_config = match private_key {
+            Some(k) => match build_server_config(cert_chain, k, true) {
+                Ok(c) => Some(c),
+                Err(e) => {
+                    eprintln!("[node:http2] {}", e);
+                    None
+                }
+            },
+            None => {
+                if has_tls_material {
+                    eprintln!("[node:http2] no recognized PEM private key");
+                }
                 None
             }
-        },
-        None => {
-            if has_tls_material {
-                eprintln!("[node:http2] no recognized PEM private key");
-            }
-            None
-        }
-    };
+        };
 
-    let (settings, allow_http1) = turnloop_listen::server_options(opts_f64);
-    register_handle(Http2SecureServer {
-        handler,
-        tls_config,
-        plaintext: false,
-        base: HttpServer::with_handler(handler),
-        settings,
-        allow_http1,
-    })
+        let (settings, allow_http1) = turnloop_listen::server_options(opts_f64);
+        register_handle(Http2SecureServer {
+            handler,
+            tls_config,
+            plaintext: false,
+            base: HttpServer::with_handler(handler),
+            settings,
+            allow_http1,
+        })
+    }
 }
 
 /// `http2.createServer([options][, handler])` — plaintext h2c server.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg: f64) -> i64 {
-    ensure_gc_scanner_registered();
-    let first_bits = first_arg.to_bits();
-    let second_bits = second_arg.to_bits();
-    let handler = if js_value_is_closure(first_bits as i64) != 0 {
-        (first_bits & PTR_MASK) as i64
-    } else if js_value_is_closure(second_bits as i64) != 0 {
-        (second_bits & PTR_MASK) as i64
-    } else {
-        0
-    };
+    unsafe {
+        ensure_gc_scanner_registered();
+        let first_bits = first_arg.to_bits();
+        let second_bits = second_arg.to_bits();
+        let handler = if js_value_is_closure(first_bits as i64) != 0 {
+            (first_bits & PTR_MASK) as i64
+        } else if js_value_is_closure(second_bits as i64) != 0 {
+            (second_bits & PTR_MASK) as i64
+        } else {
+            0
+        };
 
-    let options = if js_value_is_closure(first_bits as i64) != 0 {
-        f64::from_bits(TAG_UNDEFINED)
-    } else {
-        first_arg
-    };
-    let (settings, allow_http1) = turnloop_listen::server_options(options);
-    register_handle(Http2SecureServer {
-        handler,
-        tls_config: None,
-        plaintext: true,
-        base: HttpServer::with_handler(handler),
-        settings,
-        allow_http1,
-    })
+        let options = if js_value_is_closure(first_bits as i64) != 0 {
+            f64::from_bits(TAG_UNDEFINED)
+        } else {
+            first_arg
+        };
+        let (settings, allow_http1) = turnloop_listen::server_options(options);
+        register_handle(Http2SecureServer {
+            handler,
+            tls_config: None,
+            plaintext: true,
+            base: HttpServer::with_handler(handler),
+            settings,
+            allow_http1,
+        })
+    }
 }
 
 /// `http2SecureServer.listen(port?, host?, backlog?, cb?)`. `args_array`
 /// carries the variadic `listen()` arguments; see `js_node_http_server_listen`
 /// / `parse_listen_args` for the overload resolution. Issue #2041.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http2_server_listen(server_handle: i64, args_array: i64) -> i64 {
-    listen_http2_server(
-        server_handle,
-        crate::server::types::parse_listen_args(args_array),
-    )
+    unsafe {
+        listen_http2_server(
+            server_handle,
+            crate::server::types::parse_listen_args(args_array),
+        )
+    }
 }
 
 pub(super) unsafe fn listen_http2_server(
     server_handle: i64,
     parsed: crate::server::types::ListenArgs,
 ) -> i64 {
-    // Returns `server_handle` for chainability (#2129).
-    let crate::server::types::ListenTarget { port, host } = parsed.settle(
-        |callback| {
-            if let Some(s) = get_handle_mut::<Http2SecureServer>(server_handle) {
-                crate::server::server::register_listen_callback(&mut s.base, callback);
-            }
-        },
-        443,
-    );
+    unsafe {
+        // Returns `server_handle` for chainability (#2129).
+        let crate::server::types::ListenTarget { port, host } = parsed.settle(
+            |callback| {
+                if let Some(s) = get_handle_mut::<Http2SecureServer>(server_handle) {
+                    crate::server::server::register_listen_callback(&mut s.base, callback);
+                }
+            },
+            443,
+        );
 
-    // The bind runs on the agent's turnloop loop, synchronously, so
-    // `server.address().port` is correct inside the `listen(0, cb)` callback.
-    // A thread acting for an agent another thread owns posts the bind to the
-    // owner, exactly as `http.Server.listen` does.
-    if crate::server::turnloop_h2::enabled() {
-        let outcome = turnloop_listen::try_listen_on_turnloop(server_handle, &host, port);
-        if let Some(s) = get_handle_mut::<Http2SecureServer>(server_handle) {
-            if outcome.is_bound() {
-                crate::server::server::queue_deferred_listening_emit(&mut s.base);
-            } else {
-                crate::server::server::withdraw_listen_callbacks(&mut s.base);
+        // The bind runs on the agent's turnloop loop, synchronously, so
+        // `server.address().port` is correct inside the `listen(0, cb)` callback.
+        // A thread acting for an agent another thread owns posts the bind to the
+        // owner, exactly as `http.Server.listen` does.
+        if crate::server::turnloop_h2::enabled() {
+            let outcome = turnloop_listen::try_listen_on_turnloop(server_handle, &host, port);
+            if let Some(s) = get_handle_mut::<Http2SecureServer>(server_handle) {
+                if outcome.is_bound() {
+                    crate::server::server::queue_deferred_listening_emit(&mut s.base);
+                } else {
+                    crate::server::server::withdraw_listen_callbacks(&mut s.base);
+                }
             }
+            match outcome {
+                // A failed bind already queued its `'error'`: no `'listening'`,
+                // and the `listen(cb)` callback never runs (Node).
+                turnloop_listen::H2Listen::Bound | turnloop_listen::H2Listen::Failed => {}
+                // A `createSecureServer` whose TLS material did not load: the
+                // create call already said why, and the listen refuses.
+                turnloop_listen::H2Listen::NoTls => {
+                    eprintln!("[node:http2] tls config unavailable; refusing to listen");
+                }
+                // Only reachable if the loop vanished since `enabled()` said yes.
+                turnloop_listen::H2Listen::NoLoop => {
+                    crate::server::server::queue_listen_error_parts(
+                        server_handle,
+                        &host,
+                        port,
+                        crate::server::turnloop_serve::NO_LOOP_CODE,
+                        0,
+                        "listen",
+                    )
+                }
+            }
+            return server_handle;
         }
-        match outcome {
-            // A failed bind already queued its `'error'`: no `'listening'`,
-            // and the `listen(cb)` callback never runs (Node).
-            turnloop_listen::H2Listen::Bound | turnloop_listen::H2Listen::Failed => {}
-            // A `createSecureServer` whose TLS material did not load: the
-            // create call already said why, and the listen refuses.
-            turnloop_listen::H2Listen::NoTls => {
-                eprintln!("[node:http2] tls config unavailable; refusing to listen");
+        let job_host = host.clone();
+        let posted = crate::server::turnloop_serve::post_to_owner(Box::new(move || {
+            let listening = crate::server::turnloop_h2::enabled()
+                && turnloop_listen::try_listen_on_turnloop(server_handle, &job_host, port)
+                    .is_bound();
+            if let Some(s) = get_handle_mut::<Http2SecureServer>(server_handle) {
+                if listening {
+                    crate::server::server::queue_deferred_listening_emit(&mut s.base);
+                } else {
+                    crate::server::server::withdraw_listen_callbacks(&mut s.base);
+                }
             }
-            // Only reachable if the loop vanished since `enabled()` said yes.
-            turnloop_listen::H2Listen::NoLoop => crate::server::server::queue_listen_error_parts(
+        }));
+        if let Some(code) = posted.error_code() {
+            crate::server::server::queue_listen_error_parts(
                 server_handle,
                 &host,
                 port,
-                crate::server::turnloop_serve::NO_LOOP_CODE,
+                code,
                 0,
                 "listen",
-            ),
-        }
-        return server_handle;
-    }
-    let job_host = host.clone();
-    let posted = crate::server::turnloop_serve::post_to_owner(Box::new(move || {
-        let listening = crate::server::turnloop_h2::enabled()
-            && turnloop_listen::try_listen_on_turnloop(server_handle, &job_host, port).is_bound();
-        if let Some(s) = get_handle_mut::<Http2SecureServer>(server_handle) {
-            if listening {
-                crate::server::server::queue_deferred_listening_emit(&mut s.base);
-            } else {
+            );
+            if let Some(s) = get_handle_mut::<Http2SecureServer>(server_handle) {
                 crate::server::server::withdraw_listen_callbacks(&mut s.base);
             }
         }
-    }));
-    if let Some(code) = posted.error_code() {
-        crate::server::server::queue_listen_error_parts(
-            server_handle,
-            &host,
-            port,
-            code,
-            0,
-            "listen",
-        );
-        if let Some(s) = get_handle_mut::<Http2SecureServer>(server_handle) {
-            crate::server::server::withdraw_listen_callbacks(&mut s.base);
-        }
-    }
 
-    // Closes #604 — `listen()` is now non-blocking; the unified
-    // `js_node_http_server_process_pending` pump in server.rs drains
-    // HTTP/2 pending requests alongside HTTP/1 + HTTPS each tick.
-    server_handle
+        // Closes #604 — `listen()` is now non-blocking; the unified
+        // `js_node_http_server_process_pending` pump in server.rs drains
+        // HTTP/2 pending requests alongside HTTP/1 + HTTPS each tick.
+        server_handle
+    }
 }

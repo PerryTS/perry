@@ -169,8 +169,8 @@ fn module_with_init(name: &str, init: Vec<Stmt>) -> Module {
 /// caches in a `OnceLock`, so this must run before the first codegen call —
 /// every helper that produces IR goes through here.
 fn enable_back_edge_polls() {
-    // Safe on edition 2021, and every test in this binary wants the same value.
-    std::env::set_var("PERRY_GC_MOVING_LOOP_POLLS", "1");
+    // Every test in this binary writes this same value, so racing writers agree.
+    unsafe { std::env::set_var("PERRY_GC_MOVING_LOOP_POLLS", "1") };
 }
 
 fn ir_for(name: &str, init: Vec<Stmt>) -> String {

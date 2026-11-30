@@ -263,7 +263,9 @@ impl TcpSocket {
 
     /// Own the listener reference while acceptance is pending. The future may
     /// outlive this wrapper; address callbacks still execute on its caller.
-    pub fn accept(&self) -> impl std::future::Future<Output = SocketResult<Self>> + Send + 'static {
+    pub fn accept(
+        &self,
+    ) -> impl std::future::Future<Output = SocketResult<Self>> + Send + 'static + use<> {
         let listener = match &self.state {
             State::Listening(listener) => Some(listener.clone()),
             _ => None,

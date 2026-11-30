@@ -151,9 +151,9 @@ pub(crate) enum PendingWalk<'a> {
     ),
     Fields(u32, &'a perry_hir::Class),
     /// A closure's body (its emitted definition) in its creation context.
-    Closure(crate::gen::Fx, &'a perry_hir::Expr),
+    Closure(crate::r#gen::Fx, &'a perry_hir::Expr),
     #[cfg(test)]
-    OwnedClosure(crate::gen::Fx, Box<perry_hir::Expr>),
+    OwnedClosure(crate::r#gen::Fx, Box<perry_hir::Expr>),
     /// A module only `import()` loads: its body runs once an `import()`
     /// site a body that can run holds names it (or a module it loads
     /// imports it).
@@ -793,6 +793,7 @@ impl<'a> Gen<'a> {
         m.cjs_unknown = cjs_unknown_path;
         m.cjs_cache = m.node_l("CJSCACHE");
         m.cjs_ext = m.node_l("CJSEXT");
+        m.import_hook_url = m.node_l("IMPORTHOOKURL");
         // An ESM entry installs no main record: `require.main` is undefined.
         m.cjs_main = m.node_l("CJSMAIN");
         m.add_prim(m.cjs_main, prim::UNDEF);
@@ -1089,8 +1090,13 @@ impl<'a> Gen<'a> {
                 // is another unit.
                 // A module the realm declares (`builtin_module_tok`: its
                 // namespace object) is no unseen code either.
+                // An unresolved import (UNRES-IMPORT) is no module at all: no
+                // file backs it, nothing loads one at run time, so it runs no
+                // code and writes no global; its binding is the value the
+                // compiled program binds (`unresolved_import_value`).
                 if target.is_none()
                     && !self.m.unit_mode
+                    && !self.unresolved_import(imp)
                     && !crate::builtins::is_builtin_module(&imp.source)
                     && crate::builtins::builtin_module_tok(&mut self.m, &imp.source).is_none()
                 {
@@ -1163,7 +1169,12 @@ impl<'a> Gen<'a> {
                             self.m.edge(v, n);
                             (local.clone(), n)
                         }
-                        // Native / unresolved modules: ⊤ values.
+                        (ImportSpecifier::Namespace { local }, None)
+                            if self.unresolved_import(imp) =>
+                        {
+                            (local.clone(), self.unresolved_import_value(local))
+                        }
+                        // Native modules and files outside the program: ⊤ values.
                         (ImportSpecifier::Namespace { local }, None) => {
                             let why =
                                 format!("import from native/unresolved module {}", imp.source);
@@ -1517,6 +1528,15 @@ impl<'a> Gen<'a> {
             }
             v
         };
+        // CLS-ACC-ANY: an accessor under a computed key that names no one
+        // property key stands under a key not known (`STAR_KEY`), on the
+        // template as on its home object (`Gen::class_methods`).
+        if c.computed_members.iter().zip(&named).any(|(cm, n)| {
+            n.is_none() && !matches!(cm.kind, perry_hir::ClassComputedMemberKind::Method)
+        }) {
+            let star = self.m.atom(crate::STAR_KEY);
+            push_unique(&mut accessor_keys, star);
+        }
         if !c.is_literal_shape() {
             self.own_classes.entry(display.clone()).or_insert(tm);
         }
@@ -1718,6 +1738,23 @@ impl<'a> Gen<'a> {
                     &cm.function,
                 )),
             );
+            // Rule CLS-ACC-ANY: under a key that names no one property key
+            // it is the accessor of its home object under that key's value
+            // (ECMA-262 15.4.4 MethodDefinitionEvaluation: DefinePropertyOrThrow
+            // of the home object under ToPropertyKey of the key, evaluated
+            // with the class): an accessor under a key not known
+            // (`STAR_KEY`), as `Object.defineProperty` under a computed key
+            // installs one. It runs only where a [[Get]] / [[Set]] reaches the
+            // home object (10.1.8.1 step 7), with that receiver as `this`.
+            let named = named.or(match cm.kind {
+                perry_hir::ClassComputedMemberKind::Getter => {
+                    Some((self.m.atom(crate::STAR_KEY), false))
+                }
+                perry_hir::ClassComputedMemberKind::Setter => {
+                    Some((self.m.atom(crate::STAR_KEY), true))
+                }
+                perry_hir::ClassComputedMemberKind::Method => None,
+            });
             if let Some((a, setter)) = named {
                 // Under a constant key: that key's accessor, on the class
                 // object when it is static.
@@ -1748,34 +1785,9 @@ impl<'a> Gen<'a> {
                 }
                 continue;
             }
+            // A method under a computed key that names no one key.
             let any = self.m.field_any(holder);
             self.m.add_tok(any, t);
-            // A computed accessor may be named after any key.
-            if !matches!(cm.kind, perry_hir::ClassComputedMemberKind::Method) {
-                // Conservative: treat as a getter/setter on every key by
-                // making every read through the prototype call it.
-                let this = self.m.funcs[f as usize].this;
-                let pn = self.m.node_l("computed-accessor-this");
-                let _ = pn;
-                // Instances reaching any key read: approximate by making
-                // the accessor's `this` the whole class (instances).
-                let inst = self.m.tok(TokKind::Obj(tm, NO_CTX));
-                self.m.add_tok(this, inst);
-                self.m.funcs[f as usize].no_summary = true;
-                self.m.funcs[f as usize].foreign_params = true;
-                #[cfg(test)]
-                if self.m.packets_enabled {
-                    std::rc::Rc::make_mut(&mut self.m.funcs[f as usize].body_packet)
-                        .header
-                        .shared
-                        .push(crate::summary::packet::SharedEntry::ComputedAccessor {
-                            class: self.m.tmpls[tm as usize].display.clone(),
-                        });
-                }
-                let fa = self.m.field_any(proto);
-                let ret = self.m.funcs[f as usize].ret;
-                self.m.edge(ret, fa);
-            }
         }
         // Synthetic field-initializer and static-initializer contexts.
         let fi = self.synthetic_fn(mi, &format!("{}::<fields>", c.name));

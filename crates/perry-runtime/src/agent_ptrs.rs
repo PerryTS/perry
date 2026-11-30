@@ -45,11 +45,11 @@ pub struct AgentPtrs([Cell<*const u8>; AGENT_PTR_SLOTS]);
 ///
 /// Not exported on Windows: MSVC targets cannot export TLS across images, so
 /// rustc emits a thread-local shim for the static under the same symbol name
-/// and a `#[no_mangle]` static fails to build ("symbol `PERRY_AGENT_PTRS` is
+/// and a `#[unsafe(no_mangle)]` static fails to build ("symbol `PERRY_AGENT_PTRS` is
 /// already defined"). Only ELF executables name it
 /// (`perry-codegen/src/expr/agent_ptr.rs`); Windows x86-64 reaches it through
 /// `PERRY_AGENT_PTRS_SECREL` instead (below).
-#[cfg_attr(not(windows), no_mangle)]
+#[cfg_attr(not(windows), unsafe(no_mangle))]
 #[thread_local]
 pub static PERRY_AGENT_PTRS: AgentPtrs = AgentPtrs({
     let mut slots = [const { Cell::new(std::ptr::null()) }; AGENT_PTR_SLOTS];
@@ -80,14 +80,14 @@ pub use crate::codegen_abi::AGENT_PTR_INTRINSIC_PROTO;
 /// whose layout word is 0 (unshadowed). Nothing can have written an
 /// intrinsic before it exists. Exported for emitted code that reads the
 /// block through a path that may be unavailable (Apple's TSD fast path).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static PERRY_PRISTINE_PROTO: [u64; 3] = [0; 3];
 
 /// The stand-in a namespace slot names once its namespace can no longer carry
 /// the fact in its own word (a holder whose layout word cannot take the
 /// shadow bit): a header whose layout word is shadowed, so every guarded
 /// site takes its generic arm for the rest of the agent's life.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static PERRY_PATCHED_INTRINSIC: [u64; 3] = [
     (crate::object::layout_desc::LAYOUT_SHADOW_BIT as u64 | 0x8000_0000) << 32,
     0,
@@ -114,7 +114,7 @@ pub(crate) fn publish_intrinsic_proto(family: usize, obj: *const crate::object::
 
 /// The accessor for targets whose emitted code cannot read the block inline:
 /// the object family `family`'s slot names. A leaf: one TLS read.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_intrinsic_proto(family: u32) -> *const u8 {
     let family = (family as usize).min(crate::codegen_abi::INTRINSIC_FAMILIES - 1);
     PERRY_AGENT_PTRS.0[AGENT_PTR_INTRINSIC_PROTO + family].get()
@@ -186,7 +186,7 @@ pub(crate) fn hot_addr() -> *mut u8 {
 /// publishes its directory, so the inline reads see it once any shape exists
 /// on this agent. The address is stable for the thread's life, so the slot is
 /// never cleared; the mirror it names is. A leaf: one TLS read and one store.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn perry_shape_dir_cell() -> *const u8 {
     let dir = crate::object::shapes::ordinary_dir_addr();
     publish(AGENT_PTR_SHAPE_DIR, dir);

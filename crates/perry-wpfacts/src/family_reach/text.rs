@@ -28,8 +28,8 @@
 
 use super::nodes::{self, Node};
 use super::{families, index, FamilySet};
-use crate::gen::{Gen, PendingWalk};
 use crate::pts::FxHashSet;
+use crate::r#gen::{Gen, PendingWalk};
 use perry_hir::{Expr, Module};
 
 type Mark<'f> = dyn FnMut(FamilySet, &dyn Fn() -> String) + 'f;

@@ -121,7 +121,7 @@ pub(crate) fn boxed_primitive_source(value: f64, bits: u64) -> bool {
     (jsv.is_number()) && crate::object::class_ref_id(value).is_none()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_from_value(boxed: f64) -> *mut ArrayHeader {
     let bits = boxed.to_bits();
     if bits == TAG_UNDEFINED {
@@ -234,7 +234,7 @@ static KEEP_ARRAY_FROM_VALUE: extern "C" fn(f64) -> *mut ArrayHeader = js_array_
 ///
 /// All three arguments are raw NaN-boxed f64 values. `this_arg` may be
 /// `undefined` (no binding).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_from_mapped(
     src_boxed: f64,
     map_fn: f64,
@@ -279,7 +279,7 @@ fn resolve_callable(map_fn: f64) -> *const ClosureHeader {
 ///
 /// `args_ptr` points at `count` raw NaN-boxed f64 argument values (alloca buffer
 /// built by codegen / passed straight from the dynamic dispatcher).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_array_concat_variadic(
     recv: *const ArrayHeader,
     args_ptr: *const f64,

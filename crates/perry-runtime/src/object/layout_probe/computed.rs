@@ -6,7 +6,7 @@ use super::*;
 ///
 /// # Safety
 /// As [`perry_probe_get`], with `obj_bits` any NaN-boxed value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_probe_get_value(
     dir: *const u8,
     obj_bits: u64,
@@ -41,7 +41,7 @@ pub unsafe extern "C" fn perry_probe_get_value(
         ///
         /// # Safety
         /// `dir` as for [`perry_probe_get`]; `obj_bits` any NaN-boxed value.
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn perry_family_run_admits(
             dir: *const u8,
             obj_bits: u64,
@@ -151,7 +151,7 @@ pub unsafe extern "C" fn perry_probe_get_value(
         /// # Safety
         /// `dir` as for [`perry_probe_get`]; `desc` a function constructor
         /// layout descriptor of this image; `obj_bits` any NaN-boxed value.
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn perry_function_run_admits(
             dir: *const u8,
             desc: *const crate::object::layout_desc::PerryLayoutDesc,
@@ -242,7 +242,7 @@ pub unsafe extern "C" fn perry_probe_get_value(
         /// # Safety
         /// `obj_bits` is the address (or NaN-boxed pointer) of a live object
         /// whose layout word the site just tested.
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         #[inline(never)]
         pub unsafe extern "C" fn perry_family_slot_verify(obj_bits: u64, key_bits: u64, slot: u32) {
             verify::slot(obj_bits, key_bits, slot);
@@ -274,6 +274,14 @@ pub unsafe extern "C" fn perry_probe_get_value(
                     Next::End => return true,
                     Next::Unknown => return false,
                 };
+                // A desc whose chain intercepts no key but `__proto__`
+                // (`ChainDesc::store_clear`), which no family layout names
+                // (codegen `function_families::plan` asserts it), answers every key
+                // of `d` at once.
+                let pd = super::chain_glue::desc_of(next);
+                if !pd.is_null() && (*pd).store_clear {
+                    return true;
+                }
                 let w = (*next).parent_class_id;
                 // An unwritten `%Object.prototype%` (its sealed layout's word, no
                 // shadow bit) ends the chain and holds one accessor, `__proto__`,
@@ -584,7 +592,7 @@ unsafe fn table_add_admitted_meta(
         || key & TAG_MASK != STRING_TAG
         || hash == super::write::PROTO_KEY_HASH
         || (*obj).class_id == crate::object::NATIVE_MODULE_CLASS_ID
-        || (*r).family_desc_index_plus_one != 0
+        || (*r).family_desc_index_plus_one() != 0
     {
         return false;
     }
@@ -804,7 +812,7 @@ pub(crate) unsafe fn store_key_mintable(key_bits: u64) -> bool {
 ///
 /// # Safety
 /// `dir` as for [`perry_probe_get`]; any value bits.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_probe_get_keyed(
     dir: *const u8,
     obj_bits: u64,

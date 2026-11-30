@@ -258,13 +258,13 @@ unsafe fn args_slice<'a>(args: *const f64, n: u32) -> &'a [f64] {
 }
 
 /// Compiled `path.join(a, b, ...)`: `n` NaN-boxed arguments at `args`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_path_join_values(args: *const f64, n: u32) -> *mut StringHeader {
     join_values(args_slice(args, n))
 }
 
 /// Compiled `path.win32.join(a, b, ...)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_path_win32_join_values(args: *const f64, n: u32) -> *mut StringHeader {
     win32_join_values(args_slice(args, n))
 }

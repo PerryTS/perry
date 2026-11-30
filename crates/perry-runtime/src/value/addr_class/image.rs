@@ -12,21 +12,24 @@ use super::*;
 // program that has no image strings and then cannot synthesize
 // `section$start/end$__TEXT$__perry_strings`, so every link fails.
 #[used(linker)]
-#[cfg_attr(target_vendor = "apple", link_section = "__TEXT,__perry_strings")]
-#[cfg_attr(target_os = "windows", link_section = ".perrystr$m")]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__TEXT,__perry_strings")
+)]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows")),
-    link_section = "perry_strings"
+    unsafe(link_section = "perry_strings")
 )]
 static IMAGE_SECTION_SENTINEL: [u64; 1] = [0];
 
 #[cfg(target_os = "windows")]
 #[used(linker)]
-#[link_section = ".perrystr$a"]
+#[unsafe(link_section = ".perrystr$a")]
 static IMAGE_START: [u64; 1] = [0];
 #[cfg(target_os = "windows")]
 #[used(linker)]
-#[link_section = ".perrystr$z"]
+#[unsafe(link_section = ".perrystr$z")]
 static IMAGE_END: [u64; 1] = [0];
 
 #[inline]

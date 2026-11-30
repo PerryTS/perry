@@ -106,6 +106,8 @@ mod descriptor_reads;
 mod diagnostics;
 mod dynamic_code;
 mod dynamic_import;
+mod dynimp_fallback;
+mod edgeget1;
 mod dynamic_import_options;
 mod e20g2_self_store;
 mod globesc1;
@@ -209,6 +211,7 @@ mod locked_store;
 mod locked_top_define;
 mod locked_top_store;
 mod logical_and;
+mod loop_condition_write;
 mod made_root_calls;
 mod map_entry_pairs;
 mod map_identity_ops;
@@ -408,8 +411,43 @@ fn facts_with(src: &str, mut cfg: FactsConfig) -> ProgramFacts {
     // test fails) instead of running away.
     cfg.max_work.get_or_insert(50_000_000);
     let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
-    let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+    let hir = foreign_code(perry_hir::lower_module(&module, "t", "t.ts").expect("lowers"));
     compute(&[("t.ts".to_string(), &hir)], &cfg)
+}
+
+/// A module a fixture imports but does not include stands for code outside
+/// the compiled program that runs at load: a native module, unknown code.
+/// (A specifier no file and no native module backs is an unresolved import,
+/// which runs nothing and binds `true`: UNRES-IMPORT.) Builtin and realm
+/// modules keep their kind.
+pub(crate) fn foreign_code(mut hir: perry_hir::Module) -> perry_hir::Module {
+    mark_foreign(&mut hir, true);
+    hir
+}
+
+/// `foreign_code` for a harness that resolves `./` specifiers to its own
+/// modules after lowering: only bare specifiers are foreign.
+pub(crate) fn foreign_bare(mut hir: perry_hir::Module) -> perry_hir::Module {
+    mark_foreign(&mut hir, false);
+    hir
+}
+
+fn mark_foreign(hir: &mut perry_hir::Module, relative: bool) {
+    for imp in &mut hir.imports {
+        let s = imp.source.as_str();
+        let bare = s.strip_prefix("node:").unwrap_or(s);
+        if imp.resolved_path.is_some()
+            || imp.is_native
+            || crate::builtins::is_builtin_module(s)
+            || bare == "process"
+            || crate::builtins::node_module_ns(bare).is_some()
+            || (!relative && (s.starts_with("./") || s.starts_with("../")))
+        {
+            continue;
+        }
+        imp.is_native = true;
+        imp.module_kind = perry_hir::ModuleKind::NativeRust;
+    }
 }
 
 fn tmpl<'a>(pf: &'a ProgramFacts, name: &str) -> &'a crate::TemplateFacts {
@@ -611,10 +649,10 @@ fn dynamic_code_reach_guards_instead_of_killing() {
             ..Default::default()
         },
     );
-    assert!(pf.dynamic_code_reach.disables_builtin_constants());
+    assert!(pf.dynamic_code_reach.rebinds_global_functions());
     assert!(pf.relations_text().unwrap().contains("dynamicreach 1"));
     assert!(pf
-        .interp_guard
+        .interp
         .as_deref()
         .unwrap()
         .contains("dynamic_code_reach"));
@@ -649,7 +687,7 @@ fn interpreted_function_is_a_summary_node() {
         "#,
         interp_cfg(),
     );
-    assert!(pf.interp_guard.is_some(), "{}", pf.dump_text());
+    assert!(pf.interp.is_some(), "{}", pf.dump_text());
     let kept = tmpl(&pf, "Kept");
     assert!(
         kept.prefix_stable && kept.fixed_layout,
@@ -690,7 +728,7 @@ fn top_call_connects_only_top_values() {
         interp_cfg(),
     );
     assert!(pf.stats.top_calls > 0);
-    assert!(pf.interp_guard.is_some());
+    assert!(pf.interp.is_some());
     let kept = tmpl(&pf, "Kept");
     assert!(kept.prefix_stable, "{}", pf.dump_text());
     assert!(field(kept, "x").readonly);
@@ -1670,6 +1708,7 @@ mod uri_coercion;
 
 mod accessor_lookup_values;
 mod proxy_recv;
+mod proxy_self_target;
 mod proxy_full;
 mod buffer_iterator_absent;
 mod buffer_namespaces;
@@ -1735,6 +1774,7 @@ mod getter_forms;
 mod getter_producer_slots;
 mod evteff;
 mod getter_result_decls;
+mod url_setter_decls;
 mod given_proto_census;
 mod given_proto_members;
 mod global_define_navigator;
@@ -1852,3 +1892,5 @@ mod whyhold1;
 mod worker_msg;
 mod worker_then;
 mod oproto_red;
+mod unres_import;
+mod static_species_accessor;

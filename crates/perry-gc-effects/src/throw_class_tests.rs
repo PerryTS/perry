@@ -223,7 +223,7 @@ fn a_folded_alias_does_not_inherit_another_entrys_own_argument() {
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join("crates/perry-runtime/src");
     std::fs::create_dir_all(&src).unwrap();
-    std::fs::write(src.join("lib.rs"),"crate::fn_info!(#[realm(throws=passes(0))] declare #[no_mangle] pub fn producer(value:f64)->f64 {value});").unwrap();
+    std::fs::write(src.join("lib.rs"),"crate::fn_info!(#[realm(throws=passes(0))] declare #[unsafe(no_mangle)] pub fn producer(value:f64)->f64 {value});").unwrap();
     let rules = crate::load_rules(
         "throw prefix perry_runtime::exception::throw_leaf:: -- test typed leaf transport\n",
     )

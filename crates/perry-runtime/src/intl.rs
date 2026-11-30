@@ -70,9 +70,7 @@ pub mod segments_view;
 use canon_aliases::canonicalize_unicode_extension_types;
 
 pub(crate) use date_collator::{
-    date_time_format_bound_format_thunk, date_time_format_bound_range_thunk,
-    date_time_format_bound_range_to_parts_thunk, date_time_format_bound_resolved_options_thunk,
-    date_time_format_bound_to_parts_thunk, resolve_collator_locale, temporal_locale_string,
+    date_time_format_bound_format_thunk, resolve_collator_locale, temporal_locale_string,
     TemporalLocaleCtx,
 };
 pub(crate) use list_relative_plural::{
@@ -83,9 +81,7 @@ pub(crate) use list_relative_plural::{
 };
 pub(crate) use number_format::{
     bigint_to_locale_string, captured_intl_object, nf_resolved_default,
-    number_format_bound_format_thunk, number_format_bound_resolved_options_thunk,
-    number_format_bound_to_parts_thunk, number_format_range_thunk,
-    number_format_range_to_parts_thunk, number_parts_from_resolved, number_to_locale_string,
+    number_format_bound_format_thunk, number_parts_from_resolved, number_to_locale_string,
     parts_to_js_array, this_intl_object,
 };
 pub(crate) use number_format_options::configure_number_format;
@@ -1018,10 +1014,11 @@ fn make_instance_this(
     let locale = locale_or_default(locales_handle.get_nanbox_f64());
     let obj = js_object_alloc(0, 8);
     let obj_handle = scope.root_raw_mut_ptr(obj);
-    // A Collator keeps every internal slot in its slot record (no own keys, as
-    // in node); the other services still keep them as hidden own fields.
+    // A Collator, a NumberFormat and a DateTimeFormat keep every internal slot
+    // in their slot record (no own keys, as in node); the other services still
+    // keep them as hidden own fields.
     let slots = scope.root_raw_mut_ptr(match kind {
-        KIND_COLLATOR => attach_slot_record(&obj_handle),
+        KIND_COLLATOR | KIND_NUMBER | KIND_DATE_TIME => attach_slot_record(&obj_handle),
         _ => obj_handle.with_mut_ptr(|obj| obj),
     });
     set_internal_field_from_raw_handle(&slots, KEY_KIND, string_value(kind));
@@ -1030,60 +1027,26 @@ fn make_instance_this(
 
     match kind {
         KIND_NUMBER => {
-            obj_handle
-                .with_mut_ptr(|obj| configure_number_format(obj, &locale, opts.get_nanbox_f64()));
-            // The bound format function is the [[BoundFormat]] slot: ECMA-402
-            // gives it an empty `name` ("") and length 1. It is installed as an
-            // own `format` property so `nf.format(x)` dispatches without the
-            // prototype accessor (native objects resolve methods from own
-            // props), and is also stashed in the hidden KEY_NF_BOUND_FORMAT slot
-            // that the prototype `format` getter reads — so mutating or deleting
-            // the public property can't corrupt what the accessor returns.
-            let format_fn = install_bound_instance_function_from_handle(
-                &obj_handle,
-                "format",
-                crate::fn_info!(number_format_bound_format_thunk, 1; with_declared(1)),
-                1,
-            );
+            slots.with_mut_ptr(|slots| {
+                configure_number_format(slots, &locale, opts.get_nanbox_f64())
+            });
+            // [[BoundFormat]]: read through the `Intl.NumberFormat.prototype.format`
+            // getter; ECMA-402 gives it an empty `name` and length 1.
+            let format_fn = obj_handle.with_mut_ptr(|obj| {
+                bound_instance_function(
+                    obj,
+                    "",
+                    crate::fn_info!(number_format_bound_format_thunk, 1; with_declared(1)),
+                    1,
+                )
+            });
             if !format_fn.is_null() {
-                object::set_bound_native_closure_name(format_fn, "");
                 set_internal_field_from_raw_handle(
-                    &obj_handle,
+                    &slots,
                     KEY_NF_BOUND_FORMAT,
                     js_nanbox_pointer(format_fn as i64),
                 );
             }
-            install_bound_instance_function_from_handle(
-                &obj_handle,
-                "formatToParts",
-                crate::fn_info!(number_format_bound_to_parts_thunk, 1; with_declared(1)),
-                1,
-            );
-            // `formatRange`/`formatRangeToParts` are installed as own instance
-            // properties (native Intl method dispatch resolves from own props,
-            // not the static prototype) but with a *this-based* closure rather
-            // than a bound one: a detached `nf.formatRange` reference therefore
-            // loses `this` and the `this_intl_object` guard throws a TypeError
-            // (formatRange/invoked-as-func.js), matching the non-bound prototype
-            // method these shadow.
-            install_function_from_handle(
-                &obj_handle,
-                "formatRange",
-                crate::fn_info!(#[realm(Intl.NumberFormat.prototype.formatRange)] export crate::intl::number_format::number_format_range_thunk, 2; with_declared(2)),
-                2,
-            );
-            install_function_from_handle(
-                &obj_handle,
-                "formatRangeToParts",
-                crate::fn_info!(#[realm(Intl.NumberFormat.prototype.formatRangeToParts)] export crate::intl::number_format::number_format_range_to_parts_thunk, 2; with_declared(2)),
-                2,
-            );
-            install_bound_instance_function_from_handle(
-                &obj_handle,
-                "resolvedOptions",
-                crate::fn_info!(number_format_bound_resolved_options_thunk, 0; with_declared(0)),
-                0,
-            );
         }
         KIND_DATE_TIME => {
             // CoerceOptionsToObject: `undefined` behaves as an empty (null-proto)
@@ -1147,26 +1110,22 @@ fn make_instance_this(
                 hour12,
                 hour_cycle_option.as_deref(),
             );
+            set_internal_field_from_raw_handle(&slots, KEY_LOCALE, string_value(&resolved.locale));
             set_internal_field_from_raw_handle(
-                &obj_handle,
-                KEY_LOCALE,
-                string_value(&resolved.locale),
-            );
-            set_internal_field_from_raw_handle(
-                &obj_handle,
+                &slots,
                 KEY_CALENDAR,
                 string_value(&resolved.calendar),
             );
             set_internal_field_from_raw_handle(
-                &obj_handle,
+                &slots,
                 KEY_NUMBERING_SYSTEM,
                 string_value(&resolved.numbering_system),
             );
             if let Some(h12) = hour12 {
-                set_internal_field_from_raw_handle(&obj_handle, KEY_HOUR12, bool_value(h12));
+                set_internal_field_from_raw_handle(&slots, KEY_HOUR12, bool_value(h12));
             }
             if let Some(hc) = resolved.hour_cycle {
-                set_internal_field_from_raw_handle(&obj_handle, KEY_HOUR_CYCLE, string_value(&hc));
+                set_internal_field_from_raw_handle(&slots, KEY_HOUR_CYCLE, string_value(&hc));
             }
             // ECMA-402 DefaultTimeZone(): when no `timeZone` option is given, use
             // the HOST time zone (Node returns e.g. "Europe/Berlin"), not UTC —
@@ -1177,11 +1136,7 @@ fn make_instance_this(
             // named zones against the compiled IANA database when the
             // `intl-datetime` feature is present).
             let time_zone = resolved_date_time_zone(opts.get_nanbox_f64());
-            set_internal_field_from_raw_handle(
-                &obj_handle,
-                KEY_TIME_ZONE,
-                string_value(&time_zone),
-            );
+            set_internal_field_from_raw_handle(&slots, KEY_TIME_ZONE, string_value(&time_zone));
             // Date/time component options (ECMA-402 Table 7), read in order. Each
             // out-of-range value is a RangeError.
             //
@@ -1201,7 +1156,7 @@ fn make_instance_this(
             let mut any_component = false;
             let mut has_explicit_component = false;
             let has_weekday = dt_component_option_from_handle(
-                &obj_handle,
+                &slots,
                 opts.get_nanbox_f64(),
                 "weekday",
                 &["narrow", "short", "long"],
@@ -1211,14 +1166,14 @@ fn make_instance_this(
             has_explicit_component |= has_weekday;
             // era counts toward the style-conflict check but NOT toward needDefaults.
             has_explicit_component |= dt_component_option_from_handle(
-                &obj_handle,
+                &slots,
                 opts.get_nanbox_f64(),
                 "era",
                 &["narrow", "short", "long"],
                 KEY_ERA,
             );
             let has_year = dt_component_option_from_handle(
-                &obj_handle,
+                &slots,
                 opts.get_nanbox_f64(),
                 "year",
                 &["2-digit", "numeric"],
@@ -1227,7 +1182,7 @@ fn make_instance_this(
             any_component |= has_year;
             has_explicit_component |= has_year;
             let has_month = dt_component_option_from_handle(
-                &obj_handle,
+                &slots,
                 opts.get_nanbox_f64(),
                 "month",
                 &["2-digit", "numeric", "narrow", "short", "long"],
@@ -1236,7 +1191,7 @@ fn make_instance_this(
             any_component |= has_month;
             has_explicit_component |= has_month;
             let has_day = dt_component_option_from_handle(
-                &obj_handle,
+                &slots,
                 opts.get_nanbox_f64(),
                 "day",
                 &["2-digit", "numeric"],
@@ -1245,7 +1200,7 @@ fn make_instance_this(
             any_component |= has_day;
             has_explicit_component |= has_day;
             let has_day_period = dt_component_option_from_handle(
-                &obj_handle,
+                &slots,
                 opts.get_nanbox_f64(),
                 "dayPeriod",
                 &["narrow", "short", "long"],
@@ -1254,7 +1209,7 @@ fn make_instance_this(
             any_component |= has_day_period;
             has_explicit_component |= has_day_period;
             let has_hour = dt_component_option_from_handle(
-                &obj_handle,
+                &slots,
                 opts.get_nanbox_f64(),
                 "hour",
                 &["2-digit", "numeric"],
@@ -1263,7 +1218,7 @@ fn make_instance_this(
             any_component |= has_hour;
             has_explicit_component |= has_hour;
             let has_minute = dt_component_option_from_handle(
-                &obj_handle,
+                &slots,
                 opts.get_nanbox_f64(),
                 "minute",
                 &["2-digit", "numeric"],
@@ -1272,7 +1227,7 @@ fn make_instance_this(
             any_component |= has_minute;
             has_explicit_component |= has_minute;
             let has_second = dt_component_option_from_handle(
-                &obj_handle,
+                &slots,
                 opts.get_nanbox_f64(),
                 "second",
                 &["2-digit", "numeric"],
@@ -1285,13 +1240,13 @@ fn make_instance_this(
             if let Some(n) =
                 get_number_option_coerced(opts.get_nanbox_f64(), "fractionalSecondDigits", 1.0, 3.0)
             {
-                set_internal_field_from_raw_handle(&obj_handle, KEY_FRACTIONAL, n);
+                set_internal_field_from_raw_handle(&slots, KEY_FRACTIONAL, n);
                 any_component = true;
                 has_explicit_component = true;
             }
             // timeZoneName counts toward the style-conflict check but NOT toward needDefaults.
             has_explicit_component |= dt_component_option_from_handle(
-                &obj_handle,
+                &slots,
                 opts.get_nanbox_f64(),
                 "timeZoneName",
                 &[
@@ -1337,62 +1292,37 @@ fn make_instance_this(
                 );
             }
             if let Some(ds) = date_style {
-                set_internal_field_from_raw_handle(&obj_handle, KEY_DATE_STYLE, string_value(&ds));
+                set_internal_field_from_raw_handle(&slots, KEY_DATE_STYLE, string_value(&ds));
             }
             if let Some(ts) = time_style {
-                set_internal_field_from_raw_handle(&obj_handle, KEY_TIME_STYLE, string_value(&ts));
+                set_internal_field_from_raw_handle(&slots, KEY_TIME_STYLE, string_value(&ts));
             }
             // ToDateTimeOptions(required="any", defaults="date"): when neither a
             // style nor any component was requested, fall back to numeric
             // year/month/day so `resolvedOptions` reports the default date shape.
             if !has_style && !any_component {
-                set_internal_field_from_raw_handle(&obj_handle, KEY_YEAR, string_value("numeric"));
-                set_internal_field_from_raw_handle(&obj_handle, KEY_MONTH, string_value("numeric"));
-                set_internal_field_from_raw_handle(&obj_handle, KEY_DAY, string_value("numeric"));
-                set_internal_field_from_raw_handle(
-                    &obj_handle,
-                    KEY_DT_IS_DEFAULT,
-                    bool_value(true),
-                );
+                set_internal_field_from_raw_handle(&slots, KEY_YEAR, string_value("numeric"));
+                set_internal_field_from_raw_handle(&slots, KEY_MONTH, string_value("numeric"));
+                set_internal_field_from_raw_handle(&slots, KEY_DAY, string_value("numeric"));
+                set_internal_field_from_raw_handle(&slots, KEY_DT_IS_DEFAULT, bool_value(true));
             }
-            let format_fn = install_bound_instance_function_from_handle(
-                &obj_handle,
-                "format",
-                crate::fn_info!(date_time_format_bound_format_thunk, 1; with_declared(1)),
-                1,
-            );
+            // [[BoundFormat]]: read through the `Intl.DateTimeFormat.prototype.format`
+            // getter; ECMA-402 gives it an empty `name` and length 1.
+            let format_fn = obj_handle.with_mut_ptr(|obj| {
+                bound_instance_function(
+                    obj,
+                    "",
+                    crate::fn_info!(date_time_format_bound_format_thunk, 1; with_declared(1)),
+                    1,
+                )
+            });
             if !format_fn.is_null() {
-                object::set_bound_native_closure_name(format_fn, "");
                 set_internal_field_from_raw_handle(
-                    &obj_handle,
+                    &slots,
                     KEY_DTF_BOUND_FORMAT,
                     js_nanbox_pointer(format_fn as i64),
                 );
             }
-            install_bound_instance_function_from_handle(
-                &obj_handle,
-                "formatToParts",
-                crate::fn_info!(date_time_format_bound_to_parts_thunk, 1; with_declared(1)),
-                1,
-            );
-            install_bound_instance_function_from_handle(
-                &obj_handle,
-                "formatRange",
-                crate::fn_info!(date_time_format_bound_range_thunk, 2; with_declared(2)),
-                2,
-            );
-            install_bound_instance_function_from_handle(
-                &obj_handle,
-                "formatRangeToParts",
-                crate::fn_info!(date_time_format_bound_range_to_parts_thunk, 2; with_declared(2)),
-                2,
-            );
-            install_bound_instance_function_from_handle(
-                &obj_handle,
-                "resolvedOptions",
-                crate::fn_info!(date_time_format_bound_resolved_options_thunk, 0; with_declared(0)),
-                0,
-            );
         }
         KIND_COLLATOR => {
             // InitializeCollator reads options via `? ToObject(options)` (null →
@@ -1772,12 +1702,12 @@ fn install_intl_namespace_members(ns_obj: *mut ObjectHeader) {
             // the prototype only — never as own bound instance functions.
             (
                 "formatRange",
-                crate::fn_info!(number_format_range_thunk, 2; with_declared(2)),
+                crate::fn_info!(#[realm(Intl.NumberFormat.prototype.formatRange)] export crate::intl::number_format::number_format_range_thunk, 2; with_declared(2)),
                 2,
             ),
             (
                 "formatRangeToParts",
-                crate::fn_info!(number_format_range_to_parts_thunk, 2; with_declared(2)),
+                crate::fn_info!(#[realm(Intl.NumberFormat.prototype.formatRangeToParts)] export crate::intl::number_format::number_format_range_to_parts_thunk, 2; with_declared(2)),
                 2,
             ),
             (

@@ -9,35 +9,35 @@ use super::*;
 
 // Arithmetic operations on JSValue (with type coercion)
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_add(a: JSValue, b: JSValue) -> JSValue {
     // For MVP, just handle number + number
     JSValue::number(a.to_number() + b.to_number())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_sub(a: JSValue, b: JSValue) -> JSValue {
     JSValue::number(a.to_number() - b.to_number())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_mul(a: JSValue, b: JSValue) -> JSValue {
     JSValue::number(a.to_number() * b.to_number())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_div(a: JSValue, b: JSValue) -> JSValue {
     JSValue::number(a.to_number() / b.to_number())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_mod(a: JSValue, b: JSValue) -> JSValue {
     JSValue::number(a.to_number() % b.to_number())
 }
 
 // Comparison operations
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_eq(a: JSValue, b: JSValue) -> JSValue {
     // Delegate to the SSO-aware strict-equality entry in value.rs,
     // which already handles cross-representation string compares
@@ -70,7 +70,7 @@ fn eq_is_object(v: JSValue) -> bool {
 /// - number == string: coerce string to number
 /// - boolean == anything: coerce boolean to number, recurse
 /// - string == number: coerce string to number
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_loose_eq(a: JSValue, b: JSValue) -> JSValue {
     // Normalize raw module-slot object pointers (top16 == 0) to their
     // POINTER_TAG'd form so reference equality sees one representation.
@@ -477,7 +477,7 @@ fn rel_object_with_number(x: f64, y: f64) -> bool {
 
 /// `x < y` — codegen routes here for any relational `<` whose operands are not
 /// both statically numeric. Returns a NaN-boxed boolean (`f64`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_rel_lt(x: f64, y: f64) -> f64 {
     if let Some(order) = crate::string::compare_primitive_strings(x, y) {
         return rel_bool_f64(order < 0);
@@ -492,7 +492,7 @@ pub extern "C" fn js_rel_lt(x: f64, y: f64) -> f64 {
 }
 
 /// `x > y` ⇔ `IsLessThan(y, x, false)` is true (right operand `ToPrimitive`'d first).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_rel_gt(x: f64, y: f64) -> f64 {
     if let Some(order) = crate::string::compare_primitive_strings(x, y) {
         return rel_bool_f64(order > 0);
@@ -507,7 +507,7 @@ pub extern "C" fn js_rel_gt(x: f64, y: f64) -> f64 {
 }
 
 /// `x <= y` ⇔ `IsLessThan(y, x, false)` is `false` (not `true`, not `undefined`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_rel_le(x: f64, y: f64) -> f64 {
     if let Some(order) = crate::string::compare_primitive_strings(x, y) {
         return rel_bool_f64(order <= 0);
@@ -522,7 +522,7 @@ pub extern "C" fn js_rel_le(x: f64, y: f64) -> f64 {
 }
 
 /// `x >= y` ⇔ `IsLessThan(x, y, true)` is `false` (not `true`, not `undefined`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_rel_ge(x: f64, y: f64) -> f64 {
     if let Some(order) = crate::string::compare_primitive_strings(x, y) {
         return rel_bool_f64(order >= 0);
@@ -553,22 +553,22 @@ static KEEP_REL_LE: extern "C" fn(f64, f64) -> f64 = js_rel_le;
 #[used(compiler)]
 static KEEP_REL_GE: extern "C" fn(f64, f64) -> f64 = js_rel_ge;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_lt(a: JSValue, b: JSValue) -> JSValue {
     JSValue::from_bits(js_rel_lt(f64::from_bits(a.bits()), f64::from_bits(b.bits())).to_bits())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_le(a: JSValue, b: JSValue) -> JSValue {
     JSValue::from_bits(js_rel_le(f64::from_bits(a.bits()), f64::from_bits(b.bits())).to_bits())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_gt(a: JSValue, b: JSValue) -> JSValue {
     JSValue::from_bits(js_rel_gt(f64::from_bits(a.bits()), f64::from_bits(b.bits())).to_bits())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_ge(a: JSValue, b: JSValue) -> JSValue {
     JSValue::from_bits(js_rel_ge(f64::from_bits(a.bits()), f64::from_bits(b.bits())).to_bits())
 }
@@ -840,7 +840,7 @@ pub(crate) fn classify_value_typeof(value: f64) -> ValueTypeofTag {
 /// Avoids materializing a cached heap string and then comparing its contents.
 /// The numeric values are part of the codegen/runtime ABI; keep them in sync
 /// with `TYPEOF_LITERAL_TAGS` in `perry-codegen/src/expr/compare.rs`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_value_typeof_tag(value: f64) -> u32 {
     classify_value_typeof(value) as u32
 }
@@ -852,7 +852,7 @@ pub extern "C" fn js_value_typeof_tag(value: f64) -> u32 {
 /// Optimization: typeof only returns 8 possible strings, so each classified
 /// result is mapped to a pre-allocated cached StringHeader pointer. The cache
 /// is a registered GC root — see the `thread_local!` above.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn js_value_typeof(value: f64) -> *mut StringHeader {
     match classify_value_typeof(value) {
         ValueTypeofTag::Undefined => get_cached(TYPEOF_UNDEFINED, "undefined"),

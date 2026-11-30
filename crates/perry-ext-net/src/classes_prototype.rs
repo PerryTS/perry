@@ -3,7 +3,7 @@ use super::*;
 use perry_ffi::{JsThis, RawClosureHeader, TransientRootedAddr};
 use std::ffi::c_void;
 
-extern "C" {
+unsafe extern "C" {
     fn js_value_to_str_ptr_for_ffi(value: f64) -> i64;
 }
 
@@ -23,18 +23,20 @@ unsafe extern "C" fn add_address(
     address: f64,
     family: f64,
 ) -> f64 {
-    let scope = TransientRootScope::enter();
-    let this = scope.root_nanbox(this.as_f64());
-    let address = scope.root_nanbox(address);
-    let family = scope.root_nanbox(family);
-    let owner = receiver(&scope, JsThis::from_f64(this.get()));
-    block_list(owner.get());
-    if let Some(ip) = socket_address_ip(address.get()) {
-        return block_list_insert(owner.get(), BlockRule::Address(ip));
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let this = scope.root_nanbox(this.as_f64());
+        let address = scope.root_nanbox(address);
+        let family = scope.root_nanbox(family);
+        let owner = receiver(&scope, JsThis::from_f64(this.get()));
+        block_list(owner.get());
+        if let Some(ip) = socket_address_ip(address.get()) {
+            return block_list_insert(owner.get(), BlockRule::Address(ip));
+        }
+        let address = string_arg(&scope, address.get());
+        let family = string_arg(&scope, family.get());
+        js_net_block_list_add_address(owner.get(), address.get(), family.get())
     }
-    let address = string_arg(&scope, address.get());
-    let family = string_arg(&scope, family.get());
-    js_net_block_list_add_address(owner.get(), address.get(), family.get())
 }
 unsafe extern "C" fn add_range(
     _: *const RawClosureHeader,
@@ -43,46 +45,48 @@ unsafe extern "C" fn add_range(
     end: f64,
     family: f64,
 ) -> f64 {
-    let scope = TransientRootScope::enter();
-    let this = scope.root_nanbox(this.as_f64());
-    let start = scope.root_nanbox(start);
-    let end = scope.root_nanbox(end);
-    let family = scope.root_nanbox(family);
-    let owner = receiver(&scope, JsThis::from_f64(this.get()));
-    block_list(owner.get());
-    let start_ip = socket_address_ip(start.get());
-    let end_ip = socket_address_ip(end.get());
-    if start_ip.is_some() || end_ip.is_some() {
-        let start_ip = match start_ip {
-            Some(ip) => ip,
-            None => {
-                let start = string_arg(&scope, start.get());
-                let family = string_arg(&scope, family.get());
-                let ip = parse_ip(start.get(), family.get());
-                if family.get() == 0 && ip.is_ipv6() {
-                    js_net_throw_invalid_address();
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let this = scope.root_nanbox(this.as_f64());
+        let start = scope.root_nanbox(start);
+        let end = scope.root_nanbox(end);
+        let family = scope.root_nanbox(family);
+        let owner = receiver(&scope, JsThis::from_f64(this.get()));
+        block_list(owner.get());
+        let start_ip = socket_address_ip(start.get());
+        let end_ip = socket_address_ip(end.get());
+        if start_ip.is_some() || end_ip.is_some() {
+            let start_ip = match start_ip {
+                Some(ip) => ip,
+                None => {
+                    let start = string_arg(&scope, start.get());
+                    let family = string_arg(&scope, family.get());
+                    let ip = parse_ip(start.get(), family.get());
+                    if family.get() == 0 && ip.is_ipv6() {
+                        js_net_throw_invalid_address();
+                    }
+                    ip
                 }
-                ip
-            }
-        };
-        let end_ip = match end_ip {
-            Some(ip) => ip,
-            None => {
-                let end = string_arg(&scope, end.get());
-                let family = string_arg(&scope, family.get());
-                let ip = parse_ip(end.get(), family.get());
-                if family.get() == 0 && ip.is_ipv6() {
-                    js_net_throw_invalid_address();
+            };
+            let end_ip = match end_ip {
+                Some(ip) => ip,
+                None => {
+                    let end = string_arg(&scope, end.get());
+                    let family = string_arg(&scope, family.get());
+                    let ip = parse_ip(end.get(), family.get());
+                    if family.get() == 0 && ip.is_ipv6() {
+                        js_net_throw_invalid_address();
+                    }
+                    ip
                 }
-                ip
-            }
-        };
-        return block_list_add_range_ip(owner.get(), start_ip, end_ip);
+            };
+            return block_list_add_range_ip(owner.get(), start_ip, end_ip);
+        }
+        let start = string_arg(&scope, start.get());
+        let end = string_arg(&scope, end.get());
+        let family = string_arg(&scope, family.get());
+        js_net_block_list_add_range(owner.get(), start.get(), end.get(), family.get())
     }
-    let start = string_arg(&scope, start.get());
-    let end = string_arg(&scope, end.get());
-    let family = string_arg(&scope, family.get());
-    js_net_block_list_add_range(owner.get(), start.get(), end.get(), family.get())
 }
 unsafe extern "C" fn add_subnet(
     _: *const RawClosureHeader,
@@ -91,19 +95,21 @@ unsafe extern "C" fn add_subnet(
     prefix: f64,
     family: f64,
 ) -> f64 {
-    let scope = TransientRootScope::enter();
-    let this = scope.root_nanbox(this.as_f64());
-    let address = scope.root_nanbox(address);
-    let prefix = scope.root_nanbox(prefix);
-    let family = scope.root_nanbox(family);
-    let owner = receiver(&scope, JsThis::from_f64(this.get()));
-    block_list(owner.get());
-    if let Some(ip) = socket_address_ip(address.get()) {
-        return block_list_add_subnet_ip(owner.get(), ip, prefix.get());
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let this = scope.root_nanbox(this.as_f64());
+        let address = scope.root_nanbox(address);
+        let prefix = scope.root_nanbox(prefix);
+        let family = scope.root_nanbox(family);
+        let owner = receiver(&scope, JsThis::from_f64(this.get()));
+        block_list(owner.get());
+        if let Some(ip) = socket_address_ip(address.get()) {
+            return block_list_add_subnet_ip(owner.get(), ip, prefix.get());
+        }
+        let address = string_arg(&scope, address.get());
+        let family = string_arg(&scope, family.get());
+        js_net_block_list_add_subnet(owner.get(), address.get(), prefix.get(), family.get())
     }
-    let address = string_arg(&scope, address.get());
-    let family = string_arg(&scope, family.get());
-    js_net_block_list_add_subnet(owner.get(), address.get(), prefix.get(), family.get())
 }
 unsafe extern "C" fn check(
     _: *const RawClosureHeader,
@@ -111,14 +117,16 @@ unsafe extern "C" fn check(
     address: f64,
     family: f64,
 ) -> f64 {
-    block_list_check_boxed(this.as_f64(), address, family)
+    unsafe { block_list_check_boxed(this.as_f64(), address, family) }
 }
 unsafe extern "C" fn rules(_: *const RawClosureHeader, this: JsThis) -> f64 {
     js_net_block_list_to_json(handle_from_value(this.as_f64()).unwrap_or(0))
 }
 unsafe extern "C" fn from_json(_: *const RawClosureHeader, this: JsThis, value: f64) -> f64 {
-    let handle = handle_from_value(this.as_f64()).unwrap_or(0);
-    js_net_block_list_from_json(handle, value)
+    unsafe {
+        let handle = handle_from_value(this.as_f64()).unwrap_or(0);
+        js_net_block_list_from_json(handle, value)
+    }
 }
 unsafe extern "C" fn address(_: *const RawClosureHeader, this: JsThis) -> f64 {
     let raw = js_net_socket_address_get_address(handle_from_value(this.as_f64()).unwrap_or(0));
@@ -139,7 +147,7 @@ unsafe extern "C" fn address_json(_: *const RawClosureHeader, this: JsThis) -> f
     js_net_socket_address_to_json(handle_from_value(this.as_f64()).unwrap_or(0))
 }
 
-#[rustfmt::skip] pub(super) unsafe extern "C" fn install_block_list(raw: *mut c_void) {
+#[rustfmt::skip] pub(super) unsafe extern "C" fn install_block_list(raw: *mut c_void) { unsafe {
     let mut proto = np::PayloadPrototype::from_raw(raw);
     {
         // Public length and body metadata share this declaration.
@@ -175,29 +183,31 @@ unsafe extern "C" fn address_json(_: *const RawClosureHeader, this: JsThis) -> f
         "rules",
         perry_ffi::js_function_info!(#[realm("node:net.BlockList.prototype.rules.<get>", effects = { returns(fresh(Array.prototype, elems = [prim(str)])) })] rules, 0; with_flags(perry_ffi::FN_BUILTIN)),
     );
-}
+}}
 
 pub(super) unsafe extern "C" fn install_socket_address(raw: *mut c_void) {
-    let mut proto = np::PayloadPrototype::from_raw(raw);
-    proto.getter(
-        "address",
-        perry_ffi::js_function_info!(address, 0; with_flags(perry_ffi::FN_BUILTIN)),
-    );
-    proto.getter(
-        "port",
-        perry_ffi::js_function_info!(port, 0; with_flags(perry_ffi::FN_BUILTIN)),
-    );
-    proto.getter(
-        "family",
-        perry_ffi::js_function_info!(family, 0; with_flags(perry_ffi::FN_BUILTIN)),
-    );
-    proto.getter(
-        "flowlabel",
-        perry_ffi::js_function_info!(flowlabel, 0; with_flags(perry_ffi::FN_BUILTIN)),
-    );
-    proto.method(
-        "toJSON",
-        perry_ffi::js_function_info!(address_json, 0; with_flags(perry_ffi::FN_BUILTIN)),
-        0,
-    );
+    unsafe {
+        let mut proto = np::PayloadPrototype::from_raw(raw);
+        proto.getter(
+            "address",
+            perry_ffi::js_function_info!(address, 0; with_flags(perry_ffi::FN_BUILTIN)),
+        );
+        proto.getter(
+            "port",
+            perry_ffi::js_function_info!(port, 0; with_flags(perry_ffi::FN_BUILTIN)),
+        );
+        proto.getter(
+            "family",
+            perry_ffi::js_function_info!(family, 0; with_flags(perry_ffi::FN_BUILTIN)),
+        );
+        proto.getter(
+            "flowlabel",
+            perry_ffi::js_function_info!(flowlabel, 0; with_flags(perry_ffi::FN_BUILTIN)),
+        );
+        proto.method(
+            "toJSON",
+            perry_ffi::js_function_info!(address_json, 0; with_flags(perry_ffi::FN_BUILTIN)),
+            0,
+        );
+    }
 }

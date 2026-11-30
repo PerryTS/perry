@@ -17,7 +17,7 @@ use super::{
     js_bun_transpiler_transform_sync, BunTranspiler,
 };
 
-extern "C" {
+unsafe extern "C" {
     fn js_register_handle_method_dispatch_extension(
         f: unsafe extern "C" fn(i64, *const u8, usize, *const f64, usize, *mut f64) -> i32,
     );
@@ -57,40 +57,43 @@ unsafe extern "C" fn transpiler_method_dispatch_ext(
     args_len: usize,
     out: *mut f64,
 ) -> i32 {
-    if handle <= 0 || name_ptr.is_null() || name_len == 0 || out.is_null() {
-        return 0;
+    unsafe {
+        if handle <= 0 || name_ptr.is_null() || name_len == 0 || out.is_null() {
+            return 0;
+        }
+        if get_handle::<BunTranspiler>(handle as Handle).is_none() {
+            return 0;
+        }
+        let Ok(name) = std::str::from_utf8(std::slice::from_raw_parts(name_ptr, name_len)) else {
+            return 0;
+        };
+        let args: &[f64] = if args_len == 0 || args_ptr.is_null() {
+            &[]
+        } else {
+            std::slice::from_raw_parts(args_ptr, args_len)
+        };
+        let h = handle as Handle;
+        let value = match name {
+            "transformSync" => {
+                let r =
+                    js_bun_transpiler_transform_sync(h, string_ptr(args, 0), string_ptr(args, 1));
+                bits(JsValue::from_string_ptr(r))
+            }
+            "transform" => {
+                let p = js_bun_transpiler_transform(h, string_ptr(args, 0), string_ptr(args, 1));
+                bits(JsValue::from_object_ptr(p))
+            }
+            "scanImports" => {
+                let json = js_bun_transpiler_scan_imports(h, string_ptr(args, 0));
+                f64::from_bits(js_json_parse_or_null(json))
+            }
+            "scan" => {
+                let json = js_bun_transpiler_scan(h, string_ptr(args, 0));
+                f64::from_bits(js_json_parse_or_null(json))
+            }
+            _ => return 0,
+        };
+        *out = value;
+        1
     }
-    if get_handle::<BunTranspiler>(handle as Handle).is_none() {
-        return 0;
-    }
-    let Ok(name) = std::str::from_utf8(std::slice::from_raw_parts(name_ptr, name_len)) else {
-        return 0;
-    };
-    let args: &[f64] = if args_len == 0 || args_ptr.is_null() {
-        &[]
-    } else {
-        std::slice::from_raw_parts(args_ptr, args_len)
-    };
-    let h = handle as Handle;
-    let value = match name {
-        "transformSync" => {
-            let r = js_bun_transpiler_transform_sync(h, string_ptr(args, 0), string_ptr(args, 1));
-            bits(JsValue::from_string_ptr(r))
-        }
-        "transform" => {
-            let p = js_bun_transpiler_transform(h, string_ptr(args, 0), string_ptr(args, 1));
-            bits(JsValue::from_object_ptr(p))
-        }
-        "scanImports" => {
-            let json = js_bun_transpiler_scan_imports(h, string_ptr(args, 0));
-            f64::from_bits(js_json_parse_or_null(json))
-        }
-        "scan" => {
-            let json = js_bun_transpiler_scan(h, string_ptr(args, 0));
-            f64::from_bits(js_json_parse_or_null(json))
-        }
-        _ => return 0,
-    };
-    *out = value;
-    1
 }
