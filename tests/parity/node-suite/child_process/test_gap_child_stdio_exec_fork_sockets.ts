@@ -39,9 +39,12 @@ function step3(next: () => void) {
   c.on("exit", (code) => ev.push("exit:" + code));
   c.on("close", (code) => {
     ev.push("close:" + code + " got=" + (c as any)._closesGot);
-    console.log("fork events", ev.sort().join(" "));
-    fs.unlinkSync(script);
-    next();
+    // Node orders a stdio stream's 'close' and the child's 'close' differently by platform.
+    setImmediate(() => {
+      console.log("fork events", ev.sort().join(" "));
+      fs.unlinkSync(script);
+      next();
+    });
   });
 }
 
@@ -54,7 +57,8 @@ function step4() {
   c.on("exit", (code) => ev.push("exit:" + code));
   c.on("close", (code) => {
     ev.push("close:" + code + " got=" + (c as any)._closesGot);
-    console.log("destroy events", ev.sort().join(" "), c.stdout!.destroyed);
+    // Node orders a stdio stream's 'close' and the child's 'close' differently by platform.
+    setImmediate(() => console.log("destroy events", ev.sort().join(" "), c.stdout!.destroyed));
   });
 }
 
