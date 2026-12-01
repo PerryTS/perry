@@ -1,0 +1,1 @@
+Runtime: native realms get host intrinsics for ArrayBuffer, SharedArrayBuffer, DataView, the TypedArray family, Map, Set, WeakMap, WeakSet and their iterators, behind the off-by-default `native-host-objects` feature. Host-heap receivers reach these through each path's existing receiver classification, with no added check on the ordinary fast path. Default builds are unchanged.
