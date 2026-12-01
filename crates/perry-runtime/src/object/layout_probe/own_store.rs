@@ -766,6 +766,13 @@ pub(super) unsafe fn probe_get_underived<const ABSENT: bool>(
     key_bits: u64,
     hash: u64,
 ) -> f64 {
+    // A host object answers its own reads: neither its list nor its overflow
+    // (the own-key authority of a record moved to the NativeHost kind) is read
+    // here; the hooked entry reaches the host. The shape kind decides, once.
+    #[cfg(feature = "native-host-objects")]
+    if (*r).kind_is(super::super::ShapeObjectKind::NativeHost) {
+        return hole();
+    }
     let v = match own_position(r, key_bits, hash) {
         Ok(pos) => own_value::<ABSENT>(dir, obj, r, pos, key_bits, hash),
         Err(proven) => {

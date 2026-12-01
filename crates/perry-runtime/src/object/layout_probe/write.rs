@@ -281,6 +281,14 @@ unsafe fn hop_admits_add(
     if rn.is_null() {
         return Err(false);
     }
+    // A host object's own properties are its host's answer: [[Set]] through
+    // a NativeHost prototype is the host's internal method, so neither its
+    // list nor its overflow decides the add (the read walks decline it by its
+    // probe word, `positional_layout`).
+    #[cfg(feature = "native-host-objects")]
+    if (*rn).kind_is(super::super::ShapeObjectKind::NativeHost) {
+        return Err(false);
+    }
     // A layout that holds no accessor, no non-writable and no private
     // key cannot intercept the add whatever it holds (a plain writable
     // data property of the name is shadowed by it): its key list is not

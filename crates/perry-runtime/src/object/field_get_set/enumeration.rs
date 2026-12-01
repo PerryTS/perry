@@ -1308,9 +1308,7 @@ pub(crate) use buffers::registered_buffer_own_keys;
 pub extern "C" fn js_object_keys(obj: *const ObjectHeader) -> *mut ArrayHeader {
     #[cfg(feature = "native-host-objects")]
     if let Some(target) = crate::object::host_objects::boxed_native_object(obj) {
-        return (crate::object::host_objects::enumerable(target, 0)
-            .unwrap()
-            .to_bits()
+        return (crate::object::host_objects::enumerable_native(target, 0).to_bits()
             & crate::value::POINTER_MASK) as *mut ArrayHeader;
     }
 
@@ -1869,9 +1867,7 @@ pub(crate) unsafe fn descriptor_marks_non_enumerable(
 pub extern "C" fn js_object_values(obj: *const ObjectHeader) -> *mut ArrayHeader {
     #[cfg(feature = "native-host-objects")]
     if let Some(target) = crate::object::host_objects::boxed_native_object(obj) {
-        return (crate::object::host_objects::enumerable(target, 1)
-            .unwrap()
-            .to_bits()
+        return (crate::object::host_objects::enumerable_native(target, 1).to_bits()
             & crate::value::POINTER_MASK) as *mut ArrayHeader;
     }
 
@@ -1983,9 +1979,7 @@ fn js_object_values_shape(obj: *const ObjectHeader) -> *mut ArrayHeader {
 pub extern "C" fn js_object_entries(obj: *const ObjectHeader) -> *mut ArrayHeader {
     #[cfg(feature = "native-host-objects")]
     if let Some(target) = crate::object::host_objects::boxed_native_object(obj) {
-        return (crate::object::host_objects::enumerable(target, 2)
-            .unwrap()
-            .to_bits()
+        return (crate::object::host_objects::enumerable_native(target, 2).to_bits()
             & crate::value::POINTER_MASK) as *mut ArrayHeader;
     }
 

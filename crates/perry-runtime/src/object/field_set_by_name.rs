@@ -48,6 +48,9 @@ pub extern "C" fn js_object_set_field_by_name(
     key: *const crate::StringHeader,
     value: f64,
 ) {
+    // This entry is the strict [[Set]] for every receiver (an ordinary
+    // object's rejected write throws below, #615); compiled code with a
+    // source strictness calls `js_put_value_set`, whose host hook takes it.
     #[cfg(feature = "native-host-objects")]
     if let Some(target) = crate::object::host_objects::boxed_native_object(obj) {
         crate::object::host_mutation::assign(
