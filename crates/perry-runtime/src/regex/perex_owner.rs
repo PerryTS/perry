@@ -19,11 +19,14 @@ struct ProgramCell {
     /// with none, so it cannot describe other words. Stored by the first
     /// validating bind.
     witness: WitnessWords,
-    /// The register count a search of these words needs, read from a bound
-    /// view of them once (S6), so a per-call search need not open a view to
-    /// size its scratch. Like the witness, it describes only these immutable
-    /// words and a recompiled program starts without one.
-    registers: Option<usize>,
+    /// The register count a search of these words needs, plus one, or zero
+    /// until it is recorded: read from a bound view of them once (S6), so a
+    /// per-call search need not open a view to size its scratch. Like the
+    /// witness, it describes only these immutable words and a recompiled
+    /// program starts without one. A plain word, because storing an
+    /// `Option<usize>` of `None` also copies its undefined payload, which the
+    /// whole-heap from-space scan reads.
+    registers_plus_one: usize,
     /// The lazy automaton's storage: a `GC_TYPE_REGEX_CACHE` leaf of plain
     /// `u32` words that only `perex::dfa` reads and writes, or null until the
     /// program's first search that needs automaton states allocates it. This
@@ -451,10 +454,9 @@ impl<'scope> GcProgram<'scope> {
 /// Clear a freshly allocated program cell's whole payload, then write its
 /// prefix: an empty count-sized cell whose words emission fills.
 ///
-/// The arena hands out recycled bytes uncleared, and an empty witness and
-/// `registers: None` store only their markers, so without the clear the
-/// unused payloads (and the padding after an odd word count) keep the
-/// previous occupant's words. Nothing reads them, but the whole-heap from-space
+/// The arena hands out recycled bytes uncleared, and an empty witness stores
+/// only its marker, so without the clear the unused payload (and the padding
+/// after an odd word count) keeps the previous occupant's words. Nothing reads them, but the whole-heap from-space
 /// scan does, and on tsc they were stale nursery addresses it reported as
 /// offenders in every regex program cell (16 per run, deterministic). The
 /// clear also provides the zeroed words emission requires.
@@ -475,7 +477,7 @@ unsafe fn init_program_cell(cell: *mut ProgramCell, words: usize) {
         cell.cast::<u8>().write_bytes(0, payload);
         std::ptr::addr_of_mut!((*cell).word_count).write(words);
         std::ptr::addr_of_mut!((*cell).witness).write(WitnessWords::NONE);
-        std::ptr::addr_of_mut!((*cell).registers).write(None);
+        std::ptr::addr_of_mut!((*cell).registers_plus_one).write(0);
         std::ptr::addr_of_mut!((*cell).dfa).write(std::ptr::null_mut());
         std::ptr::addr_of_mut!((*cell).dfa_unavailable).write(0);
     }
@@ -710,7 +712,7 @@ impl InPlace {
     /// The register count recorded in the program cell, if any.
     #[inline(always)]
     pub(crate) fn registers(&self) -> Option<usize> {
-        self.with_cell(|cell| unsafe { (*cell).registers })
+        self.with_cell(|cell| unsafe { (*cell).registers_plus_one.checked_sub(1) })
     }
 
     /// Record the register count of this program's words, read from a view
@@ -718,7 +720,9 @@ impl InPlace {
     #[inline]
     pub(crate) fn record_registers(&self, registers: usize) {
         // A scalar store needs no GC barrier.
-        self.with_cell(|cell| unsafe { (*(cell as *mut ProgramCell)).registers = Some(registers) });
+        self.with_cell(|cell| unsafe {
+            (*(cell as *mut ProgramCell)).registers_plus_one = registers + 1
+        });
     }
 
     /// The program's words, for a `BoundProgram`.
