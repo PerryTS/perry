@@ -171,6 +171,9 @@ pub mod eh;
 pub(crate) mod eh_lsda;
 #[cfg(not(windows))]
 pub(crate) mod eh_walker;
+/// Mach-O `__unwind_info` searched in place (the walker's Apple index).
+#[cfg(not(windows))]
+pub(crate) mod eh_unwind_info;
 pub mod embedded;
 pub mod entry_contracts;
 pub mod error;
