@@ -206,6 +206,29 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
             param_types,
             return_type,
         })
+    } else if cfg!(feature = "native-frontend-host") && ctx.lookup_class(&name).is_some() {
+        Ok(class_binding_read(ctx, &name, ident.span.lo.0))
+    } else if {
+        #[cfg(feature = "native-frontend-host")]
+        {
+            super::super::native_host::global_name(&name)
+        }
+        #[cfg(not(feature = "native-frontend-host"))]
+        {
+            false
+        }
+    } {
+        // GetValue strips the member receiver for a bare global call.
+        Ok(Expr::Sequence(vec![
+            Expr::Number(0.0),
+            Expr::IndexGet {
+                object: Box::new(Expr::GlobalThisExpr),
+                index: Box::new(Expr::String(name)),
+                byte_offset: ident.span.lo.0,
+                byte_end: 0,
+                element_offset: 0,
+            },
+        ]))
     } else if crate::patched_builtins::global_function_patched(&name) {
         // The program may rebind this global function
         // (`globalThis.setTimeout = f`): read the binding, as

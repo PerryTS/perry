@@ -27,6 +27,8 @@ use precise_roots::{lower_precise_roots_to_native_stack, retype_landing_pads_for
 /// global in address space 0.
 pub const TLS_ADDRESS_INTRINSIC: &str = "llvm.threadlocal.address.p0";
 
+mod spooled_body;
+
 /// A size-based decision made after worker-local operands acquire their
 /// serial spellings. Symbol digit counts are part of the existing IR budget.
 pub(crate) enum PreinlineAfterNaming {

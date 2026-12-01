@@ -1628,7 +1628,7 @@ pub(super) fn compile_closure(
     }
     llmod.ic_counter = ic_end;
     llmod.commit_buffer_alias_scopes(buffer_alias_scopes);
-    llmod.native_rep_records.extend(native_rep_records);
+    llmod.publish_native_rep_records(native_rep_records);
     for helper in helpers {
         llmod.add_outlined_helper(helper);
     }

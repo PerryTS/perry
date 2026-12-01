@@ -67,9 +67,7 @@ fn take_lowered_fn_artifacts(ctx: &mut FnCtx<'_>) -> LoweredFnArtifacts {
 fn publish_lowered_fn_artifacts(llmod: &mut LlModule, artifacts: LoweredFnArtifacts) {
     llmod.ic_counter = artifacts.ic_end;
     llmod.commit_buffer_alias_scopes(artifacts.buffer_alias_scopes);
-    llmod
-        .native_rep_records
-        .extend(artifacts.native_rep_records);
+    llmod.publish_native_rep_records(artifacts.native_rep_records);
     for helper in artifacts.pending_helpers {
         llmod.add_outlined_helper(helper);
     }

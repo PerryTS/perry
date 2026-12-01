@@ -276,7 +276,8 @@ pub fn run_with_parse_cache(
         dropped_source,
         source_need_seconds,
         program_facts,
-    } = program_prepass::run(activation, &activation_roots, &args, &mut ctx);
+        native_class_receipt,
+    } = program_prepass::run(activation, &activation_roots, &args, &mut ctx)?;
 
     let export_tables::ExportTables {
         exported_classes,
@@ -858,6 +859,7 @@ pub fn run_with_parse_cache(
 
     link_stage::finish(link_stage::LinkInputs {
         args,
+        native_class_receipt,
         build_cache_probe,
         build_cache_stats,
         bunfs_text_modules,
