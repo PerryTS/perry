@@ -71,6 +71,23 @@ pub(crate) fn process_listener_registered(m: &mut Model, call: CallId) {
     }
 }
 
+/// C5 on the one process object: the realm's `process` is an EventEmitter
+/// whose emitter methods are bound to it (os_process_emitter.rs: each
+/// ignores `this`; a registration, a removal and `setMaxListeners` return
+/// the process object, `process_namespace_value`). A call of such a member,
+/// by name or as its function value, runs the EventEmitter contract with
+/// the process object as the emitter (`event_emitter_method`); the host's
+/// calls of a registered listener are `process_listener_registered`.
+/// `false`: a member the realm does not declare on `process`, or no method
+/// of the contract.
+pub(crate) fn process_emitter_call(m: &mut Model, name: &str, call: CallId) -> bool {
+    if m.unit_mode || members::realm_entry(&format!("process.{name}")).is_none() {
+        return false;
+    }
+    let p = m.tok(TokKind::Builtin(BuiltinNs::Process));
+    native_protocol::event_emitter_method(m, p, name, call)
+}
+
 pub(in crate::builtins) fn ns_method_inner(
     m: &mut Model,
     ns: BuiltinNs,
@@ -193,6 +210,9 @@ pub(in crate::builtins) fn ns_method_inner(
     if m.ns_pair_of(call)
         .is_some_and(|(pns, k)| pns == ns && m.atoms[k as usize] == name)
     {
+        return;
+    }
+    if ns == BuiltinNs::Process && process_emitter_call(m, name, call) {
         return;
     }
     // VALUE-CALL-MODELS: the eight Object statics run the direct call's steps.

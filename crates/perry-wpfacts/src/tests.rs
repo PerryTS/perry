@@ -116,6 +116,7 @@ mod clsenv1;
 mod clsanon1;
 mod finreg1;
 mod als1;
+mod procon1;
 mod dynamic_import_options;
 mod e20g2_self_store;
 mod globesc1;
