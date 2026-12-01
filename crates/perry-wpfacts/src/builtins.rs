@@ -117,7 +117,7 @@ pub(super) use namespace_calls::modules::declaration_answers_keys;
 pub(crate) use namespace_calls::modules::{
     import_by_spec, require_by_spec, solved_namespace_call, worker_global_call,
 };
-pub(crate) use namespace_calls::statics::{process_emitter_call, process_listener_registered};
+pub(crate) use namespace_calls::statics::{process_emit, process_emitter_call, process_listener_registered};
 use namespace_calls::statics::{ns_method, ns_method_inner};
 use namespace_lookup::{builtin_module_names, node_module, same_builtin, vm_member};
 pub(crate) use namespace_lookup::{

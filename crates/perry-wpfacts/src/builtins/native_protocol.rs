@@ -2279,7 +2279,7 @@ pub(super) fn native_method(
     if native_skips(m, np, Key::Named(a), NativeMiss::Call(origin, call)) {
         return;
     }
-    if native == "EventEmitter" && event_emitter_method(m, origin, name, call) {
+    if native == "EventEmitter" && event_emitter_method(m, origin, ThisArg::Tok(origin), true, name, call) {
         return;
     }
     let c = m.calls[call as usize].clone();
@@ -2490,11 +2490,20 @@ fn chain_writes(
 /// C5: the runtime's EventEmitter contract (node_stream_event_emitter.rs)
 /// for method `name` run on emitter `origin`: a registration keeps the
 /// listener in the emitter's `#listeners` and returns the emitter, `emit`
-/// calls the kept listeners with this = the emitter and the arguments after
-/// the event name, a removal or the max-listeners setter returns the
+/// calls the kept listeners with this = `listener_this` (an EventEmitter's
+/// listener runs on the emitter; the process object's with `undefined`,
+/// os_process_emitter.rs `emit_process_event`: `plain_call_receiver`) and
+/// the arguments after the event name, a removal or the max-listeners setter returns the
 /// emitter, a count is a Number, a listener list is an Array of the kept
 /// listeners (event names: Strings). `false`: no method of the contract.
-pub(crate) fn event_emitter_method(m: &mut Model, origin: Tok, name: &str, call: CallId) -> bool {
+pub(crate) fn event_emitter_method(
+    m: &mut Model,
+    origin: Tok,
+    listener_this: ThisArg,
+    event_may_be_error: bool,
+    name: &str,
+    call: CallId,
+) -> bool {
     let c = m.calls[call as usize].clone();
     match name {
         "on" | "addListener" | "once" | "prependListener" | "prependOnceListener" => {
@@ -2508,14 +2517,18 @@ pub(crate) fn event_emitter_method(m: &mut Model, origin: Tok, name: &str, call:
         "emit" => {
             // `emit("error", er)` with no `error` listener throws `er` itself
             // when it is an Error (`event_emitter_error.rs`); otherwise a
-            // runtime error (always in `thrown`).
+            // runtime error (always in `thrown`). An event name that is a
+            // string literal other than `"error"` (`event_may_be_error`
+            // false) throws no argument.
             let thrown = m.calls[call as usize].region;
-            if let Some(&er) = c.arg(1) {
-                m.edge(er, thrown);
-            }
-            for &s in &c.spread {
-                let key = m.elem_key();
-                m.cons(s, Cons::Load { key, dst: thrown });
+            if event_may_be_error {
+                if let Some(&er) = c.arg(1) {
+                    m.edge(er, thrown);
+                }
+                for &s in &c.spread {
+                    let key = m.elem_key();
+                    m.cons(s, Cons::Load { key, dst: thrown });
+                }
             }
             let a = m.atom("#listeners");
             let fl = m.field(origin, a);
@@ -2528,7 +2541,7 @@ pub(crate) fn event_emitter_method(m: &mut Model, origin: Tok, name: &str, call:
                 CallSite {
                     first_arg_fixed: false,
                     spread_pos: None,
-                    this: ThisArg::Tok(origin),
+                    this: listener_this,
                     args: c.args_from(1).iter().copied().collect(),
                     spread: c.spread.clone(),
                     ret,
