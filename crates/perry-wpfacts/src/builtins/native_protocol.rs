@@ -762,28 +762,39 @@ pub fn note_native_write(m: &mut Model, t: Tok, key: Option<Key>, what: &str) {
 
 /// What a write onto a native prototype stored
 /// ([`crate::model::NativeWrite`]): a program node's values (a plain store,
-/// ECMA-262 10.1.9.2), nothing (a delete: the key may be missing), or a
-/// value the solver does not name (every other writer).
+/// ECMA-262 10.1.9.2), nothing (a delete: the key may be missing), the
+/// program's own accessor that the holder's lookups run themselves
+/// (`Accessor`: [`note_native_accessor`] on the global object), or a value
+/// the solver does not name (every other writer).
 #[derive(Clone, Copy, Debug)]
 pub enum WriteValue {
     Opaque,
     Value(NodeId),
     Absent,
+    Accessor,
 }
 
 /// [`note_native_write`] for a known getter (setter if `setter`) `f`
 /// installed by a definition through ⊤ (ECMA-262 10.1.6.3): an accessor
 /// query that may reach it returns `f`, not an unknown value.
+///
+/// PROCON3: under a key of the global object (9.1.1.4, an ordinary object)
+/// only program code reads (`program_global_key`), the accessor replaces
+/// the realm's own property (20.1.2.4 Object.defineProperty -> 10.1.6.3
+/// ValidateAndApplyPropertyDescriptor), and every read of the key there is
+/// a program lookup of that holder: it runs the getter with the receiver
+/// (10.1.8.1 OrdinaryGet; the holder's accessor group,
+/// `Model::accessor_installed`) and a store runs the setter (10.1.9.2). So
+/// the write stores no value the solver does not name: it is the program's
+/// accessor, and what the realm held stays for a read made before the
+/// definition.
 pub fn note_native_accessor(m: &mut Model, t: Tok, key: Option<Key>, f: Tok, setter: bool) {
-    note_write(
-        m,
-        t,
-        key,
-        "accessor",
-        false,
-        Some((f, setter)),
-        WriteValue::Opaque,
-    )
+    let value = if matches!(key, Some(Key::Named(a)) if super::program_global_key(m, t, a)) {
+        WriteValue::Accessor
+    } else {
+        WriteValue::Opaque
+    };
+    note_write(m, t, key, "accessor", false, Some((f, setter)), value)
 }
 
 /// [`note_native_write`] for a plain store ([[Set]], ECMA-262 10.1.9.2) or a
@@ -814,7 +825,7 @@ fn write_covered(m: &Model, t: Tok, k: Option<Atom>, accessor: bool, value: Writ
         (x.accessor || !accessor)
             && (x.opaque
                 || match value {
-                    WriteValue::Opaque => false,
+                    WriteValue::Opaque | WriteValue::Accessor => false,
                     WriteValue::Value(n) => x.stored.contains(&n),
                     WriteValue::Absent => x.absent,
                 })
@@ -922,6 +933,7 @@ fn note_write(
             }
         }
         WriteValue::Absent => w.absent = true,
+        WriteValue::Accessor => {}
     }
     if let Some((f, setter)) = known {
         let fns = if setter {
@@ -1418,7 +1430,7 @@ fn feed_answered(m: &mut Model, entry: (Tok, Option<Atom>), value: WriteValue) {
             match value {
                 WriteValue::Value(n) => m.edge(n, w),
                 WriteValue::Absent => m.add_prim(w, prim::UNDEF),
-                WriteValue::Opaque => unreachable!(),
+                WriteValue::Opaque | WriteValue::Accessor => unreachable!(),
             }
         }
     });

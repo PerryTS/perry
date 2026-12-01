@@ -118,6 +118,7 @@ mod finreg1;
 mod als1;
 mod procon1;
 mod procon2;
+mod procon3;
 mod dynamic_import_options;
 mod e20g2_self_store;
 mod globesc1;
