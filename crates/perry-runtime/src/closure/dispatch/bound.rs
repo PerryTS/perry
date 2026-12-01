@@ -779,6 +779,17 @@ pub(crate) unsafe fn bound_function_length(closure: usize) -> Option<u32> {
     if (*c).code() != BOUND_FUNCTION_FUNC_PTR {
         return None;
     }
+    bound_length_of(c)
+}
+
+/// [`bound_function_length`] of `c`, a live bound function (its body is
+/// `BOUND_FUNCTION_FUNC_PTR`): the one reader of the bound layouts'
+/// `.length`.
+///
+/// # Safety
+/// `c` is a live, unforwarded bound closure cell.
+#[inline]
+pub(crate) unsafe fn bound_length_of(c: *const ClosureHeader) -> Option<u32> {
     let count = crate::closure::real_capture_count((*c).capture_count);
     if inline_args_layout(c).is_some_and(|(_, lazy)| lazy) || count == BOUND_FUNCTION_LAZY_CAPTURES
     {
