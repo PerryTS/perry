@@ -518,6 +518,10 @@ impl Model {
     /// are reported by label).
     #[track_caller]
     pub fn node_named(&mut self, label: &'static str, name: impl FnOnce() -> String) -> NodeId {
+        let shared = self.native_site_key(std::panic::Location::caller());
+        if let Some(n) = shared.and_then(|k| self.native_site_nodes.get(&k).copied()) {
+            return n;
+        }
         let id = self.nodes.len() as NodeId;
         if self.max_nodes != 0 && self.nodes.len() > self.max_nodes {
             // Work bound: the program gets no facts (checked by the solver).
@@ -554,7 +558,46 @@ impl Model {
         if self.relations.is_some() {
             self.node_names.push(name());
         }
+        if let Some(k) = shared {
+            self.native_site_nodes.insert(k, id);
+            self.nodes[id as usize].native_shared = true;
+        }
         id
+    }
+
+    /// NATIVE-SITE (widened): the key of a node a builtin model makes at
+    /// code position `at` (under `builtins/`) while it runs at a call past
+    /// the work bound: (call, position, how many the run made there
+    /// before). Every key is program text (the call's chain root is, by
+    /// MADEROOT) and code of this crate, so the nodes are finite past the
+    /// switch however many receivers reach the call. A node the solver
+    /// keys elsewhere (an instance's, a field's, a walk's) is made by code
+    /// outside `builtins/`: it gets no key.
+    fn native_site_key(
+        &mut self,
+        at: &'static std::panic::Location<'static>,
+    ) -> Option<(CallId, &'static str, u32, u32, u32)> {
+        let (call, made) = self.native_site.as_mut()?;
+        let f = at.file();
+        if !(f.contains("src/builtins/") || f.contains("src\\builtins\\")) {
+            return None;
+        }
+        let k = made.entry((f, at.line(), at.column())).or_insert(0);
+        let ord = *k;
+        *k += 1;
+        Some((*call, f, at.line(), at.column(), ord))
+    }
+
+    /// A builtin model's write of `Node::frame`: a node the widened runs at
+    /// its call share (NATIVE-SITE, `Node::native_shared`) is of no run
+    /// (frame 0: a marker entering it crosses as its family), as the runs
+    /// that share it may write different runs (a receiver family's home, a
+    /// caller's run).
+    pub(crate) fn set_native_frame(&mut self, n: NodeId, frame: u32) {
+        let node = &mut self.nodes[n as usize];
+        if !node.native_shared {
+            node.frame = frame;
+        }
     }
 
     /// `n` belongs to the body generation is walking.

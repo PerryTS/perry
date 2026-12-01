@@ -9,12 +9,12 @@ use crate::builtins::*;
 pub(in crate::builtins) fn iterate(m: &mut Model, call: CallId, v: NodeId) -> NodeId {
     let site = m.calls[call as usize].site;
     let out = m.node_l("b-iterated");
-    m.nodes[out as usize].frame = m.call_run(call);
+    m.set_native_frame(out, m.call_run(call));
     let ik = m.iter_key();
     m.cons(v, Cons::Load { key: ik, dst: out });
     let sub = |m: &mut Model, this: NodeId, key: Key, step: u32| -> NodeId {
         let ret = m.node_l("b-iter-ret");
-        m.nodes[ret as usize].frame = m.call_run(call);
+        m.set_native_frame(ret, m.call_run(call));
         let Some(c2) = m.solver_call_keyed(
             call,
             (crate::summary::MK_ITERATE, step, 0),

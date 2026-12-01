@@ -127,18 +127,25 @@ impl Model {
         f: impl FnOnce(&mut Self, CallId) -> R,
     ) -> R {
         let view = self.builtin_args_view(call);
-        if !self.zero_sign {
-            return self.with_b(|m| f(m, view));
-        }
-        let before = self.zs_footprint(call);
-        let prev = std::mem::replace(&mut self.zs_absorbing, false);
-        let r = self.with_b(|m| f(m, view));
-        let absorbing = std::mem::replace(&mut self.zs_absorbing, prev);
-        if absorbing {
-            self.zs_absorbed.insert(call);
-        } else if self.zs_footprint(call) != before || self.zs_absorbed.contains(&call) {
-            self.zs_call_args(call);
-        }
+        // NATIVE-SITE: past the work bound the nodes the model makes are
+        // the call's (`Model::native_site_key`).
+        let site = self.widened.then(|| (call, Default::default()));
+        let prev_site = std::mem::replace(&mut self.native_site, site);
+        let r = if !self.zero_sign {
+            self.with_b(|m| f(m, view))
+        } else {
+            let before = self.zs_footprint(call);
+            let prev = std::mem::replace(&mut self.zs_absorbing, false);
+            let r = self.with_b(|m| f(m, view));
+            let absorbing = std::mem::replace(&mut self.zs_absorbing, prev);
+            if absorbing {
+                self.zs_absorbed.insert(call);
+            } else if self.zs_footprint(call) != before || self.zs_absorbed.contains(&call) {
+                self.zs_call_args(call);
+            }
+            r
+        };
+        self.native_site = prev_site;
         r
     }
 

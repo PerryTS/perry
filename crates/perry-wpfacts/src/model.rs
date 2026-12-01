@@ -1622,6 +1622,10 @@ pub struct Node {
     /// A field node of a marker (its any-key, keyed and all-fields
     /// nodes): it holds the marker's reach markers as themselves.
     pub of_marker: bool,
+    /// NATIVE-SITE (widened): a node a builtin model made past the work
+    /// bound, shared by every run of the model at its call
+    /// (`Model::native_site`): it is of no run (`Model::set_native_frame`).
+    pub native_shared: bool,
     /// ENUM3: a field node whose key a store or a definition made an
     /// enumerable property of its object (`Model::field`); one only a read
     /// made (`Model::field_r`) is none until a write comes (ECMA-262
@@ -2933,6 +2937,14 @@ pub struct Model {
     /// The native call being dispatched: a value it hands to unknown code
     /// may run there, throwing into the call's region.
     pub cur_native_call: Option<CallId>,
+    /// NATIVE-SITE: the builtin model run in progress past the work bound
+    /// (`Model::with_native`): its call, and how many nodes it made so far
+    /// at each code position under `builtins/`.
+    pub native_site: Option<(CallId, FxHashMap<(&'static str, u32, u32), u32>)>,
+    /// NATIVE-SITE: the node the first widened run of a builtin model at a
+    /// call made at (code position, ordinal); the runs of later receivers
+    /// at the call make no node there, they join it.
+    pub native_site_nodes: FxHashMap<(CallId, &'static str, u32, u32, u32), NodeId>,
     /// The class objects unknown code can reach (escaped): a `Reflect.construct`
     /// whose target may be unknown constructs each of them (`Cons::ReflectNew` here).
     pub escaped_classes: NodeId,

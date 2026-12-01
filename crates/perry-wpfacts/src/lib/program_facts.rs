@@ -352,6 +352,14 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
         slots,
         m.index_slot_merges
     )];
+    // NATIVE-SITE: nodes the widened builtin runs share, and those of a run.
+    let shared = m.nodes.iter().filter(|n| n.native_shared);
+    let framed = shared.clone().filter(|n| n.frame != 0).count();
+    v.push(format!(
+        "# native-site shared={} framed={}",
+        shared.count(),
+        framed
+    ));
     let mut by: HashMap<model::FnIdx, (u64, u64)> = HashMap::new();
     for i in &m.sum.insts {
         let e = by.entry(i.f).or_default();
