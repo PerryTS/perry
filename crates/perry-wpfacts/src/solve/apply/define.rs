@@ -75,6 +75,22 @@ impl Model {
                     // is the class's: E5 HARD, as any defineProperty was. (On
                     // another unit's layout the accessor is beyond its contract
                     // in any case: the census breaks it.)
+                    //
+                    // Rule D3: an ACCESSOR descriptor under a named key
+                    // (`data` false: its keys are get / set / enumerable /
+                    // configurable only, `accessor_desc`) creates or replaces
+                    // that one own property (ECMA-262 20.1.2.4 -> 7.3.8 ->
+                    // 10.1.6.3 ValidateAndApplyPropertyDescriptor: step 2 for
+                    // an absent key, steps 6-9 for a present one; only the
+                    // target's own entry for `key` changes) and writes no
+                    // other key. Its get / set are installed under `key` by
+                    // `Cons::Accessor` (`AccessorInstall`; an unknown function
+                    // as the opaque accessor group), so a read of the key sees
+                    // what the getter returns, and a data value the key held
+                    // before stays in the field, a superset. So, as under D1:
+                    // HARD without the unknown write of every field
+                    // (`seed_hard_fields`), which put every primitive into the
+                    // any-key field and through it into every named one.
                     match self.toks[t as usize] {
                         //
                         // Rule D2: a DATA descriptor under a named key the
@@ -121,10 +137,10 @@ impl Model {
                                         ks.push(key);
                                     }
                                 }
-                            } else if data {
-                                self.mark_hard_as(t, Hard::E5DefineProperty, reason, false);
                             } else {
-                                self.mark_hard(t, Hard::E5DefineProperty, reason);
+                                // Rules D1 / D3: the define writes `key`
+                                // alone (no unknown write of any field).
+                                self.mark_hard_as(t, Hard::E5DefineProperty, reason, false);
                             }
                         }
                         // A prototype holds no instance's slots: a key it has
@@ -219,10 +235,10 @@ impl Model {
                         _ if builtins::global_object(self, t) && !self.unit_mode => {
                             self.virt_revoke(t, Some(key));
                         }
-                        // A data descriptor under this NAMED key writes that
-                        // key alone (rule D1): HARD, no unknown write of any
-                        // other field (`mark_hard_as`).
-                        _ => self.mark_hard_as(t, Hard::E5DefineProperty, reason, !data),
+                        // A descriptor under this NAMED key writes that key
+                        // alone (rules D1, D3): HARD, no unknown write of any
+                        // field (`mark_hard_as`).
+                        _ => self.mark_hard_as(t, Hard::E5DefineProperty, reason, false),
                     }
                 }
             }
