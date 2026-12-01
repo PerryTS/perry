@@ -1619,3 +1619,6 @@ mod array_iterator;
 
 #[path = "web_layout_tests.rs"]
 mod web_layout;
+
+#[path = "string_table_tests.rs"]
+mod string_table;

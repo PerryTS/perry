@@ -3138,9 +3138,8 @@ const __memDispatch = {
     const pair = __classAccessorPair(code & 2 ? classStaticAccessorTable : classAccessorTable, String(classId), key, false);
     pair[code & 1 ? 'set' : 'get'] = funcIdx | 0;
   },
-  class_call_method: (obj, methodNameId, argsArr) => {
-    // methodNameId is a plain number (string table index), not a decoded JS value
-    const mname = stringTable[methodNameId | 0];
+  class_call_method: (obj, methodName, argsArr) => {
+    const mname = String(methodName);
     // A static member of a class value.
     if (typeof obj === 'function') {
       const member = obj[mname];
@@ -3150,7 +3149,7 @@ const __memDispatch = {
       let cls = __classOf(obj);
       while (cls) {
         const methods = classMethodTable[cls];
-        if (methods && mname in methods) {
+        if (methods && __hasOwn(methods, mname)) {
           const fn = wasmInstance?.exports.__indirect_function_table?.get(methods[mname].funcIdx);
           if (fn) {
             const args = Array.isArray(argsArr) ? argsArr : [];

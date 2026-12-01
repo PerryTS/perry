@@ -71,7 +71,7 @@ use module_emitter::{accessor_code, WasmModuleEmitter};
 use module_namespace::{resolve_export_to_class, NamespaceImport};
 use runtime_imports::RuntimeImports;
 use stmt::has_return;
-use ui_method_map::map_ui_method;
+use ui_method_map::{audio_bridge_name, map_ui_method};
 
 /// Output from WASM compilation: binary + extra JS for async functions.
 pub struct WasmCompileOutput {
