@@ -385,7 +385,7 @@ impl Model {
         // −0 tolerance: unknown code receives the arguments.
         self.zs_call_args(call);
         if t == TOP {
-            self.note_top_call();
+            self.top_calls += 1;
         }
         let foreign = self.foreign_calls.contains(&call) || (t == TOP && self.foreign_fn_value);
         let r = if foreign && t == TOP && self.diagnostic.is_some() {
@@ -1139,7 +1139,7 @@ impl Model {
             }
             TokKind::Top | TokKind::BuiltinFn(_) => {
                 if t == TOP {
-                    self.note_top_call();
+                    self.top_calls += 1;
                 }
                 if !self.realm_held && self.prov.is_some() {
                     self.why_hold(

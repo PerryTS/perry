@@ -383,7 +383,7 @@ mod proxy_subject_tests {
         let proxy = crate::proxy_hooks::proxy_new(tv, hv);
 
         let mut fact: i64 = -1;
-        let keys = js_for_in_begin(proxy, &mut fact, std::ptr::null_mut());
+        let keys = js_for_in_begin(proxy, &mut fact, std::ptr::null_mut(), std::ptr::null_mut());
         assert_eq!(fact, 0, "a Proxy subject has no loop fact");
         assert_eq!(
             LOG.with(|l| l.borrow().clone()),

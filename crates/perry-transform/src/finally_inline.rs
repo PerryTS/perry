@@ -263,7 +263,7 @@ fn process_stmts(
                     Some(e) => {
                         let id = *next_local_id;
                         *next_local_id += 1;
-                        out.push(Stmt::Let {
+                        out.push(Stmt::Let { lexical: false,
                             byte_offset: 0, /*HPOS*/
                             id,
                             name: format!("__finally_ret_{}", id),
@@ -354,7 +354,7 @@ fn process_stmts(
                 if let Some(id) = exit_id {
                     body.insert(
                         0,
-                        Stmt::Let {
+                        Stmt::Let { lexical: false,
                             byte_offset: 0, /*HPOS*/
                             id,
                             name: format!("__finally_exited_{}", id),

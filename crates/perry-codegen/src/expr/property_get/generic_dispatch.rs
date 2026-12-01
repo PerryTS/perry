@@ -458,6 +458,17 @@ fn lower_property_site(
     byte_offset: u32,
     global_reference: Option<bool>,
 ) -> Result<String> {
+    // A static global read of a coloured declared data global loads the
+    // global binding object's slot (`layout_read::begin_global`); its miss is
+    // the read below, entry call included.
+    if global_reference.is_some()
+        && let Some(arm) = crate::expr::layout_read::begin_global(ctx, property)
+    {
+        let obj_box = lower_expr(ctx, object)?;
+        crate::expr::calls::emit_call_location_at(ctx, byte_offset);
+        let value = lower_property_site_tail(ctx, property, global_reference, obj_box)?;
+        return Ok(crate::expr::layout_read::finish(ctx, arm, &value));
+    }
     let obj_box = lower_expr(ctx, object)?;
     // #5247: record this access's source location right after the receiver is
     // evaluated and before the nullish-receiver throw path (the inline diamond

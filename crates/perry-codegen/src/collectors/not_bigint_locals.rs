@@ -422,7 +422,7 @@ mod tests {
     use perry_hir::BinaryOp;
 
     fn let_stmt(id: u32, init: Option<Expr>) -> Stmt {
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: format!("v{id}"),

@@ -48,6 +48,24 @@ pub(crate) fn with_slot_rep(rep: u64, slot: u32, value: u64) -> u64 {
     (rep & !(0b11 << shift)) | (value << shift)
 }
 
+/// `rep` after the value at `slot` left and every later slot's value moved
+/// down by one (a delete shape step, `shapes_delete_step`): lanes below
+/// `slot` unchanged, lane `j > slot` now at `j - 1`, the top lane `Any`.
+/// No lane is strengthened, so every moved value satisfies its new lane.
+#[inline]
+pub(crate) fn rep_remove_slot(rep: u64, slot: u32) -> u64 {
+    debug_assert!(slot < REP_SLOTS);
+    let low = (1u64 << (2 * slot)) - 1;
+    (rep & low) | ((rep >> 2) & !low)
+}
+
+/// A lane of `rep` is `F64_DEPRECATED`: a learned fact of the lineage, never
+/// carried into a newly minted shape.
+#[inline]
+pub(crate) fn has_deprecated_lane(rep: u64) -> bool {
+    rep & LANE_HIGH & !((rep & LANE_LOW) << 1) != 0
+}
+
 /// `rep` with a SPECIAL lane at `slot`. A slot past word 0 has no bit in the
 /// word: its ConstFn lane is the shape's body-list entry, so `rep` is
 /// returned unchanged.

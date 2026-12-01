@@ -176,18 +176,22 @@ impl Model {
                 }
             }
             Cons::OwnKeys { dst } => {
-                // A String's own keys are its index names: any String.
+                // Rule STR-KEYS: a String's own enumerable keys are its
+                // index names (10.4.3.3), never a member name.
                 if prim & prim::STR != 0 {
-                    self.add_prim(dst, prim::STR);
+                    let set = self.string_own_key_strs(false);
+                    self.add_s(dst, &[], prim::STR, set);
                 }
                 for &t in toks {
                     self.own_keys_of(t, dst);
                 }
             }
             Cons::OwnNames { dst } => {
-                // A String's own names: its indices and `length`.
+                // Rule STR-KEYS: a String's own names, its index names
+                // and `length` (10.4.3.3).
                 if prim & prim::STR != 0 {
-                    self.add_prim(dst, prim::STR);
+                    let set = self.string_own_key_strs(true);
+                    self.add_s(dst, &[], prim::STR, set);
                 }
                 for &t in toks {
                     self.own_names_of(t, dst);

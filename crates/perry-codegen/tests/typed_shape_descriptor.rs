@@ -123,6 +123,12 @@ fn class(id: u32, name: &str, fields: Vec<ClassField>) -> Class {
 fn module_with_new(class: Class) -> Module {
     let class_name = class.name.clone();
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: "typed_shape_descriptor.ts".to_string(),
         imports: Vec::new(),

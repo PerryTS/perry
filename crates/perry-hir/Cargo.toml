@@ -33,3 +33,6 @@ ryu-js = "1.0.3"
 
 [dev-dependencies]
 swc_ecma_codegen.workspace = true
+
+[features]
+native-frontend-host = []

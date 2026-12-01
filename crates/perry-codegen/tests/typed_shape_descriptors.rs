@@ -104,6 +104,12 @@ fn object_type(fields: &[(&str, Type)]) -> Type {
 
 fn base_module(name: &str, body: Vec<Stmt>, interfaces: Vec<Interface>) -> Module {
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: name.to_string(),
         imports: Vec::new(),
@@ -204,7 +210,7 @@ fn scalar_object_literal_skips_pure_unobserved_initializers() {
     let module = base_module(
         "scalar_object_literal_used_fields.ts",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "obj".to_string(),
@@ -252,7 +258,7 @@ fn scalar_array_literal_skips_pure_unobserved_initializers() {
     let module = base_module(
         "scalar_array_literal_used_indices.ts",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "arr".to_string(),
@@ -302,7 +308,7 @@ fn scalar_object_literal_keeps_observable_unobserved_initializers() {
     let module = base_module(
         "scalar_object_literal_observable_unused.ts",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "obj".to_string(),
@@ -338,7 +344,7 @@ fn scalar_object_literal_keeps_initializers_read_by_update() {
     let module = base_module(
         "scalar_object_literal_update_read.ts",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "obj".to_string(),
@@ -428,7 +434,7 @@ fn number_typed_local_array_literal_keeps_runtime_layout_note() {
     let module = base_module(
         "number_typed_local_array_literal.ts",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "v".to_string(),
@@ -453,7 +459,7 @@ fn number_typed_local_array_push_keeps_layout_note_and_barrier() {
     let module = base_module(
         "number_typed_local_array_push.ts",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "v".to_string(),
@@ -461,7 +467,7 @@ fn number_typed_local_array_push_keeps_layout_note_and_barrier() {
                 mutable: false,
                 init: Some(Expr::String("heap".to_string())),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "arr".to_string(),
@@ -509,7 +515,7 @@ fn c262_array_spread_uses_strict_iterator_append_and_preserves_holes() {
     let module = base_module(
         "c262_array_spread.ts",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "iter".to_string(),
@@ -545,7 +551,7 @@ fn c262_array_has_own_property_uses_object_prototype_dispatch() {
     let module = base_module(
         "c262_array_has_own_property.ts",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "arr".to_string(),
@@ -587,7 +593,7 @@ fn c262_addition_assignment_operands_use_dynamic_add_helper() {
     let module = base_module(
         "c262_addition_order.ts",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "y".to_string(),
@@ -620,7 +626,7 @@ fn bounded_integer_array_store_module() -> Module {
     base_module(
         "bounded_integer_array_store.ts",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "arr".to_string(),
@@ -632,7 +638,7 @@ fn bounded_integer_array_store_module() -> Module {
                 )),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let {
+                init: Some(Box::new(Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 2,
                     name: "i".to_string(),
@@ -740,7 +746,7 @@ fn numeric_iota_fill_loop_uses_bulk_helper_without_barrier() {
     let module = base_module(
         "numeric_iota_fill_loop.ts",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "arr".to_string(),
@@ -752,7 +758,7 @@ fn numeric_iota_fill_loop_uses_bulk_helper_without_barrier() {
                 )),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let {
+                init: Some(Box::new(Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 2,
                     name: "i".to_string(),
@@ -813,7 +819,7 @@ fn integer_arithmetic_array_push_omits_inbounds_layout_note_and_barrier() {
     let module = base_module(
         "integer_arithmetic_array_push.ts",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "arr".to_string(),
@@ -822,7 +828,7 @@ fn integer_arithmetic_array_push_omits_inbounds_layout_note_and_barrier() {
                 init: Some(Expr::Array(Vec::new(), None)),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let {
+                init: Some(Box::new(Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 2,
                     name: "i".to_string(),
@@ -915,7 +921,7 @@ fn pointer_store_into_numeric_array_keeps_layout_note_and_barrier() {
     let module = base_module(
         "pointer_store_into_numeric_array.ts",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "child".to_string(),
@@ -923,7 +929,7 @@ fn pointer_store_into_numeric_array_keeps_layout_note_and_barrier() {
                 mutable: false,
                 init: Some(Expr::Object(Vec::new())),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "arr".to_string(),
@@ -1022,7 +1028,7 @@ fn point_literal_uses_typed_shape_path() {
     let module = point_module(
         "unboxed_point_off.ts",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "p".to_string(),

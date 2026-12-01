@@ -79,6 +79,10 @@ pub fn create(label_ptr: *const u8, on_change: f64, _style: i64) -> i64 {
             )
             .unwrap();
 
+            // The layout pass sizes the combo to one row, which would also
+            // shrink its drop-down list; ask for a list of up to 10 rows.
+            const CB_SETMINVISIBLE: u32 = 0x1701;
+            SendMessageW(hwnd, CB_SETMINVISIBLE, Some(WPARAM(10)), Some(LPARAM(0)));
             let handle = register_widget(hwnd, WidgetKind::Picker, control_id);
             PICKER_CALLBACKS.with(|cb| {
                 cb.borrow_mut().insert(handle, callback_ptr);
@@ -199,10 +203,10 @@ pub fn get_selected(handle: i64) -> i64 {
 pub fn handle_selchange(handle: i64) {
     let index = get_selected(handle);
 
-    PICKER_CALLBACKS.with(|cb| {
-        let callbacks = cb.borrow();
-        if let Some(&ptr) = callbacks.get(&handle) {
-            unsafe { js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, index as f64) };
-        }
-    });
+    // Copy the callback out first: it may rebuild the screen and create
+    // pickers, which borrows PICKER_CALLBACKS mutably.
+    let ptr = PICKER_CALLBACKS.with(|cb| cb.borrow().get(&handle).copied());
+    if let Some(ptr) = ptr {
+        unsafe { js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, index as f64) };
+    }
 }

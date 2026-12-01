@@ -364,7 +364,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("js_object_keys", I64, &[I64]);
     module.declare_function("js_object_keys_value", I64, &[DOUBLE]);
     module.declare_function("js_for_in_keys_value", I64, &[DOUBLE]);
-    module.declare_function("js_for_in_begin", I64, &[DOUBLE, PTR, PTR]);
+    module.declare_function("js_for_in_begin", I64, &[DOUBLE, PTR, PTR, PTR]);
     module.declare_function("js_for_in_loop_fact", I64, &[DOUBLE, I64]);
     module.declare_function("js_for_in_key_live", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE, I64]);
     module.declare_function("js_is_finite", DOUBLE, &[DOUBLE]);
@@ -1363,20 +1363,24 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // The runtime structs live in `crates/perry-runtime/src/arena.rs`.
     // Field offsets are load-bearing — keep `#[repr(C)] InlineArenaState`
     // in sync with the GEPs we emit in `lower_call::compile_new`.
-    module.declare_function("js_inline_arena_state", PTR, &[]);
-    module.add_external_tls_global(
-        "PERRY_INLINE_ARENA_STATE",
-        "{ ptr, i64, i64, ptr, ptr }",
-        "initialexec",
-    );
     module.declare_function(crate::function::TLS_ADDRESS_INTRINSIC, PTR, &[PTR]);
-    module.declare_function("js_inline_arena_slow_alloc", PTR, &[PTR, I64, I64]);
+    #[cfg(not(feature = "native-frontend-host"))]
+    {
+        module.declare_function("js_inline_arena_state", PTR, &[]);
+        module.add_external_tls_global(
+            "PERRY_INLINE_ARENA_STATE",
+            "{ ptr, i64, i64, ptr, ptr }",
+            "initialexec",
+        );
+        module.declare_function("js_inline_arena_slow_alloc", PTR, &[PTR, I64, I64]);
+    }
     module.declare_function("js_gc_note_black_birth", VOID, &[PTR, PTR]);
     module.declare_function("js_object_delete_field", I32, &[I64, I64]);
     // Primitive-safe `delete` wrappers: take the RAW NaN-boxed receiver (DOUBLE)
     // so `delete (number).x` / `delete (number)[k]` no-op to `true` instead of
     // unboxing the primitive's bits as a garbage ObjectHeader* (EXC_BAD_ACCESS).
     module.declare_function("js_object_delete_field_value", I32, &[DOUBLE, I64]);
+    module.declare_function("js_object_delete_named_value", I32, &[DOUBLE, I64]);
     module.declare_function("js_object_delete_dynamic_value", I32, &[DOUBLE, DOUBLE]);
     // Box a `delete` success bit into a JS boolean, throwing TypeError in
     // strict mode when the delete was refused (non-configurable property).

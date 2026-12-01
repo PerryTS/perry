@@ -32,6 +32,7 @@ use codegen_helpers::{configured_module_codegen_threads, namespace_local_functio
 mod dylib_target;
 mod dynamic_imports;
 mod explicit_target;
+mod host_surface_guard;
 mod export_tables;
 mod imported_classes;
 mod link_stage;
@@ -92,6 +93,13 @@ pub fn run_with_parse_cache(
     // #13717: fail an unrecognized explicit `--target` up-front, before any
     // object is emitted for the host triple.
     validate_explicit_target(args.target.as_deref())?;
+    // HOSTSURF finding 2: whole-program facts on the native-browser target
+    // need the host surface; the driver collects no manifest yet (H2).
+    host_surface_guard::require_host_surface(
+        args.native_browser_code_type.is_some(),
+        perry_wpfacts::enabled_from_env(),
+        &[],
+    )?;
     #[cfg(feature = "target-wasi")]
     if args.target.as_deref() == Some("wasi") {
         perry_codegen::wasi_toolchain::check()?;
@@ -276,7 +284,8 @@ pub fn run_with_parse_cache(
         dropped_source,
         source_need_seconds,
         program_facts,
-    } = program_prepass::run(activation, &activation_roots, &args, &mut ctx);
+        native_class_receipt,
+    } = program_prepass::run(activation, &activation_roots, &args, &mut ctx)?;
 
     let export_tables::ExportTables {
         exported_classes,
@@ -500,6 +509,34 @@ pub fn run_with_parse_cache(
             }
         }
     }
+    // The native-browser embedder links perry-runtime and this program's
+    // objects only; perry-stdlib is not in its link set. What a native-browser
+    // program needs from the Web platform is the realm's (feature detection
+    // selects nothing for it), so a stdlib requirement that remains here is a
+    // call into an archive the target cannot link: reject it now, naming what
+    // needs it, instead of leaving undefined symbols for the embedder's link.
+    if ctx.native_browser_code_type.is_some() && ctx.needs_stdlib {
+        let mut needs: Vec<String> = ctx
+            .native_module_imports
+            .iter()
+            .map(|module| format!("module `{module}`"))
+            .collect();
+        for owner in program_providers.iter() {
+            if let perry_codegen::ext_registry::OwnerKind::Stdlib { feature } = owner {
+                needs.push(format!("stdlib provider {feature:?}"));
+            }
+        }
+        needs.sort();
+        needs.dedup();
+        bail!(
+            "--native-browser-code-type links no perry-stdlib, but this program needs it ({})",
+            if needs.is_empty() {
+                "a stdlib runtime feature".to_string()
+            } else {
+                needs.join(", ")
+            }
+        );
+    }
     let program_providers = std::sync::Arc::new(program_providers);
     // A module the program links without importing it (`net` for a program
     // that reaches `child_process`, whose stdio pipes are net sockets:
@@ -557,6 +594,11 @@ pub fn run_with_parse_cache(
     let module_pool = rayon::ThreadPoolBuilder::new()
         .num_threads(module_jobs)
         .thread_name(|index| format!("perry-module-{index}"))
+        // Large bundled modules can contain deeply nested generated bodies.
+        // Rayon defaults to a small worker stack, which overflowed while
+        // lowering T3 Code's package.js; use the same bounded stack reserved
+        // for LLVM codegen workers below.
+        .stack_size(64 * 1024 * 1024)
         .build()
         .map_err(|error| anyhow!("failed to create module codegen pool: {error}"))?;
     // One set for the program; every module's options share it.
@@ -853,6 +895,7 @@ pub fn run_with_parse_cache(
 
     link_stage::finish(link_stage::LinkInputs {
         args,
+        native_class_receipt,
         build_cache_probe,
         build_cache_stats,
         bunfs_text_modules,

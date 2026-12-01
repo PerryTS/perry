@@ -31,6 +31,7 @@ pub(super) fn compile_module_init(
     // this module is not a dynamic-import target.
     namespace_key_globals: &[(String, usize)],
 ) -> Result<()> {
+    let browser_eval = hir.browser_code_type.is_some();
     let strings_init_name = format!("__perry_init_strings_{}", module_prefix);
     let is_dylib = output_type == "dylib" || output_type == "staticlib";
     // Issue #753: idempotent init guard. Every module initializer gets
@@ -70,11 +71,31 @@ pub(super) fn compile_module_init(
         if super::ns_populate::standalone(hir, cross_module) {
             super::ns_populate::declare_guard(llmod, module_prefix);
         }
-        let init_name = format!("{}__init", module_prefix);
-        let init_body_name = format!("{}__init_body", module_prefix);
+        let init_name = if browser_eval {
+            super::super::native_browser_entry::name(module_prefix, false)
+        } else {
+            format!("{}__init", module_prefix)
+        };
+        let init_body_name = if browser_eval {
+            format!("{module_prefix}__eval_body_v2")
+        } else {
+            format!("{}__init_body", module_prefix)
+        };
         let evaluate_name = format!("{}__init_evaluate", module_prefix);
         {
-            let wrap_fn = llmod.define_function(&init_name, VOID, vec![]);
+            let wrap_fn = llmod.define_function(
+                &init_name,
+                if browser_eval { DOUBLE } else { VOID },
+                if browser_eval {
+                    vec![(I64, super::super::native_browser_entry::RECEIVER.into())]
+                } else {
+                    vec![]
+                },
+            );
+            if browser_eval {
+                wrap_fn.enable_shadow_frame(1);
+            }
+            let receiver_slots = super::super::native_browser_entry::receiver_slot(wrap_fn, hir, 0);
             let _ = wrap_fn.create_block("entry");
             let _ = wrap_fn.create_block("guard.ret");
             let _ = wrap_fn.create_block("guard.do");
@@ -88,39 +109,58 @@ pub(super) fn compile_module_init(
             }
             {
                 let blk = wrap_fn.block_mut(1).unwrap();
-                blk.ret_void();
+                if browser_eval {
+                    blk.ret(DOUBLE, &super::super::native_browser_entry::undefined());
+                } else {
+                    blk.ret_void();
+                }
             }
             {
                 let blk = wrap_fn.block_mut(2).unwrap();
                 blk.store(I8, "1", &format!("@{}", done_global));
-                // The registry owns failed evaluation records. On a throw the
-                // runtime clears this existing reentry guard before propagating it,
-                // so the next call replays the failure instead of returning early.
-                let evaluate_addr = format!("ptrtoint (ptr @{} to i64)", evaluate_name);
-                let guard_addr = format!("ptrtoint (ptr @{} to i64)", done_global);
-                blk.call_void(
-                    "js_run_module_init_guarded",
-                    &[(I64, &evaluate_addr), (I64, &guard_addr)],
-                );
-                blk.store(I8, "2", &format!("@{}", done_global));
-                blk.ret_void();
+                if browser_eval {
+                    // Browser V2 evaluation returns the script completion value
+                    // to the native host, which owns the exception boundary; the
+                    // dependency and body calls therefore stay direct instead of
+                    // going through the guarded evaluate record.
+                    emit_module_eval_prologue(blk, module_prefix);
+                    for dep_prefix in &cross_module.module_init_deps {
+                        if dep_prefix == module_prefix {
+                            continue;
+                        }
+                        blk.call(
+                            DOUBLE,
+                            &format!("{dep_prefix}__eval_v2"),
+                            &[(I64, &super::super::native_browser_entry::undefined_bits())],
+                        );
+                    }
+                    let bits = blk.load(I64, &receiver_slots[0]);
+                    let completion = blk.call(DOUBLE, &init_body_name, &[(I64, &bits)]);
+                    blk.store(I8, "2", &format!("@{}", done_global));
+                    blk.ret(DOUBLE, &completion);
+                } else {
+                    // The registry owns failed evaluation records. On a throw the
+                    // runtime clears this existing reentry guard before propagating it,
+                    // so the next call replays the failure instead of returning early.
+                    let evaluate_addr = format!("ptrtoint (ptr @{} to i64)", evaluate_name);
+                    let guard_addr = format!("ptrtoint (ptr @{} to i64)", done_global);
+                    blk.call_void(
+                        "js_run_module_init_guarded",
+                        &[(I64, &evaluate_addr), (I64, &guard_addr)],
+                    );
+                    blk.store(I8, "2", &format!("@{}", done_global));
+                    blk.ret_void();
+                }
             }
         }
-        {
+        if !browser_eval {
             // Include dependency evaluation in the same failure boundary: a
             // dependency can throw before this module reaches its own body.
             let evaluate_fn = llmod.define_function(&evaluate_name, VOID, vec![]);
             let _ = evaluate_fn.create_block("entry");
             {
                 let blk = evaluate_fn.block_mut(0).unwrap();
-                // Cyclic dependencies may call our hoisted functions before
-                // our body. Prepare literal infrastructure without evaluating
-                // declared classes or any user statement ahead of dependencies.
-                let prepare_addr = format!(
-                    "ptrtoint (ptr @__perry_prepare_literals_{} to i64)",
-                    module_prefix
-                );
-                blk.call_void("js_run_module_init_catching", &[(I64, &prepare_addr)]);
+                emit_module_eval_prologue(blk, module_prefix);
                 // Trigger init of static-dep + re-export source modules
                 // before the body runs. Each `<dep>__init` is itself
                 // wrapped by the same guard pattern, so this short-
@@ -159,14 +199,22 @@ pub(super) fn compile_module_init(
             if dep_prefix == module_prefix {
                 continue;
             }
-            llmod.declare_function(&format!("{}__init", dep_prefix), VOID, &[]);
+            if browser_eval {
+                llmod.declare_function(&format!("{dep_prefix}__eval_v2"), DOUBLE, &[I64]);
+            } else {
+                llmod.declare_function(&format!("{}__init", dep_prefix), VOID, &[]);
+            }
         }
     }
     // The body retains every existing semantic of `<prefix>__init`
     // (strings init, globals/GC registration, top-level statements,
     // namespace populator at the tail). Calls normally go through the
     // wrapper above, both within this module and across modules.
-    let init_name = format!("{}__init_body", module_prefix);
+    let init_name = if browser_eval {
+        format!("{module_prefix}__eval_body_v2")
+    } else {
+        format!("{}__init_body", module_prefix)
+    };
     module_frame::record(
         llmod,
         hir,
@@ -175,12 +223,21 @@ pub(super) fn compile_module_init(
     );
     let ic_base = llmod.ic_counter;
     let buffer_alias_scopes = llmod.buffer_alias_scope_allocator();
-    let body_return = if cross_module.program_has_tla {
+    // A browser V2 body returns its script completion value to the host.
+    let body_return = if cross_module.program_has_tla || browser_eval {
         DOUBLE
     } else {
         VOID
     };
-    let init_fn = llmod.define_function(&init_name, body_return, vec![]);
+    let init_fn = llmod.define_function(
+        &init_name,
+        body_return,
+        if browser_eval {
+            vec![(I64, super::super::native_browser_entry::RECEIVER.into())]
+        } else {
+            vec![]
+        },
+    );
     // Keep the body symbol available to the legacy direct-body worker path.
     // Worker programs use the guarded wrapper, whose state is per thread.
     init_fn.linkage = "external".to_string();
@@ -212,6 +269,12 @@ pub(super) fn compile_module_init(
         &hir.init,
         &flat_const_ids,
         &cross_module.scope_map,
+        browser_eval,
+    );
+    let browser_this_stack = super::super::native_browser_entry::receiver_slot(
+        init_fn,
+        hir,
+        init_shadow_slot_map.len() as u32,
     );
     // #10663: module init is the textbook run-once body.
     crate::codegen::helpers::decide_straight_line_store_outline(init_fn, &hir.init);
@@ -302,7 +365,7 @@ pub(super) fn compile_module_init(
         for_in_facts: Default::default(),
         for_in_snapshots: Default::default(),
         for_in_keys_locals: Default::default(),
-        for_in_lens: Default::default(),
+        for_in: Default::default(),
         numeric_order_functions: cross_module.numeric_order_functions,
         numeric_order_closures: cross_module.numeric_order_closures,
         numeric_order_ready: Default::default(),
@@ -357,7 +420,7 @@ pub(super) fn compile_module_init(
         ctor_receiver: None,
         ctor_receiver_selector: None,
         wpfacts_this: Vec::new(),
-        this_stack: Vec::new(),
+        this_stack: browser_this_stack,
         super_called_stack: Vec::new(),
         shared_super_scope_active: false,
         lexical_this_uses_derived_binding: None,
@@ -767,6 +830,9 @@ pub(super) fn compile_module_init(
                 crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
             };
             ctx.block().ret(DOUBLE, &value);
+        } else if browser_eval {
+            ctx.block()
+                .ret(DOUBLE, &super::super::native_browser_entry::undefined());
         } else {
             ctx.block().ret_void();
         }
@@ -781,7 +847,7 @@ pub(super) fn compile_module_init(
     drop(ctx);
     llmod.ic_counter = ic_end;
     llmod.commit_buffer_alias_scopes(buffer_alias_scopes);
-    llmod.native_rep_records.extend(native_rep_records);
+    llmod.publish_native_rep_records(native_rep_records);
     for helper in helpers {
         llmod.add_outlined_helper(helper);
     }
@@ -800,4 +866,17 @@ pub(super) fn compile_module_init(
         llmod.add_raw_global(raw.clone());
     }
     Ok(())
+}
+
+/// Work that precedes dependency evaluation in a module's evaluate step,
+/// shared by the guarded evaluate record and the browser V2 eval entry.
+fn emit_module_eval_prologue(blk: &mut crate::block::LlBlock, module_prefix: &str) {
+    // Cyclic dependencies may call our hoisted functions before
+    // our body. Prepare literal infrastructure without evaluating
+    // declared classes or any user statement ahead of dependencies.
+    let prepare_addr = format!(
+        "ptrtoint (ptr @__perry_prepare_literals_{} to i64)",
+        module_prefix
+    );
+    blk.call_void("js_run_module_init_catching", &[(I64, &prepare_addr)]);
 }

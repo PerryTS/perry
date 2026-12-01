@@ -38,6 +38,7 @@ pub mod fallback_diag;
 pub(crate) mod fn_info;
 pub(crate) mod fn_record;
 pub mod function;
+pub(crate) mod function_spool;
 pub mod function_order;
 pub(crate) mod gc_call_effects;
 pub mod verify_facts;

@@ -33,7 +33,7 @@ fn generator_confined_captures_are_slots_and_shared_captures_are_cells() {
         );
     }
     let mut stmts = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1,
             name: "state".into(),
@@ -58,7 +58,7 @@ fn generator_confined_captures_are_slots_and_shared_captures_are_cells() {
     collect_compiler_private_async_control_locals_in_stmts(&stmts, &mut numbers, &mut booleans);
     assert_eq!(numbers, HashSet::from([1]));
     assert!(booleans.is_empty());
-    let user = Stmt::Let {
+    let user = Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 20,
         name: "__gen_state".into(),
@@ -81,7 +81,7 @@ fn captured_closure_value_is_boxed_only_for_real_self_capture() {
     // #10520: the outer closure references `f`, but `f`'s initializer
     // does not. Only `self_ref` captures itself before initialization.
     let stmts = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1,
             name: "f".into(),
@@ -89,7 +89,7 @@ fn captured_closure_value_is_boxed_only_for_real_self_capture() {
             mutable: false,
             init: Some(closure(10, 3)),
         },
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 2,
             name: "self_ref".into(),

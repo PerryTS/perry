@@ -68,7 +68,7 @@ pub(in crate::stmt::loops) fn lower_overflow_exit_for(
         // Allocate the counter's storage, then write the exact init.
         lower_stmt(
             ctx,
-            &Stmt::Let {
+            &Stmt::Let { lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: counter_id,
                 name: name.clone(),

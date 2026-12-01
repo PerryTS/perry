@@ -49,6 +49,7 @@ fn imported_binding_instanceof_rhs_carries_its_value() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn global_instanceof_rhs_carries_its_value() {
     let rhs = instanceof_rhs_value(

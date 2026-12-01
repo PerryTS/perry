@@ -2097,6 +2097,15 @@ fn lower_for_in_key(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<String>> 
         let d = lower_expr(ctx, index)?;
         ctx.block().fptosi(DOUBLE, &d, I64)
     };
+    // DYNP2 R3: plus the loop's key offset (nonzero only for in-place keys of
+    // an attributed list, which keeps words before its elements).
+    let i = match ctx.for_in.key_offs.get(k).cloned() {
+        Some(off_slot) => {
+            let off = ctx.block().load(I64, &off_slot);
+            ctx.block().add(I64, &i, &off)
+        }
+        None => i,
+    };
     let arr = crate::expr::helpers::unbox_to_i64(ctx.block(), &keys_v);
     let arr_p = ctx.block().inttoptr(I64, &arr);
     let elems = ctx.block().gep(
