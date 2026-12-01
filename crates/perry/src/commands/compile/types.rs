@@ -23,6 +23,21 @@ pub enum JavaScriptPlatform {
     Bun,
 }
 
+/// Browser parser/evaluation goal, explicit and independent of path syntax.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum NativeBrowserCodeType {
+    Script,
+    Module,
+}
+impl NativeBrowserCodeType {
+    pub fn hir(self) -> perry_hir::BrowserCodeType {
+        match self {
+            Self::Script => perry_hir::BrowserCodeType::Script,
+            Self::Module => perry_hir::BrowserCodeType::Module,
+        }
+    }
+}
+
 /// Result of a successful compilation
 pub struct CompileResult {
     pub output_path: PathBuf,
@@ -177,6 +192,19 @@ pub struct CompileArgs {
     /// and expose `perry_module_init`.
     #[arg(long, default_value = "executable")]
     pub output_type: String,
+
+    /// First class identity owned by this native image (paired with exclusive limit).
+    #[arg(long)]
+    pub native_class_id_start: Option<u32>,
+    /// Explicit browser goal; emits typed eval/facts ABI V2 (native host libraries only).
+    #[arg(long, value_enum)]
+    pub native_browser_code_type: Option<NativeBrowserCodeType>,
+    /// Exclusive upper bound, below runtime-reserved identity bands.
+    #[arg(long)]
+    pub native_class_id_limit: Option<u32>,
+    /// Publish successful allocation and emitted-artifact SHA-256 receipt.
+    #[arg(long)]
+    pub native_class_id_receipt: Option<PathBuf>,
 
     /// Bundle TypeScript extensions from directory.
     /// Scans subdirectories for package.json with openclaw.extensions entries
@@ -732,6 +760,7 @@ pub struct CompilationContext {
     /// Whether this build exposes Perry's Bun compatibility namespace as the
     /// real `Bun` / `globalThis.Bun` global. Off by default.
     pub bun_platform: bool,
+    pub native_browser_code_type: Option<perry_hir::BrowserCodeType>,
     /// Whether perry/ui module is imported (needs UI library linking).
     /// On the harmonyos target this is forced back to false after the
     /// destructive Phase-2 ArkUI harvest (see `harmonyos_index_ets`) — UI
@@ -1470,6 +1499,7 @@ impl CompilationContext {
             import_map: BTreeMap::new(),
             needs_wasm_runtime: false,
             bun_platform: false,
+            native_browser_code_type: None,
             needs_ui: false,
             harmonyos_index_ets: None,
             needs_plugins: false,

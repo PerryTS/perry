@@ -38,7 +38,7 @@
 //! for an instance only when the instance's class id, its runtime parent and
 //! its prototype identity are the ones the layout was built for.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use perry_hir::{Class, ClassFieldOrigin, Expr, Module as HirModule, Stmt};
 
@@ -1458,6 +1458,49 @@ fn fresh_template_ids<'a>(modules: impl Iterator<Item = &'a HirModule>) -> BTree
         .collect()
 }
 
+/// The locals that only ever hold a function: declared by a `let`/`var`
+/// whose initializer is a function expression, `undefined` (a hoisted
+/// `var` slot) or absent, and written by no other value
+/// (`var Fake = function () {}`). A parameter, an `Update` or a
+/// `ScopedTemp` rebinding, or any other write excludes the local. Such a
+/// binding is `undefined` or a function object, never a class.
+fn function_bindings(hir: &HirModule) -> HashSet<u32> {
+    let mut declared: HashSet<u32> = HashSet::new();
+    let mut other: HashSet<u32> = HashSet::new();
+    for body in module_bodies(hir) {
+        let mut lets: Vec<(u32, bool)> = Vec::new();
+        let mut writes: Vec<(u32, bool)> = Vec::new();
+        visit_stmts(
+            body,
+            &mut |s| {
+                if let Stmt::Let { id, init, .. } = s {
+                    lets.push((
+                        *id,
+                        matches!(init, None | Some(Expr::Undefined | Expr::Closure { .. })),
+                    ));
+                }
+            },
+            &mut |e| match e {
+                Expr::LocalSet(id, value) => {
+                    writes.push((*id, matches!(**value, Expr::Closure { .. })));
+                }
+                Expr::Update { id, .. } | Expr::ScopedTemp { id, .. } => writes.push((*id, false)),
+                _ => {}
+            },
+        );
+        for (id, function) in lets {
+            if function {
+                declared.insert(id);
+            } else {
+                other.insert(id);
+            }
+        }
+        other.extend(writes.into_iter().filter(|(_, f)| !f).map(|(id, _)| id));
+    }
+    declared.retain(|id| !other.contains(id));
+    declared
+}
+
 /// Every class chain is resolved over the whole program, with the owning
 /// module retained at every step (local ids and names are module scoped).
 /// The classes that are not families because `Reflect.construct(Q, args, P)`
@@ -1470,14 +1513,16 @@ fn fresh_template_ids<'a>(modules: impl Iterator<Item = &'a HirModule>) -> BTree
 /// `Reflect.construct` of the program is in its HIR. When the newTarget may
 /// be a class this cannot name, every class the program uses as a value is
 /// not a family. Without a newTarget, with the same class twice, or with a
-/// function expression as the newTarget (the object is the target's own,
-/// prototype relinked) the target stays a family.
+/// function as the newTarget (a function expression or declaration, or a
+/// local only ever holding one, `function_bindings`: the object is the
+/// target's own, prototype relinked) the target stays a family.
 fn reflect_construct_classes(modules: &[(&str, &HirModule)]) -> BTreeSet<String> {
     let mut named: BTreeSet<String> = BTreeSet::new();
     let mut values: BTreeSet<String> = BTreeSet::new();
     let mut unbounded = false;
     for (_, hir) in modules {
         let bindings = class_bindings(hir);
+        let functions = function_bindings(hir);
         let class_of = |e: &Expr| match e {
             Expr::ClassRef(n) => Some(n.clone()),
             Expr::LocalGet(id) => bindings.get(id).cloned(),
@@ -1491,7 +1536,11 @@ fn reflect_construct_classes(modules: &[(&str, &HirModule)]) -> BTreeSet<String>
                 Expr::ReflectConstruct {
                     target, new_target, ..
                 } => {
-                    if matches!(**new_target, Expr::Undefined | Expr::Closure { .. }) {
+                    if matches!(
+                        **new_target,
+                        Expr::Undefined | Expr::Closure { .. } | Expr::FuncRef(_)
+                    ) || matches!(**new_target, Expr::LocalGet(id) if functions.contains(&id))
+                    {
                         return;
                     }
                     let t = class_of(target);
@@ -1773,6 +1822,12 @@ fn colouring(modules: &[&HirModule]) -> ProgramLayouts {
     // reads needs its colour as much as a read key does.
     let mut stores: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut layouts: Vec<Vec<String>> = Vec::new();
+    // Static reads of a declared data global (DYNP2 step 5 rule 1): the realm
+    // global holds the name at its declared position
+    // (`perry_abi::realm_data_global`), a layout of this program that weighs
+    // as many layouts as the program has such reads, so the key's colour is
+    // that position unless more of the program's own layouts hold it elsewhere.
+    let mut global_reads: HashMap<String, u32> = HashMap::new();
     let mut by_id: HashMap<u32, &Class> = HashMap::new();
     for hir in modules {
         for c in &hir.classes {
@@ -1782,8 +1837,29 @@ fn colouring(modules: &[&HirModule]) -> ProgramLayouts {
     for hir in modules {
         for body in module_bodies(hir) {
             visit_stmts(body, &mut |_| {}, &mut |e| match e {
-                Expr::PropertyGet { property, .. } => {
+                Expr::PropertyGet {
+                    object, property, ..
+                } => {
                     *reads.entry(property.clone()).or_default() += 1;
+                    if matches!(object.as_ref(), Expr::GlobalGet(_)) {
+                        *global_reads.entry(property.clone()).or_default() += 1;
+                    }
+                }
+                Expr::Call { callee, args, .. }
+                    if matches!(callee.as_ref(), Expr::ExternFuncRef { name, .. }
+                        if name == "js_global_get_optional"
+                            || name == "js_global_get_or_throw_unresolved") =>
+                {
+                    if let [Expr::String(key)] = args.as_slice() {
+                        *reads.entry(key.clone()).or_default() += 1;
+                        *global_reads.entry(key.clone()).or_default() += 1;
+                    }
+                }
+                Expr::ExternFuncRef { name, .. }
+                    if perry_abi::realm_data_global(name).is_some() =>
+                {
+                    *reads.entry(name.clone()).or_default() += 1;
+                    *global_reads.entry(name.clone()).or_default() += 1;
                 }
                 Expr::PropertySet { property, .. } | Expr::PropertyUpdate { property, .. } => {
                     stores.insert(property.clone());
@@ -1852,6 +1928,15 @@ fn colouring(modules: &[&HirModule]) -> ProgramLayouts {
                 .or_default()
                 .entry(pos as u32)
                 .or_default() += 1;
+        }
+    }
+    for (k, n) in &global_reads {
+        if let Some(pos) = perry_abi::realm_data_global(k) {
+            *positions
+                .entry(k.as_str())
+                .or_default()
+                .entry(pos)
+                .or_default() += n;
         }
     }
     let candidates = colour_candidates(&positions, &reads);

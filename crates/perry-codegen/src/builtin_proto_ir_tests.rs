@@ -14,7 +14,7 @@ const PATCHED: &str = "-1879048192";
 const _: () = assert!(crate::runtime_abi::LAYOUT_ORDINARY_END as i32 == -1879048192);
 
 fn let_local(id: u32, name: &str, ty: Type, init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),

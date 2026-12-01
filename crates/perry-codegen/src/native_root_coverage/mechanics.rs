@@ -11,7 +11,7 @@ use perry_hir::{BinaryOp, CompareOp};
 /// iteration's safepoint" would be a claim about a loop that no longer exists.
 fn counted_loop(body: Vec<Stmt>) -> Stmt {
     Stmt::For {
-        init: Some(Box::new(Stmt::Let {
+        init: Some(Box::new(Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 90,
             name: "i".to_string(),

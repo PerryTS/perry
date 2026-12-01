@@ -467,8 +467,13 @@ pub(crate) fn apply_to_module(module: &mut crate::module::LlModule) -> usize {
     }
     let mut total = 0;
     for f in module.functions_mut() {
-        total += apply_to_function(f);
+        total += if f.is_spooled() {
+            f.spooled_repairs()
+        } else {
+            apply_to_function(f)
+        };
     }
+    module.finalize_spooled_functions();
     total
 }
 
@@ -482,6 +487,14 @@ struct Reloadable {
     /// The defining instructions to re-emit, in order. `recipe.last()` is
     /// always `pos`; `recipe[0]` is always the root load.
     recipe: Vec<(usize, usize)>,
+}
+
+pub(crate) fn apply_to_completed_function(func: &mut LlFunction) -> usize {
+    #[cfg(test)]
+    if TEST_SKIP_ROOT_RELOAD.with(std::cell::Cell::get) {
+        return 0;
+    }
+    apply_to_function(func)
 }
 
 pub(crate) fn apply_to_function(func: &mut LlFunction) -> usize {

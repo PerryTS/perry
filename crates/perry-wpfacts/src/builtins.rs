@@ -27,7 +27,6 @@ mod namespace_calls;
 mod namespace_lookup;
 mod namespace_members;
 mod native_protocol;
-pub(crate) use native_protocol::note_top_writes_before_interp;
 pub(crate) mod object_statics;
 mod promise_settle;
 mod proto_chain;

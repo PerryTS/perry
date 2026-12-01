@@ -122,9 +122,13 @@ pub(super) fn lower<T: Sync>(
             count += 1;
         }
     }
+    // Each item lowers a complete family of builders. Once it is in the
+    // owning module, its bodies are released (or spooled) before the next.
+    let mut reclaimed = module.function_count();
     if count == 1 {
         for (i, item) in items.iter().enumerate() {
             lower(module, strings, item)?;
+            module.reclaim_completed_functions_since(&mut reclaimed)?;
             progress(i + 1);
         }
         return Ok(());
@@ -169,6 +173,9 @@ pub(super) fn lower<T: Sync>(
                 Ok((output, pool, effects)) if failed.is_none() => {
                     let symbols = strings.merge_callable(pool);
                     module.merge_callable(output, &input, symbols);
+                    if let Err(e) = module.reclaim_completed_functions_since(&mut reclaimed) {
+                        failed.get_or_insert(e);
+                    }
                     effects.merge();
                     done += len;
                     progress(done);

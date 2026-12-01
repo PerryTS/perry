@@ -291,7 +291,7 @@ mod tests {
             }],
             return_type: Type::Any,
             body: vec![
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 1,
                     name: "a".to_string(),

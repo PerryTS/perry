@@ -90,7 +90,7 @@ fn rewrite(
         body.splice(
             i..i,
             [
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id,
                     name: "__field_push_receiver".into(),

@@ -248,6 +248,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // declined it because a module binding shares the name. Build the
             // intrinsic the unshadowed fold reaches, never the binding. A name no
             // builtin arm owns falls through and reads the property at runtime.
+            #[cfg(not(feature = "native-frontend-host"))]
             if let Expr::PropertyGet {
                 object, property, ..
             } = callee.as_ref()
@@ -273,6 +274,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // ObjectHeader. Pre-fix the NewDynamic fallback returned a
             // placeholder object — `cloned.getTime()` then read garbage
             // and the equality failed. Refs date-fns blocker.
+            #[cfg(not(feature = "native-frontend-host"))]
             if let Expr::PropertyGet {
                 object, property, ..
             } = callee.as_ref()

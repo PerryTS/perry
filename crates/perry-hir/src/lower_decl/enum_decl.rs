@@ -110,7 +110,7 @@ pub(crate) fn enum_value_binding(
     // in declaration order, then use the assignment result for their reverse key.
     let computed = own.iter().any(|m| matches!(m.value, EnumValue::Computed));
     let stmt = if existing.is_none() && !computed {
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: decl.span.lo.0,
             id,
             name: name.to_string(),
@@ -192,7 +192,7 @@ pub(crate) fn enum_value_binding(
             Stmt::Expr(Expr::Sequence(stores))
         } else {
             stores.push(Expr::LocalGet(id));
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: decl.span.lo.0,
                 id,
                 name: name.to_string(),

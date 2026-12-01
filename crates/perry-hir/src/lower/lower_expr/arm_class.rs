@@ -441,6 +441,42 @@ pub(crate) fn lower_class_expr(
         // that same order as `LocalGet(outer_id)`, evaluated here where
         // the captures are still live.
         ctx.fresh_evaluation_classes.insert(synthetic_name.clone());
+        // #11759 (c′) for class expressions: an expression that may be
+        // evaluated more than once keeps the shared class for its FIRST
+        // evaluation, which is what an expression that runs once is: its
+        // runtime heritage and computed member names recorded on the shared
+        // class, its static initialization against it, its captures in the
+        // guarded class environment. Each later evaluation is the fresh class
+        // object below. Private brands and computed FIELD names (hidden slots
+        // of the shared class, read at every construction) stay per
+        // evaluation, as for a declaration (`lower_decl/body_stmt.rs`).
+        let shares_first_evaluation = !native_parent
+            && !has_private_elements
+            && computed_keys.is_empty()
+            && (captured_args.is_empty() || ctx.is_class_env(&synthetic_name))
+            && !ctx.class_definition_runs_once(class_expr.class.span);
+        let shared_first_evaluation = shares_first_evaluation.then(|| {
+            // The runtime heritage is registered by codegen ahead of the
+            // shared class (`class_first_evaluation::lower`).
+            let mut first: Vec<Expr> = Vec::new();
+            first.extend(computed_name_evaluations.iter().cloned());
+            if !captured_args.is_empty() {
+                first.push(Expr::RegisterClassCaptures {
+                    class_name: synthetic_name.clone(),
+                    captures: captured_args.clone(),
+                });
+            }
+            first.extend(template_static_init(
+                &class_expr.class,
+                &synthetic_name,
+                &static_init_order,
+                &named_statics,
+                &named_static_offsets,
+                &computed_statics,
+                &static_block_names,
+            ));
+            Box::new(Expr::Sequence(first))
+        });
         let fresh_expr = Expr::ClassExprFresh {
             template: synthetic_name.clone(),
             evaluation_owner: self_binding.filter(|_| self_binding_used),
@@ -449,7 +485,7 @@ pub(crate) fn lower_class_expr(
             computed_statics,
             static_init_order,
             captured_args,
-            shared_first_evaluation: None,
+            shared_first_evaluation,
             evaluated_parent: parent_expr,
             definition_steps: computed_name_evaluations,
         };
@@ -516,7 +552,48 @@ pub(crate) fn lower_class_expr(
     // The shared-template path must obey the same source-order plan as the
     // fresh-object path. Computed names were all resolved above, but their
     // initializers still interleave with named fields and static blocks.
-    for step in static_init_order {
+    seq.extend(template_static_init(
+        &class_expr.class,
+        &synthetic_name,
+        &static_init_order,
+        &named_statics,
+        &named_static_offsets,
+        &computed_statics,
+        &static_block_names,
+    ));
+    if seq.is_empty() {
+        Ok(Expr::ClassRef(synthetic_name))
+    } else {
+        seq.push(Expr::ClassRef(synthetic_name));
+        Ok(Expr::Sequence(seq))
+    }
+}
+
+/// Whether `class` has a static field with an initializer (whose `this` is
+/// the class being defined).
+fn has_static_field_initializer(class: &swc_ecma_ast::Class) -> bool {
+    class.body.iter().any(|member| match member {
+        swc_ecma_ast::ClassMember::ClassProp(prop) => prop.is_static && prop.value.is_some(),
+        swc_ecma_ast::ClassMember::PrivateProp(prop) => prop.is_static && prop.value.is_some(),
+        _ => false,
+    })
+}
+
+/// The static initialization of a class expression's shared template, in
+/// ClassBody order: named static fields, computed-key static fields and
+/// static blocks (`static_init_order`), each against the template.
+fn template_static_init(
+    class: &ast::Class,
+    synthetic_name: &str,
+    static_init_order: &[ClassFreshStaticInit],
+    named_statics: &[(String, Expr)],
+    named_static_offsets: &[u32],
+    computed_statics: &[(String, Expr)],
+    static_block_names: &[String],
+) -> Vec<Expr> {
+    let synthetic_name = synthetic_name.to_string();
+    let mut seq = Vec::new();
+    for step in static_init_order.iter().copied() {
         match step {
             ClassFreshStaticInit::Named(index) => {
                 let Some((name, value)) = named_statics.get(index as usize).cloned() else {
@@ -549,8 +626,7 @@ pub(crate) fn lower_class_expr(
                     continue;
                 };
                 // The call stands at the static block it runs.
-                let Some(block_offset) = class_expr
-                    .class
+                let Some(block_offset) = class
                     .body
                     .iter()
                     .filter_map(|m| match m {
@@ -570,20 +646,5 @@ pub(crate) fn lower_class_expr(
             }
         }
     }
-    if seq.is_empty() {
-        Ok(Expr::ClassRef(synthetic_name))
-    } else {
-        seq.push(Expr::ClassRef(synthetic_name));
-        Ok(Expr::Sequence(seq))
-    }
-}
-
-/// Whether `class` has a static field with an initializer (whose `this` is
-/// the class being defined).
-fn has_static_field_initializer(class: &swc_ecma_ast::Class) -> bool {
-    class.body.iter().any(|member| match member {
-        swc_ecma_ast::ClassMember::ClassProp(prop) => prop.is_static && prop.value.is_some(),
-        swc_ecma_ast::ClassMember::PrivateProp(prop) => prop.is_static && prop.value.is_some(),
-        _ => false,
-    })
+    seq
 }

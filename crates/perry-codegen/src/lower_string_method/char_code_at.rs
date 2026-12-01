@@ -78,7 +78,77 @@ pub(super) fn lower_char_code_at_inline(
     recv_box: &str,
     idx_d: &str,
 ) -> Option<String> {
-    lower_inline(ctx, object, recv_box, idx_d, None, Op::CharCodeAt)
+    lower_inline(ctx, object, recv_box, idx_d, None, Op::CharCodeAt, false)
+}
+
+/// STR-RECV (NXETAG4): `s.charCodeAt(i)` where `s` is a string receiver of
+/// the inert guarded clone this read is lowered in
+/// (`ReceiverDescriptorTable::local_is_string_receiver_in_scope`). The
+/// clone's entry test proved, once, what the receiver arms of
+/// [`lower_char_code_at_inline`] test at every read: a heap string handle
+/// (`>= 4096`), a validated ASCII payload (`utf16_len == byte_len`, flag 4)
+/// and `Pristine(String)`. A string is immutable and the clone runs no
+/// program code, so each still holds here; the receiver value itself is the
+/// current one (`recv_box`, read at this site), so a collection that moved
+/// the string is followed. What is left is the index test, the length bound
+/// and the byte load; an index outside `[0, 2^31)` takes the runtime's index
+/// conversion and read, as in the unproven inline.
+pub(super) fn lower_char_code_at_proven(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    recv_box: &str,
+    idx_d: &str,
+) -> Option<String> {
+    lower_inline(ctx, object, recv_box, idx_d, None, Op::CharCodeAt, true)
+}
+
+/// STR-RECV (NXETAG4) entry test of one string receiver, emitted once in a
+/// guarded clone's preheader: the receiver arms [`lower_char_code_at_inline`]
+/// tests at every read. `pre` (an `i1`, the tests before this one) and the
+/// heap tag with `handle >= 4096` branch to `fail_label` when false; the
+/// header's ASCII proof (`utf16_len == byte_len` and the validated flag) is
+/// then read in a new block, the current one on return, and returned.
+pub(super) fn emit_string_receiver_entry_test(
+    ctx: &mut FnCtx<'_>,
+    pre: &str,
+    recv_box: &str,
+    fail_label: &str,
+) -> String {
+    use crate::nanbox::POINTER_MASK_I64;
+    let bits = ctx.block().bitcast_double_to_i64(recv_box);
+    let tag = ctx.block().lshr(I64, &bits, "48");
+    let is_heap = ctx
+        .block()
+        .icmp_eq(I64, &tag, crate::nanbox::STRING_TAG_TOP16_I64);
+    let handle = ctx.block().and(I64, &bits, POINTER_MASK_I64);
+    let handle_ok = ctx.block().icmp_uge(I64, &handle, "4096");
+    let recv_ok = ctx.block().and(I1, &is_heap, &handle_ok);
+    let ok = ctx.block().and(I1, pre, &recv_ok);
+    let hdr_idx = ctx.new_block("strrecv.hdr");
+    let hdr_label = ctx.block_label(hdr_idx);
+    ctx.block().cond_br(&ok, &hdr_label, fail_label);
+    ctx.current_block = hdr_idx;
+    let hdr_ptr = ctx.block().inttoptr(I64, &handle);
+    let u16_ptr = ctx.block().gep_inbounds(
+        crate::types::I8,
+        &hdr_ptr,
+        &[(I64, STRING_HEADER_UTF16_LEN_OFFSET)],
+    );
+    let utf16_len = ctx.block().load(I32, &u16_ptr);
+    let blen_ptr = ctx.block().gep_inbounds(
+        crate::types::I8,
+        &hdr_ptr,
+        &[(I64, STRING_HEADER_BYTE_LEN_OFFSET)],
+    );
+    let byte_len = ctx.block().load(I32, &blen_ptr);
+    let same_lengths = ctx.block().icmp_eq(I32, &utf16_len, &byte_len);
+    let flags_ptr = ctx
+        .block()
+        .gep_inbounds(crate::types::I8, &hdr_ptr, &[(I64, "16")]);
+    let flags = ctx.block().load(I32, &flags_ptr);
+    let validated = ctx.block().and(I32, &flags, "4");
+    let validated = ctx.block().icmp_ne(I32, &validated, "0");
+    ctx.block().and(I1, &same_lengths, &validated)
 }
 
 /// Which character read the inline body answers.
@@ -115,6 +185,7 @@ pub(super) fn lower_char_at_inline_entry(
         idx_d,
         Some((entry, args, prove_here)),
         Op::CharAt,
+        false,
     )
 }
 
@@ -149,6 +220,7 @@ pub(super) fn lower_char_code_at_inline_entry(
         idx_d,
         Some((entry, args, prove_here)),
         Op::CharCodeAt,
+        false,
     )
 }
 
@@ -159,8 +231,10 @@ fn lower_inline(
     idx_d: &str,
     entry: Option<(&str, &[String], bool)>,
     op: Op,
+    proven_receiver: bool,
 ) -> Option<String> {
     debug_assert!(op == Op::CharCodeAt || entry.is_some());
+    debug_assert!(!proven_receiver || (op == Op::CharCodeAt && entry.is_none()));
     use crate::nanbox::POINTER_MASK_I64;
     if !crate::expr::static_string_lowering_enabled() {
         return None;
@@ -207,7 +281,12 @@ fn lower_inline(
         .fcmp("olt", idx_d, &crate::nanbox::double_literal(2147483647.0));
     let recv_ok = ctx.block().and(I1, &is_heap, &handle_ok);
     let idx_ok = ctx.block().and(I1, &idx_ge0, &idx_lt_max);
-    let entry_ok = ctx.block().and(I1, &recv_ok, &idx_ok);
+    // STR-RECV: the clone's entry test proved the receiver arms.
+    let entry_ok = if proven_receiver {
+        idx_ok.clone()
+    } else {
+        ctx.block().and(I1, &recv_ok, &idx_ok)
+    };
 
     let hdr_idx = ctx.new_block("cca.hdr");
     let fast_idx = ctx.new_block("cca.fast");
@@ -227,7 +306,14 @@ fn lower_inline(
     let oob_label = ctx.block_label(oob_idx);
     let slow_label = ctx.block_label(slow_idx);
     let merge_label = ctx.block_label(merge_idx);
-    ctx.block().cond_br(&entry_ok, &hdr_label, &sso_check_label);
+    // A proven heap receiver is never an SSO: a failed index test is the
+    // runtime's (the SSO blocks below are then unreachable).
+    let entry_miss_label = if proven_receiver {
+        &slow_label
+    } else {
+        &sso_check_label
+    };
+    ctx.block().cond_br(&entry_ok, &hdr_label, entry_miss_label);
 
     // SSO receiver (#10762): `String(n)`, `${n}` and `"" + n` return a short
     // number's text as an SSO immediate, and the slow arm below materialized
@@ -307,15 +393,19 @@ fn lower_inline(
     let flags = ctx.block().load(I32, &flags_ptr);
     let validated = ctx.block().and(I32, &flags, "4");
     let validated = ctx.block().icmp_ne(I32, &validated, "0");
-    let is_ascii = ctx.block().and(I1, &same_lengths, &validated);
+    let is_ascii = if proven_receiver {
+        "true".to_string()
+    } else {
+        ctx.block().and(I1, &same_lengths, &validated)
+    };
     let idx_i32 = ctx.block().fptosi(DOUBLE, idx_d, I32);
     let in_bounds = ctx.block().icmp_ult(I32, &idx_i32, &utf16_len);
     // A validated non-ASCII payload read through a parameter's cursor
     // (#14973): an in-range index costs one decode step past the previous
     // read rather than a walk from byte 0.
     let cursor = match op {
-        Op::CharCodeAt => utf16_cursor(ctx, object),
-        Op::CharAt => None,
+        Op::CharCodeAt if !proven_receiver => utf16_cursor(ctx, object),
+        _ => None,
     };
     let cursor_blocks = cursor.map(|slot| {
         let check = ctx.new_block("cca.cursor_check");

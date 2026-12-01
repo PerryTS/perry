@@ -82,7 +82,7 @@ fn new_c() -> Expr {
 
 /// `const <name> = new C();`
 fn let_c(id: u32, name: &str) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -102,7 +102,7 @@ fn let_arr(id: u32, name: &str) -> Stmt {
 }
 
 fn let_arr_ty(id: u32, name: &str, ty: Type) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -160,7 +160,7 @@ fn bounded_loop(idx: u32, arr: u32, body: Vec<Stmt>) -> Stmt {
 
 fn bounded_loop_cond(idx: u32, condition: Expr, body: Vec<Stmt>) -> Stmt {
     Stmt::For {
-        init: Some(Box::new(Stmt::Let {
+        init: Some(Box::new(Stmt::Let { lexical: false,
             byte_offset: 0,
             id: idx,
             name: format!("i{idx}"),
@@ -189,7 +189,7 @@ fn guarded_for_of(
     lazy_tail: Vec<Stmt>,
     fast_body: Vec<Stmt>,
 ) -> Stmt {
-    let mut lazy = vec![Stmt::Let {
+    let mut lazy = vec![Stmt::Let { lexical: false,
         byte_offset: 0,
         id: iterator,
         name: format!("__iterator_{iterator}"),
@@ -202,7 +202,7 @@ fn guarded_for_of(
         condition: Expr::ArrayIterationPatched,
         then_branch: lazy,
         else_branch: Some(vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: fast_alias,
                 name: format!("__arr_{fast_alias}"),
@@ -221,7 +221,7 @@ fn let_elem(id: u32, name: &str, arr: u32, idx: u32) -> Stmt {
 }
 
 fn let_elem_ty(id: u32, name: &str, arr: u32, idx: u32, ty: Type) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -818,7 +818,7 @@ fn a_non_empty_array_literal_is_not_a_seed() {
     let cs = [c];
     let classes = classes_of(&cs);
     let stmts = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1,
             name: "rows".to_string(),
@@ -842,7 +842,7 @@ fn a_reassignable_array_binding_is_not_a_seed() {
     let cs = [c];
     let classes = classes_of(&cs);
     let stmts = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1,
             name: "rows".to_string(),
@@ -907,7 +907,7 @@ fn unbounded_element_read_is_not_provenance() {
         // `const j = 99; const r = rows[j];` — a local index, so the shape of
         // the read is identical to the licensed one and the ONLY thing
         // denying it is the absence of a bounding loop.
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 5,
             name: "j".to_string(),
@@ -972,7 +972,7 @@ fn a_loop_bounded_by_a_non_array_length_does_not_license_the_read() {
     let stmts = vec![
         let_arr(1, "rows"),
         push(1, new_c()),
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 8,
             name: "other".to_string(),
@@ -1177,7 +1177,7 @@ fn an_unlicensed_element_binding_denies_the_array() {
         let_c(2, "row"),
         push(1, Expr::LocalGet(2)),
         // `const stray = rows[0];` — literal index, no bounding loop.
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 7,
             name: "stray".to_string(),
@@ -1226,7 +1226,7 @@ fn reads_through_an_array_alias_are_licensed() {
         let_c(2, "row"),
         push(1, Expr::LocalGet(2)),
         // `const __arr = rows;` — the for-of desugar's alias binding.
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 3,
             name: "__arr_3".to_string(),
@@ -1482,7 +1482,7 @@ fn group_integrity_drops_the_aliases_of_a_dropped_member() {
         let_c(2, "row"),
         // `const a = row;` — an alias, which the ptr_shape alias pre-pass
         // tracks and hands the same fact to.
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 3,
             name: "a".to_string(),
@@ -1771,7 +1771,7 @@ fn the_env_gate_disables_element_facts() {
 /// for (k = 0; k < t.length; k++) { const r = t[k]; … } } else { … }`.
 fn source_walk(src: u32, root: u32, k: u32, condition_holds: bool, body: Vec<Stmt>) -> Vec<Stmt> {
     vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: src,
             name: format!("__perry_src_{src}"),

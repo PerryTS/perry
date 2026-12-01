@@ -115,6 +115,7 @@ fn interface_asserted_expressions_keep_their_own_push() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn repeated_body_interfaces_merge_json_shapes_and_restore_outer_metadata() {
     use crate::ir::{Expr, Stmt};

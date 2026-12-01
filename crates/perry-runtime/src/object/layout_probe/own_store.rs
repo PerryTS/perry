@@ -155,6 +155,14 @@ pub(super) unsafe fn exotic_get<const ABSENT: bool, const BAG: bool>(
         }
         crate::gc::GC_TYPE_CLOSURE => {
             let c = obj as *const crate::closure::ClosureHeader;
+            // A compiled body's function object on its family word: the
+            // family record is its whole own shape, its identity the next
+            // hop ([`family_get`]).
+            if crate::closure::shape::closure_on_compiled_family(c) {
+                if let Some(v) = family_get::<ABSENT>(dir, c, key_bits, hash) {
+                    return v;
+                }
+            }
             let plain = crate::closure::shape::closure_on_plain_function_shape(c);
             // The function's own store, read first (`BAG`) by [`exotic_rest`]
             // as it reads an array's bag.
@@ -401,6 +409,115 @@ unsafe fn function_own_intrinsic(
     function_own_intrinsic_keyed(c, key_bits, hash)
 }
 
+/// A compiled body's function object on its family word
+/// ([`crate::closure::shape::closure_on_compiled_family`]), its cell
+/// neither forwarded nor any other kind: the receiver of the family arms.
+///
+/// # Safety
+/// `obj` is a live heap payload above the handle floor.
+#[inline(always)]
+pub(super) unsafe fn compiled_family_closure(
+    obj: *const ObjectHeader,
+) -> Option<*const crate::closure::ClosureHeader> {
+    if !crate::closure::shape::is_compiled_family_word((*obj).parent_class_id) {
+        return None;
+    }
+    let header = crate::gc::header_from_trusted_user_ptr(obj.cast());
+    if (*header).obj_type != crate::gc::GC_TYPE_CLOSURE
+        || (*header).gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
+    {
+        return None;
+    }
+    let c = obj as *const crate::closure::ClosureHeader;
+    crate::closure::shape::closure_on_compiled_family(c).then_some(c)
+}
+
+/// The read of key `key_bits` (hash `hash`) of compiled family closure `c`
+/// ([`compiled_family_closure`]): its family record is its whole own shape.
+/// A listed key is `length` (the info's), `name` (its image string) or a
+/// constructing family's `prototype` (its slot); any other key continues at
+/// the record's [[Prototype]]. `None` when the record or the prototype
+/// cannot say; the hole (the complete read answers) for a name that is no
+/// image string, a `prototype` not made yet, a prototype the realm has not
+/// named. The caller applies the verify hook, as for every exotic read.
+#[inline(always)]
+pub(super) unsafe fn family_get<const ABSENT: bool>(
+    dir: *const u8,
+    c: *const crate::closure::ClosureHeader,
+    key_bits: u64,
+    hash: u64,
+) -> Option<f64> {
+    let r = family_record_of(dir, (*c).shape_id);
+    let v = match family_position(r, key_bits, hash) {
+        Ok((pos, _)) => compiled_family_value(c, pos),
+        // Not named yet: no read here can continue on it (the complete
+        // read answers).
+        Err(true) => match intrinsic_prototype(dir, (*r).proto_id) {
+            Some(p) => exotic_chain::<ABSENT>(dir, p, key_bits, hash),
+            None => hole(),
+        },
+        Err(false) => return None,
+    };
+    Some(v)
+}
+
+/// The value of position `pos` of compiled family closure `c`'s record:
+/// `length` from its info alone (a compiled body has no builtin override),
+/// `name` its image string, `prototype` its slot. The hole (the site's
+/// slow operation answers) for a name that is no image string or a
+/// `prototype` not made yet.
+#[inline(always)]
+unsafe fn compiled_family_value(c: *const crate::closure::ClosureHeader, pos: u32) -> f64 {
+    let info = &*(*c).info;
+    if pos == crate::closure::shape::FAMILY_LENGTH_POS {
+        let n = crate::closure::info_length(info)
+            .or_else(|| crate::closure::info_arity(info))
+            .unwrap_or(0);
+        return n as f64;
+    }
+    if pos == crate::closure::shape::FAMILY_PROTOTYPE_POS {
+        return crate::closure::props::prototype_slot_value(c as usize).unwrap_or_else(hole);
+    }
+    match crate::builtins::function_name_image(info) {
+        Some(s) => f64::from_bits(STRING_TAG | s as u64),
+        // An anonymous body's `name` is the empty string (reflection's
+        // precedence, as the keyed read's `info_value`).
+        None if crate::builtins::function_name_is_empty(c) => f64::from_bits(
+            STRING_TAG | &crate::string::PERRY_EMPTY_STRING as *const crate::StringHeader as u64,
+        ),
+        None => hole(),
+    }
+}
+
+/// [`probe_has_walk`]'s arm for compiled family closure `c` (its record
+/// `r`): `Ok(true)` key `key_bits` is an own key (a constructing family's
+/// `prototype` too, made or not), `Ok(false)` it is none, `Err(())` the
+/// record cannot say.
+#[inline(always)]
+pub(super) unsafe fn family_has_own(
+    dir: *const u8,
+    c: *const crate::closure::ClosureHeader,
+    key_bits: u64,
+    hash: u64,
+) -> Result<bool, ()> {
+    match family_position(family_record_of(dir, (*c).shape_id), key_bits, hash) {
+        Ok(_) => Ok(true),
+        Err(true) => Ok(false),
+        Err(false) => Err(()),
+    }
+}
+
+/// The [[Prototype]] of compiled family closure `c`: its family record's
+/// identity, the intrinsic the realm named for it (`None` before then).
+#[inline(always)]
+pub(super) unsafe fn family_prototype(
+    dir: *const u8,
+    c: *const crate::closure::ClosureHeader,
+) -> Option<*const ObjectHeader> {
+    let r = family_record_of(dir, (*c).shape_id);
+    intrinsic_prototype(dir, (*r).proto_id)
+}
+
 /// The family record of function layout word `word` (the rows below
 /// `flat_base`, as `ShapeSlab::receiver_row_record_banded`), or null.
 #[inline(always)]
@@ -558,11 +675,14 @@ unsafe fn function_own_intrinsic_keyed(
 /// before the realm named it.
 #[inline(always)]
 unsafe fn intrinsic_prototype(dir: *const u8, serial: u64) -> Option<*const ObjectHeader> {
+    // A reserved intrinsic serial is an untagged 32-bit id: any other id
+    // (a record's class or mixed identity) names no intrinsic, a decline.
+    let serial = u32::try_from(serial).ok()?;
     let word_dir = *(dir.add(FLAT_BASE_OFFSET + 24) as *const *const u8);
     if word_dir.is_null() {
         return None;
     }
-    let bits = *super::super::shapes_prototype::identity_word_slot_in(word_dir, serial)?;
+    let bits = *super::super::shapes_prototype::identity_word_slot_in(word_dir, serial as u64)?;
     if bits & TAG_MASK != POINTER_TAG
         || ((bits & POINTER_MASK) as usize) < perry_abi::RECEIVER_HANDLE_FLOOR
     {

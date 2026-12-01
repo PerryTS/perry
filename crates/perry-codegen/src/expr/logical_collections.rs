@@ -41,6 +41,8 @@
 //! below. That step is emitted rather than lowered, so the window is stated
 //! rather than derived: see `with_operands_rooted_across_call`.
 
+pub(crate) mod for_in_live;
+
 use anyhow::{bail, Result};
 use perry_hir::types::Type as HirType;
 use perry_hir::{Expr, ObjectPart};
@@ -1174,12 +1176,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // bound is read from this slot (`let __n`), not their length.
                 let in_place = ctx.for_in_keys_locals.values().any(|r| r == obj_id);
                 let len = if in_place {
-                    let s = match ctx.for_in_lens.get(obj_id) {
+                    let s = match ctx.for_in.lens.get(obj_id) {
                         Some(s) => s.clone(),
                         None => {
                             let s = ctx.func.alloca_entry(I64);
                             ctx.func.entry_allocas_push_store(I64, "0", &s);
-                            ctx.for_in_lens.insert(*obj_id, s.clone());
+                            ctx.for_in.lens.insert(*obj_id, s.clone());
                             s
                         }
                     };
@@ -1187,11 +1189,47 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 } else {
                     "null".to_string()
                 };
+                // DYNP2 R3: the loop's mask slot, zero unless the begin
+                // writes a mask beside a masked fact; its top byte is the key
+                // list's element offset, kept once per loop in the offset
+                // slot the body's key read adds to the counter.
+                let (mask, off_slot) = match ctx.for_in.masks.get(obj_id) {
+                    Some(s) => (s.clone(), ctx.for_in.offs[obj_id].clone()),
+                    None => {
+                        let s = ctx.func.alloca_entry(I64);
+                        ctx.func.entry_allocas_push_store(I64, "0", &s);
+                        ctx.for_in.masks.insert(*obj_id, s.clone());
+                        let o = ctx.func.alloca_entry(I64);
+                        ctx.func.entry_allocas_push_store(I64, "0", &o);
+                        ctx.for_in.offs.insert(*obj_id, o.clone());
+                        (s, o)
+                    }
+                };
+                // The begin writes the fact and the mask through two scratch
+                // slots of this loop; the loop's own slots take a copy, so no
+                // call in the body can be thought to write them and the check
+                // reads loop-invariant values. The begin writes the fact on
+                // every return; the mask only beside a masked fact, so its
+                // scratch slot starts at 0 (no offset, no visited key).
+                let fact_out = ctx.func.alloca_entry(I64);
+                let mask_out = ctx.func.alloca_entry(I64);
+                ctx.block().store(I64, "0", &mask_out);
                 let arr_handle = ctx.block().call(
                     I64,
                     "js_for_in_begin",
-                    &[(DOUBLE, &obj_box), (PTR, &slot), (PTR, &len)],
+                    &[
+                        (DOUBLE, &obj_box),
+                        (PTR, &fact_out),
+                        (PTR, &len),
+                        (PTR, &mask_out),
+                    ],
                 );
+                let f = ctx.block().load(I64, &fact_out);
+                ctx.block().store(I64, &f, &slot);
+                let m = ctx.block().load(I64, &mask_out);
+                ctx.block().store(I64, &m, &mask);
+                let off = ctx.block().lshr(I64, &m, "56");
+                ctx.block().store(I64, &off, &off_slot);
                 return Ok(nanbox_pointer_inline(ctx.block(), &arr_handle));
             }
             let arr_handle = ctx
@@ -1382,92 +1420,16 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         // snapshot itself: the loop's own just-born array, reachable from no
         // other code, indexed by the loop counter below its length.
         Expr::In { property, object }
-            if matches!(
-                (property.as_ref(), object.as_ref()),
-                (Expr::IndexGet { element_offset: 0, index, object: keys, .. }, Expr::LocalGet(o))
-                    if matches!(index.as_ref(), Expr::LocalGet(_))
-                        && matches!(keys.as_ref(), Expr::LocalGet(_))
-                        && ctx.for_in_facts.contains_key(o)
+            if crate::expr::logical_collections::for_in_live::is_for_in_live(
+                ctx, property, object,
             ) =>
         {
-            let (
-                Expr::IndexGet {
-                    index,
-                    object: keys,
-                    ..
-                }
-                | Expr::RegionOut {
-                    index,
-                    object: keys,
-                    ..
-                },
-                Expr::LocalGet(o),
-            ) = (property.as_ref(), object.as_ref())
-            else {
-                unreachable!()
-            };
-            let slot = ctx.for_in_facts[o].clone();
-            if let Expr::LocalGet(k) = keys.as_ref() {
-                ctx.for_in_snapshots.insert(*k);
-            }
-            // Three local reads and a load: nothing allocates before the call.
-            let obj_v = lower_expr(ctx, object)?;
-            let keys_v = lower_expr(ctx, keys)?;
-            let idx = lower_expr(ctx, index)?;
-            let fact = ctx.block().load(I64, &slot);
-            // A layout fact answers in compiled code (DYNP E3d): for `i < n`
-            // (fact bits 32..62, no table bit) the key is the layout's key `i`,
-            // live while the receiver's layout word is still the fact's word
-            // `W0` (see `key_live_by_fact`). Everything else calls.
-            let i = ctx.block().fptosi(DOUBLE, &idx, I64);
-            let hi = ctx.block().lshr(I64, &fact, "32");
-            // Bits 32..62 hold n; bit 62 (table) lands in bit 30 of `hi`.
-            let n_tbl = ctx.block().and(I64, &hi, "2147483647");
-            // A table fact has bit 30 of `n_tbl` set, so `i < n_tbl` only for
-            // a layout fact masked separately below.
-            let n = ctx.block().and(I64, &hi, "1073741823");
-            let is_tbl = ctx.block().icmp_ne(I64, &n_tbl, &n);
-            let in_prefix = ctx.block().icmp_ult(I64, &i, &n);
-            let not_tbl = ctx.block().xor(crate::types::I1, &is_tbl, "true");
-            let layout_hit = ctx.block().and(crate::types::I1, &in_prefix, &not_tbl);
-            let word_b = ctx.new_block("forin.live.word");
-            let call_b = ctx.new_block("forin.live.call");
-            let join_b = ctx.new_block("forin.live.join");
-            let word_l = ctx.block_label(word_b);
-            let call_l = ctx.block_label(call_b);
-            let join_l = ctx.block_label(join_b);
-            ctx.block().cond_br(&layout_hit, &word_l, &call_l);
-            ctx.current_block = word_b;
-            let obj_i = crate::expr::helpers::unbox_to_i64(ctx.block(), &obj_v);
-            let obj_p = ctx.block().inttoptr(I64, &obj_i);
-            let word_p = ctx.block().gep(crate::types::I8, &obj_p, &[(I64, "4")]);
-            let word = ctx.block().load(crate::types::I32, &word_p);
-            let w0 = ctx.block().trunc(I64, &fact, crate::types::I32);
-            let same = ctx.block().icmp_eq(crate::types::I32, &word, &w0);
-            let word_end = ctx.block().label.clone();
-            ctx.block().cond_br(&same, &join_l, &call_l);
-            ctx.current_block = call_b;
-            let called = ctx.block().call(
-                DOUBLE,
-                "js_for_in_key_live",
-                &[
-                    (DOUBLE, &obj_v),
-                    (DOUBLE, &keys_v),
-                    (DOUBLE, &idx),
-                    (I64, &fact),
-                ],
-            );
-            let call_end = ctx.block().label.clone();
-            ctx.block().br(&join_l);
-            ctx.current_block = join_b;
+            let bit = crate::expr::logical_collections::for_in_live::lower_for_in_live_test(
+                ctx, property, object,
+            )?;
             let t = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_TRUE));
-            Ok(ctx.block().phi(
-                DOUBLE,
-                &[
-                    (t.as_str(), word_end.as_str()),
-                    (called.as_str(), call_end.as_str()),
-                ],
-            ))
+            let f = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_FALSE));
+            Ok(ctx.block().select(crate::types::I1, &bit, DOUBLE, &t, &f))
         }
         Expr::In { property, object } => {
             // HasProperty through the object's own layout (the shape

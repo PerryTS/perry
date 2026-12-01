@@ -398,463 +398,7 @@ pub extern "C" fn js_object_delete_field(
             }
         }
         let bytes = crate::string::OwnedStringBytes::copy_of_key(key);
-        return super::overflow::delete(obj, bytes.as_bytes()) as i32;
-        #[allow(unreachable_code)]
-        let mut keys_view = crate::object::object_keys(obj);
-        let mut keys = keys_view.arr();
-        if keys.is_null() {
-            // No keys array means no fields to delete, but delete "succeeds" vacuously
-            return 1;
-        }
-
-        // Search through the keys array for a match
-        let key_count = keys_view.count() as usize;
-        // #6759: shape-index + dense-slot scan (SSO-aware via the shared
-        // helper, preserving #1781). The old per-element `js_array_get` walk
-        // made every `delete` O(keys) full-accessor calls — measured as the
-        // dominant residue (16.0 M of 90.8 M accessor calls) after the
-        // [[Set]]/[[Get]] walks were fixed.
-        let found_idx: Option<usize> =
-            crate::object::keys_find_property_slot_by_key_ptr(keys_view, key_count as u32, key)
-                .map(|i| i as usize);
-
-        let i = match found_idx {
-            Some(i) => i,
-            None => return 1, // Not found — delete succeeds vacuously
-        };
-        if !stable_plain_data {
-            let key_name = {
-                let key_ptr = (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
-                let key_len = (*key).byte_len as usize;
-                std::str::from_utf8(std::slice::from_raw_parts(key_ptr, key_len)).ok()
-            };
-            if let Some(name) = key_name {
-                if let Some(attrs) = get_property_attrs(obj as usize, name) {
-                    if !attrs.configurable() {
-                        return 0;
-                    }
-                    // The key is about to be removed on either the tombstone
-                    // or compacting lane. Its old writable/enumerable flags
-                    // must not govern a later assignment that recreates it.
-                    super::clear_property_attrs(obj as usize, name);
-                }
-            }
-        }
-
-        // The last-added key: back to the shape without it (V8's rollback).
-        if i + 1 == key_count && super::delete_last_key::rollback(obj, i as u32) {
-            return 1;
-        }
-        // Proper delete: shift remaining keys + values down by one, then
-        // shorten keys_array. Pre-fix this just set the value to
-        // undefined and left the key in place, so `Object.keys`,
-        // `Object.entries`, `for-in` etc. all still saw the deleted
-        // property. Bun and Node remove the property entirely; we
-        // match that.
-        let field_count = crate::object::object_live_slot_count(obj);
-        let alloc_limit = crate::object::object_inline_capacity(obj) as usize;
-        let new_count = key_count - 1;
-
-        // The clone below exists because one keys_array is shared by every
-        // object that built this shape through a `transition_cache_lookup`
-        // hit: mutating it in place would silently drop entries from siblings
-        // that never deleted anything.
-        //
-        // Sharing is TRACKED. The caches stamp `GC_FLAG_SHAPE_SHARED` when
-        // they publish an array (`transition_cache_insert`), and both the
-        // ordinary `[[Set]]` growth path and `object_ops::keys_array` already
-        // treat that bit as authoritative for exactly this decision. An array
-        // without it has a single owner, so it can be compacted in place —
-        // removing the last per-delete allocation on this path (a ~500-element
-        // clone, 200k of them on `bench_populated_delete.ts`) and keeping the
-        // array's ADDRESS, so the key index only needs its slots shifted.
-        let keys_gc_header =
-            (keys as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-        let mut keys_owned = (*keys_gc_header).gc_flags & crate::gc::GC_FLAG_SHAPE_SHARED == 0;
-        // A one/few-key churn object starts from a transition-cache target, so
-        // its FIRST keys array is eagerly marked SHAPE_SHARED even when no
-        // second object ever adopts it. Compacting that shared array to empty
-        // and then appending marks the replacement shared again: the receiver
-        // can never enter the owned tombstone lane and allocates on every
-        // delete. For a small array, fork the complete layout once and seed an
-        // owned tombstone below. Stable-token re-adds deliberately stay out
-        // of the transition cache, so this private edge remains mutable while
-        // siblings retain their immutable shared edge.
-        //
-        // Keep this below 16 slots, matching the small-object threshold. Wide
-        // populated receivers retain the existing clone+compact ownership
-        // transfer and its index migration (#9064 is their separate lane).
-        // A list that carries attributes (`key_attrs.rs`) is never forked into
-        // a private copy: an owned list with attributes belongs to a
-        // dictionary receiver only, and the canonical compaction below keeps
-        // this one shared.
-        let keys_carry_attrs = !crate::object::key_attrs::keys_attrs(keys).is_null();
-        if !keys_owned && key_count < 16 && object_tombstone_deletes_enabled() && !keys_carry_attrs
-        {
-            let scope = crate::gc::RuntimeHandleScope::new();
-            let obj_handle = scope.root_raw_mut_ptr(obj);
-            let (keys_cloned, reloaded_obj) = obj_handle.across_mut::<ObjectHeader, _>(|| {
-                crate::array::js_array_alloc(key_count.max(1) as u32 + 4)
-            });
-            // The allocation can collect. Reload the receiver, then recover
-            // its authoritative old keys edge instead of copying through the
-            // pre-collection raw addresses.
-            obj = reloaded_obj;
-            keys_view = crate::object::object_keys(obj);
-            keys = keys_view.arr();
-            let src_elements =
-                crate::array::array_elements_ptr(keys as *const crate::ArrayHeader) as *const f64;
-            let dst_elements =
-                crate::array::array_elements_ptr(keys_cloned as *const crate::ArrayHeader)
-                    as *mut f64;
-            if key_count != 0 {
-                // GC_STORE_AUDIT(INIT): the clone is unpublished; its layout
-                // is rebuilt before set_object_keys_array publishes the edge.
-                std::ptr::copy_nonoverlapping(src_elements, dst_elements, key_count);
-            }
-            (*keys_cloned).length = key_count as u32;
-            super::rebuild_array_layout_from_slots(keys_cloned);
-            // The fork is this receiver's own list from here on.
-            keys_view = crate::object::ObjectKeys::owned(keys_cloned);
-            set_object_keys(obj, keys_view);
-            keys = keys_cloned;
-            keys_owned = true;
-        }
-        // O(1) tombstone delete (flag-gated, #9020's Map pattern applied to
-        // objects). An OWNED keys array can take a hole marker in place of
-        // the deleted key: survivors keep their slots, so nothing shifts, no
-        // layout rebuilds, and the live inline-slot bound is untouched. The
-        // shape publish mints a fresh semantic generation, which is what
-        // retires every cached (token, key) pair for this receiver — a
-        // deleted key must stop hitting even though the array address and
-        // every surviving slot are byte-identical, or a stale IC hit would
-        // return the cleared slot instead of walking the prototype chain.
-        // The read-plan epoch was already bumped at this function's entry.
-        //
-        // Tombstones are squeezed out when they reach half the slots (the
-        // Map threshold), which amortizes compaction to O(1) per delete and
-        // bounds the array at 2x its live size.
-        if keys_owned && object_tombstone_deletes_enabled() {
-            let holes = super::shapes::object_shape_hole_count(obj);
-            let threshold_hit = key_count >= 16 && (holes + 1) * 2 > key_count as u32;
-            if !threshold_hit {
-                // #9064: a private ordinary object's tombstone state can keep
-                // one ShapeId until the amortized squeeze. Every direct IC
-                // validates the cached value slot against TAG_HOLE, so the
-                // deleted key misses while the other slots remain valid. Keep
-                // class/prototype machinery on the existing token-retirement
-                // path; its method caches have different guards.
-                let obj_gc =
-                    (obj as *mut u8).sub(crate::gc::GC_HEADER_SIZE) as *mut crate::gc::GcHeader;
-                let already_stable =
-                    (*obj_gc)._reserved & crate::gc::OBJ_FLAG_STABLE_TOMBSTONES != 0;
-                let stable_identity = already_stable
-                    || (*obj).class_id == 0
-                    || super::shapes::object_is_plain_record(obj);
-                // The stable marker also certifies that the receiver is not a
-                // direct-method guard target. Those registries are immutable
-                // for an existing ordinary object, so the expensive reverse
-                // scans are only needed before installing the marker.
-                let stable_not_prototype = already_stable
-                    || (!crate::array::object_prototype_addr_matches(obj as usize)
-                        && !super::class_registry::is_registered_class_prototype_object(
-                            obj as usize,
-                        )
-                        && super::class_registry::class_id_for_decl_prototype_object(obj as usize)
-                            .is_none());
-                let stable_candidate = stable_identity
-                    && stable_not_prototype
-                    && super::shapes::object_shape_descriptor(obj)
-                        .is_some_and(|shape| shape.object_kind.is_ordinary_layout())
-                    && (*obj_gc)._reserved
-                        & (crate::gc::OBJ_FLAG_HAS_DESCRIPTORS
-                            | crate::gc::OBJ_FLAG_TYPED_ARRAY_PROTO)
-                        == 0;
-                if stable_candidate {
-                    (*obj_gc)._reserved |= crate::gc::OBJ_FLAG_STABLE_TOMBSTONES;
-                }
-                // A delete is a SHAPE TRANSITION: the successor is a pure
-                // function of (predecessor ShapeId, deleted key, vacated
-                // slot), and it is never the predecessor. That is what stops a
-                // `(shape, key)` cache entry primed for the deleted key from
-                // hitting afterwards, and therefore what makes a shape hit
-                // prove the slot it names is live — the fact the emitted read
-                // path currently establishes with a per-read `TAG_HOLE`
-                // compare instead. #9064 kept the id here and paid that
-                // compare on every read of every object, forever.
-                //
-                let successor = super::shapes::publish_object_shape_delete_transition(
-                    obj,
-                    crate::object::key_content_hash(key),
-                    i as u32,
-                    holes + 1,
-                );
-                if successor != 0 {
-                    // The marker certifies the SLOT REPRESENTATION (this
-                    // receiver's inline slots may hold `TAG_HOLE`, and a
-                    // re-add appends into its private array in place), not the
-                    // shape identity: the publish always changes the id.
-                    let stable = stable_candidate;
-                    if !stable {
-                        (*obj_gc)._reserved &= !crate::gc::OBJ_FLAG_STABLE_TOMBSTONES;
-                    }
-                    let elements =
-                        crate::array::array_elements_ptr(keys as *const crate::ArrayHeader)
-                            as *mut f64;
-                    // Barriered stores, exactly the Map delete's idiom: the
-                    // hole overwrites a key POINTER and the clear overwrites
-                    // the value, so SATB marking must shade both children.
-                    crate::gc::runtime_store_external_jsvalue_slot(
-                        keys as usize,
-                        elements.add(i) as usize,
-                        crate::value::TAG_HOLE,
-                    );
-                    // A hole has no attributes.
-                    crate::object::key_attrs::owned_note_hole(keys, i as u32);
-                    if i < alloc_limit {
-                        let fields_ptr =
-                            (obj as *mut u8).add(std::mem::size_of::<ObjectHeader>()) as *mut u64;
-                        crate::gc::runtime_store_object_jsvalue_slot(
-                            obj as usize,
-                            fields_ptr.add(i) as usize,
-                            i,
-                            if stable {
-                                crate::value::TAG_HOLE
-                            } else {
-                                crate::value::TAG_UNDEFINED
-                            },
-                        );
-                    } else {
-                        overflow_set(
-                            obj as usize,
-                            i,
-                            if stable {
-                                crate::value::TAG_HOLE
-                            } else {
-                                crate::value::TAG_UNDEFINED
-                            },
-                        );
-                    }
-                    return 1;
-                }
-                (*obj_gc)._reserved &= !crate::gc::OBJ_FLAG_STABLE_TOMBSTONES;
-                // Unstamped/unshaped receiver: fall through to the
-                // compacting delete below, which needs no shape stamp.
-            } else {
-                // Threshold: squeeze every hole plus this key in one pass,
-                // then continue through the ordinary compaction bookkeeping
-                // is unnecessary — the squeeze does its own.
-                let obj_gc =
-                    (obj as *mut u8).sub(crate::gc::GC_HEADER_SIZE) as *mut crate::gc::GcHeader;
-                (*obj_gc)._reserved &= !crate::gc::OBJ_FLAG_STABLE_TOMBSTONES;
-                squeeze_holes_and_delete(
-                    obj,
-                    keys,
-                    i,
-                    key_count,
-                    alloc_limit,
-                    field_count,
-                    crate::object::reserved_slot_floor_for_class_id((*obj).class_id) as usize,
-                );
-                return 1;
-            }
-        }
-        let index_migrated = if keys_owned {
-            // Appends leave historical prefix ShapeIds valid, but this shift
-            // changes the CONTENT of every prefix crossing `i`. Retire those
-            // private growth-era ids before mutating the array so publication
-            // cannot reuse an old count-matching token for a new slot order.
-            super::shapes::retire_owned_shape_history(obj, keys);
-            let elements =
-                crate::array::array_elements_ptr(keys as *const crate::ArrayHeader) as *mut f64;
-            // Overlapping ranges inside ONE allocation: `copy` (memmove).
-            //
-            // Unlike the clone arm below, this destination is the LIVE,
-            // PUBLISHED array, so that arm's "unpublished, so no barrier" does
-            // not carry over. No new referent is introduced -- every value
-            // moved was already in this array one slot higher.
-            // Same shape as `Array.prototype.splice`'s tail memmove
-            // (`array/splice_slice.rs`), and safe for the same reason.
-            if new_count > i {
-                // GC_STORE_AUDIT(BARRIERED): `rebuild_array_layout_from_slots`
-                // runs just below and, for an old-gen array, re-runs
-                // `runtime_write_barrier_slot` over every slot; `length` is set
-                // first so it covers exactly the compacted range.
-                std::ptr::copy(elements.add(i + 1), elements.add(i), new_count - i);
-            }
-            (*keys).length = new_count as u32;
-            // EK §3.1 (a removal moves the tail down): only [0, i) is untouched.
-            crate::array::ek_lower_prefix(keys, i as u32);
-            // The attributes shift with their keys (a dictionary receiver's
-            // private list is the one owned list that carries them).
-            crate::object::key_attrs::owned_note_remove(keys, i as u32);
-            super::rebuild_array_layout_from_slots(keys);
-            // Re-publish the shape for the SAME array at its new key count.
-            // Without this the object keeps a stamped ShapeId whose descriptor
-            // still claims the pre-delete count, which the shape-facts audit
-            // catches as "published ShapeId disagrees with authoritative
-            // ObjectHeader facts". `publish_object_shape_from` versions a
-            // same-pointer change internally, and `keys_changed` is false here
-            // so the typed layout is preserved rather than marked unknown.
-            // An owned (unshared) list: its header length is its count.
-            set_object_keys(obj, crate::object::ObjectKeys::owned(keys));
-            super::shapes::shape_index_shift_in_place(keys as usize, i as u32, key_count as u32)
-        } else if keys_carry_attrs {
-            // A shared list with attributes: its successor is the canonical
-            // list without key `i`, attributes carried (`key_attrs.rs`), so
-            // no private copy ever holds attributes outside a dictionary.
-            let scope = crate::gc::RuntimeHandleScope::new();
-            let obj_handle = scope.root_raw_mut_ptr(obj);
-            let (successor, reloaded) = obj_handle.across_mut::<ObjectHeader, _>(|| {
-                let proof = crate::object::canonical_keys::SharedLayout::of_receiver(obj)
-                    .expect("a shared keys list belongs to a non-dictionary receiver");
-                crate::object::canonical_keys::rebuild_removing(
-                    &proof,
-                    crate::object::object_keys(obj),
-                    i as u32,
-                )
-            });
-            obj = reloaded;
-            set_object_keys(obj, successor.view());
-            false
-        } else {
-            let keys_cloned = crate::array::js_array_alloc(new_count.max(1) as u32 + 4);
-            let src_elements =
-                crate::array::array_elements_ptr(keys as *const crate::ArrayHeader) as *const f64;
-            let dst_elements =
-                crate::array::array_elements_ptr(keys_cloned as *const crate::ArrayHeader)
-                    as *mut f64;
-            // Copy keys [0..i) ++ [i+1..N) into [0..new_count) as two contiguous
-            // runs. These were scalar element loops, which is O(resident keys) of
-            // load/store pairs on a path that already allocates and rebuilds a
-            // layout per delete — and `delete obj[k]` on a populated object is
-            // perry's worst object-model gap against node (~200x on
-            // `bench_populated_delete.ts`).
-            //
-            // GC_STORE_AUDIT(INIT): the destination is a freshly allocated, still
-            // UNPUBLISHED keys array whose layout is rebuilt before it is
-            // published — which is why the per-element writes carried no barrier
-            // either. Source and destination are distinct allocations, so the
-            // copies cannot overlap.
-            if i > 0 {
-                std::ptr::copy_nonoverlapping(src_elements, dst_elements, i);
-            }
-            if new_count > i {
-                // GC_STORE_AUDIT(INIT): same unpublished destination as the run
-                // above — freshly allocated keys array, layout rebuilt before
-                // `set_object_keys_array` publishes it, distinct allocations.
-                std::ptr::copy_nonoverlapping(
-                    src_elements.add(i + 1),
-                    dst_elements.add(i),
-                    new_count - i,
-                );
-            }
-            (*keys_cloned).length = new_count as u32;
-            super::rebuild_array_layout_from_slots(keys_cloned);
-            // Carry the key index onto the clone by shifting slots, instead of
-            // letting the new address miss `indices` and re-hash every surviving
-            // property name. On a 500-key object that rebuild ran on EVERY delete.
-            // A wrong index can only cause a miss — `shape_slot_lookup` validates
-            // the stored key against the requested bytes before returning a slot.
-            let index_migrated = super::shapes::shape_index_migrate_after_delete(
-                keys as usize,
-                keys_cloned as usize,
-                i as u32,
-                key_count as u32,
-                !keys_owned,
-            );
-            // `set_object_keys_array` publishes the cloned edge while preserving
-            // the predecessor's semantic generation and object kind.
-            set_object_keys(obj, crate::object::ObjectKeys::owned(keys_cloned));
-            index_migrated
-        };
-
-        // 1) Shift values down: for slot j in i..new_count, copy slot j+1
-        //    into slot j. Inline reads/writes for j < alloc_limit;
-        //    overflow_get/set otherwise.
-        for j in i..new_count {
-            // Read through the index path, which resolves inline-vs-overflow with the
-            // CURRENT (pre-decrement) `field_count` — the same boundary the value was
-            // written under. Reading by NAME here would invoke a getter and store its
-            // result as a data property, silently collapsing accessors (Next's module
-            // exports are `Object.defineProperty(..., {get})`).
-            // `js_object_get_field` resolves the live-slot bound itself, and
-            // that bound is a shape-table probe — so shifting N values paid N
-            // descriptor lookups per delete. This loop already holds the same
-            // bound in `field_count`, and nothing in it changes the receiver's
-            // shape, so pass it in. `object_field_at_with_live` exists for
-            // exactly this (#8122) and is otherwise the identical body,
-            // including the inline-vs-overflow split.
-            let next = crate::object::field_get_set::object_field_at_with_live(
-                obj,
-                (j + 1) as u32,
-                field_count,
-            );
-            // Inline write if target slot < alloc_limit, else overflow.
-            if j < alloc_limit {
-                let fields_ptr =
-                    (obj as *mut u8).add(std::mem::size_of::<ObjectHeader>()) as *mut JSValue;
-                let slot = fields_ptr.add(j);
-                crate::gc::runtime_store_object_jsvalue_slot(
-                    obj as usize,
-                    slot as usize,
-                    j,
-                    next.bits(),
-                );
-            } else {
-                overflow_set(obj as usize, j, next.bits());
-            }
-        }
-        // Clear the now-tail slot so reads past keys_array.length see undefined.
-        if new_count < alloc_limit {
-            let fields_ptr =
-                (obj as *mut u8).add(std::mem::size_of::<ObjectHeader>()) as *mut JSValue;
-            let slot = fields_ptr.add(new_count);
-            crate::gc::runtime_store_object_jsvalue_slot(
-                obj as usize,
-                slot as usize,
-                new_count,
-                crate::value::TAG_UNDEFINED,
-            );
-        } else {
-            overflow_set(obj as usize, new_count, crate::value::TAG_UNDEFINED);
-        }
-
-        // 2) (Keys already shifted into the cloned keys_array above —
-        //    we built the new keys directly with the deleted entry
-        //    omitted, so no in-place shift is needed.)
-
-        // 3) `field_count` is the number of properties resident in the INLINE
-        //    slots — every reader treats `field_index >= field_count` as living in
-        //    the overflow map. It is NOT the property count: an object with 9
-        //    properties and 8 inline slots carries `field_count == 8`, with the 9th
-        //    spilled to overflow.
-        //
-        //    Decrementing it by one was therefore wrong. Deleting one property from
-        //    that 9-property object leaves 8 survivors — all of which now FIT
-        //    inline, so `field_count` must become 8. The old `field_count - 1 = 7`
-        //    pushed the last survivor's index (7) at or past the boundary, so
-        //    reading it went to the overflow map, found nothing, and returned
-        //    `undefined`: the key stayed enumerable while its value vanished.
-        //
-        //    After the rebuild above, the survivors occupy slots `0..new_count`,
-        //    inline up to the allocation's capacity. That is exactly
-        //    `min(new_count, alloc_limit)`.
-        set_object_live_slot_count(obj, std::cmp::min(new_count, alloc_limit) as u32);
-
-        // 4) Drop the (post-compaction) keys array's slot-index accelerator —
-        //    slots past `i` have shifted, so any map is stale. Descriptors are
-        //    not eagerly deleted because a sibling may still name one; exact
-        //    new facts are published below and weak post-trace pruning retires
-        //    dead historical descriptors.
-        // ...unless the migration above already shifted it to match the
-        // compacted array, in which case it is CURRENT, not stale, and
-        // dropping it would throw away the rebuild this is meant to avoid —
-        // the next lookup would re-hash every surviving key name.
-        if !index_migrated {
-            crate::object::shapes::shape_drop(crate::object::object_keys(obj).arr());
-        }
-        1
+        super::overflow::delete(obj, bytes.as_bytes()) as i32
     }
 }
 
@@ -953,16 +497,49 @@ pub extern "C" fn js_object_delete_field_value(
         let key_value = f64::from_bits(crate::value::js_nanbox_string(key as i64).to_bits());
         return primitive_receiver_delete(obj_value, key_value);
     }
-    // A native namespace's members live in its module tables and the
-    // override table, not in its keys.
+    let obj = crate::value::js_nanbox_get_pointer(obj_value) as *mut ObjectHeader;
     if !key.is_null() {
+        // The key the receiver added last: the rollback edge (an admitted
+        // receiver is no namespace and has no meta record, so neither arm
+        // below has anything to say about it).
         let key_value = f64::from_bits(crate::value::js_nanbox_string(key as i64).to_bits());
+        if let Some(result) =
+            unsafe { super::delete_last_key::try_delete_last_added_dynamic(obj, key_value) }
+        {
+            return result;
+        }
+        // A native namespace's members live in its module tables and the
+        // override table, not in its keys.
         if let Some(result) = unsafe { super::nm_delete_member(obj_value, key_value) } {
             return result;
         }
     }
-    let obj = crate::value::js_nanbox_get_pointer(obj_value) as *mut ObjectHeader;
     js_object_delete_field(obj, key)
+}
+
+/// `delete o.k` / `delete o["k"]`: a key the program text names. An admitted
+/// plain receiver takes the shape step (`shapes_delete_step`); everything
+/// else is [`js_object_delete_field_value`].
+#[unsafe(no_mangle)]
+pub extern "C" fn js_object_delete_named_value(
+    obj_value: f64,
+    key: *const crate::StringHeader,
+) -> i32 {
+    if !key.is_null() && crate::value::JSValue::from_bits(obj_value.to_bits()).is_pointer() {
+        let obj = crate::value::js_nanbox_get_pointer(obj_value) as *mut ObjectHeader;
+        use super::shapes::shapes_last_key_rollback::{try_delete_named_step, NamedDelete};
+        match unsafe { try_delete_named_step(obj, key) } {
+            NamedDelete::Done(result) => return result,
+            NamedDelete::Declined => {}
+            NamedDelete::Moved(obj, key) => {
+                return js_object_delete_field_value(
+                    crate::value::js_nanbox_pointer(obj as i64),
+                    key,
+                );
+            }
+        }
+    }
+    js_object_delete_field_value(obj_value, key)
 }
 
 /// `delete prim[key]` (dynamic key) — same primitive-receiver no-op guard as
@@ -1631,45 +1208,42 @@ mod descriptor_delete_tests_10840 {
     #[test]
     fn deleting_configurable_read_only_data_allows_readding_the_key() {
         let _lock = crate::gc::global_side_table_test_lock();
-        for tombstones in [true, false] {
-            let _mode = test_scope_tombstone_deletes(tombstones);
-            for enumerable in [true, false] {
-                let obj = crate::object::js_object_alloc(0, 8);
-                let a = crate::string::js_string_from_bytes(b"a".as_ptr(), 1);
-                let b = crate::string::js_string_from_bytes(b"b".as_ptr(), 1);
-                crate::object::js_object_set_field_by_name(obj, a, 1.0);
-                crate::object::js_object_set_field_by_name(obj, b, 2.0);
-                super::super::descriptor_state::set_property_attrs(
-                    obj as usize,
-                    "a".to_string(),
-                    super::super::descriptor_state::PropertyAttrs::new(false, enumerable, true),
-                );
+        for enumerable in [true, false] {
+            let obj = crate::object::js_object_alloc(0, 8);
+            let a = crate::string::js_string_from_bytes(b"a".as_ptr(), 1);
+            let b = crate::string::js_string_from_bytes(b"b".as_ptr(), 1);
+            crate::object::js_object_set_field_by_name(obj, a, 1.0);
+            crate::object::js_object_set_field_by_name(obj, b, 2.0);
+            super::super::descriptor_state::set_property_attrs(
+                obj as usize,
+                "a".to_string(),
+                super::super::descriptor_state::PropertyAttrs::new(false, enumerable, true),
+            );
 
-                assert_eq!(js_object_delete_field(obj, a), 1);
-                assert!(
-                    super::super::descriptor_state::get_property_attrs(obj as usize, "a").is_none(),
-                    "a successful delete must discard the deleted key's attributes"
-                );
-                crate::object::js_object_set_field_by_name(obj, a, 9.0);
-                assert_eq!(
-                    crate::object::js_object_get_field_by_name(obj, a).bits(),
-                    9.0f64.to_bits(),
-                    "assignment must recreate the deleted property"
-                );
-                assert_eq!(
-                    crate::object::js_object_get_field_by_name(obj, b).bits(),
-                    2.0f64.to_bits(),
-                    "deleting a must preserve b"
-                );
-                let keys = crate::object::js_object_keys(obj);
-                assert_eq!(crate::array::js_array_length(keys), 2);
-                assert!(unsafe {
-                    crate::string::js_string_key_matches(crate::array::js_array_get(keys, 0), b)
-                });
-                assert!(unsafe {
-                    crate::string::js_string_key_matches(crate::array::js_array_get(keys, 1), a)
-                });
-            }
+            assert_eq!(js_object_delete_field(obj, a), 1);
+            assert!(
+                super::super::descriptor_state::get_property_attrs(obj as usize, "a").is_none(),
+                "a successful delete must discard the deleted key's attributes"
+            );
+            crate::object::js_object_set_field_by_name(obj, a, 9.0);
+            assert_eq!(
+                crate::object::js_object_get_field_by_name(obj, a).bits(),
+                9.0f64.to_bits(),
+                "assignment must recreate the deleted property"
+            );
+            assert_eq!(
+                crate::object::js_object_get_field_by_name(obj, b).bits(),
+                2.0f64.to_bits(),
+                "deleting a must preserve b"
+            );
+            let keys = crate::object::js_object_keys(obj);
+            assert_eq!(crate::array::js_array_length(keys), 2);
+            assert!(unsafe {
+                crate::string::js_string_key_matches(crate::array::js_array_get(keys, 0), b)
+            });
+            assert!(unsafe {
+                crate::string::js_string_key_matches(crate::array::js_array_get(keys, 1), a)
+            });
         }
     }
 
@@ -1695,159 +1269,6 @@ mod descriptor_delete_tests_10840 {
         assert!(!attrs.writable());
         assert!(!attrs.configurable());
     }
-}
-
-/// Gate for O(1) tombstone deletes (`PERRY_OBJECT_TOMBSTONES`).
-/// The default and its rationale live beside the environment parsing below.
-fn object_tombstone_deletes_enabled() -> bool {
-    // Test override first: the OnceLock latches at the FIRST delete anywhere
-    // in the test process, which is long before a tombstone test's own
-    // `set_var` — so tests opt in through this cell instead of the env.
-    #[cfg(test)]
-    if let Some(forced) = TOMBSTONE_TEST_OVERRIDE.with(std::cell::Cell::get) {
-        return forced;
-    }
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *crate::once_init::get_or_init(&ON, || {
-        // DEFAULT-ON again (#9038's 6.5x populated-delete win). #9212 made
-        // this opt-in because of #9200 — an unarmed successor descriptor let
-        // an evacuating minor sweep a deleted receiver's live keys array —
-        // and #9317 fixed that structurally: every post-birth ShapeId publish
-        // now routes through `stamp_object_shape_id_with_carrier_note`, which
-        // arms `old_carrier` for any non-nursery receiver, so the descriptor
-        // (and the keys array only it reaches) is rooted by construction.
-        // `PERRY_OBJECT_TOMBSTONES=0` remains the kill switch for A/B and
-        // attribution — the same switch that isolated #9108, #9110 and #9200
-        // each in one command.
-        !matches!(
-            std::env::var("PERRY_OBJECT_TOMBSTONES").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
-}
-
-#[cfg(test)]
-thread_local! {
-    static TOMBSTONE_TEST_OVERRIDE: std::cell::Cell<Option<bool>> =
-        const { std::cell::Cell::new(None) };
-}
-
-/// Force the tombstone-delete flag for the CURRENT THREAD's asserts,
-/// bypassing the env-latched OnceLock. Pass `None` to restore env behavior;
-/// callers must do so before returning (tests share threads).
-#[cfg(test)]
-pub(crate) fn test_set_tombstone_deletes(forced: Option<bool>) {
-    TOMBSTONE_TEST_OVERRIDE.with(|cell| cell.set(forced));
-}
-
-/// Force the tombstone-delete mode for one test scope and restore the prior
-/// thread-local override even when an assertion panics.
-#[cfg(test)]
-pub(crate) fn test_scope_tombstone_deletes(forced: bool) -> impl Drop {
-    struct Restore(Option<bool>);
-
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            test_set_tombstone_deletes(self.0);
-        }
-    }
-
-    let previous = TOMBSTONE_TEST_OVERRIDE.with(|cell| cell.replace(Some(forced)));
-    Restore(previous)
-}
-
-/// Threshold compaction for a tombstoned keys array: squeeze every hole AND
-/// the key at `delete_slot` out in one overlap-safe pass, values moved to
-/// match, then republish layout, live bound and shape. The cost equals what
-/// ONE pre-tombstone delete paid, amortized over the deletes that created
-/// the holes — `compact_map_entries`' argument, applied to objects.
-///
-/// # Safety
-/// `obj` live and owned `keys` as its current keys array; `delete_slot <
-/// key_count`; caller already bumped the read-plan epoch.
-unsafe fn squeeze_holes_and_delete(
-    obj: *mut ObjectHeader,
-    keys: *const crate::ArrayHeader,
-    delete_slot: usize,
-    key_count: usize,
-    alloc_limit: usize,
-    field_count: u32,
-    // #9019: a reserved-layout receiver's leading `floor` slots are
-    // STRUCTURAL tombstones guarding its raw internal fields — squeezing
-    // them would slide user keys back under the floor and re-open the
-    // field-0 alias. They are exempt from compaction; only churn holes at
-    // or past the floor are squeezed. (`delete_slot` is always >= floor
-    // there: the reserved slots hold no key a delete could match.)
-    reserved_floor: usize,
-) {
-    let keys = keys as *mut crate::ArrayHeader;
-    let elements = crate::array::array_elements_ptr(keys as *const crate::ArrayHeader) as *mut f64;
-    let fields_ptr = (obj as *mut u8).add(std::mem::size_of::<ObjectHeader>()) as *mut u64;
-    let floor = reserved_floor.min(key_count);
-    let mut out = floor;
-    // Attributes move with their keys; only a list that carries them pays for
-    // the position map.
-    let mut kept: Option<Vec<u32>> = (!crate::object::key_attrs::keys_attrs(keys).is_null())
-        .then(|| (0..floor as u32).collect());
-    for s in floor..key_count {
-        let kv = std::ptr::read(elements.add(s));
-        if s == delete_slot || kv.to_bits() == crate::value::TAG_HOLE {
-            continue;
-        }
-        if let Some(kept) = kept.as_mut() {
-            kept.push(s as u32);
-        }
-        if out != s {
-            // Keys move DOWN within one buffer (out < s always) — same
-            // overlap argument as `compact_map_entries`.
-            // GC_STORE_AUDIT(EXTERNAL_BARRIERED): the dirty-span barrier after
-            // this loop covers every surviving key slot written here, exactly
-            // as compact_map_entries' squeeze is audited.
-            std::ptr::write(elements.add(out), kv);
-            // Value follows its key. Read through the index path against the
-            // PRE-squeeze bound (the same boundary it was written under),
-            // then store through the barriered inline/overflow split.
-            let v =
-                crate::object::field_get_set::object_field_at_with_live(obj, s as u32, field_count);
-            if out < alloc_limit {
-                crate::gc::runtime_store_object_jsvalue_slot(
-                    obj as usize,
-                    fields_ptr.add(out) as usize,
-                    out,
-                    v.bits(),
-                );
-            } else {
-                overflow_set(obj as usize, out, v.bits());
-            }
-        }
-        out += 1;
-    }
-    (*keys).length = out as u32;
-    if let Some(kept) = kept {
-        crate::object::key_attrs::owned_note_compaction(keys, &kept);
-    }
-    if out > 0 {
-        // GC_STORE_AUDIT(EXTERNAL_BARRIERED): dirty-span barrier over the
-        // compacted key slots, mirroring compact_map_entries.
-        crate::gc::runtime_write_barrier_external_slot_span(keys as usize, elements as usize, out);
-    }
-    super::rebuild_array_layout_from_slots(keys);
-    // Publish the squeezed shape BEFORE touching the live-slot bound: the
-    // squeeze changed the keys array's length in place, and
-    // `set_object_live_slot_count`'s unchanged-bound early return asserts
-    // parity against the STAMPED descriptor — which still carries the
-    // pre-squeeze logical_key_count until the publish below runs. At scale
-    // the floored bound is usually unchanged, so that assert fired mid-
-    // transition (#9108, reserved_floor at-scale test SIGABRT).
-    //
-    // Slots moved: the per-array key index and any stale descriptors for the
-    // pre-squeeze states are wrong now. Drop the index (rebuilt on demand)
-    // and publish the squeezed shape at exactly the surviving hole count —
-    // zero for an ordinary receiver, the structural reserved floor (#9019)
-    // for an iterator-family one.
-    crate::object::shapes::shape_drop(keys);
-    super::shapes::publish_object_shape_holes(obj, floor as u32);
-    set_object_live_slot_count(obj, std::cmp::min(out, alloc_limit) as u32);
 }
 
 #[cfg(test)]

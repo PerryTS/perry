@@ -1,0 +1,1 @@
+A constructor's `this.x = ...` run checks a receiver born from the function's descriptor by one compare of its layout word, and a fill of a hole checks the later slots with a plain scan when the record has no own-storage or private entries: constructor-built objects -25%, adding keys through a helper -15%.

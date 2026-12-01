@@ -157,6 +157,13 @@ pub(crate) fn set_ilp32_for_target(triple: &str) {
     ILP32_TARGET.with(|c| c.set(crate::target_layout::target_is_ilp32(triple)));
 }
 
+/// Native browser allocations must pass through the host-owned allocator ABI.
+/// Standalone Eden state and its generated bump-pointer protocol do not belong
+/// to that heap. Keep precise roots and ordinary runtime allocation calls.
+pub(crate) fn inline_arena_enabled() -> bool {
+    !cfg!(feature = "native-frontend-host") && !ilp32_target()
+}
+
 /// See [`set_ilp32_for_target`].
 pub(crate) fn ilp32_target() -> bool {
     ILP32_TARGET.with(|c| c.get())
@@ -403,6 +410,7 @@ pub(super) fn enable_module_init_shadow_frame(
     stmts: &[perry_hir::Stmt],
     flat_const_ids: &std::collections::HashSet<u32>,
     scope_map: &crate::scope_env::ScopeMap,
+    native_receiver: bool,
 ) -> (HashMap<u32, u32>, HashMap<usize, Vec<u32>>) {
     if !precise_root_analysis_enabled() {
         return (HashMap::new(), HashMap::new());
@@ -412,7 +420,11 @@ pub(super) fn enable_module_init_shadow_frame(
     // #8583: the module-entry body is the minified-bundle IIFE — the function
     // that fans out catastrophically under RS4GC. Decide its root lowering
     // before the frame is built.
-    func.enable_post_init_shadow_frame(shadow_slot_map.len() as u32);
+    if native_receiver {
+        func.enable_shadow_frame(shadow_slot_map.len() as u32 + 1);
+    } else {
+        func.enable_post_init_shadow_frame(shadow_slot_map.len() as u32);
+    }
     let shadow_slot_clears_after_stmt =
         crate::collectors::collect_shadow_slot_clear_points(stmts, &shadow_slot_map, scope_map);
     (shadow_slot_map, shadow_slot_clears_after_stmt)

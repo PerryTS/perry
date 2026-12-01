@@ -71,7 +71,7 @@ fn untyped_accumulate(value: Expr) -> Stmt {
 
 /// `const index = i % n;`
 fn derived_index_stmt(modulus: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id: U_INDEX_ID,
         name: "index".to_string(),
@@ -136,7 +136,7 @@ fn untyped_param_module(rows_ty: Type, sum_ty: Type, body: Vec<Stmt>) -> Module 
         ],
         return_type: Type::Number,
         body: vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: U_SUM_ID,
                 name: "sum".to_string(),
@@ -144,7 +144,7 @@ fn untyped_param_module(rows_ty: Type, sum_ty: Type, body: Vec<Stmt>) -> Module 
                 mutable: true,
                 init: Some(Expr::Integer(0)),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: U_LIMIT_ID,
                 name: "limit".to_string(),
@@ -158,7 +158,7 @@ fn untyped_param_module(rows_ty: Type, sum_ty: Type, body: Vec<Stmt>) -> Module 
                 }),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let {
+                init: Some(Box::new(Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: U_COUNTER_ID,
                     name: "i".to_string(),
@@ -444,7 +444,7 @@ fn a_modulo_index_with_the_operands_swapped_declines() {
         Type::Any,
         Type::Number,
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: U_INDEX_ID,
                 name: "index".to_string(),

@@ -249,7 +249,7 @@ fn proven_receivers_keep_the_direct_builtin_call() {
     let ir = main_ir(
         "kind_guard_proven.ts",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "n".to_string(),

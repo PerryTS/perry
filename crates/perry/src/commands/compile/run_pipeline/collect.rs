@@ -45,7 +45,9 @@ pub(super) fn run(
     maybe_init_type_checker(&args, &project_root, format, ctx)?;
 
     let mut visited = HashSet::new();
-    let mut next_class_id: perry_hir::ClassId = 1; // Start at 1, 0 is reserved for "no parent"
+    // Start at 1 (0 is reserved for "no parent"), or at this native image's
+    // first owned class identity.
+    let mut next_class_id: perry_hir::ClassId = args.native_class_id_start.unwrap_or(1);
     let skip_transforms = args
         .target
         .as_deref()
