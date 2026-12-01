@@ -24,6 +24,8 @@ pub(crate) struct ForInSlots {
     /// DYNP2 R3: for-in keys local -> its receiver's key offset slot (linked by
     /// the loop's deletion check), read by the body's key read.
     pub key_offs: std::collections::HashMap<u32, String>,
+    /// DYNP2 R4: the loop key bindings a body read `o[k]` names.
+    pub binds: super::for_in_slot::ForInKeyBinds,
 }
 
 /// `keys[i] in o` of a loop whose fact this function took (`Expr::ForInKeys`):
@@ -80,12 +82,13 @@ pub(crate) fn lower_for_in_live_test(
         ctx.for_in.key_offs.insert(*k, off_slot);
     }
     let hi = ctx.block().lshr(I64, &fact, "32");
-    // Bits 32..60 hold n (below 2^29); bit 62 (a table fact) lands in bit
+    // Bits 32..59 hold n (below 2^28); bit 62 (a table fact) lands in bit
     // 30 of `hi`, bit 61 (a masked fact) in bit 29: either keeps the fact
-    // off the layout prefix test.
+    // off the layout prefix test. Bit 60 (DYNP2 R4 FACT_SLOTS, bit 28 of
+    // `hi`) is masked off the bound.
     // The layout bound: `n` of a layout fact, 0 off the prefix (one
     // loop-invariant value, so each key compares the counter once).
-    let n_tbl = ctx.block().and(I64, &hi, "2147483647");
+    let n_tbl = ctx.block().and(I64, &hi, "1879048191");
     let on_prefix = ctx.block().icmp_ult(I64, &n_tbl, "536870912");
     let lay_n = ctx
         .block()
