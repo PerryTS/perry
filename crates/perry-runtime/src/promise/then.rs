@@ -194,7 +194,12 @@ fn js_promise_new_with_parent_impl(parent: *mut Promise, force_malloc: bool) -> 
             crate::v8::promise_hook_init(promise, parent);
         });
     });
-    promise
+    #[cfg(feature = "native-host-rejections")]
+    super::host_rejections::notify_creation(
+        promise_handle.get_raw_mut_ptr::<Promise>(),
+        parent_handle.get_raw_mut_ptr::<Promise>(),
+    );
+    promise_handle.get_raw_mut_ptr::<Promise>()
 }
 
 /// Free a Promise (no-op — GC handles deallocation)
