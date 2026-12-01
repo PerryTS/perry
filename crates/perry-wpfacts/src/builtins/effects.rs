@@ -1384,7 +1384,17 @@ pub(crate) fn run_native(m: &mut Model, entry: &'static RealmEntry, t: Tok, call
     if dependent && calls {
         return run(m, entry, Some(t), None, call, None);
     }
-    let (recv, made) = m.native_recv(call, entry.name);
+    // Keyed by the entry, labelled as a per-token run's receiver
+    // (`arr-recv`: a relay, not a heap holder, for `held_lengths` and the
+    // value records).
+    let (recv, made) = match m.native_recvs.get(&(call, entry.name)) {
+        Some(&n) => (n, false),
+        None => {
+            let n = m.node_l("arr-recv");
+            m.native_recvs.insert((call, entry.name), n);
+            (n, true)
+        }
+    };
     m.add_tok(recv, t);
     if made {
         run_some(m, entry, None, Some(recv), None, call, None, &|e| !token_dependent(e));
