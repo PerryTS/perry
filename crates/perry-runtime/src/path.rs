@@ -128,26 +128,14 @@ pub(crate) fn path_join_args(args: &[f64], win32: bool) -> *mut StringHeader {
 }
 
 crate::realm_decl! { "node:path.resolve", effects = { stores(fresh); returns(prim(str)) } }
-/// `path.resolve(...segments)`: `"."` with no operand, else each operand
-/// joined with reset-on-absolute, then resolved against the working directory.
+/// `path.resolve(...segments)`: the operands from the last to the first, up to
+/// the one that makes the path absolute, then the working directory
+/// (`resolve::posix_resolve_values`); an operand before that one is not read.
 pub(crate) fn path_resolve_args(args: &[f64], win32: bool) -> *mut StringHeader {
-    let mut result = if args.is_empty() {
-        js_string_from_bytes(b".".as_ptr(), 1)
-    } else {
-        path_arg_str(args, 0) as *mut StringHeader
-    };
-    for i in 1..args.len() {
-        let segment = path_arg_str(args, i);
-        result = if win32 {
-            js_path_win32_resolve_join(result, segment)
-        } else {
-            js_path_posix_resolve_join(result, segment)
-        };
-    }
     if win32 {
-        js_path_win32_resolve(result)
+        resolve::win32_resolve_values(args)
     } else {
-        js_path_posix_resolve(result)
+        resolve::posix_resolve_values(args)
     }
 }
 
@@ -315,11 +303,6 @@ fn split_win32(input: &str) -> Win32Split<'_> {
         is_absolute: false,
         rest: input,
     }
-}
-
-fn is_win32_drive_prefix(prefix: &str) -> bool {
-    let bytes = prefix.as_bytes();
-    bytes.len() == 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic()
 }
 
 /// Win32 normalization. Treats both `/` and `\` as separators (matching
@@ -566,22 +549,6 @@ pub(crate) fn js_path_posix_is_absolute(path_ptr: *const StringHeader) -> i32 {
     } else {
         0
     }
-}
-
-/// Resolve path to absolute path
-#[unsafe(no_mangle)]
-pub extern "C" fn js_path_resolve(path_ptr: *const StringHeader) -> *mut StringHeader {
-    if cfg!(windows) {
-        let path_str = string_from_header_or_throw(path_ptr);
-        return string_to_js(&win32_resolve_inner(&path_str));
-    }
-    js_path_posix_resolve(path_ptr)
-}
-
-/// Pinned `path.posix.resolve(path)`.
-pub(crate) fn js_path_posix_resolve(path_ptr: *const StringHeader) -> *mut StringHeader {
-    let path_str = string_from_header_or_throw(path_ptr);
-    string_to_js(&resolve_posix_str(&path_str))
 }
 
 /// Normalize a path: collapse `.` segments, resolve `..`, dedupe separators.
@@ -1033,41 +1000,6 @@ pub extern "C" fn js_path_sep_get() -> *mut StringHeader {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_path_delimiter_get() -> *mut StringHeader {
     string_to_js(if cfg!(windows) { ";" } else { ":" })
-}
-
-/// Internal helper for `path.resolve(a, b)` — like `js_path_join` but with
-/// reset-on-absolute semantics (Node's `path.resolve` rule: when a later
-/// segment is absolute, prior segments are discarded). Normalizes the
-/// result. Used by the multi-arg `path.resolve` lowering to chain pairs.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_path_resolve_join(
-    a_ptr: *const StringHeader,
-    b_ptr: *const StringHeader,
-) -> *mut StringHeader {
-    if cfg!(windows) {
-        return js_path_win32_resolve_join(a_ptr, b_ptr);
-    }
-    js_path_posix_resolve_join(a_ptr, b_ptr)
-}
-
-/// Pinned POSIX `resolve`-join step — see [`js_path_resolve_join`].
-pub(crate) fn js_path_posix_resolve_join(
-    a_ptr: *const StringHeader,
-    b_ptr: *const StringHeader,
-) -> *mut StringHeader {
-    let a = string_from_header_or_throw(a_ptr);
-    let b = string_from_header_or_throw(b_ptr);
-
-    let joined = if b.starts_with('/') {
-        b
-    } else if a.is_empty() {
-        b
-    } else if b.is_empty() {
-        a
-    } else {
-        format!("{}/{}", a, b)
-    };
-    string_to_js(&normalize_str(&joined))
 }
 
 /// `path.toNamespacedPath(path)` — Windows-only effect on Node: on win32 it
@@ -1539,86 +1471,6 @@ pub extern "C" fn js_path_win32_delimiter_get() -> *mut StringHeader {
     string_to_js(";")
 }
 
-/// `path.win32.resolve(...)` chains via this binary helper, mirroring the
-/// POSIX `js_path_resolve_join` rule: if `b` is absolute, reset the directory;
-/// retain `a`'s device when `b` has none. Else concatenate with `\` and normalize.
-/// Drive-relative segments (`C:foo`)
-/// inherit the prior absolute prefix only if the drives match Node's rule
-/// (we treat them as restart-of-drive for simplicity — see test fixtures).
-#[unsafe(no_mangle)]
-pub extern "C" fn js_path_win32_resolve_join(
-    a_ptr: *const StringHeader,
-    b_ptr: *const StringHeader,
-) -> *mut StringHeader {
-    let a = string_from_header_or_throw(a_ptr);
-    let b = string_from_header_or_throw(b_ptr);
-    let b_split = split_win32(&b);
-    let joined = if b_split.is_absolute {
-        // A rooted RHS resets the directory, but keeps an earlier device.
-        // `resolve('D:\\base', '\\leaf')` must remain on D:, even if cwd is C:.
-        let a_split = split_win32(&a);
-        if b_split.prefix.is_empty() && !a_split.prefix.is_empty() {
-            format!("{}{}", a_split.prefix, b)
-        } else {
-            b.clone()
-        }
-    } else if b.is_empty() {
-        a.clone()
-    } else if is_win32_drive_prefix(b_split.prefix) {
-        let a_split = split_win32(&a);
-        let same_drive = a_split.prefix.eq_ignore_ascii_case(b_split.prefix);
-        if a.is_empty() {
-            b.clone()
-        } else if a_split.is_absolute && (a_split.prefix.is_empty() || same_drive) {
-            let base = if a_split.prefix.is_empty() {
-                format!("{}{}", b_split.prefix, a_split.rest)
-            } else {
-                a.clone()
-            };
-            if b_split.rest.is_empty() || b_split.rest == "." {
-                base
-            } else {
-                join_win32_paths(&base, b_split.rest)
-            }
-        } else if !a_split.is_absolute && (a_split.prefix.is_empty() || same_drive) {
-            let base = if a_split.prefix.is_empty() {
-                format!("{}{}", b_split.prefix, a)
-            } else {
-                a.clone()
-            };
-            if b_split.rest.is_empty() || b_split.rest == "." {
-                base
-            } else {
-                join_win32_paths(&base, b_split.rest)
-            }
-        } else {
-            b.clone()
-        }
-    } else if a.is_empty() {
-        b.clone()
-    } else if a.ends_with('\\') || a.ends_with('/') {
-        format!("{}{}", a, b)
-    } else {
-        format!("{}\\{}", a, b)
-    };
-    string_to_js(&normalize_win32_str(&joined))
-}
-
-/// Resolve a win32 path to an absolute form. Non-absolute inputs resolve
-/// against the host cwd (`win32_resolve_inner`) — drive-aware on Windows
-/// hosts, drive-grafting on POSIX hosts. The parity fixtures only exercise
-/// inputs whose first arg is already drive-absolute.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_path_win32_resolve(path_ptr: *const StringHeader) -> *mut StringHeader {
-    unsafe {
-        let path_str = match string_from_header(path_ptr) {
-            Some(s) => s,
-            None => return string_to_js(""),
-        };
-        string_to_js(&win32_resolve_inner(&path_str))
-    }
-}
-
 /// `path.win32.relative(from, to)` — both arguments are first resolved to
 /// absolute win32 paths; result is the relative path from `from` to `to`
 /// using `..` as needed and `\` separators.
@@ -1672,3 +1524,6 @@ pub mod value_args;
 mod tests;
 
 mod win32_parse;
+
+/// `path.resolve` over all of its arguments in one pass.
+pub(crate) mod resolve;
