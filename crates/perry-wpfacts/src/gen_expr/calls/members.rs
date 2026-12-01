@@ -44,10 +44,11 @@ impl<'a> Gen<'a> {
                 .map(|e| e.name)
                 .or_else(|| {
                     // The HIR's fold of a realm constructor's static call
-                    // (`URL.createObjectURL(blob)`): a call of that static,
-                    // whose declaration the solver runs.
-                    let owner = perry_hir::folded_call::native_static_fold(module, method)?;
-                    crate::builtins::declared_static(&format!("{owner}.{method}")).map(|e| e.name)
+                    // (`URL.createObjectURL(blob)`, `Response.json(data,
+                    // init)`): a call of that static, whose declaration the
+                    // solver runs.
+                    let (owner, key) = perry_hir::folded_call::native_static_fold(module, method)?;
+                    crate::builtins::declared_static(&format!("{owner}.{key}")).map(|e| e.name)
                 })
         })?;
         Some(self.m.tok(TokKind::BuiltinFn(Native::Member {
