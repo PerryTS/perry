@@ -193,7 +193,10 @@ pub unsafe extern "C" fn js_crypto_verify_rsa_sha256(
         None => return js_bool(false),
     };
     if key_input_uses_rsa_pss(key_bits) {
-        let signature = match RsaPssSignature::try_from(sig_bytes.as_slice()) {
+        let signature = match RsaPssSignature::from_bytes_with_max_len(
+            sig_bytes.as_slice(),
+            RSA_MAX_SIGNATURE_LEN,
+        ) {
             Ok(sig) => sig,
             Err(_) => return js_bool(false),
         };
@@ -202,7 +205,10 @@ pub unsafe extern "C" fn js_crypto_verify_rsa_sha256(
             alg, public_key, &data, &signature, salt_len,
         ));
     }
-    let signature = match RsaPkcs1v15Signature::try_from(sig_bytes.as_slice()) {
+    let signature = match RsaPkcs1v15Signature::from_bytes_with_max_len(
+        sig_bytes.as_slice(),
+        RSA_MAX_SIGNATURE_LEN,
+    ) {
         Ok(sig) => sig,
         Err(_) => return js_bool(false),
     };
@@ -245,8 +251,8 @@ pub unsafe extern "C" fn js_crypto_public_encrypt(
         None => return alloc_buffer_from_slice(&[]),
     };
     let data = bytes_from_ptr(data_ptr);
-    let mut rng = rand_core_06::OsRng;
-    match public_key.encrypt(&mut rng, Oaep::new::<rsa_sha1::Sha1>(), &data) {
+    let mut rng = rand::rngs::SysRng;
+    match public_key.encrypt(&mut rng, Oaep::<Sha1>::new(), &data) {
         Ok(ciphertext) => alloc_buffer_from_slice(&ciphertext),
         Err(_) => alloc_buffer_from_slice(&[]),
     }
@@ -270,8 +276,8 @@ pub unsafe extern "C" fn js_crypto_private_decrypt(
         None => return alloc_buffer_from_slice(&[]),
     };
     let ciphertext = bytes_from_ptr(data_ptr);
-    let mut rng = rand_core_06::OsRng;
-    match private_key.decrypt_blinded(&mut rng, Oaep::new::<rsa_sha1::Sha1>(), &ciphertext) {
+    let mut rng = rand::rngs::SysRng;
+    match private_key.decrypt_blinded(&mut rng, Oaep::<Sha1>::new(), &ciphertext) {
         Ok(plaintext) => alloc_buffer_from_slice(&plaintext),
         Err(_) => alloc_buffer_from_slice(&[]),
     }
@@ -442,7 +448,6 @@ unsafe fn generate_rsa_key_pair(options: f64) -> Result<*mut ObjectHeader, RsaKe
     let options = scope.root_nanbox_f64(options);
     let (modulus_bits, public_exponent) = rsa_keygen_options(options.get_nanbox_f64());
     let private_key = generate_rsa_key(modulus_bits, public_exponent)?;
-    let mut rng = rand_core_06::OsRng;
     let public_key = RsaPublicKey::from(&private_key);
     let public_pem = rsa_public_key_to_pem(&public_key).unwrap_or_default();
     let options_bits = || options.get_nanbox_f64().to_bits();
@@ -453,7 +458,7 @@ unsafe fn generate_rsa_key_pair(options: f64) -> Result<*mut ObjectHeader, RsaKe
         String::new()
     } else if let Some(passphrase) = private_passphrase.as_deref() {
         private_key
-            .to_pkcs8_encrypted_pem(&mut rng, passphrase, Default::default())
+            .to_pkcs8_encrypted_pem(passphrase, Default::default())
             .map(|pem| pem.to_string())
             .unwrap_or_default()
     } else {

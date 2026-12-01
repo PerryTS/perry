@@ -1,4 +1,4 @@
-//! DYNP2 step 3 (ENUM PR1): the record's ENUM facts byte and the paths that
+//! DYNP2 step 3 (ENUM PR1, PR2): the record's ENUM facts byte and the paths that
 //! read it.
 use super::*;
 
@@ -141,5 +141,66 @@ fn a_pruned_loop_word_is_never_reissued_to_the_receiver() {
         check("after re-add");
         crate::gc::js_gc_collect();
         check("after second collection");
+    }
+}
+
+/// ENUM PR2 (R3): a positional record with a non-enumerable key gives the
+/// loop `K0` in place under a masked fact; the mask has the key's bit clear,
+/// and the masked fact answers liveness as a layout fact (the word).
+#[test]
+fn a_non_enumerable_key_masks_the_in_place_keys() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let packed = b"efm_a\0efm_b\0efm_c";
+        let obj = crate::object::js_object_alloc_with_shape(
+            0x0E4F_0003,
+            3,
+            packed.as_ptr(),
+            packed.len() as u32,
+        );
+        for (i, n) in [&b"efm_a"[..], b"efm_b", b"efm_c"].iter().enumerate() {
+            crate::object::js_object_set_field_by_name(obj, key(n), i as f64);
+        }
+        crate::object::set_property_attrs(
+            obj as usize,
+            "efm_b".into(),
+            crate::object::PropertyAttrs::new(true, false, true),
+        );
+        let record = crate::object::shapes::object_shape_record(obj).expect("a record");
+        let facts = record.enum_facts();
+        assert_ne!(
+            facts & crate::object::shapes::shapes_store::EF_SLOTS,
+            0,
+            "{facts:#x}"
+        );
+        let mut mask: i64 = -7;
+        let (k0, fact, n) = keys_in_place_masked(obj, record, &mut mask).expect("masked in place");
+        assert_eq!(k0 as u64, record.keys());
+        assert_eq!(n, 3);
+        assert_ne!(fact & FACT_MASKED, 0);
+        assert!(!fact_is_table(fact));
+        assert_eq!(
+            mask & ((1 << MASK_OFFSET_SHIFT) - 1),
+            0b101,
+            "efm_b is not enumerable"
+        );
+        // The attributed list keeps its attribute slot before the elements.
+        assert_ne!(mask >> MASK_OFFSET_SHIFT, 0);
+        assert_eq!(fact as u32, (*obj).parent_class_id);
+        let bits = JSValue::object_ptr(obj as *mut u8).bits();
+        let kc = JSValue::string_ptr(key(b"efm_c")).bits();
+        assert!(key_live_by_fact(bits, kc, 2, fact));
+        // The snapshot copy (Object.keys) takes the positional rule.
+        let (copy, sfact) = keys_of_record(obj, record).expect("positional copy");
+        assert_eq!(names(copy), ["efm_a", "efm_c"]);
+        assert_eq!(
+            (sfact >> 32) & (FACT_N_LIMIT - 1),
+            1,
+            "prefix ends at efm_b"
+        );
+        // A delete moves the word: the masked fact no longer answers.
+        crate::object::js_object_delete_field(obj, key(b"efm_c"));
+        assert!(!key_live_by_fact(bits, kc, 2, fact));
     }
 }

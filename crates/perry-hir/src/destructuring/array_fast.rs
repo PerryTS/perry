@@ -60,7 +60,7 @@ impl ArraySource {
         byte_offset: u32,
     ) -> Vec<Stmt> {
         if let Self::Iterator(_) = self {
-            return vec![Stmt::Let {
+            return vec![Stmt::Let { lexical: false,
                 byte_offset,
                 id,
                 name,
@@ -93,7 +93,7 @@ impl ArraySource {
         let value_name = format!("__iterator_rest_value_{value}");
         ctx.locals.push((value_name.clone(), value, Type::Any));
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset,
                 id,
                 name,
@@ -101,7 +101,7 @@ impl ArraySource {
                 mutable: true,
                 init: Some(Expr::Array(vec![], None)),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset,
                 id: value,
                 name: value_name,

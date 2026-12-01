@@ -142,7 +142,7 @@ fn scoped_defaults_preserve_order_tdz_arity_and_skipped_initializers() {
             Some(optional(102, call(99, vec![]), Expr::GlobalGet(90))),
         )],
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 200,
                 name: "outer".into(),
@@ -311,7 +311,7 @@ fn constructor_scoped_temps_survive_recursive_field_initialization_and_module_te
         alloc_width_hint: 0,
         specialized_from: None,
     });
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 200,
         name: "moduleValue".into(),
@@ -342,7 +342,7 @@ assert.equal(calls, 2);
 #[test]
 fn closure_scoped_temps_are_activation_local() {
     let mut module = Module::new("scoped_temp");
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 10,
         name: "sumClosure".into(),

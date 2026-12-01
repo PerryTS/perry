@@ -58,7 +58,7 @@ fn lift_bindings(body: &mut [Stmt], declarations: &mut Vec<Stmt>) {
             ..
         } = stmt
         {
-            declarations.push(Stmt::Let {
+            declarations.push(Stmt::Let { lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: *id,
                 name: name.clone(),

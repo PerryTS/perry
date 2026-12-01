@@ -212,7 +212,7 @@ pub(crate) fn ptr_array_cached_method(class: &Class, method: &Function) -> Optio
         let Some((id, ty)) = aliases.get(&field.name) else {
             continue;
         };
-        prefix.push(Stmt::Let {
+        prefix.push(Stmt::Let { lexical: false,
             byte_offset: 0, /*HPOS*/
             id: *id,
             name: format!("__perry_ptr_array_{}", field.name),

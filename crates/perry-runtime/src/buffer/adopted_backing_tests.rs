@@ -18,7 +18,10 @@ fn adopted_vec_keeps_capacity_layout_and_visible_length() {
     bytes.extend_from_slice(&[1, 2, 3]);
     let pointer = bytes.as_ptr();
     let capacity = bytes.capacity();
-    assert_eq!(std::mem::size_of::<backing::Backing>(), 16);
+    // A host-owned span carries its release callback and context
+    // (native-host-objects); the standalone backing stays two words.
+    let host_release = if cfg!(feature = "native-host-objects") { 16 } else { 0 };
+    assert_eq!(std::mem::size_of::<backing::Backing>(), 16 + host_release);
     let backing = backing::Backing::from_vec(bytes);
     assert_eq!(backing.data(), pointer as *mut u8);
     assert_eq!(backing.capacity() as usize, capacity);

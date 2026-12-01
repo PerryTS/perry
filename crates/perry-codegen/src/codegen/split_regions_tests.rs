@@ -15,8 +15,11 @@ fn lower_src(src: &str) -> Module {
             let mut cache = perry_diagnostics::SourceCache::new();
             let parsed = perry_parser::parse_typescript_with_cache(&src, "test.ts", &mut cache)
                 .expect("parse should succeed");
-            perry_hir::lower_module(&parsed.module, "test", "test.ts")
-                .expect("lowering should succeed")
+            perry_hir::set_current_module_source(src);
+            let module = perry_hir::lower_module(&parsed.module, "test", "test.ts")
+                .expect("lowering should succeed");
+            perry_hir::clear_current_module_source();
+            module
         })
         .expect("spawn")
         .join()
@@ -403,4 +406,38 @@ fn namespace_expansion_in_a_closure_does_not_inflate_its_parent() {
     assert!(regions(&m)
         .iter()
         .all(|f| !f.name.starts_with("C::method#region_")));
+}
+#[cfg(feature = "native-frontend-host")]
+#[test]
+fn native_lineage_split_function_and_closure_regions_keep_exact_parent_origins() {
+    let body="let h=17; if(typeof x==='string'){const up=x.toUpperCase();const n=up.length+x.length;h=(h*31+n)%1000003;} const g=y[0]; h=(h*31+(g|0))%1000003;return h;";
+    for closure in [false, true] {
+        let source = if closure {
+            format!("function outer(){{return function big(x:any,y:any){{{body}}};}}")
+        } else {
+            format!("function big(x:any,y:any){{{body}}}")
+        };
+        let mut module = lower_src(&source);
+        let originals = module.native_function_sources.clone();
+        let made = split_large_bodies_with(&mut module, tiny(closure));
+        assert!(made > 0);
+        let derived: Vec<_> = module
+            .native_function_sources
+            .iter()
+            .filter(|(id, _)| !originals.contains_key(id))
+            .collect();
+        assert_eq!(derived.len(), made);
+        for (&id, source) in derived {
+            let edge = source.derivations.last().unwrap();
+            assert_eq!(
+                edge.transform,
+                perry_hir::NativeFunctionTransform::SplitRegion
+            );
+            assert_eq!(edge.child, id);
+            let parent = &module.native_function_sources[&edge.parent];
+            assert_eq!(source.location, parent.location);
+            assert_eq!(source.module, parent.module);
+            assert_eq!(module.native_function_kinds[&id], 16);
+        }
+    }
 }

@@ -430,7 +430,7 @@ fn lower_list(
     while at < stmts.len() {
         let assigned = matches!(&stmts[at], Stmt::Expr(Expr::LocalSet(_, _)));
         let normalized = match &stmts[at] {
-            Stmt::Expr(Expr::LocalSet(id, value)) => Stmt::Let {
+            Stmt::Expr(Expr::LocalSet(id, value)) => Stmt::Let { lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: *id,
                 name: "__owned_child".into(),
@@ -725,7 +725,7 @@ fn lower_list(
         let _ = (i32_controls, i1_controls);
         let mut replacement = Vec::new();
         for (p, arg) in f.params.iter().zip(args) {
-            replacement.push(Stmt::Let {
+            replacement.push(Stmt::Let { lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: map[&p.id],
                 name: format!("__frame_arg{}", p.id),

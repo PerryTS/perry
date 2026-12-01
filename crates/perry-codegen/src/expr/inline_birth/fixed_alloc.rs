@@ -13,11 +13,13 @@ pub(super) fn eligible(target: &str, size: u64) -> bool {
     // Packed header words use the shipped little-endian LP64 ABIs and the
     // wasm32 WASI lowering. Other targets keep the runtime's field-wise
     // initialization.
-    (matches!(
-        arch,
-        "x86_64" | "x86_64h" | "amd64" | "aarch64" | "arm64" | "arm64e"
-    ) && !crate::target_layout::target_is_ilp32(target)
-        || crate::target_layout::wasm32_lowering(target))
+    // A native frontend host admits no emitted birth at all.
+    crate::target_layout::inline_births_admitted(target)
+        && (matches!(
+            arch,
+            "x86_64" | "x86_64h" | "amd64" | "aarch64" | "arm64" | "arm64e"
+        ) && !crate::target_layout::target_is_ilp32(target)
+            || crate::target_layout::wasm32_lowering(target))
         && size <= 16 * 1024
 }
 

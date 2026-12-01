@@ -63,6 +63,11 @@ fn start_heartbeat() {
 }
 
 impl CompileProgress {
+    /// Whether this module reports progress (diagnostic summaries follow it).
+    pub(super) fn enabled(&self) -> bool {
+        self.enabled
+    }
+
     pub(super) fn new(module: &str, callables: usize, births: bool) -> Self {
         let progress_mode = std::env::var("PERRY_CODEGEN_PROGRESS").unwrap_or_default();
         // Avoid three status lines for every tiny module in dependency-heavy

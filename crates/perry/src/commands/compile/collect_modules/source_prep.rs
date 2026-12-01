@@ -292,7 +292,9 @@ pub(super) fn prepare_from_raw(
             .extension()
             .and_then(|extension| extension.to_str())
             == Some("cjs");
-    let was_cjs_wrapped = class.wrap_eligible && (is_cjs_entry || is_commonjs(&raw_source));
+    let was_cjs_wrapped = !perry_hir::NATIVE_FRONTEND_HOST
+        && class.wrap_eligible
+        && (is_cjs_entry || is_commonjs(&raw_source));
     let cjs_worker_filenames = if was_cjs_wrapped {
         super::worker_url::cjs_filenames(&raw_source, canonical)
     } else {
@@ -345,14 +347,18 @@ pub(super) fn prepare_from_raw(
     // delta to the prefix so the wrapped-line → original-line subtraction is
     // computed against the FINAL parsed source.
     let lines_before_transform = source.bytes().filter(|&b| b == b'\n').count();
-    let source = transform_static_literal_requires_with_bunfs(
-        &source,
-        inputs.compile_packages,
-        canonical.parent().unwrap_or_else(|| Path::new(".")),
-        &canonical,
-        inputs.bunfs_root,
-        !was_cjs_wrapped,
-    );
+    let source = if perry_hir::NATIVE_FRONTEND_HOST {
+        source
+    } else {
+        transform_static_literal_requires_with_bunfs(
+            &source,
+            inputs.compile_packages,
+            canonical.parent().unwrap_or_else(|| Path::new(".")),
+            &canonical,
+            inputs.bunfs_root,
+            !was_cjs_wrapped,
+        )
+    };
     // #8547: a builtin reached through `require("http")` never appears in the
     // ESM import walk, so `needs_stdlib` stayed false, the link came out
     // runtime-only, `perry-stdlib`'s dispatch init never ran, and every

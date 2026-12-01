@@ -222,7 +222,7 @@ fn reflect_script_var_update_expr(
             // then restore the expression result.
             let temp_id = *next_local_id;
             *next_local_id += 1;
-            temp_decls.push(Stmt::Let {
+            temp_decls.push(Stmt::Let { lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: temp_id,
                 name: format!("__perry_script_var_postfix_{temp_id}"),
@@ -710,6 +710,60 @@ pub fn lower_module_full_with_platform_globals(
     platform_globals: &[&str],
     assign_class_fields: bool,
 ) -> Result<(Module, ClassId)> {
+    lower_module_full_with_browser_context(
+        ast_module,
+        name,
+        source_file_path,
+        start_class_id,
+        resolved_types,
+        imported_class_fields,
+        imported_class_accessors,
+        is_entry_module,
+        is_external_module,
+        platform_globals,
+        assign_class_fields,
+        None,
+    )
+}
+
+pub fn lower_module_full_with_browser_context(
+    ast_module: &ast::Module,
+    name: &str,
+    source_file_path: &str,
+    start_class_id: ClassId,
+    resolved_types: Option<std::collections::HashMap<u32, Type>>,
+    imported_class_fields: Option<&std::collections::HashMap<String, Vec<(String, Type)>>>,
+    imported_class_accessors: Option<&std::collections::HashMap<String, crate::ClassAccessorNames>>,
+    is_entry_module: bool,
+    is_external_module: bool,
+    platform_globals: &[&str],
+    assign_class_fields: bool,
+    browser_code_type: Option<crate::BrowserCodeType>,
+) -> Result<(Module, ClassId)> {
+    #[cfg(feature = "native-frontend-host")]
+    let native_facts = super::native_compiled_module::parse(ast_module, source_file_path);
+    if browser_code_type.is_some() && !crate::NATIVE_FRONTEND_HOST {
+        anyhow::bail!("Browser code type requires native-frontend-host");
+    }
+    #[cfg(feature = "native-frontend-host")]
+    if browser_code_type == Some(crate::BrowserCodeType::Script)
+        && native_facts.original_syntax_flags != 0
+    {
+        anyhow::bail!("Explicit browser Script conflicts with module syntax or top-level await");
+    }
+    let original_script_strict = browser_code_type == Some(crate::BrowserCodeType::Script)
+        && module_has_strict_mode(ast_module, "<browser-script>.cts");
+    #[cfg(feature = "native-frontend-host")]
+    let tracked_script = if browser_code_type == Some(crate::BrowserCodeType::Script) {
+        Some(super::native_script_completion::track(ast_module)?)
+    } else {
+        None
+    };
+    #[cfg(feature = "native-frontend-host")]
+    let ast_module = tracked_script
+        .as_ref()
+        .map_or(ast_module, |tracked| &tracked.module);
+
     // #6812: fold straight-line builder sequences (`const o = {…}; o.k = v;`)
     // into the literal they spell out, so they lower through the anon-shape
     // literal machinery (shape-cached keys, typed slots, direct stores)
@@ -717,7 +771,11 @@ pub fn lower_module_full_with_platform_globals(
     // modules without candidates) lowers the original with no clone.
     let aliased = module_decl::rewrite_import_equals_aliases(ast_module);
     let ast_module = aliased.as_ref().unwrap_or(ast_module);
-    let specialized = crate::static_dynamic_code::specialize(ast_module);
+    let specialized = if crate::eval_classifier::native_aot_only() {
+        None
+    } else {
+        crate::static_dynamic_code::specialize(ast_module)
+    };
     let ast_module = specialized.as_ref().unwrap_or(ast_module);
     let folded = super::builder_fold::fold_builder_sequences(ast_module);
     let ast_module = folded.as_ref().unwrap_or(ast_module);
@@ -725,6 +783,11 @@ pub fn lower_module_full_with_platform_globals(
         .then(|| crate::lower_decl::class_field_assign::declare_uninitialized_statics(ast_module))
         .flatten();
     let ast_module = declared_statics.as_ref().unwrap_or(ast_module);
+    let private_statics =
+        crate::lower_decl::unobservable_private_statics::rewrite_unobservable_private_statics(
+            ast_module,
+        );
+    let ast_module = private_statics.as_ref().unwrap_or(ast_module);
     // #7177: salt on the module NAME (checkout-invariant), not the absolute
     // source path, so the same source compiled from two directories emits the
     // same `__perry_cap_*` symbols.
@@ -755,11 +818,30 @@ pub fn lower_module_full_with_platform_globals(
     ctx.is_entry_module = is_entry_module;
     ctx.is_external_module = is_external_module;
     ctx.assign_class_fields = assign_class_fields;
-    ctx.module_strict = module_has_strict_mode(ast_module, source_file_path);
+    ctx.browser_code_type = browser_code_type;
+    if browser_code_type == Some(crate::BrowserCodeType::Script) {
+        ctx.saw_global_this_expr = true;
+    }
+    #[cfg(feature = "native-frontend-host")]
+    {
+        ctx.native_syntactic_module = browser_code_type
+            .map_or(native_facts.flags & 1 != 0, |goal| {
+                goal == crate::BrowserCodeType::Module
+            });
+    }
+    ctx.module_strict = if browser_code_type == Some(crate::BrowserCodeType::Script) {
+        original_script_strict
+    } else {
+        module_has_strict_mode(ast_module, source_file_path) || ctx.native_syntactic_module
+    };
     // #13558: a module's top-level `this` is `undefined`, so lowering needs the
     // module goal beside the strictness it already derives from the same two
-    // inputs (format/package context + in-source module syntax).
-    ctx.module_goal_is_module = module_has_module_goal(ast_module, source_file_path);
+    // inputs (format/package context + in-source module syntax). An explicit
+    // browser goal is never inferred from the path.
+    ctx.module_goal_is_module = match browser_code_type {
+        Some(goal) => goal == crate::BrowserCodeType::Module,
+        None => module_has_module_goal(ast_module, source_file_path) || ctx.native_syntactic_module,
+    };
     ctx.current_strict = ctx.module_strict;
     if let Some(seed) = imported_class_fields {
         ctx.seed_imported_class_fields(seed);
@@ -768,6 +850,32 @@ pub fn lower_module_full_with_platform_globals(
         ctx.seed_imported_class_accessors(seed);
     }
     let mut module = Module::new(name);
+    module.browser_code_type = browser_code_type;
+    #[cfg(feature = "native-frontend-host")]
+    if let Some(tracked) = &tracked_script {
+        for private_name in &tracked.locals {
+            let id = ctx.fresh_local();
+            ctx.locals.push((private_name.clone(), id, Type::Any));
+            ctx.native_completion_locals
+                .insert(private_name.clone(), id);
+            module.init.push(Stmt::Let {
+                id,
+                name: private_name.clone(),
+                ty: Type::Any,
+                mutable: true,
+                init: Some(Expr::Undefined),
+                byte_offset: ast_module.span.lo.0,
+            });
+        }
+        module.native_script_completion_local = ctx
+            .native_completion_locals
+            .get(&tracked.completion)
+            .copied();
+    }
+    #[cfg(feature = "native-frontend-host")]
+    {
+        module.native_module_facts = Some(native_facts);
+    }
     module.requested_modules = requested_modules(ast_module);
     module.locally_redeclared_imports = locally_redeclared_imports;
     // #9423: hand codegen the strictness lowering just computed. Set here, next
@@ -940,7 +1048,7 @@ pub fn lower_module_full_with_platform_globals(
                 if module_var_binding_names.contains(&func_name) {
                     ctx.var_hoisted_ids.insert(local_id);
                 }
-                module.init.push(Stmt::Let {
+                module.init.push(Stmt::Let { lexical: false,
                     byte_offset: fn_decl.function.span.lo.0,
                     id: local_id,
                     name: func_name.clone(),
@@ -1171,7 +1279,7 @@ pub fn lower_module_full_with_platform_globals(
                 // in an `undefined` constant and never observes the write.
                 // The nested `Stmt::Let` later reuses this slot via the
                 // redeclaration → LocalSet path in codegen's lower_let.
-                module.init.push(Stmt::Let {
+                module.init.push(Stmt::Let { lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id,
                     name,
@@ -1255,7 +1363,7 @@ pub fn lower_module_full_with_platform_globals(
             if matches!(init, Expr::Undefined) {
                 module.annexb_global_undefined_names.push(name.clone());
             }
-            module.init.push(Stmt::Let {
+            module.init.push(Stmt::Let { lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id,
                 name: name.clone(),
@@ -1432,6 +1540,12 @@ pub fn lower_module_full_with_platform_globals(
         }
         // #4101: flush captured function source text for `fn.toString()`.
         module
+            .native_function_sources
+            .extend(ctx.native_function_sources.drain());
+        module
+            .native_function_kinds
+            .extend(ctx.native_function_kinds.drain());
+        module
             .non_constructor_funcs
             .extend(ctx.non_constructor_funcs.drain());
         for (id, src) in ctx.closure_source_text.drain() {
@@ -1489,15 +1603,19 @@ pub fn lower_module_full_with_platform_globals(
     // nested in a closure's own async scope — has something to scan. Test262
     // `language/global-code/decl-lex-restricted-global.js`.
     crate::dynamic_import::detect_top_level_await(&mut module);
-    let is_esm_entry =
-        !module.imports.is_empty() || !module.exports.is_empty() || module.has_top_level_await;
+    let is_esm_entry = !module.imports.is_empty()
+        || !module.exports.is_empty()
+        || module.has_top_level_await
+        || ctx.native_syntactic_module;
     // #11591: a `.ts` entry runs under Node as an ES or CommonJS module, never
     // as a Script, so its top-level declarations are module-scoped and never
     // become global-object properties (`function URL(){}` must not shadow
     // `globalThis.URL`). Script GlobalDeclarationInstantiation applies only
     // under the explicit global-script opt-in the Test262 runner uses.
-    let is_script_entry =
-        ctx.is_entry_module && !is_esm_entry && super::lower_expr::global_script_this_enabled();
+    let is_script_entry = ctx.is_entry_module
+        && !is_esm_entry
+        && (ctx.browser_code_type == Some(crate::BrowserCodeType::Script)
+            || super::lower_expr::global_script_this_enabled());
     if !is_script_entry {
         module.script_global_functions.clear();
         module.annexb_global_undefined_names.clear();
@@ -1590,7 +1708,7 @@ pub fn lower_module_full_with_platform_globals(
                 if ctx.with_sloppy_implicit_ids.contains_key(id) {
                     with_implicit_unset_let(*id, name.clone())
                 } else {
-                    Stmt::Let {
+                    Stmt::Let { lexical: false,
                         byte_offset: 0, /*HPOS*/
                         id: *id,
                         name: name.clone(),
@@ -1611,7 +1729,7 @@ pub fn lower_module_full_with_platform_globals(
         // rooted in module storage and initialized before source statements.
         module.init.insert(
             0,
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: require_offset,
                 id,
                 name: format!("__perry_import_meta_require_{id}"),
@@ -1818,6 +1936,13 @@ pub fn lower_module_full_with_platform_globals(
     );
 
     super::module_decl::static_import_bindings::prune_unused_named_cells(&mut module);
+    if let Some(id) = module.native_script_completion_local {
+        // The script completion stands at the script it completes.
+        let byte_offset = module.byte_offset;
+        module
+            .init
+            .push(Stmt::Return(Some(Expr::LocalGet(id)), byte_offset));
+    }
 
     module.local_source_spans = std::mem::take(&mut ctx.local_source_spans);
     module.classic_for_lexical_bindings = std::mem::take(&mut ctx.classic_for_lexical_bindings);

@@ -293,3 +293,60 @@ fn fresh_class_expression_constructs_its_lexical_evaluation() {
         "a public class expression constructs through its lexical value: {body}"
     );
 }
+
+/// The evaluation's store into its own self-binding (`owner = <class>`) is the
+/// binding's initialization, not a write the shared-mutable capture rewrite
+/// (#5951) may count. Next's `RenderResult` shape: a repeatable declaration
+/// whose static initializer constructs the class, plus a sibling closure that
+/// constructs it too (its `new` forwards the captures, so the self-binding is
+/// a boxed binding of the factory). Counting the store made the members read
+/// the self capture as a one-element cell (`Y[0]`) while codegen stored the
+/// class itself into the boxed binding: `new Y` in the static initializer
+/// threw "undefined is not a constructor".
+#[test]
+fn class_decl_self_binding_is_never_a_shared_cell() {
+    let hir = lower(
+        r#"
+            export function factory(tag: string) {
+                class Y {
+                    static #e = this.EMPTY = new Y(null);
+                    static EMPTY: any;
+                    response: any;
+                    constructor(e: any) { this.response = e; }
+                    static fromStatic(e: any) { return new Y(e + tag); }
+                }
+                function mk(e: any) { return new Y(e); }
+                return [Y.EMPTY, mk(tag), Y.fromStatic("s")];
+            }
+        "#,
+    );
+    let factory = &hir
+        .functions
+        .iter()
+        .find(|f| f.name == "factory")
+        .expect("`factory` must be lowered")
+        .body;
+    let owners: Vec<&crate::ir::Stmt> = factory
+        .iter()
+        .filter(|s| {
+            matches!(s, crate::ir::Stmt::Let { name, .. }
+                if name.starts_with("__perry_class_expr_capture_owner_"))
+        })
+        .collect();
+    assert!(!owners.is_empty(), "the self-binding owner is declared: {factory:?}");
+    for owner in owners {
+        assert!(
+            !matches!(owner, crate::ir::Stmt::Let { init: Some(crate::ir::Expr::Array(..)), .. }),
+            "the self-binding must hold the class, not a cell: {owner:?}"
+        );
+    }
+    let y = class(&hir, "Y");
+    for m in &y.static_methods {
+        let body = format!("{:?}", m.body);
+        assert!(
+            !body.contains("IndexGet"),
+            "static `{}` reads a capture through a cell: {body}",
+            m.name
+        );
+    }
+}

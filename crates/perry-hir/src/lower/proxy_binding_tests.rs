@@ -68,6 +68,7 @@ fn routes_to_proxy(body: &str) -> bool {
     body.contains("ProxyGet") || body.contains("ProxyHas")
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 /// The core of the bug: a name bound to `new Proxy(...)` in ONE function made
 /// EVERY function's `<name>.prop` a proxy read. The proxy's own function never
 /// had to run — only the spelling had to match.
@@ -99,6 +100,7 @@ fn a_same_named_plain_object_in_another_function_is_not_proxified() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 /// `record_var` in the pre-scan only matches `ast::Pat::Ident` declarators, so
 /// a parameter, a `for...of` head and a destructured binding could never be
 /// poisoned no matter what they held. Those are exactly the shapes here.
@@ -148,6 +150,7 @@ fn parameters_loop_heads_and_destructured_bindings_are_not_proxified() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 /// The same bug pointing the other way. The pre-scan's `walk_stmt` descends into
 /// function DECLARATIONS only, so a proxy declared inside a class method or an
 /// arrow body was never registered and its traps never took the fast path.
