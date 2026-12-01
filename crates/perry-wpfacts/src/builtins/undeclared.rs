@@ -138,6 +138,25 @@ pub fn global_store_escapes(m: &mut Model, t: Tok, key: Key) -> bool {
     ns_by_name(&name).is_some_and(|ns| ns == BuiltinNs::Process || members::is_host(ns))
 }
 
+/// PROCON3: is named key `a` of the global object `t` one only program code
+/// reads, so that an accessor the program installs there
+/// (`Object.defineProperty(globalThis, "WebSocket", { get, set })`) is the
+/// program's own accessor, run by the program's lookups of the holder
+/// (ECMA-262 10.1.8.1, 10.1.9.2; `Model::accessor_installed`)? Not a name
+/// perry-runtime reads at run time (`members::global_runtime_reads`), nor
+/// `process` or a host object (E20, `global_store_escapes`): the runtime's
+/// [[Get]] of those may run the getter. Not per unit: another unit's reads
+/// are not seen there.
+pub fn program_global_key(m: &Model, t: Tok, a: Atom) -> bool {
+    if m.unit_mode || !global_object(m, t) {
+        return false;
+    }
+    let name = m.atoms[a as usize].as_str();
+    name != crate::STAR_KEY
+        && !members::global_runtime_reads(name)
+        && !ns_by_name(name).is_some_and(|ns| ns == BuiltinNs::Process || members::is_host(ns))
+}
+
 /// Owner decision 2026-11-19: a key the realm declares on the global
 /// object as a writable data property holding an object (`performance`,
 /// `Math`, `JSON`; owner 2026-11-24 RTREAD: a constructor such as `Array`

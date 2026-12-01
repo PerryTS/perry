@@ -186,6 +186,7 @@ pub(crate) use proto_chain::seeds::{
 };
 pub use undeclared::{
     builtin_function, declared_data_global, global_object, global_store_escapes, native_may_be,
+    program_global_key,
     plain_namespace_own_store, realm_reads_store, undeclared,
 };
 
