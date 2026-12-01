@@ -2041,6 +2041,8 @@ pub use host_structure::*;
 #[cfg(feature = "native-host-objects")]
 mod host_functions;
 #[cfg(feature = "native-host-objects")]
+mod host_ordinary_prototype;
+#[cfg(feature = "native-host-objects")]
 pub use host_functions::*;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_global;

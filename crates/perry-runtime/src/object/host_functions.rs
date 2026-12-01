@@ -109,3 +109,33 @@ pub extern "C" fn perry_host_function_rebind_this_v1(
 ) -> super::host_objects::HostObjectResult {
     prepare_this(target, receiver, true)
 }
+
+/// Concrete current-main implementations; arbitrary builtin flags do not grant
+/// entry. Each later intrinsic family adds its own arm here.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_host_function_is_native_intrinsic_v1(value: u64) -> bool {
+    let Some(raw) = direct(value) else {
+        return false;
+    };
+    let closure = raw as *const crate::closure::ClosureHeader;
+    if super::global_this_tables::constructor_identity(f64::from_bits(value)).is_some()
+        && super::global_this::host_core_intrinsics::perry_host_intrinsic_is_constructor_v1(value)
+    {
+        return true;
+    }
+    if unsafe { (*closure).capture_count } != 0 {
+        return false;
+    }
+    if crate::closure::closure_info(closure)
+        .is_some_and(super::global_this::host_reflect_intrinsics::is_method_info)
+    {
+        return true;
+    }
+    let code = crate::closure::get_valid_func_ptr(closure);
+    super::global_this::host_core_intrinsics::is_intrinsic_code(code)
+        || super::global_this::host_promise_intrinsics::is_intrinsic_code(code)
+        || code == super::global_this::builtin_species_getter_thunk as *const u8
+        || super::global_this::function_prototype_intrinsic_of(code).is_some()
+        || super::global_this::is_object_prototype_value_of_code(code)
+        || super::host_global::is_codegen_endpoint(closure)
+}

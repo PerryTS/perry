@@ -12,6 +12,19 @@ pub(crate) extern "C" fn global_this_array_thunk(
     _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() && !_closure.is_null() {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let function = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(_closure as i64));
+        let rest = scope.root_nanbox_f64(rest);
+        let args = super::global_this_rest_array_values(rest.get_nanbox_f64());
+        let function = function.get_nanbox_f64();
+        if let Some(result) =
+            unsafe { super::host_core_intrinsics::construct_direct(function, &args, function) }
+        {
+            return result;
+        }
+    }
     let rest_value = crate::value::JSValue::from_bits(rest.to_bits());
     let args_arr = if rest_value.is_pointer() {
         rest_value.as_pointer::<crate::array::ArrayHeader>()
@@ -49,6 +62,15 @@ pub(crate) extern "C" fn global_this_object_thunk(
     _this: crate::closure::JsThis,
     value: f64,
 ) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() && !_closure.is_null() {
+        let function = crate::value::js_nanbox_pointer(_closure as i64);
+        if let Some(result) =
+            unsafe { super::host_core_intrinsics::construct_direct(function, &[value], function) }
+        {
+            return result;
+        }
+    }
     crate::object::js_object_coerce(value)
 }
 
