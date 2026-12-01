@@ -357,7 +357,9 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
         let object = scope.root_nanbox_f64(obj_value);
         let key = crate::string::js_string_from_bytes(
             property_name_ptr as *const u8,
-            property_name_len.try_into().expect("property name too long"),
+            property_name_len
+                .try_into()
+                .expect("property name too long"),
         );
         return crate::object::host_objects::get_key(
             object.get_nanbox_f64(),
