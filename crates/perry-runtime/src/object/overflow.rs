@@ -517,7 +517,7 @@ unsafe fn slot_holds_hole(obj: *const ObjectHeader, fixed: u32, live: u32) -> bo
     }
 }
 
-/// Insert's head (its only caller): inlined, so the insert body is one function.
+/// Insert's head: inlined, so the insert body is one function.
 #[inline(always)]
 unsafe fn reserve(obj: *mut ObjectHeader) -> *mut Table {
     home::reserve_in::<false>(obj as usize)
@@ -542,6 +542,37 @@ pub(crate) unsafe fn append_plain(t: *mut Table, key: u64, hash: u64, value: u64
     place_hashed(t, slot, key, hash);
     crate::gc::runtime_write_barrier_resolved_slot(t as usize, key_at(t, slot) as usize, key);
     crate::gc::runtime_write_barrier_resolved_slot(t as usize, value_at(t, slot) as usize, value);
+}
+
+/// [`append_plain`] into the full table of `obj`: the table grows (or
+/// compacts) first, then takes the entry. The caller proved the receiver
+/// admits the add (`layout_probe::table_append`); the allocation runs no
+/// program code, so that proof holds after it. Returns `value`, re-read from
+/// its root (the allocation can move it).
+///
+/// # Safety
+/// `obj` is a live ordinary object with a table that does not hold `key`, a
+/// property atom with hash `hash`.
+#[inline(never)]
+pub(crate) unsafe fn grow_append_plain(
+    obj: *mut ObjectHeader,
+    key: u64,
+    hash: u64,
+    value: f64,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let owner = scope.root_raw_mut_ptr(obj);
+    let value = scope.root_nanbox_f64(value);
+    let key = scope.root_nanbox_u64(key);
+    let t = owner.with_mut_ptr::<ObjectHeader, _>(|owner_ptr| reserve(owner_ptr));
+    let value = value.get_nanbox_f64();
+    append_plain(
+        t,
+        key.get_nanbox_u64(),
+        hash,
+        crate::object::layout_probe::store_bits(value),
+    );
+    value
 }
 
 pub(crate) unsafe fn insert(
