@@ -1288,7 +1288,10 @@ mod tests {
             let mut template = anon_class(1, "Inner");
             template.extends_expr = Some(Box::new(Expr::LocalGet(10)));
             module.classes = vec![template, anon_class(2, "Base")];
-            let mut factory = function(1, vec![Stmt::Return(Some(Expr::ClassRef("Inner".into())))]);
+            let mut factory = function(
+                1,
+                vec![Stmt::Return(Some(Expr::ClassRef("Inner".into())), 0)],
+            );
             factory.params.push(Param {
                 id: 10,
                 name: "base".into(),
@@ -1297,9 +1300,11 @@ mod tests {
                 decorators: Vec::new(),
                 is_rest: false,
                 arguments_object: None,
+                byte_offset: 0,
             });
             module.functions.push(factory);
             module.init.push(Stmt::Let {
+                byte_offset: 0,
                 id: 11,
                 name: "Result".into(),
                 ty: Type::Any,

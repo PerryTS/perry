@@ -316,6 +316,7 @@ pub(super) fn lower_call(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Res
                         object: Some(object),
                         method: "apply".to_string(),
                         args: vec![key, Expr::ArraySpread(arguments)],
+                        byte_offset: crate::lower::member_token(member),
                     }));
                 }
             }
@@ -395,7 +396,7 @@ mod tests {
             .body
             .iter()
             .find_map(|stmt| match stmt {
-                Stmt::Return(Some(expr)) => Some(expr),
+                Stmt::Return(Some(expr), _) => Some(expr),
                 _ => None,
             })
             .unwrap()
@@ -451,7 +452,7 @@ mod tests {
             let actual = returned(&module);
             if source.starts_with("class ") {
                 assert!(
-                    matches!(actual, Expr::Conditional { condition, then_expr, else_expr }
+                    matches!(actual, Expr::Conditional { condition, then_expr, else_expr, .. }
                     if matches!(**condition, Expr::ClassIsFirstEvaluation { .. })
                     && matches!(**then_expr, Expr::New { ref class_name, .. } if class_name == "Worker")
                     && matches!(**else_expr, Expr::NewDynamic { .. })),

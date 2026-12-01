@@ -290,10 +290,9 @@ mod tests {
         )
         .unwrap();
         let completion = module.native_script_completion_local.unwrap();
-        assert!(module
-            .init
-            .iter()
-            .any(|s| matches!(s,crate::Stmt::Return(Some(Expr::LocalGet(id))) if *id==completion)));
+        assert!(module.init.iter().any(
+            |s| matches!(s,crate::Stmt::Return(Some(Expr::LocalGet(id)), _) if *id==completion)
+        ));
         assert!(!module
             .annexb_global_undefined_names
             .iter()
