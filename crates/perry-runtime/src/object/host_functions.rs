@@ -127,6 +127,16 @@ pub extern "C" fn perry_host_function_is_native_intrinsic_v1(value: u64) -> bool
         return false;
     }
     if crate::closure::closure_info(closure)
+        .is_some_and(super::global_this::host_collection_intrinsics::is_method_info)
+    {
+        return true;
+    }
+    if crate::closure::closure_info(closure)
+        .is_some_and(super::global_this::host_binary_intrinsics::is_method_info)
+    {
+        return true;
+    }
+    if crate::closure::closure_info(closure)
         .is_some_and(super::global_this::host_reflect_intrinsics::is_method_info)
     {
         return true;
