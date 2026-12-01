@@ -67,6 +67,7 @@ pub(crate) fn lower_new_non_ident(
                 callee: Box::new(class_value),
                 args,
                 byte_offset: new_byte_offset,
+                byte_end: 0,
             });
         }
 
