@@ -55,40 +55,44 @@ mod wasm {
     }
 
     pub unsafe fn zng_deflateInit(stream: *mut z_stream, level: c_int) -> c_int {
-        rs::deflateInit_(
-            raw(stream),
-            level,
-            rs::zlibVersion(),
-            size_of::<rs::z_stream>() as c_int,
-        )
+        unsafe {
+            rs::deflateInit_(
+                raw(stream),
+                level,
+                rs::zlibVersion(),
+                size_of::<rs::z_stream>() as c_int,
+            )
+        }
     }
     pub unsafe fn zng_inflateInit2(stream: *mut z_stream, window_bits: c_int) -> c_int {
-        rs::inflateInit2_(
-            raw(stream),
-            window_bits,
-            rs::zlibVersion(),
-            size_of::<rs::z_stream>() as c_int,
-        )
+        unsafe {
+            rs::inflateInit2_(
+                raw(stream),
+                window_bits,
+                rs::zlibVersion(),
+                size_of::<rs::z_stream>() as c_int,
+            )
+        }
     }
     pub unsafe fn deflate(stream: *mut z_stream, flush: c_int) -> c_int {
-        rs::deflate(raw(stream), flush)
+        unsafe { rs::deflate(raw(stream), flush) }
     }
     pub unsafe fn deflateParams(stream: *mut z_stream, level: c_int, strategy: c_int) -> c_int {
-        rs::deflateParams(raw(stream), level, strategy)
+        unsafe { rs::deflateParams(raw(stream), level, strategy) }
     }
     pub unsafe fn deflateSetDictionary(stream: *mut z_stream, dict: *const u8, len: u32) -> c_int {
-        rs::deflateSetDictionary(raw(stream), dict, len)
+        unsafe { rs::deflateSetDictionary(raw(stream), dict, len) }
     }
     pub unsafe fn deflateEnd(stream: *mut z_stream) -> c_int {
-        rs::deflateEnd(raw(stream))
+        unsafe { rs::deflateEnd(raw(stream)) }
     }
     pub unsafe fn inflate(stream: *mut z_stream, flush: c_int) -> c_int {
-        rs::inflate(raw(stream), flush)
+        unsafe { rs::inflate(raw(stream), flush) }
     }
     pub unsafe fn inflateSetDictionary(stream: *mut z_stream, dict: *const u8, len: u32) -> c_int {
-        rs::inflateSetDictionary(raw(stream), dict, len)
+        unsafe { rs::inflateSetDictionary(raw(stream), dict, len) }
     }
     pub unsafe fn inflateEnd(stream: *mut z_stream) -> c_int {
-        rs::inflateEnd(raw(stream))
+        unsafe { rs::inflateEnd(raw(stream)) }
     }
 }
