@@ -627,8 +627,8 @@ fn set_dynamic_overflow_miss(
 ) -> f64 {
     unsafe {
         let obj = (target.to_bits() & POINTER_MASK) as usize as *mut crate::ObjectHeader;
-        if crate::object::layout_probe::table_append(obj, r, atom, hash, value) {
-            return value;
+        if let Some(stored) = crate::object::layout_probe::table_append(obj, r, atom, hash, value) {
+            return stored;
         }
         if crate::object::layout_probe::keyed_overflow_append(obj, r, atom, hash) {
             if let Some(stored) = keyed_append(obj, atom, value) {

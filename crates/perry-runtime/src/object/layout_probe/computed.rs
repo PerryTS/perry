@@ -651,10 +651,11 @@ unsafe fn user_chain_admits_add(
 
 /// The keyed add of an overflowed receiver whose layout names no key
 /// ([`super::OwnSet::OverflowMiss`] on an empty layout): the table owns every
-/// own key and the leaf's probe of it missed, so the key is absent. With room
-/// in the table and [`table_add_admitted`], the entry is appended in place.
-/// No migration (an empty layout has no slot), no allocation. `false`
-/// changes nothing.
+/// own key and the leaf's probe of it missed, so the key is absent. With
+/// [`table_add_admitted`], the entry is appended in place, or, when the table
+/// is full, after it grows (`overflow::grow_append_plain`, the one allocation).
+/// No migration (an empty layout has no slot). Answers the stored value;
+/// `None` changes nothing.
 ///
 /// # Safety
 /// `obj` is the leaf's overflowed receiver, `r` its record, `key` a property
@@ -666,18 +667,23 @@ pub(crate) unsafe fn table_append(
     key: u64,
     hash: u64,
     value: f64,
-) -> bool {
+) -> Option<f64> {
     // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
     if meta.is_null() || (*meta).overflow == 0 {
-        return false;
+        return None;
     }
     let t = (*meta).overflow as usize as *mut crate::object::overflow::Table;
-    if (*t).length >= (*t).capacity || !table_add_admitted_meta(obj, r, key, hash, meta) {
-        return false;
+    if !table_add_admitted_meta(obj, r, key, hash, meta) {
+        return None;
+    }
+    if (*t).length >= (*t).capacity {
+        return Some(crate::object::overflow::grow_append_plain(
+            obj, key, hash, value,
+        ));
     }
     crate::object::overflow::append_plain(t, key, hash, super::store_bits(value));
-    true
+    Some(value)
 }
 
 /// [`append_admitted`] for the keyed store's [`super::OwnSet::Absent`].

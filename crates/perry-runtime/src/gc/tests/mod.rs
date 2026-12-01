@@ -94,6 +94,7 @@ mod old_birth_tenured;
 mod old_free_intrusive;
 mod oldgen;
 mod os_tag;
+mod overflow_growth_barrier;
 mod pinned_roots;
 mod pool_handle_weak_keys;
 mod precise_root_contract;
