@@ -690,6 +690,8 @@ pub(crate) fn prototype_of_for_set(value: f64) -> Option<f64> {
     if !reflect_value_is_object(value) {
         return None;
     }
+    // A host prototype equal to the object itself reads as no prototype: a
+    // cycle guard for the [[Set]] walk, as the Proxy and ordinary arms below.
     #[cfg(feature = "native-host-objects")]
     if let Some(prototype) =
         crate::object::host_structure::operation(value, 0, f64::from_bits(TAG_UNDEFINED))
