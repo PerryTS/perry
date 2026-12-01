@@ -2267,67 +2267,11 @@ pub(super) fn native_method(
     if native_skips(m, np, Key::Named(a), NativeMiss::Call(origin, call)) {
         return;
     }
+    if native == "EventEmitter" && event_emitter_method(m, origin, name, call) {
+        return;
+    }
     let c = m.calls[call as usize].clone();
     match (native, name) {
-        (
-            "EventEmitter",
-            "on" | "addListener" | "once" | "prependListener" | "prependOnceListener",
-        ) => {
-            if let Some(&f) = c.arg(1) {
-                let a = m.atom("#listeners");
-                let fl = m.field(origin, a);
-                m.edge(f, fl);
-            }
-            ret_tok(m, call, origin);
-        }
-        ("EventEmitter", "emit") => {
-            // `emit("error", er)` with no `error` listener throws `er` itself
-            // when it is an Error (`event_emitter_error.rs`); otherwise a
-            // runtime error (always in `thrown`).
-            let thrown = m.calls[call as usize].region;
-            if let Some(&er) = c.arg(1) {
-                m.edge(er, thrown);
-            }
-            for &s in &c.spread {
-                let key = m.elem_key();
-                m.cons(s, Cons::Load { key, dst: thrown });
-            }
-            let a = m.atom("#listeners");
-            let fl = m.field(origin, a);
-            let ret = m.node_l("emit-ret");
-            let call2 = m.calls.len() as CallId;
-            let _call2 = m.chain_call(
-                call,
-                0,
-                fl,
-                CallSite {
-                    first_arg_fixed: false,
-                    spread_pos: None,
-                    this: ThisArg::Tok(origin),
-                    args: c.args_from(1).iter().copied().collect(),
-                    spread: c.spread.clone(),
-                    ret,
-                    site: call2,
-                    region: m.calls[call as usize].region,
-                    fwd_of: None,
-                },
-                move |m, tg, call2| m.cons(tg, Cons::Call { call: call2 }),
-            );
-            ret_prim(m, call, prim::BOOL);
-        }
-        ("EventEmitter", "off" | "removeListener" | "removeAllListeners" | "setMaxListeners") => {
-            ret_tok(m, call, origin)
-        }
-        ("EventEmitter", "listenerCount" | "getMaxListeners") => ret_prim(m, call, prim::NUM),
-        ("EventEmitter", "listeners" | "rawListeners" | "eventNames") => {
-            let a = m.atom("#listeners");
-            let fl = m.field(origin, a);
-            let arr = site_tmpl(m, call, "Array");
-            let fa = m.field_any(arr);
-            m.edge(fl, fa);
-            m.add_prim(fa, prim::STR);
-            ret_tok(m, call, arr);
-        }
         // `Array.prototype` taken as a value (`Object.create(Array.prototype)`,
         // a prototype given to an array): the runtime refuses to replace its
         // image methods (DEC 250), so the method found is the intrinsic one,
@@ -2529,4 +2473,75 @@ fn chain_writes(
         .iter()
         .find(|&&(t, _)| holder(t))
         .map(|&(t, _)| format!("E6 prototype given to {}", m.tok_name(t)))
+}
+
+/// C5: the runtime's EventEmitter contract (node_stream_event_emitter.rs)
+/// for method `name` run on emitter `origin`: a registration keeps the
+/// listener in the emitter's `#listeners` and returns the emitter, `emit`
+/// calls the kept listeners with this = the emitter and the arguments after
+/// the event name, a removal or the max-listeners setter returns the
+/// emitter, a count is a Number, a listener list is an Array of the kept
+/// listeners (event names: Strings). `false`: no method of the contract.
+pub(crate) fn event_emitter_method(m: &mut Model, origin: Tok, name: &str, call: CallId) -> bool {
+    let c = m.calls[call as usize].clone();
+    match name {
+        "on" | "addListener" | "once" | "prependListener" | "prependOnceListener" => {
+            if let Some(&f) = c.arg(1) {
+                let a = m.atom("#listeners");
+                let fl = m.field(origin, a);
+                m.edge(f, fl);
+            }
+            ret_tok(m, call, origin);
+        }
+        "emit" => {
+            // `emit("error", er)` with no `error` listener throws `er` itself
+            // when it is an Error (`event_emitter_error.rs`); otherwise a
+            // runtime error (always in `thrown`).
+            let thrown = m.calls[call as usize].region;
+            if let Some(&er) = c.arg(1) {
+                m.edge(er, thrown);
+            }
+            for &s in &c.spread {
+                let key = m.elem_key();
+                m.cons(s, Cons::Load { key, dst: thrown });
+            }
+            let a = m.atom("#listeners");
+            let fl = m.field(origin, a);
+            let ret = m.node_l("emit-ret");
+            let call2 = m.calls.len() as CallId;
+            let _call2 = m.chain_call(
+                call,
+                0,
+                fl,
+                CallSite {
+                    first_arg_fixed: false,
+                    spread_pos: None,
+                    this: ThisArg::Tok(origin),
+                    args: c.args_from(1).iter().copied().collect(),
+                    spread: c.spread.clone(),
+                    ret,
+                    site: call2,
+                    region: m.calls[call as usize].region,
+                    fwd_of: None,
+                },
+                move |m, tg, call2| m.cons(tg, Cons::Call { call: call2 }),
+            );
+            ret_prim(m, call, prim::BOOL);
+        }
+        "off" | "removeListener" | "removeAllListeners" | "setMaxListeners" => {
+            ret_tok(m, call, origin)
+        }
+        "listenerCount" | "getMaxListeners" => ret_prim(m, call, prim::NUM),
+        "listeners" | "rawListeners" | "eventNames" => {
+            let a = m.atom("#listeners");
+            let fl = m.field(origin, a);
+            let arr = site_tmpl(m, call, "Array");
+            let fa = m.field_any(arr);
+            m.edge(fl, fa);
+            m.add_prim(fa, prim::STR);
+            ret_tok(m, call, arr);
+        }
+        _ => return false,
+    }
+    true
 }
