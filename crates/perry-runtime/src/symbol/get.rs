@@ -427,6 +427,20 @@ pub(crate) unsafe fn js_object_get_symbol_property_with_receiver(
     }
     #[cfg(feature = "native-host-objects")]
     if crate::gc::host_active() {
+        if let Some(value) = crate::object::global_this::host_binary_intrinsics::get_property(
+            obj_f64,
+            sym_f64,
+            receiver_f64,
+        ) {
+            return value;
+        }
+        if let Some(value) = crate::object::global_this::host_collection_intrinsics::get_property(
+            obj_f64,
+            sym_f64,
+            receiver_f64,
+        ) {
+            return value;
+        }
         if let Some(value) = crate::object::global_this::host_error_intrinsics::get_property(
             obj_f64,
             sym_f64,

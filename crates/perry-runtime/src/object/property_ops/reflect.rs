@@ -91,6 +91,20 @@ fn reflect_get_key<const CANONICAL: bool>(
     };
     #[cfg(feature = "native-host-objects")]
     if crate::gc::host_active() {
+        if let Some(value) = crate::object::global_this::host_binary_intrinsics::get_property(
+            target,
+            property_key,
+            recv,
+        ) {
+            return value;
+        }
+        if let Some(value) = crate::object::global_this::host_collection_intrinsics::get_property(
+            target,
+            property_key,
+            recv,
+        ) {
+            return value;
+        }
         if let Some(value) =
             crate::object::global_this::host_error_intrinsics::get_property(target, property_key, recv)
         {

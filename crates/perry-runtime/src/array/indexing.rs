@@ -635,6 +635,18 @@ pub extern "C" fn js_array_get_f64(arr: *const ArrayHeader, index: u32) -> f64 {
     // `js_array_length`. The managed-header tag only selects which authority to
     // ask; the registry remains the liveness/layout proof.
     let receiver_tag = array_receiver_gc_tag(raw_ptr);
+    // A host-heap collection carries the same Map/Set tag but fails the
+    // arena registry proof; its indexed read is the ordinary [[Get]] of its
+    // own properties and creation-realm chain. Only tagged receivers ask.
+    #[cfg(feature = "native-host-objects")]
+    if matches!(
+        receiver_tag.0,
+        crate::gc::GC_TYPE_SET | crate::gc::GC_TYPE_MAP
+    ) {
+        if let Some(value) = host_collection_index_get(raw_ptr, index) {
+            return value;
+        }
+    }
     if receiver_tag.0 == crate::gc::GC_TYPE_SET && crate::set::is_registered_set(raw_ptr as usize) {
         // #9462: go through the collection's own live-index accessor instead of
         // indexing the raw element buffer. Raw slots run `0..used` while `size`
@@ -677,6 +689,12 @@ pub extern "C" fn js_array_get_f64(arr: *const ArrayHeader, index: u32) -> f64 {
     // still reaches the complete resolver and spec-generic `Get` below.
     if crate::gc_type_is_object!(receiver_tag.0) {
         if let Some(value) = crate::array::subclass::array_subclass_fast_index_get_raw(arr, index) {
+            return value;
+        }
+        // A host WeakMap/WeakSet or collection iterator is an object cell:
+        // its read is its own [[Get]], never the array resolver below.
+        #[cfg(feature = "native-host-objects")]
+        if let Some(value) = host_collection_index_get(raw_ptr, index) {
             return value;
         }
     }
@@ -736,6 +754,21 @@ pub extern "C" fn js_array_get_f64(arr: *const ArrayHeader, index: u32) -> f64 {
     // SAFETY: the clean and exotic dispatch above resolved a live real
     // array, and no allocation or safepoint intervened.
     unsafe { array_get_resolved(arr, index) }
+}
+
+/// The host collection read of `raw[index]`, asked only from a receiver
+/// classification arm (a collection tag, or an object cell). `None` for a
+/// receiver that is no host-heap collection.
+#[cfg(feature = "native-host-objects")]
+#[cold]
+#[inline(never)]
+fn host_collection_index_get(raw: *const ArrayHeader, index: u32) -> Option<f64> {
+    let receiver = crate::value::js_nanbox_pointer(raw as i64);
+    crate::object::global_this::host_collection_intrinsics::get_property(
+        receiver,
+        index as f64,
+        receiver,
+    )
 }
 
 /// The indexed Get implementation after the caller has resolved a real array.

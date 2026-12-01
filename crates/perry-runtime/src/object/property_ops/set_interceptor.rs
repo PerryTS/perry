@@ -83,8 +83,15 @@ pub(crate) fn set_interceptor(target: f64, key: f64, value: f64, receiver: f64) 
                     // Ordinary key on a TA in the chain: stop the walk (Perry's
                     // TA prototype methods are served natively, not as data
                     // descriptors visible to `own_set_descriptor`) and define
-                    // on the receiver.
+                    // on the receiver. A native typed owner has a real
+                    // creation-realm chain: consult its own/inherited
+                    // descriptors below before defining on the receiver.
                     None => {
+                        #[cfg(feature = "native-host-objects")]
+                        if !crate::gc::host_active() {
+                            return None;
+                        }
+                        #[cfg(not(feature = "native-host-objects"))]
                         return None;
                     }
                 }

@@ -1933,6 +1933,10 @@ fn js_set_foreach_impl(
     let has_override = collection_override.to_bits() != crate::value::TAG_UNDEFINED;
     let collection_handle = scope.root_nanbox_f64(collection_override);
     set_foreach_enter(set);
+    // A host heap reports a callback's abrupt completion as a value; choose
+    // that calling convention once for the whole walk.
+    #[cfg(feature = "native-host-objects")]
+    let host_callbacks = crate::gc::host_active();
     unsafe {
         // ECMA-262 24.2.3.6: Set.prototype.forEach iterates [[SetData]] in
         // insertion order. `used` is the raw [[SetData]] extent: unlike `size`,
@@ -1963,6 +1967,24 @@ fn js_set_foreach_impl(
             let args = [value, value, set_value];
             let cb = callback_handle.get_nanbox_f64();
             let this_v = crate::closure::JsThis::from_f64(this_handle.get_nanbox_f64());
+            #[cfg(feature = "native-host-objects")]
+            if host_callbacks {
+                if let Err(reason) =
+                    crate::object::global_this::host_collection_intrinsics::invoke_callback(
+                        cb,
+                        this_v.as_f64(),
+                        &args,
+                    )
+                {
+                    let reason = scope.root_nanbox_f64(reason);
+                    let set = set_handle.get_raw_const_ptr::<SetHeader>();
+                    if set_foreach_leave(set) {
+                        compact_if_holey_set(set as *mut SetHeader);
+                    }
+                    crate::exception::throw_open(reason.get_nanbox_f64());
+                }
+                continue;
+            }
             let _ = crate::closure::native_call_value_this(cb, this_v, args.as_ptr(), args.len());
         }
     }

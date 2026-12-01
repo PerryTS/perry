@@ -265,6 +265,15 @@ pub(crate) unsafe fn get(receiver: u64, key: *const crate::StringHeader) -> Opti
         None if prototype_name == "Buffer" => {
             crate::object::native_module::buffer_intrinsic_prototype_value()
         }
+        #[cfg(feature = "native-host-objects")]
+        None if crate::gc::host_active() => {
+            crate::object::global_this::host_binary_intrinsics::prototype_of(
+                receiver.get_nanbox_f64(),
+            )
+            .unwrap_or_else(|| {
+                crate::object::throw_object_type_error(b"TypedArray native prototype missing")
+            })
+        }
         None => crate::object::builtin_prototype_value(prototype_name),
     };
     let addr = JSValue::from_bits(receiver.get_nanbox_f64().to_bits()).as_pointer::<u8>() as usize;

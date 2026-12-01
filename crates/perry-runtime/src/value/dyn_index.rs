@@ -424,6 +424,19 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
     if receiver_tag.is_some_and(|(obj_type, _, _)| is_registered_collection(raw_ptr, obj_type)) {
         return collection_keyed_get(raw_ptr, index);
     }
+    // A host-heap Map/Set has the tag but not the arena registry proof above.
+    // (A host byte cell fails the byte-cell ownership proofs the same way and
+    // reaches the by-name Get below, whose host arm answers it.)
+    #[cfg(feature = "native-host-objects")]
+    if receiver_tag.is_some_and(|(obj_type, _, _)| {
+        matches!(obj_type, crate::gc::GC_TYPE_SET | crate::gc::GC_TYPE_MAP)
+    }) {
+        if let Some(result) = crate::object::global_this::host_collection_intrinsics::get_property(
+            value, index, value,
+        ) {
+            return result;
+        }
+    }
     // Issue #63 / #321 (Effect.runSync→fork SIGBUS): the raw-I64 fallback
     // above accepts arbitrary in-range bits — including denormal f64
     // payloads from non-pointer dataflow (e.g. effect's fiberRefs.ts loop
