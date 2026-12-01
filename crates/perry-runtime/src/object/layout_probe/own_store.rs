@@ -3,6 +3,10 @@
 
 use super::*;
 
+#[path = "unborn.rs"]
+mod unborn;
+pub(super) use unborn::Past;
+
 /// The own-key store [`bag_own`]'s one tail reads, once the
 /// receiver kind named it: an array's named bag, or a function's store as
 /// `closure::props::own_store_in` hands it over (also to [`exotic_get`]).
@@ -162,6 +166,12 @@ pub(super) unsafe fn exotic_get<const ABSENT: bool, const BAG: bool>(
                 if let Some(v) = family_get::<ABSENT>(dir, c, key_bits, hash) {
                     return v;
                 }
+            } else if crate::closure::shape::closure_on_bound_family(c) {
+                // A bound function on its family word: the same record,
+                // its `length` in its captures ([`bound_family_get`]).
+                if let Some(v) = bound_family_get::<ABSENT>(dir, c, key_bits, hash) {
+                    return v;
+                }
             }
             let plain = crate::closure::shape::closure_on_plain_function_shape(c);
             // The function's own store, read first (`BAG`) by [`exotic_rest`]
@@ -277,7 +287,7 @@ unsafe fn exotic_rest<const ABSENT: bool, const BAG: bool>(
         }
     }
     let Some(p) = intrinsic_prototype(dir, serial) else {
-        return hole();
+        return unborn::read::<ABSENT>(dir, serial, key_bits, hash);
     };
     if serial == crate::closure::shape::INTRINSIC_SERIAL_ARRAY_PROTOTYPE {
         // `p` is `%Array.prototype%`'s holder; `%Array.prototype%` itself
@@ -409,17 +419,20 @@ unsafe fn function_own_intrinsic(
     function_own_intrinsic_keyed(c, key_bits, hash)
 }
 
-/// A compiled body's function object on its family word
-/// ([`crate::closure::shape::closure_on_compiled_family`]), its cell
-/// neither forwarded nor any other kind: the receiver of the family arms.
+/// A function object whose family record is its whole own shape: a
+/// compiled body's ([`crate::closure::shape::closure_on_compiled_family`])
+/// or a bound function's
+/// ([`crate::closure::shape::closure_on_bound_family`]) on its family word,
+/// its cell neither forwarded nor any other kind: the receiver of the
+/// family presence arms.
 ///
 /// # Safety
 /// `obj` is a live heap payload above the handle floor.
 #[inline(always)]
-pub(super) unsafe fn compiled_family_closure(
+pub(super) unsafe fn own_family_closure(
     obj: *const ObjectHeader,
 ) -> Option<*const crate::closure::ClosureHeader> {
-    if !crate::closure::shape::is_compiled_family_word((*obj).parent_class_id) {
+    if !crate::closure::shape::is_own_family_word((*obj).parent_class_id) {
         return None;
     }
     let header = crate::gc::header_from_trusted_user_ptr(obj.cast());
@@ -429,7 +442,10 @@ pub(super) unsafe fn compiled_family_closure(
         return None;
     }
     let c = obj as *const crate::closure::ClosureHeader;
-    crate::closure::shape::closure_on_compiled_family(c).then_some(c)
+    // On an own family word: a compiled body (its rows), or a bound row.
+    (crate::closure::shape::compiled_body_on_family(c)
+        || crate::closure::shape::closure_on_bound_family(c))
+    .then_some(c)
 }
 
 /// The read of key `key_bits` (hash `hash`) of compiled family closure `c`
@@ -454,7 +470,41 @@ pub(super) unsafe fn family_get<const ABSENT: bool>(
         // read answers).
         Err(true) => match intrinsic_prototype(dir, (*r).proto_id) {
             Some(p) => exotic_chain::<ABSENT>(dir, p, key_bits, hash),
-            None => hole(),
+            None => unborn::read::<ABSENT>(dir, (*r).proto_id, key_bits, hash),
+        },
+        Err(false) => return None,
+    };
+    Some(v)
+}
+
+/// The read of key `key_bits` (hash `hash`) of bound function `c` on its
+/// family word ([`crate::closure::shape::closure_on_bound_family`]): the
+/// record lists `length` (its captures', [`crate::closure::bound_length_of`])
+/// and `name` (the hole: the complete read builds `"bound " + target name`
+/// once, which moves the function off its family word); any other key
+/// continues at the record's [[Prototype]]. `None` when the record cannot
+/// say. Out of line and cold: the closure arm keeps the compiled-family
+/// read's layout.
+#[cold]
+#[inline(never)]
+unsafe fn bound_family_get<const ABSENT: bool>(
+    dir: *const u8,
+    c: *const crate::closure::ClosureHeader,
+    key_bits: u64,
+    hash: u64,
+) -> Option<f64> {
+    let r = family_record_of(dir, (*c).shape_id);
+    let v = match family_position(r, key_bits, hash) {
+        Ok((pos, _)) if pos == crate::closure::shape::FAMILY_LENGTH_POS => {
+            match crate::closure::bound_length_of(c) {
+                Some(n) => n as f64,
+                None => hole(),
+            }
+        }
+        Ok(_) => hole(),
+        Err(true) => match intrinsic_prototype(dir, (*r).proto_id) {
+            Some(p) => exotic_chain::<ABSENT>(dir, p, key_bits, hash),
+            None => unborn::read::<ABSENT>(dir, (*r).proto_id, key_bits, hash),
         },
         Err(false) => return None,
     };
@@ -516,6 +566,20 @@ pub(super) unsafe fn family_prototype(
 ) -> Option<*const ObjectHeader> {
     let r = family_record_of(dir, (*c).shape_id);
     intrinsic_prototype(dir, (*r).proto_id)
+}
+
+/// [`family_prototype`] when the realm has not born the intrinsic its record
+/// names ([`unborn::past_function_prototype`]): where the walk for key
+/// `key_bits` (hash `hash`) continues.
+#[inline(never)]
+pub(super) unsafe fn family_past_unborn(
+    dir: *const u8,
+    c: *const crate::closure::ClosureHeader,
+    key_bits: u64,
+    hash: u64,
+) -> Option<unborn::Past> {
+    let r = family_record_of(dir, (*c).shape_id);
+    unborn::past_function_prototype(dir, (*r).proto_id, key_bits, hash)
 }
 
 /// The family record of function layout word `word` (the rows below
@@ -702,6 +766,13 @@ pub(super) unsafe fn probe_get_underived<const ABSENT: bool>(
     key_bits: u64,
     hash: u64,
 ) -> f64 {
+    // A host object answers its own reads: neither its list nor its overflow
+    // (the own-key authority of a record moved to the NativeHost kind) is read
+    // here; the hooked entry reaches the host. The shape kind decides, once.
+    #[cfg(feature = "native-host-objects")]
+    if (*r).kind_is(super::super::ShapeObjectKind::NativeHost) {
+        return hole();
+    }
     let v = match own_position(r, key_bits, hash) {
         Ok(pos) => own_value::<ABSENT>(dir, obj, r, pos, key_bits, hash),
         Err(proven) => {

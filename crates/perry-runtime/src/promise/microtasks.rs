@@ -434,6 +434,10 @@ pub extern "C" fn js_promise_run_microtasks_event_loop() -> i32 {
 /// event-loop turn. Leave timers and foreign completions for that turn.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_promise_run_before_exit_checkpoint() -> i32 {
+    #[cfg(feature = "native-host-jobs")]
+    if super::host_jobs::active() {
+        return run_microtasks(MicrotaskDrainMode::NativeHost);
+    }
     let mut ran = 0;
     loop {
         ran += run_microtasks(MicrotaskDrainMode::BeforeExit);
@@ -524,6 +528,8 @@ pub extern "C" fn js_promise_run_promise_jobs() -> i32 {
 
 #[derive(Copy, Clone)]
 enum MicrotaskDrainMode {
+    #[cfg(feature = "native-host-jobs")]
+    NativeHost,
     AllowTimers,
     /// `AllowTimers` + the unhandled-rejection checkpoint between the microtask
     /// drain and the timer queues (#6077). Reserved for the compiled entry's
@@ -581,8 +587,42 @@ fn rooted_promise(h: &crate::gc::RuntimeHandle<'_>) -> *mut Promise {
     }
 }
 
+fn native_mode(mode: MicrotaskDrainMode) -> bool {
+    #[cfg(feature = "native-host-jobs")]
+    {
+        matches!(mode, MicrotaskDrainMode::NativeHost)
+    }
+    #[cfg(not(feature = "native-host-jobs"))]
+    {
+        let _ = mode;
+        false
+    }
+}
+
+/// A host checkpoint is already draining this thread's FIFO.
+#[cfg(feature = "native-host-jobs")]
+pub(super) fn native_checkpoint_active() -> bool {
+    microtask_drain_active()
+}
+
+/// HTML "is running microtasks" for the host's checkpoint bookkeeping.
+#[cfg(feature = "native-host-jobs")]
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_is_running_microtasks_v1() -> bool {
+    microtask_job_drain_active()
+}
+
 fn run_microtasks(mode: MicrotaskDrainMode) -> i32 {
     let guest_task = crate::async_context::job_domain::current().is_some();
+    #[cfg(feature = "native-host-jobs")]
+    let mode = if super::host_jobs::active() {
+        if native_checkpoint_active() {
+            return 0;
+        }
+        MicrotaskDrainMode::NativeHost
+    } else {
+        mode
+    };
     mt_profile_register();
     bump(&MT_DRAIN_COUNT);
     if matches!(
@@ -629,37 +669,39 @@ fn run_microtasks(mode: MicrotaskDrainMode) -> i32 {
     let poll_callback = matches!(mode, MicrotaskDrainMode::PollCallback);
     let foreign = !guest_task && !poll_callback && !matches!(mode, MicrotaskDrainMode::BeforeExit);
 
-    if foreign {
-        ran += crate::bun_ffi::callback::drain_threadsafe_callbacks();
-    }
+    if !native_mode(mode) {
+        if foreign {
+            ran += crate::bun_ffi::callback::drain_threadsafe_callbacks();
+        }
 
-    if !poll_callback {
-        ran += crate::async_hook_slots::drain_gc_destroy_queue();
+        if !poll_callback {
+            ran += crate::async_hook_slots::drain_gc_destroy_queue();
 
-        // FinalizationRegistry cleanup jobs recorded by any collection cycle
-        // (automatic or explicit `gc()`). This
-        // converts each job into a nextTick callback invocation, which the tick
-        // drain later in this same pump runs — matching the spec's "cleanup
-        // callbacks run as their own jobs" timing.
-        ran += crate::weakref::drain_pending_finalization_jobs();
-    }
+            // FinalizationRegistry cleanup jobs recorded by any collection cycle
+            // (automatic or explicit `gc()`). This
+            // converts each job into a nextTick callback invocation, which the tick
+            // drain later in this same pump runs — matching the spec's "cleanup
+            // callbacks run as their own jobs" timing.
+            ran += crate::weakref::drain_pending_finalization_jobs();
+        }
 
-    // Native async tokens settle only through the main-thread handoff path.
-    if foreign {
-        ran += super::native_async::js_native_async_process_pending();
-    }
+        // Native async tokens settle only through the main-thread handoff path.
+        if foreign {
+            ran += super::native_async::js_native_async_process_pending();
+        }
 
-    // Process any scheduled resolutions (simulates async completions)
-    if !guest_task {
-        ran += super::combinators::process_scheduled_resolves();
-    }
+        // Process any scheduled resolutions (simulates async completions)
+        if !guest_task {
+            ran += super::combinators::process_scheduled_resolves();
+        }
 
-    // Process diagnostics_channel publishes queued by perry/thread workers.
-    if foreign {
-        ran += crate::thread_hook_slots::diagnostics_channel_process_pending();
+        // Process diagnostics_channel publishes queued by perry/thread workers.
+        if foreign {
+            ran += crate::thread_hook_slots::diagnostics_channel_process_pending();
 
-        // Process pending thread results (from perry/thread spawn)
-        ran += crate::thread_hook_slots::js_thread_process_pending();
+            // Process pending thread results (from perry/thread spawn)
+            ran += crate::thread_hook_slots::js_thread_process_pending();
+        }
     }
 
     // Then process the task queue.
@@ -689,10 +731,15 @@ fn run_microtasks(mode: MicrotaskDrainMode) -> i32 {
         // recovers before draining further.
         landed = true;
     }
-    crate::node_submodules::diagnostics_channel_drain_uncaught();
+    if native_mode(mode) {
+        // The host owns collection policy. This validates the mutator phase only.
+        crate::gc::gc_runtime_safepoint_poll();
+    } else {
+        crate::node_submodules::diagnostics_channel_drain_uncaught();
 
-    if !poll_callback {
-        finish_gc_boundary();
+        if !poll_callback {
+            finish_gc_boundary();
+        }
     }
 
     RUNNER_BASES.with(|bases| {
@@ -836,9 +883,17 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                 js_promise_reject(unwound_trap.trap_next, exc.value());
                 *ran += 1;
             } else {
-                crate::node_submodules::diagnostics::schedule_uncaught(
-                    crate::node_submodules::diagnostics::UncaughtError::Caught(exc),
-                );
+                if native_mode(mode) {
+                    #[cfg(feature = "native-host-jobs")]
+                    super::host_jobs::report_exception(
+                        thrower.map_or(std::ptr::null(), |t| t.callback),
+                        exc.value(),
+                    );
+                } else {
+                    crate::node_submodules::diagnostics::schedule_uncaught(
+                        crate::node_submodules::diagnostics::UncaughtError::Caught(exc),
+                    );
+                }
                 *ran += 1;
             }
         }
@@ -864,7 +919,7 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
     //     while a promise/queueMicrotask/async-step callback is executing;
     //     timer and nextTick callbacks don't set it, so their re-entries
     //     keep the macrotask-boundary ticks-first ordering.
-    let ticks_allowed = !matches!(mode, MicrotaskDrainMode::PromiseJobsOnly);
+    let ticks_allowed = !native_mode(mode) && !matches!(mode, MicrotaskDrainMode::PromiseJobsOnly);
     let mid_promise_job = callback_job_running();
     let esm_checkpoint = ticks_allowed && consume_esm_eval_checkpoint();
     if esm_checkpoint {
@@ -899,6 +954,12 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
 
             match task {
                 None => break,
+                #[cfg(feature = "native-host-jobs")]
+                Some(Task::Host(job)) => {
+                    // C++ owns and traces captures; run must catch language exceptions locally.
+                    job.run();
+                    *ran += 1;
+                }
                 Some(Task::Promise(promise, value, is_fulfilled, task_context)) => {
                     count(prof, &MT_RUN_COUNT);
                     // The job's words move into its frame (a scanned root)
@@ -966,7 +1027,7 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     } else {
                         (callback, value)
                     };
-                    let result = crate::closure::js_closure_call1(
+                    let result = crate::promise::host_calls::call1(
                         callback,
                         crate::closure::plain_call_receiver(),
                         value,
@@ -1089,7 +1150,7 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     } else {
                         (callback, value)
                     };
-                    let result = crate::closure::js_closure_call1(
+                    let result = crate::promise::host_calls::call1(
                         callback,
                         crate::closure::plain_call_receiver(),
                         value,
@@ -1144,7 +1205,7 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
                     let entered = tls.enter_job_context(context);
                     crate::async_hook_slots::before_scheduled(async_id, trigger_async_id, resource);
                     // `before` can run JS: the callback is read from the frame.
-                    crate::closure::js_closure_call0(
+                    crate::promise::host_calls::call0(
                         tls.job(|j| j.callback),
                         crate::closure::plain_call_receiver(),
                     );
@@ -1450,6 +1511,15 @@ fn call_async_step_direct(
     value: f64,
     is_error_bits: f64,
 ) -> f64 {
+    #[cfg(feature = "native-host-jobs")]
+    if super::host_jobs::active() {
+        return crate::promise::host_calls::call2(
+            step_closure,
+            crate::closure::plain_call_receiver(),
+            value,
+            is_error_bits,
+        );
+    }
     // Task::AsyncStep is only enqueued by Perry's async/await lowering.
     // Its closure is the compiler-generated two-argument state-machine
     // step (`__step(value, is_error)`), never a bound method/rest wrapper.

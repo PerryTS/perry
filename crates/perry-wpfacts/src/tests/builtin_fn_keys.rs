@@ -190,12 +190,21 @@ fn twin_define_property_unknown_key() {
     );
 }
 
+/// G3: a named accessor define writes `cache` alone (rule D3, ECMA-262
+/// 10.1.6.3) and installs its getter under `cache`: the read sees what the
+/// getter returns (the Array literal) beside the Box, so it may be proven,
+/// but never without the getter's value (STR2J).
 #[test]
 fn twin_define_property_accessor() {
-    twin(
-        "G3",
-        "Object.defineProperty(node, \"cache\", { get() { return [1]; } });\n",
-        READ,
+    let src = format!(
+        "{BOX}{NODES}Object.defineProperty(node, \"cache\", {{ get() {{ return [1]; }} }});\n{READ} // SITE-G3\n"
+    );
+    let pf = facts(&src);
+    assert!(
+        unproven(&pf, &src, "// SITE-G3", "n")
+            || !proven_wrong(&pf, &src, "// SITE-G3", "n", "[lit#"),
+        "G3: {}",
+        verdicts(&pf, &src, "// SITE-G3", "n")
     );
 }
 

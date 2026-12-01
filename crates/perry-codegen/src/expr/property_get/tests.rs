@@ -64,6 +64,7 @@ fn ir_opts(debug_locations: bool, module_source: Option<&str>) -> CompileOptions
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         program_has_worker: false,
         program_has_thread_agents: false,
         needs_stdlib: false,

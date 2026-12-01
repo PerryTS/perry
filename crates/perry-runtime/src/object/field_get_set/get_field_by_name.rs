@@ -62,6 +62,10 @@ pub extern "C" fn js_object_get_field_by_name(
     obj: *const ObjectHeader,
     key: *const crate::StringHeader,
 ) -> JSValue {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::get(obj, key) {
+        return value;
+    }
     let receiver_bits = obj as u64;
     let receiver = JSValue::from_bits(receiver_bits);
     if receiver.is_bool() || receiver.is_bigint() {
@@ -516,6 +520,13 @@ pub(crate) fn get_field_by_name_after_site_miss(
     obj: *const ObjectHeader,
     key: *const crate::StringHeader,
 ) -> JSValue {
+    // Compiled property sites enter here after their shape probes decline.
+    // A native exotic's Get is authoritative even on this optimized miss path;
+    // reading its ordinary backing would skip the live outer and its policy.
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::get(obj, key) {
+        return value;
+    }
     if let Some(value) = unsafe { super::super::native_get::try_settled_get_by_name(obj, key) } {
         return value;
     }
@@ -974,7 +985,15 @@ fn get_field_by_name_past_data_probe(
             {
                 let boxed = f64::from_bits(JSValue::pointer(obj as *const u8).bits());
                 if crate::promise::subclass_backing_promise(boxed).is_some() {
-                    if let Some(m) = crate::promise::promise_proto_method(name) {
+                    #[cfg(feature = "native-host-objects")]
+                    let method = if crate::gc::host_active() {
+                        Some(super::super::global_this::host_promise_intrinsics::property(boxed, name))
+                    } else {
+                        crate::promise::promise_proto_method(name)
+                    };
+                    #[cfg(not(feature = "native-host-objects"))]
+                    let method = crate::promise::promise_proto_method(name);
+                    if let Some(m) = method {
                         return JSValue::from_bits(m.to_bits());
                     }
                 }
@@ -1748,6 +1767,16 @@ fn get_field_by_name_past_data_probe(
                         let name_len = (*key).byte_len as usize;
                         let name_bytes = std::slice::from_raw_parts(name_ptr, name_len);
                         let prop = std::str::from_utf8_unchecked(name_bytes);
+                        #[cfg(feature = "native-host-objects")]
+                        if crate::gc::host_active() {
+                            return JSValue::from_bits(
+                                super::super::global_this::host_promise_intrinsics::property(
+                                    crate::value::js_nanbox_pointer(raw as i64),
+                                    prop,
+                                )
+                                .to_bits(),
+                            );
+                        }
                         // #5142: a user-attached own expando (`p.status = …`,
                         // `Object.assign(p, …)`) wins over the inherited
                         // prototype method. @tanstack/query-core's

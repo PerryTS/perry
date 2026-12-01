@@ -1,0 +1,1 @@
+{"format":"host-surface-v1","provider":"test-dom2","build":"fixture","targets":["native-browser"],"extends":[{"provider":"perry-realm","objects":["%Global%"]}],"binding":{"abi":"perry-extern-c","kind":"symbol"},"objects":[],"globals":[{"key":"document","kind":"data","attributes":5,"type":"null"}]}

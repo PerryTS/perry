@@ -1235,11 +1235,11 @@ fn constfn_lane_past_word_zero_is_identity_and_deprecates() {
 fn family_index_write_keeps_the_enum_facts_byte() {
     let mut record = ShapeRecord::new(0, 0, 0, 0, ShapeObjectKind::Ordinary, 0);
     record.set_enum_facts(0x5a);
-    record.set_family_desc_index_plus_one(0x00ab_cdef);
+    record.set_family_desc_index_plus_one(0x002b_cdef);
     assert_eq!(record.enum_facts(), 0x5a);
-    assert_eq!(record.family_desc_index_plus_one(), 0x00ab_cdef);
+    assert_eq!(record.family_desc_index_plus_one(), 0x002b_cdef);
     record.set_enum_facts(0);
-    assert_eq!(record.family_desc_index_plus_one(), 0x00ab_cdef);
+    assert_eq!(record.family_desc_index_plus_one(), 0x002b_cdef);
     record.set_enum_facts(0xff);
     record.set_family_desc_index_plus_one(1);
     assert_eq!(
@@ -1252,5 +1252,61 @@ fn family_index_write_keeps_the_enum_facts_byte() {
 #[should_panic(expected = "family descriptor index out of range")]
 fn family_index_write_asserts_its_range() {
     let mut record = ShapeRecord::new(0, 0, 0, 0, ShapeObjectKind::Ordinary, 0);
-    record.set_family_desc_index_plus_one(1 << 24);
+    record.set_family_desc_index_plus_one(1 << 23);
+}
+
+/// The symbol-absence bit shares `family_and_enum` with the family index and
+/// the ENUM facts byte; neither writer clears it, and it clears neither.
+#[test]
+fn symbol_absence_survives_family_and_enum_writes() {
+    let mut record = ShapeRecord::new(0, 0, 0, 0, ShapeObjectKind::Ordinary, 0);
+    record.refresh_symbol_presence();
+    assert!(
+        record.proves_no_symbols(),
+        "the keyless ordinary list names no symbol"
+    );
+    record.set_enum_facts(0xff);
+    record.set_family_desc_index_plus_one(FAMILY_DESC_INDEX_MASK);
+    assert!(record.proves_no_symbols());
+    assert_eq!(
+        (record.enum_facts(), record.family_desc_index_plus_one()),
+        (0xff, FAMILY_DESC_INDEX_MASK)
+    );
+    record.set_enum_facts(0);
+    record.set_family_desc_index_plus_one(0);
+    assert!(record.proves_no_symbols());
+}
+
+/// An embedder kind past the shared codes uses the kind's high bit; every
+/// other field of the word stays independent of it.
+#[cfg(feature = "native-host-objects")]
+#[test]
+fn native_host_kind_uses_the_high_kind_bit() {
+    let kind = ShapeObjectKind::NativeHost;
+    assert_eq!(kind.code(), 16);
+    assert!(kind.code() as u32 <= RECORD_KIND_MAX_CODE);
+    let mut r = ShapeRecord::new(0x1000, 1, 1, 0, kind, 0)
+        .with_summary(crate::object::key_attrs::SUMMARY_KEY_BITS);
+    assert_eq!(r.object_kind(), kind);
+    assert!(r.kind_is(kind));
+    assert!(!r.kind_is(ShapeObjectKind::Ordinary));
+    assert!(!r.admits_plain_birth(1));
+    for births in [0, 7, 8, 15, u32::MAX] {
+        r.set_tracked_births(births);
+        assert_eq!(r.tracked_births(), births.min(15));
+        assert_eq!(r.object_kind(), kind, "birth count overlaps kind");
+    }
+    assert_eq!(r.summary(), crate::object::key_attrs::SUMMARY_KEY_BITS);
+    let ordinary = ShapeRecord::new(0x1000, 1, 1, 0, ShapeObjectKind::Ordinary, 0);
+    assert!(!r.same_kind_as(&ordinary));
+    assert!(!r.facts_match(0x1000, 1, 1, 0, ShapeObjectKind::Ordinary, 0));
+    assert_ne!(
+        facts_key(0x1000, 1, 1, 0, kind, 0),
+        facts_key(0x1000, 1, 1, 0, ShapeObjectKind::Ordinary, 0)
+    );
+    assert_eq!(snap_image_kind_of_code(16), kind);
+    assert_eq!(
+        snap_image_kind_of_code(15),
+        ShapeObjectKind::OrdinaryIndexed
+    );
 }

@@ -54,7 +54,13 @@ pub(super) struct CountingContext {
 
 impl CountingContext {
     pub(super) fn new(inner: *mut c_void, visit: EdgeCallback) -> Self {
-        Self { inner, visit, edges: 0, seen: HashSet::new(), sources: Vec::new() }
+        Self {
+            inner,
+            visit,
+            edges: 0,
+            seen: HashSet::new(),
+            sources: Vec::new(),
+        }
     }
 
     /// Close the current source under `name`. Sources without edges are
@@ -156,9 +162,21 @@ mod tests {
         assert_eq!(
             last_walk_for_tests(),
             vec![
-                RootWalkSource { name: "first", edges: 3, distinct: 2 },
-                RootWalkSource { name: "empty", edges: 0, distinct: 0 },
-                RootWalkSource { name: "second", edges: 1, distinct: 1 },
+                RootWalkSource {
+                    name: "first",
+                    edges: 3,
+                    distinct: 2
+                },
+                RootWalkSource {
+                    name: "empty",
+                    edges: 0,
+                    distinct: 0
+                },
+                RootWalkSource {
+                    name: "second",
+                    edges: 1,
+                    distinct: 1
+                },
             ]
         );
         let mut rows = [PerryRootWalkSourceV1 {
@@ -172,7 +190,10 @@ mod tests {
         let name = unsafe { std::slice::from_raw_parts(rows[0].name, rows[0].name_len) };
         assert_eq!(name, b"first");
         assert_eq!((rows[0].edges, rows[0].distinct), (3, 2));
-        assert_eq!(unsafe { perry_gc_root_walk_sources_v1(std::ptr::null_mut(), 0) }, 3);
+        assert_eq!(
+            unsafe { perry_gc_root_walk_sources_v1(std::ptr::null_mut(), 0) },
+            3
+        );
     }
 
     #[test]

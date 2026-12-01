@@ -17,6 +17,8 @@ pub fn scan_promise_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
         let mut q = q.borrow_mut();
         for entry in q.iter_mut() {
             match entry {
+                #[cfg(feature = "native-host-jobs")]
+                Task::Host(_) => {}
                 Task::Promise(promise_ptr, value, _, context) => {
                     visitor.visit_raw_mut_ptr_slot(promise_ptr);
                     visitor.visit_nanbox_f64_slot(value);
@@ -221,6 +223,8 @@ fn scan_task_step(
         _ => {}
     }
     match task {
+        #[cfg(feature = "native-host-jobs")]
+        Task::Host(_) => true,
         Task::Promise(promise_ptr, value, _, context) => {
             scan_task_slot_promise(promise_ptr, value, context, visitor, state, remaining)
         }
@@ -755,4 +759,73 @@ extern "C" fn with_resolvers_reject_handler(
     let promise_ptr = (f64::to_bits(promise_box) & crate::value::POINTER_MASK) as *mut Promise;
     js_promise_reject(promise_ptr, value);
     f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+/// A cancellation snapshot is outside TASK_QUEUE while native releases can GC.
+/// Preserve exactly the same typed fields as the registered queue scanner.
+#[cfg(feature = "native-host-jobs")]
+pub(super) fn root_pending_tasks(
+    scope: &crate::gc::RuntimeHandleScope,
+    tasks: &std::collections::VecDeque<Task>,
+) {
+    for task in tasks {
+        match task {
+            Task::Host(_) => {} // Opaque C++ contexts own their Persistent captures.
+            Task::Promise(promise, value, _, context) => {
+                scope.root_raw_mut_ptr(*promise);
+                scope.root_nanbox_f64(*value);
+                crate::async_context::root_snapshot(scope, context);
+            }
+            Task::PromiseAll(state, value, _, context) => {
+                scope.root_raw_mut_ptr(state.result_promise);
+                scope.root_raw_mut_ptr(state.results_arr);
+                scope.root_raw_mut_ptr(state.state_arr);
+                scope.root_nanbox_f64(*value);
+                crate::async_context::root_snapshot(scope, context);
+            }
+            Task::Inline(callback, value, next, _, context)
+            | Task::AsyncStep(callback, value, next, _, context, _, _, _) => {
+                scope.root_raw_const_ptr(*callback);
+                scope.root_nanbox_f64(*value);
+                scope.root_raw_mut_ptr(*next);
+                crate::async_context::root_snapshot(scope, context);
+            }
+            Task::Microtask {
+                callback,
+                context,
+                resource,
+                ..
+            } => {
+                scope.root_raw_const_ptr(*callback);
+                scope.root_nanbox_f64(*resource);
+                crate::async_context::root_snapshot(scope, context);
+            }
+            Task::Adopt {
+                inner,
+                outer,
+                context,
+                ..
+            } => {
+                scope.root_raw_mut_ptr(*outer);
+                scope.root_nanbox_f64(*inner);
+                crate::async_context::root_snapshot(scope, context);
+            }
+        }
+        let token = match task {
+            Task::Microtask { async_id, .. }
+            | Task::AsyncStep(_, _, _, _, _, _, async_id, _)
+            | Task::Adopt { async_id, .. } => Some(*async_id),
+            _ => None,
+        };
+        if let Some(state) = token.and_then(crate::async_hooks::resource_state::get) {
+            scope.root_raw_mut_ptr(state);
+        }
+    }
+}
+
+// Exact current runtime endpoints and their real allocation capture layouts.
+#[cfg(feature = "native-host-jobs")]
+pub(crate) fn native_promise_internal_shape(code: *const u8, captures: u32) -> bool {
+    (code == with_resolvers_resolve_handler as *const u8 && matches!(captures, 1))
+        || (code == with_resolvers_reject_handler as *const u8 && matches!(captures, 1))
 }

@@ -28,7 +28,7 @@ pub use attr_variants::{
 };
 pub use fast_paths::js_object_set_field_by_name_transition_fast;
 pub(crate) use fast_paths::{
-    add_absent_key_to_null_proto_object, leaf_key_add,
+    add_absent_key_to_null_proto_object, leaf_key_add, leaf_key_add_verdict, LeafKeyAdd,
     object_set_field_by_name_transition_chain_proven_value,
     object_set_field_by_name_transition_only_fast_value, try_existing_own_data_overwrite,
     try_existing_own_data_overwrite_by_content, try_readd_stable_tombstone,
@@ -48,6 +48,21 @@ pub extern "C" fn js_object_set_field_by_name(
     key: *const crate::StringHeader,
     value: f64,
 ) {
+    // This entry is the strict [[Set]] for every receiver (an ordinary
+    // object's rejected write throws below, #615); compiled code with a
+    // source strictness calls `js_put_value_set`, whose host hook takes it.
+    #[cfg(feature = "native-host-objects")]
+    if let Some(target) = crate::object::host_objects::boxed_native_object(obj) {
+        crate::object::host_mutation::assign(
+            target,
+            crate::value::js_nanbox_string(key as i64),
+            value,
+            target,
+            true,
+        );
+        return;
+    }
+
     // Census builds: a store on the realm global names its key (§2.10.13).
     #[cfg(perry_gc_instruments)]
     let _gkey =

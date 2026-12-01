@@ -1,4 +1,4 @@
-//! DYNP2 step 3 (ENUM PR1, PR2): the record's ENUM facts byte and the paths that
+//! DYNP2 step 3 (ENUM PR1, PR2, PR3): the record's ENUM facts byte and the paths that
 //! read it.
 use super::*;
 
@@ -58,6 +58,12 @@ fn enum_facts_are_minted_with_the_record_and_follow_attribute_changes() {
         assert_eq!(k0 as u64, record.keys());
         assert_eq!(n, 3);
         assert_eq!(fact as u32, (*obj).parent_class_id);
+        // R4: key position `i` is inline slot `i` (EF_SLOTS, no accessor).
+        assert_ne!(fact & FACT_SLOTS, 0);
+        assert_eq!((fact >> 32) & (FACT_N_LIMIT - 1), 3);
+        for i in 0..3u32 {
+            assert_eq!(crate::layout_slot::slot_get(obj, i), f64::from(i).to_bits());
+        }
         // A non-enumerable key publishes a new record with its own byte.
         crate::object::set_property_attrs(
             obj as usize,
@@ -179,6 +185,11 @@ fn a_non_enumerable_key_masks_the_in_place_keys() {
         assert_eq!(k0 as u64, record.keys());
         assert_eq!(n, 3);
         assert_ne!(fact & FACT_MASKED, 0);
+        assert_ne!(
+            fact & FACT_SLOTS,
+            0,
+            "a masked fact of a slot record reads by position"
+        );
         assert!(!fact_is_table(fact));
         assert_eq!(
             mask & ((1 << MASK_OFFSET_SHIFT) - 1),
@@ -202,5 +213,42 @@ fn a_non_enumerable_key_masks_the_in_place_keys() {
         // A delete moves the word: the masked fact no longer answers.
         crate::object::js_object_delete_field(obj, key(b"efm_c"));
         assert!(!key_live_by_fact(bits, kc, 2, fact));
+    }
+}
+
+/// R4 reads `o[k]` from slot `i` with no test of the slot word: a slot of a
+/// visited key holds the hole only after a delete, and a delete takes the
+/// receiver off the fact's word for good (the first delete moves it; later
+/// ones may keep the new word, never return to the fact's). 17 keys take
+/// every delete lane: the tombstone publish and, at the last live key, the
+/// stable-tombstone squeeze.
+#[test]
+fn a_delete_moves_the_word_of_a_slots_fact() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let names: Vec<String> = (0..17).map(|i| format!("ew{i}")).collect();
+        let packed = names.join("\0");
+        let obj = crate::object::js_object_alloc_with_shape(
+            0x0E4F_0003,
+            17,
+            packed.as_ptr(),
+            packed.len() as u32,
+        );
+        for (i, n) in names.iter().enumerate() {
+            crate::object::js_object_set_field_by_name(obj, key(n.as_bytes()), i as f64);
+        }
+        let record = crate::object::shapes::object_shape_record(obj).expect("a record");
+        let (_, fact, n) = keys_in_place(obj, record).expect("in place");
+        assert_eq!(n, 17);
+        assert_ne!(fact & FACT_SLOTS, 0);
+        for n in &names {
+            crate::object::js_object_delete_field(obj, key(n.as_bytes()));
+            assert_ne!(
+                (*obj).parent_class_id,
+                fact as u32,
+                "after delete {n} the receiver is on the fact's word"
+            );
+        }
     }
 }

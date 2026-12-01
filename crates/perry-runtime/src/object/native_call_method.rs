@@ -15,6 +15,8 @@ mod common_methods;
 pub(crate) use common_methods::call_function_with_explicit_this;
 mod disposal;
 mod function_shape;
+#[cfg(feature = "native-host-objects")]
+mod host_method_fallback;
 pub(crate) use compiled_target::compiled_target_call;
 pub(crate) use function_shape::run_function_intrinsic;
 mod handle_methods;
@@ -1400,6 +1402,20 @@ unsafe fn native_call_method_tower_keyed(
         );
     }
 
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active()
+        && super::global_this::host_error_intrinsics::owned_error(object()).is_some()
+    {
+        let method = root_scope.root_nanbox_f64(
+            super::global_this::host_error_intrinsics::property(object(), method_name),
+        );
+        let args = refreshed_args();
+        return match super::host_global::invoke_function(method.get_nanbox_f64(), object(), &args) {
+            Ok(value) => value,
+            Err(reason) => crate::exception::throw_open(reason),
+        };
+    }
+
     // An explicit `Object.setPrototypeOf(instance, proto)` replaces the
     // instance's class prototype. Resolve a method value through ordinary
     // property lookup before any class/native dispatch: that lookup preserves
@@ -2487,7 +2503,18 @@ unsafe fn native_call_method_tower_keyed(
     // that codegen dispatches straight through `js_native_call_method`.)
     if jsval().is_pointer() && matches!(method_name, "then" | "catch" | "finally") {
         if crate::promise::subclass_backing_promise(object()).is_some() {
-            if let Some(m) = crate::promise::promise_proto_method(method_name) {
+            #[cfg(feature = "native-host-objects")]
+            let method = if crate::gc::host_active() {
+                Some(crate::object::global_this::host_promise_intrinsics::property(
+                    object(),
+                    method_name,
+                ))
+            } else {
+                crate::promise::promise_proto_method(method_name)
+            };
+            #[cfg(not(feature = "native-host-objects"))]
+            let method = crate::promise::promise_proto_method(method_name);
+            if let Some(m) = method {
                 let args = refreshed_args();
                 return crate::closure::native_call_value_this(
                     m,
@@ -2539,6 +2566,10 @@ unsafe fn native_call_method_tower_keyed(
         }
     }
 
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = host_method_fallback::call(object(), method_name, refreshed_args) {
+        return value;
+    }
     crate::object::class_registry::report_dispatch_miss(
         "call-method (no method/field/proto match)",
         object(),

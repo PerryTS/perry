@@ -971,7 +971,9 @@ impl PartialEq for ShapeDescriptor {
 
 impl Eq for ShapeDescriptor {}
 
-perry_abi::define_shape_object_kind!(pub(crate));
+// Embedder kinds (perry-abi `extra`): NativeHost is ObjectHeader storage whose internal
+// methods a traced native peer supplies (`host_objects`); never admitted by shape alone.
+perry_abi::define_shape_object_kind!(pub(crate), extra { #[cfg(feature = "native-host-objects")] NativeHost = 16 });
 
 struct ShapeTableInner {
     /// Slot indices of OWNED keys arrays, keyed by heap address. A canonical

@@ -221,6 +221,43 @@ fn spread_with_later_keys_is_born_wide_enough_to_hold_them() {
     }
 }
 
+/// `s = {...g, x}` then `v = {...g}; v.x = 7` (NXJSON1): both copies start on
+/// `g`'s layout word, so the key-add edge `s` learns for `x` is the one `v`
+/// takes. The edge names `x`'s slot inline only if every object of that word
+/// has room for it: `v` reads `x` back, not the word past its allocation. The
+/// same for a source whose last keys are spilled.
+#[test]
+fn spread_tail_room_is_part_of_the_copy_layout_bound() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _suppress = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let set = |value: f64, name: &str, v: f64| {
+            js_object_set_field_by_name(receiver(value), key_ptr(name), v);
+        };
+        let inline_source = object_of(&keyed("room_inline_", 2));
+        let spilled = js_object_alloc_plain(2);
+        for i in 0..3 {
+            let name = format!("room_spilled_{i}");
+            js_object_set_field_by_name(spilled, key_ptr(&name), i as f64);
+        }
+        let spilled_source = crate::value::js_nanbox_pointer(spilled as i64);
+        for (source, x) in [
+            (inline_source, "room_inline_x"),
+            (spilled_source, "room_spilled_x"),
+        ] {
+            let wide = js_object_spread_fresh_leading(empty_prefix(), source, 2);
+            set(wide, x, 1.0);
+            let narrow = js_object_spread_fresh_leading(empty_prefix(), source, 0);
+            set(narrow, x, 7.0);
+            for (copy, value) in [(wide, 1.0), (narrow, 7.0)] {
+                let object = receiver(copy);
+                assert!(object_live_slot_count(object) <= object_inline_capacity(object));
+                assert_eq!(get(copy, x), value);
+            }
+        }
+    }
+}
+
 /// `Object.assign({}, src)`: the fresh target is born at the source's key
 /// count, so the copy spills nothing; a source the shape does not answer for
 /// (a number) gets the empty literal's width and copies nothing.

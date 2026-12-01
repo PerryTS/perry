@@ -124,18 +124,31 @@ pub(crate) unsafe fn default_species_is_certain(original: f64) -> bool {
 /// constructor, returning `Default` for the intrinsic / undefined case and
 /// `Custom(S)` for a usable user constructor. Throws on a non-constructor
 /// species; propagates any user getter exception.
-unsafe fn resolve_species(original: f64) -> SpeciesChoice {
+unsafe fn resolve_species(original: f64, method_owner: Option<f64>) -> SpeciesChoice {
     // ECMA-262 §23.1.5.1: only arrays consult `constructor`; a non-array
     // receiver (the generic `.call(arrayLike)` form) always gets a plain array.
     if crate::value::js_is_truthy(crate::array::js_array_is_array(original)) == 0 {
         return SpeciesChoice::Default;
     }
-    if default_species_is_certain(original) {
+    #[cfg(feature = "native-host-objects")]
+    let native = crate::gc::host_active();
+    #[cfg(not(feature = "native-host-objects"))]
+    let native = false;
+    // A native realm has its own intrinsic Array; the certain-default proof
+    // names this runtime's realm, so a native realm always reads `constructor`.
+    if !native && default_species_is_certain(original) {
         return SpeciesChoice::Default;
     }
     // step 3: C = Get(O, "constructor"). step 5: if Type(C) is Object,
     // C = Get(C, @@species); a null species → undefined.
     let mut c = read_constructor(original);
+    #[cfg(feature = "native-host-objects")]
+    if native {
+        if let Some(choice) = native_foreign_intrinsic_array(&mut c, method_owner) {
+            return choice;
+        }
+    }
+    let _ = method_owner;
     if is_object_value(c) {
         let s = get_species(c);
         c = if s.to_bits() == TAG_NULL {
@@ -150,7 +163,15 @@ unsafe fn resolve_species(original: f64) -> SpeciesChoice {
     }
     // Fast path: the intrinsic Array constructor → plain allocation
     // (observationally identical to Construct(%Array%, « len »)).
-    if c.to_bits() == intrinsic_array().to_bits() {
+    let intrinsic = if native {
+        matches!(
+            crate::object::constructor_identity(c),
+            Some(crate::object::BuiltinConstructorIdentity::Array)
+        )
+    } else {
+        c.to_bits() == intrinsic_array().to_bits()
+    };
+    if intrinsic {
         return SpeciesChoice::Default;
     }
     // step 7: a non-constructor (number/string/null/non-callable) → TypeError.
@@ -158,6 +179,34 @@ unsafe fn resolve_species(original: f64) -> SpeciesChoice {
         throw_not_constructor();
     }
     SpeciesChoice::Custom(c)
+}
+
+/// ArraySpeciesCreate step 4: a foreign realm's intrinsic Array is discarded
+/// before `@@species` is read. Both realms come from the immutable allocation
+/// metadata of the constructor and of the active method (its real creation
+/// realm), never from a mutable global or a guessed caller realm.
+#[cfg(feature = "native-host-objects")]
+fn native_foreign_intrinsic_array(c: &mut f64, method_owner: Option<f64>) -> Option<SpeciesChoice> {
+    let method_owner = method_owner?;
+    if !matches!(
+        crate::object::constructor_identity(*c),
+        Some(crate::object::BuiltinConstructorIdentity::Array)
+    ) {
+        return None;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let constructor = scope.root_nanbox_f64(*c);
+    let method_owner = scope.root_nanbox_f64(method_owner);
+    let prototype = crate::object::global_this::host_core_intrinsics::intrinsic_default_prototype;
+    let constructor_realm = scope.root_nanbox_f64(prototype(constructor.get_nanbox_f64(), 2).unwrap_or_else(
+        || crate::object::throw_object_type_error(b"Array constructor lacks creation-realm metadata"),
+    ));
+    let method_realm = prototype(method_owner.get_nanbox_f64(), 2).unwrap_or_else(|| {
+        crate::object::throw_object_type_error(b"Array method lacks creation-realm metadata")
+    });
+    // The provider can allocate: hand the caller the current constructor word.
+    *c = constructor.get_nanbox_f64();
+    (constructor_realm.get_nanbox_u64() != method_realm.to_bits()).then_some(SpeciesChoice::Default)
 }
 
 #[cold]
@@ -192,7 +241,27 @@ pub(crate) unsafe fn array_species_create_with_capacity(
     length: usize,
     capacity_hint: u32,
 ) -> (f64, bool) {
-    match resolve_species(original) {
+    array_species_create_in_realm_impl(original, length, capacity_hint, None)
+}
+
+/// Native extracted methods carry their actual function owner into the shared
+/// species algorithm so its cross-realm intrinsic-Array rule is observable.
+#[cfg(feature = "native-host-objects")]
+pub(crate) unsafe fn array_species_create_in_realm(
+    original: f64,
+    length: usize,
+    method_owner: f64,
+) -> f64 {
+    array_species_create_in_realm_impl(original, length, 0, Some(method_owner)).0
+}
+
+unsafe fn array_species_create_in_realm_impl(
+    original: f64,
+    length: usize,
+    capacity_hint: u32,
+    method_owner: Option<f64>,
+) -> (f64, bool) {
+    match resolve_species(original, method_owner) {
         SpeciesChoice::Default => {
             let out = default_species_array(length, capacity_hint);
             (

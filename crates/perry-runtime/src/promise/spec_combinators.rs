@@ -186,7 +186,7 @@ pub(super) fn new_promise_capability(c: f64) -> Capability {
 
     // Fast path: the intrinsic `Promise` constructor. Build a native capability
     // directly (the generic construct path does not model `new Promise`).
-    if is_default_promise_constructor(ctor_h.get_nanbox_f64()) {
+    if use_standalone_default_fast_path(ctor_h.get_nanbox_f64()) {
         let promise_h = scope.root_nanbox_f64(boxed_ptr(js_promise_new()));
         // `make_resolving_functions` allocates a guard array and two closures,
         // and their `length` 1 comes with the function kind (#10521).
@@ -242,7 +242,21 @@ pub(super) fn new_promise_capability(c: f64) -> Capability {
     }
 }
 
+/// A native realm builds its capabilities by actual construction, which keeps
+/// the creation-realm prototype and the executor/notification order.
+fn use_standalone_default_fast_path(c: f64) -> bool {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return false;
+    }
+    is_default_promise_constructor(c)
+}
+
 pub(super) fn is_default_promise_constructor(c: f64) -> bool {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return crate::object::global_this::host_promise_intrinsics::is_constructor(c);
+    }
     let promise_ctor = crate::object::builtin_constructor_value("Promise");
     !is_undef(promise_ctor) && promise_ctor.to_bits() == c.to_bits()
 }
@@ -277,7 +291,7 @@ fn call_with_this(func: f64, this_arg: f64, args: &[f64]) -> Result<f64, crate::
     };
     let this = crate::closure::JsThis::from_f64(this_arg);
     crate::exception::catch_thrown(|| unsafe {
-        crate::closure::native_call_value_this(func, this, ptr, len)
+        crate::promise::host_calls::call_value_this(func, this, ptr, len)
     })
 }
 
@@ -289,7 +303,7 @@ fn invoke_then(obj: f64, args: &[f64]) -> Result<f64, f64> {
         (args.as_ptr(), args.len())
     };
     combinator_catch_js(|| unsafe {
-        crate::object::js_native_call_method(obj, b"then".as_ptr() as *const i8, 4, ptr, len)
+        crate::promise::host_calls::call_method(obj, b"then".as_ptr() as *const i8, 4, ptr, len)
     })
 }
 
@@ -744,7 +758,7 @@ fn perform(
     // optimisation — re-reading `globalThis.Promise` per element would be the
     // less faithful thing to do.
     let fast_arm = kind == CombinatorKind::All
-        && is_default_promise_constructor(ctor_h.get_nanbox_f64())
+        && use_standalone_default_fast_path(ctor_h.get_nanbox_f64())
         && is_intrinsic_promise_resolve(resolve_fn_h.get_nanbox_f64());
     // Only a BOOLEAN is hoisted. The capability's reject function is a GC
     // object; caching its raw address across the per-element loop (which
@@ -1061,7 +1075,7 @@ pub extern "C" fn js_promise_reject_spec(this_ctor: f64, reason: f64) -> f64 {
     let ctor_h = scope.root_nanbox_f64(this_ctor);
     let reason_h = scope.root_nanbox_f64(reason);
     // Default `Promise`: the optimized native rejected-promise path.
-    if is_default_promise_constructor(ctor_h.get_nanbox_f64()) {
+    if use_standalone_default_fast_path(ctor_h.get_nanbox_f64()) {
         let p = crate::promise::js_promise_rejected(reason_h.get_nanbox_f64());
         return js_nanbox_pointer(p as i64);
     }
@@ -1096,7 +1110,7 @@ pub extern "C" fn js_promise_resolve_spec(this_ctor: f64, value: f64) -> f64 {
     // identity AND assimilates thenables (object-literal `then`), which the
     // generic capability path below would not (its resolve just stores the
     // value). The per-element resolve of the combinators routes through here.
-    if is_default_promise_constructor(ctor_h.get_nanbox_f64()) {
+    if use_standalone_default_fast_path(ctor_h.get_nanbox_f64()) {
         let p = crate::promise::js_promise_resolved(value_h.get_nanbox_f64());
         return js_nanbox_pointer(p as i64);
     }
@@ -1131,7 +1145,7 @@ pub extern "C" fn js_promise_with_resolvers_spec(this_ctor: f64) -> f64 {
     // allocation they are stored into.
     let scope = crate::gc::RuntimeHandleScope::new();
     let ctor_h = scope.root_nanbox_f64(this_ctor);
-    if is_default_promise_constructor(ctor_h.get_nanbox_f64()) {
+    if use_standalone_default_fast_path(ctor_h.get_nanbox_f64()) {
         let obj = crate::promise::js_promise_with_resolvers();
         return js_nanbox_pointer(obj as i64);
     }
@@ -1163,7 +1177,7 @@ pub extern "C" fn js_promise_try_spec(this_ctor: f64, callback: f64, rest: f64) 
     }
     // Default `Promise`: keep the optimized native path (synchronous call +
     // resolve/reject), which also assimilates a thenable return value.
-    if is_default_promise_constructor(ctor_h.get_nanbox_f64()) {
+    if use_standalone_default_fast_path(ctor_h.get_nanbox_f64()) {
         let rest_v = JSValue::from_bits(rest_h.get_nanbox_f64().to_bits());
         let rest_ptr = if rest_v.is_pointer() {
             rest_v.as_pointer::<crate::array::ArrayHeader>()
@@ -1343,7 +1357,7 @@ mod fast_arm_tests {
     ) -> f64 {
         let v = crate::closure::js_closure_get_capture_f64(closure, 0);
         unsafe {
-            crate::closure::js_native_call_value(
+            crate::promise::host_calls::call_value_this(
                 on_fulfilled,
                 crate::closure::plain_call_receiver(),
                 [v].as_ptr(),
@@ -1478,4 +1492,14 @@ mod fast_arm_tests {
         assert!(attachable_native_promise(js_nanbox_pointer(0x40001)).is_none());
         assert!(attachable_native_promise(array_of(&[1.0])).is_none());
     }
+}
+
+// Exact current runtime endpoints and their real allocation capture layouts.
+#[cfg(feature = "native-host-jobs")]
+pub(crate) fn native_promise_internal_shape(code: *const u8, captures: u32) -> bool {
+    (code == capability_executor_fn as *const u8 && matches!(captures, 1))
+        || (code == all_resolve_element_fn as *const u8 && matches!(captures, 6))
+        || (code == settled_fulfill_element_fn as *const u8 && matches!(captures, 6))
+        || (code == settled_reject_element_fn as *const u8 && matches!(captures, 6))
+        || (code == any_reject_element_fn as *const u8 && matches!(captures, 6))
 }

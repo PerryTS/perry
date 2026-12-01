@@ -299,6 +299,7 @@ mod function_family_birth;
 pub mod layout_desc;
 pub(crate) mod native_instance_layout;
 pub(crate) use shapes::layout_probe;
+pub(crate) use shapes::shapes_store::key_add_edge;
 #[cfg(test)]
 mod layout_desc_tests;
 pub mod runtime_layouts;
@@ -1556,6 +1557,7 @@ fn transition_cache_insert(
     if target_len != 0 {
         shape_carriers::note_shape_id(target_shape_id);
         shapes::note_last_key_parent(target_shape_id, prev_shape_id);
+        unsafe { key_add_edge::publish(prev_shape_id, interned_key, target_shape_id) };
     }
     if !array_tail_owner.is_null() {
         array_tail_transition::record_numeric_tail_transition(
@@ -2020,3 +2022,31 @@ pub(crate) use field_get_set::{
 pub(crate) use native_call_method::namespace_override_depth;
 #[cfg(any(test, target_os = "wasi"))]
 pub(crate) use native_call_method::namespace_override_restore_depth;
+
+// Optional native exotic receivers (embedder host heap). These modules retain only
+// callback code pointers; managed state lives in ordinary object/closure fields or
+// in the traced native peer.
+#[cfg(feature = "native-host-objects")]
+mod shapes_native_host;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_objects;
+#[cfg(feature = "native-host-objects")]
+pub use host_objects::*;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_mutation;
+#[cfg(feature = "native-host-objects")]
+pub use host_mutation::*;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_structure;
+#[cfg(feature = "native-host-objects")]
+pub use host_structure::*;
+#[cfg(feature = "native-host-objects")]
+mod host_functions;
+#[cfg(feature = "native-host-objects")]
+mod host_ordinary_prototype;
+#[cfg(feature = "native-host-objects")]
+pub use host_functions::*;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_global;
+#[cfg(feature = "native-host-objects")]
+pub use host_global::*;

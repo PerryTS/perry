@@ -350,6 +350,46 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
     property_name_ptr: *const i8,
     property_name_len: usize,
 ) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if crate::object::perry_host_object_is_v1(obj_value.to_bits()) {
+        assert!(!property_name_ptr.is_null() || property_name_len == 0);
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let object = scope.root_nanbox_f64(obj_value);
+        let key = crate::string::js_string_from_bytes(
+            property_name_ptr as *const u8,
+            property_name_len
+                .try_into()
+                .expect("property name too long"),
+        );
+        return crate::object::host_objects::get_key(
+            object.get_nanbox_f64(),
+            crate::value::js_nanbox_string(key as i64),
+            object.get_nanbox_f64(),
+        )
+        .unwrap();
+    }
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active()
+        && crate::object::global_this::host_error_intrinsics::owned_error(obj_value).is_some()
+    {
+        assert!(!property_name_ptr.is_null() || property_name_len == 0);
+        let name = if property_name_len == 0 {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(property_name_ptr.cast::<u8>(), property_name_len)
+        };
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let object = scope.root_nanbox_f64(obj_value);
+        let key = scope.root_nanbox_f64(crate::value::js_nanbox_string(
+            crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32) as i64,
+        ));
+        return crate::object::global_this::host_error_intrinsics::get_property(
+            object.get_nanbox_f64(),
+            key.get_nanbox_f64(),
+            object.get_nanbox_f64(),
+        )
+        .expect("native Error dynamic Get");
+    }
     if !property_name_ptr.is_null() && property_name_len != 0 {
         let name = std::slice::from_raw_parts(property_name_ptr as *const u8, property_name_len);
         if let Some(value) =
@@ -632,6 +672,13 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
         if (*gc_header).obj_type == crate::gc::GC_TYPE_PROMISE
             && crate::typedarray_hook_slots::lookup_typed_array_kind(ptr as usize).is_none()
         {
+            #[cfg(feature = "native-host-objects")]
+            if crate::gc::host_active() {
+                return crate::object::global_this::host_promise_intrinsics::property(
+                    obj_value,
+                    std::str::from_utf8(name_slice).unwrap_or(""),
+                );
+            }
             // A user-attached own expando (`p.status = "pending"`,
             // `Object.assign(p, …)`) wins over the inherited prototype method.
             // #5142: @tanstack/query-core's `pendingThenable()` stores `status`
@@ -830,6 +877,16 @@ pub unsafe extern "C" fn js_collection_method_dispatch(
 pub unsafe extern "C" fn js_dynamic_object_keys(ptr: i64) -> *mut crate::array::ArrayHeader {
     if ptr == 0 {
         return crate::array::js_array_alloc(0);
+    }
+
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active()
+        && crate::object::global_this::host_error_intrinsics::owned_error(
+            crate::value::js_nanbox_pointer(ptr),
+        )
+        .is_some()
+    {
+        return crate::object::js_object_keys_value(crate::value::js_nanbox_pointer(ptr));
     }
 
     // #8113: `GcHeader.obj_type == GC_TYPE_ERROR` — see `js_dynamic_get_property`.

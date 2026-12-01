@@ -37,6 +37,7 @@ fn check_nested_iife_births() {
         emit_ir_only: true,
         output_type: "executable".into(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     let started = Instant::now();

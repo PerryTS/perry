@@ -35,20 +35,25 @@ pub(in crate::object) struct ShapeExtras {
     pub(in crate::object) integrity_targets: [u32; 3],
     /// Exact immutable integrity identity, reached only behind its packed bit.
     pub(in crate::object) integrity_flags: u16,
+    /// The record's own outgoing shape steps (`ShapeSteps`): delete edges
+    /// and key-add edges. One thin pointer, allocated by the first step
+    /// written: the extension stays in the 96-byte allocation class.
+    pub(in crate::object) steps: Option<Box<ShapeSteps>>,
+}
+
+/// The outgoing steps of one shape (`ShapeExtras::steps`).
+#[derive(Debug, Default)]
+pub(in crate::object) struct ShapeSteps {
     /// Weak delete edges (DYNP2 step 6): entry `p` is the ShapeId of this
     /// shape without key position `p` (`shapes_delete_step`), written by the
     /// first named delete of that key from this shape. Empty until then;
     /// one entry per key. Never identity, a GC carrier or image state: a use
     /// checks the id is present (ids are never reused) and re-mints if not.
-    /// One thin pointer: the extension stays in the 96-byte allocation class.
-    pub(in crate::object) delete_targets: Option<Box<DeleteTargets>>,
+    pub(in crate::object) delete: Box<[std::sync::atomic::AtomicU32]>,
+    /// The key-add edges S --key--> T (`key_add_edge`): structure, no heap
+    /// pointer, released with the record.
+    pub(in crate::object) key_adds: super::key_add_edge::KeyAddEdges,
 }
-
-/// The per-key-position weak delete edges of one shape (`ShapeExtras::delete_targets`).
-#[derive(Debug)]
-pub(in crate::object) struct DeleteTargets(
-    pub(in crate::object) Box<[std::sync::atomic::AtomicU32]>,
-);
 
 impl ShapeRecord {
     /// Native allocations owned by this record, observed only by the heap
@@ -64,10 +69,39 @@ impl ShapeRecord {
             + std::mem::size_of_val(extras.constfn_infos.as_ref())
             + std::mem::size_of_val(extras.brands.as_ref())
             + std::mem::size_of_val(extras.tail_to_any.as_ref())
-            + extras.delete_targets.as_ref().map_or(0, |t| {
-                std::mem::size_of::<DeleteTargets>() + std::mem::size_of_val(t.0.as_ref())
+            + extras.steps.as_ref().map_or(0, |t| {
+                std::mem::size_of::<ShapeSteps>()
+                    + std::mem::size_of_val(t.delete.as_ref())
+                    + t.key_adds.bytes()
             });
         (1, bytes, 0, 0)
+    }
+
+    /// The record's key-add edges, when it has an extension.
+    #[inline(always)]
+    pub(in crate::object) fn key_add_edges(&self) -> Option<&super::key_add_edge::KeyAddEdges> {
+        if !self.has_boxed_extras() {
+            return None;
+        }
+        // SAFETY: this live record owns its stable Rust extension.
+        unsafe { &(*(self.extras as usize as *const ShapeExtras)).steps }
+            .as_deref()
+            .map(|steps| &steps.key_adds)
+    }
+
+    /// The record's key-add edges for a publication: a plain record acquires
+    /// its extension, preserving its scalar rollback edge.
+    #[cold]
+    pub(in crate::object) fn key_add_edges_mut(&mut self) -> &mut super::key_add_edge::KeyAddEdges {
+        if !self.has_boxed_extras() {
+            let rollback = self.rollback_parent();
+            self.extras = new_extras(&[], &[]);
+            self.note_rollback_parent(rollback);
+        }
+        // SAFETY: the present record owns this Rust extension, not GC storage.
+        &mut unsafe { &mut (*(self.extras as usize as *mut ShapeExtras)).steps }
+            .get_or_insert_with(Box::default)
+            .key_adds
     }
 
     #[inline]
@@ -125,8 +159,7 @@ impl ShapeRecord {
             live: self.live_inline_slot_count,
             holes: self.hole_count,
             generation: self.semantic_generation,
-            kind: ((self.flags_and_kind & super::RECORD_KIND_MASK) >> super::RECORD_KIND_SHIFT)
-                as u8,
+            kind: super::record_kind_code(self.flags_and_kind) as u8,
             summary: self.summary(),
             integrity: self.integrity_flags(),
             proto_id: self.proto_id,

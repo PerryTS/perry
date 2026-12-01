@@ -193,6 +193,14 @@ pub struct CompileArgs {
     #[arg(long, default_value = "executable")]
     pub output_type: String,
 
+    /// A staticlib that its host may unload while the process runs (for
+    /// example, linked into a plugin the host `dlclose`s). Function names and
+    /// sources are then copied out of the image at startup. Without it a
+    /// staticlib is a permanent image, read in place like an executable. A
+    /// dylib is always unloadable.
+    #[arg(long)]
+    pub unloadable_image: bool,
+
     /// First class identity owned by this native image (paired with exclusive limit).
     #[arg(long)]
     pub native_class_id_start: Option<u32>,
