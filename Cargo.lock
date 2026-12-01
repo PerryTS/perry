@@ -5502,6 +5502,7 @@ dependencies = [
  "perry-hex",
  "perry-http-server",
  "perry-runtime",
+ "perry-runtime-manifest",
  "perry-tls-session",
  "perry-updater",
  "pkcs1",

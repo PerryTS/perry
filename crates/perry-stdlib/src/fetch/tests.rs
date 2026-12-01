@@ -725,19 +725,26 @@ fn headers_prototype_holds_the_declared_keys() {
         })
         .collect();
     keys.sort();
-    assert_eq!(
-        keys,
-        [
-            "append",
-            "delete",
-            "entries",
-            "forEach",
-            "get",
-            "getSetCookie",
-            "has",
-            "keys",
-            "set",
-            "values"
-        ]
-    );
+    let realm = perry_runtime_manifest::realm_source::read(std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../perry-runtime/src"
+    )))
+    .expect("the realm declaration");
+    let declaration = realm
+        .get("declarations")
+        .and_then(|declarations| declarations.array())
+        .expect("declarations")
+        .iter()
+        .find(|d| d.get("name").and_then(|name| name.string()) == Some("Headers.prototype"))
+        .expect("Headers.prototype");
+    let mut declared: Vec<&str> = declaration
+        .get("own_key_order")
+        .and_then(|keys| keys.array())
+        .expect("own_key_order")
+        .iter()
+        .map(|key| key.string().expect("key"))
+        .filter(|key| *key != "constructor")
+        .collect();
+    declared.sort();
+    assert_eq!(keys, declared);
 }
