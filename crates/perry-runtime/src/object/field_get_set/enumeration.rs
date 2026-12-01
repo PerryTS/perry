@@ -135,6 +135,11 @@ pub(super) unsafe fn native_module_enum(
 /// dereferenced as an `ObjectHeader` → SIGSEGV.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_keys_value(value: f64) -> *mut ArrayHeader {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::enumerable(value, 0) {
+        return (value.to_bits() & crate::value::POINTER_MASK) as *mut ArrayHeader;
+    }
+
     // process.env is a plain object: its refresh runs first (one latch test
     // when no env object exists).
     let value = crate::process::refresh_process_env(value);
@@ -953,6 +958,11 @@ unsafe fn proxy_values_or_entries(value: f64, want_pairs: bool) -> *mut ArrayHea
 /// objects/arrays delegate to `js_object_values`; primitives yield `[]`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_values_value(value: f64) -> *mut ArrayHeader {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::enumerable(value, 1) {
+        return (value.to_bits() & crate::value::POINTER_MASK) as *mut ArrayHeader;
+    }
+
     // An ordinary object answers from its structure first (KEYSARR); every
     // other receiver declines. process.env refreshes before any read.
     let value = crate::process::refresh_process_env(value);
@@ -1074,6 +1084,11 @@ fn handle_own_entries(value: f64, what: HandleEnum) -> *mut ArrayHeader {
 /// primitives yield `[]`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_entries_value(value: f64) -> *mut ArrayHeader {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::enumerable(value, 2) {
+        return (value.to_bits() & crate::value::POINTER_MASK) as *mut ArrayHeader;
+    }
+
     // An ordinary object answers from its structure first (KEYSARR); every
     // other receiver declines. process.env refreshes before any read.
     let value = crate::process::refresh_process_env(value);
@@ -1291,6 +1306,14 @@ pub(crate) use buffers::registered_buffer_own_keys;
 /// Ordinary shapes bulk-copy their bounded key list into a fresh result.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_keys(obj: *const ObjectHeader) -> *mut ArrayHeader {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(target) = crate::object::host_objects::boxed_native_object(obj) {
+        return (crate::object::host_objects::enumerable(target, 0)
+            .unwrap()
+            .to_bits()
+            & crate::value::POINTER_MASK) as *mut ArrayHeader;
+    }
+
     let obj = refresh_env_receiver(obj);
     if let Some(keys) = ordinary_keys::own_enumerable_keys(obj) {
         return keys;
@@ -1844,6 +1867,14 @@ pub(crate) unsafe fn descriptor_marks_non_enumerable(
 /// Returns an array of the object's field values
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_values(obj: *const ObjectHeader) -> *mut ArrayHeader {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(target) = crate::object::host_objects::boxed_native_object(obj) {
+        return (crate::object::host_objects::enumerable(target, 1)
+            .unwrap()
+            .to_bits()
+            & crate::value::POINTER_MASK) as *mut ArrayHeader;
+    }
+
     let obj = refresh_env_receiver(obj);
     if let Some(out) = ordinary_keys::own_enumerable_values(obj, false) {
         return out;
@@ -1950,6 +1981,14 @@ fn js_object_values_shape(obj: *const ObjectHeader) -> *mut ArrayHeader {
 /// Returns an array where each element is a 2-element array [key, value]
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_entries(obj: *const ObjectHeader) -> *mut ArrayHeader {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(target) = crate::object::host_objects::boxed_native_object(obj) {
+        return (crate::object::host_objects::enumerable(target, 2)
+            .unwrap()
+            .to_bits()
+            & crate::value::POINTER_MASK) as *mut ArrayHeader;
+    }
+
     let obj = refresh_env_receiver(obj);
     if let Some(out) = ordinary_keys::own_enumerable_values(obj, true) {
         return out;
