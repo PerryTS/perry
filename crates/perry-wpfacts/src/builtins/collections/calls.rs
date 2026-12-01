@@ -54,6 +54,22 @@ pub(in crate::builtins) fn cb_call_in(
     args: Vec<NodeId>,
     region: NodeId,
 ) -> NodeId {
+    cb_call_spread_in(m, by, cb, this, args, vec![], region)
+}
+
+/// `cb_call_in` that also forwards spread arguments (`spread`: arrays whose
+/// elements may land in any later parameter), as `Function.prototype.call`
+/// forwards its caller's.
+#[track_caller]
+pub(in crate::builtins) fn cb_call_spread_in(
+    m: &mut Model,
+    by: CallId,
+    cb: NodeId,
+    this: ThisArg,
+    args: Vec<NodeId>,
+    spread: Vec<NodeId>,
+    region: NodeId,
+) -> NodeId {
     let ret = m.node_l("cb-ret");
     m.nodes[ret as usize].frame = m.call_run(by);
     let site = m.calls.len() as CallId;
@@ -67,7 +83,7 @@ pub(in crate::builtins) fn cb_call_in(
             spread_pos: None,
             this,
             args,
-            spread: vec![],
+            spread,
             ret,
             site,
             region,

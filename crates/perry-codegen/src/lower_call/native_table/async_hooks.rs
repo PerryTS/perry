@@ -68,3 +68,14 @@ pub(super) const ASYNC_HOOKS_ROWS: &[NativeModSig] = &[
         ret: NR_F64,
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    /// wpfacts models every receiver call of node:async_hooks as the runtime
+    /// dispatch `recv.method(..args)` (`perry_hir::folded_call::
+    /// native_receiver_dispatch`): no receiver row may take one.
+    #[test]
+    fn no_receiver_rows() {
+        assert!(super::ASYNC_HOOKS_ROWS.iter().all(|r| !r.has_receiver));
+    }
+}

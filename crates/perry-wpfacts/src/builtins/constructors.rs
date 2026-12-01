@@ -348,6 +348,9 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
     }
 }
 
+/// The realm constructor `new AsyncLocalStorage()` runs.
+const ALS: &str = "node:async_hooks.AsyncLocalStorage";
+
 /// `new Name(...)` where `Name` is not a program class: a builtin by name.
 pub fn construct_named(m: &mut Model, name: &str, call: CallId) {
     if matches!(name, "TextEncoderStream" | "TextDecoderStream") {
@@ -414,6 +417,17 @@ pub fn construct_named(m: &mut Model, name: &str, call: CallId) {
                 );
             }
             unknown_method(m, call, "E9 Proxy");
+        }
+        // Perry lowers `new AsyncLocalStorage()`, and the HIR's fold of
+        // `new async_hooks.AsyncLocalStorage()` (`Expr::New` by class name),
+        // to the body of node:async_hooks' constructor (perry-codegen
+        // lower_call/builtin.rs: `js_async_local_storage_new`): what its
+        // declaration says.
+        "AsyncLocalStorage"
+            if !m.unit_mode && super::effects::declared_construct(ALS).is_some() =>
+        {
+            let e = super::effects::declared_construct(ALS).expect("guarded");
+            super::effects::run_construct(m, e, call);
         }
         _ => match super::effects::declared_ctor(name) {
             // The realm's constructor, while the global holds it: what its

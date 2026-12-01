@@ -50,7 +50,7 @@
 //! declaration runs only on a call of the value (never by name, never as a
 //! construct), and such a native is a value only as a fresh object's field.
 
-use super::collections::cb_call_in;
+use super::collections::cb_call_spread_in;
 use super::*;
 use crate::pts::FxHashMap;
 use perry_hir::realm_manifest::{
@@ -1494,12 +1494,30 @@ fn run(
                 let ret = match run.node(m, callee) {
                     Some(cb) => {
                         let this = run.this_arg(m, this);
-                        let args: Vec<NodeId> = args.iter().map(|a| run.operand(m, a)).collect();
+                        // A bare `rest(N)` last: the call's arguments from N
+                        // on, each at its own position, a spread still a
+                        // spread (`Function.prototype.call`'s forwarding).
+                        let (args, forward) = match args.split_last() {
+                            Some((RealmOperand::Slot(s), init)) if s.steps.is_empty() => {
+                                match s.root {
+                                    RealmSlotRoot::Rest(i) => (init, Some(i as usize)),
+                                    _ => (&args[..], None),
+                                }
+                            }
+                            _ => (&args[..], None),
+                        };
+                        let mut args: Vec<NodeId> =
+                            args.iter().map(|a| run.operand(m, a)).collect();
+                        let mut spread = Vec::new();
+                        if let Some(i) = forward {
+                            args.extend(run.c.args_from(i).iter().copied());
+                            spread = run.c.spread.clone();
+                        }
                         {
                             // A declared effect says nothing of when the
                             // callback runs: its throws stay program-wide.
                             let thrown = m.thrown;
-                            cb_call_in(m, call, cb, this, args, thrown)
+                            cb_call_spread_in(m, call, cb, this, args, spread, thrown)
                         }
                     }
                     None => m.node_l("cb-ret"),
