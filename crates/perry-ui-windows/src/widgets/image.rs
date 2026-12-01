@@ -1,5 +1,5 @@
 //! Image widget — custom PerryImage window with GDI+ alpha-blended painting
-//! for file images, or STATIC+SS_ICON for symbol images.
+//! for file images, or a PerrySymbol window (Segoe MDL2 Assets glyph) for symbol images.
 //!
 //! URL-fetched images (Image(url, alt) — mirrors the macOS NSURL/NSData
 //! path): a background thread fetches the bytes via WinHTTP and stores
@@ -19,8 +19,6 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 #[cfg(target_os = "windows")]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-#[cfg(target_os = "windows")]
-use windows::Win32::System::SystemServices::SS_ICON;
 #[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -297,54 +295,187 @@ pub fn create_file(path_ptr: *const u8) -> i64 {
     }
 }
 
-/// Create an Image from a system symbol/icon name. Returns widget handle.
+/// SF Symbol name -> Segoe MDL2 Assets glyph (the icon font every Windows 10/11
+/// ships). Fill / circle / badge variants share their base glyph.
+#[cfg(target_os = "windows")]
+fn symbol_glyph(name: &str) -> Option<char> {
+    let base = name
+        .trim_end_matches(".fill")
+        .trim_end_matches(".circle")
+        .trim_end_matches(".fill");
+    let code = match base {
+        "plus" | "plus.app" | "doc.badge.plus" => 0xE710,
+        "xmark" | "xmark.bin" | "multiply" => 0xE711,
+        "ellipsis" => 0xE712,
+        "gearshape" | "gear" | "gearshape.2" | "slider.horizontal.3" => 0xE713,
+        "envelope" | "envelope.badge" | "tray" | "tray.full" => 0xE715,
+        "person.2" | "person.3" => 0xE716,
+        "magnifyingglass" => 0xE721,
+        "arrow.clockwise" | "arrow.triangle.2.circlepath" | "arrow.counterclockwise" => 0xE72C,
+        "square.and.arrow.up" | "safari" => 0xE72D,
+        "lock" | "lock.shield" => 0xE72E,
+        "star" | "star.bubble" | "sparkles" | "wand.and.stars" => 0xE734,
+        "checkmark" | "checkmark.seal" | "checkmark.shield" => 0xE73E,
+        "trash" => 0xE74D,
+        "chevron.left" => 0xE76B,
+        "chevron.right" => 0xE76C,
+        "chevron.down" | "chevron.up.chevron.down" => 0xE70D,
+        "chevron.up" => 0xE70E,
+        "square.and.pencil" | "pencil" => 0xE70F,
+        "link" => 0xE71B,
+        "globe" => 0xE774,
+        "person" | "person.crop" | "person.badge.plus" | "person.crop.badge.plus" => 0xE77B,
+        "exclamationmark.triangle" | "wifi.exclamationmark" => 0xE7BA,
+        "clock.arrow.circlepath" | "clock" | "hourglass" => 0xE81C,
+        "doc" | "doc.text" | "doc.richtext" | "doc.plaintext" => 0xE8A5,
+        "folder" => 0xE8B7,
+        "photo" | "photo.on.rectangle.angled" | "photo.badge.plus" | "photo.on.rectangle" => 0xE8B9,
+        "square.stack" | "doc.on.doc" => 0xE8C8,
+        "creditcard" => 0xE8C7,
+        "hand.thumbsup" => 0xE8E1,
+        "hand.thumbsdown" => 0xE8E0,
+        "list.bullet" | "list.number" | "text.quote" => 0xE8FD,
+        "bolt" => 0xE945,
+        "info" => 0xE946,
+        "chart.bar" | "chart.line.uptrend.xyaxis" | "square.grid.2x2" => 0xE9D2,
+        "rectangle.portrait.and.arrow.right" | "iphone.and.arrow.forward" => 0xE8AB,
+        "bold" => 0xE8DD,
+        "italic" => 0xE8DB,
+        "underline" => 0xE8DC,
+        "chevron.left.forwardslash.chevron.right" => 0xE943,
+        "house" => 0xE80F,
+        "calendar" => 0xE787,
+        "bell" => 0xEA8F,
+        "eye" => 0xE7B3,
+        "server.rack" => 0xE968,
+        "circle" => 0xEA3A,
+        "book.closed" | "text.book.closed" | "book" => 0xE82D,
+        "bookmark" => 0xE8A4,
+        _ => return None,
+    };
+    char::from_u32(code)
+}
+
+#[cfg(target_os = "windows")]
+thread_local! {
+    /// Symbol window -> its glyph.
+    static SYMBOL_GLYPHS: RefCell<HashMap<isize, char>> = RefCell::new(HashMap::new());
+}
+
+#[cfg(target_os = "windows")]
+fn ensure_symbol_class_registered() {
+    use std::sync::Once;
+    static REGISTERED: Once = Once::new();
+    REGISTERED.call_once(|| unsafe {
+        let hinstance = GetModuleHandleW(None).unwrap();
+        let class_name = to_wide("PerrySymbol");
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(symbol_wnd_proc),
+            hInstance: hinstance.into(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hbrBackground: windows::Win32::Graphics::Gdi::HBRUSH(std::ptr::null_mut()),
+            lpszClassName: windows::core::PCWSTR(class_name.as_ptr()),
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+    });
+}
+
+/// Paints the glyph centred, in the image tint (else the theme's text
+/// colour), over the nearest ancestor background.
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn symbol_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    use windows::Win32::Graphics::Gdi::*;
+    match msg {
+        WM_ERASEBKGND => LRESULT(1),
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            let mut rect = RECT::default();
+            let _ = GetClientRect(hwnd, &mut rect);
+            let bg = super::find_ancestor_hwnd_bg_color(hwnd)
+                .unwrap_or(crate::theme::control_background_color().0);
+            let brush = CreateSolidBrush(COLORREF(bg));
+            FillRect(hdc, &rect, brush);
+            let _ = DeleteObject(brush.into());
+            let glyph = SYMBOL_GLYPHS.with(|g| g.borrow().get(&(hwnd.0 as isize)).copied());
+            if let Some(glyph) = glyph {
+                let handle = super::find_handle_by_hwnd(hwnd);
+                let color = IMAGE_TINTS
+                    .with(|t| t.borrow().get(&handle).map(|t| t.r as u32 | (t.g as u32) << 8 | (t.b as u32) << 16))
+                    .map(COLORREF)
+                    .unwrap_or_else(crate::theme::text_color);
+                let size = ((rect.right - rect.left).min(rect.bottom - rect.top) as f64 * 0.85).round() as i32;
+                let face = to_wide("Segoe MDL2 Assets");
+                let font = CreateFontW(
+                    -size.max(6),
+                    0,
+                    0,
+                    0,
+                    400,
+                    0,
+                    0,
+                    0,
+                    FONT_CHARSET(1),
+                    FONT_OUTPUT_PRECISION(0),
+                    FONT_CLIP_PRECISION(0),
+                    FONT_QUALITY(5),
+                    0,
+                    windows::core::PCWSTR(face.as_ptr()),
+                );
+                let old = SelectObject(hdc, font.into());
+                SetBkMode(hdc, TRANSPARENT);
+                SetTextColor(hdc, color);
+                let mut buf = [0u16; 2];
+                let text = glyph.encode_utf16(&mut buf);
+                DrawTextW(hdc, text, &mut rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                SelectObject(hdc, old);
+                let _ = DeleteObject(font.into());
+            }
+            let _ = EndPaint(hwnd, &ps);
+            LRESULT(0)
+        }
+        WM_NCDESTROY => {
+            SYMBOL_GLYPHS.with(|g| g.borrow_mut().remove(&(hwnd.0 as isize)));
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+/// Create an Image from a system symbol name (SF Symbols names, as on Apple
+/// platforms). Known names draw their Segoe MDL2 Assets glyph in the tint
+/// colour; an unknown name leaves the box empty (it used to show the
+/// generic application icon, which reads as a broken image).
 pub fn create_symbol(name_ptr: *const u8) -> i64 {
     let name = unsafe { str_from_header(name_ptr) };
     let control_id = alloc_control_id();
 
     #[cfg(target_os = "windows")]
     {
-        let class_name = to_wide("STATIC");
-        let window_text = to_wide("");
+        ensure_symbol_class_registered();
+        let class_name = to_wide("PerrySymbol");
         unsafe {
             let hinstance = GetModuleHandleW(None).unwrap();
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
                 windows::core::PCWSTR(class_name.as_ptr()),
-                windows::core::PCWSTR(window_text.as_ptr()),
-                WINDOW_STYLE(SS_ICON.0 | WS_CHILD.0 | WS_VISIBLE.0),
+                None,
+                WS_CHILD | WS_VISIBLE,
                 0,
                 0,
-                32,
-                32,
+                24,
+                24,
                 Some(super::get_parking_hwnd()),
                 Some(HMENU(control_id as *mut _)),
                 Some(HINSTANCE::from(hinstance)),
                 None,
             )
             .unwrap();
-
-            // Map common symbol names to system icons
-            let icon_id = match name.as_str() {
-                "exclamationmark.triangle" | "warning" => IDI_WARNING,
-                "info.circle" | "info" => IDI_INFORMATION,
-                "xmark.circle" | "error" => IDI_ERROR,
-                "questionmark.circle" | "question" => IDI_QUESTION,
-                "app" | "application" => IDI_APPLICATION,
-                "shield" | "shield.fill" => IDI_SHIELD,
-                _ => IDI_APPLICATION,
-            };
-
-            let hicon = LoadIconW(None, icon_id);
-            if let Ok(hicon) = hicon {
-                SendMessageW(
-                    hwnd,
-                    STM_SETIMAGE,
-                    Some(WPARAM(IMAGE_ICON.0 as usize)),
-                    Some(LPARAM(hicon.0 as isize)),
-                );
+            if let Some(glyph) = symbol_glyph(&name) {
+                SYMBOL_GLYPHS.with(|g| g.borrow_mut().insert(hwnd.0 as isize, glyph));
             }
-
             register_widget(hwnd, WidgetKind::Image, control_id)
         }
     }

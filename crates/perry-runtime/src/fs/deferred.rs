@@ -113,8 +113,13 @@ fn park(path: f64, data: f64, options: f64, sink: f64, mode: f64, provider: &'st
     let scope = crate::gc::RuntimeHandleScope::new();
     let path_handle = scope.root_nanbox_f64(path);
     let data_handle = scope.root_nanbox_f64(data);
-    let options_handle = scope.root_nanbox_f64(options);
     let sink_handle = scope.root_nanbox_f64(sink);
+    let options = if is_write_mode(mode) {
+        snapshot_write_options(options)
+    } else {
+        options
+    };
+    let options_handle = scope.root_nanbox_f64(options);
     let mut submitted = 0u8;
     if is_write_mode(mode) {
         match super::stream::write_file_flush_option(options_handle.get_nanbox_f64()) {
@@ -151,6 +156,45 @@ fn park(path: f64, data: f64, options: f64, sink: f64, mode: f64, provider: &'st
     if is_write_mode(mode) {
         track_pending_path_write(path_handle.get_nanbox_f64());
     }
+}
+
+/// node reads a write's options before its first request, so the parked
+/// operation keeps a plain copy of the fields it consumes: later changes to the
+/// caller's object, and getters, do not reach the turn or the exit path.
+fn snapshot_write_options(options: f64) -> f64 {
+    let value = crate::value::JSValue::from_bits(options.to_bits());
+    if !value.is_pointer() {
+        return options;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options);
+    let copy = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
+    for field in [
+        b"encoding".as_slice(),
+        b"signal",
+        b"flag",
+        b"flags",
+        b"flush",
+        b"mode",
+    ] {
+        let read = unsafe { super::options_field_value(options.get_nanbox_f64(), field) };
+        let Some(field_value) = read else {
+            continue;
+        };
+        let field_value = scope.root_nanbox_f64(f64::from_bits(field_value.bits()));
+        let key = scope.root_string_ptr(crate::string::js_string_from_bytes(
+            field.as_ptr(),
+            field.len() as u32,
+        ));
+        copy.with_mut_ptr(|copy| {
+            key.with_const_ptr(|key| {
+                crate::object::js_object_set_field_by_name(copy, key, field_value.get_nanbox_f64())
+            })
+        });
+    }
+    copy.with_mut_ptr(|copy: *mut crate::object::ObjectHeader| {
+        crate::value::js_nanbox_pointer(copy as i64)
+    })
 }
 
 /// Park a promise-form operation and hand back its PENDING promise.

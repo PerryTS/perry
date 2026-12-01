@@ -316,6 +316,10 @@ fn lower_call_inner(
     // before the callee tail (which lowers a Member, not a Call), so it never
     // clobbers an in-flight memo for the call currently being lowered.
     ctx.prelowered_member_receiver = None;
+    #[cfg(feature = "native-frontend-host")]
+    if let Some(expr) = super::native_host::lower_call(ctx, call)? {
+        return Ok(expr);
+    }
     // `(0, ns.m)(args)` on a node-core module namespace lowers as `ns.m(args)`.
     if let Some(expr) = sequence_callee::try_sequence_member_callee(ctx, call)? {
         return Ok(expr);

@@ -17,6 +17,7 @@ pub(super) struct Prepass {
     pub(super) dropped_source: super::super::source_need::Dropped,
     pub(super) source_need_seconds: f64,
     pub(super) program_facts: Option<std::sync::Arc<perry_wpfacts::ProgramFacts>>,
+    pub(super) native_class_receipt: Option<serde_json::Value>,
 }
 
 pub(super) fn run(
@@ -24,7 +25,7 @@ pub(super) fn run(
     activation_roots: &Vec<PathBuf>,
     args: &CompileArgs,
     ctx: &mut CompilationContext,
-) -> Prepass {
+) -> Result<Prepass> {
     // Build a map of all exported enums from all modules (owned data, no borrows)
     // Key: (resolved_path, enum_name) -> Vec<(member_name, EnumValue)>
     let mut exported_enums: BTreeMap<(String, String), Vec<(String, perry_hir::EnumValue)>> =
@@ -132,6 +133,11 @@ pub(super) fn run(
         std::collections::HashMap<String, perry_hir::types::Type>,
     > = std::sync::Arc::new(all_type_aliases.into_iter().collect());
 
+    // All class-producing transforms have finished. Install the image interval
+    // before exported_classes borrows stable class identities below, and before
+    // module object-cache keys are computed.
+    let native_class_receipt = super::super::native_class_ids::prepare(args, ctx)?;
+
     // The HIR is final here: from the next loop on, `exported_classes` borrows
     // it until codegen. Retained function source no execution can read is
     // dropped now, before the object-cache key hashes each module's HIR (its
@@ -209,7 +215,7 @@ pub(super) fn run(
         generic_kept.extend(ctx.native_modules.keys().cloned());
     }
     collect_modules::feature_detect::detect_kept_generic_calls(ctx, &generic_kept);
-    Prepass {
+    Ok(Prepass {
         exported_enums,
         class_proven_this_methods,
         class_proven_this_tower_methods,
@@ -220,5 +226,6 @@ pub(super) fn run(
         dropped_source,
         source_need_seconds,
         program_facts,
-    }
+        native_class_receipt,
+    })
 }

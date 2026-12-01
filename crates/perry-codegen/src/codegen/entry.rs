@@ -147,6 +147,32 @@ pub(super) fn compile_module_entry(
     // R: the entry's `main` carries the runtime layouts it reaches.
     realm_reach: Option<&perry_hir::realm_reach::RealmReach>,
 ) -> Result<()> {
+    let browser_eval = hir.browser_code_type.is_some();
+    if browser_eval {
+        anyhow::ensure!(
+            cfg!(feature = "native-frontend-host"),
+            "Browser eval V2 requires native-frontend-host"
+        );
+        anyhow::ensure!(
+            matches!(output_type, "staticlib" | "dylib"),
+            "Browser eval V2 requires library output"
+        );
+        // The V2 entry calls each dependency's `__eval_v2` directly: no entry
+        // runs inside the guarded initializer (worker, top-level await) and no
+        // module is reached through a lazy `__init` (dynamic or deferred import).
+        anyhow::ensure!(
+            !llmod.program_has_worker
+                && !cross_module.program_has_tla
+                && !cross_module.is_dynamic_import_target
+                && cross_module.dynamic_import_path_to_prefix.is_empty()
+                && cross_module.deferred_module_prefixes.is_empty(),
+            "Browser eval V2 does not support worker/top-level-await/dynamic-import/deferred-import entry ABI"
+        );
+        anyhow::ensure!(
+            is_entry || hir.browser_code_type == Some(perry_hir::BrowserCodeType::Module),
+            "A browser Script cannot be a dependency module"
+        );
+    }
     let strings_init_name = format!("__perry_init_strings_{}", module_prefix);
 
     // #1088 — staticlib output is functionally identical to dylib at the
@@ -197,7 +223,11 @@ pub(super) fn compile_module_entry(
         // lives in the OTHER module's compiled .o file; the linker
         // resolves the symbols at link time.
         for prefix in non_entry_module_prefixes {
-            llmod.declare_function(&format!("{}__init", prefix), VOID, &[]);
+            if browser_eval {
+                llmod.declare_function(&format!("{prefix}__eval_v2"), DOUBLE, &[I64]);
+            } else {
+                llmod.declare_function(&format!("{}__init", prefix), VOID, &[]);
+            }
             llmod.declare_function(&format!("__perry_prepare_literals_{}", prefix), VOID, &[]);
         }
         if is_entry && snap_image {
@@ -228,7 +258,7 @@ pub(super) fn compile_module_entry(
         // tail of `main` (when `cross_module.namespace_entries` is
         // non-empty) is what makes the entry observable through the
         // dynamic-import namespace; the stub does no work.
-        if !entry_in_init {
+        if !entry_in_init && !browser_eval {
             for stub_name in [
                 format!("{module_prefix}__init"),
                 format!("{module_prefix}__ns_populate"),
@@ -527,7 +557,9 @@ pub(super) fn compile_module_entry(
             }
             None => Vec::new(),
         };
-        let entry_name = if is_dylib {
+        let entry_name = if browser_eval {
+            super::native_browser_entry::name(module_prefix, true)
+        } else if is_dylib {
             "perry_module_init".to_string()
         } else {
             std::env::var("PERRY_ENTRY_SYMBOL").unwrap_or_else(|_| "main".to_string())
@@ -540,7 +572,13 @@ pub(super) fn compile_module_entry(
                 cross_module.app_metadata.module_source_path.as_deref(),
             );
         }
-        let main = if is_dylib {
+        let main = if browser_eval {
+            llmod.define_function(
+                "perry_module_eval_v2",
+                DOUBLE,
+                vec![(I64, super::native_browser_entry::RECEIVER.into())],
+            )
+        } else if is_dylib {
             llmod.define_function("perry_module_init", VOID, vec![])
         } else {
             // Allow the host build to override the C entry symbol. On arm64_32
@@ -863,7 +901,13 @@ pub(super) fn compile_module_entry(
                 if let Some(const_name) = debug_init_chain.get(index) {
                     blk.call_void("puts", &[(PTR, &format!("@{}", const_name))]);
                 }
-                if !cross_module.program_has_tla {
+                if browser_eval {
+                    blk.call(
+                        DOUBLE,
+                        &format!("{prefix}__eval_v2"),
+                        &[(I64, &super::native_browser_entry::undefined_bits())],
+                    );
+                } else if !cross_module.program_has_tla {
                     blk.call_void(&format!("{}__init", prefix), &[]);
                 }
             }
@@ -898,6 +942,12 @@ pub(super) fn compile_module_entry(
             main_init,
             &flat_const_ids,
             &cross_module.scope_map,
+            browser_eval,
+        );
+        let browser_this_stack = super::native_browser_entry::receiver_slot(
+            main,
+            hir,
+            main_shadow_slot_map.len() as u32,
         );
         // #10663: module init is the textbook run-once body.
         super::helpers::decide_straight_line_store_outline(main, main_init);
@@ -990,7 +1040,7 @@ pub(super) fn compile_module_entry(
             for_in_facts: Default::default(),
             for_in_snapshots: Default::default(),
             for_in_keys_locals: Default::default(),
-            for_in_lens: Default::default(),
+            for_in: Default::default(),
             numeric_order_functions: cross_module.numeric_order_functions,
             numeric_order_closures: cross_module.numeric_order_closures,
             numeric_order_ready: Default::default(),
@@ -1048,7 +1098,7 @@ pub(super) fn compile_module_entry(
             ctor_receiver: None,
             ctor_receiver_selector: None,
             wpfacts_this: Vec::new(),
-            this_stack: Vec::new(),
+            this_stack: browser_this_stack,
             super_called_stack: Vec::new(),
             shared_super_scope_active: false,
             lexical_this_uses_derived_binding: None,
@@ -1483,7 +1533,10 @@ pub(super) fn compile_module_entry(
                 ctx.block()
                     .store(I8, "2", &format!("@__perry_init_done_{module_prefix}"));
             }
-            if is_dylib {
+            if browser_eval {
+                ctx.block()
+                    .ret(DOUBLE, &super::native_browser_entry::undefined());
+            } else if is_dylib {
                 // Dylib: no event loop — the host manages its own event
                 // loop and calls perry_fn_* entry points as needed. Just
                 // return after running top-level statements (which set up
@@ -1763,7 +1816,7 @@ pub(super) fn compile_module_entry(
         drop(ctx);
         llmod.ic_counter = ic_end;
         llmod.commit_buffer_alias_scopes(buffer_alias_scopes);
-        llmod.native_rep_records.extend(native_rep_records);
+        llmod.publish_native_rep_records(native_rep_records);
         for helper in helpers {
             llmod.add_outlined_helper(helper);
         }
@@ -1779,7 +1832,7 @@ pub(super) fn compile_module_entry(
         // Plugin ABI shim — emitted once, from the dylib/staticlib's entry
         // module (this is where the top-level `activate`/`deactivate` exports
         // live). See `emit_plugin_abi_shim` and issue #5273.
-        if is_dylib {
+        if is_dylib && !browser_eval {
             emit_plugin_abi_shim(llmod, hir, module_prefix);
         }
     }

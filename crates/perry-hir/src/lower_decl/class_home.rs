@@ -35,7 +35,7 @@ pub(super) fn finish(
     assert_eq!(ctx.object_super_home_stack.pop(), Some(id));
     body.insert(
         0,
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0, /*HPOS*/
             id,
             name: "__perry_method_home".into(),

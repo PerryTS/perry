@@ -3,10 +3,10 @@
 
 use super::*;
 
-#[path = "ordinary_keys.rs"]
-mod ordinary_keys;
 #[path = "for_in_proxy.rs"]
 mod for_in_proxy;
+#[path = "ordinary_keys.rs"]
+mod ordinary_keys;
 pub use for_in_proxy::js_for_in_key_live;
 
 /// Map/Set receivers: the collection's DATA lives in internal slots (never
@@ -308,7 +308,9 @@ pub extern "C" fn js_for_in_keys_value(value: f64) -> *mut ArrayHeader {
     // process.env is a plain object: its refresh runs first, as in
     // `js_object_keys_value` (one latch test when no env object exists).
     let value = crate::process::refresh_process_env(value);
-    if let Some((keys, _, _)) = ordinary_keys::for_in_keys_of_value(value.to_bits(), false) {
+    if let Some((keys, _, _)) =
+        ordinary_keys::for_in_keys_of_value(value.to_bits(), false, std::ptr::null_mut())
+    {
         return keys;
     }
     for_in_keys_with(value, lazy_shadow_enabled(), false)
@@ -322,16 +324,20 @@ pub extern "C" fn js_for_in_keys_value(value: f64) -> *mut ArrayHeader {
 /// (`ordinary_keys::keys_in_place`); otherwise, and on every other path,
 /// they are a snapshot and the bound is its length. The structural path
 /// reads the fact off its copy; the generic walk takes it from the receiver,
-/// rooted across the walk's allocations.
+/// rooted across the walk's allocations. `mask_out` (with `len_out`): the
+/// loop's own mask slot, written only beside a masked fact
+/// (`ordinary_keys::FACT_MASKED`, DYNP2 R3: in-place keys of a positional
+/// record with non-enumerable or absent optional keys).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_for_in_begin(
     value: f64,
     fact_out: *mut i64,
     len_out: *mut i64,
+    mask_out: *mut i64,
 ) -> *mut ArrayHeader {
     let value = crate::process::refresh_process_env(value);
     if let Some((keys, fact, len)) =
-        ordinary_keys::for_in_keys_of_value(value.to_bits(), !len_out.is_null())
+        ordinary_keys::for_in_keys_of_value(value.to_bits(), !len_out.is_null(), mask_out)
     {
         unsafe {
             *fact_out = fact as i64;
@@ -1936,70 +1942,7 @@ fn js_object_values_shape(obj: *const ObjectHeader) -> *mut ArrayHeader {
         } else {
             crate::object::object_live_slot_count(obj) as usize
         };
-        let result = crate::array::js_array_alloc(count as u32);
-
-        // #2438: walk slots in OrdinaryOwnPropertyKeys order so values line up
-        // with the spec key order (and with `Object.keys`/`Object.entries`).
-        let order = ecma_own_key_order(keys_view);
-        let pos = |j: usize| -> u32 {
-            match &order {
-                Some(ord) => ord[j],
-                None => j as u32,
-            }
-        };
-        // Snapshot the own key list before reading values, then read each
-        // through the name-keyed `[[Get]]` so own accessors fire and getter side
-        // effects don't perturb the key set (mirrors `js_object_entries`).
-        //
-        // Two correctness requirements drive this shape:
-        //   * GC safety — a getter fired by `js_object_get_field_by_name` can
-        //     delete a future key and allocate/GC before we visit it. A key kept
-        //     only as a NaN-boxed pointer inside this Rust-heap `Vec` is not a
-        //     stack-visible GC root, so it could dangle. We snapshot the owned
-        //     key *bytes* and rematerialize the string at read time instead.
-        //   * EnumerableOwnProperties — enumerability is determined per key at
-        //     read time, not cached up front: an earlier getter can create a
-        //     descriptor or flip a future key's enumerability, so we defer the
-        //     `descriptor_marks_non_enumerable` check to the read phase.
-        // The shape answers for every key at once: an own key is hidden
-        // only when the receiver is a class instance or its shape has a
-        // private entry (#11791), and no key of this snapshot becomes one.
-        let hide_private = own_keys_may_hide(obj);
-        let mut snapshot_keys: Vec<Vec<u8>> = Vec::with_capacity(count);
-        let mut key_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-        for j in 0..count {
-            let i = pos(j);
-            if keys.is_null() || i >= keys_view.count() {
-                continue;
-            }
-            let key_val = keys_view.get(i);
-            if hide_private && own_slot_hidden(obj, i, key_val) {
-                continue;
-            }
-            if let Some(bytes) = crate::string::js_string_key_bytes(key_val, &mut key_buf) {
-                snapshot_keys.push(bytes.to_vec());
-            }
-        }
-        for key_bytes in snapshot_keys {
-            let key_str =
-                crate::string::js_string_from_bytes(key_bytes.as_ptr(), key_bytes.len() as u32);
-            if key_str.is_null() {
-                continue;
-            }
-            // Re-check own + enumerable at read time (a prior getter may have
-            // removed/hidden the key, or created a descriptor) — see
-            // `js_object_entries`.
-            if !super::super::own_key_present(obj as *mut ObjectHeader, key_str) {
-                continue;
-            }
-            if descriptor_marks_non_enumerable(obj, JSValue::string_ptr(key_str)) {
-                continue;
-            }
-            let value = js_object_get_field_by_name(obj as *const ObjectHeader, key_str);
-            crate::array::js_array_push_f64(result, f64::from_bits(value.bits()));
-        }
-
-        result
+        super::entries_shape::own_enumerable_by_key_words(obj, count, false)
     }
 }
 

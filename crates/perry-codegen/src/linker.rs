@@ -20,12 +20,14 @@ use anyhow::{anyhow, bail, Context, Result};
 mod linker_partial;
 #[path = "linker_temp.rs"]
 mod linker_temp;
+mod spooled_units;
 #[cfg(not(target_os = "windows"))]
 use linker_partial::unix_partial_linker;
 use linker_temp::{
     reap_stale_llvm_scratch_once, FailedScratch, FailureRetention, TempPathGuard,
     PROCESS_FAILURE_RETENTION,
 };
+pub(crate) use spooled_units::compile_spooled_units_to_object;
 
 /// The shared pass string that inserts every statepoint, relocation and
 /// downstream-use rewrite after codegen retypes root allocas to

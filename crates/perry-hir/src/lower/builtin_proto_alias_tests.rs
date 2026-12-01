@@ -104,6 +104,7 @@ fn a_function_prototype_to_string_alias_stays_reflective() {
     assert!(keeps_reflective_call(&body_of(&module, "source")));
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 /// `Function.prototype.call` / `apply` / `bind` reached through `.call` act
 /// on their `this` value's [[Call]]: the fold must not rewrite
 /// `Function.prototype.call.call(t, …)` into `t.call(…)`, a by-name read that

@@ -126,6 +126,9 @@ pub fn transform_generators_without_private_frames(module: &mut Module) {
 }
 
 fn lower_generators(module: &mut Module) {
+    // Every synthetic body this lowering mints keeps its authored source
+    // lineage (`native_function_provenance`), with or without private frames.
+    let provenance = crate::native_function_provenance::Session::start();
     // #3664: reset the per-thread async-generator accumulator for this module.
     ASYNC_GENERATOR_FUNC_IDS.with(|s| s.borrow_mut().clear());
     // Load the param-prologue lengths recorded by lowering so the transform can
@@ -293,6 +296,7 @@ fn lower_generators(module: &mut Module) {
         let collected = std::mem::take(&mut *s.borrow_mut());
         module.async_generator_funcs.extend(collected);
     });
+    provenance.finish(module);
 }
 
 fn transform_generator_closures_in_expr(
@@ -460,6 +464,11 @@ fn transform_generator_closures_in_stmts(
                         // transforms (the synthetic body fn); lowering recorded
                         // it under the original closure func_id. Alias it across.
                         alias_prologue_len(*func_id, synth_id);
+                        crate::native_function_provenance::derive(
+                            perry_hir::NativeFunctionTransform::Generator,
+                            *func_id,
+                            synth_id,
+                        );
                         let mut synth = Function {
                             byte_offset: *byte_offset,
                             id: synth_id,

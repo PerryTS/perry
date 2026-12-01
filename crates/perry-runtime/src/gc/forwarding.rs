@@ -144,6 +144,8 @@ fn note_refused_forwarding_target() {
 /// active/inactive survivor thread-locals, which is what rejected legitimate
 /// from-space keys. The header test carries none of that.
 pub(super) fn forwarding_walk_header(user_addr: usize) -> Option<*mut GcHeader> {
+    #[cfg(feature="external-gc")]
+    if super::host_active(){return super::host_header(user_addr).filter(|header|unsafe{header.as_ref().obj_type==GC_TYPE_ARRAY&&header.as_ref().size as usize>=GC_HEADER_SIZE+std::mem::size_of::<crate::array::ArrayHeader>()}).map(|header|header.as_ptr());}
     if user_addr < GC_HEADER_SIZE {
         return None;
     }
@@ -188,6 +190,8 @@ pub(super) fn forwarding_walk_header(user_addr: usize) -> Option<*mut GcHeader> 
 ///   and everything at or above `HEAP_MAX` (`0x8000_0000_0000`), which is what
 ///   makes the NaN-boxed `0x7FFF…` word from #8040 fail here.
 pub(super) fn forwarding_target_is_object_start(user_addr: usize) -> bool {
+    #[cfg(feature="external-gc")]
+    if super::host_active(){return super::host_header(user_addr).is_some_and(|header|unsafe{header.as_ref().obj_type==GC_TYPE_ARRAY&&header.as_ref().size as usize>=GC_HEADER_SIZE+std::mem::size_of::<crate::array::ArrayHeader>()});}
     if user_addr < GC_HEADER_SIZE {
         return false;
     }

@@ -124,7 +124,7 @@ fn emit(m: &Module) -> String {
 /// bound to a closure that both reads and writes the block's `const`, placed
 /// AHEAD of that const's own declaration.
 fn hoisted_writer(fn_local: u32, target: u32) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id: fn_local,
         name: "t".to_string(),
@@ -177,7 +177,7 @@ fn module_with_hoisted_block_fn(prealloc: bool) -> Module {
         init.push(Stmt::PreallocateBoxes(vec![1]));
     }
     init.push(hoisted_writer(0, 1));
-    init.push(Stmt::Let {
+    init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 1,
         name: "events".to_string(),
@@ -294,7 +294,7 @@ fn a_function_local_prealloc_still_gets_its_box() {
     let inner = vec![
         Stmt::PreallocateBoxes(vec![11]),
         hoisted_writer(10, 11),
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 11,
             name: "events".to_string(),

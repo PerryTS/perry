@@ -51,6 +51,10 @@ pub fn detach_array_buffer(addr: usize) {
                 DETACHED;
         }
     }
+    // The state is fully committed before notification. Reentrant detach is
+    // already a no-op; the observer cannot allocate managed objects or run JS.
+    #[cfg(feature = "native-host-objects")]
+    super::external::notify_detached(backing);
     // Native-owned bytes are released on detach unless the message took them.
     drop(super::header::take_owned_backing(backing));
     // External ArrayBuffers borrow addon-owned memory. Detaching severs the
@@ -194,6 +198,10 @@ pub(crate) fn array_buffer_transfer(addr: usize, args: &[f64], preserve_resizabi
     };
     if is_detached_buffer(addr) {
         throw_type_error("Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer");
+    }
+    #[cfg(feature = "native-host-objects")]
+    if super::external::has_detach_key(addr) {
+        throw_type_error("ArrayBuffer has a detach key and cannot be transferred");
     }
     let src = addr as *mut BufferHeader;
     let old_len = unsafe { super::store::length(src as usize) } as i32;

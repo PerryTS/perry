@@ -610,12 +610,11 @@ pub extern "C" fn js_process_argv_value() -> f64 {
     {
         let value = crate::snap_census::input_call("argv.value", &format!("{:?}", ()), || {
             crate::effect!(host_read, argv);
-            if crate::process::worker_restrictions::in_node_worker() {
-                if let Some(value) =
-                    crate::object::native_namespace_prop_override_get("process", "argv")
-                {
-                    return value;
-                }
+            // A stored `process.argv = ...` (worker setup or the program) wins.
+            if let Some(value) =
+                crate::object::native_namespace_prop_override_get("process", "argv")
+            {
+                return value;
             }
             crate::value::js_nanbox_pointer(js_process_argv() as i64)
         });
@@ -627,12 +626,11 @@ pub extern "C" fn js_process_argv_value() -> f64 {
         #[cfg(not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")))]
         {
             crate::effect!(host_read, argv);
-            if crate::process::worker_restrictions::in_node_worker() {
-                if let Some(value) =
-                    crate::object::native_namespace_prop_override_get("process", "argv")
-                {
-                    return value;
-                }
+            // A stored `process.argv = ...` (worker setup or the program) wins.
+            if let Some(value) =
+                crate::object::native_namespace_prop_override_get("process", "argv")
+            {
+                return value;
             }
             crate::value::js_nanbox_pointer(js_process_argv() as i64)
         }
@@ -645,10 +643,16 @@ pub(crate) fn allocate_process_argv(capacity: u32) -> *mut ArrayHeader {
     }
 }
 
-/// Get command line arguments as an array of strings
-/// Returns: string[] (array of NaN-boxed string pointers)
+/// `process.argv`: the one array of this thread, built at the first read
+/// (see `process::argv_once`), so identity and mutations hold like in node.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_argv() -> *mut ArrayHeader {
+    crate::process::argv_once::process_argv_once(build_process_argv)
+}
+
+/// Build the argv array from the host arguments (once per thread).
+/// Returns: string[] (array of NaN-boxed string pointers)
+fn build_process_argv() -> *mut ArrayHeader {
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     {
         return crate::snap_census::input_call("argv", &format!("{:?}", ()), || {

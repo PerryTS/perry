@@ -89,7 +89,7 @@ fn accumulate() -> Stmt {
 }
 
 fn alias(id: u32, name: &str, init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -127,7 +127,7 @@ fn module_ir_with_x(body: Vec<Stmt>, x_arg: Expr) -> String {
         ],
         return_type: Type::Number,
         body: vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: S,
                 name: "s".to_string(),
@@ -136,7 +136,7 @@ fn module_ir_with_x(body: Vec<Stmt>, x_arg: Expr) -> String {
                 init: Some(Expr::Integer(0)),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let {
+                init: Some(Box::new(Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: I,
                     name: "i".to_string(),

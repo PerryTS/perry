@@ -257,6 +257,14 @@ impl LlBlock {
         self.instructions.len()
     }
 
+    /// Release emission-only storage once the enclosing function is complete.
+    /// Keep instructions intact for root reload, rendering and native emission.
+    pub(crate) fn reclaim_emission_storage(&mut self) {
+        self.i64_from_double = HashMap::new();
+        self.double_from_i64 = HashMap::new();
+        self.instructions.shrink_to_fit();
+    }
+
     /// The block's instructions. Used by `LlFunction::to_ir` (entry-block
     /// boundary splice) and `estimated_ir_bytes`; renders happen through
     /// [`crate::inst::LlInst::render_into`] so typed variants need no
