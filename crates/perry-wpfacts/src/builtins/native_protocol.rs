@@ -2283,7 +2283,6 @@ pub(super) fn native_method(
     if native == "EventEmitter" && event_emitter_method(m, origin, ThisArg::Tok(origin), true, name, call) {
         return;
     }
-    let c = m.calls[call as usize].clone();
     match (native, name) {
         // `Array.prototype` taken as a value (`Object.create(Array.prototype)`,
         // a prototype given to an array): the runtime refuses to replace its
