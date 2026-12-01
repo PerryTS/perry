@@ -75,6 +75,8 @@ pub(crate) use dispatch::{
     bound_method_source_func_ptr, coerce_call_this, reify_function_method_value,
     reset_throw_not_callable_counter,
 };
+#[cfg(feature = "native-host-objects")]
+pub(crate) use dispatch::rebind_explicit_this;
 pub(crate) use dispatch::{call_compiled_body_this, native_call_value_this};
 pub(crate) use dispatch::{
     call_with_explicit_this, forward_with_explicit_this, receiver_may_box, ReceiverBinding,
