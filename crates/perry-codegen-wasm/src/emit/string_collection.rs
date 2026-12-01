@@ -13,6 +13,8 @@ impl WasmModuleEmitter {
         self.intern_string("POST");
         self.intern_string("GET");
         self.intern_string("");
+        // The separator of a `join()` without an argument.
+        self.intern_string(",");
 
         // Pre-intern ALL bridge function names for mem_call dispatch
         let bridge_names = [
@@ -707,11 +709,16 @@ impl WasmModuleEmitter {
                 if let Some(obj) = object {
                     self.collect_strings_in_expr(obj);
                 }
+                // The `class_call_method` fallback passes the method's name.
+                self.intern_string(method);
                 // Pre-intern bridge name for UI calls
                 let normalized = module.strip_prefix("node:").unwrap_or(module);
                 if normalized == "perry/ui" || normalized == "perry/system" {
                     let bridge_name = map_ui_method(method, class_name.as_deref());
                     self.intern_string(bridge_name);
+                }
+                if normalized == "perry/audio" {
+                    self.intern_string(audio_bridge_name(method));
                 }
                 if normalized == "perry/thread" {
                     match method.as_str() {
@@ -796,7 +803,11 @@ impl WasmModuleEmitter {
             Expr::Await(e, _) | Expr::TypeOf(e) | Expr::Void(e) => {
                 self.collect_strings_in_expr(e);
             }
-            Expr::New { args, .. } => {
+            Expr::New {
+                class_name, args, ..
+            } => {
+                // `class_new` is given the name of a class the program does not declare too.
+                self.intern_string(class_name);
                 for a in args {
                     self.collect_strings_in_expr(a);
                 }

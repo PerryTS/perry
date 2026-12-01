@@ -1625,3 +1625,6 @@ mod web_layout;
 
 #[path = "async_class_tests.rs"]
 mod async_class;
+
+#[path = "string_table_tests.rs"]
+mod string_table;
