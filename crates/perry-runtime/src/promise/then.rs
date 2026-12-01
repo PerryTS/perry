@@ -1177,6 +1177,11 @@ fn is_promise_species_object(value: f64) -> bool {
 }
 
 fn get_intrinsic_promise() -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    assert!(
+        !crate::gc::host_active(),
+        "native Promise requires an actual creation-realm owner"
+    );
     crate::object::builtin_constructor_value("Promise")
 }
 
@@ -1257,7 +1262,18 @@ fn is_promise_brand_constructor(c: f64) -> bool {
 // SpeciesConstructor(promiseReceiver, %Promise%) per ECMA-262 §7.3.25.
 // Reads `this.constructor` once, then `C[@@species]`, returns the resolved constructor.
 // Throws TypeError for null/non-object constructor, non-constructor species, or getter throws.
-fn promise_species_constructor(receiver: f64) -> f64 {
+///
+/// `method_owner` is the running `then`/`finally` function: a native realm
+/// resolves the default constructor in that function's creation realm.
+fn promise_species_constructor(receiver: f64, method_owner: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return crate::object::global_this::host_promise_intrinsics::species_constructor(
+            receiver,
+            method_owner,
+        );
+    }
+    let _ = method_owner;
     use crate::value::{TAG_NULL, TAG_UNDEFINED};
 
     // Step 1: Get(receiver, "constructor") — getter throws → propagate via longjmp.
@@ -1622,6 +1638,16 @@ extern "C" fn spec_catch_finally_fn(
 // Promise.prototype.then (ECMA-262 §27.2.5.4) — SpeciesConstructor-aware
 // ---------------------------------------------------------------------------
 
+/// The standalone `then` fast path; a native realm always builds the derived
+/// promise through its species capability.
+fn standalone_default_capability(c: f64) -> bool {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return false;
+    }
+    super::spec_combinators::is_default_promise_constructor(c)
+}
+
 pub(crate) extern "C" fn promise_prototype_then_thunk(
     _closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
@@ -1652,10 +1678,13 @@ pub(crate) extern "C" fn promise_prototype_then_thunk(
     let on_rejected_h = scope.root_nanbox_f64(on_rejected);
 
     // SpeciesConstructor(promise, %Promise%) — reads this.constructor once.
-    let c = promise_species_constructor(receiver_h.get_nanbox_f64());
+    let c = promise_species_constructor(
+        receiver_h.get_nanbox_f64(),
+        crate::value::js_nanbox_pointer(_closure as i64),
+    );
     let c_h = scope.root_nanbox_f64(c);
 
-    if super::spec_combinators::is_default_promise_constructor(c_h.get_nanbox_f64()) {
+    if standalone_default_capability(c_h.get_nanbox_f64()) {
         // Fast path: native then.
         let promise =
             crate::value::js_nanbox_get_pointer(promise_h.get_nanbox_f64()) as *mut Promise;
@@ -1712,7 +1741,10 @@ pub(crate) extern "C" fn promise_prototype_finally_thunk(
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver_h = scope.root_nanbox_f64(receiver);
     let on_finally_h = scope.root_nanbox_f64(on_finally);
-    let c = promise_species_constructor(receiver_h.get_nanbox_f64());
+    let c = promise_species_constructor(
+        receiver_h.get_nanbox_f64(),
+        crate::value::js_nanbox_pointer(_closure as i64),
+    );
     let c = scope.root_nanbox_f64(c);
 
     let (then_finally, catch_finally) =
@@ -1761,6 +1793,17 @@ pub(crate) extern "C" fn promise_prototype_finally_thunk(
 /// (spec-required identity) and `.call(receiver)` properly receives the caller's
 /// `this` as its receiver parameter rather than a captured pointer.
 pub unsafe fn js_promise_bound_method(_promise: *mut Promise, property: &str) -> Option<f64> {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        assert!(
+            !_promise.is_null(),
+            "native Promise method lookup requires its actual receiver"
+        );
+        return Some(crate::object::global_this::host_promise_intrinsics::property(
+            crate::value::js_nanbox_pointer(_promise as i64),
+            property,
+        ));
+    }
     if !matches!(property, "then" | "catch" | "finally") {
         return None;
     }

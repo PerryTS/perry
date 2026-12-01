@@ -382,6 +382,13 @@ pub(crate) unsafe fn dispatch_function_proto_method(
     args_ptr: *const f64,
     args_len: usize,
 ) -> Option<f64> {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(result) = crate::object::global_this::native_function_proto_intrinsic(
+        object, method_name, args_ptr, args_len,
+    ) {
+        return Some(result);
+    }
+
     let jsval = JSValue::from_bits(object.to_bits());
     let _ = jsval;
     match method_name {

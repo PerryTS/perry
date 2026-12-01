@@ -586,6 +586,33 @@ pub(crate) fn own_set_descriptor(target: f64, key: f64) -> Option<OwnSetDescript
     if obj_ptr == 0 {
         return None;
     }
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        if let Some(error) =
+            crate::object::global_this::host_error_intrinsics::owned_error(target)
+        {
+            if let Some(accessor) = crate::object::get_accessor_descriptor(obj_ptr, &key_name) {
+                return Some(OwnSetDescriptor::Accessor {
+                    setter_bits: accessor.set,
+                });
+            }
+            let builtin = unsafe { crate::error::js_error_has_builtin_own_property(error, &key_name) };
+            if builtin
+                || crate::object::exotic_expando::value_lookup(
+                    crate::object::exotic_expando::ExoticKind::Error,
+                    obj_ptr,
+                    &key_name,
+                )
+                .is_some()
+            {
+                return Some(OwnSetDescriptor::Data {
+                    writable: crate::object::get_property_attrs(obj_ptr, &key_name)
+                        .is_none_or(|attrs| attrs.writable()),
+                });
+            }
+            return None;
+        }
+    }
     // A typed array keeps its ordinary (non-index) own expando properties and
     // their descriptors in the typed-array side tables, which the generic
     // address-keyed lookups below skip (`object_has_descriptors` is
@@ -698,6 +725,16 @@ pub(crate) fn prototype_of_for_set(value: f64) -> Option<f64> {
     {
         return (prototype.to_bits() != TAG_NULL && prototype.to_bits() != value.to_bits())
             .then_some(prototype);
+    }
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active()
+        && crate::object::global_this::host_error_intrinsics::owned_error(value).is_some()
+    {
+        let prototype = crate::object::global_this::host_error_intrinsics::prototype_of(value)
+            .unwrap_or_else(|| {
+                crate::object::throw_object_type_error(b"Error lacks its creation-realm prototype")
+            });
+        return (prototype.to_bits() != TAG_NULL).then_some(prototype);
     }
     // A tagged Proxy receiver must dispatch before an ObjectHeader read.
     // Its own target/handler fields provide the prototype operation.
@@ -934,6 +971,36 @@ pub(crate) fn create_or_update_receiver_property(receiver: f64, key: f64, value:
 
     if !reflect_value_is_object(receiver) {
         return false;
+    }
+    // Receiver.[[DefineOwnProperty]] on a native Error cell (never its [[Set]]).
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active()
+        && crate::object::global_this::host_error_intrinsics::owned_error(receiver).is_some()
+    {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let receiver = scope.root_nanbox_f64(receiver);
+        let key = scope.root_nanbox_f64(key);
+        let value = scope.root_nanbox_f64(value);
+        let existing = unsafe {
+            crate::object::descriptors::own_property(receiver.get_nanbox_f64(), key.get_nanbox_f64())
+        };
+        let descriptor = if let Some(existing) = existing {
+            let (_, flags) = unsafe { existing.value_and_flags() };
+            if flags & crate::object::key_attrs::ENTRY_ACCESSOR != 0
+                || flags & crate::object::key_attrs::ENTRY_NON_WRITABLE != 0
+            {
+                return false;
+            }
+            unsafe { build_value_only_descriptor(value.get_nanbox_f64()) }
+        } else {
+            unsafe { build_create_data_descriptor(value.get_nanbox_f64()) }
+        };
+        let descriptor = scope.root_nanbox_f64(descriptor);
+        return crate::value::js_is_truthy(js_reflect_define_property(
+            receiver.get_nanbox_f64(),
+            key.get_nanbox_f64(),
+            descriptor.get_nanbox_f64(),
+        )) != 0;
     }
     #[cfg(feature = "native-host-objects")]
     if crate::object::perry_host_object_is_v1(receiver.to_bits()) {
