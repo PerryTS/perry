@@ -3,9 +3,10 @@ use crate::object::handle_expando::test_support::TestSmallHandleOwner;
 
 const HANDLE: i64 = 0x31;
 
+/// `js_fetch_handle_kind` of a Response, a family whose values are handles.
 unsafe extern "C" fn fetch_kind(id: usize) -> u8 {
     if id == HANDLE as usize || id == HANDLE as usize + 1 {
-        3
+        1
     } else {
         0
     }

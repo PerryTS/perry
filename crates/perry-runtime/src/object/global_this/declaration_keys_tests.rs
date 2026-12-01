@@ -47,6 +47,12 @@ fn live_builtin_prototype_own_keys_equal_the_realm_declaration() {
         {
             continue;
         }
+        // `Headers.prototype`'s methods are perry-stdlib's too
+        // (`install_headers_prototype_members`): its
+        // `headers_prototype_holds_the_declared_keys` checks them.
+        if ctor == "Headers" {
+            continue;
+        }
         let proto = builtin_prototype_value(ctor);
         if proto.to_bits() == crate::value::TAG_UNDEFINED {
             continue;
