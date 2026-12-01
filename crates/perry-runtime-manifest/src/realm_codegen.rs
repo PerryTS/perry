@@ -49,6 +49,26 @@ pub fn generate(runtime_src: &Path, out: &Path) -> Result<RealmManifest, String>
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         writeln!(sites, "abi-reader\t{entry}\t{}", names.join(",")).unwrap();
     }
+    // PROCON5: the native-module namespace members the runtime reads by name
+    // at run time, `(module, key)`, derived the same way
+    // (`realm_source::global_reads::read_namespace`).
+    let ns_reads = perry_runtime_manifest::realm_source::global_reads::read_namespace(runtime_src)?;
+    rust.push_str("pub static RUNTIME_NAMESPACE_READS: &[(&str, &str)] = &[\n");
+    for (name, at) in &ns_reads.names {
+        let (module, key) = name.rsplit_once('.').ok_or_else(|| format!("namespace read {name} has no module"))?;
+        writeln!(rust, "    ({module:?}, {key:?}),").unwrap();
+        for s in at {
+            writeln!(sites, "namespace\t{name}\t{s}").unwrap();
+        }
+    }
+    rust.push_str("];\n");
+    for (entry, names) in &ns_reads.abi_readers {
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        writeln!(sites, "namespace-abi-reader\t{entry}\t{}", names.join(",")).unwrap();
+    }
+    for f in &ns_reads.handed {
+        writeln!(sites, "namespace-handed\t{f}").unwrap();
+    }
     std::fs::write(out.join("runtime-global-reads.tsv"), sites).map_err(|e| e.to_string())?;
     std::fs::write(out.join("realm_table.rs"), rust).map_err(|e| e.to_string())?;
     std::fs::write(

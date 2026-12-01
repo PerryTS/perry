@@ -750,6 +750,32 @@ pub(crate) fn declared_own_module_objects(m: &mut Model, t: Tok, dst: NodeId) {
     }
 }
 
+/// dst ⊇ the values of the enumerable own properties the realm declares on
+/// host object `t` (`own_props::realm_declares_own_props`: `console`'s
+/// methods, attributes 7, each a data property), each what a read of that
+/// key gives (`ns_load`: the declared native, or what the program wrote
+/// there). A copy of own enumerable properties (`Object.values`,
+/// `{...console}`, ECMA-262 7.3.25) and an own property's descriptor
+/// (20.1.2.8 -> 10.1.5.1 OrdinaryGetOwnProperty) read them; the program's
+/// own fields come from the field graph (`Model::own_values_of`).
+pub(crate) fn declared_own_values(m: &mut Model, t: Tok, dst: NodeId) {
+    let TokKind::Builtin(ns) = m.toks[t as usize] else {
+        return;
+    };
+    let Some(own) = members::realm_declared_own(ns) else {
+        return;
+    };
+    for p in own.iter().filter(|p| p.enumerable) {
+        let key = match (p.symbol, p.key.strip_prefix("@@")) {
+            (true, Some(wk)) => format!("{}{wk}", super::WK_PREFIX),
+            (true, None) => continue,
+            (false, _) => p.key.to_string(),
+        };
+        let a = m.atom(&key);
+        ns_load(m, t, ns, a, dst);
+    }
+}
+
 /// The own members of `t`'s declaration (`declared_entry`) that reference a
 /// node module object: key, that object, and whether the key is enumerable.
 pub(crate) fn declared_own_module_members(

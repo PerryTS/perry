@@ -304,7 +304,7 @@ fn define_value_call(m: &mut Model, call: CallId, o: NodeId, k: NodeId, desc: No
         accessor: false,
         desc,
     };
-    for n in [o, k, set] {
+    for n in [o, k, get, set] {
         m.cons(n, c);
     }
 }

@@ -48,7 +48,38 @@ const VALUE_TYPES: &[&str] = &["f64", "u64", "JSValue", "RuntimeHandle"];
 pub struct GlobalReads {
     pub names: BTreeMap<String, BTreeSet<String>>,
     pub abi_readers: BTreeMap<String, BTreeSet<String>>,
+    /// Namespace reads only: the functions whose read names no module of
+    /// its own (the module is a namespace value's, `NAMESPACE_READS`).
+    pub handed: BTreeSet<String>,
 }
+
+/// One extraction: the by-name readers (name, index of the name argument)
+/// and, for a reader of a module's member, the index of its module
+/// argument.
+struct Spec {
+    readers: &'static [(&'static str, usize)],
+    module_arg: Option<usize>,
+}
+
+const GLOBAL_READS: Spec = Spec { readers: READERS, module_arg: None };
+
+/// PROCON5 (owner 2026-11-24 RTREAD, extended to the host objects the realm
+/// declares): the members of a native-module namespace (`console`, `util`,
+/// `fs`, ...) the runtime reads by name at run time. The one reader pair is
+/// `js_native_module_property_by_name(module, _, key, _)` and its body
+/// `native_module_property_by_name_impl`; the key is named as a global name
+/// is (above), the module must be a literal at the reader's call: the
+/// runtime names that namespace itself. A call whose module is not a
+/// literal reads the namespace of a value the runtime holds (the `[[Get]]`
+/// of a namespace object, `non_own_field` / the namespace vtable; the
+/// recorded imports of compiled code, `js_module_sync_builtin_esm_exports`):
+/// that value came from a program site, whose read the model makes there
+/// (owner 2026-11-23: the runtime acts on a handed value per its builtin
+/// contract), so it names no run-time member (`GlobalReads::handed`).
+/// Each name is `module.key`.
+const NAMESPACE_READERS: &[(&str, usize)] =
+    &[("js_native_module_property_by_name", 2), ("native_module_property_by_name_impl", 2)];
+const NAMESPACE_READS: Spec = Spec { readers: NAMESPACE_READERS, module_arg: Some(0) };
 
 struct Param {
     name: String,
@@ -626,6 +657,25 @@ impl<'s> Cx<'s> {
         out
     }
 
+    /// Every parameter `a..b` depends on, through locals (JS values too).
+    fn params_deep(&self, f: usize, a: usize, b: usize, depth: u32) -> BTreeSet<usize> {
+        let ts = &self.toks[self.fs[f].file];
+        let mut out = BTreeSet::new();
+        for j in a..b {
+            if j > 0 && ts[j - 1].text == "." {
+                continue;
+            }
+            if let Some(p) = self.param(f, ts[j].text) {
+                out.insert(p);
+            } else if depth < 4 {
+                if let Some((x, y)) = self.binding(f, j, ts[j].text) {
+                    out.extend(self.params_deep(f, x, y, depth + 1));
+                }
+            }
+        }
+        out
+    }
+
     /// `id` at `i` is a local of its function: a parameter or a `let`.
     fn local(&self, f: usize, i: usize, id: &str) -> bool {
         self.param(f, id).is_some() || self.binding(f, i, id).is_some()
@@ -633,6 +683,16 @@ impl<'s> Cx<'s> {
 }
 
 pub fn read(runtime_src: &Path) -> Result<GlobalReads, String> {
+    extract(&sources(runtime_src)?, &GLOBAL_READS)
+}
+
+/// The native-module namespace members the runtime reads by name at run
+/// time (`NAMESPACE_READS`), each `module.key`.
+pub fn read_namespace(runtime_src: &Path) -> Result<GlobalReads, String> {
+    extract(&sources(runtime_src)?, &NAMESPACE_READS)
+}
+
+fn sources(runtime_src: &Path) -> Result<Vec<Src>, String> {
     let mut paths = Vec::new();
     files(runtime_src, &mut paths).map_err(|e| e.to_string())?;
     let stdlib = runtime_src.join("../../perry-stdlib/src");
@@ -647,11 +707,27 @@ pub fn read(runtime_src: &Path) -> Result<GlobalReads, String> {
             Ok(Src { path, text })
         })
         .collect::<Result<_, String>>()?;
-    read_sources(&srcs)
+    Ok(srcs)
+}
+
+/// Where a reader's module comes from (`Spec::module_arg`).
+#[derive(Clone, PartialEq)]
+enum Module {
+    /// No module (the global readers).
+    None,
+    /// These literals.
+    Lits(BTreeSet<String>),
+    /// The reader's parameter.
+    Param(usize),
 }
 
 /// The extraction over parsed sources (also the unit tests' entry).
+#[cfg(test)]
 fn read_sources(srcs: &[Src]) -> Result<GlobalReads, String> {
+    extract(srcs, &GLOBAL_READS)
+}
+
+fn extract(srcs: &[Src], spec: &Spec) -> Result<GlobalReads, String> {
     let toks: Vec<Vec<Token<'_>>> = srcs
         .iter()
         .map(|s| rust_tokens(&s.text).map_err(|e| format!("{}: {e}", s.path.display())))
@@ -712,8 +788,12 @@ fn read_sources(srcs: &[Src]) -> Result<GlobalReads, String> {
         .collect();
     let mut out = GlobalReads::default();
     let mut errors = Vec::new();
-    let mut readers: BTreeMap<String, (usize, Kind)> =
-        READERS.iter().map(|&(n, i)| (n.to_string(), (i, Kind { direct: true, ..Kind::default() }))).collect();
+    let base_module = spec.module_arg.map_or(Module::None, Module::Param);
+    let mut readers: BTreeMap<String, (usize, Kind, Module)> = spec
+        .readers
+        .iter()
+        .map(|&(n, i)| (n.to_string(), (i, Kind { direct: true, ..Kind::default() }, base_module.clone())))
+        .collect();
     let mut work: Vec<String> = readers.keys().cloned().collect();
     let mut done = BTreeSet::new();
     let abi = |out: &mut GlobalReads, f: &Func, lits: Option<&BTreeSet<String>>| {
@@ -757,8 +837,30 @@ fn read_sources(srcs: &[Src]) -> Result<GlobalReads, String> {
                     continue;
                 }
                 calls += 1;
-                let (idx, kind) = &readers[&r];
-                let arg = arguments(ts, i + 1).and_then(|a| a.get(*idx).copied());
+                let (idx, kind, module) = &readers[&r];
+                let args = arguments(ts, i + 1);
+                let arg = args.as_ref().and_then(|a| a.get(*idx).copied());
+                // The module this call reads a member of.
+                let module = match module {
+                    Module::Param(m) => {
+                        if spec.readers.iter().any(|&(n, _)| n == f.name) {
+                            // One base reader calling the other: its own
+                            // callers are scanned.
+                            continue;
+                        }
+                        let v = args.as_ref().and_then(|a| a.get(*m).copied()).and_then(|(a, b)| cx.eval(o, a, b, &mut Vec::new()));
+                        match v {
+                            Some(v) if v.direct.is_none() && v.deps.is_empty() && !v.abi_static && !v.lits.is_empty() => Module::Lits(v.lits),
+                            Some(v) if v.deps.is_empty() && !v.abi_static && v.direct.is_some() && !f.abi => Module::Param(v.direct.unwrap()),
+                            _ => {
+                                // The module of a value the runtime holds.
+                                out.handed.insert(f.name.clone());
+                                continue;
+                            }
+                        }
+                    }
+                    m => m.clone(),
+                };
                 if arg.is_some_and(|(a, b)| b == a + 1 && ts[a].text == "None") {
                     // A literal `None` for the name names no global: no read.
                     continue;
@@ -772,26 +874,49 @@ fn read_sources(srcs: &[Src]) -> Result<GlobalReads, String> {
                     })
                 });
                 let carried = kind.clone();
-                let fail = |errors: &mut Vec<String>| {
-                    errors.push(format!(
+                let module_here = module.clone();
+                let fail = |out: &mut GlobalReads, errors: &mut Vec<String>| match &module_here {
+                    // A member of a module the runtime names, under a key
+                    // the extraction cannot name: any member of it (`*`).
+                    Module::Lits(ms) => {
+                        for m in ms {
+                            out.names.entry(format!("{m}.*")).or_default().insert(cx.line(k, i));
+                        }
+                    }
+                    _ => errors.push(format!(
                         "{}: cannot name the global `{r}` reads (a literal, a value selected by literals, or a parameter)",
                         cx.line(k, i)
-                    ))
+                    )),
                 };
                 let name_here = |out: &mut GlobalReads, errors: &mut Vec<String>, lits: &BTreeSet<String>| {
                     let (names, unknown) = carried.names(lits);
                     if unknown {
-                        fail(errors);
+                        fail(out, errors);
                     }
-                    for n in names {
+                    let full: Vec<String> = match &module_here {
+                        Module::None => names.into_iter().collect(),
+                        Module::Lits(ms) => ms.iter().flat_map(|m| names.iter().map(move |n| format!("{m}.{n}"))).collect(),
+                        Module::Param(_) => {
+                            errors.push(format!("{}: the module is a parameter, the member is not", cx.line(k, i)));
+                            Vec::new()
+                        }
+                    };
+                    for n in full {
                         out.names.entry(n).or_default().insert(cx.line(k, i));
                     }
                 };
+                // In an extern ABI entry, a name computed from any parameter
+                // (a JS value too: `console[k]`'s key) is compiled code's
+                // pick (B).
+                if val.is_none() && f.abi && arg.is_some_and(|(a, b)| !cx.params_deep(o, a, b, 0).is_empty()) {
+                    abi(&mut out, f, carried.all().as_ref());
+                    continue;
+                }
                 let Some(v) = val else {
                     // The caller picks a value the extraction cannot read.
                     match carried.all() {
                         Some(l) if !carried.direct && carried.guard.is_empty() => name_here(&mut out, &mut errors, &l),
-                        _ => fail(&mut errors),
+                        _ => fail(&mut out, &mut errors),
                     }
                     continue;
                 };
@@ -834,21 +959,29 @@ fn read_sources(srcs: &[Src]) -> Result<GlobalReads, String> {
                     };
                     Kind { derived: Some(derived), ..Kind::default() }
                 };
-                let merged = match readers.get(&f.name) {
-                    None => new_kind,
-                    Some((q, _)) if *q != p => {
+                let (merged, module) = match readers.get(&f.name) {
+                    None => (new_kind, module_here),
+                    Some((q, _, _)) if *q != p => {
                         errors.push(format!("{}: `{}` reads two parameters", cx.line(k, i), f.name));
                         continue;
                     }
-                    Some((_, old)) => {
+                    Some((_, old, old_m)) => {
+                        let m = match (old_m, &module_here) {
+                            (a, b) if a == b => a.clone(),
+                            (Module::Lits(a), Module::Lits(b)) => Module::Lits(a.union(b).cloned().collect()),
+                            _ => {
+                                errors.push(format!("{}: `{}` reads modules two ways", cx.line(k, i), f.name));
+                                continue;
+                            }
+                        };
                         let j = old.join(&new_kind);
-                        if &j == old {
+                        if &j == old && &m == old_m {
                             continue;
                         }
-                        j
+                        (j, m)
                     }
                 };
-                readers.insert(f.name.clone(), (p, merged));
+                readers.insert(f.name.clone(), (p, merged, module));
                 done.remove(&f.name);
                 work.push(f.name.clone());
             }
@@ -856,7 +989,7 @@ fn read_sources(srcs: &[Src]) -> Result<GlobalReads, String> {
         // A reader no scanned code calls: called from build-generated code
         // (the native export getters, extern ABI entries compiled code picks),
         // or unknown.
-        if calls == 0 && !READERS.iter().any(|&(n, _)| n == r) {
+        if calls == 0 && !spec.readers.iter().any(|&(n, _)| n == r) {
             let defs = &cx.by_name[&r];
             if defs.iter().all(|&g| generated.contains(&fs[g].file)) {
                 let carried = readers[&r].1.all();
@@ -877,7 +1010,7 @@ fn read_sources(srcs: &[Src]) -> Result<GlobalReads, String> {
         errors.dedup();
         return Err(format!("runtime global reads:\n{}", errors.join("\n")));
     }
-    if out.names.is_empty() {
+    if out.names.is_empty() && spec.module_arg.is_none() {
         return Err("runtime global reads: no run-time global name found".into());
     }
     Ok(out)
@@ -951,6 +1084,26 @@ mod tests {
         let r = run(&[("x.rs", &src)]).unwrap();
         assert_eq!(r.names.keys().collect::<Vec<_>>(), ["Promise"]);
         assert_eq!(r.names["Promise"].len(), 1, "{:?}", r.names);
+    }
+
+    #[test]
+    fn namespace_members_the_runtime_names_itself() {
+        // PROCON5: a literal module names a run-time member; a namespace
+        // value's module (the vtable's `[[Get]]`) and compiled code's key
+        // (an ABI entry, a JS value key too) name none.
+        let src = "#[unsafe(no_mangle)] pub unsafe extern \"C\" fn js_native_module_property_by_name(m: *const u8, ml: usize, k: *const u8, kl: usize) -> f64 { native_module_property_by_name_impl(m, ml, k, kl, true) }\n\
+             unsafe fn native_module_property_by_name_impl(m: *const u8, ml: usize, k: *const u8, kl: usize, o: bool) -> f64 { 0.0 }\n\
+             unsafe fn util_member(name: &str) -> f64 { js_native_module_property_by_name(b\"util\".as_ptr(), 4, name.as_ptr(), name.len()) }\n\
+             fn a() { unsafe { util_member(\"format\"); js_native_module_property_by_name(b\"fs\".as_ptr(), 2, b\"constants\".as_ptr(), 9); } }\n\
+             unsafe fn non_own(module_name: &str, key_ptr: *const u8, key_len: usize) -> f64 { js_native_module_property_by_name(module_name.as_ptr(), module_name.len(), key_ptr, key_len) }\n\
+             unsafe fn vt_get(obj: *const u8, key_ptr: *const u8) -> f64 { let module_name = name_of(obj); non_own(&module_name, key_ptr, 3) }\n\
+             fn sys(v: f64) { let n = lookup(v); unsafe { util_member(n); } }\n\
+             #[unsafe(no_mangle)] pub extern \"C\" fn js_console_method_by_value(key: f64) -> f64 { let name = content(key); unsafe { js_native_module_property_by_name(b\"console\".as_ptr(), 7, name.as_ptr(), name.len()) } }\n";
+        let srcs = vec![Src { path: PathBuf::from("x.rs"), text: src.to_string() }];
+        let r = extract(&srcs, &NAMESPACE_READS).unwrap();
+        assert_eq!(r.names.keys().collect::<Vec<_>>(), ["fs.constants", "util.*", "util.format"]);
+        assert!(r.handed.contains("vt_get"), "{:?}", r.handed);
+        assert!(r.abi_readers.contains_key("js_console_method_by_value"), "{:?}", r.abi_readers);
     }
 
     #[test]

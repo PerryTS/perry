@@ -793,7 +793,10 @@ impl Model {
     /// not in these fields.
     pub(crate) fn own_props_modelled(&self, t: Tok) -> bool {
         match &self.toks[t as usize] {
-            TokKind::Builtin(ns) => builtins::realm_own_props_unenumerable(*ns),
+            TokKind::Builtin(ns) => {
+                builtins::realm_own_props_unenumerable(*ns)
+                    || builtins::realm_declares_own_props(*ns)
+            }
             TokKind::BuiltinFn(Native::Member { identity, .. }) => {
                 builtins::realm_function_own_props_unenumerable(identity)
             }
@@ -834,6 +837,8 @@ impl Model {
         // realm declares holds (`Module._cache`: the program's require cache).
         if t != TOP {
             crate::builtins::declared_own_module_objects(self, t, dst);
+            // The own values the realm declares on a host object.
+            crate::builtins::declared_own_values(self, t, dst);
         }
         if opaque {
             self.add_top(dst, |_| "own values of an unmodeled object".into());
