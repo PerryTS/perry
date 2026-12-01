@@ -1,0 +1,1 @@
+for-in over objects whose shape record carries its enumerable key list (class instances and other masked layouts) walks the shape's keys in place with a per-loop mask, and Object.keys copies them by position: for-in on class instances -12%, Object.keys on class instances -28%.

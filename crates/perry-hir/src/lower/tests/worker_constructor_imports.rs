@@ -34,6 +34,7 @@ fn is_messaging_constructor(expr: &Expr, export: &str) -> bool {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn messaging_imports_select_the_export_not_the_local_constructor_name() {
     for (export, local) in [
@@ -54,6 +55,7 @@ fn messaging_imports_select_the_export_not_the_local_constructor_name() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn renamed_workers_keep_entry_discovery_and_eval_mode() {
     for local in ["Thread", "thread", "MessageChannel"] {
@@ -69,6 +71,7 @@ fn renamed_workers_keep_entry_discovery_and_eval_mode() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn canonical_and_namespace_constructors_keep_their_construction_paths() {
     for namespace in [false, true] {

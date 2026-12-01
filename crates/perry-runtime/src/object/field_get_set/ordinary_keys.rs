@@ -179,9 +179,12 @@ unsafe fn values_young(
 /// loop's bound `len`. `in_place`: the caller holds `len` as the loop's bound
 /// for this one execution, so the receiver's own key list may be the keys
 /// ([`keys_in_place`]); otherwise they are a snapshot of length `len`.
+/// `mask_out` (not null only with `in_place`): the loop's own mask slot, which
+/// a masked fact ([`FACT_MASKED`]) is read with.
 pub(super) fn for_in_keys_of_value(
     bits: u64,
     in_place: bool,
+    mask_out: *mut i64,
 ) -> Option<(*mut ArrayHeader, u64, u32)> {
     let header = crate::value::addr_class::pointer_value_header(bits)?;
     if crate::gc_type_is_not_object!(header.obj_type) {
@@ -205,6 +208,16 @@ pub(super) fn for_in_keys_of_value(
     }
     if in_place {
         if let Some(keys) = unsafe { keys_in_place(receiver, receiver_record) } {
+            return Some(keys);
+        }
+        // DYNP2 R3: a positional record that is not plain keeps its keys in
+        // place under the loop's mask (out of line: the plain path above is
+        // the layout fact alone).
+        use crate::object::shapes::shapes_store::{EF_KEYS, EF_SLOTS};
+        if !mask_out.is_null()
+            && receiver_record.enum_facts() & (EF_KEYS | EF_SLOTS) == EF_KEYS | EF_SLOTS
+            && let Some(keys) = unsafe { keys_in_place_masked(receiver, receiver_record, mask_out) }
+        {
             return Some(keys);
         }
     }
@@ -269,15 +282,48 @@ unsafe fn keys_in_place(
     obj: *const ObjectHeader,
     record: crate::object::shapes::ShapeRecordRef,
 ) -> Option<(*mut ArrayHeader, u64, u32)> {
+    use crate::object::shapes::shapes_store::EF_PLAIN;
     // The record's mint-time facts (`EF_PLAIN`: an ordinary layout kind,
-    // `0 < n < 2^30` keys of an immutable prefix, every key an enumerable,
-    // present string key: no private, non-enumerable, optional-hole, index,
-    // internal or symbol key) in one byte; the rest is this object's.
+    // `0 < n < FACT_N_LIMIT` keys of an immutable prefix, every key an
+    // enumerable, present string key: no private, non-enumerable,
+    // optional-hole, index, internal or symbol key) in one byte; the rest is
+    // this object's.
+    if record.enum_facts() & EF_PLAIN != EF_PLAIN || !table_of_object(obj).is_null() {
+        return None;
+    }
+    let word = (*obj).parent_class_id;
+    if !crate::object::shapes::is_layout_word(word) || class_refuses_keys(obj) {
+        return None;
+    }
+    let n = record.logical_key_count();
+    debug_assert!(u64::from(n) < FACT_N_LIMIT);
+    let k0 = record.keys() as usize as *mut ArrayHeader;
+    if !k0_is_list_in_place(k0, n, true) {
+        return None;
+    }
+    Some((k0, FACT_SET | (u64::from(n) << 32) | u64::from(word), n))
+}
+
+/// [`keys_in_place`] of a positional record that is not plain (DYNP2 R3):
+/// `EF_SLOTS` (key position `p < n` is inline slot `p`), at most
+/// [`MASK_KEYS`] keys, some of them non-enumerable or optional. The keys are
+/// `K0` in place under a masked fact ([`FACT_MASKED`]); the loop's mask,
+/// written to `mask_out`, has bit `p` set when key `p` is an own enumerable
+/// present key now ([`positional_keeps`]), so the loop visits exactly the
+/// keys a snapshot would hold. A class instance with a non-enumerable key
+/// takes the generic walk, as in [`keys_of_record`].
+///
+/// # Safety
+/// As [`keys_in_place`]; `mask_out` is the loop's mask slot.
+#[inline(never)]
+unsafe fn keys_in_place_masked(
+    obj: *const ObjectHeader,
+    record: crate::object::shapes::ShapeRecordRef,
+    mask_out: *mut i64,
+) -> Option<(*mut ArrayHeader, u64, u32)> {
+    use crate::object::shapes::shapes_store::{EF_ALL_ENUM, EF_KEYS, EF_SLOTS};
     let facts = record.enum_facts();
-    if facts & crate::object::shapes::shapes_store::EF_PLAIN
-        != crate::object::shapes::shapes_store::EF_PLAIN
-        || !table_of_object(obj).is_null()
-    {
+    if facts & (EF_KEYS | EF_SLOTS) != EF_KEYS | EF_SLOTS || !table_of_object(obj).is_null() {
         return None;
     }
     let word = (*obj).parent_class_id;
@@ -286,10 +332,93 @@ unsafe fn keys_in_place(
     }
     let n = record.logical_key_count();
     let k0 = record.keys() as usize as *mut ArrayHeader;
-    if !k0_is_list_in_place(k0, n, true) {
+    if n > MASK_KEYS
+        || ((*obj).class_id != 0 && facts & EF_ALL_ENUM == 0)
+        || !k0_is_list_in_place(k0, n, false)
+    {
         return None;
     }
-    Some((k0, FACT_SET | (u64::from(n) << 32) | u64::from(word), n))
+    let source = crate::array::array_elements_ptr(k0) as *const u64;
+    let off = (source as usize - (k0 as usize + std::mem::size_of::<ArrayHeader>())) / 8;
+    if off >> (64 - MASK_OFFSET_SHIFT) != 0 {
+        return None;
+    }
+    let keep = PositionalKeep::of(obj, record, k0);
+    let mut mask: u64 = (off as u64) << MASK_OFFSET_SHIFT;
+    for p in 0..n {
+        if keep.keeps(*source.add(p as usize), p) {
+            mask |= 1 << p;
+        }
+    }
+    *mask_out = mask as i64;
+    Some((
+        k0,
+        FACT_SET | FACT_MASKED | (u64::from(n) << 32) | u64::from(word),
+        n,
+    ))
+}
+
+/// The keep rule of a positional record's keys (DYNP2 R3/R5): an `EF_KEYS`
+/// record with `EF_SLOTS`, so key position `p` lives in inline slot `p`.
+/// Position `p` is an own enumerable key of the object now when its key is a
+/// string, its entry is not non-enumerable, and, for an optional entry of a
+/// record with holes, its slot does not hold the hole (`own_slot_hidden`).
+/// The entries come from the list's attribute words, read once.
+struct PositionalKeep {
+    obj: *const ObjectHeader,
+    words: *const u64,
+    word_count: usize,
+    /// The inline capacity when the record may have holes, else 0.
+    cap: u32,
+    holes: bool,
+}
+
+impl PositionalKeep {
+    /// # Safety
+    /// `obj` is a live object whose record `record` has `EF_KEYS | EF_SLOTS`
+    /// and whose key list is `k0`.
+    #[inline(always)]
+    unsafe fn of(
+        obj: *const ObjectHeader,
+        record: crate::object::shapes::ShapeRecordRef,
+        k0: *const ArrayHeader,
+    ) -> Self {
+        let holes = record.enum_facts() & crate::object::shapes::shapes_store::EF_NO_HOLES == 0;
+        let (words, word_count) = crate::object::key_attrs::storage_slot_words(k0);
+        let cap = if holes {
+            crate::object::object_inline_capacity(obj)
+        } else {
+            0
+        };
+        Self {
+            obj,
+            words,
+            word_count,
+            cap,
+            holes,
+        }
+    }
+
+    /// # Safety
+    /// `key` is key `p` of the list this rule was made from, `p` below its
+    /// record's key count.
+    #[inline(always)]
+    unsafe fn keeps(&self, key: u64, p: u32) -> bool {
+        use crate::object::key_attrs as ka;
+        let tag = key >> 48;
+        if tag != crate::value::STRING_TAG >> 48 && tag != crate::value::SHORT_STRING_TAG >> 48 {
+            return false;
+        }
+        let entry = if (p as usize) < self.word_count {
+            *self.words.add(p as usize) as u8
+        } else {
+            0
+        };
+        entry & ka::ENTRY_NON_ENUMERABLE == 0
+            && !(self.holes
+                && entry & ka::ENTRY_OPTIONAL != 0
+                && crate::object::key_view::slot_holds_hole_within(self.obj, p, self.cap))
+    }
 }
 
 /// The class refusals of the structural key paths: a synthetic class
@@ -331,8 +460,33 @@ unsafe fn k0_is_list_in_place(k0: *const ArrayHeader, n: u32, exact: bool) -> bo
 
 /// Loop fact bit: the fact holds an answer.
 const FACT_SET: u64 = 1 << 63;
-/// Loop fact bit: the receiver's own keys are an overflow table.
-const FACT_TABLE: u64 = 1 << 62;
+/// Loop fact bit: a table fact (the receiver's own keys are an overflow
+/// table).
+const FACT_SLOW: u64 = 1 << 62;
+/// Loop fact bit (DYNP2 R3): a masked layout fact. Key `i < n` is layout key
+/// `i` while the word is the fact's word, and is visited only when bit `i` of
+/// the loop's mask (written beside the fact by the begin,
+/// [`keys_in_place_masked`]) is set; a clear bit is a key the begin did not
+/// see as own enumerable (never visited). Compiled code takes its inline
+/// layout answer only with bits 61 and 62 clear (its `n` field is bits
+/// 32..60), so a masked fact costs a plain loop nothing; to the runtime it is
+/// a layout fact.
+pub(super) const FACT_MASKED: u64 = 1 << 61;
+/// The bound of a fact's `n` (bits 32..60).
+const FACT_N_LIMIT: u64 = 1 << 29;
+/// The most keys a masked fact covers: the mask word's low 56 bits; its top
+/// byte is the key list's element offset ([`MASK_OFFSET_SHIFT`]).
+const MASK_KEYS: u32 = 56;
+/// The mask's top byte: the words between the key list's array header and
+/// its first element (an attributed list keeps its attribute slot there),
+/// which compiled code adds to the counter to read key `i` in place.
+const MASK_OFFSET_SHIFT: u32 = 56;
+
+/// Is `fact` a table fact (not a layout or masked fact)?
+#[inline(always)]
+const fn fact_is_table(fact: u64) -> bool {
+    fact & FACT_SLOW != 0
+}
 
 /// The for-in loop fact (DYNP E3c), derived once at loop start from the
 /// receiver `obj_bits` and its just-born snapshot `snap`, held by the loop in
@@ -342,7 +496,9 @@ const FACT_TABLE: u64 = 1 << 62;
 ///   fact holds the layout word.
 /// - a table: snapshot key `i < n` is the table entry `base + i` (`base` =
 ///   the leading non-string entries); the fact holds `base`.
-/// Bits: [`FACT_SET`], [`FACT_TABLE`], `n` in 32..62, word or base in 0..32.
+///
+/// Bits: [`FACT_SET`], [`FACT_SLOW`] (table), [`FACT_MASKED`], `n` in 32..60,
+/// word or base in 0..32.
 /// 0 when nothing is answered (the complete `in` runs per key).
 ///
 /// # Safety
@@ -400,9 +556,9 @@ pub(super) unsafe fn for_in_loop_fact(obj_bits: u64, snap: *const ArrayHeader) -
         while m < limit && *src.add(base + m) == *sk.add(m) {
             m += 1;
         }
-        (m, base as u64, FACT_SET | FACT_TABLE)
+        (m, base as u64, FACT_SET | FACT_SLOW)
     };
-    if n == 0 || n >= 1 << 30 || low >> 32 != 0 {
+    if n == 0 || n as u64 >= FACT_N_LIMIT || low >> 32 != 0 {
         return 0;
     }
     kind | ((n as u64) << 32) | low
@@ -420,12 +576,14 @@ pub(super) unsafe fn for_in_loop_fact(obj_bits: u64, snap: *const ArrayHeader) -
 #[inline(always)]
 pub(super) unsafe fn key_live_by_fact(obj_bits: u64, key_bits: u64, i: u32, fact: u64) -> bool {
     use crate::object::key_view as kv;
-    let n = ((fact >> 32) & 0x3fff_ffff) as u32;
+    let n = ((fact >> 32) & (FACT_N_LIMIT - 1)) as u32;
     if i >= n {
         return false;
     }
     let obj = (obj_bits & crate::value::POINTER_MASK) as *const ObjectHeader;
-    if fact & FACT_TABLE == 0 {
+    // A masked fact is a layout fact here: its caller visits only keys of
+    // the begin's mask.
+    if !fact_is_table(fact) {
         // The word alone answers: with no table, every write of the hole
         // into a slot is a delete, and each one moves the word (the delete
         // transitions in `delete_rest.rs`: `js_object_delete_field`, the SSO
@@ -515,14 +673,19 @@ unsafe fn keys_of_record(
     record: crate::object::shapes::ShapeRecordRef,
 ) -> Option<(*mut ArrayHeader, u64)> {
     use crate::object::key_attrs as ka;
+    use crate::object::shapes::shapes_store::{EF_KEYS, EF_PLAIN, EF_SLOTS};
     // DYNP2 R5: an `EF_PLAIN` record without a table: the result is
-    // `K0[0..n]` verbatim, one young birth and one block copy.
-    if record.enum_facts() & crate::object::shapes::shapes_store::EF_PLAIN
-        == crate::object::shapes::shapes_store::EF_PLAIN
-    {
+    // `K0[0..n]` verbatim, one young birth and one block copy; a positional
+    // record that is not plain: `K0` filtered by the positional keep rule.
+    let facts = record.enum_facts();
+    if facts & EF_PLAIN == EF_PLAIN {
         if let Some(done) = keys_of_plain_record(obj, record) {
             return Some(done);
         }
+    } else if facts & (EF_KEYS | EF_SLOTS) == EF_KEYS | EF_SLOTS
+        && let Some(done) = keys_of_positional_record(obj, record, facts)
+    {
+        return Some(done);
     }
     if !matches!(
         record.object_kind(),
@@ -671,6 +834,86 @@ unsafe fn keys_of_plain_record(
     Some((out, fact))
 }
 
+/// [`keys_of_record`] of a positional record `record` that is not plain
+/// (`EF_KEYS | EF_SLOTS`, `facts` its ENUM byte; DYNP2 R5): with no table, no
+/// class refusal, and a class instance only when every key is enumerable (as
+/// the general copy), its own enumerable keys are the keys `p` of
+/// [`PositionalKeep`] in order, copied into a young birth that cannot
+/// collect; the fact covers the prefix up to the first skipped key. `None`:
+/// the general copy (a table, a class refusal, a moved list, a refused
+/// birth).
+///
+/// # Safety
+/// As [`keys_of_record`].
+#[inline(always)]
+unsafe fn keys_of_positional_record(
+    obj: *const ObjectHeader,
+    record: crate::object::shapes::ShapeRecordRef,
+    facts: u8,
+) -> Option<(*mut ArrayHeader, u64)> {
+    use crate::object::shapes::shapes_store::EF_ALL_ENUM;
+    if !table_of_object(obj).is_null()
+        || ((*obj).class_id != 0 && facts & EF_ALL_ENUM == 0)
+        || class_refuses_keys(obj)
+    {
+        return None;
+    }
+    let n = record.logical_key_count();
+    let k0 = record.keys() as usize as *const ArrayHeader;
+    if !k0_is_list_in_place(k0, n, false) {
+        return None;
+    }
+    let out = crate::array::js_array_try_alloc_tag_scanned_unfilled(n);
+    if out.is_null() {
+        return None;
+    }
+    let (written, prefix) =
+        copy_positional_keys(obj, record, k0, n, crate::array::array_elements_ptr(out));
+    (*out).length = written;
+    crate::array::fill_capacity_with_holes_from(out, written);
+    let word = (*obj).parent_class_id;
+    // `prefix <= n < FACT_N_LIMIT` (the record's `EF_KEYS`).
+    let fact = if prefix != 0 && crate::object::shapes::is_layout_word(word) {
+        FACT_SET | (u64::from(prefix) << 32) | u64::from(word)
+    } else {
+        0
+    };
+    Some((out, fact))
+}
+
+/// The positional copy of [`keys_of_positional_record`]: the keys of
+/// `K0[0..n]` that [`PositionalKeep`] keeps, into `dest`. Returns the count
+/// written and the in-place prefix (the count before the first skip).
+///
+/// # Safety
+/// As [`keys_of_positional_record`]; `dest` has room for `n` keys.
+#[inline(never)]
+unsafe fn copy_positional_keys(
+    obj: *const ObjectHeader,
+    record: crate::object::shapes::ShapeRecordRef,
+    k0: *const ArrayHeader,
+    n: u32,
+    dest: *mut u64,
+) -> (u32, u32) {
+    let keep = PositionalKeep::of(obj, record, k0);
+    let source = crate::array::array_elements_ptr(k0) as *const u64;
+    let mut written = 0;
+    let mut prefix = None;
+    for p in 0..n {
+        let key = *source.add(p as usize);
+        if !keep.keeps(key, p) {
+            prefix.get_or_insert(written);
+            continue;
+        }
+        debug_assert!(copy_key_is_shared(key));
+        // GC_STORE_AUDIT(INIT): the fresh young tag-scanned result before its
+        // length is published; no barrier.
+        dest.add(written as usize).write(key);
+        written += 1;
+    }
+    (written, prefix.unwrap_or(written))
+}
+
 /// Copies the own enumerable keys of `obj` (its key list `keys`, its table `t`
 /// or null) into the fresh result `out` and publishes its length; `false` when
 /// a table entry's name needs the generic builder, else the loop fact of the
@@ -727,10 +970,10 @@ unsafe fn copy_table_keys_verbatim(
     (*out).length = written as u32;
     crate::array::fill_capacity_with_holes_from(out, written as u32);
     let n = written as u64;
-    if n == 0 || n >= 1 << 30 {
+    if n == 0 || n >= FACT_N_LIMIT {
         0
     } else {
-        FACT_SET | FACT_TABLE | (n << 32) | lead as u64
+        FACT_SET | FACT_SLOW | (n << 32) | lead as u64
     }
 }
 
@@ -865,10 +1108,10 @@ unsafe fn copy_own_keys(
             }
         }
         let n = prefix_end.unwrap_or(written) as u64;
-        let fact = if n == 0 || n >= 1 << 30 {
+        let fact = if n == 0 || n >= FACT_N_LIMIT {
             0
         } else if table {
-            FACT_SET | FACT_TABLE | (n << 32) | base
+            FACT_SET | FACT_SLOW | (n << 32) | base
         } else {
             let word = (*obj).parent_class_id;
             if crate::object::shapes::is_layout_word(word) {

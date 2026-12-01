@@ -424,7 +424,7 @@ pub(crate) fn inline_one_call(
     let mut out: Vec<Stmt> = Vec::with_capacity(func.params.len() + body.len());
     for (i, param) in func.params.iter().enumerate() {
         let new_id = remap[&param.id];
-        out.push(Stmt::Let {
+        out.push(Stmt::Let { lexical: false,
             byte_offset: 0, /*HPOS*/
             id: new_id,
             name: param.name.clone(),

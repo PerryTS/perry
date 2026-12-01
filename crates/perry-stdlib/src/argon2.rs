@@ -7,7 +7,7 @@ use crate::common::async_bridge::pool_for_promise_deferred;
 use crate::common::async_bridge::reject_promise_later;
 use crate::common::string_from_header_lossy as string_from_header;
 use argon2::{
-    password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    password_hash::{phc::PasswordHash, PasswordHasher, PasswordVerifier},
     Argon2,
 };
 use perry_runtime::{js_promise_new_cross_thread, js_string_from_bytes, Promise, StringHeader};
@@ -36,9 +36,8 @@ pub unsafe extern "C" fn js_argon2_hash(password_ptr: *const StringHeader) -> *m
     pool_for_promise_deferred(
         promise as *mut u8,
         move || {
-            let salt = SaltString::generate(&mut OsRng);
             Argon2::default()
-                .hash_password(password.as_bytes(), &salt)
+                .hash_password(password.as_bytes())
                 .map(|hash| hash.to_string())
                 .map_err(|e| format!("Failed to hash password: {}", e))
         },
@@ -63,10 +62,9 @@ pub unsafe extern "C" fn js_argon2_hash_sync(
         None => return std::ptr::null_mut(),
     };
 
-    let salt = SaltString::generate(&mut OsRng);
     let argon2 = Argon2::default();
 
-    match argon2.hash_password(password.as_bytes(), &salt) {
+    match argon2.hash_password(password.as_bytes()) {
         Ok(hash) => {
             let hash_str = hash.to_string();
             js_string_from_bytes(hash_str.as_ptr(), hash_str.len() as u32)

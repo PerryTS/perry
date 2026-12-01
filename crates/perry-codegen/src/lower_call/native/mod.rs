@@ -89,6 +89,51 @@ pub(crate) fn lower_native_method_call(
         };
         return crate::expr::class_field_push::lower(ctx, receiver, value);
     }
+    #[cfg(feature = "native-frontend-host")]
+    if module == crate::codegen::native_compiled_module::PRIVATE_MODULE {
+        if method != "import_meta" || class_name.is_some() || object.is_some() || !args.is_empty() {
+            bail!("Invalid compiler-private lexical module operation");
+        }
+        let token = crate::codegen::native_module_token::symbol(ctx.strings.module_prefix());
+        return Ok(ctx.block().call(
+            DOUBLE,
+            "js_native_import_meta",
+            &[(PTR, &format!("@{token}"))],
+        ));
+    }
+    #[cfg(feature = "native-frontend-host")]
+    if module == "__perry_native_language" {
+        if method != "apply" || class_name.is_some() || args.len() != 2 {
+            bail!("Invalid native language member call");
+        }
+        let receiver = object.ok_or_else(|| anyhow::anyhow!("Missing language receiver"))?;
+        return crate::rooting::with_rooted_group(ctx, 3, |ctx, group| {
+            let receiver_index = group.lower(ctx, receiver, true)?;
+            let key_index = group.lower(ctx, &args[0], true)?;
+            let receiver_value = group.reread(ctx, receiver_index)?;
+            let key_value = group.reread(ctx, key_index)?;
+            // GetValue precedes argument evaluation, including observable getters.
+            let function = ctx.block().call(
+                DOUBLE,
+                "js_dyn_index_get",
+                &[(DOUBLE, &receiver_value), (DOUBLE, &key_value)],
+            );
+            let function = group.adopt_emitted(ctx, crate::rooting::Repr::Boxed, &function, true);
+            let arguments_index = group.lower(ctx, &args[1], true)?;
+            let function_value = group.reread_emitted(ctx, function);
+            let receiver_value = group.reread(ctx, receiver_index)?;
+            let arguments_value = group.reread(ctx, arguments_index)?;
+            Ok(ctx.block().call(
+                DOUBLE,
+                "js_reflect_apply",
+                &[
+                    (DOUBLE, &function_value),
+                    (DOUBLE, &receiver_value),
+                    (DOUBLE, &arguments_value),
+                ],
+            ))
+        });
+    }
     include!("native_runtime_branch.rs");
     include!("native_tui_layout_branch.rs");
     include!("native_ui_widgets_branch.rs");

@@ -30,6 +30,12 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
         };
         // A deferred non-export of a core module is a value use under `typeof`
         // too, so it skips every ident fold and the ident arm raises U006.
+        #[cfg(feature = "native-frontend-host")]
+        if let Some(expr) =
+            super::super::native_host::lower_typeof(ctx, typeof_arg, unary.span.lo.0)?
+        {
+            return Ok(expr);
+        }
         let typeof_ident = match typeof_arg {
             ast::Expr::Ident(id)
                 if !ctx

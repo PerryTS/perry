@@ -859,8 +859,8 @@ pub unsafe extern "C" fn js_crypto_secure_heap_used() -> *mut ObjectHeader {
 }
 
 // Type aliases for AES-256-CBC
-pub(super) type Aes256CbcEnc = Encryptor<Aes256CbcCipher>;
-pub(super) type Aes256CbcDec = Decryptor<Aes256CbcCipher>;
+pub(super) type Aes256CbcEnc = Encryptor<Aes256>;
+pub(super) type Aes256CbcDec = Decryptor<Aes256>;
 
 /// AES-256-CBC encryption
 /// crypto.createCipheriv('aes-256-cbc', key, iv) -> string (base64)
@@ -1046,8 +1046,7 @@ pub unsafe extern "C" fn js_crypto_scrypt(
     }
 
     // Use recommended scrypt parameters (N=16384, r=8, p=1)
-    let params = scrypt::Params::new(14, 8, 1, key_length)
-        .unwrap_or_else(|_| scrypt::Params::new(14, 8, 1, 32).unwrap());
+    let params = scrypt::Params::new(14, 8, 1).unwrap();
 
     let mut output = vec![0u8; key_length];
     if scrypt::scrypt(&password, &salt, &params, &mut output).is_err() {
@@ -1091,7 +1090,14 @@ pub unsafe extern "C" fn js_crypto_scrypt_custom(
         return std::ptr::null_mut();
     }
 
-    let params = match scrypt::Params::new(log_n, r, p, key_length) {
+    // Output lengths outside 10..=64 have always been rejected here.
+    if !(10..=64).contains(&key_length) {
+        return std::ptr::null_mut();
+    }
+    if u32::from(log_n) >= r.saturating_mul(16) {
+        return std::ptr::null_mut();
+    }
+    let params = match scrypt::Params::new(log_n, r, p) {
         Ok(p) => p,
         Err(_) => return std::ptr::null_mut(),
     };
@@ -1248,10 +1254,12 @@ fn checked_scrypt_params(
         return Err(ScryptParamError::Invalid);
     }
     let log_n = n.trailing_zeros() as u8;
-    // Params::len belongs to the crate's PHC-string facade, not its low-level
-    // `scrypt` function. Keep it valid independently of Node's requested
-    // output length, which may be any int32-sized byte count.
-    let params = scrypt::Params::new(log_n, r, p, 32).map_err(|_| ScryptParamError::Invalid)?;
+    // OpenSSL rejects N >= 2^(16r) as a memory-limit error; scrypt 0.12 no
+    // longer checks it.
+    if u32::from(log_n) >= r.saturating_mul(16) {
+        return Err(ScryptParamError::MemoryLimit);
+    }
+    let params = scrypt::Params::new(log_n, r, p).map_err(|_| ScryptParamError::Invalid)?;
 
     // OpenSSL's SCRYPT_MAX_MEM check includes B, V, and XY:
     // 128 * r * (N + p + 2). This is stricter than the dominant 128*N*r
@@ -1434,6 +1442,16 @@ mod scrypt_tests {
              1399c1db6db41b7c49fcc677fbe03319ec8e9c37a73734dd9eec71bd1d9ed212"
                 .replace(' ', "")
         );
+    }
+
+    #[test]
+    fn scrypt_rejects_n_at_or_above_two_to_sixteen_r_as_memory_limit() {
+        // Node: scryptSync(.., { N: 65536, r: 1 }) -> "memory limit exceeded".
+        assert_eq!(
+            checked_scrypt_params(1 << 16, 1, 1, u64::MAX).unwrap_err(),
+            ScryptParamError::MemoryLimit
+        );
+        assert!(checked_scrypt_params(1 << 15, 1, 1, TEST_MAXMEM).is_ok());
     }
 
     #[test]

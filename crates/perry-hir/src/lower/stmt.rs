@@ -105,7 +105,7 @@ pub(super) fn emit_class_expression_value_binding(
     ctx.inferred_class_bindings.insert(bind_name.to_string());
     ctx.inferred_class_bindings
         .record_binding(id, bind_name.to_string());
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: 0, /*HPOS*/
         id,
         name: bind_name.to_string(),
@@ -347,7 +347,7 @@ fn emit_for_of_pattern_binding_indexed(
         ast::Pat::Ident(_) => {
             let (name, id) = var_ids[*var_idx].clone();
             *var_idx += 1;
-            out.push(Stmt::Let {
+            out.push(Stmt::Let { lexical: false,
                 byte_offset: pat.span().lo.0,
                 id,
                 name,
@@ -371,7 +371,7 @@ fn emit_for_of_pattern_binding_indexed(
             let tmp_id = ctx.fresh_local();
             let tmp_name = format!("__destruct_{}", tmp_id);
             ctx.locals.push((tmp_name.clone(), tmp_id, arr_ty.clone()));
-            out.push(Stmt::Let {
+            out.push(Stmt::Let { lexical: false,
                 byte_offset: pat.span().lo.0,
                 id: tmp_id,
                 name: tmp_name,
@@ -406,7 +406,7 @@ fn emit_for_of_pattern_binding_indexed(
             let tmp_id = ctx.fresh_local();
             let tmp_name = format!("__destruct_{}", tmp_id);
             ctx.locals.push((tmp_name.clone(), tmp_id, Type::Any));
-            out.push(Stmt::Let {
+            out.push(Stmt::Let { lexical: false,
                 byte_offset: pat.span().lo.0,
                 id: tmp_id,
                 name: tmp_name,
@@ -442,7 +442,7 @@ fn emit_for_of_pattern_binding_indexed(
                         };
                         let (name, id) = var_ids[*var_idx].clone();
                         *var_idx += 1;
-                        out.push(Stmt::Let {
+                        out.push(Stmt::Let { lexical: false,
                             byte_offset: pat.span().lo.0,
                             id,
                             name,
@@ -476,7 +476,7 @@ fn emit_for_of_pattern_binding_indexed(
             let tmp_id = ctx.fresh_local();
             let tmp_name = format!("__destruct_{}", tmp_id);
             ctx.locals.push((tmp_name.clone(), tmp_id, Type::Any));
-            out.push(Stmt::Let {
+            out.push(Stmt::Let { lexical: false,
                 byte_offset: pat.span().lo.0,
                 id: tmp_id,
                 name: tmp_name,
@@ -710,7 +710,7 @@ fn lower_stmt_inner(
                                     }
                                     if let Some(p_name) = proxy_alias {
                                         let proxy_id = ctx.define_local(p_name.clone(), Type::Any);
-                                        module.init.push(Stmt::Let {
+                                        module.init.push(Stmt::Let { lexical: false,
                                             byte_offset: stmt.span().lo.0,
                                             id: proxy_id,
                                             name: p_name.clone(),
@@ -730,7 +730,7 @@ fn lower_stmt_inner(
                                             ctx.proxy_revoke_locals.insert(r_name.clone(), p_name);
                                             let rev_id =
                                                 ctx.define_local(r_name.clone(), Type::Any);
-                                            module.init.push(Stmt::Let {
+                                            module.init.push(Stmt::Let { lexical: false,
                                                 byte_offset: stmt.span().lo.0,
                                                 id: rev_id,
                                                 name: r_name,
@@ -1189,7 +1189,7 @@ fn lower_stmt_inner(
                             None => ctx.define_local(binding_name.clone(), Type::Any),
                         };
                         ctx.record_local_source_span(class_local_id, class_decl.ident.span);
-                        module.init.push(Stmt::Let {
+                        module.init.push(Stmt::Let { lexical: false,
                             byte_offset: stmt.span().lo.0,
                             id: class_local_id,
                             name: binding_name,
@@ -1298,7 +1298,7 @@ fn lower_stmt_inner(
                                 let ty = Type::Any;
                                 let id = ctx.fresh_local();
                                 ctx.locals.push((name.clone(), id, ty.clone()));
-                                module.init.push(Stmt::Let {
+                                module.init.push(Stmt::Let { lexical: false,
                                     byte_offset: stmt.span().lo.0,
                                     id,
                                     name,
@@ -1527,7 +1527,7 @@ fn lower_stmt_inner(
                                     decl.name.span(),
                                 );
                                 ctx.var_hoisted_ids.insert(id);
-                                module.init.push(Stmt::Let {
+                                module.init.push(Stmt::Let { lexical: false,
                                     byte_offset: stmt.span().lo.0,
                                     id,
                                     name,
@@ -1598,7 +1598,7 @@ fn lower_stmt_inner(
                                     decl.name.span(),
                                 );
                                 ctx.classic_for_lexical_bindings.insert(id);
-                                module.init.push(Stmt::Let {
+                                module.init.push(Stmt::Let { lexical: false,
                                     byte_offset: stmt.span().lo.0,
                                     id,
                                     name,
@@ -1647,7 +1647,7 @@ fn lower_stmt_inner(
                                         ty.clone(),
                                         decl.name.span(),
                                     );
-                                    Some(Box::new(Stmt::Let {
+                                    Some(Box::new(Stmt::Let { lexical: false,
                                         byte_offset: stmt.span().lo.0,
                                         id,
                                         name,
@@ -1831,7 +1831,7 @@ fn lower_stmt_inner(
                 // Evaluate the discriminant before entering the shared case
                 // environment; fallthrough must not allocate a second cell.
                 let id = ctx.fresh_local();
-                module.init.push(Stmt::Let {
+                module.init.push(Stmt::Let { lexical: false,
                     byte_offset: stmt.span().lo.0,
                     id,
                     name: "__switch_discriminant".into(),
@@ -1863,7 +1863,7 @@ fn lower_stmt_inner(
             }
             let insert_at = module.init.len();
             let env_id = ctx.define_local("__perry_with_env".to_string(), Type::Any);
-            module.init.push(Stmt::Let {
+            module.init.push(Stmt::Let { lexical: false,
                 byte_offset: stmt.span().lo.0,
                 id: env_id,
                 name: format!("__perry_with_env_{}", env_id),

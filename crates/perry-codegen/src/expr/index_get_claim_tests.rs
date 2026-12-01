@@ -18,7 +18,7 @@ fn declared_array_read_ir(name: &str, index: Expr) -> String {
     ir_for(
         name,
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: ITEMS,
                 name: "items".to_string(),
@@ -39,7 +39,7 @@ fn declared_array_read_ir(name: &str, index: Expr) -> String {
                     byte_offset: 0,
                 }),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: RESULT,
                 name: "result".to_string(),
@@ -96,7 +96,7 @@ fn numeric_layout_oob_array_read_ir() -> String {
     ir_for(
         "numeric_layout_oob_array_read",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: ITEMS,
                 name: "items".to_string(),
@@ -112,7 +112,7 @@ fn numeric_layout_oob_array_read_ir() -> String {
                     byte_offset: 0,
                 }),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: RESULT,
                 name: "result".to_string(),
@@ -304,7 +304,7 @@ fn unknown_numeric_read_is_one_inline_hit_and_one_out_of_line_exit() {
     let ir = ir_for(
         "unknown_dense_subclass_read",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: ITEMS,
                 name: "items".to_string(),
@@ -322,7 +322,7 @@ fn unknown_numeric_read_is_one_inline_hit_and_one_out_of_line_exit() {
                     byte_offset: 0,
                 }),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: RESULT,
                 name: "result".to_string(),
@@ -467,7 +467,7 @@ fn the_number_context_coercion_is_coupled_across_every_arm() {
         let ir = ir_for(
             name,
             vec![
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: ITEMS,
                     name: "items".to_string(),
@@ -483,7 +483,7 @@ fn the_number_context_coercion_is_coupled_across_every_arm() {
                         byte_offset: 0,
                     }),
                 },
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: RESULT,
                     name: "result".to_string(),
@@ -578,7 +578,7 @@ fn dynamic_symbol_access_ir(symbol_init: Expr, field: Option<&str>) -> String {
     ir_for(
         "dynamic_symbol_read",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: ITEMS,
                 name: "items".to_string(),
@@ -596,7 +596,7 @@ fn dynamic_symbol_access_ir(symbol_init: Expr, field: Option<&str>) -> String {
                     byte_offset: 0,
                 }),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: SYMBOL,
                 name: "componentData".to_string(),
@@ -604,7 +604,7 @@ fn dynamic_symbol_access_ir(symbol_init: Expr, field: Option<&str>) -> String {
                 mutable: false,
                 init: Some(symbol_init),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: RESULT,
                 name: "result".to_string(),
@@ -658,7 +658,7 @@ fn unknown_numeric_read_routes_typed_arrays_through_the_single_exit() {
     let ir = ir_for(
         "unknown_typed_array_read_brand",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: ITEMS,
                 name: "items".to_string(),
@@ -674,7 +674,7 @@ fn unknown_numeric_read_routes_typed_arrays_through_the_single_exit() {
                     byte_offset: 0,
                 }),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: RESULT,
                 name: "result".to_string(),
@@ -793,7 +793,7 @@ fn any_typed_dynamic_key_takes_the_numeric_tiers_when_it_is_an_array_index() {
     let ir = ir_for(
         "any_key_index_read",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: ITEMS,
                 name: "packed".to_string(),
@@ -809,7 +809,7 @@ fn any_typed_dynamic_key_takes_the_numeric_tiers_when_it_is_an_array_index() {
                     byte_offset: 0,
                 }),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: SPARSE,
                 name: "sparse".to_string(),
@@ -825,7 +825,7 @@ fn any_typed_dynamic_key_takes_the_numeric_tiers_when_it_is_an_array_index() {
                     byte_offset: 0,
                 }),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: RESULT,
                 name: "result".to_string(),
@@ -880,7 +880,7 @@ fn claimed_array_receiver_brands_before_committing_a_canonical_key_to_the_plain_
     let ir = ir_for(
         "claimed_receiver_brand",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: ITEMS,
                 name: "packed".to_string(),
@@ -896,7 +896,7 @@ fn claimed_array_receiver_brands_before_committing_a_canonical_key_to_the_plain_
                     byte_offset: 0,
                 }),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: SPARSE,
                 name: "sparse".to_string(),
@@ -912,7 +912,7 @@ fn claimed_array_receiver_brands_before_committing_a_canonical_key_to_the_plain_
                     byte_offset: 0,
                 }),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: RESULT,
                 name: "result".to_string(),

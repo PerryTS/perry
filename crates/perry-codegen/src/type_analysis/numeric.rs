@@ -1289,6 +1289,10 @@ pub(crate) fn is_bool_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         | Expr::MapDelete { .. } => true,
         Expr::ArrayIncludes { .. } => true,
         Expr::ClassIsFirstEvaluation { .. } => true,
+        // RelationalExpression `in` (ECMA-262 13.10.1) yields a Boolean: its
+        // entries (`js_in_operator`, `js_for_in_key_live`) and the for-in
+        // deletion check's inline answers are TAG_TRUE / TAG_FALSE only.
+        Expr::In { .. } => true,
         Expr::LocalGet(id) => matches!(ctx.stable_local_type_proof(id), Some(HirType::Boolean)),
         _ => false,
     }

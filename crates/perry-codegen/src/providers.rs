@@ -231,8 +231,11 @@ impl Walk {
             Expr::DynamicImport { paths, .. } => {
                 self.materialized.extend(paths.iter().cloned());
             }
-            Expr::New { class_name, .. } => hand_lowered(set, Surface::Global(class_name)),
-            Expr::ClassRef(name) => hand_lowered(set, Surface::Global(name)),
+            Expr::New { class_name, .. } | Expr::ClassRef(class_name) => {
+                if !perry_hir::native_frontend_host_constructor_name(class_name) {
+                    hand_lowered(set, Surface::Global(class_name));
+                }
+            }
             // `expr/property_get/globalget.rs`: the global WebSocket read as a
             // value installs perry-ext-ws (`emit_global_value_installs`).
             Expr::PropertyGet {
@@ -244,9 +247,14 @@ impl Walk {
             // reroutes a member callee to the constructor arms by its property
             // name (`lower_new`, `lower_global_intrinsic_new`).
             Expr::NewDynamic { callee, .. } => {
+                // Host construction always reads the actual property value;
+                // it never takes the standalone global-intrinsic shortcuts.
+                #[cfg(not(feature = "native-frontend-host"))]
                 if let Expr::PropertyGet { property, .. } = callee.as_ref() {
                     hand_lowered(set, Surface::Global(property));
                 }
+                #[cfg(feature = "native-frontend-host")]
+                let _ = callee;
             }
             _ => {}
         }
@@ -380,6 +388,28 @@ mod tests {
         )
     }
 
+    #[cfg(feature = "native-frontend-host")]
+    #[test]
+    fn browser_constructor_properties_and_shadow_classes_do_not_select_node_providers() {
+        for name in ["WebSocket", "File", "Blob", "ReadableStream", "Worker"] {
+            let expr = Expr::NewDynamic {
+                callee: Box::new(Expr::PropertyGet {
+                    object: Box::new(Expr::GlobalThisExpr),
+                    property: name.into(),
+                    byte_offset: 0,
+                    byte_end: 0,
+                }),
+                args: vec![],
+                byte_offset: 0,
+                byte_end: 0,
+            };
+            assert!(
+                providers_of(vec![expr, Expr::ClassRef(name.into())]).is_empty(),
+                "{name}"
+            );
+        }
+    }
+
     #[test]
     fn table_row_constructor_and_variant_surfaces_name_their_providers() {
         assert!(providers_of(vec![]).is_empty());
@@ -405,7 +435,10 @@ mod tests {
             args: vec![],
             byte_offset: 0,
         };
-        assert!(providers_of(vec![file]).contains(&HTTP_CLIENT));
+        assert_eq!(
+            providers_of(vec![file]).contains(&HTTP_CLIENT),
+            !cfg!(feature = "native-frontend-host")
+        );
         assert!(providers_of(vec![Expr::CryptoRandomUUID]).contains(&CRYPTO));
         // A method the table does not list for the module adds nothing.
         let unknown = Expr::NativeMethodCall {

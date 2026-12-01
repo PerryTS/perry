@@ -9,7 +9,6 @@ use crate::module::LlModule;
 pub(super) struct EmissionOptions {
     pub(super) target: Option<String>,
     pub(super) emit_ir_only: bool,
-    pub(super) verify_native_regions: bool,
     pub(super) output_type: String,
 }
 
@@ -45,13 +44,19 @@ pub(super) fn emit_lowered_module(lowered: LoweredModule) -> Result<Vec<u8>> {
     numeric_remainder::define_checked_number_remainder_if_used(&mut llmod);
     progress.phase(1, "lowering complete; finalizing generated IR");
     crate::root_reload::apply_to_module(&mut llmod);
+    llmod.check_function_spool()?;
 
-    crate::typed_feedback_profile::finish_module(&mut llmod.native_rep_records);
+    // Finalize replay decisions even when no diagnostic records are retained:
+    // the feedback session also consumes its own decisions and site catalog.
+    let mut feedback_records = Vec::new();
+    crate::typed_feedback_profile::finish_module(&mut feedback_records);
+    llmod.publish_native_rep_records(feedback_records);
+    llmod.report_native_rep_retention(progress.enabled(), &module_name);
     crate::verify_facts::finish(&mut llmod);
 
-    let verify_native_regions = opts.verify_native_regions
-        || std::env::var("PERRY_VERIFY_NATIVE_REGIONS").ok().as_deref() == Some("1");
-    if verify_native_regions {
+    // The retention policy was resolved from the same option and environment
+    // before lowering (`configure_native_rep_retention`).
+    if llmod.verify_native_rep_records_enabled() {
         crate::native_value::verify_native_rep_records(&llmod.native_rep_records)?;
     }
 
@@ -103,6 +108,29 @@ pub(super) fn emit_lowered_module(lowered: LoweredModule) -> Result<Vec<u8>> {
     } else {
         decide_codegen_units(callable_count, llmod.estimated_function_ir_bytes())
     };
+    if llmod.has_function_spool() && !opts.emit_ir_only {
+        progress.phase(
+            2,
+            &format!("partitioning into {n_units} disk-backed codegen units"),
+        );
+        let units = llmod.render_spooled_text_units(n_units)?;
+        if let Ok(save_dir) = std::env::var("PERRY_SAVE_LL") {
+            for (i, unit) in units.iter().enumerate() {
+                let filename = if units.len() == 1 {
+                    format!("{}/{}.ll", save_dir, module_prefix)
+                } else {
+                    format!("{}/{}.unit{}.ll", save_dir, module_prefix, i)
+                };
+                let text = unit.read()?;
+                let _ = std::fs::write(filename, text);
+            }
+        }
+        llmod.check_function_spool()?;
+        let result = crate::linker::compile_spooled_units_to_object(&units, opts.target.as_deref());
+        llmod.check_function_spool()?;
+        progress.phase(3, "object ready; releasing generated IR");
+        return result;
+    }
     if n_units > 1 {
         if opts.output_type == "executable" {
             llmod.bind_generated_globals_to_image();
@@ -159,6 +187,7 @@ pub(super) fn emit_lowered_module(lowered: LoweredModule) -> Result<Vec<u8>> {
 
     {
         let ll_text = llmod.to_ir();
+        llmod.check_function_spool()?;
         drop(llmod);
         #[cfg(feature = "target-wasi")]
         let ll_text = if wasm32 {
@@ -187,6 +216,18 @@ pub(super) fn emit_lowered_module(lowered: LoweredModule) -> Result<Vec<u8>> {
             Err(error) => return Err(error),
         }
     }
+}
+
+/// Whether this compile emits through the textual LLVM transport, the only
+/// one that reads spooled bodies back (`codegen/mod.rs` enables the spool).
+#[cfg(all(feature = "native-frontend-host", feature = "llvm-inprocess"))]
+pub(super) fn text_transport_selected() -> bool {
+    crate::native_emit::native_mode() == crate::native_emit::NativeMode::Off
+        && crate::native_emit::native_units_mode() == crate::native_emit::NativeMode::Off
+}
+#[cfg(all(feature = "native-frontend-host", not(feature = "llvm-inprocess")))]
+pub(super) fn text_transport_selected() -> bool {
+    true
 }
 
 /// exp/llvm-inprocess: unit-split twin of [`try_native_construction`].

@@ -45,6 +45,17 @@ pub(super) fn configure(args: &mut CompileArgs, format: OutputFormat) -> Result<
     // #4826: fold `--libc musl` into the effective target up-front (before any
     // downstream code reads `args.target`) so the rest of the pipeline only
     // ever sees the concrete `linux-musl` triple family.
+    super::super::native_class_ids::request(args)?;
+    if args.native_browser_code_type.is_some() {
+        anyhow::ensure!(
+            cfg!(feature = "native-frontend-host"),
+            "--native-browser-code-type requires native-frontend-host"
+        );
+        anyhow::ensure!(
+            matches!(args.output_type.as_str(), "staticlib" | "dylib"),
+            "Browser eval V2 requires library output"
+        );
+    }
     args.target = apply_libc_to_target(args.target.take(), args.libc.as_deref())?;
 
     // `--source-root` / `PERRY_SOURCE_ROOT`: bake module source paths relative

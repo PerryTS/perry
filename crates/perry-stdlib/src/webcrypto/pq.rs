@@ -272,7 +272,7 @@ impl PqAlgorithm {
     /// A fresh key pair as `(private PEM, public PEM)`.
     pub(crate) fn generate_pem_pair(self) -> Option<(String, String)> {
         let mut seed = [0u8; 64];
-        rand_core_06::RngCore::fill_bytes(&mut rand_core_06::OsRng, &mut seed);
+        getrandom::fill(&mut seed).expect("OS RNG");
         let (private_der, public_der) =
             akp_der_pair_from_seed(self.0, &seed[..akp_seed_len(self.0)])?;
         Some((

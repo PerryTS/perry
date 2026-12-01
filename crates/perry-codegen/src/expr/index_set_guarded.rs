@@ -703,7 +703,7 @@ mod tests {
     fn store_ir(value: Expr, ty: Type) -> String {
         let unknown_receiver = matches!(ty, Type::Any);
         let mut module = perry_hir::Module::new("terminated_guarded_store");
-        module.init = vec![Stmt::Let {
+        module.init = vec![Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1,
             name: "items".into(),

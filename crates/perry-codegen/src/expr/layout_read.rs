@@ -709,6 +709,99 @@ pub(crate) fn begin(
     })
 }
 
+/// The global binding read (DYNP2 step 5 rule 1): a static read of the
+/// declared data global `property` (`perry_abi::realm_data_global`) whose
+/// colour slot is its declared position. The realm global is born on its
+/// static layout, every declared key at its declared position, and the agent
+/// names it in a pointer slot once the slots the read can reach are bound
+/// (`AGENT_PTR_GLOBAL_CORE` after phase A for a core name,
+/// `AGENT_PTR_GLOBAL_WHOLE` once the realm is complete for a phase-B name):
+///
+/// ```text
+/// agent slot (null -> miss) -> layout word -> record -> colour bit
+///            -> one load at the declared slot -> hole compare
+/// ```
+///
+/// The 2c arm with the receiver from the agent slot instead of the global
+/// entry's call: the record's bit says the key is inline data at its slot
+/// (an accessor redefinition mints a record without the bit, a delete leaves
+/// the hole or a layout without the key), and a store writes the slot, so
+/// the load is the binding's value. Everything else is the read's ordinary
+/// path (the entry call and its site), which the caller lowers in the miss
+/// block. Only on the inline agent-pointer forms: a target that calls an
+/// accessor for the block keeps today's read.
+pub(crate) fn begin_global(ctx: &mut FnCtx<'_>, property: &str) -> Option<LayoutRead> {
+    let position = perry_abi::realm_data_global(property)?;
+    let (bit, slot) = admitted(ctx, property)?;
+    if slot != position
+        || crate::expr::agent_ptr::agent_ptr_access(ctx)
+            == crate::expr::agent_ptr::AgentPtrAccess::Call
+    {
+        return None;
+    }
+    let agent_slot = if perry_abi::realm_core_global(property) {
+        crate::runtime_abi::AGENT_PTR_GLOBAL_CORE
+    } else {
+        crate::runtime_abi::AGENT_PTR_GLOBAL_WHOLE
+    };
+    crate::expr::note_site("case2c-global");
+    let header =
+        crate::target_layout::object_slot_base_bytes(ctx.target_triple, ctx.program_layouts.form());
+    let word_idx = ctx.new_block("l2g.word");
+    let load_idx = ctx.new_block("l2g.load");
+    let hit_idx = ctx.new_block("l2g.hit");
+    let miss_idx = ctx.new_block("l2g.miss");
+    let merge_idx = ctx.new_block("l2g.merge");
+    let word_label = ctx.block_label(word_idx);
+    let load_label = ctx.block_label(load_idx);
+    let hit_label = ctx.block_label(hit_idx);
+    let miss_label = ctx.block_label(miss_idx);
+
+    let global = crate::expr::agent_ptr::emit_agent_ptr_or(ctx, agent_slot, "null");
+    let blk = ctx.block();
+    let bound = blk.icmp_ne(PTR, &global, "null");
+    blk.cond_br(&bound, &word_label, &miss_label);
+
+    ctx.current_block = word_idx;
+    let blk = ctx.block();
+    let addr = blk.ptrtoint(&global, I64);
+    let biased = blk.sub(
+        I64,
+        &addr,
+        &crate::runtime_abi::RECEIVER_HANDLE_FLOOR.to_string(),
+    );
+    let word_offset = mask_word_offset(crate::runtime_abi::SHAPE_RECORD_COLOUR_MASK, bit);
+    let rec = emit_record(ctx, &biased, &miss_label);
+    let (holds, _) = emit_proof(ctx, &rec, word_offset, 1u64 << (bit % 64));
+    ctx.block().cond_br(&holds, &load_label, &miss_label);
+
+    ctx.current_block = load_idx;
+    let blk = ctx.block();
+    let value_ptr = crate::expr::receiver_range::emit_field_ptr(
+        blk,
+        &biased,
+        (header + 8 * slot as u64) as i64,
+    );
+    let value = blk.load(I64, &value_ptr);
+    let hole = blk.icmp_eq(I64, &value, TAG_HOLE_I64);
+    blk.cond_br(&hole, &miss_label, &hit_label);
+
+    ctx.current_block = hit_idx;
+    let merge_label = ctx.block_label(merge_idx);
+    let blk = ctx.block();
+    let hit_value = blk.bitcast_i64_to_double(&value);
+    blk.br(&merge_label);
+    let hit_label_now = ctx.block_label(ctx.current_block);
+
+    ctx.current_block = miss_idx;
+    Some(LayoutRead {
+        hit_value,
+        hit_label: hit_label_now,
+        merge_idx,
+        run: None,
+    })
+}
+
 /// Join the 2c hit with the ordinary site's value `generic` (produced in the
 /// current block).
 pub(crate) fn finish(ctx: &mut FnCtx<'_>, arm: LayoutRead, generic: &str) -> String {

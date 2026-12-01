@@ -107,7 +107,7 @@ fn scoped_binding_shadows_module_global_only_inside_body_and_restores_outer() {
     use perry_hir::ir::*;
     use perry_hir::types::Type;
     let mut module = Module::new("scoped");
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 5,
         name: "outer".into(),

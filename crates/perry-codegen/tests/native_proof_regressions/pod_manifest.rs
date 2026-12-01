@@ -58,7 +58,7 @@ fn nested_pod_initializers_and_local_assignments_preserve_value_semantics() {
                     ),
                 ],
             ),
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "copy".to_string(),
@@ -112,7 +112,7 @@ fn pod_local_assigned_to_any_stays_at_the_managed_boundary() {
         "pod_to_any.ts",
         vec![
             pod_let(1, "packet", packet_ty, vec![("tag", int(7))]),
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "managed".to_string(),
@@ -164,7 +164,7 @@ fn checked_native_scalar_conversions_keep_dynamic_pod_initializers_native() {
     let module = module(
         "checked_native_scalar_pod_init.ts",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "input".to_string(),
@@ -289,7 +289,7 @@ fn mismatched_checked_native_scalar_conversion_does_not_prove_pod_field() {
     let module = module(
         "mismatched_checked_native_scalar_pod_init.ts",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "input".to_string(),
@@ -600,7 +600,7 @@ fn native_pod_view_explicit_public_type_lowers_without_left_hand_annotation() {
         "native_public_pod_view_explicit_type.ts",
         vec![
             native_arena_owner_let(1, "owner", int(4096), false),
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "view".to_string(),
@@ -636,7 +636,7 @@ fn native_pod_view_length_survives_immutable_local_alias() {
         vec![
             native_arena_owner_let(1, "owner", int(4096), false),
             native_pod_view_let(2, "direct", view_ty.clone(), 1, int(0), int(8)),
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "alias".to_string(),
@@ -682,7 +682,7 @@ fn native_pod_view_embedded_type_survives_any_expected_type() {
         "native_public_pod_view_any_expected_type.ts",
         vec![
             native_arena_owner_let(1, "owner", int(4096), false),
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "view".to_string(),

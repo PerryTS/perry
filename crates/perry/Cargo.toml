@@ -81,7 +81,7 @@ semver.workspace = true
 rayon = "1.10"
 # `--report-size`: read the final linked binary's own symbol table (ELF/Mach-O/PE
 # via `object`, demangled via `rustc-demangle`) to attribute size by crate.
-object = { version = "0.37", default-features = false, features = ["read", "std"] }
+object = { version = "0.41", default-features = false, features = ["read", "std"] }
 rustc-demangle = "0.1"
 # Every pattern the CLI compiles runs on Perex, in the `regex` dialect it was
 # written in; `perry_perex::tooling` translates and refuses what it cannot.
@@ -118,6 +118,7 @@ p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pem"]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
 
 [features]
+native-frontend-host = ["perry-hir/native-frontend-host", "perry-codegen/native-frontend-host"]
 # The default build is the full official CLI — every command and codegen
 # backend. The shipped binary is unchanged from before #5422.
 default = ["full-cli"]

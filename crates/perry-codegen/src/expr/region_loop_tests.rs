@@ -83,7 +83,7 @@ fn loop_ir_with_bound(name: &str, body: Vec<Stmt>, result: Expr, bound: Expr) ->
         params: vec![param(O, "o"), param(V, "v"), param(N, "n")],
         return_type: Type::Any,
         body: vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: H,
                 name: "h".to_string(),
@@ -92,7 +92,7 @@ fn loop_ir_with_bound(name: &str, body: Vec<Stmt>, result: Expr, bound: Expr) ->
                 init: Some(Expr::Number(0.0)),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let {
+                init: Some(Box::new(Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: I,
                     name: "i".to_string(),
@@ -734,7 +734,7 @@ fn a_truthiness_test_requests_no_number_lane() {
 fn a_region_number_local_is_admitted_only_in_f() {
     const TEMP: u32 = 6;
     let body = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: TEMP,
             name: "temp".to_string(),
@@ -792,7 +792,7 @@ fn a_region_number_local_is_admitted_only_in_f() {
 fn flow_derived_number_local_constant_bound_avoids_recheck() {
     const TEMP: u32 = 6;
     let body = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: TEMP,
             name: "temp".to_string(),
@@ -872,7 +872,7 @@ fn flow_derived_number_local_constant_bound_avoids_recheck() {
 fn invariant_boxed_bound_has_strict_entry_and_generic_fallback() {
     const TEMP: u32 = 6;
     let body = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: TEMP,
             name: "temp".to_string(),

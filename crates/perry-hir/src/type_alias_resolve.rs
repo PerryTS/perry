@@ -842,7 +842,7 @@ mod tests {
                 arguments_object: None,
             }],
             return_type: Type::Named("ComponentId".into()),
-            body: vec![Stmt::Let {
+            body: vec![Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "x".into(),
@@ -854,7 +854,7 @@ mod tests {
                     func_id: 1,
                     params: vec![],
                     return_type: id_ty.clone(),
-                    body: vec![Stmt::Let {
+                    body: vec![Stmt::Let { lexical: false,
                         byte_offset: 0,
                         id: 2,
                         name: "y".into(),
