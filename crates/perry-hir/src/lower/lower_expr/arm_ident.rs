@@ -41,6 +41,9 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
     let expr_ident = ast::Expr::Ident(ident.clone());
     let expr = &expr_ident;
     let name = ident.sym.to_string();
+    if let Some(&id) = ctx.native_completion_locals.get(&name) {
+        return Ok(Expr::LocalGet(id));
+    }
     if let Some((enum_name, local_mark)) = &ctx.enum_initializer_scope {
         // A nested parameter/local shadows this implicit member scope. Outer
         // bindings do not: `enum E { A = x, B = A + 1 }` reads the stored E.A.

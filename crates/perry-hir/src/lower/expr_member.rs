@@ -227,6 +227,23 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
     // rejecting `ns.foo()` while relaxing a bare `ns.foo` value read.
     let member_is_call_callee = ctx.lowering_call_callee;
     ctx.lowering_call_callee = false;
+    #[cfg(feature = "native-frontend-host")]
+    if (super::native_host::native_language_global_root(&member.obj)
+        || super::native_host::native_fetch_property(&member.prop))
+        && !matches!(&member.prop, ast::MemberProp::PrivateName(_))
+    {
+        let object = Box::new(lower_expr(ctx, &member.obj)?);
+        let index = match &member.prop {
+            ast::MemberProp::Ident(name) => Expr::String(name.sym.to_string()),
+            ast::MemberProp::Computed(key) => lower_expr(ctx, &key.expr)?,
+            ast::MemberProp::PrivateName(_) => unreachable!(),
+        };
+        return Ok(Expr::IndexGet {
+            object,
+            index: Box::new(index),
+        });
+    }
+
     // Issue #444: `import.meta.<prop>` folds directly to a literal at
     // lowering time. Routing through the bare-`import.meta` Object
     // synthesis hits a long-standing module-level NaN-boxing bug where
@@ -238,6 +255,19 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
     // omitted — adding them would silently break code moving Perry → Node.
     if let ast::Expr::MetaProp(mp) = member.obj.as_ref() {
         if matches!(mp.kind, ast::MetaPropKind::ImportMeta) {
+            #[cfg(feature = "native-frontend-host")]
+            if crate::NATIVE_FRONTEND_HOST {
+                let object = Box::new(super::native_compiled_module::import_meta());
+                let index = match &member.prop {
+                    ast::MemberProp::Ident(name) => Expr::String(name.sym.to_string()),
+                    ast::MemberProp::Computed(key) => lower_expr(ctx, &key.expr)?,
+                    ast::MemberProp::PrivateName(_) => unreachable!(),
+                };
+                return Ok(Expr::IndexGet {
+                    object,
+                    index: Box::new(index),
+                });
+            }
             let property = match &member.prop {
                 ast::MemberProp::Ident(ident) => Some(ident.sym.as_ref()),
                 ast::MemberProp::Computed(computed) => match computed.expr.as_ref() {

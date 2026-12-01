@@ -378,6 +378,7 @@ fn pin_reason(s: &Stmt, facts: &ModuleFacts) -> Option<&'static str> {
 // ---------------------------------------------------------------------------
 
 struct BodyCtx<'a> {
+    parent_id: u32,
     facts: &'a ModuleFacts,
     /// How many declarations (`Let`s) of each id the body holds.
     decl_counts: HashMap<u32, usize>,
@@ -402,6 +403,9 @@ struct BodyCtx<'a> {
 
 struct Shared<'a> {
     cost: Cost<'a>,
+    source_module: String,
+    sources: &'a mut HashMap<u32, perry_hir::NativeFunctionSource>,
+    kinds: &'a mut HashMap<u32, u32>,
     next_func: u32,
     next_local: u32,
     region_seq: usize,
@@ -910,6 +914,20 @@ fn try_extract(
         )),
     }
     let func_id = sh.next_func + 1;
+    sh.kinds.insert(func_id, 16);
+    if let Some(source) = sh.sources.get(&ctx.parent_id) {
+        let derived = source.derived(
+            &sh.source_module,
+            ctx.parent_id,
+            &sh.source_module,
+            func_id,
+            perry_hir::NativeFunctionTransform::SplitRegion,
+        );
+        assert!(
+            sh.sources.insert(func_id, derived).is_none(),
+            "split region provenance id collision"
+        );
+    }
     sh.next_func = func_id;
     sh.region_seq += 1;
     let name = format!("{}{}{}", ctx.parent, REGION_MARK, sh.region_seq);
@@ -1574,6 +1592,7 @@ fn split_body(
     params: &[Param],
     captures: &[u32],
     parent: &str,
+    parent_id: u32,
     is_strict: bool,
     is_async: bool,
     is_generator: bool,
@@ -1660,6 +1679,7 @@ fn split_body(
             .collect()
     };
     let mut ctx = BodyCtx {
+        parent_id,
         facts,
         parent: parent.to_string(),
         is_strict,
@@ -1730,6 +1750,7 @@ fn split_closures_in_expr(
             params,
             &caps,
             &parent,
+            *func_id,
             *is_strict,
             *is_async,
             *is_generator,
@@ -1842,6 +1863,7 @@ fn split_function(
         &f.params,
         &f.captures,
         parent,
+        f.id,
         f.is_strict,
         f.is_async || f.was_plain_async,
         f.is_generator,
@@ -1924,8 +1946,13 @@ pub(crate) fn split_large_bodies_with_cost(
     let mut init = std::mem::take(&mut hir.init);
     let mut functions = std::mem::take(&mut hir.functions);
     let mut spans = std::mem::take(&mut hir.local_source_spans);
+    let mut sources = std::mem::take(&mut hir.native_function_sources);
+    let mut kinds = std::mem::take(&mut hir.native_function_kinds);
     let mut sh = Shared {
         cost,
+        source_module: hir.name.clone(),
+        sources: &mut sources,
+        kinds: &mut kinds,
         next_func,
         next_local,
         region_seq: 0,
@@ -1968,6 +1995,8 @@ pub(crate) fn split_large_bodies_with_cost(
     hir.init = init;
     hir.functions = functions;
     hir.local_source_spans = spans;
+    hir.native_function_sources = sources;
+    hir.native_function_kinds = kinds;
     for (id, name) in closure_names {
         hir.closure_display_names.insert(id, name);
     }

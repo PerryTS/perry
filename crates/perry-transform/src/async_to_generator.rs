@@ -108,6 +108,7 @@ fn cps_mark_async_fn(func: &mut Function, next_local_id: &mut LocalId) {
 
 /// Run the pre-pass on every async function in the module.
 pub fn transform_async_to_generator(module: &mut Module) {
+    let provenance = crate::native_function_provenance::Session::start();
     // NOTE: previously bailed the ENTIRE module (incl. every top-level async
     // fn) to block-wait when any class had `__perry_cap_*` fields (v0.5.323
     // issue #212 capture rewrite), because the async-step driver's fresh
@@ -275,6 +276,7 @@ pub fn transform_async_to_generator(module: &mut Module) {
             }
         }
     }
+    provenance.finish(module);
 }
 
 fn rewrite_async_closures_in_stmts(
@@ -390,6 +392,7 @@ fn rewrite_async_closures_in_expr(
     };
     if should_rewrite {
         if let Expr::Closure {
+            func_id,
             params,
             body,
             captures,
@@ -429,6 +432,12 @@ fn rewrite_async_closures_in_expr(
                 let owned_captures_this = *captures_this;
                 let owned_captures_new_target = *captures_new_target;
                 let owned_enclosing_class = enclosing_class.clone();
+                let synth_id = *next_func_id;
+                crate::native_function_provenance::derive(
+                    perry_hir::NativeFunctionTransform::Async,
+                    *func_id,
+                    synth_id,
+                );
                 let new_body = crate::generator::transform_plain_async_closure_body(
                     owned_body,
                     &owned_params,

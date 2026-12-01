@@ -60,6 +60,7 @@ impl<'a> InitChunker<'a> {
                     .block_mut(0)
                     .unwrap()
                     .ret_void();
+                self.llmod.seal_completed_initializer(current);
             }
             let name = format!(
                 "{}_{}_chunk{}",
@@ -95,6 +96,7 @@ impl<'a> InitChunker<'a> {
                     .block_mut(0)
                     .unwrap()
                     .ret_void();
+                self.llmod.seal_completed_initializer(current);
             }
             state.names
         })

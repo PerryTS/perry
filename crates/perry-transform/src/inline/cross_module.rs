@@ -252,6 +252,10 @@ pub fn gather_cross_module_functions(module: &Module) -> HashMap<String, Functio
         out.insert(
             exported_name.clone(),
             FunctionCandidate {
+                source_module: module.name.clone(),
+                native_function_kinds: module.native_function_kinds.clone(),
+                native_function_sources: module.native_function_sources.clone(),
+                source_texts: module.closure_source_text.clone(),
                 root_id: *root_id,
                 functions: graph,
                 required_extern_imports: required,
@@ -720,6 +724,9 @@ pub(crate) fn localize_cross_module_functions(
     let mut next_func_id = crate::generator::compute_max_func_id(module).saturating_add(1);
     let mut call_rewrites: HashMap<String, FuncId> = HashMap::new();
     let mut localized_functions = Vec::new();
+    let mut localized_sources = Vec::new();
+    let mut localized_kinds = Vec::new();
+    let mut localized_texts = Vec::new();
 
     for key in selected {
         let Some(candidate) = candidates.get(&key) else {
@@ -785,6 +792,26 @@ pub(crate) fn localize_cross_module_functions(
             );
             localized_functions.push(function);
         }
+        for (&parent, &child) in func_id_remap.iter().chain(closure_func_remap.iter()) {
+            if let Some(&kind) = candidate.native_function_kinds.get(&parent) {
+                localized_kinds.push((child, kind));
+            }
+            if let Some(source) = candidate.native_function_sources.get(&parent) {
+                localized_sources.push((
+                    child,
+                    source.derived(
+                        &candidate.source_module,
+                        parent,
+                        &module.name,
+                        child,
+                        perry_hir::NativeFunctionTransform::CrossModule,
+                    ),
+                ));
+            }
+            if let Some(text) = candidate.source_texts.get(&parent) {
+                localized_texts.push((child, text.clone()));
+            }
+        }
     }
 
     let mut frame_ids = perry_hir::lexical_frames::FrameIds::new(module);
@@ -795,6 +822,9 @@ pub(crate) fn localize_cross_module_functions(
         perry_hir::lexical_frames::relocated_function(function, &mut frame_ids);
     }
     module.functions.extend(localized_functions);
+    module.native_function_sources.extend(localized_sources);
+    module.native_function_kinds.extend(localized_kinds);
+    module.closure_source_text.extend(localized_texts);
     rewrite_direct_extern_calls_in_module(module, &call_rewrites);
 }
 

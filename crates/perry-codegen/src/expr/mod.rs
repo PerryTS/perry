@@ -2827,6 +2827,7 @@ fn inline_cache_global_name_for_prefix(module_prefix: &str, site_id: u32) -> Str
 /// every other function lazily emits the ordinary entry accessor when its
 /// first inline allocation site is lowered.
 pub(crate) fn load_inline_arena_state(ctx: &mut FnCtx<'_>) -> String {
+    assert!(!cfg!(feature = "native-frontend-host"), "standalone arena emitted for native host");
     if agent_ptr::executable_tls(ctx.target_triple) && ctx.arena_state_slot.is_none() {
         // ThreadHeap is established by gc_init on the main thread and every
         // worker before compiled code enters. One address per activation;

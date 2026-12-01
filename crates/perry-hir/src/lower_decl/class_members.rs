@@ -23,6 +23,13 @@ fn capture_class_method_source(
     func_id: crate::types::FuncId,
     method: &ast::ClassMethod,
 ) {
+    crate::lower::capture_native_function_source(
+        ctx,
+        func_id,
+        &method.span,
+        8 | (u32::from(method.function.is_async) << 1)
+            | (u32::from(method.function.is_generator) << 2),
+    );
     let Some(mut src) = crate::ir::current_module_source_range(method.span.lo.0, method.span.hi.0)
     else {
         return;

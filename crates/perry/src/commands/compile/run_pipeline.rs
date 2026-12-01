@@ -557,6 +557,11 @@ pub fn run_with_parse_cache(
     let module_pool = rayon::ThreadPoolBuilder::new()
         .num_threads(module_jobs)
         .thread_name(|index| format!("perry-module-{index}"))
+        // Large bundled modules can contain deeply nested generated bodies.
+        // Rayon defaults to a small worker stack, which overflowed while
+        // lowering T3 Code's package.js; use the same bounded stack reserved
+        // for LLVM codegen workers below.
+        .stack_size(64 * 1024 * 1024)
         .build()
         .map_err(|error| anyhow!("failed to create module codegen pool: {error}"))?;
     // One set for the program; every module's options share it.

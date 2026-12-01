@@ -80,6 +80,7 @@ pub(super) fn emit_class_artifacts(c: ClassArtifactsCtx<'_>) -> Result<()> {
         opts,
         cross_module,
     } = c;
+    let mut reclaimed_functions = llmod.function_count();
 
     // Lower each class method as `perry_method_<modprefix>__<class>__<name>(
     // this_box, arg0, arg1, ...) -> double`. Methods are emitted as

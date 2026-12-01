@@ -35,6 +35,32 @@ use crate::lower_types::hoisted_text_codec::{
 
 use super::{lower_expr, LoweringContext};
 
+/// Independent original AST metadata. Never inferred from retained text.
+pub(crate) fn capture_native_function_source(
+    ctx: &mut LoweringContext,
+    func_id: crate::types::FuncId,
+    span: &swc_common::Span,
+    kind: u32,
+) {
+    if !crate::NATIVE_FRONTEND_HOST {
+        return;
+    }
+    if let Some(previous) = ctx.native_function_kinds.insert(func_id, kind) {
+        assert_eq!(previous, kind, "conflicting AST function kind");
+    }
+    if let Some(location) = crate::ir::current_module_function_location(span.lo.0, span.hi.0) {
+        let source = crate::ir::NativeFunctionSource {
+            module: ctx.native_source_module.clone(),
+            location,
+            kind,
+            derivations: Vec::new(),
+        };
+        if let Some(previous) = ctx.native_function_sources.insert(func_id, source.clone()) {
+            assert_eq!(previous, source, "conflicting original function provenance");
+        }
+    }
+}
+
 /// #4101: retain a function's original source text keyed by FuncId so
 /// `Function.prototype.toString` can reconstruct it. Slices the installed
 /// module source against `span`; when `is_async` is set but the slice doesn't
@@ -203,6 +229,12 @@ pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> 
     // Lower arrow function to a closure
     let func_id = ctx.fresh_func();
     // #4101: retain source text for `fn.toString()`.
+    capture_native_function_source(
+        ctx,
+        func_id,
+        &arrow.span,
+        1 | (u32::from(arrow.is_async) << 1),
+    );
     capture_function_source(ctx, func_id, &arrow.span, arrow.is_async, false);
     let scope_mark = ctx.enter_scope();
     // #6604: truncate mark for capturing class expressions recorded while
@@ -612,6 +644,13 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
         .as_ref()
         .map(|b| ctx.current_strict_mode() || crate::lower_decl::body_has_use_strict(&b.stmts))
         .unwrap_or(false);
+    capture_native_function_source(
+        ctx,
+        func_id,
+        &fn_expr.function.span,
+        (u32::from(fn_expr.function.is_async) << 1)
+            | (u32::from(fn_expr.function.is_generator) << 2),
+    );
     // #4101: retain source text for `fn.toString()`.
     capture_function_source(
         ctx,

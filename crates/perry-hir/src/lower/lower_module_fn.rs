@@ -710,6 +710,60 @@ pub fn lower_module_full_with_platform_globals(
     platform_globals: &[&str],
     assign_class_fields: bool,
 ) -> Result<(Module, ClassId)> {
+    lower_module_full_with_browser_context(
+        ast_module,
+        name,
+        source_file_path,
+        start_class_id,
+        resolved_types,
+        imported_class_fields,
+        imported_class_accessors,
+        is_entry_module,
+        is_external_module,
+        platform_globals,
+        assign_class_fields,
+        None,
+    )
+}
+
+pub fn lower_module_full_with_browser_context(
+    ast_module: &ast::Module,
+    name: &str,
+    source_file_path: &str,
+    start_class_id: ClassId,
+    resolved_types: Option<std::collections::HashMap<u32, Type>>,
+    imported_class_fields: Option<&std::collections::HashMap<String, Vec<(String, Type)>>>,
+    imported_class_accessors: Option<&std::collections::HashMap<String, crate::ClassAccessorNames>>,
+    is_entry_module: bool,
+    is_external_module: bool,
+    platform_globals: &[&str],
+    assign_class_fields: bool,
+    browser_code_type: Option<crate::BrowserCodeType>,
+) -> Result<(Module, ClassId)> {
+    #[cfg(feature = "native-frontend-host")]
+    let native_facts = super::native_compiled_module::parse(ast_module, source_file_path);
+    if browser_code_type.is_some() && !crate::NATIVE_FRONTEND_HOST {
+        anyhow::bail!("Browser code type requires native-frontend-host");
+    }
+    #[cfg(feature = "native-frontend-host")]
+    if browser_code_type == Some(crate::BrowserCodeType::Script)
+        && native_facts.original_syntax_flags != 0
+    {
+        anyhow::bail!("Explicit browser Script conflicts with module syntax or top-level await");
+    }
+    let original_script_strict = browser_code_type == Some(crate::BrowserCodeType::Script)
+        && module_has_strict_mode(ast_module, "<browser-script>.cts");
+    #[cfg(feature = "native-frontend-host")]
+    let tracked_script = if browser_code_type == Some(crate::BrowserCodeType::Script) {
+        Some(super::native_script_completion::track(ast_module)?)
+    } else {
+        None
+    };
+    #[cfg(feature = "native-frontend-host")]
+    let ast_module = tracked_script
+        .as_ref()
+        .map_or(ast_module, |tracked| &tracked.module);
+
     // #6812: fold straight-line builder sequences (`const o = {…}; o.k = v;`)
     // into the literal they spell out, so they lower through the anon-shape
     // literal machinery (shape-cached keys, typed slots, direct stores)
@@ -717,7 +771,11 @@ pub fn lower_module_full_with_platform_globals(
     // modules without candidates) lowers the original with no clone.
     let aliased = module_decl::rewrite_import_equals_aliases(ast_module);
     let ast_module = aliased.as_ref().unwrap_or(ast_module);
-    let specialized = crate::static_dynamic_code::specialize(ast_module);
+    let specialized = if crate::eval_classifier::native_aot_only() {
+        None
+    } else {
+        crate::static_dynamic_code::specialize(ast_module)
+    };
     let ast_module = specialized.as_ref().unwrap_or(ast_module);
     let folded = super::builder_fold::fold_builder_sequences(ast_module);
     let ast_module = folded.as_ref().unwrap_or(ast_module);
@@ -1489,15 +1547,19 @@ pub fn lower_module_full_with_platform_globals(
     // nested in a closure's own async scope — has something to scan. Test262
     // `language/global-code/decl-lex-restricted-global.js`.
     crate::dynamic_import::detect_top_level_await(&mut module);
-    let is_esm_entry =
-        !module.imports.is_empty() || !module.exports.is_empty() || module.has_top_level_await;
+    let is_esm_entry = !module.imports.is_empty()
+        || !module.exports.is_empty()
+        || module.has_top_level_await
+        || ctx.native_syntactic_module;
     // #11591: a `.ts` entry runs under Node as an ES or CommonJS module, never
     // as a Script, so its top-level declarations are module-scoped and never
     // become global-object properties (`function URL(){}` must not shadow
     // `globalThis.URL`). Script GlobalDeclarationInstantiation applies only
     // under the explicit global-script opt-in the Test262 runner uses.
-    let is_script_entry =
-        ctx.is_entry_module && !is_esm_entry && super::lower_expr::global_script_this_enabled();
+    let is_script_entry = ctx.is_entry_module
+        && !is_esm_entry
+        && (ctx.browser_code_type == Some(crate::BrowserCodeType::Script)
+            || super::lower_expr::global_script_this_enabled());
     if !is_script_entry {
         module.script_global_functions.clear();
         module.annexb_global_undefined_names.clear();
@@ -1818,6 +1880,9 @@ pub fn lower_module_full_with_platform_globals(
     );
 
     super::module_decl::static_import_bindings::prune_unused_named_cells(&mut module);
+    if let Some(id) = module.native_script_completion_local {
+        module.init.push(Stmt::Return(Some(Expr::LocalGet(id))));
+    }
 
     module.local_source_spans = std::mem::take(&mut ctx.local_source_spans);
     module.classic_for_lexical_bindings = std::mem::take(&mut ctx.classic_for_lexical_bindings);
