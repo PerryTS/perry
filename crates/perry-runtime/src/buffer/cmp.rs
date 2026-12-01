@@ -179,6 +179,97 @@ fn buffer_last_index_of_bytes(buf: *const BufferHeader, needle: &[u8], start: i3
     })
 }
 
+/// The UTF-16LE encoding tag ([`super::js_encoding_tag_from_value`]).
+const ENCODING_UTF16LE: i32 = 6;
+
+/// Node's UTF-16LE search (`SearchString<uint16_t>` behind `IndexOfString` /
+/// `IndexOfBuffer`, `src/node_buffer.cc`): both operands are sequences of
+/// 2-byte code units, so a match starts at an even byte and an odd trailing
+/// byte of either operand takes no part. A string needle resolves the offset
+/// against the whole units and rounds an odd forward one up to the next unit;
+/// a view needle resolves it against the byte length and rounds it down.
+fn utf16le_search(
+    data: &[u8],
+    needle: &[u8],
+    start: i32,
+    forward: bool,
+    needle_is_string: bool,
+) -> i32 {
+    let search_end = data.len() as i64 & !1;
+    let len = if needle_is_string {
+        search_end
+    } else {
+        data.len() as i64
+    };
+    let needle_len = needle.len() as i64;
+    let start = i64::from(start);
+    let mut offset = if start < 0 {
+        match len + start {
+            resolved if resolved >= 0 => resolved,
+            _ if forward || needle_len == 0 => 0,
+            _ => return -1,
+        }
+    } else if start + needle_len <= len {
+        start
+    } else if needle_len == 0 {
+        len
+    } else if forward {
+        return -1;
+    } else {
+        len - 1
+    };
+    if needle_len == 0 {
+        return offset.min(search_end) as i32;
+    }
+    if !forward {
+        offset = offset.min(search_end - 1);
+    } else if needle_is_string {
+        offset += offset % 2;
+    }
+    if offset < 0
+        || offset >= search_end
+        || needle_len < 2
+        || needle_len > search_end
+        || (forward && offset + needle_len > search_end)
+    {
+        return -1;
+    }
+    let needle = &needle[..needle.len() & !1];
+    let last = (search_end as usize - needle.len()) / 2;
+    let first = offset as usize / 2;
+    let matches = |unit: &usize| data[unit * 2..].starts_with(needle);
+    let found = if forward {
+        (first..=last).find(matches)
+    } else {
+        (0..=first.min(last)).rev().find(matches)
+    };
+    found.map_or(-1, |unit| unit as i32 * 2)
+}
+
+/// Search `buf` for `needle`: by UTF-16 code unit under the UTF-16LE encoding,
+/// by byte under every other one.
+fn buffer_search(
+    buf: *const BufferHeader,
+    needle: &[u8],
+    start: i32,
+    encoding: i32,
+    forward: bool,
+    needle_is_string: bool,
+) -> i32 {
+    if encoding == ENCODING_UTF16LE {
+        return super::bytes::no_gc(|scope| {
+            let data = super::bytes::bytes(crate::value::js_nanbox_pointer(buf as i64), scope)
+                .unwrap_or(&[]);
+            utf16le_search(data, needle, start, forward, needle_is_string)
+        });
+    }
+    if forward {
+        buffer_index_of_bytes(buf, needle, start)
+    } else {
+        buffer_last_index_of_bytes(buf, needle, start)
+    }
+}
+
 /// The needle bytes of an SSO (inline short string) needle under `encoding`,
 /// or `None` when `needle` is not an SSO string.
 fn sso_needle_bytes(needle: f64, encoding: i32) -> Option<Vec<u8>> {
@@ -273,7 +364,7 @@ pub extern "C" fn js_buffer_index_of_enc(
     let needle_bits = needle.to_bits();
     let top16 = needle_bits >> 48;
     if let Some(bytes) = sso_needle_bytes(needle, encoding) {
-        return buffer_index_of_bytes(buf, &bytes, start);
+        return buffer_search(buf, &bytes, start, encoding, true, true);
     }
 
     // Buffer needle (POINTER_TAG-boxed or raw)
@@ -290,7 +381,7 @@ pub extern "C" fn js_buffer_index_of_enc(
             let needle =
                 super::bytes::bytes(crate::value::js_nanbox_pointer(raw_ptr as i64), scope)
                     .unwrap_or(&[]);
-            buffer_index_of_bytes(buf, needle, start)
+            buffer_search(buf, needle, start, encoding, true, false)
         });
     }
     // String needle (STRING_TAG-boxed)
@@ -302,7 +393,7 @@ pub extern "C" fn js_buffer_index_of_enc(
                 let data_ptr = (str_ptr as *const u8).add(std::mem::size_of::<StringHeader>());
                 let bytes = std::slice::from_raw_parts(data_ptr, len);
                 let decoded = super::from::buffer_string_bytes_for_encoding(bytes, encoding);
-                return buffer_index_of_bytes(buf, &decoded, start);
+                return buffer_search(buf, &decoded, start, encoding, true, true);
             }
         }
     }
@@ -339,7 +430,9 @@ pub extern "C" fn js_buffer_last_index_of_enc(
     let Some(bytes) = buffer_search_needle_with_encoding(buf, needle, encoding) else {
         return -1;
     };
-    buffer_last_index_of_bytes(buf, &bytes, start)
+    let value = crate::value::JSValue::from_bits(needle.to_bits());
+    let encoding = if value.is_number() { 0 } else { encoding };
+    buffer_search(buf, &bytes, start, encoding, false, value.is_any_string())
 }
 
 /// `buf.includes(needle, start?)` — boolean i32.
@@ -447,6 +540,39 @@ mod tests {
         assert_eq!(buffer_last_index_of_bytes(buf, &[7, 8], -4), -1);
         // An empty needle keeps Node's clamp-to-zero answer.
         assert_eq!(buffer_last_index_of_bytes(buf, &[], -10), 0);
+    }
+
+    #[test]
+    fn utf16le_search_compares_code_units() {
+        // The unit `61 00` occurs at byte 1 (misaligned) and at byte 4.
+        let data = [0x00, 0x61, 0x00, 0x62, 0x61, 0x00, 0x61];
+        let a = [0x61, 0x00];
+        assert_eq!(utf16le_search(&data, &a, 0, true, false), 4);
+        assert_eq!(utf16le_search(&data, &a, 6, false, false), 4);
+        assert_eq!(utf16le_search(&data, &a, 3, false, false), -1);
+        assert_eq!(utf16le_search(&data, &[0x00, 0x62], 0, true, false), 2);
+        // An odd forward offset rounds up for a string, down for a view.
+        assert_eq!(utf16le_search(&data, &[0x00, 0x62], 3, true, true), -1);
+        assert_eq!(utf16le_search(&data, &[0x00, 0x62], 3, true, false), 2);
+        // Odd trailing bytes take no part; a lone byte is no unit.
+        assert_eq!(
+            utf16le_search(&data, &[0x61, 0x00, 0x77], 0, true, false),
+            4
+        );
+        assert_eq!(
+            utf16le_search(&data, &[0x00, 0x62, 0x77], 0, true, false),
+            2
+        );
+        assert_eq!(utf16le_search(&data, &[0x61], 0, true, false), -1);
+        // A negative offset counts from the last whole unit for a string, from
+        // the last byte for a view.
+        assert_eq!(utf16le_search(&data, &a, -2, true, true), 4);
+        assert_eq!(utf16le_search(&data, &a, -2, true, false), -1);
+        // An empty needle answers the offset, clamped to whole units.
+        assert_eq!(utf16le_search(&data, &[], 3, true, false), 3);
+        assert_eq!(utf16le_search(&data, &[], 7, true, false), 6);
+        assert_eq!(utf16le_search(&[], &a, 0, false, false), -1);
+        assert_eq!(utf16le_search(&[], &[], -1, false, false), 0);
     }
 
     fn buffer_ptr(boxed: f64) -> *const BufferHeader {
