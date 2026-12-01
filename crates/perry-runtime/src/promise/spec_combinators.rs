@@ -277,7 +277,7 @@ fn call_with_this(func: f64, this_arg: f64, args: &[f64]) -> Result<f64, crate::
     };
     let this = crate::closure::JsThis::from_f64(this_arg);
     crate::exception::catch_thrown(|| unsafe {
-        crate::closure::native_call_value_this(func, this, ptr, len)
+        crate::promise::host_calls::call_value_this(func, this, ptr, len)
     })
 }
 
@@ -289,7 +289,7 @@ fn invoke_then(obj: f64, args: &[f64]) -> Result<f64, f64> {
         (args.as_ptr(), args.len())
     };
     combinator_catch_js(|| unsafe {
-        crate::object::js_native_call_method(obj, b"then".as_ptr() as *const i8, 4, ptr, len)
+        crate::promise::host_calls::call_method(obj, b"then".as_ptr() as *const i8, 4, ptr, len)
     })
 }
 
@@ -1343,7 +1343,7 @@ mod fast_arm_tests {
     ) -> f64 {
         let v = crate::closure::js_closure_get_capture_f64(closure, 0);
         unsafe {
-            crate::closure::js_native_call_value(
+            crate::promise::host_calls::call_value_this(
                 on_fulfilled,
                 crate::closure::plain_call_receiver(),
                 [v].as_ptr(),
@@ -1478,4 +1478,14 @@ mod fast_arm_tests {
         assert!(attachable_native_promise(js_nanbox_pointer(0x40001)).is_none());
         assert!(attachable_native_promise(array_of(&[1.0])).is_none());
     }
+}
+
+// Exact current runtime endpoints and their real allocation capture layouts.
+#[cfg(feature = "native-host-jobs")]
+pub(crate) fn native_promise_internal_shape(code: *const u8, captures: u32) -> bool {
+    (code == capability_executor_fn as *const u8 && matches!(captures, 1))
+        || (code == all_resolve_element_fn as *const u8 && matches!(captures, 6))
+        || (code == settled_fulfill_element_fn as *const u8 && matches!(captures, 6))
+        || (code == settled_reject_element_fn as *const u8 && matches!(captures, 6))
+        || (code == any_reject_element_fn as *const u8 && matches!(captures, 6))
 }

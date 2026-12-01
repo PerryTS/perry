@@ -55,7 +55,7 @@ pub extern "C" fn js_promise_then_checked(
         }
         let args = [fulfilled_h.get_nanbox_f64(), rejected_h.get_nanbox_f64()];
         return unsafe {
-            crate::closure::native_call_value_this(
+            crate::promise::host_calls::call_value_this(
                 own_then,
                 crate::closure::JsThis::from_f64(promise_h.get_nanbox_f64()),
                 args.as_ptr(),

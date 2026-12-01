@@ -612,8 +612,6 @@ pub(super) fn process_scheduled_resolves() -> i32 {
 pub extern "C" fn js_promise_new_with_executor(
     executor: *const crate::closure::ClosureHeader,
 ) -> *mut Promise {
-    use crate::closure::js_closure_call2;
-
     // #9587: the executor is ARBITRARY USER JS and it runs while this function
     // still owns the promise it is about to return. Claude Code's dialog helper
     // is the shape that exposed it:
@@ -692,14 +690,14 @@ pub extern "C" fn js_promise_new_with_executor(
         // shared [[AlreadyResolved]] guard makes a throw AFTER a resolve/reject a
         // no-op). test262 reject-via-abrupt / exception-after-resolve-in-executor.
         if let Err(reason) = combinator_catch_js(|| {
-            js_closure_call2(
+            crate::promise::host_calls::call2(
                 rooted_executor(),
                 crate::closure::plain_call_receiver(),
                 resolve_h.get_nanbox_f64(),
                 reject_h.get_nanbox_f64(),
             )
         }) {
-            crate::closure::js_closure_call1(
+            crate::promise::host_calls::call1(
                 ptr_of(&reject_h) as *mut crate::closure::ClosureHeader,
                 crate::closure::plain_call_receiver(),
                 reason,
@@ -707,7 +705,7 @@ pub extern "C" fn js_promise_new_with_executor(
         }
     } else {
         // Non-callable: preserve the prior synchronous TypeError (uncaught).
-        js_closure_call2(
+        crate::promise::host_calls::call2(
             rooted_executor(),
             crate::closure::plain_call_receiver(),
             resolve_h.get_nanbox_f64(),
@@ -1766,3 +1764,18 @@ mod tests;
 #[cfg(test)]
 #[path = "combinators_gc_tests.rs"]
 pub(super) mod gc_tests;
+
+// Exact current runtime endpoints and their real allocation capture layouts.
+#[cfg(feature = "native-host-jobs")]
+pub(crate) fn native_promise_internal_shape(code: *const u8, captures: u32) -> bool {
+    (code == promise_all_ordered_fulfill_handler as *const u8 && captures == 4)
+        || (code == promise_all_ordered_reject_handler as *const u8 && captures == 2)
+        || (code == promise_resolve_fn as *const u8 && matches!(captures, 1 | 2))
+        || (code == promise_reject_fn as *const u8 && matches!(captures, 1 | 2))
+        || (code == promise_race_resolve_handler as *const u8 && matches!(captures, 1))
+        || (code == promise_race_reject_handler as *const u8 && matches!(captures, 1))
+        || (code == promise_all_settled_fulfill_handler as *const u8 && matches!(captures, 4))
+        || (code == promise_all_settled_reject_handler as *const u8 && matches!(captures, 4))
+        || (code == promise_any_fulfill_handler as *const u8 && matches!(captures, 2))
+        || (code == promise_any_reject_handler as *const u8 && matches!(captures, 4))
+}
