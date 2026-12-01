@@ -1340,15 +1340,15 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
                 // lowering; captures + `new` are registered under the resolved
                 // name, so use it here too (the raw AST name would miss).
                 let cname = ctx.resolve_class_name(class_decl.ident.sym.as_str());
-                if let Some(captured) = ctx.lookup_class_captures(&cname) {
+                if let Some(captured) = ctx.lookup_class_captures(&cname).map(<[LocalId]>::to_vec) {
                     if !captured.is_empty() {
                         let captures: Vec<Expr> =
                             captured.iter().map(|id| Expr::LocalGet(*id)).collect();
                         let cap_args: Vec<(LocalId, LocalId)> =
                             captured.iter().map(|id| (*id, *id)).collect();
-                        for s in body.iter_mut() {
-                            crate::lower_decl::append_new_args_stmt(s, &cname, &cap_args, true);
-                        }
+                        crate::lower_decl::append_new_args_in_declaring_body(
+                            ctx, &mut body, &cname, &cap_args,
+                        );
                         let re_reg = crate::lower_decl::guard_shared_first_capture_snapshot(
                             ctx,
                             &cname,

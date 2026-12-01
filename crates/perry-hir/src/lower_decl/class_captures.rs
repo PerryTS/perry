@@ -1424,6 +1424,38 @@ pub(crate) fn append_new_args_expr(
     });
 }
 
+/// The end-of-body append of a capturing class's outer ids to the `new
+/// <class_name>(…)` sites of its declaring body. A static field initializer
+/// is code of that body (it keeps the outer ids, it is no member), and its
+/// expression stands twice: in the body, where the class evaluation runs it,
+/// and in the class's own `static_fields`, the one definition of each closure
+/// it creates. Both receive the same appends, so a closure in it has one
+/// capture layout.
+pub(crate) fn append_new_args_in_declaring_body(
+    ctx: &mut LoweringContext,
+    body: &mut [Stmt],
+    class_name: &str,
+    cap_args: &[(LocalId, LocalId)],
+) {
+    for stmt in body.iter_mut() {
+        append_new_args_stmt(stmt, class_name, cap_args, true);
+    }
+    let Some(class) = ctx
+        .pending_classes
+        .iter_mut()
+        .find(|c| c.name == class_name)
+    else {
+        return;
+    };
+    for init in class
+        .static_fields
+        .iter_mut()
+        .filter_map(|f| f.init.as_mut())
+    {
+        append_new_args_expr(init, class_name, cap_args, true);
+    }
+}
+
 /// Statement-level driver for [`append_new_args_expr`].
 pub(crate) fn append_new_args_stmt(
     stmt: &mut Stmt,

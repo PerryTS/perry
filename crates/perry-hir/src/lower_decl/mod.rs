@@ -46,7 +46,7 @@ pub(crate) use body_stmt::{
     find_native_return_in_stmts, finish_for_with_property_array_hoist, lower_body_stmt,
 };
 pub(crate) use class_captures::{
-    append_new_args_stmt, synthesize_class_captures, CaptureDefinition,
+    append_new_args_in_declaring_body, synthesize_class_captures, CaptureDefinition,
 };
 pub(crate) use class_computed::fresh_class_static_init_order;
 pub(crate) use class_computed::{
