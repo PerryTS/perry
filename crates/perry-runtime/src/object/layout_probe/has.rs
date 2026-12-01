@@ -95,10 +95,10 @@ pub(crate) unsafe fn probe_has_walk(
     }
 }
 
-/// [`probe_has_walk_in`] at `cur`, a receiver on a compiled family word: a
-/// compiled family closure's record lists every own key, its identity is
-/// the next hop (the chain continues there); else (a builtin body, a record
-/// that cannot say) the complete operation answers.
+/// [`probe_has_walk_in`] at `cur`, a receiver on an own family word: a
+/// compiled body's or a bound function's record lists every own key, its
+/// identity is the next hop (the chain continues there); else (a builtin
+/// body, a record that cannot say) the complete operation answers.
 #[cold]
 #[inline(never)]
 unsafe fn family_walk<const OWN_ONLY: bool>(
@@ -109,7 +109,7 @@ unsafe fn family_walk<const OWN_ONLY: bool>(
     exact: bool,
 ) -> i32 {
     let absent = if exact { 0 } else { -1 };
-    let Some(c) = super::own_store::compiled_family_closure(cur) else {
+    let Some(c) = super::own_store::own_family_closure(cur) else {
         return -1;
     };
     match super::own_store::family_has_own(dir, c, key, hash) {
@@ -152,9 +152,10 @@ unsafe fn probe_has_walk_in<const OWN_ONLY: bool>(
         let w = (*cur).parent_class_id;
         let r = record_of(dir, LayoutWord(w));
         if r.is_null() {
-            // A compiled body's function object on its family word: its own
-            // walk, out of line so the ordinary walk keeps its registers.
-            if crate::closure::shape::is_compiled_family_word(w) {
+            // A compiled body's or a bound function object on its family
+            // word: its own walk, out of line so the ordinary walk keeps its
+            // registers.
+            if crate::closure::shape::is_own_family_word(w) {
                 return family_walk::<OWN_ONLY>(dir, cur, key, hash, exact);
             }
             return -1;
