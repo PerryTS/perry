@@ -83,6 +83,13 @@ impl<'a> FuncEmitCtx<'a> {
                                 self.emit_console_call(func, "console_error", args);
                                 return true;
                             }
+                            // The rejection a step of a lowered async generator ends with.
+                            "reject" if args.len() == 1 => {
+                                self.emit_frame_begin(func, 1);
+                                self.emit_store_arg(func, 0, &args[0]);
+                                self.emit_memcall(func, "async_generator_reject", 1);
+                                return true;
+                            }
                             _ => {}
                         }
                     }
@@ -206,6 +213,8 @@ impl<'a> FuncEmitCtx<'a> {
                         }
                         // Emitted around that loop by `stmt::collection_cursor_release`.
                         "js_collection_cursor_release" => Some(("collection_cursor_release", 3u32)),
+                        // `for await` checks each iterator result.
+                        "js_iterator_result_validate" => Some(("rt_iteratorResultValidate", 1u32)),
                         _ => None,
                     };
                     if let Some((bridge, arity)) = timer {

@@ -36,6 +36,12 @@ pub(in crate::emit) const BRIDGES: &[&str] = &[
     "rt_iteratorRestToArray",
     "rt_iteratorStep",
     "rt_getIterator",
+    "rt_getAsyncIterator",
+    "rt_iteratorResultValidate",
+    "async_generator_new",
+    "async_generator_await",
+    "async_generator_done",
+    "async_generator_reject",
     "rt_iterableToArray",
     "rt_arrayIterationPatched",
     "rt_typedArrayForOfAdmits",
@@ -58,6 +64,24 @@ impl<'a> FuncEmitCtx<'a> {
             } if module == "__perry_runtime" => self.emit_runtime_intrinsic(func, method, args),
             Expr::GetIterator(value) => {
                 self.emit_bridge(func, "rt_getIterator", std::slice::from_ref(&**value));
+                true
+            }
+            Expr::GetAsyncIterator(value) => {
+                self.emit_bridge(func, "rt_getAsyncIterator", std::slice::from_ref(&**value));
+                true
+            }
+            // How a step of a lowered async generator ends: the operand is awaited, or is
+            // the request's iterator result (`async_generator_new` in wasm_runtime.js).
+            Expr::AsyncStepChain { value, .. } => {
+                self.emit_bridge(
+                    func,
+                    "async_generator_await",
+                    std::slice::from_ref(&**value),
+                );
+                true
+            }
+            Expr::AsyncStepDone { value, .. } => {
+                self.emit_bridge(func, "async_generator_done", std::slice::from_ref(&**value));
                 true
             }
             Expr::IteratorToArray(value) | Expr::ForOfToArray(value) => {

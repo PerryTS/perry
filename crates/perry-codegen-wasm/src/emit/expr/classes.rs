@@ -120,6 +120,16 @@ impl<'a> FuncEmitCtx<'a> {
                 self.emit_store_const(func, 1, params as f64);
                 self.emit_memcall(func, "generator_new", 2);
             }
+            // A lowered async generator: the runtime wraps its step closure in one.
+            Expr::LinkGeneratorPrototype {
+                obj,
+                is_async: true,
+                ..
+            } => {
+                self.emit_frame_begin(func, 1);
+                self.emit_store_arg(func, 0, obj);
+                self.emit_memcall(func, "async_generator_new", 1);
+            }
             Expr::LinkGeneratorPrototype { obj, .. } => self.emit_expr(func, obj),
             Expr::SetFunctionPrototype {
                 func: f,

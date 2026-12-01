@@ -561,6 +561,13 @@ impl WasmModuleEmitter {
                             host_args(&args_js)
                         )
                     }
+                    // `for await` checks each iterator result.
+                    Expr::ExternFuncRef { name, .. } if name == "js_iterator_result_validate" => {
+                        format!(
+                            "fromJsValue(__memDispatch.rt_iteratorResultValidate({}))",
+                            host_args(&args_js)
+                        )
+                    }
                     Expr::ExternFuncRef { name, .. } => {
                         if let Some(&func_idx) = self.func_name_map.get(name) {
                             call_direct(func_idx)
@@ -1493,6 +1500,19 @@ impl WasmModuleEmitter {
             Expr::GetIterator(value) => format!(
                 "fromJsValue(__memDispatch.rt_getIterator(toJsValue({})))",
                 self.emit_js_expr(value, locals)
+            ),
+            Expr::GetAsyncIterator(value) => {
+                self.emit_js_bridge_call("rt_getAsyncIterator", &[value], locals)
+            }
+            Expr::ReflectApply {
+                func,
+                this_arg,
+                args,
+            } => format!(
+                "fromJsValue(__jsMethodInvoke({{ f: toJsValue({}), m: 'value', r: toJsValue({}) }}, Array.from(toJsValue({}))))",
+                self.emit_js_expr(func, locals),
+                self.emit_js_expr(this_arg, locals),
+                self.emit_js_expr(args, locals)
             ),
             Expr::IteratorToArray(value) | Expr::ForOfToArray(value) => format!(
                 "fromJsValue(__memDispatch.rt_iterableToArray(toJsValue({})))",

@@ -1537,6 +1537,9 @@ mod object_prototype_method;
 #[path = "string_position_tests.rs"]
 mod string_position;
 
+#[path = "async_generator_tests.rs"]
+mod async_generator;
+
 #[path = "class_descriptor_tests.rs"]
 mod class_descriptor;
 

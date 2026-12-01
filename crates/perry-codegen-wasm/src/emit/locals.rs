@@ -123,6 +123,24 @@ pub(super) fn collect_locals(
                     collect_expr_locals(init, map, count, offset);
                 }
             }
+            // A lowered async generator declares a suspended `await`'s result only in its
+            // step closure; the cell the closure captures is made here.
+            Stmt::PreallocateBoxes(ids)
+                if matches!(
+                    stmts.last(),
+                    Some(Stmt::Return(
+                        Some(Expr::LinkGeneratorPrototype { is_async: true, .. }),
+                        _
+                    ))
+                ) =>
+            {
+                for id in ids {
+                    if !map.contains_key(id) {
+                        map.insert(*id, offset + *count);
+                        *count += 1;
+                    }
+                }
+            }
             Stmt::Expr(expr) | Stmt::Throw(expr) => collect_expr_locals(expr, map, count, offset),
             Stmt::Return(expr, _) => {
                 if let Some(expr) = expr {
