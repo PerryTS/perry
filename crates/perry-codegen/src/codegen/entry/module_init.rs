@@ -31,6 +31,7 @@ pub(super) fn compile_module_init(
     // this module is not a dynamic-import target.
     namespace_key_globals: &[(String, usize)],
 ) -> Result<()> {
+    let browser_eval = hir.browser_code_type.is_some();
     let strings_init_name = format!("__perry_init_strings_{}", module_prefix);
     let is_dylib = output_type == "dylib" || output_type == "staticlib";
     // Issue #753: idempotent init guard. Every module initializer gets
@@ -212,6 +213,12 @@ pub(super) fn compile_module_init(
         &hir.init,
         &flat_const_ids,
         &cross_module.scope_map,
+        browser_eval,
+    );
+    let browser_this_stack = super::super::native_browser_entry::receiver_slot(
+        init_fn,
+        hir,
+        init_shadow_slot_map.len() as u32,
     );
     // #10663: module init is the textbook run-once body.
     crate::codegen::helpers::decide_straight_line_store_outline(init_fn, &hir.init);
@@ -357,7 +364,7 @@ pub(super) fn compile_module_init(
         ctor_receiver: None,
         ctor_receiver_selector: None,
         wpfacts_this: Vec::new(),
-        this_stack: Vec::new(),
+        this_stack: browser_this_stack,
         super_called_stack: Vec::new(),
         shared_super_scope_active: false,
         lexical_this_uses_derived_binding: None,
@@ -800,4 +807,17 @@ pub(super) fn compile_module_init(
         llmod.add_raw_global(raw.clone());
     }
     Ok(())
+}
+
+/// Work that precedes dependency evaluation in a module's evaluate step,
+/// shared by the guarded evaluate record and the browser V2 eval entry.
+fn emit_module_eval_prologue(blk: &mut crate::block::LlBlock, module_prefix: &str) {
+    // Cyclic dependencies may call our hoisted functions before
+    // our body. Prepare literal infrastructure without evaluating
+    // declared classes or any user statement ahead of dependencies.
+    let prepare_addr = format!(
+        "ptrtoint (ptr @__perry_prepare_literals_{} to i64)",
+        module_prefix
+    );
+    blk.call_void("js_run_module_init_catching", &[(I64, &prepare_addr)]);
 }

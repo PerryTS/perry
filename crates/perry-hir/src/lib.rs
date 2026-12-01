@@ -117,3 +117,6 @@ pub mod static_dynamic_code;
 // Build-time schema shared with codegen; the runtime producer stays dependency-free.
 #[path = "../../perry-runtime-manifest/src/realm.rs"]
 pub mod realm_manifest;
+/// Browser compilation reads realm globals through the native host.
+pub const NATIVE_FRONTEND_HOST: bool = cfg!(feature = "native-frontend-host");
+pub use lower::native_frontend_host_constructor_name;

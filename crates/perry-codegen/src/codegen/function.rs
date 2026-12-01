@@ -690,7 +690,8 @@ pub(super) fn compile_function(
     } else {
         None
     };
-    let arena_threaded = typed_public_trampoline.is_none()
+    let arena_threaded = super::helpers::inline_arena_enabled()
+        && typed_public_trampoline.is_none()
         && guarded_public_plan.is_none()
         && spec_entry.is_none()
         && !f.is_async

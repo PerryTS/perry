@@ -10,7 +10,7 @@
 //! `to_ir()` assembles the pieces into a complete `.ll` file with the target
 //! triple header.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -130,6 +130,8 @@ pub struct LlModule {
     /// ([`Self::use_local_exec_tls`]). Module state: the output kind of the
     /// compile that built this module decides it, never a process global.
     local_exec_tls: bool,
+    function_spool: Option<Arc<crate::function_spool::FunctionSpool>>,
+    spool_finalizing: Rc<Cell<bool>>,
 }
 
 /// The `source_filename` every Perry-emitted module records.
@@ -423,12 +425,13 @@ impl LlModule {
     ) -> &mut LlFunction {
         let name = name.into();
         self.defined_names.insert(name.clone());
-        let func = LlFunction::new_with_fp_flags(name, return_type, params, self.fp_flags);
+        let mut func = LlFunction::new_with_fp_flags(name, return_type, params, self.fp_flags);
         // #8175: every function shares the module's preserve_nonecc registry,
         // so its call sites and its own define header agree on the convention.
         func.set_preserve_none_fns(Rc::clone(&self.preserve_none_fns));
         func.set_fn_infos(Rc::clone(&self.fn_infos));
         func.set_gc_effects(self.gc_effects());
+        func.set_spool_finalizing(Rc::clone(&self.spool_finalizing));
         func.set_null_guard_global(&self.null_guard_global());
         self.functions.push(func);
         self.functions.last_mut().unwrap()
@@ -436,20 +439,21 @@ impl LlModule {
 
     /// Publish one shared cold lowering per module, keeping the caller's
     /// existing per-site cache as an explicit argument.
-    pub(crate) fn add_outlined_helper(&mut self, func: LlFunction) {
+    pub(crate) fn add_outlined_helper(&mut self, mut func: LlFunction) {
         if !self.defined_names.insert(func.name.clone()) {
             return;
         }
         func.set_preserve_none_fns(Rc::clone(&self.preserve_none_fns));
         func.set_fn_infos(Rc::clone(&self.fn_infos));
         func.set_gc_effects(self.gc_effects());
+        func.set_spool_finalizing(Rc::clone(&self.spool_finalizing));
         func.set_null_guard_global(&self.null_guard_global());
         self.functions.push(func);
     }
 
     /// Replace a lowered implementation with an ABI adapter, retaining the
     /// module-owned function-info and call-convention authorities.
-    pub(crate) fn replace_defined_function(&mut self, func: LlFunction) {
+    pub(crate) fn replace_defined_function(&mut self, mut func: LlFunction) {
         let i = self
             .functions
             .iter()
@@ -458,6 +462,7 @@ impl LlModule {
         func.set_preserve_none_fns(Rc::clone(&self.preserve_none_fns));
         func.set_fn_infos(Rc::clone(&self.fn_infos));
         func.set_gc_effects(self.gc_effects());
+        func.set_spool_finalizing(Rc::clone(&self.spool_finalizing));
         func.set_null_guard_global(&self.null_guard_global());
         self.functions[i] = func;
     }
@@ -741,11 +746,15 @@ impl LlModule {
         let mut edges = HashMap::new();
         for f in &self.functions {
             let mut refs = HashSet::new();
-            f.for_each_final_line::<std::convert::Infallible>(&mut |line| {
-                collect_symbol_refs(line, &mut refs);
-                Ok(())
-            })
-            .unwrap();
+            if let Some(cached) = f.spooled_capability_refs() {
+                refs.extend(cached.iter().cloned());
+            } else {
+                f.for_each_final_line::<std::convert::Infallible>(&mut |line| {
+                    collect_symbol_refs(line, &mut refs);
+                    Ok(())
+                })
+                .unwrap();
+            }
             refs = refs
                 .into_iter()
                 .filter_map(|name| {
@@ -1368,6 +1377,7 @@ impl LlModule {
             n,
             crate::workers::unit_workers(),
             |f, _text, _bytes| f,
+            |part| part,
         )
     }
 
@@ -1392,7 +1402,7 @@ impl LlModule {
             .into_iter()
             .filter(|function| seen.insert(function.name.clone()))
             .collect();
-        self.layout_codegen_units(funcs, n, workers, freeze)
+        self.layout_codegen_units(funcs, n, workers, freeze, |part| part)
     }
 
     /// The unit layout both unit backends share (`codegen_unit_parts`,
@@ -1406,13 +1416,14 @@ impl LlModule {
     /// compiles. It names the same symbols and metadata as the forced-external
     /// rendering: forcing external linkage only drops a `define` linkage word,
     /// and the leaf annotation only appends a `"gc-leaf-function"` attribute.
-    fn layout_codegen_units<F, T>(
+    fn layout_codegen_units<F, T, U>(
         &self,
         funcs: Vec<F>,
         n: usize,
         workers: usize,
         mut visit: impl FnMut(F, &str, usize) -> T,
-    ) -> Vec<OwnedCodegenUnitPart<T>>
+        mut pack: impl FnMut(OwnedCodegenUnitPart<T>) -> U,
+    ) -> Vec<U>
     where
         F: std::borrow::Borrow<LlFunction>,
     {

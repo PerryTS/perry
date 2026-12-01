@@ -8,7 +8,7 @@ use anyhow::{anyhow, Result};
 use perry_hir::ModuleKind;
 use perry_transform::{
     gather_cross_module_anon_classes, gather_cross_module_functions, gather_cross_module_methods,
-    gather_cross_module_methods_with_extern_imports, inline_finally_into_returns, inline_functions,
+    gather_cross_module_methods_with_extern_imports, inline_finally_into_returns,
     transform_async_to_generator, transform_generators, FunctionCandidate, MethodCandidate,
 };
 use std::collections::HashSet;
@@ -875,7 +875,7 @@ fn collect_module_one(
     }
     ctx.patched_builtins.namespace_pairs = super::program_facts::namespace_pairs_on();
     perry_hir::set_patched_builtins(std::sync::Arc::new(ctx.patched_builtins.clone()));
-    let lower_result = perry_hir::lower_module_full_with_platform_globals(
+    let lower_result = perry_hir::lower_module_full_with_browser_context(
         solid_module.as_ref().unwrap_or(ast_module),
         &module_name,
         &source_file_path,
@@ -887,6 +887,7 @@ fn collect_module_one(
         is_external_module,
         if ctx.bun_platform { &["Bun"] } else { &[] },
         assign_class_fields,
+        ctx.native_browser_code_type,
     );
     progress.heartbeat(ProgressSnapshot {
         stage: "lower",

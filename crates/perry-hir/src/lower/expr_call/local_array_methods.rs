@@ -1122,10 +1122,11 @@ pub(super) fn try_local_array_methods(
                         }
 
                         // TextEncoder methods
-                        let is_text_encoder = ctx
-                            .lookup_local_type(&arr_name)
-                            .map(|ty| matches!(ty, Type::Named(name) if name == "TextEncoder"))
-                            .unwrap_or(false);
+                        let is_text_encoder = !cfg!(feature = "native-frontend-host")
+                            && ctx
+                                .lookup_local_type(&arr_name)
+                                .map(|ty| matches!(ty, Type::Named(name) if name == "TextEncoder"))
+                                .unwrap_or(false);
                         if is_text_encoder && matches!(method_name, "encode" | "encodeInto") {
                             return Ok(Ok(super::textencoder::encoder_call(
                                 Expr::LocalGet(array_id),

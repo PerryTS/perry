@@ -54,6 +54,26 @@ use super::*;
 use crate::types::{DOUBLE, I32, I64, PTR};
 use std::thread;
 
+#[test]
+fn completed_block_reclaims_emission_storage_without_changing_instructions() {
+    let mut block = fresh();
+    let bits = block.bitcast_double_to_i64("%arg");
+    block.bitcast_i64_to_double("%other");
+    block.ret(I64, &bits);
+    block.instructions.reserve(1024);
+    assert!(block.i64_from_double.capacity() > 0);
+    assert!(block.double_from_i64.capacity() > 0);
+    let before = block.to_ir();
+    let capacity = block.instructions.capacity();
+    block.reclaim_emission_storage();
+    assert_eq!(block.to_ir(), before);
+    assert_eq!(block.i64_from_double.capacity(), 0);
+    assert_eq!(block.double_from_i64.capacity(), 0);
+    assert!(block.instructions.capacity() < capacity);
+    block.reclaim_emission_storage();
+    assert_eq!(block.to_ir(), before);
+}
+
 fn fresh() -> LlBlock {
     LlBlock::new("entry.0", Rc::new(RegCounter::new()))
 }

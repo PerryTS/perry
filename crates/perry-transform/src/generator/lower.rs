@@ -335,6 +335,7 @@ pub fn transform_generator_function_with_extra_captures(
     captures_new_target: bool,
     enclosing_class: Option<String>,
 ) -> (Vec<LocalId>, Vec<LocalId>) {
+    let provenance_first = *next_func_id;
     // Generator bodies run later inside synthesized step closures, so direct
     // `this` reads need the receiver from the original generator call.
     let fn_offset = func.byte_offset;
@@ -1825,6 +1826,12 @@ pub fn transform_generator_function_with_extra_captures(
     if let Some(id) = private_brand_id {
         private_brand::restore_in_continuations(&mut new_body, id, next_local_id);
     }
+    crate::native_function_provenance::derive_range(
+        perry_hir::NativeFunctionTransform::Generator,
+        func.id,
+        provenance_first,
+        *next_func_id,
+    );
     func.body = new_body;
     func.is_generator = false;
     // Carry exact transform-created control identities, independently of

@@ -129,6 +129,8 @@ pub struct LlFunction {
     /// (`helpers::js_text_section`). Set by `emit_fn_infos`.
     pub js_text: bool,
     blocks: Vec<LlBlock>,
+    spooled_body: Option<spooled_body::SpooledBody>,
+    spool_finalizing: Rc<std::cell::Cell<bool>>,
     block_counter: u32,
     reg_counter: Rc<RegCounter>,
     fp_flags: FpFlags,
@@ -352,6 +354,8 @@ impl LlFunction {
             personality: None,
             js_text: false,
             blocks: Vec::new(),
+            spooled_body: None,
+            spool_finalizing: Rc::new(std::cell::Cell::new(false)),
             block_counter: 0,
             reg_counter: Rc::new(RegCounter::new()),
             fp_flags,
@@ -775,6 +779,24 @@ impl LlFunction {
         self.entry_post_init_setup.push(line);
     }
 
+    /// Preserve the NaN-box tag when placing an integer-ABI receiver in a DOUBLE root.
+    pub(crate) fn entry_bitcast_i64_to_double(&mut self, bits: &str) -> String {
+        let value = format!("%r{}", self.reg_counter.next());
+        self.entry_allocas
+            .push(format!("  {value} = bitcast i64 {bits} to double"));
+        value
+    }
+
+    /// Bind a typed host entry receiver before its first bootstrap/runtime call.
+    pub(crate) fn bind_entry_shadow_slot(&mut self, index: u32, slot: &str) {
+        crate::ext_registry::record_ffi_call("js_shadow_slot_bind");
+        self.reg_counter
+            .note_shadow_slot_bind("js_shadow_slot_bind", Some(slot));
+        self.entry_allocas.push(format!(
+            "  call void @js_shadow_slot_bind(i32 {index}, ptr {slot})"
+        ));
+    }
+
     /// Emit a one-time function-entry init sequence: allocate a `ptr`
     /// slot, call `func_name()` (no args), store the result in the
     /// slot, return the slot pointer name. Used by the inline bump
@@ -921,6 +943,10 @@ impl LlFunction {
     /// "if.then"). A numeric suffix is appended to make the label unique
     /// across the function.
     pub fn create_block(&mut self, name: &str) -> &mut LlBlock {
+        assert!(
+            self.spooled_body.is_none(),
+            "cannot resume a sealed function body"
+        );
         let label = format!("{}.{}", name, self.block_counter);
         self.block_counter += 1;
         let block = LlBlock::new_with_fp_flags(label, self.reg_counter.clone(), self.fp_flags);
@@ -933,6 +959,10 @@ impl LlFunction {
     /// come back and append to a predecessor (e.g. patching an unreachable
     /// fallthrough).
     pub fn block_mut(&mut self, idx: usize) -> Option<&mut LlBlock> {
+        assert!(
+            self.spooled_body.is_none(),
+            "cannot resume a sealed function body"
+        );
         self.blocks.get_mut(idx)
     }
 
@@ -940,9 +970,24 @@ impl LlFunction {
         &self.blocks
     }
 
+    /// Release builder caches and spare instruction capacity after emission.
+    /// This preserves every instruction and all root/function metadata needed
+    /// by later whole-function passes. Call after the body's final emission,
+    /// including wrappers/helpers; repeated calls are harmless.
+    pub(crate) fn reclaim_emission_storage(&mut self) {
+        for block in &mut self.blocks {
+            block.reclaim_emission_storage();
+        }
+        self.blocks.shrink_to_fit();
+    }
+
     /// Mutable block list, for the whole-function passes that run after
     /// lowering. See [`crate::root_reload`].
     pub(crate) fn blocks_mut(&mut self) -> &mut Vec<LlBlock> {
+        assert!(
+            self.spooled_body.is_none(),
+            "cannot resume a sealed function body"
+        );
         &mut self.blocks
     }
 
@@ -1065,6 +1110,14 @@ impl LlFunction {
     /// the byte length of every instruction + entry alloca (the dominant terms);
     /// block labels/headers are a small fixed overhead per block.
     pub fn estimated_ir_bytes(&self) -> usize {
+        if let Some(body) = &self.spooled_body {
+            let sealed_bytes = if self.spool_finalizing.get() {
+                body.final_bytes
+            } else {
+                body.lowering_bytes
+            };
+            return sealed_bytes - body.sealed_name_len + self.name.len();
+        }
         let body: usize = self
             .blocks
             .iter()
@@ -1376,6 +1429,18 @@ impl LlFunction {
         &self,
         sink: &mut dyn FnMut(FinalItem<'_>) -> Result<(), E>,
     ) -> Result<(), E> {
+        if let Some(body) = &self.spooled_body {
+            let slice = if self.spool_finalizing.get() {
+                &body.repaired
+            } else {
+                &body.original
+            };
+            let text = slice.read_for_visitor();
+            for line in text.lines() {
+                sink(FinalItem::Text(line))?;
+            }
+            return Ok(());
+        }
         let rewrite_rets =
             self.rendered_shadow_frame_slot().is_some() || !self.pre_return_void_calls.is_empty();
         let mut seq: u32 = 0;
@@ -1561,6 +1626,9 @@ pub enum FinalItem<'a> {
     /// A typed instruction — the native backend constructs it directly.
     Inst(&'a crate::inst::LlInst),
 }
+
+#[cfg(test)]
+mod emission_storage_tests;
 
 #[cfg(test)]
 mod define_header_tests {

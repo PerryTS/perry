@@ -918,3 +918,277 @@ fn executable_allocations_reuse_the_existing_native_tls_cursor() {
     assert!(shared.contains("call ptr @js_inline_arena_state()"));
     assert!(!shared.contains("@llvm.threadlocal.address.p0(ptr @PERRY_INLINE_ARENA_STATE)"));
 }
+
+#[cfg(feature = "native-frontend-host")]
+#[test]
+fn native_host_births_use_runtime_allocators_without_standalone_arena_tls() {
+    let class_ir = ir_for(walk_module(true));
+    assert!(
+        class_ir.contains(OUTLINED_CALL),
+        "recursive class allocation must be live"
+    );
+    let ast = perry_parser::parse_typescript(
+        "export function arrays(value: any) { return [value, []]; }",
+        "host-arrays.ts",
+    )
+    .unwrap();
+    let module = perry_hir::lower_module_full(
+        &ast,
+        "host-arrays",
+        "host-arrays.ts",
+        41,
+        None,
+        None,
+        None,
+        false,
+        false,
+    )
+    .unwrap()
+    .0;
+    let array_ir = ir_for(module);
+    assert!(
+        array_ir.contains("call i64 @js_array_alloc_literal(")
+            || array_ir.contains("call i64 @js_array_from_values("),
+        "array allocation must be live"
+    );
+    for ir in [class_ir, array_ir] {
+        assert!(
+            !ir.contains("PERRY_INLINE_ARENA_STATE"),
+            "standalone TLS leaked"
+        );
+        assert!(
+            !ir.contains("@js_inline_arena_state"),
+            "standalone state accessor leaked"
+        );
+        assert!(
+            !ir.contains("@js_inline_arena_slow_alloc"),
+            "standalone slow allocator leaked"
+        );
+        assert!(!ir.contains(".__arena("), "arena-threaded wrapper leaked");
+    }
+}
+
+#[cfg(feature = "native-frontend-host")]
+#[test]
+fn native_lineage_definition_calls_use_actual_code_origins_and_static_function_kind() {
+    let source="export function ordinary(){return 1;} export function make(){return ()=>2;} const obj={method(){return 3;}}; globalThis.saved=obj.method; globalThis.arrow=make(); class C { constructor(){} method(){return 4;} } globalThis.C=C;";
+    perry_hir::set_current_module_source(source.into());
+    let ast = perry_parser::parse_typescript(source, "definition.ts").unwrap();
+    let mut module = perry_hir::lower_module_full(
+        &ast,
+        "definition_fixture",
+        "definition.ts",
+        41,
+        None,
+        None,
+        None,
+        false,
+        false,
+    )
+    .unwrap()
+    .0;
+    perry_hir::clear_current_module_source();
+    let ordinary = module
+        .functions
+        .iter()
+        .find(|f| f.name == "ordinary")
+        .unwrap()
+        .id;
+    let mut stale = module.native_function_sources[&ordinary].clone();
+    stale.module = "UNEMITTED_STALE_ORIGIN".into();
+    module.native_function_sources.insert(99999, stale);
+    for source in module
+        .native_function_sources
+        .values_mut()
+        .filter(|source| source.module != "UNEMITTED_STALE_ORIGIN")
+    {
+        source.module = "original/lexical.ts".into();
+    }
+    let ir = ir_for(module);
+    let calls: Vec<_> = ir
+        .lines()
+        .filter(|line| line.contains("call i32 @js_register_function_definition_v1("))
+        .collect();
+    assert!(calls.len() >= 5, "{calls:?}");
+    assert!(!ir.contains("UNEMITTED_STALE_ORIGIN"));
+    let original_bytes = "original/lexical.ts"
+        .bytes()
+        .map(|b| format!("i8 {b}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    assert!(ir.contains(&original_bytes));
+    let flags = |line: &str| -> u32 {
+        line.split("{ ptr @")
+            .nth(1)
+            .unwrap()
+            .split(", i32 ")
+            .nth(1)
+            .unwrap()
+            .split(',')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let ordinary_info = ir
+        .lines()
+        .find(|line| {
+            line.starts_with('@')
+                && line.contains("$info =")
+                && line.contains("{ ptr @__perry_wrap_")
+                && line.contains("ordinary")
+        })
+        .unwrap();
+    assert_eq!(
+        flags(ordinary_info) & perry_abi::FN_NON_CONSTRUCTOR,
+        0,
+        "strict ordinary remains constructible"
+    );
+    let arrow_info = ir
+        .lines()
+        .find(|line| {
+            line.starts_with('@')
+                && line.contains("$info =")
+                && line.contains("{ ptr @perry_closure_")
+        })
+        .unwrap();
+    assert_ne!(flags(arrow_info) & perry_abi::FN_NON_CONSTRUCTOR, 0);
+    assert!(!ir.contains("implicit_this"));
+}
+
+#[cfg(feature = "native-frontend-host")]
+#[test]
+fn browser_v2_typed_entries_root_explicit_receiver_and_emit_exact_facts_without_void_casts() {
+    for goal in [
+        perry_hir::BrowserCodeType::Script,
+        perry_hir::BrowserCodeType::Module,
+    ] {
+        let source = "globalThis.observed=this; globalThis.arrow=()=>this; 7;";
+        let ast = perry_parser::parse_typescript(source, "browser.js").unwrap();
+        let module = perry_hir::lower_module_full_with_browser_context(
+            &ast,
+            "browser_v2",
+            "browser.js",
+            41,
+            None,
+            None,
+            None,
+            true,
+            false,
+            &[],
+            false,
+            Some(goal),
+        )
+        .unwrap()
+        .0;
+        let mut opts = ir_opts();
+        opts.output_type = "staticlib".into();
+        let ir = String::from_utf8(compile_module(&module, opts).unwrap()).unwrap();
+        assert!(ir.contains("define double @perry_module_eval_v2(i64 %receiver_bits)"));
+        assert!(!ir.contains("define void @perry_module_init("));
+        assert!(!ir.contains("@perry_native_module_facts_browser_v2 ="));
+        let descriptor = ir
+            .lines()
+            .find(|line| line.starts_with("@perry_native_module_facts_v2_browser_v2 ="))
+            .unwrap();
+        assert!(descriptor.contains("i32 2, i32"));
+        assert!(descriptor.contains("ptr @perry_module_eval_v2"));
+        assert!(descriptor.ends_with(&format!("i32 {}, i32 0 }}", goal as u32)));
+        assert!(!ir.contains("call double @js_module_top_this("));
+        assert!(!ir.contains("implicit_this"));
+        let start = ir.find("define double @perry_module_eval_v2(").unwrap();
+        let entry = &ir[start..];
+        let entry = &entry[..entry.find("\n}").unwrap()];
+        let bind = entry
+            .find("store ptr addrspace(1)")
+            .expect("actual precise receiver root store");
+        let first_gc = entry.find("@js_gc_init(").unwrap();
+        assert!(
+            bind < first_gc,
+            "receiver must be rooted before first init safepoint"
+        );
+        if goal == perry_hir::BrowserCodeType::Script {
+            assert!(entry.contains("bitcast i64 %receiver_bits to double"));
+            assert!(
+                !entry.contains("or i64 %receiver_bits"),
+                "boxed receiver must not be raw-pointer tagged"
+            );
+        } else {
+            assert_eq!(
+                entry.matches("%receiver_bits").count(),
+                1,
+                "Module must ignore incoming receiver"
+            );
+            assert!(entry.contains("ret double"));
+        }
+    }
+}
+
+#[cfg(feature = "native-frontend-host")]
+#[test]
+fn browser_v2_prefixed_module_eval_uses_typed_body_and_initializer_inventory() {
+    let ast = perry_parser::parse_typescript("globalThis.value=this;", "member.js").unwrap();
+    let module = perry_hir::lower_module_full_with_browser_context(
+        &ast,
+        "browser_member",
+        "member.js",
+        41,
+        None,
+        None,
+        None,
+        false,
+        false,
+        &[],
+        false,
+        Some(perry_hir::BrowserCodeType::Module),
+    )
+    .unwrap()
+    .0;
+    let mut opts = ir_opts();
+    opts.output_type = "staticlib".into();
+    opts.is_entry_module = false;
+    let ir = String::from_utf8(compile_module(&module, opts).unwrap()).unwrap();
+    assert!(ir.contains("define double @browser_member__eval_v2(i64 %receiver_bits)"));
+    assert!(ir.contains("double @browser_member__eval_body_v2(i64 %receiver_bits)"));
+    assert!(!ir.contains("define void @browser_member__init("));
+    let descriptor = ir
+        .lines()
+        .find(|line| line.starts_with("@perry_native_module_facts_v2_browser_member ="))
+        .unwrap();
+    assert!(descriptor.contains("ptr @browser_member__eval_v2"));
+    assert!(
+        !ir.contains("js_run_module_init_catching(i64 ptrtoint (ptr @browser_member__eval_body_v2")
+    );
+}
+
+#[cfg(feature = "native-frontend-host")]
+#[test]
+fn browser_constructor_properties_and_worker_compile_through_actual_callee_values() {
+    for source in [
+        "declare function first():any; declare function second():any; new globalThis.WebSocket(first(),second());",
+        "new globalThis.File([], 'name'); new globalThis.Date(1); new globalThis.String('s');",
+        "new Worker('worker.js'); new globalThis.Worker('worker.js');",
+        "class WebSocket {} new WebSocket(); class Worker {} new Worker();",
+        "declare function replacement():any; globalThis.WebSocket=replacement; new globalThis.WebSocket();",
+    ] {
+        let ast = perry_parser::parse_typescript(source, "browser.cts").unwrap();
+        let module = perry_hir::lower_module_full_with_browser_context(
+            &ast, "browser_constructor", "browser.cts", 41, None, None, None,
+            true, false, &[], false, Some(perry_hir::BrowserCodeType::Module),
+        ).unwrap().0;
+        assert!(!format!("{module:?}").contains("WorkerNew"));
+        let routing=crate::NativeRouting::new([]);
+        let providers=crate::providers::program_providers([&module], &crate::providers::ProviderInputs {
+            routing:&routing, entry_install_hooks:&[], uses_crypto_builtins:false,
+        });
+        assert!(providers.is_empty(), "phantom provider in {source}: {providers:?}");
+        let mut opts=ir_opts();opts.output_type="staticlib".into();
+        let ir=String::from_utf8(compile_module(&module,opts).unwrap()).unwrap();
+        assert!(!ir.lines().any(|line| line.contains("call ") && (line.contains("@js_ws_") || line.contains("@js_worker_new") || line.contains("@js_file_new") || line.contains("@js_date_new"))), "standalone constructor in {source}");
+        if !source.contains("class ")
+            && (source.contains("globalThis.WebSocket") || source.contains("new Worker("))
+        {
+            assert!(ir.contains("call double @js_new_function_construct_site("), "actual constructor dispatch in {source}");
+        }
+    }
+}

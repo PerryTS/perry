@@ -228,7 +228,7 @@ pub(super) fn compile_module_entry(
         // tail of `main` (when `cross_module.namespace_entries` is
         // non-empty) is what makes the entry observable through the
         // dynamic-import namespace; the stub does no work.
-        if !entry_in_init {
+        if !entry_in_init && !browser_eval {
             for stub_name in [
                 format!("{module_prefix}__init"),
                 format!("{module_prefix}__ns_populate"),
@@ -898,6 +898,12 @@ pub(super) fn compile_module_entry(
             main_init,
             &flat_const_ids,
             &cross_module.scope_map,
+            browser_eval,
+        );
+        let browser_this_stack = super::native_browser_entry::receiver_slot(
+            main,
+            hir,
+            main_shadow_slot_map.len() as u32,
         );
         // #10663: module init is the textbook run-once body.
         super::helpers::decide_straight_line_store_outline(main, main_init);
@@ -1048,7 +1054,7 @@ pub(super) fn compile_module_entry(
             ctor_receiver: None,
             ctor_receiver_selector: None,
             wpfacts_this: Vec::new(),
-            this_stack: Vec::new(),
+            this_stack: browser_this_stack,
             super_called_stack: Vec::new(),
             shared_super_scope_active: false,
             lexical_this_uses_derived_binding: None,
@@ -1779,7 +1785,7 @@ pub(super) fn compile_module_entry(
         // Plugin ABI shim — emitted once, from the dylib/staticlib's entry
         // module (this is where the top-level `activate`/`deactivate` exports
         // live). See `emit_plugin_abi_shim` and issue #5273.
-        if is_dylib {
+        if is_dylib && !browser_eval {
             emit_plugin_abi_shim(llmod, hir, module_prefix);
         }
     }
