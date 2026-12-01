@@ -3222,6 +3222,18 @@
       "why": "RefCell<HashMap<i64, (f64, f64, f64, f64)>>: textfield handle id to an (r, g, b, a) colour tuple. The f64s are colour components, not NaN-boxed values; windows-only drawing state."
     },
     {
+      "file": "crates/perry-runtime/src/promise/host_jobs.rs",
+      "name": "EXCEPTION_REPORTER",
+      "verdict": "not_a_gc_pointer",
+      "why": "Native uncaught-microtask reporter code pointer only, installed idempotently by function address. The failed callback and reason are rooted in a runtime handle scope for the call and never stored in this cell."
+    },
+    {
+      "file": "crates/perry-runtime/src/promise/host_jobs.rs",
+      "name": "DISCARDING",
+      "verdict": "not_a_gc_pointer",
+      "why": "Cell<bool>: re-entrancy flag of perry_discard_pending_promise_jobs_v1. The discarded tasks are rooted in a runtime handle scope while host releases run."
+    },
+    {
       "file": "crates/perry-runtime/src/object/host_global.rs",
       "name": "INVOCATION",
       "verdict": "not_a_gc_pointer",

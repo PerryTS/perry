@@ -1122,20 +1122,28 @@ fn call_receiver_then(receiver: f64, args: &[f64]) -> f64 {
             "Cannot read properties of {kind} (reading 'then')"
         ));
     }
-    let then_fn = unsafe {
-        crate::value::js_dynamic_object_get_property(receiver, b"then".as_ptr() as *const i8, 4)
-    };
-    if !super::spec_combinators::is_callable_value(then_fn) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_nanbox_f64(receiver);
+    let arguments: Vec<_> = args.iter().map(|&arg| scope.root_nanbox_f64(arg)).collect();
+    let then_fn = scope.root_nanbox_f64(unsafe {
+        crate::value::js_dynamic_object_get_property(
+            receiver.get_nanbox_f64(),
+            b"then".as_ptr() as *const i8,
+            4,
+        )
+    });
+    if !super::spec_combinators::is_callable_value(then_fn.get_nanbox_f64()) {
         let msg = b"receiver.then is not a function";
         let msg_str = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
         crate::exception::throw_core(crate::error::CoreError::type_error(msg_str));
     }
+    let arguments = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&arguments);
     unsafe {
-        crate::closure::native_call_value_this(
-            then_fn,
-            crate::closure::JsThis::from_f64(receiver),
-            args.as_ptr(),
-            args.len(),
+        crate::promise::host_calls::call_value_this(
+            then_fn.get_nanbox_f64(),
+            crate::closure::JsThis::from_f64(receiver.get_nanbox_f64()),
+            arguments.as_ptr(),
+            arguments.len(),
         )
     }
 }
@@ -1340,7 +1348,7 @@ extern "C" fn then_cap_fulfill_fn(
     _this: crate::closure::JsThis,
     value: f64,
 ) -> f64 {
-    use crate::closure::{js_closure_get_capture_f64, js_native_call_value};
+    use crate::closure::js_closure_get_capture_f64;
     let on_fulfilled = js_closure_get_capture_f64(closure, 0);
     let cap_resolve = js_closure_get_capture_f64(closure, 1);
     let cap_reject = js_closure_get_capture_f64(closure, 2);
@@ -1355,7 +1363,7 @@ extern "C" fn then_cap_fulfill_fn(
         (value, false)
     } else {
         match crate::exception::catch_js_throw(|| {
-            crate::closure::js_closure_call1(
+            crate::promise::host_calls::call1(
                 on_ful_cl,
                 crate::closure::plain_call_receiver(),
                 value,
@@ -1369,7 +1377,7 @@ extern "C" fn then_cap_fulfill_fn(
     let func = if threw { cap_reject } else { cap_resolve };
     let args = [result];
     let _ = unsafe {
-        js_native_call_value(
+        crate::promise::host_calls::call_value_this(
             func,
             crate::closure::plain_call_receiver(),
             args.as_ptr(),
@@ -1386,7 +1394,7 @@ extern "C" fn then_cap_reject_fn(
     _this: crate::closure::JsThis,
     reason: f64,
 ) -> f64 {
-    use crate::closure::{js_closure_get_capture_f64, js_native_call_value};
+    use crate::closure::js_closure_get_capture_f64;
     let on_rejected = js_closure_get_capture_f64(closure, 0);
     let cap_resolve = js_closure_get_capture_f64(closure, 1);
     let cap_reject = js_closure_get_capture_f64(closure, 2);
@@ -1401,7 +1409,7 @@ extern "C" fn then_cap_reject_fn(
         (reason, true) // passthrough rejection
     } else {
         match crate::exception::catch_js_throw(|| {
-            crate::closure::js_closure_call1(
+            crate::promise::host_calls::call1(
                 on_rej_cl,
                 crate::closure::plain_call_receiver(),
                 reason,
@@ -1415,7 +1423,7 @@ extern "C" fn then_cap_reject_fn(
     let func = if threw { cap_reject } else { cap_resolve };
     let args = [result];
     let _ = unsafe {
-        js_native_call_value(
+        crate::promise::host_calls::call_value_this(
             func,
             crate::closure::plain_call_receiver(),
             args.as_ptr(),
@@ -1518,35 +1526,46 @@ extern "C" fn spec_then_finally_fn(
     use crate::closure::{
         js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
     };
-    let c = js_closure_get_capture_f64(closure, 0);
-    let on_finally = js_closure_get_capture_f64(closure, 1);
+    // Both onFinally and PromiseResolve can collect. In particular, losing the
+    // continuation here would forward the cleanup result instead of `value`.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let closure = scope.root_raw_const_ptr(closure);
+    let value = scope.root_nanbox_f64(value);
+    let c = scope.root_nanbox_f64(js_closure_get_capture_f64(closure.get_raw_const_ptr(), 0));
+    let on_finally =
+        scope.root_nanbox_f64(js_closure_get_capture_f64(closure.get_raw_const_ptr(), 1));
     let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
 
     // Call on_finally() with zero args; if it throws, propagate.
-    let on_finally_cl = if super::spec_combinators::is_callable_value(on_finally) {
-        arg_to_closure(on_finally)
+    let on_finally_cl = if super::spec_combinators::is_callable_value(on_finally.get_nanbox_f64()) {
+        arg_to_closure(on_finally.get_nanbox_f64())
     } else {
         ptr::null()
     };
-    let result = if on_finally_cl.is_null() {
+    let result = scope.root_nanbox_f64(if on_finally_cl.is_null() {
         undef
     } else {
-        crate::closure::js_closure_call0(on_finally_cl, crate::closure::plain_call_receiver())
-    };
+        crate::promise::host_calls::call0(on_finally_cl, crate::closure::plain_call_receiver())
+    });
 
     // Build valueThunk = () => value
     let value_thunk_cl = js_closure_alloc(
         crate::fn_info!(spec_value_return_fn, 1; with_declared(1)),
         1,
     );
-    js_closure_set_capture_f64(value_thunk_cl, 0, value);
-    let value_thunk =
-        f64::from_bits(crate::value::JSValue::pointer(value_thunk_cl as *const u8).bits());
+    js_closure_set_capture_f64(value_thunk_cl, 0, value.get_nanbox_f64());
+    let value_thunk = scope.root_nanbox_f64(f64::from_bits(
+        crate::value::JSValue::pointer(value_thunk_cl as *const u8).bits(),
+    ));
 
     // C.resolve(result) then valueThunk
-    let c_resolved = crate::promise::spec_combinators::js_promise_resolve_spec(c, result);
-    let args = [value_thunk, undef];
-    call_receiver_then(c_resolved, &args)
+    let c_resolved =
+        scope.root_nanbox_f64(crate::promise::spec_combinators::js_promise_resolve_spec(
+            c.get_nanbox_f64(),
+            result.get_nanbox_f64(),
+        ));
+    let args = [value_thunk.get_nanbox_f64(), undef];
+    call_receiver_then(c_resolved.get_nanbox_f64(), &args)
 }
 
 // catchFinally: captures [C_f64, on_finally_f64], called with rejection reason.
@@ -1558,34 +1577,45 @@ extern "C" fn spec_catch_finally_fn(
     use crate::closure::{
         js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
     };
-    let c = js_closure_get_capture_f64(closure, 0);
-    let on_finally = js_closure_get_capture_f64(closure, 1);
+    // Preserve the rejection continuation through callback and capability GC.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let closure = scope.root_raw_const_ptr(closure);
+    let reason = scope.root_nanbox_f64(reason);
+    let c = scope.root_nanbox_f64(js_closure_get_capture_f64(closure.get_raw_const_ptr(), 0));
+    let on_finally =
+        scope.root_nanbox_f64(js_closure_get_capture_f64(closure.get_raw_const_ptr(), 1));
     let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
 
     // Call on_finally() with zero args; if it throws, propagate.
-    let on_finally_cl = if super::spec_combinators::is_callable_value(on_finally) {
-        arg_to_closure(on_finally)
+    let on_finally_cl = if super::spec_combinators::is_callable_value(on_finally.get_nanbox_f64()) {
+        arg_to_closure(on_finally.get_nanbox_f64())
     } else {
         ptr::null()
     };
-    let result = if on_finally_cl.is_null() {
+    let result = scope.root_nanbox_f64(if on_finally_cl.is_null() {
         undef
     } else {
-        crate::closure::js_closure_call0(on_finally_cl, crate::closure::plain_call_receiver())
-    };
+        crate::promise::host_calls::call0(on_finally_cl, crate::closure::plain_call_receiver())
+    });
 
     // Build thrower = () => { throw reason; }
     let thrower_cl = js_closure_alloc(
         crate::fn_info!(spec_reason_thrower_fn, 1; with_declared(1)),
         1,
     );
-    js_closure_set_capture_f64(thrower_cl, 0, reason);
-    let thrower = f64::from_bits(crate::value::JSValue::pointer(thrower_cl as *const u8).bits());
+    js_closure_set_capture_f64(thrower_cl, 0, reason.get_nanbox_f64());
+    let thrower = scope.root_nanbox_f64(f64::from_bits(
+        crate::value::JSValue::pointer(thrower_cl as *const u8).bits(),
+    ));
 
     // C.resolve(result) then thrower
-    let c_resolved = crate::promise::spec_combinators::js_promise_resolve_spec(c, result);
-    let args = [thrower, undef];
-    call_receiver_then(c_resolved, &args)
+    let c_resolved =
+        scope.root_nanbox_f64(crate::promise::spec_combinators::js_promise_resolve_spec(
+            c.get_nanbox_f64(),
+            result.get_nanbox_f64(),
+        ));
+    let args = [thrower.get_nanbox_f64(), undef];
+    call_receiver_then(c_resolved.get_nanbox_f64(), &args)
 }
 
 // ---------------------------------------------------------------------------
@@ -1616,12 +1646,13 @@ pub(crate) extern "C" fn promise_prototype_then_thunk(
     // arguments are live across both, and `promise` is the receiver of the
     // `then` that follows.
     let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver_h = scope.root_nanbox_f64(receiver);
     let promise_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(promise as i64));
     let on_fulfilled_h = scope.root_nanbox_f64(on_fulfilled);
     let on_rejected_h = scope.root_nanbox_f64(on_rejected);
 
     // SpeciesConstructor(promise, %Promise%) — reads this.constructor once.
-    let c = promise_species_constructor(receiver);
+    let c = promise_species_constructor(receiver_h.get_nanbox_f64());
     let c_h = scope.root_nanbox_f64(c);
 
     if super::spec_combinators::is_default_promise_constructor(c_h.get_nanbox_f64()) {
@@ -1676,36 +1707,52 @@ pub(crate) extern "C" fn promise_prototype_finally_thunk(
         throw_promise_finally_non_object();
     }
 
-    // SpeciesConstructor(receiver, %Promise%).
-    let c = promise_species_constructor(receiver);
+    // All observable constructor/species reads and continuation births may
+    // collect. Keep the public receiver and actual immutable method owner.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver_h = scope.root_nanbox_f64(receiver);
+    let on_finally_h = scope.root_nanbox_f64(on_finally);
+    let c = promise_species_constructor(receiver_h.get_nanbox_f64());
+    let c = scope.root_nanbox_f64(c);
 
-    let (then_finally, catch_finally) = if !super::spec_combinators::is_callable_value(on_finally) {
-        // Not callable: pass on_finally as both args (§27.2.5.3 step 5).
-        (on_finally, on_finally)
-    } else {
-        // Build spec-compliant thenFinally and catchFinally closures.
-        let tf = js_closure_alloc(
-            crate::fn_info!(spec_then_finally_fn, 1; with_declared(1)),
-            2,
-        );
-        js_closure_set_capture_f64(tf, 0, c);
-        js_closure_set_capture_f64(tf, 1, on_finally);
+    let (then_finally, catch_finally) =
+        if !super::spec_combinators::is_callable_value(on_finally_h.get_nanbox_f64()) {
+            // Not callable: pass on_finally as both args (§27.2.5.3 step 5).
+            (on_finally_h.get_nanbox_f64(), on_finally_h.get_nanbox_f64())
+        } else {
+            // Build spec-compliant thenFinally and catchFinally closures.
+            let tf = scope.root_raw_mut_ptr(js_closure_alloc(
+                crate::fn_info!(spec_then_finally_fn, 1; with_declared(1)),
+                2,
+            ));
+            js_closure_set_capture_f64(tf.get_raw_mut_ptr(), 0, c.get_nanbox_f64());
+            js_closure_set_capture_f64(tf.get_raw_mut_ptr(), 1, on_finally_h.get_nanbox_f64());
 
-        let cf = js_closure_alloc(
-            crate::fn_info!(spec_catch_finally_fn, 1; with_declared(1)),
-            2,
-        );
-        js_closure_set_capture_f64(cf, 0, c);
-        js_closure_set_capture_f64(cf, 1, on_finally);
+            let cf = scope.root_raw_mut_ptr(js_closure_alloc(
+                crate::fn_info!(spec_catch_finally_fn, 1; with_declared(1)),
+                2,
+            ));
+            js_closure_set_capture_f64(cf.get_raw_mut_ptr(), 0, c.get_nanbox_f64());
+            js_closure_set_capture_f64(cf.get_raw_mut_ptr(), 1, on_finally_h.get_nanbox_f64());
 
-        let tf_f = f64::from_bits(crate::value::JSValue::pointer(tf as *const u8).bits());
-        let cf_f = f64::from_bits(crate::value::JSValue::pointer(cf as *const u8).bits());
-        (tf_f, cf_f)
-    };
+            let tf_f = f64::from_bits(
+                crate::value::JSValue::pointer(
+                    tf.get_raw_mut_ptr::<crate::closure::ClosureHeader>() as *const u8,
+                )
+                .bits(),
+            );
+            let cf_f = f64::from_bits(
+                crate::value::JSValue::pointer(
+                    cf.get_raw_mut_ptr::<crate::closure::ClosureHeader>() as *const u8,
+                )
+                .bits(),
+            );
+            (tf_f, cf_f)
+        };
 
     // Invoke(receiver, "then", [thenFinally, catchFinally]).
     let args = [then_finally, catch_finally];
-    call_receiver_then(receiver, &args)
+    call_receiver_then(receiver_h.get_nanbox_f64(), &args)
 }
 
 /// Return the `Promise.prototype[property]` closure for a promise's
@@ -1818,7 +1865,7 @@ fn finally_wrapper_common(
     // (Armed in a C trampoline frame, #9305; the rejection below runs after
     // the trap is popped, as before.)
     let ret = match crate::exception::catch_js_throw(|| {
-        crate::closure::js_closure_call0(on_finally, crate::closure::plain_call_receiver())
+        crate::promise::host_calls::call0(on_finally, crate::closure::plain_call_receiver())
     }) {
         Ok(ret) => ret,
         Err(exc) => {
@@ -2098,4 +2145,23 @@ mod leaf_arm_tests {
             }
         });
     }
+}
+
+// Exact current runtime endpoints and their real allocation capture layouts.
+#[cfg(feature = "native-host-jobs")]
+pub(crate) fn native_promise_internal_shape(code: *const u8, captures: u32) -> bool {
+    (code == promise_forward_resolve as *const u8 && matches!(captures, 1))
+        || (code == promise_forward_reject as *const u8 && matches!(captures, 1))
+        || (code == then_cap_fulfill_fn as *const u8 && matches!(captures, 3))
+        || (code == then_cap_reject_fn as *const u8 && matches!(captures, 3))
+        || (code == spec_value_return_fn as *const u8 && matches!(captures, 1))
+        || (code == spec_reason_thrower_fn as *const u8 && matches!(captures, 1))
+        || (code == spec_then_finally_fn as *const u8 && matches!(captures, 2))
+        || (code == spec_catch_finally_fn as *const u8 && matches!(captures, 2))
+        || (code == finally_fulfill_wrapper as *const u8 && matches!(captures, 2))
+        || (code == finally_reject_wrapper as *const u8 && matches!(captures, 2))
+        || (code == finally_cleanup_fulfill as *const u8 && matches!(captures, 3))
+        || (code == finally_cleanup_reject as *const u8 && matches!(captures, 1))
+        || (code == finally_passthrough_fulfill as *const u8 && matches!(captures, 2))
+        || (code == finally_passthrough_reject as *const u8 && matches!(captures, 2))
 }

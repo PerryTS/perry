@@ -28,11 +28,19 @@ pub(crate) use job_queue::eligible_guest_jobs_pending;
 use job_queue::EnqueuePromiseJob;
 #[cfg(test)]
 mod cross_thread_pin_tests;
+pub(crate) mod host_calls;
+#[cfg(feature = "native-host-jobs")]
+mod host_jobs;
 #[cfg(feature = "native-host-rejections")]
 mod host_rejections;
 #[cfg(test)]
 mod iter_result_number_tests;
 pub mod microtasks;
+#[cfg(feature = "native-host-jobs")]
+pub use host_jobs::{
+    perry_discard_pending_promise_jobs_v1, perry_enqueue_host_microtask_v1,
+    perry_install_host_job_exception_reporter_v1, perry_promise_resolve_value_v1,
+};
 #[cfg(feature = "native-host-rejections")]
 pub use host_rejections::{
     perry_install_promise_tracker_v1, perry_promise_has_handler_v1,
@@ -654,6 +662,9 @@ impl Promise {
 /// primitive value, which is the steady-state pattern for the async-to-
 /// generator transform.
 pub(crate) enum Task {
+    /// Opaque host context: managed captures are rooted by Blink, never decoded as Perry words.
+    #[cfg(feature = "native-host-jobs")]
+    Host(std::rc::Rc<host_jobs::HostJob>),
     Promise(*mut Promise, f64, bool, AsyncContextSnapshot),
     PromiseAll(
         combinators::PromiseAllState,
@@ -836,6 +847,8 @@ pub(crate) fn snap_scheduled_resolves() -> Option<Vec<(u32, usize)>> {
 fn snap_pending_job(task: &Task) -> SnapPendingJob {
     let code = snap_closure_code;
     let (kind, callback, owner) = match task {
+        #[cfg(feature = "native-host-jobs")]
+        Task::Host(_) => ("host", ptr::null(), 0),
         Task::Promise(promise, _, is_fulfilled, context) => {
             let callback = if promise.is_null() {
                 ptr::null()
@@ -1044,6 +1057,10 @@ pub(crate) fn unwind_async_box_execution_refs(depth: usize) {
 /// microtask drain runs.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_microtasks_pending() -> i32 {
+    #[cfg(feature = "native-host-jobs")]
+    if host_jobs::active() {
+        return TASK_QUEUE.with(|q| i32::from(!q.borrow().is_empty()));
+    }
     if crate::thread_hook_slots::diagnostics_channel_has_pending_publishes() {
         return 1;
     }
