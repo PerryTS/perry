@@ -178,7 +178,13 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     let optimized_libs: OptimizedLibs =
         optimized_libs.expect("native link set is resolved before codegen");
 
-    let stdlib_lib_resolved: Option<PathBuf> = find_stdlib_library(target.as_deref());
+    // Not in the native-browser link set (see the check after the program
+    // providers): whatever archive the search path holds is not linked there.
+    let stdlib_lib_resolved: Option<PathBuf> = if ctx.native_browser_code_type.is_some() {
+        None
+    } else {
+        find_stdlib_library(target.as_deref())
+    };
 
     // Optional runtime features — and perry-stdlib's, when the stdlib is
     // linked — install through the installers this object registers (see
