@@ -680,6 +680,18 @@ pub(crate) fn get_field_by_name_object_tail(
         // property dispatch for caught exceptions, so this is the only
         // sensible place to wire Error access.
         if gc_type == crate::gc::GC_TYPE_ERROR {
+            #[cfg(feature = "native-host-objects")]
+            if crate::gc::host_active() && !key.is_null() {
+                let receiver = crate::value::js_nanbox_pointer(obj as i64);
+                let key = crate::value::js_nanbox_string(key as i64);
+                return JSValue::from_bits(
+                    super::super::global_this::host_error_intrinsics::get_property(
+                        receiver, key, receiver,
+                    )
+                    .expect("typed native Error Get")
+                    .to_bits(),
+                );
+            }
             if !key.is_null() {
                 let key_ptr = (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
                 let key_len = (*key).byte_len as usize;

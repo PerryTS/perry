@@ -27,6 +27,7 @@ fn ir_of(source: &str) -> String {
         emit_ir_only: true,
         output_type: "executable".into(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     let births = module_birth_shapes(&module, options.clone()).unwrap();

@@ -479,7 +479,9 @@ pub(super) unsafe fn host_owner_is_dead(
     addr: usize,
     expected_kind: Option<u8>,
 ) -> bool {
-    if addr < GC_HEADER_SIZE || query(context, addr) != 2 { return false; }
+    if addr < GC_HEADER_SIZE || query(context, addr) != 2 {
+        return false;
+    }
     // Query proves exact ownership and mapping before reading any header.
     owner_type_matches(&*header_from_user_ptr(addr as *const u8), expected_kind)
 }

@@ -210,6 +210,7 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
         march: None,
         app_bundle_id: Some(bundle_id),
         output_type: "executable".to_string(),
+        unloadable_image: false,
         native_class_id_start: None,
         native_browser_code_type: None,
         native_class_id_limit: None,

@@ -71,6 +71,38 @@ pub(crate) fn process_listener_registered(m: &mut Model, call: CallId) {
     }
 }
 
+/// C5 on the one process object: the realm's `process` is an EventEmitter
+/// whose emitter methods are bound to it (os_process_emitter.rs: each
+/// ignores `this`; a registration, a removal and `setMaxListeners` return
+/// the process object, `process_namespace_value`). A call of such a member,
+/// by name or as its function value, runs the EventEmitter contract with
+/// the process object as the emitter (`event_emitter_method`); the host's
+/// calls of a registered listener are `process_listener_registered`.
+/// `false`: a member the realm does not declare on `process`, or no method
+/// of the contract.
+pub(crate) fn process_emitter_call(m: &mut Model, name: &str, call: CallId) -> bool {
+    if m.unit_mode || members::realm_entry(&format!("process.{name}")).is_none() {
+        return false;
+    }
+    let p = m.tok(TokKind::Builtin(BuiltinNs::Process));
+    native_protocol::event_emitter_method(m, p, name, call)
+}
+
+/// The declaration of what a call of the process object's own method `name`
+/// does: the realm entry its property names (`process.cwd`; a member the
+/// realm declares under the module, `node:process.availableMemory`), when
+/// the runtime declares its effects at that body.
+fn process_declared(
+    m: &Model,
+    name: &str,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    if m.unit_mode {
+        return None;
+    }
+    let identity = m.namespace_property(BuiltinNs::Process, name)?.native?;
+    effects::declared_member(identity)
+}
+
 pub(in crate::builtins) fn ns_method_inner(
     m: &mut Model,
     ns: BuiltinNs,
@@ -195,6 +227,9 @@ pub(in crate::builtins) fn ns_method_inner(
     {
         return;
     }
+    if ns == BuiltinNs::Process && process_emitter_call(m, name, call) {
+        return;
+    }
     // VALUE-CALL-MODELS: the eight Object statics run the direct call's steps.
     if object_statics::value_call(m, ns, name, call) {
         return;
@@ -256,14 +291,14 @@ pub(in crate::builtins) fn ns_method_inner(
             }
         }
         // A process method whose effects the runtime declares at the body its
-        // dispatch arm calls (`process.cwd`), reached through its function
-        // value (`process.cwd?.()`, `const f = process.cwd; f()`): the
-        // native is the bound method of the one process object, so the
-        // declaration runs whatever `this` is, as the direct call does.
-        (BuiltinNs::Process, n)
-            if !m.unit_mode && effects::declared_member(&format!("process.{n}")).is_some() =>
-        {
-            let e = effects::declared_member(&format!("process.{n}")).expect("the guard found it");
+        // dispatch arm calls (`process.cwd`, `node:process.availableMemory`),
+        // reached through its function value (`process.cwd?.()`,
+        // `const f = process.cwd; f()`): the native is the bound method of
+        // the one process object, so the declaration runs whatever `this`
+        // is, as the direct call does. The declaration is the one the
+        // process object's own property names (`process_declared`).
+        (BuiltinNs::Process, n) if process_declared(m, n).is_some() => {
+            let e = process_declared(m, n).expect("the guard found it");
             effects::run_function(m, e, call);
         }
         // WGPOST: `postMessage(v, t)`, a bare call on the global sentinel.

@@ -620,10 +620,15 @@ pub(crate) fn function_prototype_inherited_get(
     // (and prime) the inherited-read cache instead of minting a fresh
     // key string that no cache entry can ever match again.
     let key_hdr = crate::string::canonical_key(prop.as_bytes());
+    // An accessor further up (`%Object.prototype%.__proto__`, a user getter
+    // on Object.prototype) is inherited by the reading function: its getter
+    // runs with `receiver` as `this`, not with %Function.prototype%.
+    let prev = crate::object::field_get_set::accessor_receiver_override_begin(receiver);
     let v = crate::object::js_object_get_field_by_name(
         proto_ptr as *const crate::object::ObjectHeader,
         key_hdr as *const crate::StringHeader,
     );
+    crate::object::field_get_set::accessor_receiver_override_end(prev);
     if v.is_undefined() {
         None
     } else {
@@ -789,6 +794,25 @@ pub(crate) fn closure_define_data_with_attrs_bytes(
 /// then sets them one at a time ([`closure_set_dynamic_prop`]).
 pub fn closure_define_first_props(ptr: usize, entries: &[(&str, f64)]) -> bool {
     closure_define_first_props_with_attrs(ptr, entries, &[])
+}
+
+/// A fresh function's bag born whole on its runtime layout (`bag`, from
+/// `perry_build_runtime_record`, holding the intrinsic `length` and `name`
+/// first): installed, and the closure's shape names its keys. False, with
+/// nothing done, when the function already has a bag.
+pub(crate) fn closure_install_born_bag(ptr: usize, bag: *mut crate::object::ObjectHeader) -> bool {
+    if ptr == 0 || !is_closure_ptr(ptr) {
+        return false;
+    }
+    // SAFETY: `ptr` is a live closure cell and `bag` a live ordinary object.
+    unsafe {
+        if !super::props::bag_of(ptr).is_null() {
+            return false;
+        }
+        super::props::install_bag(ptr, bag);
+    }
+    super::shape::refresh_closure_shape(ptr);
+    true
 }
 
 /// Birth the function bag with the final attributes as well as its values.

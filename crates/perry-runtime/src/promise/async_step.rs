@@ -1183,7 +1183,7 @@ fn call_async_step_body(
 
     // `step` is needed only by this call and is never used afterward. Any
     // future post-call use must root it and re-read its relocated address.
-    let result = crate::closure::js_closure_call2(
+    let result = crate::promise::host_calls::call2(
         step,
         crate::closure::plain_call_receiver(),
         value,
@@ -1367,7 +1367,7 @@ fn async_iterator_from_method(receiver: f64, method: f64) -> f64 {
         crate::collection_iter::throw_type_error("Symbol.asyncIterator is not a function");
     }
     let iterator = unsafe {
-        crate::closure::native_call_value_this(
+        crate::promise::host_calls::call_value_this(
             method,
             crate::closure::JsThis::from_f64(receiver),
             std::ptr::null(),
@@ -1559,7 +1559,7 @@ fn array_from_async_call_next(state: *const crate::closure::ClosureHeader) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let state_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(state as i64));
     let next_result = crate::exception::catch_js_throw(|| unsafe {
-        let result = crate::object::js_native_call_method(
+        let result = crate::promise::host_calls::call_method(
             iter_value,
             b"next".as_ptr() as *const i8,
             4,
@@ -1819,7 +1819,7 @@ fn array_from_async_abrupt(state: *const crate::closure::ClosureHeader, reason: 
     let state_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(state as i64));
     let reason_h = scope.root_nanbox_f64(reason);
     let returned = crate::exception::catch_js_throw(|| unsafe {
-        let result = crate::object::js_native_call_method(
+        let result = crate::promise::host_calls::call_method(
             iter_value,
             b"return".as_ptr() as *const i8,
             6,
@@ -2040,4 +2040,17 @@ mod tests {
             }
         }
     }
+}
+
+// Exact current runtime endpoints and their real allocation capture layouts.
+#[cfg(feature = "native-host-jobs")]
+pub(crate) fn native_promise_internal_shape(code: *const u8, captures: u32) -> bool {
+    (code == async_step_fulfill_thunk as *const u8 && matches!(captures, 4))
+        || (code == async_step_reject_thunk as *const u8 && matches!(captures, 4))
+        || (code == array_from_async_reject as *const u8 && matches!(captures, 1))
+        || (code == array_from_async_step as *const u8 && captures == AFA_STATE_CAPTURES)
+        || (code == array_from_async_value_step as *const u8 && matches!(captures, 1))
+        || (code == array_from_async_mapped_step as *const u8 && matches!(captures, 1))
+        || (code == array_from_async_abrupt_step as *const u8 && matches!(captures, 1))
+        || (code == array_from_async_rethrow as *const u8 && matches!(captures, 2))
 }

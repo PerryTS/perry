@@ -368,9 +368,35 @@ pub(crate) unsafe fn exotic_define_own_property(
 ) -> bool {
     // Error instances expose `message`/`stack` as builtin own properties
     // (writable, non-enumerable, configurable) even before any user write.
-    let is_error_builtin = kind == ExoticKind::Error && matches!(name, "message" | "stack");
+    let is_error_builtin = kind == ExoticKind::Error && {
+        #[cfg(feature = "native-host-objects")]
+        if crate::gc::host_active() {
+            crate::error::js_error_has_builtin_own_property(
+                addr as *mut crate::error::ErrorHeader,
+                name,
+            )
+        } else {
+            matches!(name, "message" | "stack")
+        }
+        #[cfg(not(feature = "native-host-objects"))]
+        {
+            matches!(name, "message" | "stack")
+        }
+    };
     let existing_accessor = { super::get_accessor_descriptor(addr, name) };
     let existing_value = value_lookup(kind, addr, name);
+    #[cfg(feature = "native-host-objects")]
+    let existing_value = existing_value.or_else(|| {
+        if crate::gc::host_active() && kind == ExoticKind::Error {
+            super::global_this::host_error_intrinsics::builtin_own(
+                addr as *mut crate::error::ErrorHeader,
+                name,
+            )
+            .map(f64::to_bits)
+        } else {
+            None
+        }
+    });
     let exists = is_error_builtin || existing_accessor.is_some() || existing_value.is_some();
 
     let cur_attrs = if exists {

@@ -67,12 +67,14 @@ pub(super) fn emit_string_pool(
     strings: &StringPool,
     module_prefix: &str,
     agent_strings_tls: bool,
+    output_type: &str,
     // #9188 follow-up: which registration spelling the name/source loops below
     // may use. `_static` hands the registry the `@.str.N` constant itself
     // instead of a slice to copy, which is sound only while this image stays
-    // mapped — true for an executable, NOT for a `dylib` plugin that
-    // `perry_plugin_unload` will `dlclose`. See `runtime_decls`.
-    output_type: &str,
+    // mapped: true for an executable or a staticlib in a permanent host, NOT
+    // for a `dylib` plugin that `perry_plugin_unload` will `dlclose`
+    // ([`super::CompileOptions::permanent_image`]). See `runtime_decls`.
+    permanent_image: bool,
     class_keys_init_data: &[(String, String, u32, Vec<u64>, Vec<u64>)],
     class_header_image_inits: &std::collections::HashMap<String, (u32, u64, u32)>,
     class_birth_reps: &HashMap<String, u64>,
@@ -251,7 +253,7 @@ pub(super) fn emit_string_pool(
         user_fn_display_names,
     );
 
-    let strings_outlive_registry = output_type != "dylib" && output_type != "staticlib";
+    let strings_outlive_registry = permanent_image;
     let (user_fn_source_constants, class_source_constants) =
         super::retained_source_pool::prepare_ranges(
             llmod,

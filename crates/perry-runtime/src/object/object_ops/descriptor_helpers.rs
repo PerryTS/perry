@@ -203,15 +203,28 @@ impl<'scope> DescView<'scope> {
     /// CreateDataProperty's complete data descriptor, rooted without a JS
     /// descriptor object. The caller has already converted the property key.
     pub(crate) fn create_data(scope: &'scope crate::gc::RuntimeHandleScope, value: f64) -> Self {
+        Self::data(scope, value, true, true, true)
+    }
+
+    /// A complete data descriptor with the given attributes, rooted without a
+    /// JS descriptor object.
+    pub(crate) fn data(
+        scope: &'scope crate::gc::RuntimeHandleScope,
+        value: f64,
+        writable: bool,
+        enumerable: bool,
+        configurable: bool,
+    ) -> Self {
         let mut view = Self {
             present: [false; 6],
             handles: [None; 6],
         };
+        let flag = |b: bool| crate::value::JSValue::bool(b).bits();
         for (field, bits) in [
             (DESC_VALUE, value.to_bits()),
-            (DESC_WRITABLE, crate::value::TAG_TRUE),
-            (DESC_ENUMERABLE, crate::value::TAG_TRUE),
-            (DESC_CONFIGURABLE, crate::value::TAG_TRUE),
+            (DESC_WRITABLE, flag(writable)),
+            (DESC_ENUMERABLE, flag(enumerable)),
+            (DESC_CONFIGURABLE, flag(configurable)),
         ] {
             view.present[field] = true;
             view.handles[field] = Some(scope.root_nanbox_u64(bits));

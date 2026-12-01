@@ -153,6 +153,7 @@ fn module_ir_with(
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     String::from_utf8(compile_module(&module, opts).expect("module compiles"))
@@ -369,6 +370,7 @@ fn hash_step() -> Stmt {
 
 fn num_let(id: u32, name: &str, value: i64) -> Stmt {
     Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -422,6 +424,7 @@ fn string_loop_ir(body: Vec<Stmt>) -> String {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     String::from_utf8(compile_module(&module, opts).expect("module compiles"))

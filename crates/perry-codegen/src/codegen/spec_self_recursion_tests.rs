@@ -219,6 +219,7 @@ fn compile_ir(module: &Module) -> String {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     String::from_utf8(compile_module(module, opts).expect("module compiles"))

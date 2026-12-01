@@ -30,6 +30,19 @@ pub extern "C" fn js_object_delete_field(
     obj: *mut ObjectHeader,
     key: *const crate::StringHeader,
 ) -> i32 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(target) = crate::object::host_objects::boxed_native_object(obj) {
+        return i32::from(
+            crate::object::host_mutation::delete(
+                target,
+                crate::value::js_nanbox_string(key as i64),
+            )
+            .unwrap()
+            .to_bits()
+                == crate::value::TAG_TRUE,
+        );
+    }
+
     #[cfg(perry_contract_checks)]
     crate::contracts::hard_ptr(obj, "delete");
     if obj.is_null() || key.is_null() {
@@ -558,6 +571,11 @@ pub extern "C" fn js_object_delete_dynamic_value(obj_value: f64, key: f64) -> i3
 /// name a namespace member (the program-level entry adds that arm).
 #[inline(never)]
 pub(crate) fn delete_dynamic_value(obj_value: f64, key: f64) -> i32 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_mutation::delete(obj_value, key) {
+        return i32::from(value.to_bits() == crate::value::TAG_TRUE);
+    }
+
     #[cfg(perry_contract_checks)]
     crate::contracts::hard_value(obj_value, "delete");
     // Class-ref receiver (`delete C["m"]`): see `js_object_delete_field_value`.

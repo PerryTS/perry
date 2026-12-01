@@ -25,6 +25,31 @@ pub enum RealmSlotRoot {
     Result,
     Returned(u8),
     Callee,
+    /// A provider-wide store of program-visible values (`pool(nodes)`: the
+    /// nodes of the program's documents), named by a host-surface manifest
+    /// (HOSTSURF §1.4.1). It holds the union of everything stored into it
+    /// and the births that declare it. Only a host-surface declaration
+    /// names a pool; the runtime realm has none.
+    Pool(PoolName),
+}
+
+/// The provider-qualified name of a pool (`feather-dom:nodes`). Read from a
+/// host-surface manifest once per compile and leaked, as the host table is
+/// (HOSTSURF §2.1), so a slot root stays `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PoolName(pub &'static str);
+
+impl Serialize for PoolName {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for PoolName {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(d)?;
+        Ok(PoolName(Box::leak(name.into_boxed_str())))
+    }
 }
 
 /// One step from a slot into what it holds: its elements (array elements,
@@ -164,6 +189,23 @@ pub enum RealmOperand {
     /// value to unknown code (`escapes`) and gives back what that code
     /// produces (a user body stream that errors).
     Unknown,
+    /// The values of `slot` that are instances of `interface` (a
+    /// provider-qualified interface, `feather-dom:Element`): an Element of
+    /// the nodes pool, not a Text node (HOSTSURF §1.4.2). Host-surface
+    /// declarations only.
+    Is {
+        slot: RealmSlot,
+        interface: Cow<'static, str>,
+    },
+    /// An object born by the call whose interface follows from the tag in
+    /// argument `arg` through the provider's tag relation `relation`
+    /// (`createElement(tag)`, HOSTSURF §1.4.4): for a constant tag the
+    /// interface the relation maps it to, otherwise any interface of the
+    /// relation's map or its default. Host-surface declarations only.
+    FreshByTag {
+        arg: u8,
+        relation: Cow<'static, str>,
+    },
     /// Any one of these values (at least two; no union inside a union).
     Union(Cow<'static, [RealmOperand]>),
     /// No value: the call never returns normally (`returns(never)`, the
@@ -305,6 +347,20 @@ impl RealmOperand {
                 args.iter().try_for_each(|a| a.validate(at, names))?;
                 elems.iter().try_for_each(|slot| slot.validate(at))
             }
+            // Which pools, interfaces and relations exist is the
+            // manifest's (`host_forms`).
+            Self::Is { slot, interface } => {
+                if interface.is_empty() {
+                    return Err(format!("{at}: is() names no interface"));
+                }
+                slot.validate(at)
+            }
+            Self::FreshByTag { relation, .. } => {
+                if relation.is_empty() {
+                    return Err(format!("{at}: fresh_by_tag() names no relation"));
+                }
+                Ok(())
+            }
             Self::Union(members) => {
                 if members.len() < 2 {
                     return Err(format!("{at}: a union needs at least two values"));
@@ -325,6 +381,134 @@ impl RealmOperand {
 /// destination; it may be coerced: `sort` runs ToNumber on its comparator's
 /// result), fresh prototypes exist.
 pub fn validate_effects(
+    at: &str,
+    effects: &[RealmEffect],
+    names: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
+    host_forms(at, effects, None)?;
+    effect_shapes(at, effects, names)
+}
+
+/// What a host-surface manifest declares that its effects may name: its
+/// pools, its interfaces and its relations (provider-qualified names).
+pub trait HostScope {
+    fn pool(&self, name: &str) -> bool;
+    fn interface(&self, name: &str) -> bool;
+    fn relation(&self, name: &str) -> bool;
+}
+
+/// `validate_effects` for a member of a host-surface manifest: the same
+/// checks, plus `pool(..)` roots, `is(..)` filters and `fresh_by_tag(..)`
+/// results, each naming something the manifest declares (HOSTSURF §1.4).
+pub fn validate_host_effects(
+    at: &str,
+    effects: &[RealmEffect],
+    names: &dyn Fn(&str) -> bool,
+    host: &dyn HostScope,
+) -> Result<(), String> {
+    host_forms(at, effects, Some(host))?;
+    effect_shapes(at, effects, names)
+}
+
+/// The host-surface forms in `effects`: refused without a manifest (the
+/// runtime realm declares none), else checked against what it declares.
+fn host_forms(
+    at: &str,
+    effects: &[RealmEffect],
+    host: Option<&dyn HostScope>,
+) -> Result<(), String> {
+    fn form(
+        at: &str,
+        host: Option<&dyn HostScope>,
+        what: &str,
+        name: &str,
+        declared: fn(&dyn HostScope, &str) -> bool,
+    ) -> Result<(), String> {
+        match host {
+            None => Err(format!(
+                "{at}: {what}({name}) is a host-surface form; a runtime realm declaration names none"
+            )),
+            Some(h) if !declared(h, name) => Err(format!(
+                "{at}: {what}({name}) names nothing the host-surface manifest declares"
+            )),
+            Some(_) => Ok(()),
+        }
+    }
+    let slot = |s: &RealmSlot| match s.root {
+        RealmSlotRoot::Pool(PoolName(p)) => form(at, host, "pool", p, |h, n| h.pool(n)),
+        _ => Ok(()),
+    };
+    fn operand(
+        at: &str,
+        host: Option<&dyn HostScope>,
+        o: &RealmOperand,
+        slot: &dyn Fn(&RealmSlot) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let each = |os: &[RealmOperand]| os.iter().try_for_each(|o| operand(at, host, o, slot));
+        match o {
+            RealmOperand::Prim(_)
+            | RealmOperand::Bound
+            | RealmOperand::Json
+            | RealmOperand::Unknown
+            | RealmOperand::Never
+            | RealmOperand::Native(_)
+            | RealmOperand::Namespace(_) => Ok(()),
+            RealmOperand::Slot(s) => slot(s),
+            RealmOperand::Fresh {
+                elems,
+                fields,
+                slots,
+                ..
+            } => {
+                each(&elems[..])?;
+                fields
+                    .iter()
+                    .chain(slots.iter())
+                    .try_for_each(|f| operand(at, host, &f.value, slot))
+            }
+            RealmOperand::Promise { value, reject } => {
+                each(&value[..])?;
+                each(&reject[..])
+            }
+            RealmOperand::Species { of, args, elems } => {
+                slot(of)?;
+                each(&args[..])?;
+                elems.iter().try_for_each(slot)
+            }
+            RealmOperand::Union(members) => each(&members[..]),
+            RealmOperand::Is { slot: s, interface } => {
+                form(at, host, "is", interface, |h, n| h.interface(n))?;
+                slot(s)
+            }
+            RealmOperand::FreshByTag { relation, .. } => {
+                form(at, host, "fresh_by_tag", relation, |h, n| h.relation(n))
+            }
+        }
+    }
+    let operand = |o: &RealmOperand| operand(at, host, o, &slot);
+    effects.iter().try_for_each(|e| match e {
+        RealmEffect::Reads(slots) => slots.iter().try_for_each(slot),
+        RealmEffect::Coerce { slot: s, .. } => slot(s),
+        RealmEffect::Calls { callee, this, args } => {
+            slot(callee)?;
+            operand(this)?;
+            args.iter().try_for_each(operand)
+        }
+        RealmEffect::Stores { src, dst } => {
+            slot(src)?;
+            slot(dst)
+        }
+        RealmEffect::Escapes(s)
+        | RealmEffect::AsyncResource(s)
+        | RealmEffect::StoresBytes(s)
+        | RealmEffect::Identity(s) => slot(s),
+        RealmEffect::Returns(o) => operand(o),
+        RealmEffect::StoresFresh | RealmEffect::Open => Ok(()),
+    })
+}
+
+/// The checks `validate_effects` makes on every declaration's effects.
+fn effect_shapes(
     at: &str,
     effects: &[RealmEffect],
     names: &dyn Fn(&str) -> bool,
@@ -387,6 +571,9 @@ pub fn validate_effects(
                 out.extend(elems.iter());
             }
             RealmOperand::Union(members) => members.iter().for_each(|m| slots_in(m, out)),
+            RealmOperand::Is { slot, .. } => out.push(slot),
+            // An argument: an input of the call, as `arg(i)` always is.
+            RealmOperand::FreshByTag { .. } => {}
         }
     }
     let operand = |o: &RealmOperand| {
@@ -514,6 +701,9 @@ pub mod emit {
             RealmSlotRoot::Result => format!("{p}RealmSlotRoot::Result"),
             RealmSlotRoot::Returned(i) => format!("{p}RealmSlotRoot::Returned({i})"),
             RealmSlotRoot::Callee => format!("{p}RealmSlotRoot::Callee"),
+            RealmSlotRoot::Pool(PoolName(name)) => {
+                format!("{p}RealmSlotRoot::Pool({p}PoolName({name:?}))")
+            }
         };
         let steps = list(&s.steps, |step| match step {
             RealmSlotStep::Elems => format!("{p}RealmSlotStep::Elems"),
@@ -582,6 +772,13 @@ pub mod emit {
             RealmOperand::Union(members) => format!(
                 "{p}RealmOperand::Union({})",
                 list(members, |m| operand(p, m))
+            ),
+            RealmOperand::Is { slot: s, interface } => format!(
+                "{p}RealmOperand::Is {{ slot: {}, interface: ::std::borrow::Cow::Borrowed({interface:?}) }}",
+                slot(p, s)
+            ),
+            RealmOperand::FreshByTag { arg, relation } => format!(
+                "{p}RealmOperand::FreshByTag {{ arg: {arg}, relation: ::std::borrow::Cow::Borrowed({relation:?}) }}"
             ),
         }
     }
@@ -694,5 +891,72 @@ mod operand_tests {
         let names = |_: &str| false;
         validate_effects("t", &[fresh("null")], &names).unwrap();
         assert!(validate_effects("t", &[fresh("Nope.prototype")], &names).is_err());
+    }
+
+    struct Scope;
+    impl HostScope for Scope {
+        fn pool(&self, name: &str) -> bool {
+            name == "toy:nodes"
+        }
+        fn interface(&self, name: &str) -> bool {
+            name == "toy:Element"
+        }
+        fn relation(&self, name: &str) -> bool {
+            name == "toy:tags"
+        }
+    }
+
+    /// HOSTSURF §1.4: `pool(..)` roots, `is(..)` filters and
+    /// `fresh_by_tag(..)` results parse in their serde spelling, are refused
+    /// in a runtime realm declaration, and in a host-surface declaration
+    /// must name what the manifest declares.
+    #[test]
+    fn host_forms_are_host_surface_only() {
+        let names = |_: &str| true;
+        let parse = |text: &str| -> Vec<RealmEffect> { serde_json::from_str(text).unwrap() };
+        let keeps = parse(
+            r#"[{"stores":{"src":{"root":{"arg":0}},"dst":{"root":{"pool":"toy:nodes"}}}},
+                {"returns":{"slot":{"root":{"arg":0}}}}]"#,
+        );
+        let finds = parse(
+            r#"[{"coerce":{"slot":{"root":{"arg":0}},"protocol":"to_primitive"}},
+                {"returns":{"union":[{"prim":["null"]},
+                  {"is":{"slot":{"root":{"pool":"toy:nodes"}},"interface":"toy:Element"}}]}}]"#,
+        );
+        let makes = parse(r#"[{"returns":{"fresh_by_tag":{"arg":0,"relation":"toy:tags"}}}]"#);
+        assert!(matches!(
+            keeps[0],
+            RealmEffect::Stores { ref dst, .. } if dst.root == RealmSlotRoot::Pool(PoolName("toy:nodes"))
+        ));
+        for effects in [&keeps, &finds, &makes] {
+            let err = validate_effects("t", effects, &names).unwrap_err();
+            assert!(err.contains("host-surface form"), "{err}");
+            validate_host_effects("t", effects, &names, &Scope).unwrap();
+            let text = serde_json::to_string(effects).unwrap();
+            assert_eq!(
+                &serde_json::from_str::<Vec<RealmEffect>>(&text).unwrap(),
+                effects
+            );
+        }
+        let emitted = super::emit::effects("p::", &finds);
+        assert!(
+            emitted.contains("p::RealmSlotRoot::Pool(p::PoolName(\"toy:nodes\"))"),
+            "{emitted}"
+        );
+        assert!(emitted.contains("p::RealmOperand::Is {"), "{emitted}");
+        assert!(
+            super::emit::effects("p::", &makes).contains("p::RealmOperand::FreshByTag { arg: 0,")
+        );
+        for unknown in [
+            r#"[{"returns":{"slot":{"root":{"pool":"toy:listeners"}}}}]"#,
+            r#"[{"returns":{"is":{"slot":{"root":"this"},"interface":"toy:Text"}}}]"#,
+            r#"[{"returns":{"fresh_by_tag":{"arg":0,"relation":"toy:svg"}}}]"#,
+        ] {
+            let err = validate_host_effects("t", &parse(unknown), &names, &Scope).unwrap_err();
+            assert!(
+                err.contains("names nothing the host-surface manifest declares"),
+                "{err}"
+            );
+        }
     }
 }

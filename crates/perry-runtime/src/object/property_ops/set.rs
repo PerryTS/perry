@@ -357,6 +357,45 @@ pub(crate) fn property_key_to_rust_string(value: f64) -> Option<String> {
 }
 
 pub(crate) fn own_set_descriptor(target: f64, key: f64) -> Option<OwnSetDescriptor> {
+    #[cfg(feature = "native-host-objects")]
+    if crate::object::perry_host_object_is_v1(target.to_bits())
+        || crate::object::global_this::host_collection_intrinsics::family(target).is_some()
+    {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let target = scope.root_nanbox_f64(target);
+        let key = scope.root_nanbox_f64(key);
+        let descriptor = scope.root_nanbox_f64(js_reflect_get_own_property_descriptor(
+            target.get_nanbox_f64(),
+            key.get_nanbox_f64(),
+        ));
+        if descriptor.get_nanbox_u64() == TAG_UNDEFINED {
+            return None;
+        }
+        if unsafe {
+            reflect::descriptor_field_present(descriptor.get_nanbox_f64(), b"get")
+                || reflect::descriptor_field_present(descriptor.get_nanbox_f64(), b"set")
+        } {
+            let setter = unsafe {
+                crate::value::js_dynamic_object_get_property(
+                    descriptor.get_nanbox_f64(),
+                    b"set".as_ptr().cast(),
+                    3,
+                )
+            };
+            return Some(OwnSetDescriptor::Accessor {
+                setter_bits: if setter.to_bits() == TAG_UNDEFINED {
+                    0
+                } else {
+                    setter.to_bits()
+                },
+            });
+        }
+        return Some(OwnSetDescriptor::Data {
+            writable: unsafe {
+                reflect::descriptor_bool_field(descriptor.get_nanbox_f64(), b"writable")
+            } == Some(true),
+        });
+    }
     if small_handle_from_value(target).is_some() {
         return None;
     }
@@ -549,6 +588,33 @@ pub(crate) fn own_set_descriptor(target: f64, key: f64) -> Option<OwnSetDescript
     if obj_ptr == 0 {
         return None;
     }
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        if let Some(error) =
+            crate::object::global_this::host_error_intrinsics::owned_error(target)
+        {
+            if let Some(accessor) = crate::object::get_accessor_descriptor(obj_ptr, &key_name) {
+                return Some(OwnSetDescriptor::Accessor {
+                    setter_bits: accessor.set,
+                });
+            }
+            let builtin = unsafe { crate::error::js_error_has_builtin_own_property(error, &key_name) };
+            if builtin
+                || crate::object::exotic_expando::value_lookup(
+                    crate::object::exotic_expando::ExoticKind::Error,
+                    obj_ptr,
+                    &key_name,
+                )
+                .is_some()
+            {
+                return Some(OwnSetDescriptor::Data {
+                    writable: crate::object::get_property_attrs(obj_ptr, &key_name)
+                        .is_none_or(|attrs| attrs.writable()),
+                });
+            }
+            return None;
+        }
+    }
     // A typed array keeps its ordinary (non-index) own expando properties and
     // their descriptors in the typed-array side tables, which the generic
     // address-keyed lookups below skip (`object_has_descriptors` is
@@ -653,6 +719,37 @@ pub(crate) fn prototype_of_for_set(value: f64) -> Option<f64> {
     if !reflect_value_is_object(value) {
         return None;
     }
+    // A host prototype equal to the object itself reads as no prototype: a
+    // cycle guard for the [[Set]] walk, as the Proxy and ordinary arms below.
+    #[cfg(feature = "native-host-objects")]
+    if let Some(prototype) =
+        crate::object::host_structure::operation(value, 0, f64::from_bits(TAG_UNDEFINED))
+    {
+        return (prototype.to_bits() != TAG_NULL && prototype.to_bits() != value.to_bits())
+            .then_some(prototype);
+    }
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        if crate::object::global_this::host_collection_intrinsics::family(value).is_some() {
+            let prototype =
+                crate::object::global_this::host_collection_intrinsics::prototype_of(value)
+                    .unwrap_or_else(|| {
+                        crate::object::throw_object_type_error(
+                            b"Collection lacks its creation-realm prototype",
+                        )
+                    });
+            return (prototype.to_bits() != TAG_NULL).then_some(prototype);
+        }
+        if crate::object::global_this::host_error_intrinsics::owned_error(value).is_some() {
+            let prototype = crate::object::global_this::host_error_intrinsics::prototype_of(value)
+                .unwrap_or_else(|| {
+                    crate::object::throw_object_type_error(
+                        b"Error lacks its creation-realm prototype",
+                    )
+                });
+            return (prototype.to_bits() != TAG_NULL).then_some(prototype);
+        }
+    }
     // A tagged Proxy receiver must dispatch before an ObjectHeader read.
     // Its own target/handler fields provide the prototype operation.
     if lookup(value).is_some() {
@@ -728,6 +825,17 @@ pub(crate) fn call_setter_with_receiver(setter_bits: u64, receiver: f64, value: 
     let this_scope = crate::gc::RuntimeHandleScope::new(); // #9445
     let receiver = this_scope.root_nanbox_f64(receiver);
     let value = this_scope.root_nanbox_f64(value);
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        unsafe {
+            crate::object::invoke_accessor_setter(
+                setter_bits,
+                receiver.get_nanbox_f64(),
+                value.get_nanbox_f64(),
+            );
+        }
+        return true;
+    }
     let rebound = crate::closure::clone_closure_rebind_this(setter_bits, receiver.get_nanbox_f64());
     let closure = closure_from(f64::from_bits(rebound));
     if closure.is_null() {
@@ -878,6 +986,71 @@ pub(crate) fn create_or_update_receiver_property(receiver: f64, key: f64, value:
     if !reflect_value_is_object(receiver) {
         return false;
     }
+    // Receiver.[[DefineOwnProperty]] on a native Error or collection cell
+    // (never its [[Set]]).
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active()
+        && (crate::object::global_this::host_error_intrinsics::owned_error(receiver).is_some()
+            || crate::object::global_this::host_collection_intrinsics::family(receiver).is_some())
+    {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let receiver = scope.root_nanbox_f64(receiver);
+        let key = scope.root_nanbox_f64(key);
+        let value = scope.root_nanbox_f64(value);
+        let existing = unsafe {
+            crate::object::descriptors::own_property(receiver.get_nanbox_f64(), key.get_nanbox_f64())
+        };
+        let descriptor = if let Some(existing) = existing {
+            let (_, flags) = unsafe { existing.value_and_flags() };
+            if flags & crate::object::key_attrs::ENTRY_ACCESSOR != 0
+                || flags & crate::object::key_attrs::ENTRY_NON_WRITABLE != 0
+            {
+                return false;
+            }
+            unsafe { build_value_only_descriptor(value.get_nanbox_f64()) }
+        } else {
+            unsafe { build_create_data_descriptor(value.get_nanbox_f64()) }
+        };
+        let descriptor = scope.root_nanbox_f64(descriptor);
+        return crate::value::js_is_truthy(js_reflect_define_property(
+            receiver.get_nanbox_f64(),
+            key.get_nanbox_f64(),
+            descriptor.get_nanbox_f64(),
+        )) != 0;
+    }
+    #[cfg(feature = "native-host-objects")]
+    if crate::object::perry_host_object_is_v1(receiver.to_bits()) {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let receiver = scope.root_nanbox_f64(receiver);
+        let key = scope.root_nanbox_f64(key);
+        let value = scope.root_nanbox_f64(value);
+        let existing = scope.root_nanbox_f64(js_reflect_get_own_property_descriptor(
+            receiver.get_nanbox_f64(),
+            key.get_nanbox_f64(),
+        ));
+        let descriptor = if reflect_value_is_object(existing.get_nanbox_f64()) {
+            let accessor = unsafe {
+                reflect::descriptor_field_present(existing.get_nanbox_f64(), b"get")
+                    || reflect::descriptor_field_present(existing.get_nanbox_f64(), b"set")
+            };
+            if accessor
+                || unsafe { reflect::descriptor_bool_field(existing.get_nanbox_f64(), b"writable") }
+                    != Some(true)
+            {
+                return false;
+            }
+            unsafe { build_value_only_descriptor(value.get_nanbox_f64()) }
+        } else {
+            unsafe { build_create_data_descriptor(value.get_nanbox_f64()) }
+        };
+        let descriptor = scope.root_nanbox_f64(descriptor);
+        // This is Receiver.[[DefineOwnProperty]], never Receiver.[[Set]].
+        return crate::value::js_is_truthy(js_reflect_define_property(
+            receiver.get_nanbox_f64(),
+            key.get_nanbox_f64(),
+            descriptor.get_nanbox_f64(),
+        )) != 0;
+    }
     // #5129: a Proxy receiver — e.g. a `set` trap forwarding
     // `Reflect.set(target, key, value, proxy)` (the 4-arg form) — must route
     // through the proxy's `[[DefineOwnProperty]]` (its `defineProperty` trap,
@@ -966,6 +1139,18 @@ pub(crate) fn create_or_update_receiver_property(receiver: f64, key: f64, value:
 }
 
 pub(crate) fn ordinary_set_with_receiver(target: f64, key: f64, value: f64, receiver: f64) -> bool {
+    #[cfg(feature = "native-host-objects")]
+    let native_scope = crate::gc::RuntimeHandleScope::new();
+    #[cfg(feature = "native-host-objects")]
+    let _native_roots = crate::gc::host_active().then(|| {
+        (
+            native_scope.root_nanbox_f64(target),
+            native_scope.root_nanbox_f64(key),
+            native_scope.root_nanbox_f64(value),
+            native_scope.root_nanbox_f64(receiver),
+        )
+    });
+
     if crate::object::deferred_namespace::is_deferred(target) {
         return false;
     }

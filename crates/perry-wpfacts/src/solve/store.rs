@@ -236,6 +236,47 @@ impl Model {
         Some(self.key_nodes.get(&n).copied())
     }
 
+    /// DEF-KEY (`Cons::DefineKeyed`, `Cons::AccessorKeyed` on key node `n`,
+    /// operand `x`): `Object.defineProperty(o, k, d)` with `k` the key of the
+    /// for-in body being walked defines the one own property
+    /// ToPropertyKey(k) names (ECMA-262 20.1.2.4 steps 2-4 -> 7.3.8 ->
+    /// 10.1.6.3; 7.1.19: ToPropertyKey of a String is that String), and its
+    /// accessor descriptor's get / set are installed under that key. A
+    /// for-in run's one key (`key_nodes`), and a key that holds finitely
+    /// many String constants only (`const_str_keys`: a shared run's keys,
+    /// as `StoreKeyed` (FORIN1) and `DeleteKeyed` (DEL-KEY) take them),
+    /// name each key (`Some`), made as constants arrive, once each. Any
+    /// other key may name any key (`None`: E5 HARD on `o`, the accessors
+    /// under every key), once. The node only grows: the named defines made
+    /// before stay.
+    pub(in crate::solve) fn keyed_names(&mut self, n: NodeId, x: NodeId, kind: u8) -> Vec<Option<Atom>> {
+        if let Some(&a) = self.key_nodes.get(&n) {
+            return match self.keyed_done.insert((n, x, kind)) {
+                true => vec![Some(a)],
+                false => vec![],
+            };
+        }
+        let kn = &self.nodes[n as usize];
+        if kn.prim == 0 && kn.pts.is_empty() {
+            return vec![];
+        }
+        let named = self.const_str_keys(n).filter(|ks| {
+            ks.iter()
+                .all(|&a| !self.atom_is_mark(a) && self.atoms[a as usize] != crate::STAR_KEY)
+        });
+        match named {
+            Some(ks) => ks
+                .into_iter()
+                .filter(|&a| self.define_keyed.insert((n, x, a, kind)))
+                .map(Some)
+                .collect(),
+            None => match self.keyed_done.insert((n, x, kind)) {
+                true => vec![None],
+                false => vec![],
+            },
+        }
+    }
+
     /// DEL-KEY (`Cons::DeleteKeyed` on key node `n`): `delete o[k]` deletes
     /// the one own property ToPropertyKey(k) names (ECMA-262 13.5.1.2 ->
     /// 10.1.10 OrdinaryDelete). A for-in run's one key (`key_nodes`) and a

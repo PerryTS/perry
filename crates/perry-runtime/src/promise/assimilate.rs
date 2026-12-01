@@ -497,7 +497,7 @@ extern "C" fn promise_resolve_thenable_job(
     ];
 
     let result = combinator_catch_js(|| unsafe {
-        crate::closure::native_call_value_this(
+        crate::promise::host_calls::call_value_this(
             then_action.get_nanbox_f64(),
             crate::closure::JsThis::from_f64(thenable.get_nanbox_f64()),
             args.as_ptr(),
@@ -594,7 +594,7 @@ pub(super) fn assimilate_via_then_property(value: f64) -> f64 {
     // Call `Get(value, "then")` as a value (own data property) with the
     // thenable as its receiver, so a non-arrow `then` body reads the right `this`.
     unsafe {
-        crate::closure::native_call_value_this(
+        crate::promise::host_calls::call_value_this(
             then_handle.get_nanbox_f64(),
             crate::closure::JsThis::from_f64(value_handle.get_nanbox_f64()),
             args.as_ptr(),
@@ -654,4 +654,12 @@ mod tests {
             assert_eq!((*outer).value.to_bits(), inner_val.to_bits());
         }
     }
+}
+
+// Exact current runtime endpoints and their real allocation capture layouts.
+#[cfg(feature = "native-host-jobs")]
+pub(crate) fn native_promise_internal_shape(code: *const u8, captures: u32) -> bool {
+    (code == thenable_job_resolve_fn as *const u8 && matches!(captures, 2))
+        || (code == thenable_job_reject_fn as *const u8 && matches!(captures, 2))
+        || (code == promise_resolve_thenable_job as *const u8 && matches!(captures, 3))
 }

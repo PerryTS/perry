@@ -39,6 +39,8 @@ pub(crate) fn lower_let(
             ctx.for_in_keys_locals.insert(id, *recv);
         }
     }
+    // DYNP2 R4: the receiver copy and the loop key a body `o[k]` names.
+    crate::expr::logical_collections::for_in_slot::note_let(ctx, id, init, immutable);
     for state in ctx
         .receiver_descriptors
         .byte_receiver_binding(id, immutable)

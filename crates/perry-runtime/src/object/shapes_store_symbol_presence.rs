@@ -6,7 +6,7 @@ impl ShapeRecord {
     /// append forks the prefix; deleting/rebuilding publishes its new facts.
     #[inline]
     pub(crate) fn proves_no_symbols(&self) -> bool {
-        self.flags_and_kind & RECORD_KEYS_NO_SYMBOLS != 0
+        self.family_and_enum & RECORD_KEYS_NO_SYMBOLS != 0
     }
 
     pub(super) fn refresh_symbol_presence(&mut self) {
@@ -25,7 +25,7 @@ impl ShapeRecord {
                             })
                     }
                 });
-        self.flags_and_kind = (self.flags_and_kind & !RECORD_KEYS_NO_SYMBOLS)
+        self.family_and_enum = (self.family_and_enum & !RECORD_KEYS_NO_SYMBOLS)
             | if absent { RECORD_KEYS_NO_SYMBOLS } else { 0 };
     }
 }
@@ -230,7 +230,7 @@ impl ShapeRecord {
                 | crate::object::shapes::ShapeObjectKind::OrdinaryUnmarked
         ) || self.keys == 0
             || n == 0
-            || n >= 1 << 29
+            || n >= 1 << 28
             || summary & ka::SUMMARY_PRIVATE != 0
             || self.enum_bits() & (ka::ENUM_INDEX_KEY | ka::ENUM_INTERNAL_KEY) != 0
             || !self.proves_no_symbols()

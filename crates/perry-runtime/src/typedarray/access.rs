@@ -381,6 +381,26 @@ pub extern "C" fn js_typed_array_set(ta: *mut TypedArrayHeader, index: i32, valu
     let ta = match classify_element_read_receiver(ta as u64) {
         ElementReadReceiver::TypedArray(addr) => addr as *mut TypedArrayHeader,
         ElementReadReceiver::Ordinary(receiver) => {
+            // A host-heap Uint8Array fails the byte-cell ownership proof and
+            // lands here: TypedArraySetElement on its native byte owner.
+            #[cfg(feature = "native-host-objects")]
+            if crate::object::global_this::host_binary_intrinsics::family(receiver) == Some(15) {
+                let receiver_ta = ((receiver.to_bits() & crate::value::POINTER_MASK) as usize)
+                    as *mut TypedArrayHeader;
+                let scope = crate::gc::RuntimeHandleScope::new();
+                let owner = scope.root_raw_mut_ptr(receiver_ta);
+                let number = crate::builtins::js_number_coerce(value);
+                let ta = owner.get_raw_mut_ptr::<TypedArrayHeader>();
+                let raw = ta as usize;
+                if index >= 0
+                    && !crate::buffer::is_detached_buffer(raw)
+                    && !unsafe { crate::buffer::store::out_of_bounds(raw) }
+                    && (index as usize) < unsafe { crate::buffer::store::length(raw) }
+                {
+                    unsafe { store_at(ta, index as usize, number) }
+                }
+                return;
+            }
             crate::value::js_dyn_index_set(receiver, f64::from(index), value);
             return;
         }

@@ -1,0 +1,1 @@
+Build fix: the native-frontend-host feature compiles again (the script-completion temps in perry-hir set `Stmt::Let.lexical`), and the perry-runtime-manifest `event_target` holders list is sorted as its well-formedness test requires.

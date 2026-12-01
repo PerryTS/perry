@@ -3263,6 +3263,11 @@ pub struct Model {
     /// DEL-KEY: (key node, receiver node, constant) of a computed-key delete
     /// made by name per String constant of its key (`Cons::DeleteKeyed`).
     pub delete_keyed: crate::pts::FxHashSet<(NodeId, NodeId, Atom)>,
+    /// DEF-KEY: (key node, receiver or accessor node, constant, kind: 0 the
+    /// define, 2 / 3 the getter / setter install) of a computed-key define
+    /// made by name per String constant of its key (`Cons::DefineKeyed`,
+    /// `Cons::AccessorKeyed`).
+    pub define_keyed: crate::pts::FxHashSet<(NodeId, NodeId, Atom, u8)>,
     /// (key node, receiver node, value node, store site, index) a
     /// `StoreIndexed` store has been added for: `true` the index store,
     /// `false` the computed-key one. A shared body's replay has its own key

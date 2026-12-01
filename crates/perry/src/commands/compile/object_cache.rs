@@ -472,6 +472,7 @@ fn compute_object_cache_key_with_env(
     // Target + top-level shape.
     h.field("tgt", opts.target.as_deref().unwrap_or("host"));
     h.field("out", &opts.output_type);
+    h.field("unloadable", if opts.unloadable_image { "1" } else { "0" });
     h.field(
         "constfn_off",
         if opts.disable_constfn_shapes {

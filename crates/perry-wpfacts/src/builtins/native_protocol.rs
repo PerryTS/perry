@@ -762,28 +762,39 @@ pub fn note_native_write(m: &mut Model, t: Tok, key: Option<Key>, what: &str) {
 
 /// What a write onto a native prototype stored
 /// ([`crate::model::NativeWrite`]): a program node's values (a plain store,
-/// ECMA-262 10.1.9.2), nothing (a delete: the key may be missing), or a
-/// value the solver does not name (every other writer).
+/// ECMA-262 10.1.9.2), nothing (a delete: the key may be missing), the
+/// program's own accessor that the holder's lookups run themselves
+/// (`Accessor`: [`note_native_accessor`] on the global object), or a value
+/// the solver does not name (every other writer).
 #[derive(Clone, Copy, Debug)]
 pub enum WriteValue {
     Opaque,
     Value(NodeId),
     Absent,
+    Accessor,
 }
 
 /// [`note_native_write`] for a known getter (setter if `setter`) `f`
 /// installed by a definition through ⊤ (ECMA-262 10.1.6.3): an accessor
 /// query that may reach it returns `f`, not an unknown value.
+///
+/// PROCON3: under a key of the global object (9.1.1.4, an ordinary object)
+/// only program code reads (`program_global_key`), the accessor replaces
+/// the realm's own property (20.1.2.4 Object.defineProperty -> 10.1.6.3
+/// ValidateAndApplyPropertyDescriptor), and every read of the key there is
+/// a program lookup of that holder: it runs the getter with the receiver
+/// (10.1.8.1 OrdinaryGet; the holder's accessor group,
+/// `Model::accessor_installed`) and a store runs the setter (10.1.9.2). So
+/// the write stores no value the solver does not name: it is the program's
+/// accessor, and what the realm held stays for a read made before the
+/// definition.
 pub fn note_native_accessor(m: &mut Model, t: Tok, key: Option<Key>, f: Tok, setter: bool) {
-    note_write(
-        m,
-        t,
-        key,
-        "accessor",
-        false,
-        Some((f, setter)),
-        WriteValue::Opaque,
-    )
+    let value = if matches!(key, Some(Key::Named(a)) if super::program_global_key(m, t, a)) {
+        WriteValue::Accessor
+    } else {
+        WriteValue::Opaque
+    };
+    note_write(m, t, key, "accessor", false, Some((f, setter)), value)
 }
 
 /// [`note_native_write`] for a plain store ([[Set]], ECMA-262 10.1.9.2) or a
@@ -814,7 +825,7 @@ fn write_covered(m: &Model, t: Tok, k: Option<Atom>, accessor: bool, value: Writ
         (x.accessor || !accessor)
             && (x.opaque
                 || match value {
-                    WriteValue::Opaque => false,
+                    WriteValue::Opaque | WriteValue::Accessor => false,
                     WriteValue::Value(n) => x.stored.contains(&n),
                     WriteValue::Absent => x.absent,
                 })
@@ -922,6 +933,7 @@ fn note_write(
             }
         }
         WriteValue::Absent => w.absent = true,
+        WriteValue::Accessor => {}
     }
     if let Some((f, setter)) = known {
         let fns = if setter {
@@ -1418,7 +1430,7 @@ fn feed_answered(m: &mut Model, entry: (Tok, Option<Atom>), value: WriteValue) {
             match value {
                 WriteValue::Value(n) => m.edge(n, w),
                 WriteValue::Absent => m.add_prim(w, prim::UNDEF),
-                WriteValue::Opaque => unreachable!(),
+                WriteValue::Opaque | WriteValue::Accessor => unreachable!(),
             }
         }
     });
@@ -2267,67 +2279,11 @@ pub(super) fn native_method(
     if native_skips(m, np, Key::Named(a), NativeMiss::Call(origin, call)) {
         return;
     }
+    if native == "EventEmitter" && event_emitter_method(m, origin, name, call) {
+        return;
+    }
     let c = m.calls[call as usize].clone();
     match (native, name) {
-        (
-            "EventEmitter",
-            "on" | "addListener" | "once" | "prependListener" | "prependOnceListener",
-        ) => {
-            if let Some(&f) = c.arg(1) {
-                let a = m.atom("#listeners");
-                let fl = m.field(origin, a);
-                m.edge(f, fl);
-            }
-            ret_tok(m, call, origin);
-        }
-        ("EventEmitter", "emit") => {
-            // `emit("error", er)` with no `error` listener throws `er` itself
-            // when it is an Error (`event_emitter_error.rs`); otherwise a
-            // runtime error (always in `thrown`).
-            let thrown = m.calls[call as usize].region;
-            if let Some(&er) = c.arg(1) {
-                m.edge(er, thrown);
-            }
-            for &s in &c.spread {
-                let key = m.elem_key();
-                m.cons(s, Cons::Load { key, dst: thrown });
-            }
-            let a = m.atom("#listeners");
-            let fl = m.field(origin, a);
-            let ret = m.node_l("emit-ret");
-            let call2 = m.calls.len() as CallId;
-            let _call2 = m.chain_call(
-                call,
-                0,
-                fl,
-                CallSite {
-                    first_arg_fixed: false,
-                    spread_pos: None,
-                    this: ThisArg::Tok(origin),
-                    args: c.args_from(1).iter().copied().collect(),
-                    spread: c.spread.clone(),
-                    ret,
-                    site: call2,
-                    region: m.calls[call as usize].region,
-                    fwd_of: None,
-                },
-                move |m, tg, call2| m.cons(tg, Cons::Call { call: call2 }),
-            );
-            ret_prim(m, call, prim::BOOL);
-        }
-        ("EventEmitter", "off" | "removeListener" | "removeAllListeners" | "setMaxListeners") => {
-            ret_tok(m, call, origin)
-        }
-        ("EventEmitter", "listenerCount" | "getMaxListeners") => ret_prim(m, call, prim::NUM),
-        ("EventEmitter", "listeners" | "rawListeners" | "eventNames") => {
-            let a = m.atom("#listeners");
-            let fl = m.field(origin, a);
-            let arr = site_tmpl(m, call, "Array");
-            let fa = m.field_any(arr);
-            m.edge(fl, fa);
-            m.add_prim(fa, prim::STR);
-            ret_tok(m, call, arr);
-        }
         // `Array.prototype` taken as a value (`Object.create(Array.prototype)`,
         // a prototype given to an array): the runtime refuses to replace its
         // image methods (DEC 250), so the method found is the intrinsic one,
@@ -2529,4 +2485,75 @@ fn chain_writes(
         .iter()
         .find(|&&(t, _)| holder(t))
         .map(|&(t, _)| format!("E6 prototype given to {}", m.tok_name(t)))
+}
+
+/// C5: the runtime's EventEmitter contract (node_stream_event_emitter.rs)
+/// for method `name` run on emitter `origin`: a registration keeps the
+/// listener in the emitter's `#listeners` and returns the emitter, `emit`
+/// calls the kept listeners with this = the emitter and the arguments after
+/// the event name, a removal or the max-listeners setter returns the
+/// emitter, a count is a Number, a listener list is an Array of the kept
+/// listeners (event names: Strings). `false`: no method of the contract.
+pub(crate) fn event_emitter_method(m: &mut Model, origin: Tok, name: &str, call: CallId) -> bool {
+    let c = m.calls[call as usize].clone();
+    match name {
+        "on" | "addListener" | "once" | "prependListener" | "prependOnceListener" => {
+            if let Some(&f) = c.arg(1) {
+                let a = m.atom("#listeners");
+                let fl = m.field(origin, a);
+                m.edge(f, fl);
+            }
+            ret_tok(m, call, origin);
+        }
+        "emit" => {
+            // `emit("error", er)` with no `error` listener throws `er` itself
+            // when it is an Error (`event_emitter_error.rs`); otherwise a
+            // runtime error (always in `thrown`).
+            let thrown = m.calls[call as usize].region;
+            if let Some(&er) = c.arg(1) {
+                m.edge(er, thrown);
+            }
+            for &s in &c.spread {
+                let key = m.elem_key();
+                m.cons(s, Cons::Load { key, dst: thrown });
+            }
+            let a = m.atom("#listeners");
+            let fl = m.field(origin, a);
+            let ret = m.node_l("emit-ret");
+            let call2 = m.calls.len() as CallId;
+            let _call2 = m.chain_call(
+                call,
+                0,
+                fl,
+                CallSite {
+                    first_arg_fixed: false,
+                    spread_pos: None,
+                    this: ThisArg::Tok(origin),
+                    args: c.args_from(1).iter().copied().collect(),
+                    spread: c.spread.clone(),
+                    ret,
+                    site: call2,
+                    region: m.calls[call as usize].region,
+                    fwd_of: None,
+                },
+                move |m, tg, call2| m.cons(tg, Cons::Call { call: call2 }),
+            );
+            ret_prim(m, call, prim::BOOL);
+        }
+        "off" | "removeListener" | "removeAllListeners" | "setMaxListeners" => {
+            ret_tok(m, call, origin)
+        }
+        "listenerCount" | "getMaxListeners" => ret_prim(m, call, prim::NUM),
+        "listeners" | "rawListeners" | "eventNames" => {
+            let a = m.atom("#listeners");
+            let fl = m.field(origin, a);
+            let arr = site_tmpl(m, call, "Array");
+            let fa = m.field_any(arr);
+            m.edge(fl, fa);
+            m.add_prim(fa, prim::STR);
+            ret_tok(m, call, arr);
+        }
+        _ => return false,
+    }
+    true
 }

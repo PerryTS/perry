@@ -26,6 +26,7 @@ console.log(d[key]());
         emit_ir_only: true,
         output_type: "executable".into(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     let births = module_birth_shapes(&module, options.clone()).unwrap();
@@ -60,6 +61,7 @@ fn emit_ir(source: &str, name: &str) -> String {
         emit_ir_only: true,
         output_type: "executable".into(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     let births = module_birth_shapes(&module, options.clone()).unwrap();

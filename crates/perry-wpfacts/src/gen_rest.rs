@@ -161,16 +161,23 @@ impl<'a> Gen<'a> {
                 // HIR's receiver-less `NativeMethodCall` on module `process`).
                 // The runtime calls the listener with what it reports as
                 // uncaught and with the process events
-                // (`process_listener_registered`).
-                if object.is_none()
-                    && m0 == "process"
-                    && matches!(
+                // (`process_listener_registered`). C5: an emitter method of
+                // the process object runs the EventEmitter contract with the
+                // process object as the emitter, as the call of the member's
+                // value does (`process_emitter_call`).
+                let mut process_ret = None;
+                if object.is_none() && m0 == "process" {
+                    let on = matches!(
                         method.as_str(),
                         "on" | "once" | "addListener" | "prependListener" | "prependOnceListener"
-                    )
-                {
-                    let (call, _) = self.new_call(ThisArg::Undef, a.clone(), vec![]);
-                    crate::builtins::process_listener_registered(&mut self.m, call);
+                    );
+                    let (call, ret) = self.new_call(ThisArg::Undef, a.clone(), vec![]);
+                    if on {
+                        crate::builtins::process_listener_registered(&mut self.m, call);
+                    }
+                    if crate::builtins::process_emitter_call(&mut self.m, method, call) {
+                        process_ret = Some(ret);
+                    }
                 }
                 let key = if m0 == "array"
                     && matches!(method.as_str(), "push_single" | "push_field_single")
@@ -194,6 +201,8 @@ impl<'a> Gen<'a> {
                 }
                 if module == "__perry_borrowed_proof" {
                     self.prim_node(prim::BOOL)
+                } else if let Some(r) = process_ret {
+                    r
                 } else if module == "__perry_runtime" {
                     let r = self.runtime_glue(fx, method, o, a, args);
                     if let Some(p) = outer {

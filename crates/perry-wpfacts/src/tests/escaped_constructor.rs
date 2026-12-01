@@ -19,12 +19,15 @@ pub(super) fn fn_inst<'a>(pf: &'a ProgramFacts, name: &str) -> Vec<&'a crate::Te
 
 #[test]
 fn an_escaped_constructor_function_has_instances_unknown_code_made() {
-    // Nothing here constructs `F`; unknown code holds it.
+    // Nothing here constructs `F`; unknown code holds it (an argument of a
+    // native module call no model describes: `child_process.spawn`'s
+    // options; a process listener is called by the host per its contract,
+    // PROCON1).
     let pf = facts(
         r#"
         function F(x) { this.x = x; }
         F.prototype.get = function () { return this.x; };
-        process.on("exit", F);
+        require("child_process").spawn("x", [], F as any);
     "#,
     );
     let ts = fn_inst(&pf, "F");
@@ -61,13 +64,13 @@ fn an_escaped_function_whose_layout_is_made_later_has_instances_unknown_code_mad
     for src in [
         r#"
         function F() {}
-        process.on("exit", F);
+        require("child_process").spawn("x", [], F as any);
         F.prototype.get = function () { return this.x; };
     "#,
         r#"
         function F() { init(this); }
         function init(o) { o.x = 1; }
-        process.on("exit", F);
+        require("child_process").spawn("x", [], F as any);
         F.prototype.get = function () { return this.x; };
     "#,
     ] {

@@ -375,6 +375,12 @@ pub(crate) extern "C" fn array_buffer_is_view_thunk(
     _this: crate::closure::JsThis,
     value: f64,
 ) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() && !crate::value::JSValue::from_bits(value.to_bits()).is_pointer() {
+        // The standalone classifier also accepts the legacy raw-pointer ABI.
+        // Native JS numbers must never enter that compatibility arm.
+        return f64::from_bits(crate::value::TAG_FALSE);
+    }
     // #11239: the same classifier `util.types.isArrayBufferView` and the
     // direct-call lowering answer from, so `const f = ArrayBuffer.isView`
     // cannot disagree with `ArrayBuffer.isView(x)` (it did for a Buffer).
@@ -895,4 +901,41 @@ pub(crate) fn typed_array_uint8_intrinsic_prototype_value() -> f64 {
     let ctor = crate::object::TYPED_ARRAY_INTRINSIC_PTR.load(std::sync::atomic::Ordering::Relaxed)
         as *const crate::closure::ClosureHeader;
     crate::closure::js_closure_get_capture_f64(ctor, 0)
+}
+
+/// Shared typed native accessors keep exact declared receiver/body signatures.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn native_binary_accessors(
+) -> [(u32, &'static str, &'static crate::closure::JsFunctionInfo); 9] {
+    const FLAGS: u32 =
+        crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_STRICT;
+    [
+        (0, "byteLength", unsafe {
+            &*crate::fn_info!(array_buffer_byte_length_getter_thunk,0;with_declared(0),with_flags(FLAGS))
+        }),
+        (0, "maxByteLength", unsafe {
+            &*crate::fn_info!(array_buffer_max_byte_length_getter_thunk,0;with_declared(0),with_flags(FLAGS))
+        }),
+        (0, "resizable", unsafe {
+            &*crate::fn_info!(array_buffer_resizable_getter_thunk,0;with_declared(0),with_flags(FLAGS))
+        }),
+        (0, "detached", unsafe {
+            &*crate::fn_info!(array_buffer_detached_getter_thunk,0;with_declared(0),with_flags(FLAGS))
+        }),
+        (2, "length", unsafe {
+            &*crate::fn_info!(typed_array_length_getter_thunk,0;with_declared(0),with_flags(FLAGS))
+        }),
+        (2, "byteLength", unsafe {
+            &*crate::fn_info!(typed_array_byte_length_getter_thunk,0;with_declared(0),with_flags(FLAGS))
+        }),
+        (2, "byteOffset", unsafe {
+            &*crate::fn_info!(typed_array_byte_offset_getter_thunk,0;with_declared(0),with_flags(FLAGS))
+        }),
+        (2, "buffer", unsafe {
+            &*crate::fn_info!(typed_array_buffer_getter_thunk,0;with_declared(0),with_flags(FLAGS))
+        }),
+        (2, "[Symbol.toStringTag]", unsafe {
+            &*crate::fn_info!(typed_array_to_string_tag_getter_thunk,0;with_declared(0),with_flags(FLAGS))
+        }),
+    ]
 }

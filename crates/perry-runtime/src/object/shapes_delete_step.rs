@@ -4,7 +4,7 @@
 //! ordinary hole-free record (positional, coloured, enumerable like any
 //! add-minted one).
 //!
-//! The edge `S --(-p)--> S'` lives on S (`ShapeExtras::delete_targets`), is
+//! The edge `S --(-p)--> S'` lives on S (`ShapeSteps::delete`), is
 //! written by the first such delete (the mutation, never a read) and is
 //! weak: a use checks that S' is present and mints it again if not. ShapeIds
 //! are never reused, so a present id is the record the edge named.

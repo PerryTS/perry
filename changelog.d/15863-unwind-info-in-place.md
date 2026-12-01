@@ -1,0 +1,1 @@
+The exception walker on macOS searches each image's `__unwind_info` where dyld mapped it, as libunwind does. It no longer flattens the compact-unwind, LSDA and FDE indexes of every loaded image into runtime vectors (about 6.7 MB live under Feather, built on the first throw).

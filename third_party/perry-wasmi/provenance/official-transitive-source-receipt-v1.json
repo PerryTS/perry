@@ -1,0 +1,33 @@
+{
+  "cargoLockSha256": "9b4cd977587182c0fa2a6cbdfb0d9dd65d9c067d51c3d41d852c57f60d108fa6",
+  "crates": [
+    {
+      "name": "bitflags",
+      "version": "2.12.1",
+      "url": "https://static.crates.io/crates/bitflags/bitflags-2.12.1.crate",
+      "sha256": "84d7ced0ae9557296835c32bf1b1e02b44c746701f898460fb000d7eaa84f00a",
+      "verified": true
+    },
+    {
+      "name": "libm",
+      "version": "0.2.16",
+      "url": "https://static.crates.io/crates/libm/libm-0.2.16.crate",
+      "sha256": "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981",
+      "verified": true
+    },
+    {
+      "name": "spin",
+      "version": "0.9.8",
+      "url": "https://static.crates.io/crates/spin/spin-0.9.8.crate",
+      "sha256": "6980e8d7511241f8acf4aebddbb1ff938df5eebe98691418c4468d0b72a96a67",
+      "verified": true
+    },
+    {
+      "name": "wasmparser",
+      "version": "0.239.0",
+      "url": "https://static.crates.io/crates/wasmparser/wasmparser-0.239.0.crate",
+      "sha256": "8c9d90bb93e764f6beabf1d02028c70a2156a6583e63ac4218dd07ef733368b0",
+      "verified": true
+    }
+  ]
+}

@@ -421,6 +421,41 @@ pub(crate) unsafe fn js_object_get_symbol_property_with_receiver(
     // raw object pointer: see `number_receiver_for_dispatch`. `receiver_f64`
     // keeps the Number itself.
     let obj_f64 = crate::value::addr_class::number_receiver_for_dispatch(obj_f64);
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::get_key(obj_f64, sym_f64, receiver_f64) {
+        return value;
+    }
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        if let Some(value) = crate::object::global_this::host_binary_intrinsics::get_property(
+            obj_f64,
+            sym_f64,
+            receiver_f64,
+        ) {
+            return value;
+        }
+        if let Some(value) = crate::object::global_this::host_collection_intrinsics::get_property(
+            obj_f64,
+            sym_f64,
+            receiver_f64,
+        ) {
+            return value;
+        }
+        if let Some(value) = crate::object::global_this::host_error_intrinsics::get_property(
+            obj_f64,
+            sym_f64,
+            receiver_f64,
+        ) {
+            return value;
+        }
+        if crate::promise::js_value_is_promise(obj_f64) != 0 {
+            return crate::object::global_this::host_promise_intrinsics::symbol_property_with_receiver(
+                obj_f64,
+                sym_f64,
+                receiver_f64,
+            );
+        }
+    }
     // A Proxy is a small registered id (its band overlaps the small-handle
     // band); dereferencing it as a heap object to read a symbol-keyed property
     // is an EXC_BAD_ACCESS. Route a SYMBOL-keyed read through the proxy `get`

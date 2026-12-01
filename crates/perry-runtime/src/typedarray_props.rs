@@ -236,6 +236,25 @@ fn typed_array_value(ta: *const TypedArrayHeader) -> f64 {
 }
 
 fn invoke_typed_array_accessor_getter(get_bits: u64, receiver: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        if matches!(get_bits, 0 | crate::value::TAG_UNDEFINED) {
+            return f64::from_bits(crate::value::TAG_UNDEFINED);
+        }
+        let target = if get_bits >> 48 == 0 {
+            crate::value::js_nanbox_pointer(get_bits as i64)
+        } else {
+            f64::from_bits(get_bits)
+        };
+        return match crate::object::global_this::host_collection_intrinsics::invoke_callback(
+            target,
+            receiver,
+            &[],
+        ) {
+            Ok(v) => v,
+            Err(e) => crate::exception::throw_open(e),
+        };
+    }
     let closure = (get_bits & crate::value::POINTER_MASK) as *const ClosureHeader;
     if closure.is_null() {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
@@ -244,6 +263,25 @@ fn invoke_typed_array_accessor_getter(get_bits: u64, receiver: f64) -> f64 {
 }
 
 fn invoke_typed_array_accessor_setter(set_bits: u64, receiver: f64, value: f64) {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        if matches!(set_bits, 0 | crate::value::TAG_UNDEFINED) {
+            return;
+        }
+        let target = if set_bits >> 48 == 0 {
+            crate::value::js_nanbox_pointer(set_bits as i64)
+        } else {
+            f64::from_bits(set_bits)
+        };
+        if let Err(e) = crate::object::global_this::host_collection_intrinsics::invoke_callback(
+            target,
+            receiver,
+            &[value],
+        ) {
+            crate::exception::throw_open(e);
+        }
+        return;
+    }
     let closure = (set_bits & crate::value::POINTER_MASK) as *const ClosureHeader;
     if closure.is_null() {
         return;
@@ -786,6 +824,21 @@ pub(crate) unsafe fn typed_array_index_get_dynamic(owner_bits: usize, key: f64) 
     let (owner, kind) = match resolved {
         Some(pair) => pair,
         None => {
+            // A host-heap byte owner is no owned typed array: its integer-
+            // indexed [[Get]] and expandos answer from its native graph.
+            #[cfg(feature = "native-host-objects")]
+            {
+                let receiver = crate::value::js_nanbox_pointer(
+                    (owner_bits & crate::value::POINTER_MASK as usize) as i64,
+                );
+                if let Some(value) =
+                    crate::object::global_this::host_binary_intrinsics::get_property(
+                        receiver, key, receiver,
+                    )
+                {
+                    return value;
+                }
+            }
             // #5989: a `u8.subarray(...)` / `u8.slice(...)` of a
             // BufferHeader-backed Uint8Array returns another
             // (uint8array-marked) BUFFER, which the typed-array registry gate
@@ -1038,6 +1091,13 @@ pub(crate) unsafe fn typed_array_has_property(
 /// object (`Float64Array.prototype` — `constructor` and any user patches),
 /// and finally `Object.prototype` (its universal methods + user expandos).
 pub(crate) unsafe fn typed_array_prototype_chain_has(owner: usize, name: &str) -> bool {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(found) = crate::object::global_this::host_binary_intrinsics::prototype_has(
+        crate::value::js_nanbox_pointer(owner as i64),
+        name,
+    ) {
+        return found;
+    }
     // Build the shared `%TypedArray%.prototype` intrinsic if it hasn't been yet,
     // so the membership check doesn't depend on a registered typed array having
     // been created first (#6164 — otherwise the result was creation-order

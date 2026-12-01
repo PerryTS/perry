@@ -166,6 +166,25 @@ pub(crate) unsafe fn ordinary_to_primitive_for_toprimitive(
     value: f64,
     try_string_first: bool,
 ) -> f64 {
+    ordinary_to_primitive_with_invoker(value, try_string_first, |method, receiver| {
+        crate::closure::native_call_value_this(
+            method,
+            crate::closure::JsThis::from_f64(receiver),
+            std::ptr::null(),
+            0,
+        )
+    })
+}
+
+/// The method-selection algorithm of OrdinaryToPrimitive with the call left
+/// to the caller: an embedder whose callback boundary enters the function's
+/// own creation realm. The receiver and each method are rooted here before
+/// `invoke` can allocate or run author code.
+pub(crate) unsafe fn ordinary_to_primitive_with_invoker(
+    value: f64,
+    try_string_first: bool,
+    mut invoke: impl FnMut(f64, f64) -> f64,
+) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_handle = scope.root_nanbox_f64(value);
     let order: [&[u8]; 2] = if try_string_first {
@@ -195,12 +214,7 @@ pub(crate) unsafe fn ordinary_to_primitive_for_toprimitive(
             return time;
         }
         let method_handle = scope.root_nanbox_f64(method);
-        let result = crate::closure::native_call_value_this(
-            method_handle.get_nanbox_f64(),
-            crate::closure::JsThis::from_f64(value_handle.get_nanbox_f64()),
-            std::ptr::null(),
-            0,
-        );
+        let result = invoke(method_handle.get_nanbox_f64(), value_handle.get_nanbox_f64());
         if is_primitive_value(result) {
             return result;
         }
