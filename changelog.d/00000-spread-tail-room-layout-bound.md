@@ -1,0 +1,1 @@
+A key added to a plain spread copy (`v = {...g}; v.extra = 7`, or `Object.assign({}, g)`) now reads back its value after another copy of the same source was made with later literal keys (`{...g, extra: true}`): JSON.stringify, property reads and enumeration no longer show a tiny denormal number such as `3.7e-312` in its place.
