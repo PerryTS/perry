@@ -1,0 +1,31 @@
+one lookup 127.0.0.1 4
+one attempt 127.0.0.1 4
+one connect 127.0.0.1
+one data one
+one close false
+same lookup 127.0.0.1 4
+same lookup 127.0.0.1 4
+same attempt 127.0.0.1 4
+same connect 127.0.0.1
+same data same
+same close false
+fallback lookup ::1 6
+fallback lookup 127.0.0.1 4
+fallback attempt ::1 6
+fallback failed ::1 6
+fallback attempt 127.0.0.1 4
+fallback connect 127.0.0.1
+fallback data fallback
+fallback close false
+refused lookup ::1 6
+refused lookup 127.0.0.1 4
+refused attempt ::1 6
+refused failed ::1 6
+refused attempt 127.0.0.1 4
+refused failed 127.0.0.1 ECONNREFUSED
+refused error AggregateError 2
+refused close true
+between attempt ::1
+between failed ::1
+between close false
+exit 0
