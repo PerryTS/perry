@@ -106,6 +106,12 @@ fn assert_runtime_barrier_metadata_emitted(ir: &str) {
 
 fn module_with_large_pointer_array_literal(element_count: usize) -> Module {
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: "large_object_barriers.ts".to_string(),
         imports: Vec::new(),
@@ -181,6 +187,12 @@ fn module_with_large_pointer_array_literal(element_count: usize) -> Module {
 
 fn module_with_large_local_array_push(element_count: usize) -> Module {
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: "large_object_push_barriers.ts".to_string(),
         imports: Vec::new(),

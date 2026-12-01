@@ -157,6 +157,12 @@ fn module_with_classes_and_params(
     body: Vec<Stmt>,
 ) -> Module {
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: name.to_string(),
         imports: Vec::new(),
@@ -9421,6 +9427,12 @@ fn typed_f64_clone_test_module(use_any_param: bool) -> Module {
         Type::Number
     };
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: "typed_f64_function_abi.ts".to_string(),
         imports: Vec::new(),
@@ -9645,6 +9657,12 @@ fn typed_i1_clone_test_module() -> Module {
 
 fn typed_i1_clone_test_module_named(name: &str) -> Module {
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: name.to_string(),
         imports: Vec::new(),
@@ -9767,6 +9785,12 @@ fn typed_i1_rejected_signature_module(case: &str) -> Module {
 
 fn typed_string_clone_test_module(case: &str) -> Module {
     let mut module = Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: "typed_string_function_abi.ts".to_string(),
         imports: Vec::new(),
@@ -9896,6 +9920,12 @@ fn typed_i1_mixed_callsite_module() -> Module {
 
 fn typed_i1_numeric_predicate_module() -> Module {
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: "typed_i1_numeric_predicate.ts".to_string(),
         imports: Vec::new(),
@@ -10010,6 +10040,12 @@ fn typed_i1_numeric_predicate_module() -> Module {
 
 fn typed_i1_i32_predicate_module() -> Module {
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: "typed_i1_i32_predicate.ts".to_string(),
         imports: Vec::new(),
@@ -10180,6 +10216,12 @@ fn typed_i32_return_module(case: &str) -> Module {
     };
 
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: format!("typed_i32_return_{case}.ts"),
         imports: Vec::new(),
