@@ -3,6 +3,10 @@
 
 use super::*;
 
+#[path = "unborn.rs"]
+mod unborn;
+pub(super) use unborn::Past;
+
 /// The own-key store [`bag_own`]'s one tail reads, once the
 /// receiver kind named it: an array's named bag, or a function's store as
 /// `closure::props::own_store_in` hands it over (also to [`exotic_get`]).
@@ -283,7 +287,7 @@ unsafe fn exotic_rest<const ABSENT: bool, const BAG: bool>(
         }
     }
     let Some(p) = intrinsic_prototype(dir, serial) else {
-        return hole();
+        return unborn::read::<ABSENT>(dir, serial, key_bits, hash);
     };
     if serial == crate::closure::shape::INTRINSIC_SERIAL_ARRAY_PROTOTYPE {
         // `p` is `%Array.prototype%`'s holder; `%Array.prototype%` itself
@@ -466,7 +470,7 @@ pub(super) unsafe fn family_get<const ABSENT: bool>(
         // read answers).
         Err(true) => match intrinsic_prototype(dir, (*r).proto_id) {
             Some(p) => exotic_chain::<ABSENT>(dir, p, key_bits, hash),
-            None => hole(),
+            None => unborn::read::<ABSENT>(dir, (*r).proto_id, key_bits, hash),
         },
         Err(false) => return None,
     };
@@ -500,7 +504,7 @@ unsafe fn bound_family_get<const ABSENT: bool>(
         Ok(_) => hole(),
         Err(true) => match intrinsic_prototype(dir, (*r).proto_id) {
             Some(p) => exotic_chain::<ABSENT>(dir, p, key_bits, hash),
-            None => hole(),
+            None => unborn::read::<ABSENT>(dir, (*r).proto_id, key_bits, hash),
         },
         Err(false) => return None,
     };
@@ -562,6 +566,20 @@ pub(super) unsafe fn family_prototype(
 ) -> Option<*const ObjectHeader> {
     let r = family_record_of(dir, (*c).shape_id);
     intrinsic_prototype(dir, (*r).proto_id)
+}
+
+/// [`family_prototype`] when the realm has not born the intrinsic its record
+/// names ([`unborn::past_function_prototype`]): where the walk for key
+/// `key_bits` (hash `hash`) continues.
+#[inline(never)]
+pub(super) unsafe fn family_past_unborn(
+    dir: *const u8,
+    c: *const crate::closure::ClosureHeader,
+    key_bits: u64,
+    hash: u64,
+) -> Option<unborn::Past> {
+    let r = family_record_of(dir, (*c).shape_id);
+    unborn::past_function_prototype(dir, (*r).proto_id, key_bits, hash)
 }
 
 /// The family record of function layout word `word` (the rows below
