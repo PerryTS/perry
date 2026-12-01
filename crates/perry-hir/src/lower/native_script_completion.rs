@@ -307,7 +307,6 @@ mod tests {
             .any(|name| name.starts_with("__perry_native_completion_")));
         assert!(module.native_module_facts.is_some());
     }
-    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn browser_v2_compound_completion_matches_javascript_updateempty_and_abrupt_finally() {
         let cases = [
@@ -346,15 +345,22 @@ mod tests {
             .collect();
         let json = serde_json::to_string(&fixtures).unwrap();
         let oracle=format!("const vm=require('node:vm');for(const [original,tracked] of {json}){{function run(s){{try{{const value=vm.runInNewContext(s);return typeof value+':'+String(value)}}catch(e){{return 'throw:'+e.name+':'+e.message}}}}const a=run(original),b=run(tracked);if(a!==b)throw Error(original+' expected '+a+' got '+b);}} ");
-        let version = std::process::Command::new("node")
+        // The oracle is the pinned Node (`.node-version`). Without it the
+        // comparison is skipped, except on CI, which must provide it.
+        let pinned = format!("v{}", include_str!("../../../../.node-version").trim());
+        let found = std::process::Command::new("node")
             .arg("--version")
             .output()
-            .expect("pinned Node oracle available");
-        assert!(version.status.success());
-        assert_eq!(
-            String::from_utf8_lossy(&version.stdout).trim(),
-            format!("v{}", include_str!("../../../../.node-version").trim())
-        );
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
+        if found.as_deref() != Some(pinned.as_str()) {
+            if std::env::var_os("CI").is_some() {
+                panic!("pinned Node oracle {pinned} unavailable (found {found:?})");
+            }
+            eprintln!("SKIP: pinned Node oracle {pinned} unavailable (found {found:?})");
+            return;
+        }
         let result = std::process::Command::new("node")
             .args(["-e", &oracle])
             .output()

@@ -14,7 +14,14 @@ pub(crate) struct ParsedFacts {
 }
 impl Visit for ParsedFacts {
     fn visit_module_decl(&mut self, node: &ast::ModuleDecl) {
-        self.flags |= 1;
+        // A sloppy CommonJS wrap keeps CommonJS identity and sloppy source
+        // strictness (module_strict::module_has_module_goal): its synthetic
+        // loader import is still a request, but not module syntax.
+        let sloppy_cjs_loader = matches!(node, ast::ModuleDecl::Import(v)
+            if super::module_strict::is_sloppy_commonjs_wrap_import(v));
+        if !sloppy_cjs_loader {
+            self.flags |= 1;
+        }
         match node {
             ast::ModuleDecl::Import(v) => {
                 if !v.type_only
