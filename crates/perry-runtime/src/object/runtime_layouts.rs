@@ -1422,6 +1422,21 @@ const fn runtime_layout_word(name: &str) -> u32 {
     if same(name, "SQLITE_COLUMN_METADATA") {
         return crate::codegen_abi::native_layout_word("SQLITE_COLUMN_METADATA", 0);
     }
+    if same(name, "STREAM_EVENTS_DUPLEX") {
+        return crate::codegen_abi::native_layout_word("STREAM_EVENTS_DUPLEX", 0);
+    }
+    if same(name, "STREAM_EVENTS_OUTGOING") {
+        return crate::codegen_abi::native_layout_word("STREAM_EVENTS_OUTGOING", 0);
+    }
+    if same(name, "STREAM_EVENTS_READABLE") {
+        return crate::codegen_abi::native_layout_word("STREAM_EVENTS_READABLE", 0);
+    }
+    if same(name, "STREAM_EVENTS_WRITABLE") {
+        return crate::codegen_abi::native_layout_word("STREAM_EVENTS_WRITABLE", 0);
+    }
+    if same(name, "STREAM_ONCE_WRAPPER") {
+        return crate::codegen_abi::native_layout_word("STREAM_ONCE_WRAPPER", 2);
+    }
     if same(name, "STREAM_PROTOTYPE") {
         return crate::codegen_abi::native_layout_word("STREAM_PROTOTYPE", 1);
     }
