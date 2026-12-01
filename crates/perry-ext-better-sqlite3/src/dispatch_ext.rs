@@ -314,7 +314,8 @@ mod tests {
     #[test]
     fn statement_flags_use_metadata_without_stepping() {
         perry_ffi::initialize_runtime_fixture();
-        let db = unsafe { crate::js_sqlite_open(alloc_string(":memory:").as_raw() as *const _) };
+        let path = alloc_string(":memory:");
+        let db = unsafe { crate::js_sqlite_open(path.as_raw() as *const _) };
         assert_eq!(
             unsafe { crate::js_sqlite_exec(db, alloc_string("CREATE TABLE t(v)").as_raw()) },
             1
