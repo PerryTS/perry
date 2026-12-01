@@ -1261,7 +1261,10 @@ fn family_index_write_asserts_its_range() {
 fn symbol_absence_survives_family_and_enum_writes() {
     let mut record = ShapeRecord::new(0, 0, 0, 0, ShapeObjectKind::Ordinary, 0);
     record.refresh_symbol_presence();
-    assert!(record.proves_no_symbols(), "the keyless ordinary list names no symbol");
+    assert!(
+        record.proves_no_symbols(),
+        "the keyless ordinary list names no symbol"
+    );
     record.set_enum_facts(0xff);
     record.set_family_desc_index_plus_one(FAMILY_DESC_INDEX_MASK);
     assert!(record.proves_no_symbols());
@@ -1302,5 +1305,8 @@ fn native_host_kind_uses_the_high_kind_bit() {
         facts_key(0x1000, 1, 1, 0, ShapeObjectKind::Ordinary, 0)
     );
     assert_eq!(snap_image_kind_of_code(16), kind);
-    assert_eq!(snap_image_kind_of_code(15), ShapeObjectKind::OrdinaryIndexed);
+    assert_eq!(
+        snap_image_kind_of_code(15),
+        ShapeObjectKind::OrdinaryIndexed
+    );
 }
