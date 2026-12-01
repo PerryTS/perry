@@ -9,7 +9,7 @@
 //! Segment patterns are compiled by the caller (`compile`), so this module holds no
 //! regular-expression engine and no heap value.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 mod ast;
 
@@ -675,52 +675,101 @@ fn preprocess(mut patterns: Vec<Vec<String>>, win32: bool) -> Vec<Vec<String>> {
         unique.reverse();
         return unique;
     }
-    for i in 0..patterns.len().saturating_sub(1) {
-        for j in i + 1..patterns.len() {
-            if let Some(merged) = parts_match(&patterns[i], &patterns[j]) {
-                patterns[i].clear();
-                patterns[j] = merged;
+    // Every pair is compared, so segments are compared by number.
+    let mut texts: Vec<(String, Segment)> = Vec::new();
+    let mut numbers: HashMap<String, usize> = HashMap::new();
+    let mut number = |s: String| {
+        *numbers.entry(s).or_insert_with_key(|s| {
+            let kind = match s.as_str() {
+                "*" => Segment::Star,
+                "**" => Segment::Globstar,
+                "" => Segment::NotUnderStar,
+                s if s.starts_with('.') => Segment::NotUnderStar,
+                _ => Segment::Plain,
+            };
+            texts.push((s.clone(), kind));
+            texts.len() - 1
+        })
+    };
+    let mut rows: Vec<Vec<usize>> = patterns
+        .into_iter()
+        .map(|p| p.into_iter().map(&mut number).collect())
+        .collect();
+    for i in 0..rows.len() {
+        for j in i + 1..rows.len() {
+            if parts_match(&rows[i], &rows[j], &texts, None) {
+                let mut merged = Vec::new();
+                parts_match(&rows[i], &rows[j], &texts, Some(&mut merged));
+                rows[i].clear();
+                rows[j] = merged;
                 break;
             }
         }
     }
-    patterns.retain(|p| !p.is_empty());
-    patterns
+    rows.retain(|row| !row.is_empty());
+    rows.iter()
+        .map(|row| row.iter().map(|&n| texts[n].0.clone()).collect())
+        .collect()
 }
 
-/// minimatch's partsMatch with empty-globstar matching: the one pattern that matches
+/// What `parts_match` reads of a segment's text.
+#[derive(Clone, Copy, PartialEq)]
+enum Segment {
+    Star,
+    Globstar,
+    /// Empty or with a leading dot: a `*` does not cover it.
+    NotUnderStar,
+    Plain,
+}
+
+/// minimatch's partsMatch with empty-globstar matching: whether one pattern matches
 /// everything `a` and `b` do, when they differ only by `*` against a name or by a `**`
-/// that may match nothing.
-fn parts_match(a: &[String], b: &[String]) -> Option<Vec<String>> {
-    let (mut ai, mut bi, mut which) = (0, 0, None);
-    let mut result = Vec::new();
-    let star_takes = |s: &String| !s.is_empty() && !s.starts_with('.') && s != "**";
+/// that may match nothing. That pattern goes to `merged`.
+fn parts_match(
+    a: &[usize],
+    b: &[usize],
+    texts: &[(String, Segment)],
+    mut merged: Option<&mut Vec<usize>>,
+) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let (mut ai, mut bi) = (0, 0);
+    // Whether a `*` of `a` (or of `b`) already stood for a segment of the other.
+    let (mut star_a, mut star_b) = (false, false);
     while ai < a.len() && bi < b.len() {
-        if a[ai] == b[bi] {
-            result.push(a[ai].clone());
+        let (x, y) = (a[ai], b[bi]);
+        let (kind_x, kind_y) = (texts[x].1, texts[y].1);
+        let keep = if x == y {
             ai += 1;
             bi += 1;
-        } else if a[ai] == "**" && a.get(ai + 1) == Some(&b[bi]) {
-            result.push(a[ai].clone());
+            x
+        } else if kind_x == Segment::Globstar && a.get(ai + 1) == Some(&y) {
             ai += 1;
-        } else if b[bi] == "**" && b.get(bi + 1) == Some(&a[ai]) {
-            result.push(b[bi].clone());
+            x
+        } else if kind_y == Segment::Globstar && b.get(bi + 1) == Some(&x) {
             bi += 1;
-        } else if a[ai] == "*" && star_takes(&b[bi]) && which != Some('b') {
-            which = Some('a');
-            result.push(a[ai].clone());
-            ai += 1;
-            bi += 1;
-        } else if b[bi] == "*" && star_takes(&a[ai]) && which != Some('a') {
-            which = Some('b');
-            result.push(b[bi].clone());
-            ai += 1;
-            bi += 1;
+            y
         } else {
-            return None;
+            ai += 1;
+            bi += 1;
+            match (kind_x, kind_y) {
+                (Segment::Star, Segment::Plain) if !star_b => {
+                    star_a = true;
+                    x
+                }
+                (Segment::Plain, Segment::Star) if !star_a => {
+                    star_b = true;
+                    y
+                }
+                _ => return false,
+            }
+        };
+        if let Some(merged) = merged.as_deref_mut() {
+            merged.push(keep);
         }
     }
-    (a.len() == b.len()).then_some(result)
+    true
 }
 
 fn hidden(segment: Option<&String>) -> bool {
