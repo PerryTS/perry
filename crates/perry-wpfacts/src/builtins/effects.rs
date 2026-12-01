@@ -291,7 +291,17 @@ fn result_need(effects: &[RealmEffect], ctor: bool) -> u32 {
 
 fn names_root(effects: &[RealmEffect], root: RealmSlotRoot) -> bool {
     let slot = |s: &RealmSlot| s.root == root;
-    fn operand(o: &RealmOperand, slot: &dyn Fn(&RealmSlot) -> bool, root: RealmSlotRoot) -> bool {
+    effects
+        .iter()
+        .any(|e| effect_names(e, &slot, root == RealmSlotRoot::This))
+}
+
+/// Whether effect `e` names a slot `slot` takes; `this_tok`: whether
+/// `bound` and `species(...)` (both made from the receiver token itself:
+/// BoundFunctionCreate's target, ArraySpeciesCreate's constructor lookup)
+/// count as naming one.
+fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bool) -> bool {
+    fn operand(o: &RealmOperand, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bool) -> bool {
         match o {
             RealmOperand::Prim(_) => false,
             RealmOperand::Slot(s) => slot(s),
@@ -301,28 +311,32 @@ fn names_root(effects: &[RealmEffect], root: RealmSlotRoot) -> bool {
                 slots,
                 ..
             } => {
-                elems.iter().any(|e| operand(e, slot, root))
+                elems.iter().any(|e| operand(e, slot, this_tok))
                     || fields
                         .iter()
                         .chain(slots.iter())
-                        .any(|f| operand(&f.value, slot, root))
+                        .any(|f| operand(&f.value, slot, this_tok))
             }
             RealmOperand::Promise { value, reject } => value
                 .iter()
                 .chain(reject.iter())
-                .any(|v| operand(v, slot, root)),
+                .any(|v| operand(v, slot, this_tok)),
             RealmOperand::Native(_) | RealmOperand::Namespace(_) => false,
+            // A species slot names `this` (`interpretable`).
             RealmOperand::Species { of, args, elems } => {
-                slot(of) || args.iter().any(|a| operand(a, slot, root)) || elems.iter().any(slot)
+                this_tok
+                    || slot(of)
+                    || args.iter().any(|a| operand(a, slot, this_tok))
+                    || elems.iter().any(slot)
             }
-            RealmOperand::Union(us) => us.iter().any(|u| operand(u, slot, root)),
+            RealmOperand::Union(us) => us.iter().any(|u| operand(u, slot, this_tok)),
             // BoundFunctionCreate binds the receiver.
-            RealmOperand::Bound => root == RealmSlotRoot::This,
+            RealmOperand::Bound => this_tok,
             RealmOperand::Json | RealmOperand::Unknown | RealmOperand::Never => false,
         }
     }
-    let operand = |o: &RealmOperand| operand(o, &slot, root);
-    effects.iter().any(|e| match e {
+    let operand = |o: &RealmOperand| operand(o, slot, this_tok);
+    match e {
         RealmEffect::Reads(ss) => ss.iter().any(slot),
         RealmEffect::Coerce { slot: s, .. } => slot(s),
         RealmEffect::Calls { callee, this, args } => {
@@ -335,7 +349,44 @@ fn names_root(effects: &[RealmEffect], root: RealmSlotRoot) -> bool {
         | RealmEffect::StoresBytes(s) => slot(s),
         RealmEffect::Returns(o) => operand(o),
         RealmEffect::StoresFresh | RealmEffect::Open => false,
-    })
+    }
+}
+
+/// F4: whether effect `e` depends on the receiver token itself, not only
+/// on the values a receiver node holds: the receiver's elements
+/// (`elems(this)`, rule W10-IDX: `Model::array_like_elems` /
+/// `array_like_put` of the token), a store into the receiver that is no
+/// keyed [[Set]] (it writes the Array: `arr_written`, `len_event`),
+/// `returns(this)` (the call returns the token, `ret_tok`), and `bound` /
+/// `species(this, ...)` (made from the token).
+fn token_dependent(e: &RealmEffect) -> bool {
+    let elems = |s: &RealmSlot| {
+        s.root == RealmSlotRoot::This && matches!(s.steps.first(), Some(RealmSlotStep::Elems))
+    };
+    fn returns_this(o: &RealmOperand) -> bool {
+        match o {
+            RealmOperand::Slot(s) => s.root == RealmSlotRoot::This && s.steps.is_empty(),
+            RealmOperand::Union(us) => us.iter().any(returns_this),
+            _ => false,
+        }
+    }
+    match e {
+        RealmEffect::Returns(o) if returns_this(o) => true,
+        RealmEffect::Stores { dst, .. }
+            if dst.root == RealmSlotRoot::This
+                && !matches!(
+                    dst.steps.last(),
+                    Some(
+                        RealmSlotStep::Field(_)
+                            | RealmSlotStep::Internal(_)
+                            | RealmSlotStep::StrKey
+                    )
+                ) =>
+        {
+            true
+        }
+        e => effect_names(e, &elems, true),
+    }
 }
 
 /// The declaration of the global function `name` (`fetch`), when the
@@ -1315,8 +1366,32 @@ fn flow(m: &mut Model, v: &Vals, dst: NodeId) {
 
 /// `call` into declared native `entry` with receiver token `t`: each
 /// declared effect, in declaration order.
+///
+/// F4: the split `bind_via` makes for a program function: the effects
+/// that use the receiver only through the values its node holds ([[Get]]
+/// of a field, which runs each receiver's getter with that receiver; a
+/// coercion; a callback handed it) run once per
+/// (call, entry) on one receiver node (`Model::native_recv`) to which each
+/// receiver token is added; the effects that depend on the token itself
+/// (`token_dependent`) still run per token. An entry whose callback
+/// results (`returned(n)`) both halves could name runs whole per token.
 pub(crate) fn run_native(m: &mut Model, entry: &'static RealmEntry, t: Tok, call: CallId) {
-    run(m, entry, Some(t), None, call, None)
+    let dependent = entry.effects.iter().any(token_dependent);
+    let calls = entry
+        .effects
+        .iter()
+        .any(|e| matches!(e, RealmEffect::Calls { .. }));
+    if dependent && calls {
+        return run(m, entry, Some(t), None, call, None);
+    }
+    let (recv, made) = m.native_recv(call, entry.name);
+    m.add_tok(recv, t);
+    if made {
+        run_some(m, entry, None, Some(recv), None, call, None, &|e| !token_dependent(e));
+    }
+    if dependent {
+        run_some(m, entry, Some(t), None, None, call, None, &token_dependent);
+    }
 }
 
 /// `call` of declared native function value `f` (`declared_member`):
@@ -1357,6 +1432,22 @@ fn run(
     call: CallId,
     new_target: Option<Tok>,
 ) {
+    run_some(m, entry, t, None, callee, call, new_target, &|_| true)
+}
+
+/// `run` of the effects `pick` takes, the receiver node `recv` when given
+/// (F4's shared node, its tokens the receivers), else a node holding `t`.
+#[allow(clippy::too_many_arguments)]
+fn run_some(
+    m: &mut Model,
+    entry: &'static RealmEntry,
+    t: Option<Tok>,
+    recv: Option<NodeId>,
+    callee: Option<Tok>,
+    call: CallId,
+    new_target: Option<Tok>,
+    pick: &dyn Fn(&RealmEffect) -> bool,
+) {
     crate::family_reach::run(m, entry.name);
     if let Some(p) = m.prof.as_mut() {
         let site = m.calls[call as usize].site;
@@ -1371,12 +1462,12 @@ fn run(
         callee,
         call,
         c: m.calls[call as usize].clone(),
-        recv: None,
+        recv,
         returned: Vec::new(),
         need: result_need(&entry.effects, new_target.is_some()),
         new_target,
     };
-    for e in entry.effects.iter() {
+    for e in entry.effects.iter().filter(|e| pick(e)) {
         match e {
             RealmEffect::Reads(ss) => {
                 for s in ss.iter() {
