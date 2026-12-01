@@ -114,8 +114,9 @@ fn throw_unknown_encoding(value: f64) -> ! {
 /// NaN (`undefined`, `{}`, `"x"` …) searches the whole buffer: from 0 for
 /// `indexOf`, from `len` for `lastIndexOf` (an empty needle answers `len`;
 /// the search clamps any other needle into the data). The encoding applies to a
-/// string needle only, and there an unknown encoding name throws
-/// `ERR_UNKNOWN_ENCODING`.
+/// string needle, where an unknown encoding name throws
+/// `ERR_UNKNOWN_ENCODING`, and to a byte-view needle, where an unknown one
+/// searches as utf8.
 fn node_buffer_search_args(args: &[f64], len: i32, last: bool) -> (i32, i32) {
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
     let is_any_string = |v: f64| JSValue::from_bits(v.to_bits()).is_any_string();
@@ -136,10 +137,10 @@ fn node_buffer_search_args(args: &[f64], len: i32, last: bool) -> (i32, i32) {
         crate::array::array_slice_value_to_index(offset)
     };
     // A non-string encoding (`undefined`, a number) searches as utf8.
-    if !is_any_string(arg(0)) || !is_any_string(encoding) {
+    if !is_any_string(encoding) {
         return (start, 0);
     }
-    if crate::buffer::js_buffer_is_encoding(encoding) == 0 {
+    if is_any_string(arg(0)) && crate::buffer::js_buffer_is_encoding(encoding) == 0 {
         throw_unknown_encoding(encoding);
     }
     (start, crate::buffer::js_encoding_tag_from_value(encoding))
