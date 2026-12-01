@@ -11,6 +11,11 @@ pub(crate) fn lower_expr_assignment(
     value: Box<Expr>,
     byte_offset: u32,
 ) -> Result<Expr> {
+    if let ast::Expr::Ident(ident) = expr {
+        if let Some(&id) = ctx.native_completion_locals.get(ident.sym.as_ref()) {
+            return Ok(Expr::LocalSet(id, value));
+        }
+    }
     match expr {
         // #6300: identifier stores — including the ones reached by unwrapping a
         // parenthesized / TS-cast assignment target below — go through the one

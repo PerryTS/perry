@@ -505,6 +505,9 @@ pub struct LoweringContext {
     /// module source against each function's AST span at lowering time.
     /// Flushed into `Module.closure_source_text` alongside `pending_functions`.
     pub(crate) non_constructor_funcs: std::collections::HashSet<FuncId>,
+    pub(crate) native_source_module: String,
+    pub(crate) native_function_kinds: HashMap<FuncId, u32>,
+    pub(crate) native_function_sources: HashMap<FuncId, crate::ir::NativeFunctionSource>,
     pub(crate) closure_source_text: HashMap<FuncId, crate::ir::FunctionSourceMetadata>,
     /// #9413: original source text keyed by ClassId, captured by slicing the
     /// module source against each class's AST span at lowering time. Flushed
@@ -1245,6 +1248,9 @@ pub struct LoweringContext {
     /// separate from `module_strict` because a `"use strict"` CommonJS file is
     /// strict yet still has CommonJS top-level `this`.
     pub(crate) module_goal_is_module: bool,
+    pub(crate) native_syntactic_module: bool,
+    pub(crate) browser_code_type: Option<crate::BrowserCodeType>,
+    pub(crate) native_completion_locals: HashMap<String, LocalId>,
     /// Stack of strict-mode state for currently lowered function/arrow bodies.
     /// Nested ordinary functions inherit strictness from strict parents, while
     /// a body-level `"use strict"` directive pushes strictness for children.

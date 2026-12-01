@@ -63,7 +63,7 @@ pub(in crate::stmt::loops) fn lower_object_array_write_versioned_for(
             "for.object_array_write_peel",
         )?;
         matched.outer_start += 1;
-        peeled_init_stmt = Some(Stmt::Let {
+        peeled_init_stmt = Some(Stmt::Let { lexical: false,
             byte_offset: 0, /*HPOS*/
             id: *id,
             name: name.clone(),

@@ -16,6 +16,7 @@ fn lowered_function_debug(source: &str, name: &str) -> String {
 const RUNTIME_CONSTRUCT: &str = r#"New { class_name: "Function""#;
 const AOT_STUB: &str = "cannot run in an ahead-of-time compiled binary";
 
+#[cfg(not(feature = "native-frontend-host"))]
 /// The call form used to lower a runtime-built body to a function that always
 /// threw, and an unfoldable constant call (an array of parameter names) to a
 /// plain call of the global that returned `undefined`. Both construct now,
@@ -60,6 +61,7 @@ fn unfolded_function_calls_construct_at_runtime() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 /// `new Function(...parts)` passed the spread array as ONE argument, which the
 /// runtime turned into an empty body. It must keep the spread positions.
 #[test]

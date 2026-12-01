@@ -44,6 +44,21 @@
 //! runs. A Number's representation is its raw double, so neither clone ever
 //! puts a non-Number bit pattern where the other expects a JS value.
 //!
+//! STR-RECV (NXETAG4): string receivers tested once. A loop whose only
+//! call is `r.charCodeAt(i)` on locals `r` it never writes (and reads no
+//! other way) is versioned on the same entry test when the loop is INERT:
+//! besides those reads it holds only local reads/writes, literals and
+//! operators, and every operator operand, `++`/`--` target and index is a
+//! Number in the clone (the admitted locals, the input Numbers below, a
+//! function-scope Number, or such a `charCodeAt`). So the clone runs no
+//! program code: no prototype is written and no string changes while it
+//! runs. The entry test adds, once, what the receiver arms of the inline
+//! `charCodeAt` test at every read: a heap string handle with a validated
+//! ASCII payload, and `Pristine(String)`; read-only locals the operators
+//! read (`c < b` with `b = a.length` before the loop) are input Numbers
+//! tested once. In the clone each `r.charCodeAt(i)` is the index test, the
+//! length bound and the byte load (`lower_char_code_at_proven`).
+//!
 //! Scope of the tier: bitwise loops and typed byte-scanning loops. Byte reads
 //! keep the existing checked element lowering and B4 owner proof; this tier
 //! proves the loop-carried Number; byte-result numeric facts additionally require
@@ -100,6 +115,16 @@ struct LoopFacts<'a> {
     callbacks: std::collections::BTreeMap<u32, numeric_callbacks::Plan>,
     callback_sites: Vec<(u32, &'a [Expr])>,
     reads: HashSet<u32>,
+    /// STR-RECV: receivers of `r.charCodeAt(i)` (`r` a local).
+    string_calls: BTreeSet<u32>,
+    /// STR-RECV: some node other than a local read/write, a literal, an
+    /// operator or a receiver's `charCodeAt` (the loop is not inert).
+    effects: bool,
+    /// STR-RECV: what must be a Number in an inert clone: each operand of an
+    /// operator that coerces, and each `charCodeAt` index.
+    number_operands: Vec<&'a Expr>,
+    /// STR-RECV: `++`/`--` targets (ToNumeric of a Number runs no code).
+    updated: BTreeSet<u32>,
 }
 
 impl<'a> LoopFacts<'a> {
@@ -168,6 +193,35 @@ impl<'a> LoopFacts<'a> {
         self.nodes += 1;
         if self.nodes > MAX_LOOP_NODES {
             return false;
+        }
+        // STR-RECV: `r.charCodeAt(i)` names `r` only as its receiver.
+        if let Some((receiver, index)) = string_receiver_call(expr) {
+            self.string_calls.insert(receiver);
+            self.number_operands.push(index);
+            return self.walk_expr(ctx, index);
+        }
+        match expr {
+            Expr::LocalGet(_)
+            | Expr::LocalSet(..)
+            | Expr::Integer(_)
+            | Expr::Number(_)
+            | Expr::Bool(_)
+            | Expr::Logical { .. }
+            | Expr::Conditional { .. }
+            | Expr::Sequence(_) => {}
+            Expr::Update { id, .. } => {
+                self.updated.insert(*id);
+            }
+            Expr::Binary { left, right, .. } | Expr::Compare { left, right, .. } => {
+                self.number_operands.push(left);
+                self.number_operands.push(right);
+            }
+            Expr::Unary { op, operand } => {
+                if *op != UnaryOp::Not {
+                    self.number_operands.push(operand);
+                }
+            }
+            _ => self.effects = true,
         }
         match expr {
             Expr::LocalGet(id) => {
@@ -278,6 +332,82 @@ impl<'a> LoopFacts<'a> {
     }
 }
 
+/// `r.charCodeAt(i)` with `r` a local: `(r, i)`.
+fn string_receiver_call(expr: &Expr) -> Option<(u32, &Expr)> {
+    let Expr::Call { callee, args, .. } = expr else {
+        return None;
+    };
+    let Expr::PropertyGet {
+        object, property, ..
+    } = callee.as_ref()
+    else {
+        return None;
+    };
+    match (object.as_ref(), args.as_slice()) {
+        (Expr::LocalGet(receiver), [index]) if property == "charCodeAt" => Some((*receiver, index)),
+        _ => None,
+    }
+}
+
+/// STR-RECV: the receivers a loop may test once, or `None` when it has a
+/// `charCodeAt` read this rule does not admit (the loop then keeps the
+/// ordinary lowering, as before the rule). `numbers` are the clone's
+/// Number locals; `inputs` grows by the read-only operand locals the entry
+/// test must prove Numbers.
+fn admit_string_receivers(
+    ctx: &FnCtx<'_>,
+    facts: &LoopFacts<'_>,
+    numbers: &BTreeSet<u32>,
+    inputs: &mut BTreeSet<u32>,
+) -> Option<Vec<u32>> {
+    if facts.string_calls.is_empty() {
+        return Some(Vec::new());
+    }
+    if facts.effects || !facts.callbacks.is_empty() || !facts.byte_receivers.is_empty() {
+        return None;
+    }
+    let plain = |id: &u32| {
+        ctx.locals.contains_key(id)
+            && !facts.writes.contains_key(id)
+            && !facts.declared.contains(id)
+            && !ctx.boxed_vars.contains(id)
+            && !ctx.closure_captures.contains_key(id)
+            && !ctx.repsel_closure_ref_locals.contains(id)
+            && !ctx.module_globals.contains_key(id)
+            && !ctx.local_slot_reps.contains_key(id)
+    };
+    let receivers: Vec<u32> = facts.string_calls.iter().copied().collect();
+    if !receivers
+        .iter()
+        .all(|r| plain(r) && !facts.reads.contains(r))
+    {
+        return None;
+    }
+    let is_receiver_read =
+        |e: &Expr| string_receiver_call(e).is_some_and(|(r, _)| receivers.contains(&r));
+    // Read-only operand locals the function scope does not prove Numbers.
+    for operand in &facts.number_operands {
+        if let Expr::LocalGet(id) = operand {
+            if !numbers.contains(id)
+                && plain(id)
+                && numeric_callbacks::plain_local(ctx, *id)
+                && !crate::type_analysis::is_numeric_expr(ctx, operand)
+            {
+                inputs.insert(*id);
+            }
+        }
+    }
+    let assumed: BTreeSet<u32> = numbers.union(inputs).copied().collect();
+    let inert = facts
+        .number_operands
+        .iter()
+        .all(|e| is_receiver_read(e) || produces_number(ctx, e, &assumed))
+        && facts.updated.iter().all(|id| {
+            assumed.contains(id) || crate::type_analysis::is_numeric_expr(ctx, &Expr::LocalGet(*id))
+        });
+    inert.then_some(receivers)
+}
+
 fn is_bitwise(op: BinaryOp) -> bool {
     matches!(
         op,
@@ -351,6 +481,7 @@ fn match_number_locals(
     Vec<u32>,
     Vec<u32>,
     Vec<numeric_callbacks::Plan>,
+    Vec<u32>,
     Vec<u32>,
     Vec<u32>,
 )> {
@@ -440,9 +571,12 @@ fn match_number_locals(
             return None;
         }
     }
-    if !numbers
-        .iter()
-        .any(|id| facts.numeric_consumers.contains(id))
+    let mut input_numbers = input_numbers;
+    let receivers = admit_string_receivers(ctx, &facts, &numbers, &mut input_numbers)?;
+    if receivers.is_empty()
+        && !numbers
+            .iter()
+            .any(|id| facts.numeric_consumers.contains(id))
     {
         return None;
     }
@@ -466,6 +600,7 @@ fn match_number_locals(
         facts.callbacks.into_values().collect(),
         raw_callback_locals,
         input_numbers.into_iter().collect(),
+        receivers,
     ))
 }
 
@@ -480,12 +615,23 @@ pub(super) fn lower(
     if !enabled() {
         return Ok(false);
     }
-    let Some((numbers, byte_receivers, callbacks, mut raw_callback_locals, input_numbers)) =
-        match_number_locals(ctx, init, condition, update, body)
+    let Some((
+        numbers,
+        byte_receivers,
+        callbacks,
+        mut raw_callback_locals,
+        input_numbers,
+        string_receivers,
+    )) = match_number_locals(ctx, init, condition, update, body)
     else {
         return Ok(false);
     };
-    trace(&format!("admitted {} local(s)", numbers.len()));
+    trace(&format!(
+        "admitted {} local(s), {} input(s), {} string receiver(s)",
+        numbers.len(),
+        input_numbers.len(),
+        string_receivers.len()
+    ));
     let int_plan = bounded_counter::match_plan(ctx, &numbers, condition, update, body);
 
     // The induction base: one Number test per admitted local, read through
@@ -501,7 +647,8 @@ pub(super) fn lower(
             None => is_number,
         });
     }
-    let mut all_numbers = all_numbers.expect("the matcher admits at least one local");
+    // STR-RECV admits a loop with string receivers only.
+    let mut all_numbers = all_numbers.unwrap_or_else(|| "true".to_string());
     let (capture_ok, callback_admissions) = numeric_callbacks::capture_guard(ctx, &callbacks)?;
     all_numbers = ctx.block().and(I1, &all_numbers, &capture_ok);
     // Reuse B4 admission before publishing numeric byte-result facts. A lying
@@ -549,6 +696,24 @@ pub(super) fn lower(
     let fast_label = ctx.block_label(fast_idx);
     let slow_label = ctx.block_label(slow_idx);
     let merge_label = ctx.block_label(merge_idx);
+    // STR-RECV: `Pristine(String)` and each receiver's arms, once.
+    if !string_receivers.is_empty() {
+        let patched = crate::builtin_proto::emit_patched_test(
+            ctx,
+            crate::builtin_proto::BuiltinProto::String,
+        );
+        let pristine = ctx.block().xor(I1, &patched, "true");
+        all_numbers = ctx.block().and(I1, &all_numbers, &pristine);
+        for id in &string_receivers {
+            let value = lower_expr(ctx, &Expr::LocalGet(*id))?;
+            all_numbers = crate::lower_string_method::emit_string_receiver_entry_test(
+                ctx,
+                &all_numbers,
+                &value,
+                &slow_label,
+            );
+        }
+    }
     ctx.block().cond_br(&all_numbers, &fast_label, &slow_label);
 
     ctx.current_block = fast_idx;
@@ -567,6 +732,8 @@ pub(super) fn lower(
     raw_callback_locals.extend(input_numbers.iter().copied());
     ctx.receiver_descriptors
         .materialize_number_locals(scope_id, &scope_numbers);
+    ctx.receiver_descriptors
+        .materialize_string_receivers(scope_id, &string_receivers);
     numeric_callbacks::materialize(ctx, scope_id, callback_admissions);
     ctx.receiver_descriptors
         .materialize_raw_callback_locals(scope_id, raw_callback_locals);

@@ -17,6 +17,14 @@
 use super::*;
 use perry_hir::{BinaryOp, Expr, Stmt};
 
+/// The spelling prefix of a `Symbol.for(s)` key (`KeyShape::symbol_for`).
+pub const SF_PREFIX: &str = "@@__perry_sf_";
+
+/// The key `Symbol.for("nodejs.util.inspect.custom")` (`SF_PREFIX` +
+/// its string): the `[util.inspect.custom]` hook's key, which a class
+/// method under `INSPECT_CUSTOM_METHOD` also carries.
+pub const INSPECT_CUSTOM_SF: &str = "@@__perry_sf_nodejs.util.inspect.custom";
+
 /// A union of globs, each glob's pieces `p0*p1*...*pn` (`""` where a
 /// substitution stands first or last); one piece is an exact name. Beside
 /// them the free forms (`free`, rule EXCL-KEY): `(E, s)` is every String
@@ -106,6 +114,12 @@ impl KeyShape {
                 numeric: false,
             });
         }
+        if let Expr::SymbolFor(k) = e {
+            return match k.as_ref() {
+                Expr::String(s) => Some(KeyShape::symbol_for(s)),
+                _ => None,
+            };
+        }
         let mut parts = Vec::new();
         if !str_parts(e, &mut parts) {
             return None;
@@ -165,6 +179,22 @@ impl KeyShape {
             except: Vec::new(),
             numeric: false,
         })
+    }
+
+    /// Rule SYMKEY: the key `Symbol.for(s)`, the one registry symbol for
+    /// `s` (ECMA-262 20.4.2.2): the exact name `@@__perry_sf_<s>`
+    /// (`SF_PREFIX`), beside the well-known symbols' `@@__perry_wk_<name>`.
+    /// A symbol, no String: a store under it writes only that symbol-keyed
+    /// property (10.1.9 OrdinarySet), which no String name spells
+    /// (`Model::key_may_name_str`), a global binding read's among them
+    /// (9.1.1.2), while a key of no shape may name it.
+    pub fn symbol_for(s: &str) -> KeyShape {
+        KeyShape {
+            globs: vec![vec![format!("{SF_PREFIX}{s}")]],
+            free: Vec::new(),
+            except: Vec::new(),
+            numeric: false,
+        }
     }
 
     /// Does a glob of the union match `name`?
@@ -535,15 +565,21 @@ impl Model {
             Key::Any(s) => match name {
                 ELEM | NUM_KEY => self.key_shapes[s as usize].may_be_numeric(),
                 n if n.starts_with('#') || n.starts_with('\u{1}') => true,
-                n if n.starts_with(crate::builtins::WK_PREFIX) => self.key_shapes[s as usize]
+                n if n.starts_with(crate::builtins::WK_PREFIX) || n.starts_with(SF_PREFIX) => self.key_shapes[s as usize]
                     .globs
                     .iter()
                     .any(|g| g.len() == 1 && g[0] == n),
                 // The `[util.inspect.custom]` hook is a Symbol-keyed entry
                 // or a class method HIR names `INSPECT_CUSTOM_METHOD` (the
                 // class vtable slot perry-runtime formatting.rs reads); a
-                // String key never installs it.
-                crate::model::INSPECT_CUSTOM_METHOD => false,
+                // String key never installs it. Its key is
+                // `Symbol.for("nodejs.util.inspect.custom")` (node's own
+                // definition, HIR lowers `inspect.custom` to it), so the one
+                // shape naming it is that symbol's (`INSPECT_CUSTOM_SF`).
+                crate::model::INSPECT_CUSTOM_METHOD => self.key_shapes[s as usize]
+                    .globs
+                    .iter()
+                    .any(|g| g.len() == 1 && g[0] == INSPECT_CUSTOM_SF),
                 n => self.key_shapes[s as usize].admits(n),
             },
         }

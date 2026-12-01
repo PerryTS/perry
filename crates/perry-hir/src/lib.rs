@@ -91,7 +91,7 @@ pub use js_transform::{
 pub use lockdown::{audit_module_lockdown, LockdownViolation};
 pub use lower::{
     installs_reflect_metadata, lower_module, lower_module_full,
-    lower_module_full_with_platform_globals, lower_module_with_class_id,
+    lower_module_full_with_browser_context, lower_module_full_with_platform_globals, lower_module_with_class_id,
     lower_module_with_class_id_and_types, lower_module_with_class_id_types_and_seed,
     lower_module_with_class_id_types_seed_and_entry, prepend_reflect_metadata_install,
 };
@@ -117,3 +117,6 @@ pub mod static_dynamic_code;
 // Build-time schema shared with codegen; the runtime producer stays dependency-free.
 #[path = "../../perry-runtime-manifest/src/realm.rs"]
 pub mod realm_manifest;
+/// Browser compilation reads realm globals through the native host.
+pub const NATIVE_FRONTEND_HOST: bool = cfg!(feature = "native-frontend-host");
+pub use lower::native_frontend_host_constructor_name;

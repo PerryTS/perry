@@ -54,6 +54,9 @@ pub(super) fn try_textencoder_decoder(
     call: &ast::CallExpr,
     args: Vec<Expr>,
 ) -> Result<Result<Expr, Vec<Expr>>> {
+    if cfg!(feature = "native-frontend-host") {
+        return Ok(Err(args));
+    }
     // TextEncoder.encode() / TextDecoder.decode() on inline expressions
     // e.g., new TextEncoder().encode("hello"), new TextDecoder().decode(buf)
     if let ast::Callee::Expr(expr) = &call.callee {

@@ -885,7 +885,7 @@ mod tests {
     #[test]
     fn inlines_a_called_arrow_local_and_drops_its_dead_default_guard() {
         let mut stmts = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "exists".into(),
@@ -928,7 +928,7 @@ mod tests {
     #[test]
     fn rewrites_calls_inside_nested_statement_lists() {
         let mut stmts = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "exists".into(),
@@ -973,7 +973,7 @@ mod tests {
     fn follows_copy_aliases_of_the_callback_and_removes_them() {
         const ALIAS: LocalId = 20;
         let mut stmts = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "exists".into(),
@@ -989,7 +989,7 @@ mod tests {
             guard(F, arrow(69, vec![], Expr::Bool(true), false)),
             Stmt::DoWhile {
                 body: vec![
-                    Stmt::Let {
+                    Stmt::Let { lexical: false,
                         byte_offset: 0,
                         id: ALIAS,
                         name: "exists".into(),
@@ -1028,7 +1028,7 @@ mod tests {
     #[test]
     fn a_non_call_use_keeps_the_closure() {
         let mut stmts = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "f".into(),
@@ -1065,7 +1065,7 @@ mod tests {
             });
         }
         let mut stmts = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "f".into(),
@@ -1102,7 +1102,7 @@ mod tests {
         let mut stmts = vec![
             Stmt::PreallocateTdzBoxes(vec![F]),
             Stmt::Expr(earlier),
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "later".into(),
@@ -1122,7 +1122,7 @@ mod tests {
         let mut stmts = vec![
             Stmt::PreallocateTdzBoxes(vec![F]),
             Stmt::Expr(call_local(F, vec![Expr::Integer(1)])),
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "later".into(),
@@ -1141,7 +1141,7 @@ mod tests {
     fn a_non_trivial_argument_or_a_capture_by_a_nested_closure_is_declined() {
         // Non-trivial argument: the arrow would duplicate or reorder effects.
         let mut stmts = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "f".into(),
@@ -1158,7 +1158,7 @@ mod tests {
 
         // Captured by a nested closure that calls it later.
         let mut stmts = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "f".into(),
@@ -1197,7 +1197,7 @@ mod tests {
     #[test]
     fn a_guard_on_a_reassigned_binding_stays() {
         let mut stmts = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "n".into(),
@@ -1224,7 +1224,7 @@ mod tests {
     #[test]
     fn keeps_the_let_when_a_call_has_a_different_arity() {
         let mut stmts = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "e485".into(),
@@ -1244,7 +1244,7 @@ mod tests {
     #[test]
     fn keeps_the_let_when_a_call_passes_fewer_arguments() {
         let mut stmts = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: F,
                 name: "f".into(),
@@ -1261,7 +1261,7 @@ mod tests {
     }
 
     fn let_f(init: Expr) -> Stmt {
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: F,
             name: "f".into(),

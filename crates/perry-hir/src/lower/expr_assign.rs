@@ -200,6 +200,22 @@ fn register_assignment_native_instance(
 }
 
 pub(super) fn lower_assign(ctx: &mut LoweringContext, assign: &ast::AssignExpr) -> Result<Expr> {
+    if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(ident)) = &assign.left {
+        if let Some(id) = ctx
+            .native_completion_locals
+            .get(ident.id.sym.as_ref())
+            .copied()
+        {
+            anyhow::ensure!(
+                assign.op == ast::AssignOp::Assign,
+                "Invalid private completion update"
+            );
+            return Ok(Expr::LocalSet(
+                id,
+                Box::new(lower_expr(ctx, &assign.right)?),
+            ));
+        }
+    }
     // #11797: a compound / logical member assignment used as a value
     // (`(levels[depth++] ??= new Set()).add(x)`) reaches here, not the
     // statement-level hoist below, and lowered its target twice.
@@ -528,6 +544,9 @@ pub(crate) fn lower_ident_assignment(
     value: Box<Expr>,
     byte_offset: u32,
 ) -> Result<Expr> {
+    if let Some(&id) = ctx.native_completion_locals.get(&name) {
+        return Ok(Expr::LocalSet(id, value));
+    }
     let with_envs = ctx.active_with_envs_for_ident(&name);
     if !with_envs.is_empty()
         && !ctx.current_strict
@@ -1523,7 +1542,7 @@ pub(crate) fn hoist_compound_member_assign(
                 _ => Type::Any,
             };
             let id = ctx.fresh_local();
-            stmts.push(Stmt::Let {
+            stmts.push(Stmt::Let { lexical: false,
                 byte_offset: assign.span.lo.0,
                 id,
                 name: format!("__cmpd_{}_{}", tag, id),

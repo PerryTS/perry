@@ -91,9 +91,12 @@ pub fn wasm32_lowering(target_triple: &str) -> bool {
 /// on the LP64 triples and on the wasm32 WASI lowering: they read the arena
 /// cell and write the header words at [`inline_arena_layout`] and the
 /// target's header offsets. Other ILP32 targets keep the runtime allocators
-/// with the rest of their codegen.
+/// with the rest of their codegen. A native frontend host owns the heap: its
+/// allocations go through the host allocator ABI, never the standalone Eden
+/// state (`codegen::helpers::inline_arena_enabled`).
 pub fn inline_births_admitted(target_triple: &str) -> bool {
-    !target_is_ilp32(target_triple) || wasm32_lowering(target_triple)
+    !cfg!(feature = "native-frontend-host")
+        && (!target_is_ilp32(target_triple) || wasm32_lowering(target_triple))
 }
 
 /// `perry_runtime::arena::InlineArenaState` for the target: `repr(C)`

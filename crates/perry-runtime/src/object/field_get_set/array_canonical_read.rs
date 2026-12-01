@@ -1,4 +1,5 @@
 //! Complete named array Get after the caller classifies the receiver.
+use super::accessors::array_prototype_property_value_key;
 use super::*;
 
 pub(super) unsafe fn get(obj: *const ObjectHeader, key: *const crate::StringHeader) -> JSValue {
@@ -58,7 +59,7 @@ pub(super) unsafe fn get(obj: *const ObjectHeader, key: *const crate::StringHead
                         crate::array::js_array_get_f64(arr, index).to_bits(),
                     );
                 }
-                if let Some(v) = array_prototype_property_value(name, obj as usize) {
+                if let Some(v) = array_prototype_property_value_key(key, obj as usize) {
                     return v;
                 }
                 return JSValue::undefined();
@@ -80,7 +81,7 @@ pub(super) unsafe fn get(obj: *const ObjectHeader, key: *const crate::StringHead
             if let Some(v) = crate::array::array_named_property_get(arr, key) {
                 return JSValue::from_bits(v.to_bits());
             }
-            if let Some(v) = array_prototype_property_value(name, obj as usize) {
+            if let Some(v) = array_prototype_property_value_key(key, obj as usize) {
                 return v;
             }
         }

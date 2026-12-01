@@ -1448,6 +1448,8 @@ pub(crate) use intern::{
     is_program_atom, is_property_atom, property_atom, property_atom_from_value, property_atom_hash,
     prune_property_atoms, scan_property_atoms,
 };
+#[cfg(feature = "external-gc")]
+pub(crate) use intern::{native_program_atom_directory_is_empty, reset_native_program_atom_directory};
 pub(crate) use intern::{
     key_first_atom, key_word_atom, key_word_atom_indexed, short_key_atom, short_key_atom_indexed,
     KEY_WORD_MIN,

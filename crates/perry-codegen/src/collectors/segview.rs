@@ -979,7 +979,7 @@ fn extern_call(name: &str, args: Vec<Expr>) -> Expr {
 }
 
 fn let_any(id: u32, name: &str, init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0, /*HPOS*/
         id,
         name: name.to_string(),
@@ -1156,7 +1156,7 @@ fn rewrite_site(list: &mut Vec<Stmt>, i: usize, site: &SegmentForOfSite, fresh: 
                     // The segment is never materialised on the accepted path:
                     // `O` is bound only for the decline arm, and every use is
                     // guarded, so on acceptance it is undefined and never read.
-                    let bind = Stmt::Let {
+                    let bind = Stmt::Let { lexical: false,
                         byte_offset: 0, /*HPOS*/
                         id: seg_id,
                         name: seg_name,
@@ -1178,7 +1178,7 @@ fn rewrite_site(list: &mut Vec<Stmt>, i: usize, site: &SegmentForOfSite, fresh: 
                     }
                 }
                 None => {
-                    let bind = Stmt::Let {
+                    let bind = Stmt::Let { lexical: false,
                         byte_offset: 0, /*HPOS*/
                         id: seg_id,
                         name: seg_name,

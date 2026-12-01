@@ -16,7 +16,7 @@ fn fixture(mask: i64) -> Module {
     y.name = "y".into();
     m.classes[0].fields.push(y);
     m.classes[0].constructor = Some(assigning_ctor(&m.classes[0].fields));
-    m.init[0] = Stmt::Let {
+    m.init[0] = Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 1,
         name: "rows".into(),
@@ -46,7 +46,7 @@ fn fixture(mask: i64) -> Module {
         panic!("loop")
     };
     *body = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 10,
             name: "row".into(),
@@ -75,7 +75,7 @@ fn fixture(mask: i64) -> Module {
     ];
     m.init.insert(
         1,
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 11,
             name: "sum".into(),

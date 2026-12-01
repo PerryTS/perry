@@ -201,7 +201,7 @@ fn early_read_vars(
         {
             if !facts.lexical_ids.contains(id) {
                 decl.entry(*id).or_insert_with(|| {
-                    let placeholder = Stmt::Let {
+                    let placeholder = Stmt::Let { lexical: false,
                         byte_offset: 0, /*HPOS*/
                         id: *id,
                         name: name.clone(),

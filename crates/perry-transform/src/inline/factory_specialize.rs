@@ -18,7 +18,7 @@ struct CurriedFactoryTarget {
     inner_param_ids: Vec<LocalId>,
 }
 
-pub fn specialize_captured_class_factories(module: &mut Module) {
+pub(super) fn specialize_captured_class_factories(module: &mut Module, next_class_id: &mut u32) {
     // Build maps of class-returning factory functions. We specialize only
     // factories whose returned class reads factory params through synthesized
     // capture ctor params or a dynamic `extends` expression.
@@ -264,6 +264,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
         new_classes: &mut Vec<Class>,
         next_class_counter: &mut usize,
         next_local_id: &mut LocalId,
+        next_class_id: &mut u32,
         base_class_counter_seed: &str,
     ) {
         for stmt in stmts.iter_mut() {
@@ -277,6 +278,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                         new_classes,
                         next_class_counter,
                         next_local_id,
+                        next_class_id,
                         base_class_counter_seed,
                     );
                 }
@@ -289,6 +291,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                         new_classes,
                         next_class_counter,
                         next_local_id,
+                        next_class_id,
                         base_class_counter_seed,
                     );
                 }
@@ -305,6 +308,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                         new_classes,
                         next_class_counter,
                         next_local_id,
+                        next_class_id,
                         base_class_counter_seed,
                     );
                     visit_stmts(
@@ -315,6 +319,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                         new_classes,
                         next_class_counter,
                         next_local_id,
+                        next_class_id,
                         base_class_counter_seed,
                     );
                     if let Some(eb) = else_branch {
@@ -326,6 +331,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                             new_classes,
                             next_class_counter,
                             next_local_id,
+                            next_class_id,
                             base_class_counter_seed,
                         );
                     }
@@ -339,6 +345,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                         new_classes,
                         next_class_counter,
                         next_local_id,
+                        next_class_id,
                         base_class_counter_seed,
                     );
                     visit_stmts(
@@ -349,6 +356,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                         new_classes,
                         next_class_counter,
                         next_local_id,
+                        next_class_id,
                         base_class_counter_seed,
                     );
                 }
@@ -368,6 +376,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                             new_classes,
                             next_class_counter,
                             next_local_id,
+                            next_class_id,
                             base_class_counter_seed,
                         );
                         if tmp.len() == 1 {
@@ -383,6 +392,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                             new_classes,
                             next_class_counter,
                             next_local_id,
+                            next_class_id,
                             base_class_counter_seed,
                         );
                     }
@@ -395,6 +405,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                             new_classes,
                             next_class_counter,
                             next_local_id,
+                            next_class_id,
                             base_class_counter_seed,
                         );
                     }
@@ -406,6 +417,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                         new_classes,
                         next_class_counter,
                         next_local_id,
+                        next_class_id,
                         base_class_counter_seed,
                     );
                 }
@@ -423,6 +435,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                         new_classes,
                         next_class_counter,
                         next_local_id,
+                        next_class_id,
                         base_class_counter_seed,
                     );
                     if let Some(c) = catch {
@@ -434,6 +447,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                             new_classes,
                             next_class_counter,
                             next_local_id,
+                            next_class_id,
                             base_class_counter_seed,
                         );
                     }
@@ -446,6 +460,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                             new_classes,
                             next_class_counter,
                             next_local_id,
+                            next_class_id,
                             base_class_counter_seed,
                         );
                     }
@@ -463,6 +478,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                         new_classes,
                         next_class_counter,
                         next_local_id,
+                        next_class_id,
                         base_class_counter_seed,
                     );
                     for case in cases {
@@ -475,6 +491,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                                 new_classes,
                                 next_class_counter,
                                 next_local_id,
+                                next_class_id,
                                 base_class_counter_seed,
                             );
                         }
@@ -486,6 +503,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                             new_classes,
                             next_class_counter,
                             next_local_id,
+                            next_class_id,
                             base_class_counter_seed,
                         );
                     }
@@ -500,6 +518,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                         new_classes,
                         next_class_counter,
                         next_local_id,
+                        next_class_id,
                         base_class_counter_seed,
                     );
                     if tmp.len() == 1 {
@@ -523,6 +542,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
         new_classes: &mut Vec<Class>,
         next_class_counter: &mut usize,
         next_local_id: &mut LocalId,
+        next_class_id: &mut u32,
         base_class_counter_seed: &str,
     ) {
         // First, recurse so deeply-nested calls are rewritten bottom-up. We
@@ -540,6 +560,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                     new_classes,
                     next_class_counter,
                     next_local_id,
+                    next_class_id,
                     base_class_counter_seed,
                 );
                 for a in args.iter_mut() {
@@ -551,6 +572,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                         new_classes,
                         next_class_counter,
                         next_local_id,
+                        next_class_id,
                         base_class_counter_seed,
                     );
                 }
@@ -566,6 +588,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                     new_classes,
                     next_class_counter,
                     next_local_id,
+                    next_class_id,
                     base_class_counter_seed,
                 );
                 rewrite_call_init(
@@ -576,6 +599,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                     new_classes,
                     next_class_counter,
                     next_local_id,
+                    next_class_id,
                     base_class_counter_seed,
                 );
             }
@@ -588,6 +612,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                     new_classes,
                     next_class_counter,
                     next_local_id,
+                    next_class_id,
                     base_class_counter_seed,
                 );
             }
@@ -605,6 +630,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                     new_classes,
                     next_class_counter,
                     next_local_id,
+                    next_class_id,
                     base_class_counter_seed,
                 );
                 rewrite_call_init(
@@ -615,6 +641,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                     new_classes,
                     next_class_counter,
                     next_local_id,
+                    next_class_id,
                     base_class_counter_seed,
                 );
                 rewrite_call_init(
@@ -625,6 +652,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                     new_classes,
                     next_class_counter,
                     next_local_id,
+                    next_class_id,
                     base_class_counter_seed,
                 );
             }
@@ -638,6 +666,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                         new_classes,
                         next_class_counter,
                         next_local_id,
+                        next_class_id,
                         base_class_counter_seed,
                     );
                 }
@@ -651,6 +680,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                     new_classes,
                     next_class_counter,
                     next_local_id,
+                    next_class_id,
                     base_class_counter_seed,
                 );
             }
@@ -667,6 +697,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                     new_classes,
                     next_class_counter,
                     next_local_id,
+                    next_class_id,
                     base_class_counter_seed,
                 );
                 rewrite_call_init(
@@ -677,6 +708,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                     new_classes,
                     next_class_counter,
                     next_local_id,
+                    next_class_id,
                     base_class_counter_seed,
                 );
             }
@@ -690,6 +722,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                         new_classes,
                         next_class_counter,
                         next_local_id,
+                        next_class_id,
                         base_class_counter_seed,
                     );
                 }
@@ -703,6 +736,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                     new_classes,
                     next_class_counter,
                     next_local_id,
+                    next_class_id,
                     base_class_counter_seed,
                 );
             }
@@ -715,6 +749,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                     new_classes,
                     next_class_counter,
                     next_local_id,
+                    next_class_id,
                     base_class_counter_seed,
                 );
                 rewrite_call_init(
@@ -725,6 +760,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                     new_classes,
                     next_class_counter,
                     next_local_id,
+                    next_class_id,
                     base_class_counter_seed,
                 );
             }
@@ -770,6 +806,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                     new_classes,
                     next_class_counter,
                     next_local_id,
+                    next_class_id,
                     base_class_counter_seed,
                 ) {
                     return;
@@ -802,6 +839,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
             new_classes,
             next_class_counter,
             next_local_id,
+            next_class_id,
             base_class_counter_seed,
         );
     }
@@ -815,6 +853,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
         new_classes: &mut Vec<Class>,
         next_class_counter: &mut usize,
         next_local_id: &mut LocalId,
+        next_class_id: &mut u32,
         base_class_counter_seed: &str,
     ) -> bool {
         let Some(class) = classes.iter().find(|c| c.name == target_name) else {
@@ -991,14 +1030,15 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
         // template (`Serializable(Greetable(Base))` and `Serializable(Mid)` both
         // clone `__anon_class_N`) — the distinct classes then share one registry
         // slot, last-writer-wins on the constructor/parent edge, and a two-level
-        // dynamic mixin chain loses its intermediate parent (#6356). Ids past
-        // the current max are free: codegen derives its imported-class fallback
-        // range from the post-specialization max, and static parent edges are
-        // resolved by NAME, so only the numeric id has to be unique here. Later
+        // dynamic mixin chain loses its intermediate parent (#6356). The
+        // program allocator also reserves IDs in other modules and pending
+        // lowered modules; a module-local maximum cannot establish ownership. Later
         // clones referencing this one as a static parent (see the `extends`
         // lookup above) read the id assigned here, so assign before pushing.
-        let base_class_id = classes.iter().map(|c| c.id).max().unwrap_or(0) + 1;
-        cloned.id = base_class_id + new_classes.len() as u32;
+        cloned.id = *next_class_id;
+        *next_class_id = next_class_id
+            .checked_add(1)
+            .expect("class identity overflow");
         new_classes.push(cloned);
         // Replace the Call with `ClassRef(cloned_name)`. The Let's init is
         // now a plain ClassRef — the regular inliner won't touch it and
@@ -1034,6 +1074,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
         &mut new_classes,
         &mut next_class_counter,
         next_local_id,
+        next_class_id,
         "init",
     );
     // Dynamic parent registration with a now-static class result: after
@@ -1087,6 +1128,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
             &mut new_classes,
             &mut next_class_counter,
             next_local_id,
+            next_class_id,
             &format!("fn{}", fi),
         );
     }
@@ -1101,6 +1143,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                 &mut new_classes,
                 &mut next_class_counter,
                 next_local_id,
+                next_class_id,
                 &format!("c{}ctor", ci),
             );
         }
@@ -1113,6 +1156,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                 &mut new_classes,
                 &mut next_class_counter,
                 next_local_id,
+                next_class_id,
                 &format!("c{}m{}", ci, mi),
             );
         }
@@ -1125,6 +1169,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                 &mut new_classes,
                 &mut next_class_counter,
                 next_local_id,
+                next_class_id,
                 &format!("c{}g{}", ci, gi),
             );
         }
@@ -1137,6 +1182,7 @@ pub fn specialize_captured_class_factories(module: &mut Module) {
                 &mut new_classes,
                 &mut next_class_counter,
                 next_local_id,
+                next_class_id,
                 &format!("c{}s{}", ci, si),
             );
         }

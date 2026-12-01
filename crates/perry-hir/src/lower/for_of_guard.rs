@@ -146,7 +146,7 @@ pub(crate) fn admitted_typed_array_holder(
     let id = ctx.fresh_local();
     let name = format!("{TEMP_PREFIX}ta_{id}");
     ctx.locals.push((name.clone(), id, Type::Any));
-    out.push(Stmt::Let {
+    out.push(Stmt::Let { lexical: false,
         byte_offset,
         id,
         name,
@@ -274,7 +274,7 @@ fn source_for_of(
         let source_name = format!("{TEMP_PREFIX}src_{source}");
         ctx.locals
             .push((source_name.clone(), source, source_ty.clone()));
-        out.push(Stmt::Let {
+        out.push(Stmt::Let { lexical: false,
             byte_offset: stmt.span.lo.0,
             id: source,
             name: source_name.clone(),
@@ -334,7 +334,7 @@ fn source_for_of(
         let body = lower_body_stmt(ctx, &stmt.body);
         ctx.pop_block_scope(body_scope);
         let body = body?;
-        let mut loop_body = vec![Stmt::Let {
+        let mut loop_body = vec![Stmt::Let { lexical: false,
             byte_offset: stmt.span.lo.0,
             id: x,
             name,
@@ -350,7 +350,7 @@ fn source_for_of(
         }];
         loop_body.extend(body);
         let counted = Stmt::For {
-            init: Some(Box::new(Stmt::Let {
+            init: Some(Box::new(Stmt::Let { lexical: false,
                 byte_offset: stmt.span.lo.0,
                 id: counter,
                 name: counter_name,
@@ -385,7 +385,7 @@ fn source_for_of(
             let any = ctx.fresh_local();
             protocol_source = format!("{TEMP_PREFIX}any_{any}");
             ctx.locals.push((protocol_source.clone(), any, Type::Any));
-            protocol.push(Stmt::Let {
+            protocol.push(Stmt::Let { lexical: false,
                 byte_offset: stmt.span.lo.0,
                 id: any,
                 name: protocol_source.clone(),
@@ -438,7 +438,7 @@ fn source_for_of(
             vec![counted]
         } else {
             vec![
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: stmt.span.lo.0,
                     id: array,
                     name: array_name,
@@ -568,7 +568,7 @@ fn literal_for_of(
             let id = ctx.fresh_local();
             let name = format!("{TEMP_PREFIX}{id}");
             ctx.locals.push((name.clone(), id, Type::Any));
-            out.push(Stmt::Let {
+            out.push(Stmt::Let { lexical: false,
                 byte_offset: stmt.span.lo.0,
                 id,
                 name: name.clone(),
@@ -607,7 +607,7 @@ fn literal_for_of(
                 else_expr: Box::new(select),
             };
         }
-        let mut loop_body = vec![Stmt::Let {
+        let mut loop_body = vec![Stmt::Let { lexical: false,
             byte_offset: stmt.span.lo.0,
             id: x,
             name,
@@ -617,7 +617,7 @@ fn literal_for_of(
         }];
         loop_body.extend(body);
         let counted = Stmt::For {
-            init: Some(Box::new(Stmt::Let {
+            init: Some(Box::new(Stmt::Let { lexical: false,
                 byte_offset: stmt.span.lo.0,
                 id: counter,
                 name: counter_name,

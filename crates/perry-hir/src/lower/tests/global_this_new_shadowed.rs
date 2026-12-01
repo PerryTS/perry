@@ -19,6 +19,7 @@ fn global_property_construct(name: &str) -> String {
     )
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 /// The issue's shape: an import, a class, a function and a local each shadow a
 /// global constructor with no dedicated intrinsic HIR node. Each used to lower
 /// to a by-name construct (`New { class_name }` / `FuncRef` / `LocalGet`) that
@@ -61,6 +62,7 @@ fn shadowed_global_constructor_reads_the_global_property() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 /// Guards the other side: unrelated builtins keep their existing intrinsic
 /// route, while Map reads the global constructor value for both spellings.
 #[test]
