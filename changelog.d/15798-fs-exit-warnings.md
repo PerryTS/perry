@@ -1,1 +1,1 @@
-Internal: the exit path of deferred file writes drops a redundant unsafe block and reads its captures through the handle's scoped accessor (#15683).
+Internal: deferred file writes drop a redundant unsafe block where a write's mode option is checked (on submission), and read their captures through the handle's scoped accessor at exit (#15683).
