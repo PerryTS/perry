@@ -3397,6 +3397,11 @@ pub struct Model {
     /// as receiver (7.3.2 GetV of a method call), one node per (token,
     /// key) (`Model::member_value`): it does not depend on the call.
     pub member_values: FxHashMap<(Tok, Key), NodeId>,
+    /// F3: the receiver node of a native body whose work depends on the
+    /// receiver only through the tokens it holds, one per (call, body)
+    /// (`Model::native_recv`); each receiver the call runs with adds its
+    /// token to it.
+    pub native_recvs: FxHashMap<(CallId, &'static str), NodeId>,
     /// GLOBK G2: the global object's fields under String keys the solver
     /// cannot name: what the program stores there under a key proven a
     /// String (ECMA-262 7.1.19, 10.1.9), one field per key shape (0: any

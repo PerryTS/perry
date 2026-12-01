@@ -31,6 +31,22 @@ impl Model {
     /// neither the call nor its run; `bind_via` binds each call's own
     /// `this` and result to it). A node per call held the same set once
     /// per method call site and receiver.
+    /// F3: the receiver node `label` of a native body for `call`, one per
+    /// (call, body), and whether this run made it. A body that only loads
+    /// from its receiver (`Object.prototype.toString`'s `@@toStringTag`
+    /// read, 20.1.3.6 step 15) makes its loads once on that node; each
+    /// receiver token the call runs with is added to it (the split
+    /// `bind_via` makes for program functions: one body per call, the
+    /// receivers flowing in), instead of fresh nodes per receiver.
+    pub(crate) fn native_recv(&mut self, call: CallId, label: &'static str) -> (NodeId, bool) {
+        if let Some(&n) = self.native_recvs.get(&(call, label)) {
+            return (n, false);
+        }
+        let n = self.node_l(label);
+        self.native_recvs.insert((call, label), n);
+        (n, true)
+    }
+
     pub(crate) fn member_value(&mut self, t: Tok, key: Key) -> NodeId {
         if let Some(&n) = self.member_values.get(&(t, key)) {
             return n;
