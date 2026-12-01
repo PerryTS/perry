@@ -950,8 +950,15 @@ fn detect_optional_feature_usage_with_capabilities(
         ctx.native_module_imports.insert("stream/web".to_string());
     }
 
+    // A native-browser program runs in the host's realm: fetch, Headers,
+    // Request, Response, Blob, File and FormData are the window's own members
+    // (native-host lowering reads and constructs them through the realm), and
+    // the embedder links perry-runtime only. Their use there selects no
+    // perry-stdlib `web-fetch`; Perry's fetch exists only in Perry's realm.
+    let fetch_is_perrys = ctx.native_browser_code_type.is_none();
+
     // Detect fetch() usage — js_fetch_with_options lives in perry-stdlib
-    if hir_module.uses_fetch {
+    if hir_module.uses_fetch && fetch_is_perrys {
         ctx.needs_stdlib = true;
         ctx.uses_fetch = true;
     }
@@ -968,7 +975,7 @@ fn detect_optional_feature_usage_with_capabilities(
     // fetch web-platform constructors + the dedicated fetch call variants. Over-
     // matching only over-links `web-fetch` (a size cost); the rule is zero false
     // negatives.
-    if !ctx.uses_fetch {
+    if !ctx.uses_fetch && fetch_is_perrys {
         if hir_debug.contains("class_name: \"Headers\"")
             || hir_debug.contains("class_name: \"Request\"")
             || hir_debug.contains("class_name: \"Response\"")
@@ -1643,6 +1650,30 @@ mod tests {
             "console.log(Math.max(1, 2), Math.cos(0), Math.PI);",
         ] {
             assert!(!detect_for_source(source).uses_global_math, "{source}");
+        }
+    }
+
+    #[test]
+    fn native_browser_fetch_family_selects_no_stdlib() {
+        for source in [
+            "export const F = globalThis.fetch;",
+            "export function f(u: string) { return fetch(u); }",
+            "export function h() { return new Headers(); }",
+            "class C { static make() { return class extends C { r() { return new Response(\"x\"); } }; } } export { C };",
+        ] {
+            let ast = perry_parser::parse_typescript(source, "entry.ts").expect("parse");
+            let hir = perry_hir::lower_module(&ast, "entry", "/tmp/feature-detect/entry.ts")
+                .expect("lower");
+            // Perry's realm (the node/native targets): the fetch family is
+            // perry-stdlib's `web-fetch`.
+            let perry = detect_for_source(source);
+            assert!(perry.uses_fetch && perry.needs_stdlib, "{source}");
+            // The native-browser target: the same uses are the host realm's.
+            let mut ctx =
+                crate::commands::compile::CompilationContext::new(std::path::PathBuf::from("/tmp"));
+            ctx.native_browser_code_type = Some(perry_hir::BrowserCodeType::Module);
+            super::detect_optional_feature_usage(&mut ctx, &hir);
+            assert!(!ctx.uses_fetch && !ctx.needs_stdlib, "{source}");
         }
     }
 

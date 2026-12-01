@@ -501,6 +501,34 @@ pub fn run_with_parse_cache(
             }
         }
     }
+    // The native-browser embedder links perry-runtime and this program's
+    // objects only; perry-stdlib is not in its link set. What a native-browser
+    // program needs from the Web platform is the realm's (feature detection
+    // selects nothing for it), so a stdlib requirement that remains here is a
+    // call into an archive the target cannot link: reject it now, naming what
+    // needs it, instead of leaving undefined symbols for the embedder's link.
+    if ctx.native_browser_code_type.is_some() && ctx.needs_stdlib {
+        let mut needs: Vec<String> = ctx
+            .native_module_imports
+            .iter()
+            .map(|module| format!("module `{module}`"))
+            .collect();
+        for owner in program_providers.iter() {
+            if let perry_codegen::ext_registry::OwnerKind::Stdlib { feature } = owner {
+                needs.push(format!("stdlib provider {feature:?}"));
+            }
+        }
+        needs.sort();
+        needs.dedup();
+        bail!(
+            "--native-browser-code-type links no perry-stdlib, but this program needs it ({})",
+            if needs.is_empty() {
+                "a stdlib runtime feature".to_string()
+            } else {
+                needs.join(", ")
+            }
+        );
+    }
     let program_providers = std::sync::Arc::new(program_providers);
     // A module the program links without importing it (`net` for a program
     // that reaches `child_process`, whose stdio pipes are net sockets:
