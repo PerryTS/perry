@@ -216,3 +216,42 @@ fn c3_unrooted_prototype_collection_clears_the_stable_cell() {
         "dead prototype word survived a full collection"
     );
 }
+
+/// A chain desc's string keys are atoms, and a minor moves a young one: the
+/// entry must name the atom where the holder's own list finds it.
+#[test]
+fn a_chain_desc_string_key_follows_its_atom_through_a_minor() {
+    use crate::object::layout_probe::chain_glue as g;
+    let _guard = crate::gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _forced = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    crate::gc::register_runtime_handle_root_scanner_for_tests();
+    crate::gc::gc_register_mutable_root_scanner(crate::object::scan_object_cache_roots_mut);
+    crate::gc::gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);
+    crate::gc::gc_register_mutable_root_scanner(crate::object::scan_transition_cache_roots_mut);
+    crate::gc::gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
+    crate::gc::gc_register_mutable_root_scanner(crate::string::scan_property_atoms);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let proto = scope.root_raw_mut_ptr(js_object_alloc(0, 2));
+    let text = b"chain_desc_string_key_moves";
+    let key = unsafe { crate::string::property_atom_from_bytes(text) };
+    proto.with_mut_ptr(|p: *mut ObjectHeader| {
+        crate::object::js_object_set_field_by_name(p, key, 1.0);
+        unsafe { crate::object::proto_validity::mark_object_as_prototype(p as usize) };
+    });
+    let before = proto.with_mut_ptr(|p: *mut ObjectHeader| unsafe { g::test_fresh_own_keys(p) });
+    assert_eq!((before.0, before.1.len()), (0, 1), "the node is listed");
+    let (old_key, hash) = before.1[0];
+    assert!(
+        proto.with_mut_ptr(|p: *mut ObjectHeader| unsafe { g::test_desc_holds(p, old_key, hash) })
+    );
+    let _ = crate::gc::gc_collect_minor();
+    let after = proto.with_mut_ptr(|p: *mut ObjectHeader| unsafe { g::test_fresh_own_keys(p) });
+    assert_eq!((after.0, after.1.len()), (0, 1), "the node is still listed");
+    let (new_key, _) = after.1[0];
+    assert_ne!(new_key, old_key, "the minor moved the atom");
+    assert!(
+        proto.with_mut_ptr(|p: *mut ObjectHeader| unsafe { g::test_desc_holds(p, new_key, hash) }),
+        "the desc names the atom's old address"
+    );
+}

@@ -798,8 +798,8 @@ pub(super) unsafe fn has(
 
 /// GC: every node's `obj` word and every key word of its desc, rewritten like
 /// the shape identity words. A desc copies its keys from the holders' lists;
-/// a symbol key is a heap pointer that moves with its symbol (its hash, the
-/// symbol id, does not, so the entry keeps its bucket).
+/// a string atom or symbol key is a heap pointer that moves with its cell (its
+/// hash, of the text or the symbol id, does not, so the entry keeps its bucket).
 pub(crate) unsafe fn for_each_node_word(mut f: impl FnMut(*mut u64)) {
     let mut n = ALL.with(|a| a.get());
     while !n.is_null() {
