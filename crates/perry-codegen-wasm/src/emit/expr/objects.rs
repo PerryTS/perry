@@ -52,11 +52,11 @@ pub(in crate::emit) fn reflection_bridge(expr: &Expr) -> Option<(&'static str, V
         Expr::ProxyHas { proxy, key } => ("reflect_has", vec![proxy, key]),
         Expr::ProxyDelete { proxy, key } => ("proxy_delete", vec![proxy, key]),
         Expr::ProxyApply { proxy, args } => (
-            "closure_call_n",
+            "proxy_apply",
             std::iter::once(&**proxy).chain(args).collect(),
         ),
         Expr::ProxyConstruct { proxy, args } => (
-            "new_dynamic",
+            "proxy_construct",
             std::iter::once(&**proxy).chain(args).collect(),
         ),
         _ => return None,

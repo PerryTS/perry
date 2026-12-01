@@ -319,13 +319,24 @@ impl<'a> FuncEmitCtx<'a> {
                             func.instruction(&Instruction::I64Const(TAG_UNDEFINED as i64));
                         }
                     }
-                    // `p.m(args)` on a proxy binding: the receiver is the proxy.
+                    // `p.m(args)` on a proxy binding: the receiver is the proxy, and its
+                    // `get` trap runs before the arguments are evaluated.
                     Expr::ProxyGet { proxy, key } => {
-                        self.emit_frame_begin(func, 3);
+                        self.emit_frame_begin(func, 2);
+                        self.emit_frame_begin(func, 2);
                         self.emit_store_arg(func, 0, proxy);
                         self.emit_store_arg(func, 1, key);
-                        self.emit_store_arg(func, 2, &Expr::Array(args.to_vec(), None));
-                        self.emit_memcall(func, "method_call_spread", 3);
+                        self.emit_memcall(func, "method_ref", 2);
+                        func.instruction(&Instruction::LocalSet(self.temp_store_local));
+                        self.emit_slot_addr(func, 0);
+                        func.instruction(&Instruction::LocalGet(self.temp_store_local));
+                        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
+                            offset: 0,
+                            align: 3,
+                            memory_index: 0,
+                        }));
+                        self.emit_store_arg(func, 1, &Expr::Array(args.to_vec(), None));
+                        self.emit_memcall(func, "method_ref_call", 2);
                     }
                     _ => {
                         // Dynamic call via closure bridge: callee, then args, via mem_call

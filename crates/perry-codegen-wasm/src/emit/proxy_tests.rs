@@ -134,3 +134,183 @@ inAsync();
         "function 1 6 7 8 1 1,2\nfunction 20 20,30\n9\nfunction 3 6 9\n4 4 true\nasync 2 2"
     );
 }
+
+// The names a closure keeps its bookkeeping under are ordinary keys to a proxy's traps, and
+// stay hidden behind the proxy of a function.
+#[test]
+fn a_proxy_sees_the_runtime_bookkeeping_names() {
+    assert_eq!(
+        run_web_source(
+            r#"
+const log: string[] = [];
+const all: any = new Proxy({} as any, { has: (_t: any, k: any) => { log.push(String(k)); return true; }, get: (_t: any, k: any) => "got " + String(k) });
+console.log("funcIdx" in all, Reflect.has(all, "captures"), Reflect.get(all, "funcIdx"), log.join(" "));
+const child: any = Object.create(all);
+console.log(Reflect.has(child, "captures"), Reflect.get(child, "funcIdx"));
+const fn: any = new Proxy(function () {}, {});
+class C { m() {} }
+const method: any = new Proxy((C.prototype as any).m, {});
+console.log("funcIdx" in fn, Reflect.get(fn, "captures"), Reflect.has(method, "funcIdx"), Reflect.get(method, "funcIdx"));
+"#
+        ),
+        "true true got funcIdx funcIdx captures\ntrue got funcIdx\nfalse undefined false undefined"
+    );
+}
+
+// A proxy calls and constructs only if its target does, whatever traps its handler has.
+#[test]
+fn calling_a_proxy_of_a_plain_object_throws() {
+    assert_eq!(
+        run_web_source(
+            r#"
+const p: any = new Proxy({} as any, { apply: () => 1, construct: () => ({}) });
+const f: any = new Proxy((x: number) => x, {});
+const attempts: any[] = [() => p(), () => p(1, 2, 3, 4), () => new p(), () => new f(1)];
+for (const run of attempts) {
+  try { run(); console.log("no throw"); } catch (e: any) { console.log(e instanceof TypeError); }
+}
+async function inAsync(): Promise<void> {
+  const q: any = new Proxy({} as any, {});
+  try { q(); console.log("no throw"); } catch (e: any) { console.log("async", e instanceof TypeError); }
+}
+inAsync();
+"#
+        ),
+        "true\ntrue\ntrue\ntrue\nasync true"
+    );
+}
+
+// Construction without a trap reads the instance's prototype through the proxy.
+#[test]
+fn a_proxy_constructs_with_itself_as_new_target() {
+    assert_eq!(
+        run_web_source(
+            r#"
+const other = { tag: "other" };
+const over = (t: any, proto: any): any => new Proxy(t, { get: (x: any, k: any) => k === "prototype" ? proto : x[k] });
+function F() {}
+F.prototype.tag = "F";
+const FP: any = new Proxy(F as any, {});
+const Over = over(F, other);
+const Nested = over(FP, other);
+const Bound = over((F as any).bind(null), other);
+const Prim = over(F, 5);
+console.log(new FP().tag, new Over().tag, new Nested().tag, new Bound().tag, Object.getPrototypeOf(new Prim()) === Object.prototype);
+const D = over(Date, other);
+try { new D(0); console.log("no throw"); } catch (e: any) { console.log(e instanceof TypeError); }
+class C { z = 7; }
+const K: any = new Proxy(C, {});
+const M: any = new Proxy(Map, {});
+console.log(new K().z, new K() instanceof C, new M([[1, 2]]).get(1));
+"#
+        ),
+        "F other other other true\ntrue\n7 true 2"
+    );
+}
+
+// An accessor of the function runs with the receiver of the read or write as `this`.
+#[test]
+fn a_function_proxy_passes_its_receiver_on() {
+    assert_eq!(
+        run_web_source(
+            r#"
+const fn: any = function (x: number) { return x; };
+let setter: any;
+Object.defineProperty(fn, "self", { get(this: any) { return this; }, configurable: true });
+Object.defineProperty(fn, "store", { set(this: any, _v: any) { setter = this; }, configurable: true });
+const p: any = new Proxy(fn, {});
+const child: any = Object.create(p);
+p.store = 1;
+console.log(p.self === p, child.self === child, setter === p, Reflect.get(p, "self", child) === child);
+child.own = 1;
+p.mine = 2;
+console.log(Object.hasOwn(child, "own"), Object.hasOwn(fn, "own"), fn.mine, p.mine);
+console.log(Reflect.set(p, "via", 3, child), Object.hasOwn(child, "via"), Object.hasOwn(fn, "via"));
+console.log(p.name, p.length, p.call(null, 4));
+"#
+        ),
+        "true true true true\ntrue false 2 2\ntrue true false\nfn 1 4"
+    );
+}
+
+// A non-configurable property of a proxied closure is defined and reported as one.
+#[test]
+fn a_function_proxy_has_non_configurable_properties() {
+    assert_eq!(
+        run_web_source(
+            r#"
+const fn: any = function () {};
+const p: any = new Proxy(fn, {});
+Object.defineProperty(p, "x", { value: 1, configurable: false });
+Object.defineProperty(p, "acc", { get: () => 8, configurable: false });
+Object.defineProperty(fn, "y", { value: 2, writable: true, configurable: false });
+console.log(p.x, fn.x, p.acc, JSON.stringify(Object.getOwnPropertyDescriptor(p, "x")));
+p.y = 3;
+fn.y = 4;
+console.log(p.y, JSON.stringify(Object.getOwnPropertyDescriptor(p, "y")));
+Object.defineProperty(fn, "y", { writable: false });
+console.log(Reflect.set(p, "y", 5), Reflect.defineProperty(p, "x", { value: 9 }), Reflect.deleteProperty(p, "x"), p.y, p.x);
+console.log(Reflect.ownKeys(p).filter((k: any) => ["x", "acc", "y"].includes(k)).join(" "));
+const t: any = new Proxy(function () {}, {
+  defineProperty: (f: any, k: any, d: any) => Reflect.defineProperty(f, k, d),
+  getOwnPropertyDescriptor: (f: any, k: any) => Reflect.getOwnPropertyDescriptor(f, k),
+});
+Object.defineProperty(t, "z", { value: 6, configurable: false });
+console.log(t.z, JSON.stringify(Object.getOwnPropertyDescriptor(t, "z")));
+"#
+        ),
+        "1 1 8 {\"value\":1,\"writable\":false,\"enumerable\":false,\"configurable\":false}\n4 {\"value\":4,\"writable\":true,\"enumerable\":false,\"configurable\":false}\nfalse false false 4 1\nx acc y\n6 {\"value\":6,\"writable\":false,\"enumerable\":false,\"configurable\":false}"
+    );
+}
+
+// `instanceof` and a class's `Symbol.hasInstance` run the `getPrototypeOf` trap, and no `get`.
+#[test]
+fn instanceof_starts_at_the_prototype_of_a_proxy() {
+    assert_eq!(
+        run_web_source(
+            r#"
+class C {}
+class D extends C {}
+class O {}
+const p: any = new Proxy(new D(), {});
+const H = (K: any, v: any) => K[Symbol.hasInstance](v);
+console.log(p instanceof D, p instanceof C, p instanceof O, H(C, p), H(D, p), H(O, p), H(C, new Proxy(p, {})));
+function make() { class L {} return { make: () => new L() as any, is: (v: any) => v instanceof L, L: L as any }; }
+const a = make(), b = make();
+const l: any = new Proxy(a.make(), {});
+console.log(a.is(l), b.is(l), H(a.L, l), H(b.L, l));
+const lie: any = new Proxy(new C(), { getPrototypeOf: () => O.prototype });
+console.log(lie instanceof C, lie instanceof O, H(C, lie), H(O, lie));
+const log: string[] = [];
+const t: any = new Proxy(a.make(), { get: () => { log.push("get"); return 1; }, getPrototypeOf: (x: any) => { log.push("proto"); return Reflect.getPrototypeOf(x); } });
+console.log(a.is(t), H(a.L, t), b.is(t), log.join(" "));
+console.log(new Proxy(Object.create(null), {}) instanceof C, new Proxy([], {}) instanceof Array);
+"#
+        ),
+        "true true false true true false true\ntrue false true false\nfalse true false true\ntrue true false proto proto proto\nfalse true"
+    );
+}
+
+// `p.m(args)` reads `m`, then evaluates the arguments, then calls it.
+#[test]
+fn a_proxy_method_is_read_before_its_arguments() {
+    assert_eq!(
+        run_web_source(
+            r#"
+const log: string[] = [];
+const t: any = { m(this: any, v: any) { log.push("call"); return this === p ? "old" + v : "?"; } };
+const p: any = new Proxy(t, { get: (x: any, k: any) => { log.push("get " + String(k)); return x[k]; } });
+const swap = (): number => { log.push("arg"); t.m = () => "new"; return 1; };
+console.log(p.m(swap()), log.join(" "));
+const { proxy, revoke } = Proxy.revocable({ m: (v: any) => "ran" + v } as any, {});
+const cut = (): number => { revoke(); return 2; };
+console.log(proxy.m(cut()));
+const args: string[] = [];
+const boom: any = new Proxy({} as any, { get: () => { throw new Error("get"); } });
+try { boom.m(args.push("arg")); } catch (e: any) { console.log(e.message, args.length); }
+try { p.none(1); } catch (e: any) { console.log(e instanceof TypeError); }
+"#
+        ),
+        "old1 get m arg call\nran2\nget 0\ntrue"
+    );
+}
