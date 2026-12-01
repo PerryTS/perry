@@ -58,6 +58,15 @@ impl Model {
         if let Some(&c) = self.sum.made_of.get(&key) {
             return c;
         }
+        // WIDEN10: past the work bound (widened) no new maker context: the
+        // birth is the site's own context, the allocation-site token
+        // `Obj(tm, site)` every context-free birth at `site` already is.
+        // It stands for every object a new context would have named (a
+        // join: a token is a summary object, never strongly updated), so
+        // the births past the switch are at most templates x sites.
+        if self.widened {
+            return site;
+        }
         let c = BORN - 1 - self.sum.made.len() as CallId;
         self.sum.made.push((site, maker));
         self.sum.made_of.insert(key, c);
