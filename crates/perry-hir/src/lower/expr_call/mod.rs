@@ -221,6 +221,7 @@ fn unwrap_call_callee_ts_wrappers(e: &ast::Expr) -> &ast::Expr {
             ast::Expr::TsSatisfies(x) => cur = &x.expr,
             ast::Expr::TsTypeAssertion(x) => cur = &x.expr,
             ast::Expr::TsConstAssertion(x) => cur = &x.expr,
+            ast::Expr::TsInstantiation(x) => cur = &x.expr,
             ast::Expr::Paren(x) => cur = &x.expr,
             _ => return cur,
         }

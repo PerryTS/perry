@@ -36,6 +36,8 @@ fn a_wrapped_static_callee_keeps_its_namespace() {
         ("(JSON.stringify as any)([1])", "JSON"),
         ("(Reflect.ownKeys as any)({})", "Reflect"),
         ("(Date.now as any)()", "Date"),
+        ("(Array.of<number>)(1, 2)", "Array"),
+        ("(Object.values<number> as any)({})", "Object"),
     ] {
         assert!(keeps_receiver(call, namespace), "{call}");
     }
