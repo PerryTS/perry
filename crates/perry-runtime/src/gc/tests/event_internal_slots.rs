@@ -30,10 +30,8 @@ fn check_event_symbols() {
             4,
             "EventTarget state must be ordinary own symbol properties"
         );
-        assert_eq!(
-            crate::object::object_live_slot_count(owner),
-            crate::object::INLINE_SLOT_FLOOR as u32
-        );
+        // Born on the family's declared layout, every state key is inline.
+        assert_eq!(crate::object::object_live_slot_count(owner), 4);
         // Accessing existing symbol state must not allocate managed strings
         // or another object. Distinct numbers exercise both loads and stores.
         let allocated = crate::arena::arena_live_allocated_bytes();
