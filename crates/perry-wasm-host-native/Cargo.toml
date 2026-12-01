@@ -1,0 +1,23 @@
+[package]
+name = "perry-wasm-host-native"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Native browser Wasm host with explicit cppgc custody and physical memory leases"
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+perry-abi.workspace = true
+wasmi = { path = "../../third_party/perry-wasmi/wasmi-1.1.0", version = "=1.1.0", default-features = false, features = ["simd", "perry-native-trace", "perry-native-memory"] }
+
+[dev-dependencies]
+wat = "1.262.0"
+
+[features]
+default = []
