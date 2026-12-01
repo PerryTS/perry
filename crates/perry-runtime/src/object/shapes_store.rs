@@ -49,7 +49,9 @@ pub(crate) enum PublishError {
 
 #[path = "shapes_store/extras.rs"]
 mod extras;
-pub(super) use extras::{DeleteTargets, ShapeExtras};
+#[path = "key_add_edge.rs"]
+pub(crate) mod key_add_edge;
+pub(super) use extras::ShapeExtras;
 
 /// Static body identity of a ConstFn slot. This is image metadata, never a
 /// closure pointer or a GC edge. Entries are sorted by slot in a shape.
@@ -1094,7 +1096,7 @@ fn new_extras(infos: &[ConstFnSlotInfo], brands: &[u64]) -> u64 {
         field_define_target: 0,
         integrity_targets: [0; 3],
         integrity_flags: 0,
-        delete_targets: None,
+        steps: None,
     });
     Box::into_raw(extras) as usize as u64
 }

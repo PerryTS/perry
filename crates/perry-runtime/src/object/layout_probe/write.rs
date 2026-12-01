@@ -119,6 +119,10 @@ pub(super) unsafe fn probe_add(
     if verdict != ADD_ADMITTED {
         return verdict;
     }
+    // The step on `r`'s own edge; without one, the key-add path as before.
+    if crate::object::key_add_edge::step(obj, r, key_bits, hash, bits) {
+        return ADD_ADMITTED;
+    }
     match crate::object::leaf_key_add_verdict(
         obj,
         (key_bits & POINTER_MASK) as *const crate::StringHeader,
