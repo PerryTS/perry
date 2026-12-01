@@ -620,10 +620,15 @@ pub(crate) fn function_prototype_inherited_get(
     // (and prime) the inherited-read cache instead of minting a fresh
     // key string that no cache entry can ever match again.
     let key_hdr = crate::string::canonical_key(prop.as_bytes());
+    // An accessor further up (`%Object.prototype%.__proto__`, a user getter
+    // on Object.prototype) is inherited by the reading function: its getter
+    // runs with `receiver` as `this`, not with %Function.prototype%.
+    let prev = crate::object::field_get_set::accessor_receiver_override_begin(receiver);
     let v = crate::object::js_object_get_field_by_name(
         proto_ptr as *const crate::object::ObjectHeader,
         key_hdr as *const crate::StringHeader,
     );
+    crate::object::field_get_set::accessor_receiver_override_end(prev);
     if v.is_undefined() {
         None
     } else {

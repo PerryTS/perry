@@ -727,14 +727,20 @@ unsafe fn own_property_ordinary(obj_value: f64, key_value: f64) -> Option<OwnPro
                             crate::object::birth_unborn_family_of(ptr);
                         });
                     }
-                    // A bag-less plain function whose family record lists
-                    // `prototype`: own from birth. The materialize point
-                    // creates it (allocates) in the bag, its one home, which
-                    // answers its value and attributes below.
+                    // A function that owns `prototype` from birth but has not
+                    // materialized it yet (a bag-less plain function whose
+                    // family record lists it, or one whose bag holds only
+                    // later keys such as `fn.extra = 1`). The materialize
+                    // point creates it (allocates) in the bag, its one home,
+                    // which answers its value and attributes below. A generator's
+                    // `prototype` has its own materialize point, just below.
                     let ptr = ptr_handle.with_mut_ptr::<u8, _>(|ptr| ptr as usize);
                     if name == "prototype"
-                        && crate::object::has_own_helpers::family_key_present(ptr, "prototype")
-                            == Some(true)
+                        && !crate::closure::closure_has_own_dynamic_prop(ptr, "prototype")
+                        && !crate::closure::props::closure_has_generator_body(
+                            ptr as *const crate::closure::ClosureHeader,
+                        )
+                        && crate::object::has_own_helpers::closure_own_key_present(ptr, "prototype")
                     {
                         ptr_handle.across_mut::<u8, _>(|| {
                             crate::object::ordinary_function_prototype_value_for_read(
