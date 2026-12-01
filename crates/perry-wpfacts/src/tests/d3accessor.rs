@@ -127,3 +127,47 @@ fn d3_keep_computed_key_writes_every_field() {
     );
     some_unproven(&p, "x");
 }
+
+/// The activation pass's configuration (lib.rs, `!loud`: no body
+/// summarized, one run of the for-in body with the key node holding every
+/// key the loop lists): the E5 HARD tokens a define marks, and whether each
+/// is marked without the unknown write of every field (`hard_unseeded`).
+fn e5_unsummarized(src: &str) -> Vec<bool> {
+    let ast = Box::leak(Box::new(perry_parser::parse_typescript(src, "a.ts").unwrap()));
+    let hir = Box::leak(Box::new(perry_hir::lower_module(ast, "a", "a.ts").unwrap()));
+    let mut g = crate::r#gen::Gen::new(vec![("a.ts", &*hir)], false, false);
+    g.m.max_work = 50_000_000;
+    g.register_all();
+    g.link_exports();
+    g.walk_all();
+    g.feed_parent_values();
+    for f in g.m.funcs.iter_mut() {
+        f.no_summary = true;
+    }
+    g.m.summarize_and_replay();
+    g.m.solve();
+    g.m.hard
+        .iter()
+        .filter(|(_, (h, _))| matches!(h, crate::model::Hard::E5DefineProperty))
+        .map(|(t, _)| g.m.hard_unseeded.contains(t))
+        .collect()
+}
+
+/// DEF-KEY RED: in the shared run the define's key holds the String
+/// constants of the literal's keys (finitely many): each defines its named
+/// key (rule D3), no unknown write of `o`'s fields.
+#[test]
+fn defkey_red_shared_run_constant_keys_define_by_name() {
+    let v = e5_unsummarized(&prog("_export(o, { k: function () { return 2; } });"));
+    assert!(!v.is_empty() && v.iter().all(|u| *u), "E5 marks (unseeded?): {v:?}");
+}
+
+/// DEF-KEY KEEP: a key that is not finitely many constants still writes
+/// every field in the shared run.
+#[test]
+fn defkey_keep_unknown_key_seeds() {
+    let v = e5_unsummarized(&prog(
+        "const key = String(Math.random());\nObject.defineProperty(o, key, { get: function () { return 2; } });",
+    ));
+    assert!(v.iter().any(|u| !*u), "E5 marks (unseeded?): {v:?}");
+}

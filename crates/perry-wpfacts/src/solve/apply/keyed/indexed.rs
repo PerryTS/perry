@@ -276,7 +276,7 @@ impl Model {
                 }
             }
             Cons::AccessorKeyed { holder, f, setter } => {
-                if let Some(k) = self.keyed_once(n, f, 2 + setter as u8) {
+                for k in self.keyed_names(n, f, 2 + setter as u8) {
                     let key = k.unwrap_or_else(|| self.atom(crate::STAR_KEY));
                     self.cons(
                         f,
