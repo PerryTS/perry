@@ -397,9 +397,11 @@ mod tests {
                     object: Box::new(Expr::GlobalThisExpr),
                     property: name.into(),
                     byte_offset: 0,
+                    byte_end: 0,
                 }),
                 args: vec![],
                 byte_offset: 0,
+                byte_end: 0,
             };
             assert!(
                 providers_of(vec![expr, Expr::ClassRef(name.into())]).is_empty(),
