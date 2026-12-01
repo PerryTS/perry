@@ -128,6 +128,7 @@ fn emit(method: Function) -> String {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     String::from_utf8(compile_module(&module, opts).expect("fixture compiles"))

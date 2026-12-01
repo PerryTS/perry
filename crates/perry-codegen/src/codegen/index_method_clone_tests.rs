@@ -381,6 +381,7 @@ fn emit() -> String {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     String::from_utf8(compile_module(&fixture(), opts).expect("fixture compiles"))
@@ -395,6 +396,7 @@ fn emit_shaped_reader() -> String {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     String::from_utf8(compile_module(&module, opts).expect("shaped reader compiles"))
@@ -409,6 +411,7 @@ fn emit_shaped_push() -> String {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     String::from_utf8(compile_module(&module, opts).expect("shaped push compiles"))
@@ -425,6 +428,7 @@ fn emit_checked_reader() -> String {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     String::from_utf8(compile_module(&module, opts).expect("checked reader compiles"))
@@ -495,6 +499,7 @@ fn emit_bitset() -> String {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     String::from_utf8(compile_module(&module, opts).expect("bitset method compiles"))
@@ -635,6 +640,7 @@ fn emit_versioned_checked_reader_loop() -> String {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     String::from_utf8(compile_module(&module, opts).expect("versioned loop compiles"))

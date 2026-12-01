@@ -20,6 +20,7 @@ fn emitted_for_output(target: &str, agent_strings_tls: bool, output: &str) -> St
         "probe",
         agent_strings_tls,
         output,
+        output != "dylib",
         &[],
         &HashMap::new(),
         &HashMap::new(),

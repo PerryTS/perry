@@ -131,6 +131,7 @@ fn layout_birth_initializes_exact_capacity_and_checks_registration() {
             emit_ir_only: true,
             output_type: "executable".into(),
             disable_constfn_shapes: false,
+            unloadable_image: false,
             ..Default::default()
         };
         let births = crate::module_birth_shapes(&module, options.clone()).unwrap();
