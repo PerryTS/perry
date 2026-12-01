@@ -1,0 +1,1 @@
+`--target web`: a function declaration that reads `this` takes the receiver of a method call, `call`, `apply` or `bind`, and `new` on a function value constructs; `new` on an arrow, async or generator function throws a TypeError.
