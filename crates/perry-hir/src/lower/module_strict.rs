@@ -122,6 +122,7 @@ mod tests {
         assert!(!module_has_module_goal(&parsed, "wrapped.cjs"));
     }
 
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn both_wrapper_aliases_keep_commonjs_identity_and_source_strictness() {
         for (alias, strict) in [

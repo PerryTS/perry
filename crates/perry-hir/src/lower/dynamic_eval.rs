@@ -353,6 +353,7 @@ pub(crate) fn lower(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Result<E
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn eval_binding_objects_do_not_emit_builder_functions() {
         let source = "function run(source) { let value = 3; eval(source); return value; }";

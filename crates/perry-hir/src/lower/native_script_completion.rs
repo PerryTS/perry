@@ -307,6 +307,7 @@ mod tests {
             .any(|name| name.starts_with("__perry_native_completion_")));
         assert!(module.native_module_facts.is_some());
     }
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn browser_v2_compound_completion_matches_javascript_updateempty_and_abrupt_finally() {
         let cases = [

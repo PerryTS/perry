@@ -47,6 +47,7 @@ fn rejected(source: &str, diagnostic: &str) {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn bun_file_url_helper_chain() {
     paths(
@@ -59,6 +60,7 @@ fn bun_file_url_helper_chain() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn declarations_aliases_and_nested_argument_calls() {
     paths(
@@ -80,6 +82,7 @@ fn declarations_aliases_and_nested_argument_calls() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn return_expressions_reuse_static_path_operations_and_registries() {
     paths(
@@ -101,6 +104,7 @@ fn return_expressions_reuse_static_path_operations_and_registries() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn unsafe_helpers_stay_unresolved_with_reasons() {
     for body in [
@@ -139,6 +143,7 @@ fn unsafe_helpers_stay_unresolved_with_reasons() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn mutation_and_recursion_are_rejected() {
     rejected(
@@ -157,6 +162,7 @@ fn mutation_and_recursion_are_rejected() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn candidate_depth_and_expansion_limits_are_enforced() {
     let candidates = (0..=DYNAMIC_IMPORT_PATH_CAP)
@@ -211,12 +217,14 @@ fn dynamic_import_resolution_does_not_follow_helpers() {
     assert_eq!(count, 1);
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn urls_remain_carriers_when_substituted_and_are_not_coerced_to_relative_strings() {
     rejected("const stringify = (url) => `${url}`; new Worker(stringify(new URL('./worker.js', import.meta.url)));", "URL string coercion");
     rejected("const prefix = (url) => './prefix' + url; new Worker(prefix(new URL('./worker.js', import.meta.url)));", "URL string coercion");
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn branching_helper_expansion_has_a_shared_work_budget() {
     let mut source = "const h0 = () => 'x';".to_string();
@@ -227,6 +235,7 @@ fn branching_helper_expansion_has_a_shared_work_budget() {
     rejected(&source, "work limit");
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn awaited_helpers_and_if_return_unions() {
     paths(
@@ -259,6 +268,7 @@ fn awaited_helpers_and_if_return_unions() {
     paths("function entry(path) { const file = path + '.js'; if (opaque()) { return file; } else { return './b.js'; } } new Worker(entry('./a'));", &["./a.js", "./b.js"]);
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn return_union_rejections_and_limits() {
     paths("async function entry() { if (await opaque()) return './a.js'; return opaque(); } new Worker(await entry());", &["./a.js"]);
@@ -293,6 +303,7 @@ fn return_union_rejections_and_limits() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn opaque_return_keeps_static_siblings() {
     paths("async function target() { if (typeof WORKER_PATH !== 'undefined') return WORKER_PATH; const dist = new URL('./dist.js', import.meta.url); if (await exists(dist)) return dist; return new URL('./worker.ts', import.meta.url); } new Worker(await target());", &["./dist.js", "./worker.ts"]);
@@ -300,6 +311,7 @@ fn opaque_return_keeps_static_siblings() {
     paths("function target() { if (choose()) return opaque(); return './worker.ts'; } const identity = (path) => path; new Worker(identity(target()));", &["./worker.ts"]);
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn partial_marker_survives_nested_calls_and_string_operations() {
     for source in [
@@ -316,6 +328,7 @@ fn partial_marker_survives_nested_calls_and_string_operations() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn eval_source_retains_url_provenance() {
     for filename in [
@@ -339,6 +352,7 @@ fn eval_source_retains_url_provenance() {
     ));
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn eval_source_does_not_inherit_filename_byte_limit() {
     let script = format!("/*{}*/", "x".repeat(70_000));
