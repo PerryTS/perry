@@ -40,8 +40,6 @@ unsafe extern "C" {
     fn js_callback_timer_tick() -> i32;
     fn js_interval_timer_tick() -> i32;
     fn js_frame_pump_default() -> i32;
-    fn js_notify_main_thread();
-    fn js_wait_for_event();
     // perry-runtime's embedder GC stepper: spends up to `budget_us`
     // advancing an ACTIVE budgeted collection in bounded work units; a
     // cheap status probe when no cycle is active (out=null is allowed).
@@ -263,17 +261,6 @@ fn service_runtime_deadlines() {
     unsafe {
         js_callback_timer_tick();
         js_interval_timer_tick();
-    }
-    // Turn the network loop once, without blocking. fetch/socket I/O only
-    // progresses when a loop turn collects its completions: the CLI event loop
-    // turns it inside js_wait_for_event, this pump never did, so every
-    // `await fetch()` in a perry/ui app hung (the request was never written).
-    // With a notify pending, js_wait_for_event takes its fast path, which
-    // drives the loop briefly and returns. The 50 ms maintenance heartbeat
-    // bounds the latency while I/O is in flight.
-    unsafe {
-        js_notify_main_thread();
-        js_wait_for_event();
     }
     perry_runtime::event_pump::perry_poll();
     // Turn this thread's turnloop: fetch / node:http progress only on a turn.
