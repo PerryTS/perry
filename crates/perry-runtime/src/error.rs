@@ -56,6 +56,9 @@ pub(crate) unsafe fn mark_dom_exception(error: *mut ErrorHeader) {
 pub(crate) const ERROR_FLAG_HAS_MESSAGE: u32 = 1 << 0;
 pub(crate) const ERROR_FLAG_HAS_CAUSE: u32 = 1 << 1;
 const ERROR_FLAG_HAS_ERRORS: u32 = 1 << 2;
+// A native host deletes the lazy `stack` own property by this flag: no
+// tombstone map. Only the host branch of the delete hook sets it.
+const ERROR_FLAG_STACK_DELETED: u32 = 1 << 3;
 /// One of Node's internal (`ERR_*`) errors, whose stack, `toString` and
 /// inspect headline name the code: `TypeError [ERR_X]: message`.
 const ERROR_FLAG_NODE_INTERNAL: u32 = 1 << 3;
@@ -1098,19 +1101,62 @@ pub(crate) unsafe fn js_error_has_own_property(error: *mut ErrorHeader, key: &st
     if crate::node_submodules::error_user_prop(error as usize, key).is_some() {
         return true;
     }
+    js_error_has_builtin_own_property(error, key)
+}
+
+/// The Error cell's own builtin slots (`message`, `cause`, `errors`, `stack`).
+/// `stack` is own until a native host deletes it (no other path sets the flag).
+pub(crate) unsafe fn js_error_has_builtin_own_property(error: *mut ErrorHeader, key: &str) -> bool {
+    if error.is_null() {
+        return false;
+    }
     match key {
         "message" => ((*error).flags & ERROR_FLAG_HAS_MESSAGE) != 0,
         "cause" => ((*error).flags & ERROR_FLAG_HAS_CAUSE) != 0,
         "errors" => ((*error).flags & ERROR_FLAG_HAS_ERRORS) != 0,
-        "stack" => true,
+        "stack" => ((*error).flags & ERROR_FLAG_STACK_DELETED) == 0,
         _ => false,
     }
+}
+
+/// A deleted builtin slot's payload is no longer a strong GC edge.
+#[cfg(feature = "native-host-objects")]
+unsafe fn forget_builtin_payload(error: *mut ErrorHeader, key: &str) {
+    let pointer_slot = match key {
+        "message" => std::ptr::addr_of_mut!((*error).message) as usize,
+        "errors" => std::ptr::addr_of_mut!((*error).errors) as usize,
+        "stack" => std::ptr::addr_of_mut!((*error).stack) as usize,
+        "cause" => {
+            crate::gc::runtime_store_gc_jsvalue_slot(
+                error as usize,
+                std::ptr::addr_of_mut!((*error).cause) as usize,
+                crate::value::TAG_UNDEFINED,
+            );
+            return;
+        }
+        _ => return,
+    };
+    crate::gc::runtime_store_gc_heap_word_slot(error as usize, pointer_slot, 0);
 }
 
 /// Clear an Error instance's spec-visible own-slot presence after a
 /// successful configurable-property deletion.
 pub(crate) unsafe fn js_error_delete_builtin_own_property(error: *mut ErrorHeader, key: &str) {
     if error.is_null() {
+        return;
+    }
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        // Native metadata overrides stay in the ordinary expando bag and are
+        // removed by the successful Delete path before this hook runs.
+        match key {
+            "message" => (*error).flags &= !ERROR_FLAG_HAS_MESSAGE,
+            "cause" => (*error).flags &= !ERROR_FLAG_HAS_CAUSE,
+            "errors" => (*error).flags &= !ERROR_FLAG_HAS_ERRORS,
+            "stack" => (*error).flags |= ERROR_FLAG_STACK_DELETED,
+            _ => {}
+        }
+        forget_builtin_payload(error, key);
         return;
     }
     match key {
