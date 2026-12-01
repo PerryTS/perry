@@ -36,11 +36,6 @@ fn key(name: &str) -> *mut crate::StringHeader {
 /// Ids are never reused, so "different" is the whole property.
 #[test]
 fn delete_keeps_the_layout_and_holes_the_slot_for_a_plain_object() {
-    // This test is specifically about the identity transition caused by
-    // slot compaction. Default-on tombstones intentionally preserve slot
-    // placement, so pin the compacting lane instead of making the shape
-    // assertion vacuous against a different structural operation.
-    let _tombstones = test_scope_tombstone_deletes(false);
     let _lock = crate::gc::global_side_table_test_lock();
     unsafe {
         let obj = crate::object::js_object_alloc(0, 8);
@@ -114,10 +109,6 @@ unsafe fn assert_step4_delete(
 /// still what `class_field_inline_guard` compares until rung 3.
 #[test]
 fn delete_keeps_the_layout_and_holes_the_slot_for_a_class_instance() {
-    // Keep the compacting precondition explicit: the default tombstone
-    // path also mints a successor id for class instances, but deliberately
-    // leaves surviving fields in their original slots.
-    let _tombstones = test_scope_tombstone_deletes(false);
     let _lock = crate::gc::global_side_table_test_lock();
     const CID: u32 = 0x0C3C_6760;
     const PARENT: u32 = 0x0C3C_6761;

@@ -49,7 +49,7 @@ pub(super) fn lower_for_stmt(
                         let id =
                             ctx.define_local_spanned(name.clone(), Type::Any, decl.name.span());
                         ctx.var_hoisted_ids.insert(id);
-                        result.push(Stmt::Let {
+                        result.push(Stmt::Let { lexical: false,
                             byte_offset: stmt.span().lo.0,
                             id,
                             name,
@@ -114,7 +114,7 @@ pub(super) fn lower_for_stmt(
                         let id =
                             ctx.define_local_spanned(name.clone(), ty.clone(), decl.name.span());
                         ctx.classic_for_lexical_bindings.insert(id);
-                        result.push(Stmt::Let {
+                        result.push(Stmt::Let { lexical: false,
                             byte_offset: stmt.span().lo.0,
                             id,
                             name,
@@ -160,7 +160,7 @@ pub(super) fn lower_for_stmt(
                                 ty.clone(),
                                 decl.name.span(),
                             );
-                            Some(Box::new(Stmt::Let {
+                            Some(Box::new(Stmt::Let { lexical: false,
                                 byte_offset: stmt.span().lo.0,
                                 id,
                                 name,

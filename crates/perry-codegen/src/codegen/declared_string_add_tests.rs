@@ -70,6 +70,12 @@ fn probe_fn_with_body(params: Vec<Param>, body: Vec<Stmt>) -> Function {
 
 fn module_with(function: Function) -> Module {
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: "declared_string_add.ts".to_string(),
         imports: Vec::new(),
@@ -477,7 +483,7 @@ fn a_module_global_self_append_uses_the_amortized_path_and_demotes_extractions()
             Stmt::Return(Some(Expr::LocalGet(GLOBAL)), 0),
         ],
     ));
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: GLOBAL,
         name: "module_accumulator".to_string(),
@@ -505,7 +511,7 @@ fn a_boxed_local_self_append_uses_the_amortized_path() {
     let module = module_with(probe_fn_with_body(
         Vec::new(),
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: ACC,
                 name: "accumulator".to_string(),
@@ -515,7 +521,7 @@ fn a_boxed_local_self_append_uses_the_amortized_path() {
             },
             // Capturing a local that is also mutated in this scope makes the
             // source binding a shared variable box.
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: READER,
                 name: "reader".to_string(),
@@ -566,7 +572,7 @@ fn a_boxed_capture_self_append_uses_the_amortized_path() {
     let module = module_with(probe_fn_with_body(
         Vec::new(),
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: ACC,
                 name: "accumulator".to_string(),
@@ -574,7 +580,7 @@ fn a_boxed_capture_self_append_uses_the_amortized_path() {
                 mutable: true,
                 init: Some(Expr::String(String::new())),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: APPENDER,
                 name: "append".to_string(),
@@ -666,7 +672,7 @@ fn a_module_global_numeric_capable_head_pair_does_not_select_append() {
             body: vec![Stmt::Expr(Expr::LocalSet(GLOBAL, Box::new(value)))],
         }],
     ));
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: GLOBAL,
         name: "lying_accumulator".to_string(),
@@ -735,7 +741,7 @@ fn loop_number_fixed_point_elides_assignment_string_alias_guard() {
     let module = module_with(probe_fn_with_body(
         vec![param(1, "again", Type::Boolean)],
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 10,
                 name: "x".into(),
@@ -743,7 +749,7 @@ fn loop_number_fixed_point_elides_assignment_string_alias_guard() {
                 mutable: true,
                 init: Some(Expr::Number(0.5)),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 11,
                 name: "y".into(),

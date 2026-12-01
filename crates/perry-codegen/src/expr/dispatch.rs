@@ -915,6 +915,6 @@ pub(crate) fn emit_math_to_number(ctx: &mut FnCtx<'_>, raw: &str) -> String {
 pub(crate) fn for_in_bound_slot(ctx: &FnCtx<'_>, keys_id: u32) -> Option<String> {
     ctx.for_in_keys_locals
         .get(&keys_id)
-        .and_then(|recv| ctx.for_in_lens.get(recv))
+        .and_then(|recv| ctx.for_in.lens.get(recv))
         .cloned()
 }

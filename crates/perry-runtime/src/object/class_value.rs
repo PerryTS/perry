@@ -243,6 +243,57 @@ fn class_value_dirs() -> [(*mut *mut ClassValuePage, usize); CLASS_VALUE_BANDS] 
     std::array::from_fn(class_value_dir)
 }
 
+/// Walk populated source-owned slots without allocating or reading payloads.
+/// Directory pages retain their existing agent lifetime. Callbacks may update
+/// a slot, but must not allocate or resize the directory during this walk.
+#[cfg(feature = "external-gc")]
+fn visit_native_class_value_slots(mut visit: impl FnMut(*mut *mut ClosureHeader)) {
+    for band in 0..CLASS_VALUE_BANDS {
+        let (pages, len) = class_value_dir(band);
+        for index in 0..len {
+            // SAFETY: this agent owns the directory and its leaked fixed pages.
+            unsafe {
+                let page = *pages.add(index);
+                if page.is_null() {
+                    continue;
+                }
+                for slot in &mut *page {
+                    if !slot.is_null() {
+                        visit(slot);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Host-heap root owner for canonical class function identities. The
+/// standalone collector keeps them as pinned objects; a host heap has no
+/// pinned-object scan, so the directory slots are its roots. These entries
+/// store raw ClosureHeader pointers, never boxed JSValue words.
+#[cfg(feature = "external-gc")]
+pub(crate) fn scan_native_class_value_roots(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
+    visit_native_class_value_slots(|slot| unsafe {
+        visitor.visit_raw_mut_ptr_slot(&mut *slot);
+    });
+}
+
+/// Host installation requires a fresh agent, without standalone class values.
+#[cfg(feature = "external-gc")]
+pub(crate) fn native_class_value_directory_is_empty() -> bool {
+    let mut empty = true;
+    visit_native_class_value_slots(|_| empty = false);
+    empty
+}
+
+/// Detach the host owner after its heap has finished, before another host
+/// can attach. Clear identities without dereferencing reclaimed payloads or
+/// changing the existing page allocation/published agent directory contract.
+#[cfg(feature = "external-gc")]
+pub(crate) fn reset_native_class_value_directory() {
+    visit_native_class_value_slots(|slot| unsafe { *slot = std::ptr::null_mut() });
+}
+
 #[inline]
 fn class_value_cached(class_id: u32) -> Option<*mut ClosureHeader> {
     // The compiled band's offset IS the class id, and its directory never

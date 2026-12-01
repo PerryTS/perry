@@ -111,7 +111,7 @@ fn probe_module(name: &str, elem: Type, body: Vec<Stmt>, update: Option<Expr>) -
         return_type: Type::Number,
         body: vec![
             Stmt::For {
-                init: Some(Box::new(Stmt::Let {
+                init: Some(Box::new(Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: I,
                     name: "i".to_string(),
@@ -333,7 +333,7 @@ fn value_numeric_and_property_consumers_share_checked_element_reads() {
             byte_offset: 0,
         })
     };
-    let binding = || Stmt::Let {
+    let binding = || Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 10,
         name: "o".into(),
@@ -372,7 +372,7 @@ fn value_numeric_and_property_consumers_share_checked_element_reads() {
 #[test]
 fn const_and_mutable_module_arrays_keep_global_roots_across_allocating_loops() {
     let base = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 10,
             name: "o".into(),
@@ -399,7 +399,7 @@ fn const_and_mutable_module_arrays_keep_global_roots_across_allocating_loops() {
         let ty = Type::Array(Box::new(Type::Any));
         let mut m = probe_module("rarr_module_elements", ty.clone(), body, None);
         m.functions[0].params.retain(|p| p.id != A);
-        m.init = vec![Stmt::Let {
+        m.init = vec![Stmt::Let { lexical: false,
             byte_offset: 0,
             id: A,
             name: "a".into(),

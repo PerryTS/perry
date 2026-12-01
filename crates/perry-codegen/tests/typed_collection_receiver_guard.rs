@@ -55,6 +55,12 @@ fn set_type() -> Type {
 
 fn module_with(body: Vec<Stmt>) -> Module {
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: "typed_collection_receiver_guard.ts".to_string(),
         imports: Vec::new(),
@@ -134,7 +140,7 @@ fn call_lines_with_successor<'a>(ir: &'a str, name: &str) -> Vec<(&'a str, &'a s
 #[test]
 fn map_get_guards_its_receiver_before_the_runtime_call() {
     let ir = ir_for(vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1,
             name: "m".to_string(),
@@ -182,7 +188,7 @@ fn map_get_guards_its_receiver_before_the_runtime_call() {
 #[test]
 fn set_add_guards_its_receiver_before_the_runtime_call() {
     let ir = ir_for(vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1,
             name: "s".to_string(),

@@ -1,0 +1,1 @@
+A declared class whose method bodies are not permanent-image functions (staticlib or dylib images, PERRY_CONSTFN_SHAPE=0) now gets its prototype born in its final shape in one step, like every other declared class; those method slots carry no ConstFn lane, and a compiled static identity is used only when every lane it may name exists.

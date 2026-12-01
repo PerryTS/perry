@@ -1034,34 +1034,65 @@ pub(crate) unsafe fn array_subclass_prototype_field(
     {
         return None;
     }
-    let name = crate::string::header_str_checked(key)?;
-    // `array_prototype_property_value` copies `name` before its first
-    // allocation and roots the receiver across the prototype lookup.
-    array_prototype_property_value(name, obj as usize)
+    // The caller's key string itself, rooted across the lookup: no copy of
+    // it is allocated (PCL3 #7 KEYCOPY).
+    array_prototype_property_value_key(key, obj as usize)
 }
 
+/// [`array_prototype_property_value_key`] of a name the caller holds as
+/// text (a literal such as `constructor` or `toJSON`, or a method name): its
+/// property atom, interned once with the receiver rooted. A caller that holds
+/// the key string passes it to the key form instead.
 pub(crate) unsafe fn array_prototype_property_value(
     name: &str,
     receiver_addr: usize,
 ) -> Option<JSValue> {
-    // #7498 — THE FAULT `PERRY_GC_PROTECT_FROMSPACE=1` REPORTS FOR
-    // `[...obj.arr]`, measured with lldb: `EXC_BAD_ACCESS` on the `ldrsb` of
-    // the UTF-8 scan inside `js_string_from_bytes` below, reading a 56-byte
-    // retired-from-space `GC_TYPE_STRING`.
-    //
-    // `name` is not an owned string. `get_field_by_name_object_tail` slices it
-    // straight out of the key `StringHeader`'s payload
-    // (`slice::from_raw_parts(key_ptr, key_len)`), so it is a BORROW OF THE GC
-    // HEAP — and a borrow is exactly the thing the collector cannot see or
-    // rewrite. Intrinsic resolution and a cold canonical-key intern can
-    // allocate. Either can move the source key out from under `name`.
-    //
-    // A `RuntimeHandleScope` cannot fix this: rooting the key would keep the
-    // object alive and rewrite the slot, but `name`'s pointer is a `&str`, not
-    // a slot. The only sound shape is to stop borrowing the heap — see
-    // [`HeapKeyBytes`].
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(receiver_addr as i64));
+    // `name` may borrow a heap payload (#7498, see the key form): own its
+    // bytes before the intern, which can allocate.
     let name_copy = super::HeapKeyBytes::copy_of(name.as_bytes());
-    let name: &str = std::str::from_utf8_unchecked(name_copy.as_bytes());
+    let key = crate::string::canonical_key(name_copy.as_bytes());
+    if key.is_null() {
+        return None;
+    }
+    array_prototype_property_value_key(
+        key,
+        crate::value::js_nanbox_get_pointer(receiver_h.get_nanbox_f64()) as usize,
+    )
+}
+
+/// The inherited `Array.prototype` (or recorded `[[Prototype]]`) property
+/// `key` of the array `receiver_addr`. `key` is the caller's key string, used
+/// as the lookup key throughout: rooted in this scope with the receiver, never
+/// copied to a fresh heap string or re-interned (PCL3 #7 KEYCOPY). `None`
+/// when the key is not UTF-8 or nothing on the chain holds it.
+pub(crate) unsafe fn array_prototype_property_value_key(
+    key: *const crate::StringHeader,
+    receiver_addr: usize,
+) -> Option<JSValue> {
+    if key.is_null() {
+        return None;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(receiver_addr as i64));
+    let key_h = scope.root_nanbox_f64(crate::value::nanbox_string_key(
+        key as *mut crate::StringHeader,
+    ));
+    // #7498 — THE FAULT `PERRY_GC_PROTECT_FROMSPACE=1` REPORTS FOR
+    // `[...obj.arr]`: a `&str` sliced out of a key `StringHeader`'s payload is
+    // a BORROW OF THE GC HEAP, which the collector can neither see nor
+    // rewrite, and intrinsic resolution or a getter below can allocate and
+    // move the key. The by-name consumers below that take `&str` therefore
+    // read an owned copy of the bytes ([`HeapKeyBytes`]: inline up to 64
+    // bytes, no allocation); the key itself stays the rooted string.
+    let name_copy = super::HeapKeyBytes::copy_of_key(key);
+    let name: &str = std::str::from_utf8(name_copy.as_bytes()).ok()?;
+    let receiver_addr =
+        || crate::value::js_nanbox_get_pointer(receiver_h.get_nanbox_f64()) as usize;
+    let key = || {
+        crate::value::js_nanbox_get_pointer(key_h.get_nanbox_f64()) as *const crate::StringHeader
+    };
 
     // #9192: an explicit `Object.setPrototypeOf(arr, p)` REPLACES the implicit
     // `Array.prototype` chain this function otherwise hardcodes. Before the fix
@@ -1074,33 +1105,19 @@ pub(crate) unsafe fn array_prototype_property_value(
     // (`array_subclass_prototype_field` and the `fill` fallback in
     // `native_call_method`) already require the absence of a recorded
     // prototype, so this branch is reachable only for a retargeted array.
-    if let Some(proto_bits) = super::super::prototype_chain::object_static_prototype(receiver_addr)
+    if let Some(proto_bits) =
+        super::super::prototype_chain::object_static_prototype(receiver_addr())
     {
         if proto_bits == crate::value::TAG_NULL {
             return None;
         }
-        let scope = crate::gc::RuntimeHandleScope::new();
-        let receiver_h =
-            scope.root_nanbox_f64(crate::value::js_nanbox_pointer(receiver_addr as i64));
-        let proto_h = scope.root_nanbox_u64(proto_bits);
-        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-        if key.is_null() {
-            return None;
-        }
-        let key_h = scope.root_nanbox_f64(crate::value::nanbox_string_key(key));
-        let receiver_addr =
-            crate::value::js_nanbox_get_pointer(receiver_h.get_nanbox_f64()) as usize;
-        let key = crate::value::js_nanbox_get_pointer(key_h.get_nanbox_f64())
-            as *const crate::StringHeader;
         return super::super::prototype_chain::resolve_inherited_field_from_prototype(
-            receiver_addr,
-            proto_h.get_nanbox_u64(),
-            key,
+            receiver_addr(),
+            proto_bits,
+            key(),
         );
     }
 
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let receiver_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(receiver_addr as i64));
     // An array inherits the realm's intrinsic prototype, independently of
     // the writable global Array binding. Its existing rooted address also
     // avoids looking up that constructor and its prototype on every miss.
@@ -1115,20 +1132,12 @@ pub(crate) unsafe fn array_prototype_property_value(
         }
     }
     let proto = crate::value::js_nanbox_pointer(proto_addr as i64);
-    // #7498: the receiver is rooted before intrinsic resolution above;
-    // Array.prototype and the canonical key are rooted before the calls below,
-    // which can collect (`js_object_get_field_by_name` runs getters and
+    // #7498: the receiver and the key are rooted before intrinsic resolution
+    // above; Array.prototype is rooted before the calls below, which can
+    // collect (`js_object_get_field_by_name` runs getters and
     // `default_object_prototype_property_value` interns another key).
     let proto_h = scope.root_nanbox_f64(proto);
-    let key_h = scope.root_nanbox_f64(crate::value::nanbox_string_key(
-        crate::string::canonical_key(name.as_bytes()),
-    ));
     let proto_ptr = || crate::value::js_nanbox_get_pointer(proto_h.get_nanbox_f64()) as usize;
-    let receiver_addr =
-        || crate::value::js_nanbox_get_pointer(receiver_h.get_nanbox_f64()) as usize;
-    let key = || {
-        crate::value::js_nanbox_get_pointer(key_h.get_nanbox_f64()) as *const crate::StringHeader
-    };
 
     // An accessor has a holder slot too. Its pair must be read before the
     // data-property probe, and an absent getter still shadows the next holder.

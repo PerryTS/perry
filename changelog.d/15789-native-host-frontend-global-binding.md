@@ -1,0 +1,1 @@
+- **Native host frontend (opt-in `native-frontend-host` feature).** Under `--native-browser-code-type`, every global read goes through the global binding (no by-name intrinsic lowering), a native-browser program links no perry-stdlib, and a native-browser compile with whole-program facts but no host-surface manifest is a compile error. Default-target output is unchanged.

@@ -182,26 +182,28 @@ pub unsafe extern "C" fn perry_probe_get_value(
                 return 0;
             }
             // The common refusal first: a receiver no birth from `desc` made
-            // (a method's object literal or class instance) holds its keys as
-            // present entries, where a constructor layout's are all optional.
-            let word = (*obj).parent_class_id;
-            if word & crate::object::overflow::SHADOW_BIT != 0 {
-                return 0;
-            }
-            let Some(record) = crate::object::shapes::shape_record_of_receiver(word) else {
+            // (a method's object literal or class instance) has another word
+            // than its prototype's birth holder names. The equal word is the
+            // whole record test: it is the record registered from `d` (its
+            // `key_count` keys, all optional); a fill keeps it, any add,
+            // delete, redefinition or overflow moves it.
+            let Some(prototype) =
+                crate::object::function_family_birth::function_birth_prototype(obj, d)
+            else {
                 return 0;
             };
-            let record_keys = record.keys() as *const crate::array::ArrayHeader;
-            if record_keys.is_null()
-                || record.logical_key_count() != d.key_count
-                || crate::object::key_attrs::keys_entry(record_keys, pos)
-                    != crate::object::key_attrs::ENTRY_OPTIONAL
+            // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
+            let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj));
+            if !meta.is_null()
+                && ((*meta).overflow != 0
+                    || (*meta).flags
+                        & (crate::object::OBJECT_META_FLAG_IS_PROTOTYPE
+                            | crate::object::OBJECT_META_FLAG_EXOTIC_READ_RECEIVER)
+                        != 0)
             {
                 return 0;
             }
-            if d.slot_count > crate::object::object_inline_capacity(obj)
-                || crate::object::proto_validity::object_is_marked_prototype(payload)
-            {
+            if d.slot_count > crate::object::object_inline_capacity(obj) {
                 return 0;
             }
             let keys = std::slice::from_raw_parts(d.keys, d.key_count as usize);
@@ -220,16 +222,12 @@ pub unsafe extern "C" fn perry_probe_get_value(
                 }
                 hole |= !present;
             }
-            if crate::object::function_family_birth::function_birth_record(obj, d).is_none() {
-                return 0;
-            }
-            // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
-            let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj));
-            if !meta.is_null()
-                && ((*meta).overflow != 0
-                    || (*meta).flags & crate::object::OBJECT_META_FLAG_IS_PROTOTYPE != 0)
-            {
-                return 0;
+            // The prototype's desc intercepts no key but `__proto__`, which no
+            // family layout names (`ChainDesc::store_clear`): every key of `d`
+            // adds. Otherwise the hop walk answers.
+            let pd = super::chain_glue::desc_of(prototype);
+            if !pd.is_null() && (*pd).store_clear {
+                return 1;
             }
             let r = record_of(dir, LayoutWord((*obj).parent_class_id));
             i32::from(!r.is_null() && chain_admits_family(dir, obj, r, d))

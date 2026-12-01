@@ -174,6 +174,18 @@ pub(crate) fn gc_safepoint_moving_minor() -> bool {
     gc_safepoint_moving_minor_for(gc_budgeted_due_trigger)
 }
 
+/// The entry guards of [`gc_safepoint_moving_minor`] for a host-owned heap:
+/// never mid-allocation or suppressed, in an unsafe FFI zone, under a root
+/// lock, or during a budgeted cycle.
+#[cfg(feature = "external-gc")]
+pub(in crate::gc) fn host_precise_safepoint_allowed() -> bool {
+    let flags = GC_FLAGS.with(Cell::get);
+    flags & (GC_FLAG_IN_ALLOC | GC_FLAG_SUPPRESSED) == 0
+        && !gc_blocked_by_unsafe_zone()
+        && GC_ROOT_LOCK_DEPTH.with(|depth| depth.get() == 0)
+        && !gc_budgeted_cycle_active()
+}
+
 /// [`gc_safepoint_moving_minor`] right after a boundary poll that found
 /// nothing due ([`gc_boundary_safepoint_poll`]): no mutator code and no
 /// collector step ran in between, so the trigger ladder's answer is still
@@ -186,6 +198,10 @@ pub(crate) fn gc_safepoint_moving_minor_nothing_due() -> bool {
 
 #[inline(always)]
 fn gc_safepoint_moving_minor_for(due: impl FnOnce() -> Option<BudgetedGcTrigger>) -> bool {
+    #[cfg(feature = "external-gc")]
+    if super::host_active() {
+        return super::external::host_precise_safepoint();
+    }
     // Same start guards the budgeted collector uses, minus the (here
     // irrelevant) scanner block: never collect mid-allocation, inside a
     // runtime handle scope, in an unsafe FFI zone, or during a budgeted cycle.
@@ -510,6 +526,11 @@ extern "C" fn js_gc_loop_safepoint_armed(pc: usize, sp: usize, fp: usize) {
     // killed still has to get the word back to zero, or every back-edge keeps
     // paying for the call.
     super::resolve_poll_seed();
+    #[cfg(feature = "external-gc")]
+    if super::host_active() {
+        super::external::host_precise_safepoint();
+        return;
+    }
     if !gc_moving_loop_polls_enabled() {
         return;
     }

@@ -196,6 +196,11 @@ pub fn set_truncation_mode(handle: i64, mode: i64) {
 /// SS_RIGHT style bits (the low 2 bits of the style-type field). Justified
 /// and natural have no native STATIC equivalent, so both fall back to left.
 pub fn set_text_alignment(handle: i64, alignment: i64) {
+    // Buttons are owner-drawn BUTTONs: the STATIC alignment bits below would
+    // overwrite their BS_* type and make them disappear.
+    if super::button::set_alignment(handle, alignment) {
+        return;
+    }
     #[cfg(target_os = "windows")]
     {
         // SS_LEFT=0, SS_CENTER=1, SS_RIGHT=2. Mask the low 2 bits.

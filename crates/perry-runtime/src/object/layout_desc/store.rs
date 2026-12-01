@@ -39,6 +39,20 @@ pub(crate) unsafe fn later_late_key_present(
         return false;
     }
     let base = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
+    if super::super::key_attrs::keys_plain_slots(keys, count) {
+        // No private entry and no own storage slot (the list's cumulative
+        // attribute word): position p is slot p, so the test is a plain scan
+        // of the slots after the hole; a present slot asks its key's
+        // category only then ([`orders_with`]).
+        let inline = count.min(cap).max(first);
+        return (first..inline)
+            .any(|p| *base.add(p as usize) != crate::value::TAG_HOLE && orders_with(keys, pos, p))
+            || (inline..count).any(|p| {
+                super::super::spill::spill_get_present(obj as usize, p as usize).unwrap_or(0)
+                    != crate::value::TAG_HOLE
+                    && orders_with(keys, pos, p)
+            });
+    }
     let (words, len) = super::super::key_attrs::storage_slot_words(keys);
     let (names, named) = super::super::keys_lookup::keys_array_dense_slots(keys);
     let category = |p: u32| {
@@ -68,6 +82,24 @@ pub(crate) unsafe fn later_late_key_present(
         };
         word != crate::value::TAG_HOLE
     })
+}
+
+/// Does the present key at position `later` of `keys` refuse a fill of
+/// position `pos` in place: is it of the filled key's OrdinaryOwnPropertyKeys
+/// category (a string after a string hole, a symbol after a symbol hole), or
+/// is either word of no known category? The plain scan of
+/// [`later_late_key_present`] asks it of a written slot only.
+#[inline]
+unsafe fn orders_with(keys: *const crate::array::ArrayHeader, pos: u32, later: u32) -> bool {
+    let (names, named) = super::super::keys_lookup::keys_array_dense_slots(keys);
+    let category = |p: u32| {
+        if p as usize >= named {
+            return KeyCategory::Unknown;
+        }
+        key_category((*names.add(p as usize)).to_bits())
+    };
+    let (filled, present) = (category(pos), category(later));
+    filled == KeyCategory::Unknown || present == KeyCategory::Unknown || filled == present
 }
 
 /// The OrdinaryOwnPropertyKeys category of a layout key word: a string

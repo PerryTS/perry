@@ -45,8 +45,26 @@ mod expr_call;
 pub(crate) use expr_call::math_intrinsic;
 pub(crate) mod expr_function;
 pub(crate) mod native_factory;
-pub(crate) use expr_function::capture_function_source;
+pub(crate) use expr_function::{capture_function_source, capture_native_function_source};
 mod expr_member;
+#[cfg(feature = "native-frontend-host")]
+mod native_compiled_module;
+#[cfg(feature = "native-frontend-host")]
+mod native_host;
+
+/// Constructor names whose values come from the actual browser realm.
+pub fn native_frontend_host_constructor_name(name: &str) -> bool {
+    #[cfg(feature = "native-frontend-host")]
+    {
+        native_host::constructor_name(name)
+    }
+    #[cfg(not(feature = "native-frontend-host"))]
+    {
+        let _ = name;
+        false
+    }
+}
+
 pub(crate) use expr_member::{
     is_fetch_response_getter_name, private_storage_property, wrap_private_guard, PRIV_OP_READ, PRIV_OP_WRITE,
 };
@@ -127,9 +145,10 @@ mod module_assigned_bindings;
 mod module_strict;
 mod module_tdz;
 pub use lower_module_fn::{
-    lower_module, lower_module_full, lower_module_full_with_platform_globals,
-    lower_module_with_class_id, lower_module_with_class_id_and_types,
-    lower_module_with_class_id_types_and_seed, lower_module_with_class_id_types_seed_and_entry,
+    lower_module, lower_module_full, lower_module_full_with_browser_context,
+    lower_module_full_with_platform_globals, lower_module_with_class_id,
+    lower_module_with_class_id_and_types, lower_module_with_class_id_types_and_seed,
+    lower_module_with_class_id_types_seed_and_entry,
 };
 pub(crate) use module_strict::{module_has_module_goal, module_has_strict_mode};
 
@@ -182,3 +201,6 @@ mod typed_for_of_admission_tests;
 mod wtf8_key_tests;
 
 pub(crate) mod dynamic_eval;
+
+#[cfg(feature = "native-frontend-host")]
+mod native_script_completion;

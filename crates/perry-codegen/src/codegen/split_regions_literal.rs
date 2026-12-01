@@ -330,6 +330,9 @@ pub(super) fn chunk_init_literals(
     let mut counts = HashMap::new();
     ref_counts(init, &mut counts, 1);
     let mut ctx = BodyCtx {
+        // The module init has no FuncId and no native source of its own:
+        // its literal chunks carry only the SplitRegion kind entry.
+        parent_id: u32::MAX,
         facts,
         parent: parent.to_string(),
         is_strict,

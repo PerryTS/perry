@@ -222,6 +222,10 @@ unsafe fn native_handle_new(
     debug_name_len: i64,
     callbacks: bool,
 ) -> f64 {
+    // No native handle family is admitted on a host-owned heap yet.
+    #[cfg(feature = "external-gc")]
+    assert!(!crate::gc::host_active(), "native handle family not admitted");
+
     let ptr_value = resource_ptr as *mut c_void;
     let stored_ownership = if ptr_value.is_null() {
         OWNERSHIP_NULL

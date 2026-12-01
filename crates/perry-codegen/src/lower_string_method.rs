@@ -105,6 +105,48 @@ pub(crate) fn lower_string_method(
     lower_string_method_with_proof(ctx, object, property, args, None)
 }
 
+/// STR-RECV (NXETAG4): `r.charCodeAt(i)` on a string receiver `r` of the
+/// inert guarded clone being lowered (`stmt::number_local_loop`). The
+/// receiver is read first, then the index, as the ordinary call does; the
+/// clone admits only Number index expressions with no call, so evaluating
+/// the index runs no program code and cannot collect.
+pub(crate) fn emit_string_receiver_entry_test(
+    ctx: &mut FnCtx<'_>,
+    pre: &str,
+    recv_box: &str,
+    fail_label: &str,
+) -> String {
+    char_code_at::emit_string_receiver_entry_test(ctx, pre, recv_box, fail_label)
+}
+
+pub(crate) fn try_lower_loop_string_receiver(
+    ctx: &mut FnCtx<'_>,
+    callee: &Expr,
+    args: &[Expr],
+) -> Result<Option<String>> {
+    let Expr::PropertyGet {
+        object, property, ..
+    } = callee
+    else {
+        return Ok(None);
+    };
+    let (Expr::LocalGet(id), [index]) = (object.as_ref(), args) else {
+        return Ok(None);
+    };
+    if property != "charCodeAt"
+        || !ctx
+            .receiver_descriptors
+            .local_is_string_receiver_in_scope(*id)
+    {
+        return Ok(None);
+    }
+    let recv_box = crate::expr::lower_expr(ctx, object)?;
+    let idx_d = crate::expr::lower_expr(ctx, index)?;
+    Ok(char_code_at::lower_char_code_at_proven(
+        ctx, object, &recv_box, &idx_d,
+    ))
+}
+
 pub(crate) fn try_lower_certified_string(
     ctx: &mut FnCtx<'_>,
     callee: &Expr,

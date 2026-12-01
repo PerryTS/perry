@@ -356,7 +356,7 @@ pub(super) fn rerun_collect_with_class_field_types(
     ctx.uses_worker_threads = false;
     ctx.worker_url_entries.clear();
     visited.clear();
-    *next_class_id = 1;
+    *next_class_id = args.native_class_id_start.unwrap_or(1);
     collect_modules_with_sources(
         &args.input,
         ctx,

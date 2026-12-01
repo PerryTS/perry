@@ -88,3 +88,5 @@ pub fn post_inline_cleanups(module: &mut perry_hir::Module) {
     crypto_hash_chain::run(module);
     regex_projection::run(module);
 }
+
+mod native_function_provenance;

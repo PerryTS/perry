@@ -376,7 +376,10 @@ pub(crate) fn lower_new_member_native(
                 });
                 return Ok(Some(Expr::Sequence(exprs)));
             }
-            if obj_name == "WebAssembly" && prop_ident.sym.as_ref() == "Module" {
+            if !cfg!(feature = "native-frontend-host")
+                && obj_name == "WebAssembly"
+                && prop_ident.sym.as_ref() == "Module"
+            {
                 let args = new_expr
                     .args
                     .as_ref()

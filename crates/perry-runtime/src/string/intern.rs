@@ -1301,6 +1301,25 @@ pub(crate) fn scan_property_atoms(visitor: &mut crate::gc::RuntimeRootVisitor<'_
     });
 }
 
+/// Installing a host heap on an agent that already owns atoms could import
+/// standalone addresses into the host heap.
+#[cfg(feature = "external-gc")]
+pub(crate) fn native_program_atom_directory_is_empty() -> bool {
+    ATOMS.try_with(|t| unsafe { (*t.get()).len == 0 }).unwrap_or(true)
+}
+
+/// Called only after the host heap finished and swept: no payload may be
+/// dereferenced, including atoms the table still names. The slot buffer is
+/// kept, so the published probe view stays valid.
+#[cfg(feature = "external-gc")]
+pub(crate) fn reset_native_program_atom_directory() {
+    let _ = ATOMS.try_with(|t| unsafe {
+        let table = &mut *t.get();
+        table.slots.fill(InternEntry { hash: 0, string_ptr: 0 });
+        table.len = 0;
+    });
+}
+
 pub(crate) fn prune_property_atoms(is_dead: &dyn Fn(usize) -> bool) {
     let _ = ATOMS.try_with(|t| unsafe {
         let table = &mut *t.get();

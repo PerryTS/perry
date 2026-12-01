@@ -14,7 +14,14 @@ use anyhow::Result;
 /// value — the bare global, a method read as a value, or the global object
 /// itself (`globalThis` / `global` / `self` / `globalThis[k]`) — runs the
 /// matching installer first. Idempotent and cheap (a few relaxed stores).
+///
+/// Under a native host the global values are the host realm's (it installs its
+/// own `console` and timers): no global read hands out a Perry namespace
+/// object, so none of its surface is installed.
 pub(crate) fn emit_global_value_installs(ctx: &mut FnCtx<'_>, name: &str) {
+    if cfg!(feature = "native-frontend-host") {
+        return;
+    }
     let sym = match name {
         "process" => "js_nm_install_process",
         "console" => "js_nm_install_console",
@@ -45,6 +52,23 @@ fn global_object_expr(name: &str) -> Expr {
         byte_end: 0,
         callee: Box::new(Expr::ExternFuncRef {
             name: global_entry(name).to_string(),
+            param_types: Vec::new(),
+            return_type: perry_hir::types::Type::Any,
+        }),
+        args: Vec::new(),
+        type_args: Vec::new(),
+        byte_offset: 0,
+    }
+}
+
+/// The global object as a value (`delete x` of a global reference deletes the
+/// binding's property from it): the full entry, as for a store.
+#[cfg(feature = "native-frontend-host")]
+pub(crate) fn global_object_value() -> Expr {
+    Expr::Call {
+        byte_end: 0,
+        callee: Box::new(Expr::ExternFuncRef {
+            name: "js_get_global_this".to_string(),
             param_types: Vec::new(),
             return_type: perry_hir::types::Type::Any,
         }),
@@ -165,3 +189,7 @@ pub(crate) fn lower_globalget_property(ctx: &mut FnCtx<'_>, property: &str) -> R
         lower_optional_global_read(ctx, property)
     }
 }
+
+#[cfg(test)]
+#[path = "global_ref_tests.rs"]
+mod global_ref_tests;

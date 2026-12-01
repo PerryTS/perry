@@ -40,6 +40,8 @@ unsafe extern "C" {
     fn js_callback_timer_tick() -> i32;
     fn js_interval_timer_tick() -> i32;
     fn js_frame_pump_default() -> i32;
+    fn js_notify_main_thread();
+    fn js_wait_for_event();
     // perry-runtime's embedder GC stepper: spends up to `budget_us`
     // advancing an ACTIVE budgeted collection in bounded work units; a
     // cheap status probe when no cycle is active (out=null is allowed).
@@ -261,6 +263,17 @@ fn service_runtime_deadlines() {
     unsafe {
         js_callback_timer_tick();
         js_interval_timer_tick();
+    }
+    // Turn the network loop once, without blocking. fetch/socket I/O only
+    // progresses when a loop turn collects its completions: the CLI event loop
+    // turns it inside js_wait_for_event, this pump never did, so every
+    // `await fetch()` in a perry/ui app hung (the request was never written).
+    // With a notify pending, js_wait_for_event takes its fast path, which
+    // drives the loop briefly and returns. The 50 ms maintenance heartbeat
+    // bounds the latency while I/O is in flight.
+    unsafe {
+        js_notify_main_thread();
+        js_wait_for_event();
     }
     perry_runtime::event_pump::perry_poll();
     // Turn this thread's turnloop: fetch / node:http progress only on a turn.
@@ -990,16 +1003,21 @@ fn try_handle_shortcut(vk: u16) -> bool {
             windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x12 /* VK_MENU */)
         } < 0;
 
-        SHORTCUTS.with(|shortcuts| {
-            let shortcuts = shortcuts.borrow();
-            for s in shortcuts.iter() {
-                if s.vk == vk && s.ctrl == ctrl_down && s.shift == shift_down && s.alt == alt_down {
-                    unsafe { js_closure_call0(s.callback_ptr, perry_ffi::JsThis::UNDEFINED) };
-                    return true;
-                }
+        // Call outside the borrow: a shortcut may register shortcuts.
+        let hit = SHORTCUTS.with(|shortcuts| {
+            shortcuts
+                .borrow()
+                .iter()
+                .find(|s| s.vk == vk && s.ctrl == ctrl_down && s.shift == shift_down && s.alt == alt_down)
+                .map(|s| s.callback_ptr)
+        });
+        match hit {
+            Some(ptr) => {
+                unsafe { js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED) };
+                true
             }
-            false
-        })
+            None => false,
+        }
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -1382,24 +1400,25 @@ pub fn handle_timer(hwnd: HWND, timer_id: usize) {
     }
 
     // Recurring timers (setInterval via Win32 SetTimer / perry_ui_app_set_timer)
-    TIMERS.with(|t| {
+    // Call outside the borrow: the callback may add a timer.
+    let ptr = TIMERS.with(|t| {
         let timers = t.borrow();
         let idx = timer_id - 1;
-        if idx < timers.len() {
-            unsafe { js_closure_call0(timers[idx].callback_ptr, perry_ffi::JsThis::UNDEFINED) };
-        }
+        (idx < timers.len()).then(|| timers[idx].callback_ptr)
     });
+    if let Some(ptr) = ptr {
+        unsafe { js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED) };
+    }
 }
 
 /// Handle WM_ACTIVATEAPP — call on_activate callback.
 #[cfg(target_os = "windows")]
 pub fn handle_activate(activating: bool) {
     if activating {
-        ON_ACTIVATE_CALLBACK.with(|c| {
-            if let Some(ptr) = *c.borrow() {
-                unsafe { js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED) };
-            }
-        });
+        let ptr = ON_ACTIVATE_CALLBACK.with(|c| *c.borrow());
+        if let Some(ptr) = ptr {
+            unsafe { js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED) };
+        }
     }
 }
 

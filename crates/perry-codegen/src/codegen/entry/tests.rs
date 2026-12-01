@@ -79,6 +79,12 @@ fn entry_opts(output_type: &str) -> CompileOptions {
 
 fn empty_module() -> Module {
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: "gc_exit_teardown.ts".to_string(),
         imports: Vec::new(),
@@ -640,7 +646,7 @@ fn dylib_closures_keep_native_roots() {
     // lowering production never ships.
     let _native = crate::codegen::helpers::NativeRootsPin::native();
     let mut module = empty_module();
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 0,
         name: "parse_query".to_string(),
@@ -653,7 +659,7 @@ fn dylib_closures_keep_native_roots() {
             params: Vec::new(),
             return_type: Type::Any,
             body: vec![
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 2,
                     name: "result".to_string(),

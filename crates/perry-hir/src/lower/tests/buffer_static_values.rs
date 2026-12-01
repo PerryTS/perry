@@ -37,6 +37,7 @@ fn assert_builtin_receiver(value: &Expr, builtin: &str, member: &str) {
     assert_eq!(receiver, builtin);
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn buffer_static_values_keep_the_buffer_receiver() {
     for member in [
@@ -55,12 +56,14 @@ fn buffer_static_values_keep_the_buffer_receiver() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn buffer_custom_value_reads_keep_the_buffer_receiver() {
     let value = lowered_value("const value = Buffer.custom;");
     assert_builtin_receiver(&value, "Buffer", "custom");
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn other_receivers_are_preserved() {
     assert_builtin_receiver(&lowered_value("const value = Array.from;"), "Array", "from");
@@ -78,6 +81,7 @@ fn other_receivers_are_preserved() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn builtin_property_values_keep_their_owner_even_for_absent_statics() {
     for builtin in [

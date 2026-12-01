@@ -98,7 +98,7 @@ fn checked_read_method() -> Function {
                 then_branch: vec![Stmt::Throw(Expr::String("absent".to_string()))],
                 else_branch: None,
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: VALUE_ID,
                 name: "value".to_string(),
@@ -171,7 +171,7 @@ fn shaped_reader_class() -> Class {
         vec![param(INDEX_ID, "index", Type::Any), defer],
         Type::Any,
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 14,
                 name: "value".to_string(),
@@ -234,7 +234,7 @@ fn shaped_push_class() -> Class {
         vec![
             // Give the method selector a constructive nonnegative-index use;
             // the real SparseSet method has the same proof through sparse[x].
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: OBSERVED_ID,
                 name: "observed".to_string(),
@@ -317,7 +317,7 @@ fn fixture() -> Module {
         Type::Any,
         vec![
             // A literal is a call-site proof for the clone.
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 4,
                 name: "proven".to_string(),
@@ -331,7 +331,7 @@ fn fixture() -> Module {
             },
             // Negative and fractional constants are known precisely, but do
             // not satisfy the clone's nonnegative-i32 call boundary.
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 5,
                 name: "negative".to_string(),
@@ -343,7 +343,7 @@ fn fixture() -> Module {
                     Expr::Integer(-1),
                 )),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 6,
                 name: "fractional".to_string(),
@@ -548,7 +548,7 @@ fn emit_versioned_checked_reader_loop() -> String {
         ],
         Type::Void,
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: LIMIT,
                 name: "limit".to_string(),
@@ -562,7 +562,7 @@ fn emit_versioned_checked_reader_loop() -> String {
                 }),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let {
+                init: Some(Box::new(Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: COUNTER,
                     name: "i".to_string(),
@@ -582,7 +582,7 @@ fn emit_versioned_checked_reader_loop() -> String {
                     prefix: false,
                 }),
                 body: vec![
-                    Stmt::Let {
+                    Stmt::Let { lexical: false,
                         byte_offset: 0,
                         id: ENTITY,
                         name: "entity".to_string(),
@@ -939,7 +939,7 @@ fn selector_does_not_guard_an_object_whose_field_produces_the_index() {
         ],
         Type::Any,
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: DERIVED_ID,
                 name: "derived".to_string(),
@@ -972,7 +972,7 @@ fn selector_does_not_guard_an_object_whose_field_produces_the_index() {
     let mut numeric_flow = from_object;
     numeric_flow.name = "fromNumber".to_string();
     numeric_flow.params[0].ty = Type::Number;
-    numeric_flow.body[0] = Stmt::Let {
+    numeric_flow.body[0] = Stmt::Let { lexical: false,
         byte_offset: 0,
         id: DERIVED_ID,
         name: "derived".to_string(),

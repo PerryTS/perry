@@ -361,6 +361,40 @@ pub(crate) unsafe fn function_birth_record(
     (holder.function_layout_birth == (u64::from(tag) << 32) | u64::from(word)).then_some(record)
 }
 
+/// The prototype of `obj` when `obj` still carries exactly the layout its
+/// birth from `d` gave it: its word is the one the prototype's holder names
+/// (`ObjectMeta::function_layout_birth`). As [`function_birth_record`]
+/// without the receiver's own metadata, which the caller reads once for its
+/// other facts (`OBJECT_META_FLAG_EXOTIC_READ_RECEIVER` among them). GC leaf.
+///
+/// # Safety
+/// `obj` is a live ordinary object; `d` an image descriptor.
+#[inline]
+pub(crate) unsafe fn function_birth_prototype(
+    obj: *const ObjectHeader,
+    d: &PerryLayoutDesc,
+) -> Option<*const ObjectHeader> {
+    let word = (*obj).parent_class_id;
+    if !super::shapes::is_site_matchable_layout_word(word) {
+        return None;
+    }
+    let tag = birth_tag(d)?;
+    let prototype_bits = super::shapes::shape_record_of_receiver(word)?.prototype_word();
+    if prototype_bits & crate::value::TAG_MASK != crate::value::POINTER_TAG {
+        return None;
+    }
+    let address = (prototype_bits & crate::value::POINTER_MASK) as usize;
+    if crate::value::addr_class::try_read_gc_header(address)
+        .is_none_or(|gc| crate::object_lacks_meta_word!(gc.obj_type))
+    {
+        return None;
+    }
+    let prototype = address as *const ObjectHeader;
+    // A1_UNPROVEN: record-first: d layout kind (kind-A/B question for S0f).
+    let holder = crate::meta_read!(crate::meta_obj_runtime_born!(prototype as *mut _)).as_ref()?;
+    (holder.function_layout_birth == (u64::from(tag) << 32) | u64::from(word)).then_some(prototype)
+}
+
 /// Checked fixed-position symbol store, preserving full borrowed-call and
 /// descriptor semantics on a miss. Operands are evaluated exactly once.
 #[unsafe(no_mangle)]

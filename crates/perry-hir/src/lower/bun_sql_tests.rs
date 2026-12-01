@@ -2,6 +2,7 @@
 
 use crate::ir::clear_current_module_source;
 
+#[cfg(not(feature = "native-frontend-host"))]
 /// Bun.SQL returns a callable tagged-template client. `new` must keep the
 /// native constructor's return value for named, namespace, and global Bun
 /// spellings instead of wrapping it in a generic class instance.
