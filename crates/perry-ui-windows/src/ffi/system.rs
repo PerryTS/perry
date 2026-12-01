@@ -168,7 +168,7 @@ pub extern "C" fn perry_system_get_locale() -> i64 {
     }
     // An explicit LANG/LC_ALL/LANGUAGE wins (shells, tests, screenshots); a GUI launch
     // (Start menu, MSIX) has none of them, so ask Windows for the user's language.
-    extern "system" {
+    unsafe extern "system" {
         fn GetUserDefaultLocaleName(lp_locale_name: *mut u16, cch_locale_name: i32) -> i32;
     }
     let windows_locale = || {

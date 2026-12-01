@@ -162,7 +162,7 @@ mod dpapi {
         u32,
         *mut Blob,
     ) -> i32;
-    extern "system" {
+    unsafe extern "system" {
         fn LocalFree(mem: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
     }
     const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;

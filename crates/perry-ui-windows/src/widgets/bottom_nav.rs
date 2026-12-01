@@ -30,7 +30,6 @@ unsafe extern "C" {
 
 #[derive(Clone)]
 struct NavItem {
-    icon: String,
     label: String,
     badge: String,
     /// Per-item BUTTON HWND.
@@ -199,7 +198,6 @@ pub fn add_item(handle: i64, icon_ptr: *const u8, label_ptr: *const u8) {
                 };
                 let item_idx = entry.items.len() as i64;
                 entry.items.push(NavItem {
-                    icon,
                     label,
                     badge: String::new(),
                     btn_hwnd: btn,

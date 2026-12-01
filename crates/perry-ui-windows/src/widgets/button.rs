@@ -8,7 +8,7 @@ use windows::Win32::Foundation::*;
 #[cfg(target_os = "windows")]
 use windows::Win32::Graphics::Gdi::{
     DrawTextW, FillRect, InvalidateRect, SelectObject, SetBkMode, SetTextColor, DT_CALCRECT,
-    DT_CENTER, DT_SINGLELINE, DT_VCENTER, HDC, HGDIOBJ, TRANSPARENT,
+    DT_SINGLELINE, DT_VCENTER, HDC, HGDIOBJ, TRANSPARENT,
 };
 #[cfg(target_os = "windows")]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
