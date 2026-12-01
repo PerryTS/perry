@@ -49,6 +49,7 @@ pub(crate) use call_effects::dynamic_code::function_ctor_runs_code;
 pub use call_effects::dynamic_code::{
     async_hook_may_run, async_resource, interpreted_code_runs, set_dyn_eval,
 };
+pub(crate) use effects::internal_atom;
 pub(crate) use call_effects::host_events::{
     host_report_readers, process_worker_event, worker_slot_atom,
 };
@@ -69,6 +70,7 @@ use call_effects::unknown::{
 };
 pub(crate) use collections::construct_into;
 use collections::{array_method, array_method_on, bobj_method, function_method, iterate};
+pub(crate) use collections::name_fold_own;
 pub(crate) use collections::{WK_ASYNC_ITERATOR, WK_ITERATOR, WK_PREFIX};
 pub use constructors::{construct_named, new_builtin_ns};
 pub(crate) use effects::is_internal_key;
