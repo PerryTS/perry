@@ -1608,6 +1608,11 @@ pub extern "C" fn js_process_thread_cpu_usage(prior: f64) -> f64 {
     f64::from_bits(JSValue::pointer(obj.finish() as *const u8).bits())
 }
 
+// `process.memoryUsage` (dispatch ("process", "memoryUsage")): a fresh
+// object of five numbers (RECORD_Q439_0, prototype Object.prototype) from
+// the host and heap statistics; no argument and no `this` is read, nothing
+// is thrown.
+crate::realm_decl! { "process.memoryUsage", effects = { returns(fresh(Object.prototype, fields = {rss: prim(num), heapTotal: prim(num), heapUsed: prim(num), external: prim(num), arrayBuffers: prim(num)})) } }
 /// process.memoryUsage() -> object { rss, heapTotal, heapUsed, external, arrayBuffers }
 /// Returns memory usage information matching Node.js API
 #[unsafe(no_mangle)]
