@@ -48,6 +48,18 @@ pub extern "C" fn js_object_set_field_by_name(
     key: *const crate::StringHeader,
     value: f64,
 ) {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(target) = crate::object::host_objects::boxed_native_object(obj) {
+        crate::object::host_mutation::assign(
+            target,
+            crate::value::js_nanbox_string(key as i64),
+            value,
+            target,
+            true,
+        );
+        return;
+    }
+
     // Census builds: a store on the realm global names its key (§2.10.13).
     #[cfg(perry_gc_instruments)]
     let _gkey =

@@ -255,6 +255,11 @@ pub(crate) fn in_operator_generic(obj: f64, key: f64) -> f64 {
 /// This implements the JavaScript 'in' operator: "key" in obj
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_has_property(obj: f64, key: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_mutation::has(obj, key) {
+        return value;
+    }
+
     if let Some(result) =
         super::super::deferred_namespace::with_key_target(obj, key, object_has_property_generic)
     {
