@@ -144,6 +144,11 @@ mod method_registry;
 mod method_trampolines;
 mod module_globals_emit;
 pub(crate) mod namespace_value_getters;
+mod native_browser_entry;
+mod native_class_image;
+#[cfg(feature = "native-frontend-host")]
+pub(crate) mod native_compiled_module;
+pub(crate) mod native_module_token;
 mod native_namespace_exports;
 #[cfg(test)]
 mod number_exactness_tests;
@@ -416,6 +421,17 @@ fn lower_module(
     let _opt_report_module_scope = crate::opt_report::enter_module(hir);
 
     let mut llmod = LlModule::new_with_fp_flags(&triple, fp_flags);
+    llmod.configure_native_rep_retention(opts.verify_native_regions);
+    // Immutable image literal folding still owns typed operands in executable
+    // modules. Native browser/package staticlib/dylib text transport has no such
+    // pass; all its completed bodies can release lowering-owned IR immediately.
+    #[cfg(feature = "native-frontend-host")]
+    if matches!(opts.output_type.as_str(), "staticlib" | "dylib")
+        && !crate::target_layout::wasm32_lowering(&triple)
+        && emit_lowered::text_transport_selected()
+    {
+        llmod.enable_function_spool()?;
+    }
     llmod.program_has_worker = opts.program_has_worker;
     // Only a complete executable can prove that none of its compiled code
     // can run under a worker's termination handle. Reusable libraries and
@@ -1025,7 +1041,9 @@ fn lower_module(
     let arena_threaded_functions: std::collections::HashSet<u32> =
         crate::collectors::collect_self_recursive_allocators(hir)
             .into_iter()
-            .filter(|id| !funcs_reading_dynamic_this.contains(id))
+            .filter(|id| {
+                helpers::inline_arena_enabled() && !funcs_reading_dynamic_this.contains(id)
+            })
             .collect();
     let collected = closure_collect::collect_module_closures(hir);
     let closures = collected.closures;
@@ -1668,6 +1686,8 @@ fn lower_module(
 
     progress.checkpoint("locals, closures, and module globals analysis");
 
+    let mut reclaimed_functions = 0;
+
     // Emit internal typed-f64 clones before their public/generic wrappers. The
     // public wrapper keeps the JSValue ABI; it and direct proven numeric call
     // sites can call the internal clone.
@@ -1677,6 +1697,7 @@ fn lower_module(
         }
         compile_typed_f64_function(&mut llmod, f, &func_names)
             .with_context(|| format!("lowering typed-f64 clone for function '{}'", f.name))?;
+        llmod.reclaim_completed_functions_since(&mut reclaimed_functions)?;
     }
 
     // Emit internal typed-i32 clones before their public/generic wrappers. The
@@ -1688,6 +1709,7 @@ fn lower_module(
         }
         compile_typed_i32_function(&mut llmod, f, &func_names)
             .with_context(|| format!("lowering typed-i32 clone for function '{}'", f.name))?;
+        llmod.reclaim_completed_functions_since(&mut reclaimed_functions)?;
     }
 
     // Emit internal typed-i1 clones before their public/generic wrappers. The
@@ -1699,6 +1721,7 @@ fn lower_module(
         }
         compile_typed_i1_function(&mut llmod, f, &func_names)
             .with_context(|| format!("lowering typed-i1 clone for function '{}'", f.name))?;
+        llmod.reclaim_completed_functions_since(&mut reclaimed_functions)?;
     }
 
     // Emit internal typed-string clones before their public/generic wrappers.
@@ -1710,6 +1733,7 @@ fn lower_module(
         }
         compile_typed_string_function(&mut llmod, f, &func_names)
             .with_context(|| format!("lowering typed-string clone for function '{}'", f.name))?;
+        llmod.reclaim_completed_functions_since(&mut reclaimed_functions)?;
     }
 
     // Representation-selection Phase 2: emit full-body specialized entries
@@ -1750,6 +1774,7 @@ fn lower_module(
             None,
         )
         .with_context(|| format!("lowering specialized entry for function '{}'", f.name))?;
+        llmod.reclaim_completed_functions_since(&mut reclaimed_functions)?;
     }
 
     progress.checkpoint("typed top-level function clones");
@@ -1814,6 +1839,7 @@ fn lower_module(
             }
         },
     )?;
+    llmod.report_native_rep_retention(progress.enabled(), &hir.name);
 
     // A native module phase must not be represented by an empty HIR function:
     // the inliner would erase its call before the backend emits the real work.
@@ -1981,6 +2007,7 @@ fn lower_module(
         }
     }
 
+    llmod.reclaim_completed_functions_since(&mut reclaimed_functions)?;
     progress.checkpoint("top-level function bodies and export stubs");
 
     // ── End of compile_module prelude (data + initial emission). ──
@@ -2034,6 +2061,8 @@ fn lower_module(
         },
         agent_strings_tls,
     )?;
+
+    reclaimed_functions = llmod.function_count();
 
     // The graph's first prefix owns its only preparation callback. All launch
     // sites reference that symbol, including launches in other modules. With
@@ -2118,6 +2147,7 @@ fn lower_module(
             Some(crate::collectors::pshape_method_name(&body))
         })
         .collect();
+    llmod.reclaim_completed_functions_since(&mut reclaimed_functions)?;
     llmod.prune_private_capabilities(&accessor_bodies);
     llmod.emit_fn_infos(constfn_body_metadata);
 
@@ -2131,9 +2161,7 @@ fn lower_module(
     closed_targets::apply(&mut llmod);
     emit_buffer_alias_metadata(&mut llmod);
     llmod.number_loop_metadata();
-    llmod
-        .native_rep_records
-        .extend(typed_clone_rejection_records);
+    llmod.publish_native_rep_records(typed_clone_rejection_records);
 
     if let Some(census) = &reach_census {
         census.bind_namespace_getters(&hir.name, &module_prefix, &opts.namespace_entries);
@@ -2152,7 +2180,6 @@ fn lower_module(
         opts: EmissionOptions {
             target: opts.target,
             emit_ir_only: opts.emit_ir_only,
-            verify_native_regions: opts.verify_native_regions,
             output_type: opts.output_type,
         },
         module_prefix,

@@ -53,6 +53,10 @@ pub(super) fn collect(
         }
     }
 
+    if args.native_class_id_start.is_some() && artifacts.len() != ctx.native_modules.len() {
+        anyhow::bail!("Native class image cannot admit failed or stubbed modules");
+    }
+
     // Parallel write phase. Returns one Result per write so we can
     // bail on the first I/O error after the par_iter finishes.
 

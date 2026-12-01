@@ -1446,6 +1446,13 @@ impl LoweringContext {
         module_name: String,
         class_name: String,
     ) -> bool {
+        #[cfg(feature = "native-frontend-host")]
+        if super::native_host::constructor_name(&module_name)
+            || super::native_host::constructor_name(&class_name)
+        {
+            return false;
+        }
+
         nativeinst_registry_diag("register", &local_name, &module_name, &class_name);
         // #5137: if the user opted this package into `perry.compilePackages`,
         // its real npm source is being compiled and the binding resolves to

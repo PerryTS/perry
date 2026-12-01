@@ -624,7 +624,7 @@ mod string_initializer_tests {
     use perry_hir::BinaryOp;
 
     fn let_const(id: u32, mutable: bool, init: Expr) -> Stmt {
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: format!("k{id}"),
@@ -776,7 +776,7 @@ mod tests {
 
     fn module_with_const(mutable: bool, init: Expr) -> Module {
         let mut m = Module::new("types.ts");
-        m.init.push(Stmt::Let {
+        m.init.push(Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 3,
             name: "COMPONENT_ID_MAX".to_string(),
@@ -882,7 +882,7 @@ mod tests {
     #[test]
     fn a_const_string_key_read_becomes_a_property_get() {
         let mut m = Module::new("k.ts");
-        m.init.push(Stmt::Let {
+        m.init.push(Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 3,
             name: "K".to_string(),
@@ -1012,7 +1012,7 @@ mod tests {
     // ---- #10753: a function-local const key ------------------------------
 
     fn local_const_k(id: u32, lit: &str) -> Stmt {
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: "K".to_string(),
@@ -1195,7 +1195,7 @@ mod tests {
             is_generator: false,
             is_strict: true,
         });
-        let mutable = Stmt::Let {
+        let mutable = Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 5,
             name: "K".to_string(),
@@ -1203,7 +1203,7 @@ mod tests {
             mutable: true,
             init: Some(Expr::String("c".to_string())),
         };
-        let computed = Stmt::Let {
+        let computed = Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 5,
             name: "K".to_string(),

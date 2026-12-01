@@ -49,7 +49,7 @@ pub(crate) enum PublishError {
 
 #[path = "shapes_store/extras.rs"]
 mod extras;
-pub(super) use extras::ShapeExtras;
+pub(super) use extras::{DeleteTargets, ShapeExtras};
 
 /// Static body identity of a ConstFn slot. This is image metadata, never a
 /// closure pointer or a GC edge. Entries are sorted by slot in a shape.
@@ -62,7 +62,7 @@ pub(crate) struct ConstFnSlotInfo {
 const _: () = assert!(std::mem::align_of::<ShapeExtras>() >= 2);
 // Birth/store facts and weak integrity edges share the same record extension.
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ShapeExtras>() == 88);
+const _: () = assert!(std::mem::size_of::<ShapeExtras>() == 96);
 
 /// A brand list is strictly ascending: sorted with no duplicate, so equal
 /// sets are equal slices.
@@ -328,7 +328,8 @@ const ENUM_FACTS_SHIFT: u32 = 24;
 /// own byte.
 ///
 /// The record's key list `K0[0..n]` is its own string key sequence in place:
-/// an ordinary layout kind, an immutable key prefix of `0 < n < 2^30` keys,
+/// an ordinary layout kind, an immutable key prefix of `0 < n < 2^29` keys
+/// (the for-in loop fact's `n` field, `ordinary_keys::FACT_N_LIMIT`),
 /// no private, index-like, runtime-internal or symbol key.
 pub(crate) const EF_KEYS: u8 = 0x01;
 /// No key of the prefix is non-enumerable (`SUMMARY_NON_ENUMERABLE` clear).
@@ -1054,6 +1055,7 @@ fn new_extras(infos: &[ConstFnSlotInfo], brands: &[u64]) -> u64 {
         field_define_target: 0,
         integrity_targets: [0; 3],
         integrity_flags: 0,
+        delete_targets: None,
     });
     Box::into_raw(extras) as usize as u64
 }

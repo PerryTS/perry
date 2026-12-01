@@ -64,9 +64,29 @@ pub(crate) fn lower(
     let flag = flag_global_name(template);
     let seen = ctx.block().load(I64, &flag);
     let mut first = ctx.block().icmp_eq(I64, &seen, "0");
+    // A runtime heritage (`extends <expr>`) is the template's own: the first
+    // evaluation evaluates and records it on the template before the shared
+    // class exists, as a definition that runs once does
+    // (ClassDefinitionEvaluation evaluates the heritage first), so the shared
+    // class's prototype is born linked to it.
+    let runtime_heritage = match evaluation {
+        Expr::ClassExprFresh {
+            evaluated_parent: Some(parent),
+            ..
+        } if ctx
+            .classes
+            .get(template)
+            .is_some_and(|c| c.extends_expr.is_some()) =>
+        {
+            Some(parent.clone())
+        }
+        _ => None,
+    };
     // A declaration extending a shared-first declaration of the same body
     // shares its first evaluation only while that parent's binding holds the
-    // parent's first evaluation (the template's static heritage).
+    // parent's first evaluation (the template's static heritage). A runtime
+    // heritage value has no template of its own: the first evaluation records
+    // whatever it evaluates to (`first_init`).
     if let Expr::ClassExprFresh {
         evaluated_parent: Some(parent),
         ..
@@ -75,6 +95,7 @@ pub(crate) fn lower(
         let parent_template = ctx
             .classes
             .get(template)
+            .filter(|c| c.extends_expr.is_none())
             .and_then(|c| c.extends_name.clone());
         if let Some(parent_template) = parent_template {
             let parent_value = lower_expr(ctx, parent)?;
@@ -97,6 +118,19 @@ pub(crate) fn lower(
     // declaration (or throws after leaking the class) leaves the shared class
     // with this evaluation, and every other evaluation is fresh.
     ctx.current_block = first_idx;
+    if let Some(parent) = runtime_heritage {
+        // The heritage expression can re-enter the declaration: the word
+        // already says the first evaluation is taken (1 is never a class
+        // value), so a re-entered evaluation is a later one.
+        ctx.block().store(I64, "1", &flag);
+        lower_expr(
+            ctx,
+            &Expr::RegisterClassParentDynamic {
+                class_name: template.to_string(),
+                parent_expr: parent,
+            },
+        )?;
+    }
     // The class function object is pinned for the agent's life, so the value
     // stays valid across every collection the initializers may run.
     let shared = super::emit_class_value_cached(ctx, cid);

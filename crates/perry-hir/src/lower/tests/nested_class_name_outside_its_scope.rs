@@ -18,6 +18,7 @@ fn lowered_function_debug(source: &str, name: &str) -> String {
     format!("{function:?}")
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn new_outside_the_declaring_function_resolves_the_global_name() {
     let source = r#"

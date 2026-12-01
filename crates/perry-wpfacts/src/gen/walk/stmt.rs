@@ -206,6 +206,15 @@ impl<'a> Gen<'a> {
                     Some(e) => {
                         let v = self.expr_zs(fx, e);
                         self.m.edge(v, n);
+                        // Rule SF-PAIR (`Gen::symbol_for_pair`): what the
+                        // generic arm of a `Symbol.for` pair returns is the
+                        // local's generic node (the whole value when the
+                        // pair was not walked as one call).
+                        if self.m.ns_pairs && crate::r#gen::define_keys::symbol_pair_key(e).is_some() {
+                            let g = self.last_ns_generic.unwrap_or(v);
+                            let s = self.sf_pair_node(fx.module, *id);
+                            self.m.edge(g, s);
+                        }
                         // A `var` redeclared with an initializer writes the
                         // same local: it ends every narrowing of it.
                         self.narrowed_write(fx.module, *id, v);

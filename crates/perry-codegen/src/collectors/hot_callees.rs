@@ -906,7 +906,7 @@ mod recursion_participant_tests {
     /// `this.commands.push({ ... })` after `field_push_local_bind` expanded it.
     fn expanded_field_push(recv_id: u32) -> Vec<Stmt> {
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: recv_id,
                 name: FIELD_PUSH_RECEIVER_NAME.to_string(),

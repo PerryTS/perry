@@ -95,6 +95,43 @@ pub(crate) unsafe fn probe_has_walk(
     }
 }
 
+/// [`probe_has_walk_in`] at `cur`, a receiver on a compiled family word: a
+/// compiled family closure's record lists every own key, its identity is
+/// the next hop (the chain continues there); else (a builtin body, a record
+/// that cannot say) the complete operation answers.
+#[cold]
+#[inline(never)]
+unsafe fn family_walk<const OWN_ONLY: bool>(
+    dir: *const u8,
+    cur: *const ObjectHeader,
+    key: u64,
+    hash: u64,
+    exact: bool,
+) -> i32 {
+    let absent = if exact { 0 } else { -1 };
+    let Some(c) = super::own_store::compiled_family_closure(cur) else {
+        return -1;
+    };
+    match super::own_store::family_has_own(dir, c, key, hash) {
+        Ok(true) => return 1,
+        Ok(false) => {}
+        Err(()) => return -1,
+    }
+    if OWN_ONLY {
+        return absent;
+    }
+    let Some(proto) = super::own_store::family_prototype(dir, c) else {
+        return -1;
+    };
+    if exact && key & TAG_MASK == STRING_TAG {
+        let desc = super::chain_glue::desc_of(proto);
+        if !desc.is_null() {
+            return super::chain_glue::has(dir, proto, desc, key, hash, absent);
+        }
+    }
+    probe_has_walk_in::<false>(dir, proto as usize, key, hash, exact)
+}
+
 /// [`probe_has_walk`] for one `OWN_ONLY`: the own-only instance answers at
 /// the receiver and has no prototype hop, so none of the chain arms (the
 /// link, the descriptor lookup) lives in its code.
@@ -115,6 +152,11 @@ unsafe fn probe_has_walk_in<const OWN_ONLY: bool>(
         let w = (*cur).parent_class_id;
         let r = record_of(dir, LayoutWord(w));
         if r.is_null() {
+            // A compiled body's function object on its family word: its own
+            // walk, out of line so the ordinary walk keeps its registers.
+            if crate::closure::shape::is_compiled_family_word(w) {
+                return family_walk::<OWN_ONLY>(dir, cur, key, hash, exact);
+            }
             return -1;
         }
         match own_position(r, key, hash) {

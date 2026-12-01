@@ -106,7 +106,7 @@ pub(super) fn materialize_native_default_alias(
     let value = super::super::lower_expr::native_module_binding_value(ctx, local, byte_offset);
     let name = format!("__perry_native_default_export_{}", ctx.fresh_local());
     let id = ctx.define_local(name.clone(), crate::types::Type::Any);
-    module.init.push(crate::ir::Stmt::Let {
+    module.init.push(crate::ir::Stmt::Let { lexical: false,
         byte_offset,
         id,
         name: name.clone(),

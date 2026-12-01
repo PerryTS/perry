@@ -1037,7 +1037,7 @@ pub(crate) fn predeclare_implicit_assignment_targets(
             ctx.define_local(name.clone(), Type::Any)
         };
         if ctx.scope_depth == 0 || !ctx.sloppy_implicit_global_ids.contains(&id) {
-            stmts.push(Stmt::Let {
+            stmts.push(Stmt::Let { lexical: false,
                 byte_offset: expr.span().lo.0,
                 id,
                 name,

@@ -227,6 +227,13 @@ fn invalid_precise_root(addr: usize, why: &str) -> Option<*mut GcHeader> {
 /// agent's malloc allocations.
 #[inline]
 pub(super) fn admit_precise_root_addr(addr: usize) -> Option<*mut GcHeader> {
+    #[cfg(feature = "external-gc")]
+    if super::host_active() {
+        // The host registry, never an arbitrary candidate header, proves ownership.
+        return super::external::host_owns_payload(addr)
+            .then(|| unsafe { header_from_user_ptr(addr as *const u8) });
+    }
+
     let outside = match crate::arena::classify_region_ownership(addr) {
         crate::arena::RegionOwnership::Current => false,
         crate::arena::RegionOwnership::OtherHeap => return None,
