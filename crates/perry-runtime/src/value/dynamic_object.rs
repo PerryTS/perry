@@ -350,6 +350,22 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
     property_name_ptr: *const i8,
     property_name_len: usize,
 ) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if crate::object::perry_host_object_is_v1(obj_value.to_bits()) {
+        assert!(!property_name_ptr.is_null() || property_name_len == 0);
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let object = scope.root_nanbox_f64(obj_value);
+        let key = crate::string::js_string_from_bytes(
+            property_name_ptr as *const u8,
+            property_name_len.try_into().expect("property name too long"),
+        );
+        return crate::object::host_objects::get_key(
+            object.get_nanbox_f64(),
+            crate::value::js_nanbox_string(key as i64),
+            object.get_nanbox_f64(),
+        )
+        .unwrap();
+    }
     if !property_name_ptr.is_null() && property_name_len != 0 {
         let name = std::slice::from_raw_parts(property_name_ptr as *const u8, property_name_len);
         if let Some(value) =

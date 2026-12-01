@@ -30,6 +30,10 @@ pub unsafe extern "C" fn js_to_property_key(value: f64) -> f64 {
             return crate::value::js_nanbox_string(key as i64);
         }
     }
+    #[cfg(feature = "external-gc")]
+    if crate::gc::host_active() {
+        return host_heap_to_property_key(value);
+    }
     if crate::symbol::js_is_symbol(value) != 0 {
         return value;
     }
@@ -122,6 +126,10 @@ pub(crate) unsafe fn to_property_key_rooted<'scope>(
 /// notably plain objects whose only `toString` is the native
 /// `Object.prototype.toString`, which is not stored as a closure field here).
 unsafe fn ordinary_to_primitive_string_key(value: f64) -> Option<f64> {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return super::host_global::ordinary_to_primitive_string(value);
+    }
     if extract_obj_ptr(value).is_null() {
         return None;
     }
@@ -944,4 +952,38 @@ mod property_key_tests {
             crate::object::class_registry::test_clear_class_side_table_roots();
         }
     }
+}
+
+/// [`js_to_property_key`] on a host heap, from its Symbol test on. Rust frames
+/// are not roots there, so the operand and the ToPrimitive result live in a
+/// handle scope across every call that can run user code or allocate.
+#[cfg(feature = "external-gc")]
+unsafe fn host_heap_to_property_key(value: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    if crate::symbol::js_is_symbol(value.get_nanbox_f64()) != 0 {
+        return value.get_nanbox_f64();
+    }
+    let primitive =
+        scope.root_nanbox_f64(crate::symbol::js_to_primitive(value.get_nanbox_f64(), 2));
+    if crate::symbol::js_is_symbol(primitive.get_nanbox_f64()) != 0 {
+        return primitive.get_nanbox_f64();
+    }
+    if primitive.get_nanbox_u64() == value.get_nanbox_u64() {
+        if let Some(p) = ordinary_to_primitive_string_key(primitive.get_nanbox_f64()) {
+            if crate::symbol::js_is_symbol(p) != 0 {
+                return p;
+            }
+            let key = crate::value::js_jsvalue_to_string(p);
+            if key.is_null() {
+                return f64::from_bits(crate::value::TAG_UNDEFINED);
+            }
+            return crate::value::js_nanbox_string(key as i64);
+        }
+    }
+    let key = crate::value::js_jsvalue_to_string(primitive.get_nanbox_f64());
+    if key.is_null() {
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
+    }
+    crate::value::js_nanbox_string(key as i64)
 }
