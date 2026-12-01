@@ -898,7 +898,7 @@ pub(super) extern "C" fn to_parts_thunk(
 
 pub(super) extern "C" fn constructor_thunk(
     closure: *const ClosureHeader,
-    this: crate::closure::JsThis,
+    _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
     // `Intl.DurationFormat` is `[[Construct]]`-only: a bare call is a TypeError.
@@ -906,7 +906,6 @@ pub(super) extern "C" fn constructor_thunk(
         "DurationFormat",
         super::KIND_DURATION_FORMAT,
         closure,
-        this,
         rest,
     )
 }

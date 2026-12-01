@@ -853,7 +853,7 @@ fn new_target_prototype_get(new_target: f64) -> Option<f64> {
     ))
 }
 
-pub(crate) fn constructor_prototype_bits(new_target: f64) -> Option<u64> {
+fn constructor_prototype_bits(new_target: f64) -> Option<u64> {
     let Some(proto) = new_target_prototype_get(new_target) else {
         return global_object_prototype_bits();
     };
@@ -1088,6 +1088,7 @@ pub unsafe extern "C" fn js_new_function_construct_with_new_target(
     let prev_current_new_target = CURRENT_NEW_TARGET.with(|value| value.replace(nt.to_bits()));
     let prev_current_new_target_handle = scope.root_nanbox_u64(prev_current_new_target);
     let args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
+    crate::object::set_construct_callee(func_handle.get_nanbox_f64());
     let result = crate::closure::native_call_value_this(
         func_handle.get_nanbox_f64(),
         crate::closure::JsThis::from_f64(inst_handle.get_nanbox_f64()),

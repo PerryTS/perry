@@ -990,15 +990,24 @@ fn dt_component_option_from_handle(
 /// (`"MEZ"`, `"invalid"`, `"Europe/İstanbul"`, …) do not. Returns the (best
 /// effort, un-recased) canonical identifier, or `None` to signal `RangeError`.
 fn make_instance(closure: *const ClosureHeader, kind: &str, locales: f64, options: f64) -> f64 {
-    make_instance_this(closure, closure::JsThis::UNDEFINED, kind, locales, options)
+    make_instance_this(
+        closure,
+        closure::JsThis::UNDEFINED,
+        closure::JsThis::UNDEFINED.as_f64(),
+        kind,
+        locales,
+        options,
+    )
 }
 
 /// [`make_instance`] for a constructor native called with receiver `this`:
 /// the receiver the legacy ChainNumberFormat / ChainDateTimeFormat path
 /// (`ctor_guard::chain_legacy_constructed`) installs the instance on.
+/// `new_target` is the activation's `own_new_target`.
 fn make_instance_this(
     closure: *const ClosureHeader,
     this: closure::JsThis,
+    new_target: f64,
     kind: &str,
     locales: f64,
     options: f64,
@@ -1009,6 +1018,7 @@ fn make_instance_this(
     let scope = gc::RuntimeHandleScope::new();
     let closure_handle = scope.root_raw_const_ptr(closure);
     let this_handle = scope.root_nanbox_f64(this.as_f64());
+    let new_target = scope.root_nanbox_f64(new_target);
     let locales_handle = scope.root_nanbox_f64(locales);
     let options_handle = scope.root_nanbox_f64(options);
     let locale = locale_or_default(locales_handle.get_nanbox_f64());
@@ -1568,10 +1578,6 @@ fn make_instance_this(
         _ => {}
     }
 
-    let new_target = scope.root_nanbox_f64(
-        closure_handle
-            .with_const_ptr(|closure| own_new_target(closure, this_handle.get_nanbox_f64())),
-    );
     let proto = closure_handle.with_const_ptr(|closure| {
         constructor_target_prototype(closure, new_target.get_nanbox_f64())
     });

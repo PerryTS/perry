@@ -116,7 +116,6 @@ pub(crate) use class_registry::async_resource_prototype_value;
 pub(crate) use class_registry::class_registry_census;
 #[cfg(feature = "regex-engine")]
 pub(crate) use class_registry::construct_two_rooted;
-pub(crate) use class_registry::constructor_prototype_bits;
 pub(crate) use class_registry::{
     construct_rooted_arguments, scan_current_new_target_root_mut, ClassDeclarationValueKind,
 };
@@ -461,10 +460,10 @@ pub(crate) use this_binding::static_private_owner_push_at;
 pub(crate) use this_binding::{
     derived_super_binding_check_marks, derived_super_binding_len, derived_super_binding_truncate,
     derived_super_binding_unwind_to, new_target_restore_after_throw,
-    scan_dispatch_binding_roots_mut, static_private_owner_check_marks,
+    scan_dispatch_binding_roots_mut, set_construct_callee, static_private_owner_check_marks,
     static_private_owner_current, static_private_owner_pop, static_private_owner_push,
     static_private_owner_unwind_to, static_this_arm, static_this_arm_if_unarmed,
-    static_this_disarm, SuperNewTargetScope,
+    static_this_disarm, take_construct_callee, SuperNewTargetScope,
 };
 pub use this_binding::{
     js_new_target_enter, js_new_target_get, js_new_target_leave, js_new_target_set,

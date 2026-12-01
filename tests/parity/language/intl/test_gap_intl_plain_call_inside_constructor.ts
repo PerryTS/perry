@@ -48,3 +48,64 @@ const Proxied: any = new Proxy(Intl.PluralRules, {});
 console.log(new Proxied("en").select(1));
 const Bound: any = Intl.Segmenter.bind(null);
 console.log(Object.getPrototypeOf(new Bound("en")) === Intl.Segmenter.prototype);
+
+// An explicit receiver does not make a call a construct.
+class Receiver {
+    own: string[] = [];
+    constructor() {
+        for (const name of ["NumberFormat", "DateTimeFormat", "Collator"]) {
+            const service = (Intl as any)[name];
+            for (const object of [service.call(this, "en"), Reflect.apply(service, this, ["en"])]) {
+                this.own.push(name, typeof object.resolvedOptions, String(Object.getPrototypeOf(object) === service.prototype));
+            }
+        }
+        for (const name of ["Segmenter", "ListFormat", "RelativeTimeFormat", "PluralRules", "Locale", "DurationFormat"]) {
+            const service = (Intl as any)[name];
+            for (const call of [() => service.call(this, "en"), () => Reflect.apply(service, this, ["en"]), () => service.bind(this)("en")]) {
+                try {
+                    call();
+                    this.own.push(name, "no throw");
+                } catch (e) {
+                    this.own.push(name, (e as Error).constructor.name);
+                }
+            }
+        }
+    }
+}
+classes.Receiver = Receiver;
+const receiver = process.argv.length > 99 ? "none" : "Receiver";
+console.log(new classes[receiver]().own.join(" "));
+console.log(Reflect.construct(classes[receiver], [], Custom).own.join(" "));
+
+// Nor does the construction of the same service around it.
+const seen: string[] = [];
+const options = {
+    get granularity() {
+        try {
+            (Intl.Segmenter as any)("en");
+            seen.push("no throw");
+        } catch (e) {
+            seen.push((e as Error).constructor.name);
+        }
+        return undefined;
+    },
+};
+console.log(Object.getPrototypeOf(Reflect.construct(Intl.Segmenter, ["en", options], Custom)) === Custom.prototype, seen.join());
+
+// After super() a subclass's receiver is no construct of the parent either.
+for (const name of ["Collator", "Segmenter", "PluralRules"]) {
+    const Base = (Intl as any)[name];
+    const Derived = class extends Base {
+        again: string;
+        constructor(...args: any[]) {
+            super(...args);
+            try {
+                this.again = String(Object.getPrototypeOf(Base.call(this, "en")) === Base.prototype);
+            } catch (e) {
+                this.again = (e as Error).constructor.name;
+            }
+        }
+    };
+    const made: any = new Derived("en");
+    console.log(name, Object.getPrototypeOf(made) === Derived.prototype, made.again);
+}

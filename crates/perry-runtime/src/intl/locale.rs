@@ -703,16 +703,16 @@ fn transform_instance(obj: *const ObjectHeader, transform: fn(&mut ParsedLocale)
 
 pub(super) extern "C" fn locale_constructor_thunk(
     closure: *const ClosureHeader,
-    this: crate::closure::JsThis,
+    _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
+    let new_target = super::own_new_target(closure);
+    super::require_new_target("Locale", new_target);
     let scope = crate::gc::RuntimeHandleScope::new();
     let closure_handle = scope.root_raw_const_ptr(closure);
-    let this_handle = scope.root_nanbox_f64(this.as_f64());
-    let rest_handle = scope.root_nanbox_f64(rest);
-    super::require_new_target("Locale", closure, this_handle.get_nanbox_f64());
-    let tag_value = super::rest_arg(rest_handle.get_nanbox_f64(), 0);
-    let options_value = super::rest_arg(rest_handle.get_nanbox_f64(), 1);
+    let new_target = scope.root_nanbox_f64(new_target);
+    let tag_value = super::rest_arg(rest, 0);
+    let options_value = super::rest_arg(rest, 1);
     let tag_js = JSValue::from_bits(tag_value.to_bits());
 
     let tag = if tag_js.is_any_string() {
@@ -760,10 +760,9 @@ pub(super) extern "C" fn locale_constructor_thunk(
         canonicalize_aliases(&mut parsed);
     }
 
-    let new_target = closure_handle
-        .with_const_ptr(|closure| super::own_new_target(closure, this_handle.get_nanbox_f64()));
-    let proto = closure_handle
-        .with_const_ptr(|closure| super::constructor_target_prototype(closure, new_target));
+    let proto = closure_handle.with_const_ptr(|closure| {
+        super::constructor_target_prototype(closure, new_target.get_nanbox_f64())
+    });
     make_locale_instance(proto.to_bits(), &parsed)
 }
 

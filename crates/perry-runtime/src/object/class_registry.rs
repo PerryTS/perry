@@ -42,9 +42,7 @@ mod class_meta;
 mod construct;
 #[cfg(feature = "regex-engine")]
 pub(crate) use construct::construct_two_rooted;
-pub(crate) use construct::{
-    construct_rooted_arguments, constructor_prototype_bits, scan_current_new_target_root_mut,
-};
+pub(crate) use construct::{construct_rooted_arguments, scan_current_new_target_root_mut};
 pub(crate) use construct::{ordinary_compiled_function_has_instance, OrdinaryInstanceof};
 pub(in crate::object) use construct::{
     web_text_construct, web_url_construct, web_webcrypto_construct, web_webfetch_construct,
