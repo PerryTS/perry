@@ -231,14 +231,17 @@ console.log(obj.len(), typeof o.a);
     assert!(!proven(&call_of(&pf, "len").verdict));
 }
 
-/// Controls: `Error` has the enumerable `stackTraceLimit` (V8), `console`
-/// and `process` are host objects with enumerable own members: the copy
-/// stays unknown.
+/// Controls: `Error` has the enumerable `stackTraceLimit` (V8), `process`
+/// is a host object with enumerable own members: the copy stays unknown.
+/// Twin: `console` is a host object the realm declares with every own
+/// property (`members::realm_declared_own`, PROCON4): a copy of it copies
+/// the declared methods (7.3.25 CopyDataProperties), nothing unknown.
 #[test]
 fn a_spread_of_error_or_a_host_namespace_stays_unproven() {
-    for ns in ["Error", "console", "process"] {
+    for ns in ["Error", "process"] {
         assert!(!verdicts(ns, "{ a: obj, ...src }").1, "spread of {ns}");
     }
+    assert!(verdicts("console", "{ a: obj, ...src }").1, "spread of console");
 }
 
 /// A function the realm gives a namespace or prototype has no enumerable
