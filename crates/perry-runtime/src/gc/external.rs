@@ -190,6 +190,12 @@ pub(super) fn host_precise_safepoint() -> bool {
     assert!(!TRACING.with(Cell::get) && PHASE.with(Cell::get) != 1
         && STATE.with(|s| s.query.get()).is_none(), "runtime safepoint during host trace");
     if !super::policy::host_precise_safepoint_allowed() { return false; }
+    // Native drops the host finalizer deferred run here, outside every
+    // no-collect region. With external bytes installed, service() below
+    // clears the pending word the finalizer armed.
+    if crate::native_handle::drain_deferred_releases() && !external_bytes::is_installed() {
+        super::set_safepoint_pending(false);
+    }
     external_bytes::service();
     true
 }
@@ -456,6 +462,15 @@ pub unsafe extern "C" fn perry_gc_visit_roots(ctx: *mut c_void, visit: EdgeCallb
 }
 /// Exactly once for a dead supported payload, before address reuse. This does
 /// not free the host allocation and does not run any second collector.
+///
+/// Re-entrancy contract (ABI word [`perry_gc_host_finalize_reentrant_v1`]):
+/// the host may call this at any host allocation, inside or outside a
+/// no-collect region, and in any order with the reclaim of other objects of
+/// the same cycle. It touches only the dead payload and address-keyed side
+/// tables none of whose borrows spans a managed allocation; it never reaches
+/// another heap object and runs no foreign code (a native handle's drop is
+/// deferred to the next precise safepoint). See
+/// `types::gc_type_finalize_host_payload`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_gc_finalize_object(payload: *mut u8) {
     assert!(host_active());
@@ -464,13 +479,29 @@ pub unsafe extern "C" fn perry_gc_finalize_object(payload: *mut u8) {
         2,
         "finalization before successful host post-trace"
     );
-    assert!(host_owns_payload(payload as usize));
+    // The host finalizes only payloads it allocated through `allocate`, which
+    // already admitted the kind (`host_allocate` -> `require_supported`): both
+    // facts are the host contract, checked in debug builds only.
+    debug_assert!(host_owns_payload(payload as usize));
     let kind = (*header_from_user_ptr(payload)).obj_type;
-    require_supported(kind);
+    debug_assert!(
+        supported(kind),
+        "external-GC foundation: unsupported finalize kind {kind}"
+    );
     layout_clear_for_ptr(payload as usize);
     // Same sequence as the old-generation sweep: the finalize hook also
     // clears the payload's dead-owner side tables (ErrorSideTables).
-    gc_type_finalize_unmarked_payload(kind, payload);
+    super::types::gc_type_finalize_host_payload(kind, payload);
+}
+
+/// One-time ABI query (read once at heap registration): 1 = this runtime's
+/// [`perry_gc_finalize_object`] keeps the re-entrancy contract, so the host
+/// may leave a pending sweep pending when a no-collect region opens and let
+/// finalizers run at allocations inside the region. A runtime without this
+/// symbol makes no such promise.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_gc_host_finalize_reentrant_v1() -> u32 {
+    1
 }
 
 /// ABI3 liveness queries are synchronous and never retained. Unknown is not dead.
@@ -488,11 +519,13 @@ pub extern "C" fn perry_gc_host_trace_begin_v3(epoch: u64) -> u32 {
     {
         return 0;
     }
-    // The admitted host collector pauses the mutator through atomic marking
-    // and sweeping; no managed callback can publish a cached identity during
-    // the cycle. Invalidate address-keyed observers and weak string interns
-    // before any host reclaim, using the same event as the standalone sweep.
-    // An immediate scope suffices only under this atomic host contract.
+    // The host pauses the mutator through marking; no managed callback can
+    // publish a cached identity during the trace. Invalidate address-keyed
+    // observers and weak string interns before any host reclaim, using the
+    // same event as the standalone sweep. An immediate scope suffices also
+    // when the host sweeps lazily or concurrently after the pause: every
+    // reclaim still follows this invalidation, and an observation made after
+    // the pause can only name an object that was live at the mark.
     {
         let _heap_change = super::heap_generation::HeapChange::begin(
             super::heap_generation::HeapChangeKind::Sweep,
@@ -723,3 +756,6 @@ mod tests {
         STATE.with(|q| q.query.set(None));
     }
 }
+#[cfg(test)]
+#[path = "external_finalize_tests.rs"]
+mod finalize_tests;
