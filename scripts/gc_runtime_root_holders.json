@@ -1195,12 +1195,6 @@
       "why": "AppConfig is pre-launch native UI configuration: Rust strings, dimensions, flags, and widget handles; it retains no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-android/src/callback.rs",
-      "name": "NEXT_KEY",
-      "verdict": "not_a_gc_pointer",
-      "why": "NEXT_KEY is a monotonic numeric id/counter used to address native or callback-registry state; it is never a NaN-boxed JavaScript value."
-    },
-    {
       "file": "crates/perry-ui-android/src/drag_drop.rs",
       "name": "DRAG_KEYS",
       "verdict": "not_a_gc_pointer",
@@ -1463,12 +1457,6 @@
       "name": "BINDINGS",
       "verdict": "not_a_gc_pointer",
       "why": "Rich-tooltip binding retains native UI objects, widget handles, and a numeric delay/token; it contains no JavaScript callback or heap value."
-    },
-    {
-      "file": "crates/perry-ui-gtk4/src/widgets/text_registry.rs",
-      "name": "TEXT_REGISTRY",
-      "verdict": "not_a_gc_pointer",
-      "why": "Text registry maps Rust string ids to numeric native widget handles; it contains no JavaScript value."
     },
     {
       "file": "crates/perry-ui-gtk4/src/widgets/textfield.rs",
@@ -3208,12 +3196,6 @@
       "name": "DEFERRED_RELEASES",
       "verdict": "not_a_gc_pointer",
       "why": "A queue of OwedRelease { finalizer fn pointer, resource *mut c_void }: drops the host collector finalized but may not run inside a no-collect region. The cell is already finalized and its external bytes released when the entry is queued; the resource is the separate native allocation the handle owned (never the GC cell), so it outlives the reclaimed cell and holds nothing the collector must trace or move. Drained at a precise safepoint or by the TLS destructor."
-    },
-    {
-      "file": "crates/perry-runtime/src/object/class_registry/inherited_evaluation.rs",
-      "name": "INHERITED",
-      "verdict": "not_a_gc_pointer",
-      "why": "Option<Arc<InheritedEvaluations>>: the spawner-made snapshot of computed class member keys, built as pointer-free records: String keys are owned byte boxes, UniqueSymbol keeps only the description bytes, and ProcessSymbol keeps the address of a registered or well-known symbol, which is a leaked Box SymbolHeader (leak_symbol), not a GC cell, so it neither moves nor dies. The worker rebuilds fresh symbols and strings from the records at class minting; the Arc is immutable and never written by another agent."
     },
     {
       "file": "crates/perry-ui-windows/src/widgets/textfield.rs",
