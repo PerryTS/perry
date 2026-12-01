@@ -85,6 +85,7 @@ fn guarded_string_literal_parameter_length_is_numeric_only_in_the_guarded_body()
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     let ir = String::from_utf8(compile_module(&module, opts).expect("module compiles"))
@@ -183,6 +184,7 @@ fn public_guard_routes_to_proof_clone_and_conservative_fallback() {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     std::sync::Arc::make_mut(&mut opts.type_aliases).insert("Payload".to_string(), payload);
@@ -368,6 +370,7 @@ fn mixed_ta_clone_guards_numeric_array_shape_at_the_direct_call() {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     let ir = String::from_utf8(compile_module(&module, opts).expect("module compiles"))
@@ -469,6 +472,7 @@ fn numeric_by_construction_local_drops_specialized_clone_root() {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     let ir = String::from_utf8(compile_module(&module, opts).expect("module compiles"))
@@ -610,6 +614,7 @@ fn guarded_typed_array_clone_keeps_prefix_update_indices_native() {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     let ir = String::from_utf8(compile_module(&module, opts).expect("module compiles"))
@@ -823,6 +828,7 @@ fn nonsuspending_async_function_needs_no_direct_call_site_for_its_guarded_clone(
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     std::sync::Arc::make_mut(&mut opts.type_aliases).insert("Payload".to_string(), payload);
@@ -1081,6 +1087,7 @@ fn guarded_discriminant_branch_narrows_a_union_parameter_inside_the_clone() {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     std::sync::Arc::make_mut(&mut opts.type_aliases).insert("FlatNode".to_string(), flat_node);
@@ -1284,6 +1291,7 @@ fn a_class_parameter_is_guarded_by_identity_and_declared_fields() {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     let ir = String::from_utf8(compile_module(&module, opts).expect("module compiles"))

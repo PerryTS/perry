@@ -6,6 +6,7 @@ fn empty_opts() -> CompileOptions {
         emit_ir_only: true,
         output_type: "executable".into(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     }
 }
