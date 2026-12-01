@@ -1304,6 +1304,7 @@ mod tests {
             });
             module.functions.push(factory);
             module.init.push(Stmt::Let {
+                lexical: false,
                 byte_offset: 0,
                 id: 11,
                 name: "Result".into(),
