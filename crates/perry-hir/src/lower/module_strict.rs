@@ -7,18 +7,22 @@ use swc_ecma_ast as ast;
 // retains module strictness, without adding a directive that shifts spans.
 fn is_sloppy_commonjs_wrap(module: &ast::Module) -> bool {
     module.body.iter().any(|item| {
-        let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import)) = item else {
-            return false;
-        };
-        let source = import.src.value.to_string_lossy();
-        source.strip_prefix("node:").unwrap_or(&source) == "module"
-            && import.specifiers.iter().any(|specifier| {
-                matches!(specifier, ast::ImportSpecifier::Named(named)
-                    if named.local.sym == *"__perry_cjs_create_require"
-                        && matches!(&named.imported,
-                            Some(ast::ModuleExportName::Ident(name)) if name.sym == *"createRequire"))
-            })
+        matches!(item, ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import))
+            if is_sloppy_commonjs_wrap_import(import))
     })
+}
+
+/// The compiler-owned `createRequire as __perry_cjs_create_require` import of
+/// a sloppy CommonJS wrap. It is not source module syntax.
+pub(crate) fn is_sloppy_commonjs_wrap_import(import: &ast::ImportDecl) -> bool {
+    let source = import.src.value.to_string_lossy();
+    source.strip_prefix("node:").unwrap_or(&source) == "module"
+        && import.specifiers.iter().any(|specifier| {
+            matches!(specifier, ast::ImportSpecifier::Named(named)
+                if named.local.sym == *"__perry_cjs_create_require"
+                    && matches!(&named.imported,
+                        Some(ast::ModuleExportName::Ident(name)) if name.sym == *"createRequire"))
+        })
 }
 
 /// #13558: does this module's *source* have the ES-module goal?
@@ -122,7 +126,6 @@ mod tests {
         assert!(!module_has_module_goal(&parsed, "wrapped.cjs"));
     }
 
-    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn both_wrapper_aliases_keep_commonjs_identity_and_source_strictness() {
         for (alias, strict) in [
