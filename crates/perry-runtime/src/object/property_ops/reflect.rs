@@ -12,12 +12,23 @@ use super::*;
 /// as "use target".
 #[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_get(target: f64, key: f64, receiver: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::get_key(target, key, receiver) {
+        return value;
+    }
+
     js_reflect_get_impl(target, key, receiver, true)
 }
 
-/// Internal Reflect-style lookup where `receiver` is already explicit, so an
-/// `undefined` receiver must remain undefined instead of defaulting to target.
-pub(crate) fn js_reflect_get_with_explicit_receiver(target: f64, key: f64, receiver: f64) -> f64 {
+/// Reflect-style lookup for runtime and embedder bindings where `receiver` is
+/// already explicit, so an `undefined` receiver must remain undefined instead
+/// of defaulting to target.
+pub fn js_reflect_get_with_explicit_receiver(target: f64, key: f64, receiver: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::get_key(target, key, receiver) {
+        return value;
+    }
+
     js_reflect_get_impl(target, key, receiver, false)
 }
 
@@ -133,6 +144,19 @@ pub(crate) fn call_getter_with_receiver(
         return Some(f64::from_bits(TAG_UNDEFINED));
     }
     let getter = scope.root_nanbox_f64(f64::from_bits(getter_bits));
+    // A host heap calls the getter through its creation realm.
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return Some(unsafe {
+            f64::from_bits(
+                crate::object::invoke_accessor_getter(
+                    getter.get_nanbox_u64(),
+                    receiver.get_nanbox_f64(),
+                )
+                .bits(),
+            )
+        });
+    }
     // A sloppy getter sees a primitive receiver boxed; a strict one sees it raw.
     let receiver = scope.root_nanbox_f64(crate::closure::coerce_call_this(
         getter.get_nanbox_f64(),
@@ -163,6 +187,27 @@ pub(crate) fn call_getter_with_receiver(
 /// Integer-Indexed exotic targets — test262 internals/Set/*-reflect-set).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_set(target: f64, key: f64, value: f64, receiver: f64) -> f64 {
+    let receiver = if receiver.to_bits() == crate::value::TAG_UNDEFINED {
+        target
+    } else {
+        receiver
+    };
+    js_reflect_set_with_explicit_receiver(target, key, value, receiver)
+}
+
+/// `Reflect.set` for runtime and embedder bindings whose receiver is already
+/// explicit: an `undefined` receiver stays undefined.
+pub fn js_reflect_set_with_explicit_receiver(
+    target: f64,
+    key: f64,
+    value: f64,
+    receiver: f64,
+) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_mutation::set(target, key, value, receiver) {
+        return value;
+    }
+
     #[cfg(perry_contract_checks)]
     crate::contracts::runtime_write(target, key, value, "Reflect.set");
     // Reflect.set on a non-object target must throw TypeError (spec step 1),
@@ -180,14 +225,7 @@ pub extern "C" fn js_reflect_set(target: f64, key: f64, value: f64, receiver: f6
     let target = target_handle.get_nanbox_f64();
     let property_key = property_key_handle.get_nanbox_f64();
     let value = value_handle.get_nanbox_f64();
-    let receiver = {
-        let r = receiver_handle.get_nanbox_f64();
-        if r.to_bits() == crate::value::TAG_UNDEFINED {
-            target
-        } else {
-            r
-        }
-    };
+    let receiver = receiver_handle.get_nanbox_f64();
     set_resolved(target, property_key, value, receiver)
 }
 
@@ -256,6 +294,11 @@ pub(crate) fn set_resolved(target: f64, property_key: f64, value: f64, receiver:
 /// - dispatches to a proxy `has` trap (with `ToBoolean` coercion).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_has(target: f64, key: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_mutation::has(target, key) {
+        return value;
+    }
+
     if !reflect_value_is_object(target) {
         return reflect_non_object_typeerror("has");
     }
@@ -323,6 +366,11 @@ pub extern "C" fn js_reflect_has(target: f64, key: f64) -> f64 {
 /// result for a proxy.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_delete(target: f64, key: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_mutation::delete(target, key) {
+        return value;
+    }
+
     // Reflect.deleteProperty on a non-object target must throw TypeError (spec
     // step 1). Pre-fix it silently returned true.
     if !reflect_value_is_object(target) {

@@ -369,6 +369,7 @@ fn hash_step() -> Stmt {
 
 fn num_let(id: u32, name: &str, value: i64) -> Stmt {
     Stmt::Let {
+        lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),

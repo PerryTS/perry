@@ -8,6 +8,12 @@ use super::*;
 pub(super) const ADD_DECLINED: i32 = 0;
 pub(super) const ADD_ADMITTED: i32 = 1;
 pub(super) const ADD_INTERCEPTED: i32 = 2;
+/// The add is admitted and its canonical key-add edge is published, but the
+/// edge's slot lies past the receiver's inline slots: nothing changed, and
+/// the spill growth (an allocation, so not the leaf's) makes the same
+/// transition (`perry_store_or_put`). A caller that only tells a store (1)
+/// from everything else reads it as a decline.
+pub(super) const ADD_GROW: i32 = 3;
 
 /// May the store probe fill hole slot `pos` (an absent key, the key view) of
 /// `obj` (record `r`, key list `keys`) in place? That fill is the key's add
@@ -93,7 +99,8 @@ pub(super) unsafe fn hole_fill_admitted(
 /// and the canonical key-add edge from its layout is published with an
 /// inline slot for the key (`field_set_by_name::leaf_key_add`): 1. Else,
 /// having changed nothing, the add verdict ([`ADD_DECLINED`]: `[[Set]]`
-/// adds it; [`ADD_INTERCEPTED`]: the chain's holder takes the store).
+/// adds it; [`ADD_INTERCEPTED`]: the chain's holder takes the store;
+/// [`ADD_GROW`]: the edge's slot needs the spill grown).
 ///
 /// GC leaf, like the probe that calls it.
 #[inline(never)]
@@ -112,11 +119,15 @@ pub(super) unsafe fn probe_add(
     if verdict != ADD_ADMITTED {
         return verdict;
     }
-    i32::from(crate::object::leaf_key_add(
+    match crate::object::leaf_key_add_verdict(
         obj,
         (key_bits & POINTER_MASK) as *const crate::StringHeader,
         bits,
-    ))
+    ) {
+        crate::object::LeafKeyAdd::Added => ADD_ADMITTED,
+        crate::object::LeafKeyAdd::Declined => ADD_DECLINED,
+        crate::object::LeafKeyAdd::Capacity => ADD_GROW,
+    }
 }
 
 /// [`probe_add`]'s proof, for any key word (an atom or a symbol): `obj` may
@@ -268,6 +279,14 @@ unsafe fn hop_admits_add(
     }
     let rn = record_of(dir, LayoutWord(w));
     if rn.is_null() {
+        return Err(false);
+    }
+    // A host object's own properties are its host's answer: [[Set]] through
+    // a NativeHost prototype is the host's internal method, so neither its
+    // list nor its overflow decides the add (the read walks decline it by its
+    // probe word, `positional_layout`).
+    #[cfg(feature = "native-host-objects")]
+    if (*rn).kind_is(super::super::ShapeObjectKind::NativeHost) {
         return Err(false);
     }
     // A layout that holds no accessor, no non-writable and no private

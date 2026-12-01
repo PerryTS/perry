@@ -1293,7 +1293,9 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
     // OutgoingMessage presets `_events` (`this._events ??= { ... }`), so
     // EventEmitter.init leaves `_eventsCount` to the first listener.
     if on_layout() {
-        let events = crate::node_stream::new_outgoing_message_events_object();
+        let events = crate::node_stream::new_stream_events_object(
+            crate::node_stream::StreamEvents::Outgoing,
+        );
         put(emitter_slot::EVENTS, b"_events", events);
         put(emitter_slot::MAX_LISTENERS, b"_maxListeners", undefined());
     } else {
@@ -1307,7 +1309,9 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
         };
         let current = JSValue::from_bits(current.to_bits());
         if current.is_undefined() || current.is_null() {
-            let events = crate::node_stream::new_outgoing_message_events_object();
+            let events = crate::node_stream::new_stream_events_object(
+                crate::node_stream::StreamEvents::Outgoing,
+            );
             put(emitter_slot::EVENTS, b"_events", events);
         }
         // The shape-mode bit waits for the native payload (it holds the

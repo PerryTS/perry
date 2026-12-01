@@ -120,6 +120,17 @@ pub(crate) fn prepare(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) {
         if ctx.array_stack_records.contains_key(source) {
             continue;
         }
+        // The record's payload word is the source's only home, published by
+        // the source's own declaration (`bind_field`). A source this list
+        // does not declare (a region parameter: the splitter cut between the
+        // declaration and its loop) keeps its own binding, and the loop takes
+        // the generic entry; adopting it would read the unpublished word.
+        if !stmts[..i]
+            .iter()
+            .any(|s| matches!(s, Stmt::Let { id, .. } if id == source))
+        {
+            continue;
+        }
         let Some((payload, next, value, _state, fused)) = bound(&stmts[i + 1..], *id) else {
             continue;
         };

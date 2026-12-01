@@ -70,8 +70,10 @@ pub(crate) use registry::{
     info_trusted_direct, info_versioned_loop_direct, plain_admits,
 };
 
+#[cfg(feature = "native-host-objects")]
+pub(crate) use dispatch::rebind_explicit_this;
 pub(crate) use dispatch::{
-    bound_function_args, bound_function_lazy_name, bound_function_length,
+    bound_function_args, bound_function_lazy_name, bound_function_length, bound_length_of,
     bound_method_source_func_ptr, coerce_call_this, reify_function_method_value,
     reset_throw_not_callable_counter,
 };
@@ -93,11 +95,11 @@ pub use unbox::{js_closure_unbox_callee_checked, js_closure_unbox_callee_checked
 pub(crate) use dynamic_props::{
     clone_closure_rebind_this, closure_get_dynamic_prop_keyed, closure_reads_this_from_capture,
     closure_set_via_function_prototype_descriptor, closure_static_prototype_proven,
-    function_prototype_fallback_target, function_prototype_inherited_get,
+    function_prototype_inherited_get,
 };
 pub(crate) use dynamic_props::{
     closure_define_data_with_attrs, closure_define_data_with_attrs_bytes,
-    closure_define_first_props_with_attrs,
+    closure_define_first_props_with_attrs, closure_install_born_bag,
 };
 pub use dynamic_props::{
     closure_define_dynamic_prop, closure_define_first_props, closure_delete_own_dynamic_prop,

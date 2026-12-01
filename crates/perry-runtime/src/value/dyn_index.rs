@@ -176,6 +176,10 @@ fn cached_u8_index_set(addr: usize, index: f64, value: f64) -> bool {
 /// `js_array_get_f64` to chase the materialized chain.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(result) = crate::object::host_objects::get_key(value, index, value) {
+        return result;
+    }
     let bits = value.to_bits();
     // RequireObjectCoercible(base): `null[i]` / `undefined[i]` throw a
     // TypeError rather than returning undefined (test262
@@ -658,6 +662,10 @@ pub extern "C" fn js_dyn_index_set(obj: f64, index: f64, value: f64) -> f64 {
 /// the historical sloppy-assignment behavior.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, strict: i32) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(result) = crate::object::host_mutation::assign(obj, index, value, obj, strict != 0) {
+        return result;
+    }
     let bits = obj.to_bits();
     let jsval = JSValue::from_bits(bits);
     // Proxies use small tagged handles rather than heap addresses. They must
@@ -788,11 +796,27 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
         } else {
             raw_ptr as u64
         };
-        let is_lazy = crate::value::addr_class::tracked_header_of_bits(receiver_bits)
-            .is_some_and(|h| unsafe { h.as_ref() }.obj_type == crate::gc::GC_TYPE_LAZY_ARRAY);
-        if is_lazy {
+        let obj_type = crate::value::addr_class::tracked_header_of_bits(receiver_bits)
+            .map(|h| unsafe { h.as_ref() }.obj_type);
+        if obj_type == Some(crate::gc::GC_TYPE_LAZY_ARRAY) {
             return unsafe {
                 crate::json_hooks::set_lazy_index(raw_ptr as *mut _, index, value, strict)
+            };
+        }
+        // An ordinary object (object model §3.3) takes the same-receiver
+        // computed-key store a typed receiver's `t[k] = v` site calls: the key
+        // resolved to its atom once, an own key stored in place, an absent one
+        // the receiver's layouts prove addable appended to its overflow, and
+        // everything else the complete `[[Set]]` below it.
+        if jsval.is_pointer() && obj_type == Some(crate::gc::GC_TYPE_OBJECT) {
+            return unsafe {
+                crate::object::property_ops::put_value::js_put_value_set_dynamic(
+                    crate::object::shapes::ordinary_dir_addr(),
+                    obj,
+                    index,
+                    value,
+                    strict,
+                )
             };
         }
         let target = if jsval.is_pointer() {

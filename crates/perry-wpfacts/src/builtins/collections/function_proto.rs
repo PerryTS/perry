@@ -97,6 +97,43 @@ fn apply_positional(m: &Model, t: Tok, c: &CallSite) -> Option<(NodeId, u32)> {
     Some((a, (fi.params.len() - fi.captures.len()) as u32))
 }
 
+/// F5: the call `Function.prototype.call`/`apply` makes for the program or
+/// made call `call` on its receiver function `t` (20.2.3.3, 20.2.3.1 step
+/// 5: Call(func, thisArg, argList)). The made call is one per (call, maker
+/// `mk`, argument-list form `form`), not one per receiver: every receiver
+/// function of `call` is a callee of the same call, held on its target node
+/// (`Model::fp_targets`), whose `Call` constraint binds each one with its
+/// own `this`, parameters and result, as a program call with several
+/// callees does (`bind_via`'s per-call relay). The arguments, `this` and
+/// result nodes are the same for every receiver (they are `call`'s), so
+/// the targets see what one made call per receiver gave them. `form`: 0
+/// for `call` and the spread `apply`, 1 + the parameter count for a
+/// positional `apply` (`apply_positional`: its argument nodes are that
+/// many index reads of argArray).
+fn fp_made_call(
+    m: &mut Model,
+    call: CallId,
+    t: Tok,
+    mk: u8,
+    form: u32,
+    site: impl FnOnce(&mut Model) -> CallSite,
+) {
+    let target = match m.fp_targets.get(&(call, mk, form)) {
+        Some(&n) => n,
+        None => {
+            let n = m.node_l("fp-target");
+            m.nodes[n as usize].frame = m.call_run(call);
+            m.fp_targets.insert((call, mk, form), n);
+            let cs = site(m);
+            if let Some(call2) = m.solver_call_keyed(call, (mk, 0, form), Some(n), cs) {
+                m.cons(n, Cons::Call { call: call2 });
+            }
+            n
+        }
+    };
+    m.add_tok(target, t);
+}
+
 pub(in crate::builtins) fn function_method(
     m: &mut Model,
     t: Tok,
@@ -138,14 +175,11 @@ pub(in crate::builtins) fn function_method(
             }
         }
         Some("call") => {
-            let this = match c.arg(0) {
-                Some(&n) => ThisArg::Node(n),
-                None => ThisArg::Undef,
-            };
-            if let Some(call2) = m.solver_call_keyed(
-                call,
-                (crate::summary::MK_FN_CALL, t, 0),
-                None,
+            fp_made_call(m, call, t, crate::summary::MK_FN_CALL, 0, |_| {
+                let this = match c.arg(0) {
+                    Some(&n) => ThisArg::Node(n),
+                    None => ThisArg::Undef,
+                };
                 CallSite {
                     first_arg_fixed: false,
                     spread_pos: None,
@@ -154,43 +188,35 @@ pub(in crate::builtins) fn function_method(
                     spread: c.spread.clone(),
                     ret: c.ret,
                     site: c.site,
-                    region: m.calls[call as usize].region,
+                    region: c.region,
                     fwd_of: None,
-                },
-            ) {
-                m.call_tok(call2, t, None);
-            }
+                }
+            });
         }
         Some("apply") if apply_positional(m, t, &c).is_some() => {
-            let this = match c.arg(0) {
-                Some(&n) => ThisArg::Node(n),
-                None => ThisArg::Undef,
-            };
             let (a, n) = apply_positional(m, t, &c).expect("guard");
-            if !m.idx_done.insert((a, t, call, IDX_APPLY_POS)) {
-                return;
-            }
-            let args: Vec<NodeId> = (0..n)
-                .map(|i| {
-                    let k = m.index_literal(i);
-                    let p = m.node_l("apply-arg");
-                    m.cons(
-                        a,
-                        Cons::IdxLoad {
-                            idx: k,
-                            dst: p,
-                            shape: 0,
-                            enumerable: false,
-                            kept: false,
-                        },
-                    );
-                    p
-                })
-                .collect();
-            if let Some(call2) = m.solver_call_keyed(
-                call,
-                (crate::summary::MK_FN_APPLY, t, 0),
-                None,
+            fp_made_call(m, call, t, crate::summary::MK_FN_APPLY, n + 1, |m| {
+                let this = match c.arg(0) {
+                    Some(&n) => ThisArg::Node(n),
+                    None => ThisArg::Undef,
+                };
+                let args: Vec<NodeId> = (0..n)
+                    .map(|i| {
+                        let k = m.index_literal(i);
+                        let p = m.node_l("apply-arg");
+                        m.cons(
+                            a,
+                            Cons::IdxLoad {
+                                idx: k,
+                                dst: p,
+                                shape: 0,
+                                enumerable: false,
+                                kept: false,
+                            },
+                        );
+                        p
+                    })
+                    .collect();
                 CallSite {
                     first_arg_fixed: true,
                     spread_pos: None,
@@ -199,44 +225,39 @@ pub(in crate::builtins) fn function_method(
                     spread: vec![],
                     ret: c.ret,
                     site: c.site,
-                    region: m.calls[call as usize].region,
+                    region: c.region,
                     fwd_of: None,
-                },
-            ) {
-                m.call_tok(call2, t, None);
-            }
+                }
+            });
         }
         Some("apply") => {
-            let this = match c.arg(0) {
-                Some(&n) => ThisArg::Node(n),
-                None => ThisArg::Undef,
-            };
-            // CreateListFromArrayLike(argArray) (20.2.3.1 step 4): the
-            // target's arguments are argArray's elements, at positions no
-            // one knows, as the caller's own spreads' are. Every reader of a
-            // call's spreads reads each spread node as a set of arrays whose
-            // elements land anywhere, so one node holding all of them is the
-            // same list: the made call has one spread, whatever the caller
-            // had. Pushing argArray onto the caller's spreads made the
-            // `apply` a made `apply` makes one spread longer than its maker,
-            // a new arity under the same root and key (`solver_call_keyed`),
-            // without end (`Function.prototype.apply.bind(forEach)`).
-            let spread = match (&c.spread[..], c.arg(1)) {
-                ([], None) => vec![],
-                ([], Some(&a)) => vec![a],
-                ([s], None) => vec![*s],
-                (ss, a) => {
-                    let u = m.node_l("apply-spread");
-                    for &s in ss.iter().chain(a) {
-                        m.edge(s, u);
+            fp_made_call(m, call, t, crate::summary::MK_FN_APPLY, 0, |m| {
+                let this = match c.arg(0) {
+                    Some(&n) => ThisArg::Node(n),
+                    None => ThisArg::Undef,
+                };
+                // CreateListFromArrayLike(argArray) (20.2.3.1 step 4): the
+                // target's arguments are argArray's elements, at positions no
+                // one knows, as the caller's own spreads' are. Every reader of a
+                // call's spreads reads each spread node as a set of arrays whose
+                // elements land anywhere, so one node holding all of them is the
+                // same list: the made call has one spread, whatever the caller
+                // had. Pushing argArray onto the caller's spreads made the
+                // `apply` a made `apply` makes one spread longer than its maker,
+                // a new arity under the same root and key (`solver_call_keyed`),
+                // without end (`Function.prototype.apply.bind(forEach)`).
+                let spread = match (&c.spread[..], c.arg(1)) {
+                    ([], None) => vec![],
+                    ([], Some(&a)) => vec![a],
+                    ([s], None) => vec![*s],
+                    (ss, a) => {
+                        let u = m.node_l("apply-spread");
+                        for &s in ss.iter().chain(a) {
+                            m.edge(s, u);
+                        }
+                        vec![u]
                     }
-                    vec![u]
-                }
-            };
-            if let Some(call2) = m.solver_call_keyed(
-                call,
-                (crate::summary::MK_FN_APPLY, t, 0),
-                None,
+                };
                 CallSite {
                     first_arg_fixed: false,
                     spread_pos: None,
@@ -245,12 +266,10 @@ pub(in crate::builtins) fn function_method(
                     spread,
                     ret: c.ret,
                     site: c.site,
-                    region: m.calls[call as usize].region,
+                    region: c.region,
                     fwd_of: None,
-                },
-            ) {
-                m.call_tok(call2, t, None);
-            }
+                }
+            });
         }
         // A `Function.prototype` method the runtime declares (`bind`): its
         // declaration runs.

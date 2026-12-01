@@ -125,8 +125,7 @@ impl ShapeRecord {
             live: self.live_inline_slot_count,
             holes: self.hole_count,
             generation: self.semantic_generation,
-            kind: ((self.flags_and_kind & super::RECORD_KIND_MASK) >> super::RECORD_KIND_SHIFT)
-                as u8,
+            kind: super::record_kind_code(self.flags_and_kind) as u8,
             summary: self.summary(),
             integrity: self.integrity_flags(),
             proto_id: self.proto_id,

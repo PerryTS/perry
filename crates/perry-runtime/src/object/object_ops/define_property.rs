@@ -225,6 +225,14 @@ pub(crate) unsafe fn define_own_property_decoded(
     key: &crate::gc::RuntimeHandle<'_>,
     descriptor: &DescView<'_>,
 ) -> bool {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(accepted) = super::super::host_objects::define_decoded(
+        receiver.get_nanbox_f64(),
+        key.get_nanbox_f64(),
+        descriptor,
+    ) {
+        return accepted;
+    }
     if let Some(result) = super::super::deferred_namespace::with_key_target(
         receiver.get_nanbox_f64(),
         key.get_nanbox_f64(),

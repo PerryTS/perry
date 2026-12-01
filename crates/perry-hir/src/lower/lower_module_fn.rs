@@ -865,6 +865,9 @@ pub fn lower_module_full_with_browser_context(
                 mutable: true,
                 init: Some(Expr::Undefined),
                 byte_offset: ast_module.span.lo.0,
+                // A script-completion temp the lowering makes, not a let/const
+                // declarator: not known lexical.
+                lexical: false,
             });
         }
         module.native_script_completion_local = ctx

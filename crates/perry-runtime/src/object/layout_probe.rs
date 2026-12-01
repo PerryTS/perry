@@ -2184,12 +2184,14 @@ unsafe fn own_store_slot(
 }
 
 /// The static-key store site's out-of-line path
-/// (`expr/put_value_store_ic.rs`): the store probe ([`perry_probe_set`]),
-/// and when it declines, the complete strict-aware `[[Set]]`
-/// (`js_put_value_set`, the receiver being the target). Returns the
-/// assignment's value: `value` after a probe store, else the `[[Set]]`'s
-/// re-read of it from its own root. May collect (the `[[Set]]` runs
-/// setters and adds keys), so it is the site's one statepoint.
+/// (`expr/put_value_store_ic.rs`): the store probe ([`perry_probe_set`]);
+/// an add the probe proved but left only for the spill growth
+/// ([`write::ADD_GROW`]) is completed here ([`store_grown`]); when it
+/// declines, the complete strict-aware `[[Set]]` (`js_put_value_set`, the
+/// receiver being the target). Returns the assignment's value: `value`
+/// after a probe store, else the re-read of it from a root. May collect
+/// (the spill growth, the `[[Set]]`'s setters and adds), so it is the site's
+/// one statepoint.
 ///
 /// # Safety
 /// As for [`perry_probe_set`].
@@ -2205,6 +2207,7 @@ pub unsafe extern "C" fn perry_store_or_put(
     match perry_probe_set(dir, obj_bits, key_bits, hash, value) {
         1 => value,
         write::ADD_INTERCEPTED => store_intercepted(obj_bits, key_bits, value, strict),
+        write::ADD_GROW => store_grown(obj_bits, key_bits, value, strict),
         _ => {
             let obj = f64::from_bits(obj_bits);
             crate::object::property_ops::put_value::js_put_value_set(
@@ -2216,6 +2219,41 @@ pub unsafe extern "C" fn perry_store_or_put(
             )
         }
     }
+}
+
+/// [`perry_store_or_put`] for an add the probe proved ([`write::ADD_GROW`]:
+/// the receiver is an extensible ordinary object whose complete own list
+/// proves the key, an interned atom, absent, and nothing on its prototype
+/// chain intercepts the add) whose canonical key-add edge places the key
+/// past the receiver's inline slots. The same edge's transition, with the
+/// spill grown for its slot (`object_set_field_by_name_transition_chain_proven_value`,
+/// which re-checks the receiver and the edge and allocates only after both
+/// hold). Its decline changed nothing and allocated nothing, so the complete
+/// `[[Set]]` runs on the operands as they came.
+#[inline(never)]
+unsafe fn store_grown(obj_bits: u64, key_bits: u64, value: f64, strict: i32) -> f64 {
+    let obj = (obj_bits & POINTER_MASK) as usize as *mut ObjectHeader;
+    let key = (key_bits & POINTER_MASK) as *const crate::StringHeader;
+    crate::object::builtin_proto::note_write(
+        obj,
+        crate::object::builtin_proto::Mutation::Add(crate::object::builtin_proto::Key::Str(key)),
+        "probe add",
+    );
+    if let Some(stored) =
+        crate::object::object_set_field_by_name_transition_chain_proven_value(
+            obj, key, value, &mut None,
+        )
+    {
+        return stored;
+    }
+    let obj = f64::from_bits(obj_bits);
+    crate::object::property_ops::put_value::js_put_value_set(
+        obj,
+        f64::from_bits(key_bits),
+        value,
+        obj,
+        strict,
+    )
 }
 
 /// [`perry_store_or_put`] for a store the probe found intercepted
@@ -2496,6 +2534,10 @@ mod symbol_store_tests;
 #[cfg(test)]
 #[path = "layout_probe_i32_tests.rs"]
 mod i32_tests;
+
+#[cfg(test)]
+#[path = "layout_probe_grow_tests.rs"]
+mod grow_tests;
 
 /// The live inline slot count of record `r` (a live shape record).
 #[inline(always)]

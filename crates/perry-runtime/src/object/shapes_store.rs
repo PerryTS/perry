@@ -158,10 +158,10 @@ pub(crate) struct ShapeRecord {
     pub(super) logical_key_count: u32,
     pub(super) live_inline_slot_count: u32,
     pub(super) hole_count: u32,
-    /// Low 8 bits: the `RECORD_FLAG_*` set. Bits 8-11: `ShapeObjectKind`.
+    /// Low 8 bits: the `RECORD_FLAG_*` set. Bits 8-11 and 22: `ShapeObjectKind`
+    /// (code bits 0-3 and 4, `record_kind_bits`).
     /// Bits 12-14 and 30: births a keyless birth shape served while tracking its
     /// width (#10905). Bit 15: a weak-collection brand; bit 31 distinguishes WeakSet.
-    /// Bit 22: immutable key prefix proves symbol absence (derived, not identity).
     /// Bit 23: immutable integrity facts are present in the cold extension.
     /// attribute SUMMARY bits 16-21 (`key_attrs::SUMMARY_*`), an identity fact.
     /// Bits 24-29: the inline width a keyless birth shape's descendants grow
@@ -217,9 +217,11 @@ pub(crate) struct ShapeRecord {
     /// or 0. Written once, by the prototype transition that reached the
     /// record from the family layout, after checking those facts; a function
     /// of the two records' immutable facts, never identity. Offset 76, in
-    /// what was the high half of `element_kind`. Low 24 bits
+    /// what was the high half of `element_kind`. Low 23 bits
     /// ([`FAMILY_DESC_INDEX_MASK`], read through
-    /// [`ShapeRecord::family_desc_index_plus_one`]); the top 8 bits are the
+    /// [`ShapeRecord::family_desc_index_plus_one`]); bit 23 is the key
+    /// prefix's symbol-absence proof (`RECORD_KEYS_NO_SYMBOLS`, derived, not
+    /// identity); the top 8 bits are the
     /// record's ENUM facts byte ([`ShapeRecord::enum_facts`], DYNP2 step 3),
     /// derived when the record is minted (`refresh_enum_facts`).
     pub(super) family_and_enum: u32,
@@ -245,19 +247,49 @@ pub(crate) struct ShapeRecord {
     pub(crate) layout_word: LayoutWord,
 }
 
-// Derived once from the immutable key prefix on slab publication. Owned
-// mutable lists carry no absence proof. This is not shape identity.
-const RECORD_KEYS_NO_SYMBOLS: u32 = 1 << 22;
+// Bit 22 is the kind's code bit 4 (`RECORD_KIND_HIGH`). The symbol-absence
+// fact that lived here is bit 23 of `family_and_enum` (`RECORD_KEYS_NO_SYMBOLS`).
 /// Immutable integrity exists only in the record-owned cold extension.
 const RECORD_HAS_INTEGRITY: u32 = 1 << 23;
 const RECORD_WEAK_COLLECTION: u32 = 1 << 15;
 const RECORD_WEAK_SET: u32 = 1 << 31;
 const RECORD_KIND_SHIFT: u32 = 8;
-const RECORD_KIND_MASK: u32 = 0xF << RECORD_KIND_SHIFT;
-/// The frequently decoded kind is one contiguous field.
-/// `kind_codes_round_trip` pins the encoding independently of record width.
+/// The kind's code bits 0-3 (bits 8-11 of the word).
+const RECORD_KIND_LOW_MASK: u32 = 0xF << RECORD_KIND_SHIFT;
+/// The kind's code bit 4 (bit 22 of the word): the codes past the shared 0-15,
+/// which an embedder appends (perry-abi `define_shape_object_kind!` `extra`).
+/// The field is split like the birth count (bits 12-14 and 30); every test of
+/// the kind is still one masked compare on the word.
+const RECORD_KIND_HIGH: u32 = 1 << 22;
+const RECORD_KIND_HIGH_SHIFT: u32 = 22 - 4;
+/// The largest kind code this build stores (`ShapeObjectKind::code`).
+#[cfg(not(feature = "native-host-objects"))]
 const RECORD_KIND_MAX_CODE: u32 = 15;
-const _: () = assert!(RECORD_KIND_MAX_CODE <= 15);
+/// `ShapeObjectKind::NativeHost` (16) follows the shared codes.
+#[cfg(feature = "native-host-objects")]
+const RECORD_KIND_MAX_CODE: u32 = 16;
+const _: () = assert!(RECORD_KIND_MAX_CODE <= 31);
+/// The kind field. Bit 22 is part of it only in a build with a code past 15,
+/// so a build without embedder kinds tests and decodes exactly bits 8-11.
+const RECORD_KIND_MASK: u32 =
+    RECORD_KIND_LOW_MASK | if RECORD_KIND_MAX_CODE > 15 { RECORD_KIND_HIGH } else { 0 };
+/// `kind_codes_round_trip` pins the encoding independently of record width.
+#[inline(always)]
+const fn record_kind_bits(code: u32) -> u32 {
+    ((code & 0xF) << RECORD_KIND_SHIFT) | ((code & 0x10) << RECORD_KIND_HIGH_SHIFT)
+}
+/// The kind code stored in `word` (inverse of [`record_kind_bits`]).
+#[inline(always)]
+const fn record_kind_code(word: u32) -> u32 {
+    let low = (word & RECORD_KIND_LOW_MASK) >> RECORD_KIND_SHIFT;
+    if RECORD_KIND_MAX_CODE > 15 {
+        low | ((word & RECORD_KIND_HIGH) >> RECORD_KIND_HIGH_SHIFT)
+    } else {
+        low
+    }
+}
+const _: () = assert!(record_kind_bits(RECORD_KIND_MAX_CODE) & !RECORD_KIND_MASK == 0);
+const _: () = assert!(record_kind_code(record_kind_bits(RECORD_KIND_MAX_CODE)) == RECORD_KIND_MAX_CODE);
 /// Charter step 3: the summary of the attributes the shape's keys carry —
 /// what the chain store check and every per-key reader ask FIRST, so a shape
 /// whose keys are all default answers without touching its keys. Derived
@@ -291,11 +323,11 @@ const _: () = assert!(crate::object::INLINE_SLOT_FLOOR >= 1);
 const _: () = {
     let fields = [
         0xFF,
-        RECORD_KIND_MASK,
+        RECORD_KIND_LOW_MASK,
         RECORD_BIRTHS_MASK,
         RECORD_WEAK_COLLECTION,
         RECORD_WEAK_SET,
-        RECORD_KEYS_NO_SYMBOLS,
+        RECORD_KIND_HIGH,
         RECORD_HAS_INTEGRITY,
         RECORD_SUMMARY_MASK,
         RECORD_WIDTH_MASK,
@@ -316,10 +348,16 @@ const _: () = assert!(std::mem::size_of::<ShapeRecord>() == crate::codegen_abi::
 const _: () = assert!(std::mem::offset_of!(ShapeRecord, probe) == 80);
 const _: () = assert!(std::mem::offset_of!(ShapeRecord, family_and_enum) == 76);
 
-/// The family descriptor index (plus one) in `family_and_enum`: the low 24
-/// bits. The descriptor section of one program is far below 2^24 entries;
+/// The family descriptor index (plus one) in `family_and_enum`: the low 23
+/// bits. The descriptor section of one program is far below 2^23 entries;
 /// the setter asserts it.
-pub(crate) const FAMILY_DESC_INDEX_MASK: u32 = (1 << 24) - 1;
+pub(crate) const FAMILY_DESC_INDEX_MASK: u32 = (1 << 23) - 1;
+/// Bit 23 of `family_and_enum`: the immutable key prefix proves symbol
+/// absence. Derived once from the prefix on slab publication, beside the ENUM
+/// facts byte; owned mutable lists carry no absence proof. Not shape identity.
+const RECORD_KEYS_NO_SYMBOLS: u32 = 1 << 23;
+const _: () = assert!(RECORD_KEYS_NO_SYMBOLS & FAMILY_DESC_INDEX_MASK == 0);
+const _: () = assert!(RECORD_KEYS_NO_SYMBOLS >> ENUM_FACTS_SHIFT == 0);
 const ENUM_FACTS_SHIFT: u32 = 24;
 
 /// ENUM facts byte (DYNP2 step 3, R1): derived from the record's immutable
@@ -328,7 +366,7 @@ const ENUM_FACTS_SHIFT: u32 = 24;
 /// own byte.
 ///
 /// The record's key list `K0[0..n]` is its own string key sequence in place:
-/// an ordinary layout kind, an immutable key prefix of `0 < n < 2^29` keys
+/// an ordinary layout kind, an immutable key prefix of `0 < n < 2^28` keys
 /// (the for-in loop fact's `n` field, `ordinary_keys::FACT_N_LIMIT`),
 /// no private, index-like, runtime-internal or symbol key.
 pub(crate) const EF_KEYS: u8 = 0x01;
@@ -395,7 +433,8 @@ impl ShapeRecord {
 
     #[inline]
     pub(super) fn set_enum_facts(&mut self, facts: u8) {
-        self.family_and_enum = (self.family_and_enum & FAMILY_DESC_INDEX_MASK)
+        self.family_and_enum = (self.family_and_enum
+            & (FAMILY_DESC_INDEX_MASK | RECORD_KEYS_NO_SYMBOLS))
             | (u32::from(facts) << ENUM_FACTS_SHIFT);
     }
 
@@ -523,7 +562,7 @@ impl ShapeRecord {
             kind_code <= RECORD_KIND_MAX_CODE,
             "kind has no packed decoder"
         );
-        let kind_bits = kind_code << RECORD_KIND_SHIFT;
+        let kind_bits = record_kind_bits(kind_code);
         debug_assert!(kind_bits & !RECORD_KIND_MASK == 0, "kind does not fit");
         let mut record = ShapeRecord {
             keys,
@@ -1068,7 +1107,7 @@ fn new_extras(infos: &[ConstFnSlotInfo], brands: &[u64]) -> u64 {
 ))]
 pub(in crate::object) fn snap_image_kind_of_code(code: u8) -> ShapeObjectKind {
     let mut r = ShapeRecord::new(0, 0, 0, 0, ShapeObjectKind::Ordinary, 0);
-    r.flags_and_kind = r.flags_and_kind & !RECORD_KIND_MASK | u32::from(code) << RECORD_KIND_SHIFT;
+    r.flags_and_kind = r.flags_and_kind & !RECORD_KIND_MASK | record_kind_bits(u32::from(code));
     r.object_kind()
 }
 

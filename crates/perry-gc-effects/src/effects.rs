@@ -158,8 +158,11 @@ fn species(o: &RealmOperand) -> bool {
 
 fn fresh(o: &RealmOperand) -> bool {
     match o {
-        // A promise is an object the call makes.
-        RealmOperand::Fresh { .. } | RealmOperand::Promise { .. } => true,
+        // A promise is an object the call makes, as is a host object
+        // whose interface a tag relation picks.
+        RealmOperand::Fresh { .. }
+        | RealmOperand::Promise { .. }
+        | RealmOperand::FreshByTag { .. } => true,
         RealmOperand::Union(members) => members.iter().any(fresh),
         _ => false,
     }
