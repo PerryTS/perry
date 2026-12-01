@@ -985,7 +985,15 @@ fn get_field_by_name_past_data_probe(
             {
                 let boxed = f64::from_bits(JSValue::pointer(obj as *const u8).bits());
                 if crate::promise::subclass_backing_promise(boxed).is_some() {
-                    if let Some(m) = crate::promise::promise_proto_method(name) {
+                    #[cfg(feature = "native-host-objects")]
+                    let method = if crate::gc::host_active() {
+                        Some(super::super::global_this::host_promise_intrinsics::property(boxed, name))
+                    } else {
+                        crate::promise::promise_proto_method(name)
+                    };
+                    #[cfg(not(feature = "native-host-objects"))]
+                    let method = crate::promise::promise_proto_method(name);
+                    if let Some(m) = method {
                         return JSValue::from_bits(m.to_bits());
                     }
                 }
@@ -1759,6 +1767,16 @@ fn get_field_by_name_past_data_probe(
                         let name_len = (*key).byte_len as usize;
                         let name_bytes = std::slice::from_raw_parts(name_ptr, name_len);
                         let prop = std::str::from_utf8_unchecked(name_bytes);
+                        #[cfg(feature = "native-host-objects")]
+                        if crate::gc::host_active() {
+                            return JSValue::from_bits(
+                                super::super::global_this::host_promise_intrinsics::property(
+                                    crate::value::js_nanbox_pointer(raw as i64),
+                                    prop,
+                                )
+                                .to_bits(),
+                            );
+                        }
                         // #5142: a user-attached own expando (`p.status = …`,
                         // `Object.assign(p, …)`) wins over the inherited
                         // prototype method. @tanstack/query-core's

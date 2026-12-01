@@ -102,6 +102,12 @@ pub extern "C" fn js_reflect_apply(f: f64, this_arg: f64, args_array: f64) -> f6
     if lookup(f).is_some() {
         return proxy_apply(f, this_arg, args_array);
     }
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return crate::object::global_this::host_reflect_intrinsics::apply_with_native_invocation(
+            f, this_arg, args_array,
+        );
+    }
     // Non-callable target → TypeError (before evaluating argumentsList,
     // matching Node which reports the function check first).
     if !is_callable(f) {

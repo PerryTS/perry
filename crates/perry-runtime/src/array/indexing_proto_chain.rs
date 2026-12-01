@@ -110,7 +110,19 @@ pub(crate) enum ArrayCustomProto {
 /// `__proto__` / `Reflect.setPrototypeOf` recorded for `arr`. `None` when the
 /// array still carries the default `Array.prototype` chain.
 pub(crate) unsafe fn array_custom_prototype(arr: *const ArrayHeader) -> Option<ArrayCustomProto> {
-    let bits = crate::object::prototype_chain::object_static_prototype(arr as usize)?;
+    let bits = crate::object::prototype_chain::object_static_prototype(arr as usize).or_else(|| {
+        #[cfg(feature = "native-host-objects")]
+        {
+            crate::object::global_this::host_core_intrinsics::default_prototype_for_owner(
+                arr as usize,
+                2,
+            )
+        }
+        #[cfg(not(feature = "native-host-objects"))]
+        {
+            None
+        }
+    })?;
     if bits == crate::value::TAG_NULL {
         return Some(ArrayCustomProto::Null);
     }

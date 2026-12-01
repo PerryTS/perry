@@ -570,6 +570,21 @@ unsafe fn own_property_ordinary(obj_value: f64, key_value: f64) -> Option<OwnPro
             // non-config) and Error `message`/`stack` (writable, non-enum,
             // configurable).
 
+            #[cfg(feature = "native-host-objects")]
+            if kind == ExoticKind::Error && crate::gc::host_active() {
+                let value = super::global_this::host_error_intrinsics::builtin_own(
+                    addr as *mut crate::error::ErrorHeader,
+                    &name,
+                )?;
+                let attrs = super::get_property_attrs(addr, &name)
+                    .unwrap_or(PropertyAttrs::new(true, false, true));
+                return OwnProperty::data(
+                    value,
+                    attrs.writable(),
+                    attrs.enumerable(),
+                    attrs.configurable(),
+                );
+            }
             if kind == ExoticKind::Error && matches!(name.as_str(), "message" | "stack") {
                 let attrs = super::get_property_attrs(addr, &name)
                     .unwrap_or(PropertyAttrs::new(true, false, true));

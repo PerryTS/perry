@@ -89,6 +89,29 @@ fn reflect_get_key<const CANONICAL: bool>(
     } else {
         receiver
     };
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        if let Some(value) =
+            crate::object::global_this::host_error_intrinsics::get_property(target, property_key, recv)
+        {
+            return value;
+        }
+        if crate::promise::js_value_is_promise(target) != 0 {
+            if unsafe { crate::symbol::js_is_symbol(property_key) } != 0 {
+                return crate::object::global_this::host_promise_intrinsics::symbol_property_with_receiver(
+                    target,
+                    property_key,
+                    recv,
+                );
+            }
+            let text = crate::value::js_get_string_pointer_unified(property_key)
+                as *const crate::StringHeader;
+            let name = crate::string::string_as_str(text).to_owned();
+            return crate::object::global_this::host_promise_intrinsics::property_with_receiver(
+                target, &name, recv,
+            );
+        }
+    }
     if lookup(target).is_some() {
         return proxy_get_with_receiver(target, property_key, recv);
     }

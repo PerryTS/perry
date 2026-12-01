@@ -193,6 +193,12 @@ pub(super) fn for_in_keys_of_value(
     let receiver = (bits & crate::value::POINTER_MASK) as *const ObjectHeader;
     // The receiver's record states its link and then names its own keys.
     let receiver_record = unsafe { crate::object::shapes::object_shape_record(receiver) }?;
+    // A native host object's own keys are its host peer's: its kind routes
+    // them (`host_objects::enumerable`), so the generic walk collects them.
+    #[cfg(feature = "native-host-objects")]
+    if receiver_record.object_kind() == crate::object::shapes::ShapeObjectKind::NativeHost {
+        return None;
+    }
     let proto = unsafe {
         crate::object::object_ops::structural_prototype_link_of(receiver, receiver_record)
     }?;

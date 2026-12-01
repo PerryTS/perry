@@ -82,6 +82,12 @@ unsafe fn construct_function_impl(
     args_len: usize,
     site: *const std::sync::atomic::AtomicU64,
 ) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = super::super::global_this::host_core_intrinsics::try_construct(
+        func_value, args_ptr, args_len, func_value,
+    ) {
+        return value;
+    }
     // #10507: an ordinary compiled function is none of the exotic callees
     // below — a fact of its body, read once from its info. Decided first: a
     // builtin constructor is no compiled body (`FN_COMPILED_BODY` is codegen's)
@@ -895,6 +901,12 @@ pub unsafe extern "C" fn js_new_function_construct_with_new_target(
             (combined_args.as_ptr(), combined_args.len())
         };
         return js_new_function_construct_with_new_target(target, ptr, len, resolved_nt);
+    }
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = super::super::global_this::host_core_intrinsics::try_construct(
+        func_value, args_ptr, args_len, nt,
+    ) {
+        return value;
     }
     if nt.to_bits() == func_value.to_bits() {
         return js_new_function_construct(func_value, args_ptr, args_len);
