@@ -796,11 +796,27 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
         } else {
             raw_ptr as u64
         };
-        let is_lazy = crate::value::addr_class::tracked_header_of_bits(receiver_bits)
-            .is_some_and(|h| unsafe { h.as_ref() }.obj_type == crate::gc::GC_TYPE_LAZY_ARRAY);
-        if is_lazy {
+        let obj_type = crate::value::addr_class::tracked_header_of_bits(receiver_bits)
+            .map(|h| unsafe { h.as_ref() }.obj_type);
+        if obj_type == Some(crate::gc::GC_TYPE_LAZY_ARRAY) {
             return unsafe {
                 crate::json_hooks::set_lazy_index(raw_ptr as *mut _, index, value, strict)
+            };
+        }
+        // An ordinary object (object model §3.3) takes the same-receiver
+        // computed-key store a typed receiver's `t[k] = v` site calls: the key
+        // resolved to its atom once, an own key stored in place, an absent one
+        // the receiver's layouts prove addable appended to its overflow, and
+        // everything else the complete `[[Set]]` below it.
+        if jsval.is_pointer() && obj_type == Some(crate::gc::GC_TYPE_OBJECT) {
+            return unsafe {
+                crate::object::property_ops::put_value::js_put_value_set_dynamic(
+                    crate::object::shapes::ordinary_dir_addr(),
+                    obj,
+                    index,
+                    value,
+                    strict,
+                )
             };
         }
         let target = if jsval.is_pointer() {
