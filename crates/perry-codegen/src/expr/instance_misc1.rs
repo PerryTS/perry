@@ -844,9 +844,34 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     let key_handle = unbox_to_i64(blk, &key_box);
                     // Pass the RAW receiver: `delete (primitive).field` must no-op
                     // to `true`, not unbox a non-object as a garbage ObjectHeader*.
+                    // A named key: the runtime's delete shape step.
                     let i32_v = blk.call(
                         I32,
-                        "js_object_delete_field_value",
+                        "js_object_delete_named_value",
+                        &[(DOUBLE, &obj_box), (I64, &key_handle)],
+                    );
+                    Ok(blk.call(DOUBLE, "js_delete_result", &[(I32, &i32_v), (I32, strict)]))
+                }
+                // `delete o["k"]`: a literal key is a named delete, as `delete o.k`.
+                Expr::IndexGet { object, index, .. }
+                    if matches!(index.as_ref(), Expr::String(_)) =>
+                {
+                    let Expr::String(property) = index.as_ref() else {
+                        unreachable!()
+                    };
+                    let obj_box = lower_expr(ctx, object)?;
+                    ctx.block()
+                        .call(DOUBLE, "js_require_object_coercible", &[(DOUBLE, &obj_box)]);
+                    let key_idx = ctx.strings.intern(property);
+                    let key_handle_global =
+                        format!("@{}", ctx.strings.entry(key_idx).handle_global);
+                    let strict = if ctx.is_strict_fn { "1" } else { "0" };
+                    let blk = ctx.block();
+                    let key_box = blk.load(DOUBLE, &key_handle_global);
+                    let key_handle = unbox_to_i64(blk, &key_box);
+                    let i32_v = blk.call(
+                        I32,
+                        "js_object_delete_named_value",
                         &[(DOUBLE, &obj_box), (I64, &key_handle)],
                     );
                     Ok(blk.call(DOUBLE, "js_delete_result", &[(I32, &i32_v), (I32, strict)]))

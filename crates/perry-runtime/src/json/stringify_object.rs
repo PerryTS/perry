@@ -376,11 +376,11 @@ unsafe fn stringify_object_walk(
     // it moves, and user code can move the object to another shape).
     let scope = crate::gc::RuntimeHandleScope::new();
     let obj_handle = scope.root_raw_const_ptr(obj);
-    let current_key_slots = || -> crate::object::KeySlots {
-        obj_handle.with_const_ptr(|obj: *const crate::ObjectHeader| {
-            let keys_arr = crate::object::object_keys(obj).arr();
-            crate::object::keys_array_dense_slots(keys_arr).0
-        })
+    // The keys the walk enumerates (SerializeJSONObject's `K`): rooted, so a
+    // member's user code that deletes a sibling cannot take them away.
+    let snapshot = scope.root_raw_const_ptr(keys_view.arr() as *const crate::ArrayHeader);
+    let snapshot_slots = || -> crate::object::KeySlots {
+        crate::object::keys_array_dense_slots(snapshot.get_raw_const_ptr::<crate::ArrayHeader>()).0
     };
     // Closes #307: iterate up to keys_len, not min(num_fields, keys_len).
     // Parser-built objects with ≥9 fields cap field_count at the inline
@@ -558,6 +558,10 @@ unsafe fn stringify_object_walk(
     }
     // Only dereferenced once the loop has refreshed it, if `keys_stale`.
     let mut key_slots = crate::object::keys_array_dense_slots(keys_view.arr()).0;
+    // The object's current keys once they stopped being the snapshot (a
+    // sibling deleted by user code): members are then found by key
+    // (`member_position`).
+    let mut moved: Option<(crate::object::KeySlots, usize)> = None;
 
     // Only own ENUMERABLE keys are serialized; gated on the process-wide
     // atomic AND the per-object `OBJ_FLAG_HAS_DESCRIPTORS` header flag
@@ -602,7 +606,10 @@ unsafe fn stringify_object_walk(
     for j in 0..actual_fields {
         let f = pos(j);
         if keys_stale {
-            key_slots = current_key_slots();
+            key_slots = snapshot_slots();
+            moved = obj_handle.with_const_ptr(|obj: *const crate::ObjectHeader| {
+                super::member_position::keys_if_moved(obj, key_slots)
+            });
             keys_stale = false;
         }
         let mut key_bits = (*key_slots.add(f as usize)).to_bits();
@@ -610,6 +617,15 @@ unsafe fn stringify_object_walk(
         if key_bits == crate::value::TAG_HOLE || is_symbol_value(key_bits) {
             continue;
         }
+        // The member's position now; a key user code deleted is skipped.
+        let f_key = f;
+        let f = match moved {
+            None => f,
+            Some(now) => match super::member_position::member_position_now(now, key_bits, f) {
+                Some(at) => at,
+                None => continue,
+            },
+        };
         // Private elements (`#x`) live in a class instance's keys_array but are
         // not serializable own properties.
         if hide_private_keys
@@ -645,8 +661,9 @@ unsafe fn stringify_object_walk(
             let getter_value = obj_handle.with_const_ptr(|obj: *const crate::ObjectHeader| {
                 crate::object::json_object_getter_value(obj, f64::from_bits(key_bits))
             });
-            key_slots = current_key_slots();
-            key_bits = (*key_slots.add(f as usize)).to_bits();
+            key_slots = snapshot_slots();
+            key_bits = (*key_slots.add(f_key as usize)).to_bits();
+            keys_stale = true;
             if let Some(gv) = getter_value {
                 field_bits = gv.to_bits();
             }
@@ -677,7 +694,7 @@ unsafe fn stringify_object_walk(
                 buf.push(',');
             }
             first = false;
-            write_member_key(buf, key_bits, f);
+            write_member_key(buf, key_bits, f_key);
             stringify_object_walk(member_ptr, buf, depth + 1, true, Some(member), global_proof);
             keys_stale = true;
             continue;
@@ -724,10 +741,12 @@ unsafe fn stringify_object_walk(
         // the slot through the rooted object after that call; SSO keys remain
         // self-contained and use the same decoder.
         if member_probed {
-            key_slots = current_key_slots();
-            key_bits = (*key_slots.add(f as usize)).to_bits();
+            key_slots = snapshot_slots();
+            key_bits = (*key_slots.add(f_key as usize)).to_bits();
+            // The `toJSON` was user code: the next member finds its slot anew.
+            keys_stale = true;
         }
-        write_member_key(buf, key_bits, f);
+        write_member_key(buf, key_bits, f_key);
 
         // Inline value dispatch for common types to avoid function call
         // overhead. `field_bits`/`field_val` are the post-`toJSON` value when a

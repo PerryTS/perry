@@ -35,7 +35,20 @@ pub(in crate::object) struct ShapeExtras {
     pub(in crate::object) integrity_targets: [u32; 3],
     /// Exact immutable integrity identity, reached only behind its packed bit.
     pub(in crate::object) integrity_flags: u16,
+    /// Weak delete edges (DYNP2 step 6): entry `p` is the ShapeId of this
+    /// shape without key position `p` (`shapes_delete_step`), written by the
+    /// first named delete of that key from this shape. Empty until then;
+    /// one entry per key. Never identity, a GC carrier or image state: a use
+    /// checks the id is present (ids are never reused) and re-mints if not.
+    /// One thin pointer: the extension stays in the 96-byte allocation class.
+    pub(in crate::object) delete_targets: Option<Box<DeleteTargets>>,
 }
+
+/// The per-key-position weak delete edges of one shape (`ShapeExtras::delete_targets`).
+#[derive(Debug)]
+pub(in crate::object) struct DeleteTargets(
+    pub(in crate::object) Box<[std::sync::atomic::AtomicU32]>,
+);
 
 impl ShapeRecord {
     /// Native allocations owned by this record, observed only by the heap
@@ -50,7 +63,10 @@ impl ShapeRecord {
         let bytes = std::mem::size_of::<ShapeExtras>()
             + std::mem::size_of_val(extras.constfn_infos.as_ref())
             + std::mem::size_of_val(extras.brands.as_ref())
-            + std::mem::size_of_val(extras.tail_to_any.as_ref());
+            + std::mem::size_of_val(extras.tail_to_any.as_ref())
+            + extras.delete_targets.as_ref().map_or(0, |t| {
+                std::mem::size_of::<DeleteTargets>() + std::mem::size_of_val(t.0.as_ref())
+            });
         (1, bytes, 0, 0)
     }
 

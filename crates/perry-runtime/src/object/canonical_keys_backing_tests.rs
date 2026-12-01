@@ -163,50 +163,47 @@ fn a_fork_and_a_full_backing_start_a_new_backing() {
 fn every_writer_leaves_the_other_lists_on_a_backing_unchanged() {
     let _lock = crate::gc::global_side_table_test_lock();
     unsafe {
-        for tombstones in [false, true] {
-            let _mode = crate::object::delete_rest::test_scope_tombstone_deletes(tombstones);
-            for (writer, name) in WRITERS.iter().enumerate() {
-                for mutate_tip in [false, true] {
-                    reset_for_test();
-                    let scope = crate::gc::RuntimeHandleScope::new();
-                    let tip = scope.root_raw_mut_ptr(object_with(&["a", "b", "c"]));
-                    let short = scope.root_raw_mut_ptr(object_with(&["a", "b"]));
-                    let target = scope.root_raw_mut_ptr(if mutate_tip {
-                        object_with(&["a", "b", "c"])
-                    } else {
-                        object_with(&["a", "b"])
-                    });
-                    // Premise: the objects' lists really do share a backing.
-                    let (tip_keys, short_keys, target_keys) = (
-                        tip.with_const_ptr(|o| crate::object::object_keys(o)),
-                        short.with_const_ptr(|o| crate::object::object_keys(o)),
-                        target.with_const_ptr(|o| crate::object::object_keys(o)),
-                    );
-                    assert_eq!(
-                        tip_keys.arr(),
-                        short_keys.arr(),
-                        "premise: one backing (writer {name} tip={mutate_tip} tomb={tombstones})"
-                    );
-                    assert_eq!(
-                        target_keys.arr(),
-                        tip_keys.arr(),
-                        "premise: one backing (writer {name} tip={mutate_tip} tomb={tombstones})"
-                    );
-                    assert_eq!((tip_keys.count(), short_keys.count()), (3, 2));
-                    assert!(
-                        (*tip_keys.arr()).capacity > 3,
-                        "premise: the tip can grow in place"
-                    );
+        for (writer, name) in WRITERS.iter().enumerate() {
+            for mutate_tip in [false, true] {
+                reset_for_test();
+                let scope = crate::gc::RuntimeHandleScope::new();
+                let tip = scope.root_raw_mut_ptr(object_with(&["a", "b", "c"]));
+                let short = scope.root_raw_mut_ptr(object_with(&["a", "b"]));
+                let target = scope.root_raw_mut_ptr(if mutate_tip {
+                    object_with(&["a", "b", "c"])
+                } else {
+                    object_with(&["a", "b"])
+                });
+                // Premise: the objects' lists really do share a backing.
+                let (tip_keys, short_keys, target_keys) = (
+                    tip.with_const_ptr(|o| crate::object::object_keys(o)),
+                    short.with_const_ptr(|o| crate::object::object_keys(o)),
+                    target.with_const_ptr(|o| crate::object::object_keys(o)),
+                );
+                assert_eq!(
+                    tip_keys.arr(),
+                    short_keys.arr(),
+                    "premise: one backing (writer {name} tip={mutate_tip})"
+                );
+                assert_eq!(
+                    target_keys.arr(),
+                    tip_keys.arr(),
+                    "premise: one backing (writer {name} tip={mutate_tip})"
+                );
+                assert_eq!((tip_keys.count(), short_keys.count()), (3, 2));
+                assert!(
+                    (*tip_keys.arr()).capacity > 3,
+                    "premise: the tip can grow in place"
+                );
 
-                    run_writer(writer, target);
+                run_writer(writer, target);
 
-                    let label = format!("writer {name} (tip={mutate_tip} tomb={tombstones})");
-                    assert_eq!(object_names(tip), strings(&["a", "b", "c"]), "{label}");
-                    assert_eq!(object_names(short), strings(&["a", "b"]), "{label}");
-                    let short_keys = short.with_const_ptr(|o| crate::object::object_keys(o));
-                    let tip_keys = tip.with_const_ptr(|o| crate::object::object_keys(o));
-                    assert_eq!(short_keys.arr(), tip_keys.arr(), "{label}: shape moved");
-                }
+                let label = format!("writer {name} (tip={mutate_tip})");
+                assert_eq!(object_names(tip), strings(&["a", "b", "c"]), "{label}");
+                assert_eq!(object_names(short), strings(&["a", "b"]), "{label}");
+                let short_keys = short.with_const_ptr(|o| crate::object::object_keys(o));
+                let tip_keys = tip.with_const_ptr(|o| crate::object::object_keys(o));
+                assert_eq!(short_keys.arr(), tip_keys.arr(), "{label}: shape moved");
             }
         }
     }
