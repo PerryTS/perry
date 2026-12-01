@@ -114,7 +114,7 @@ pub(crate) fn matches<P, E>(
                 Part::Globstar
             } else {
                 let segment: Vec<char> = s.chars().collect();
-                let source = glob_source(&segment, true, true, Tail::END, 0, None)
+                let source = glob_source(&segment, true, Place::SEGMENT, Tail::END, 0, None)
                     .ok_or(GlobError::TooLarge)?;
                 match source.literal {
                     Some(literal) => Part::Literal(literal),
@@ -342,7 +342,7 @@ fn brace_sequence(body: &str, alpha: bool) -> Vec<String> {
             }
             c
         };
-        let units = c.encode_utf16().count();
+        let units = expansion_units(&c);
         if length + units > EXPANSION_MAX_LENGTH {
             break;
         }
@@ -358,7 +358,8 @@ fn js_integer_string(v: f64) -> String {
     if v == 0.0 {
         "0".into()
     } else if v.abs() < 1e21 {
-        format!("{v:.0}")
+        // Display prints the shortest round-trip digits, as JavaScript does.
+        format!("{v}")
     } else {
         let e = format!("{v:e}");
         match e.split_once('e') {
@@ -366,6 +367,12 @@ fn js_integer_string(v: f64) -> String {
             _ => e,
         }
     }
+}
+
+/// A brace expansion's length as brace-expansion measures it: UTF-16 units, an escaped
+/// NUL counting as the one unit it stands for.
+fn expansion_units(s: &str) -> usize {
+    s.encode_utf16().count() - s.matches(ESC_NUL).count()
 }
 
 fn combine(acc: &[String], pre: &str, values: &[String], drop_empties: bool) -> Vec<String> {
@@ -380,7 +387,7 @@ fn combine(acc: &[String], pre: &str, values: &[String], drop_empties: bool) -> 
             if drop_empties && expansion.is_empty() {
                 continue;
             }
-            let units = expansion.encode_utf16().count();
+            let units = expansion_units(&expansion);
             if length + units > EXPANSION_MAX_LENGTH {
                 return out;
             }
@@ -486,7 +493,7 @@ fn expand_braces(input: &str, mut is_top: bool) -> Vec<String> {
                     if drops && v.is_empty() {
                         continue;
                     }
-                    let units = v.encode_utf16().count();
+                    let units = expansion_units(&v);
                     if values.len() >= EXPANSION_MAX || length + units > EXPANSION_MAX_LENGTH {
                         break 'outer;
                     }
@@ -644,13 +651,30 @@ fn non_empty(segment: &[char], src: String) -> String {
     }
 }
 
-/// A segment pattern. `start` is minimatch's isStart: nothing but negative extglobs
-/// precedes this pattern in the segment. `None` when the source would exceed
-/// `MAX_SOURCE`.
+/// Where a pattern sits in its segment, as minimatch's AST sees it. `start` is isStart:
+/// nothing but negative extglobs precedes it. `end` is isEnd: nothing follows it.
+/// `nodot` is the absence of allowDot: a negative extglob at the start guards a leading
+/// `.`, which a repeated extglob's later iterations do not.
+#[derive(Clone, Copy)]
+struct Place {
+    start: bool,
+    end: bool,
+    nodot: bool,
+}
+
+impl Place {
+    const SEGMENT: Place = Place {
+        start: true,
+        end: true,
+        nodot: true,
+    };
+}
+
+/// A segment pattern. `None` when the source would exceed `MAX_SOURCE`.
 fn glob_source(
     segment: &[char],
     at_start: bool,
-    start: bool,
+    place: Place,
     tail: Tail,
     depth: usize,
     outer: Option<char>,
@@ -658,7 +682,7 @@ fn glob_source(
     let (mut src, mut literal) = (String::new(), String::new());
     let (mut magic, mut unicode, mut in_open_class) = (false, false, false);
     let no_empty = at_start && !segment.is_empty() && segment.iter().all(|&c| c == '*');
-    let (mut lead, mut guarded_ext) = (start, false);
+    let (mut lead, mut guarded_ext) = (place.start, false);
     let mut i = 0;
     while i < segment.len() {
         if src.len() > MAX_SOURCE {
@@ -685,7 +709,11 @@ fn glob_source(
             let needs_tail =
                 c == '!' || g.arms.iter().any(|a| a.windows(2).any(|w| w == ['!', '(']));
             let (rest_tail, rest_plain) = if needs_tail {
-                let r = glob_source(rest, false, false, tail, depth, outer)?.src;
+                let rest_place = Place {
+                    start: false,
+                    ..place
+                };
+                let r = glob_source(rest, false, rest_place, tail, depth, outer)?.src;
                 let plain = tail
                     .plain
                     .filter(|_| !has_extglob(rest, depth, outer))
@@ -708,11 +736,32 @@ fn glob_source(
                 }
             };
             let neg_plain = rest_plain.as_deref().filter(|_| c == '!' && lead);
+            let whole = lead && place.end && g.close == segment.len() - 1;
+            let arm_place = Place {
+                start: lead,
+                end: c == '!' || whole,
+                nodot: place.nodot,
+            };
+            // A repeated extglob at the start matches its later iterations with allowDot.
+            let dot_iterations = (c == '+' || c == '*') && lead && place.nodot;
             let mut parts = Vec::with_capacity(g.arms.len());
+            let mut open_parts = Vec::new();
             let mut negs = Vec::with_capacity(g.arms.len());
             for arm in &g.arms {
-                let part = glob_source(arm, false, lead, arm_tail, inner?, Some(c))?;
+                let part = glob_source(arm, false, arm_place, arm_tail, inner?, Some(c))?;
                 unicode |= part.unicode;
+                // A whole-segment extglob drops its empty arms.
+                if whole && c != '!' && part.src.is_empty() {
+                    continue;
+                }
+                if dot_iterations {
+                    let dot_place = Place {
+                        nodot: false,
+                        ..arm_place
+                    };
+                    open_parts
+                        .push(glob_source(arm, false, dot_place, arm_tail, inner?, Some(c))?.src);
+                }
                 negs.push(match neg_plain {
                     Some(t) if !has_extglob(arm, inner?, Some(c)) => {
                         format!("{}{t}", non_empty(arm, part.src.clone()))
@@ -721,8 +770,12 @@ fn glob_source(
                 });
                 parts.push(part.src);
             }
+            let neg_guard = c == '!' && lead && place.nodot;
             lead &= c == '!';
-            let open = parts.join("|");
+            if !dot_iterations {
+                open_parts = parts.clone();
+            }
+            let open = open_parts.join("|");
             let first = if guarded {
                 parts
                     .iter()
@@ -730,10 +783,10 @@ fn glob_source(
                     .collect::<Vec<_>>()
                     .join("|")
             } else {
-                open.clone()
+                parts.join("|")
             };
             if c == '!' {
-                let guard = if guarded { "(?!\\.)" } else { "" };
+                let guard = if neg_guard { "(?!\\.)" } else { "" };
                 let negs = negs.join("|");
                 src.push_str(&format!("(?:(?!(?:{negs})$){guard}[^/]*?)"));
             } else if (c == '+' || c == '*') && first != open {
@@ -825,14 +878,21 @@ const POSIX_CLASSES: &[(&str, &str, bool, bool)] = &[
 /// when it is one plain character, chars consumed, needs Unicode mode). `None` when the
 /// class is not closed.
 fn glob_class(glob: &[char], pos: usize) -> Option<(String, Option<char>, usize, bool)> {
-    let units: Vec<u32> = glob[pos..]
-        .iter()
-        .flat_map(|c| {
+    // Units are encoded as the scan reaches them, at most the longest POSIX class name
+    // ahead, so a run of classes costs linear time.
+    let (mut units, mut next) = (Vec::<u32>::new(), pos);
+    let mut fill = |units: &mut Vec<u32>, upto: usize| {
+        while units.len() < upto && next < glob.len() {
             let mut b = [0u16; 2];
-            c.encode_utf16(&mut b).to_vec()
-        })
-        .map(u32::from)
-        .collect();
+            units.extend(
+                glob[next]
+                    .encode_utf16(&mut b)
+                    .iter()
+                    .map(|&u| u32::from(u)),
+            );
+            next += 1;
+        }
+    };
     // A surrogate half of an astral member is written as an escape, which a Unicode-mode
     // expression pairs back into the code point.
     let esc = |u: u32| -> String {
@@ -846,22 +906,25 @@ fn glob_class(glob: &[char], pos: usize) -> Option<(String, Option<char>, usize,
     let (mut i, mut saw_start, mut negate, mut end_pos) = (1, false, false, 0);
     let mut range_start: Option<u32> = None;
     let mut unicode = false;
-    let is = |i: usize, c: char| units.get(i) == Some(&(c as u32));
-    'scan: while i < units.len() {
+    let at = |units: &[u32], i: usize, c: char| units.get(i) == Some(&(c as u32));
+    'scan: while {
+        fill(&mut units, i + 11);
+        i < units.len()
+    } {
         let c = units[i];
-        if (is(i, '!') || is(i, '^')) && i == 1 {
+        if (at(&units, i, '!') || at(&units, i, '^')) && i == 1 {
             negate = true;
             i += 1;
             continue;
         }
-        if is(i, ']') && saw_start {
+        if at(&units, i, ']') && saw_start {
             end_pos = i + 1;
             break;
         }
         saw_start = true;
-        if is(i, '[') {
+        if at(&units, i, '[') {
             for &(name, source, negated, needs_unicode) in POSIX_CLASSES {
-                if name.chars().enumerate().all(|(k, n)| is(i + k, n)) {
+                if name.chars().enumerate().all(|(k, n)| at(&units, i + k, n)) {
                     if range_start.is_some() {
                         return Some(("$.".into(), None, glob.len() - pos, false));
                     }
@@ -883,10 +946,10 @@ fn glob_class(glob: &[char], pos: usize) -> Option<(String, Option<char>, usize,
                 ranges.push(esc(c));
             }
             i += 1;
-        } else if is(i + 1, '-') && is(i + 2, ']') {
+        } else if at(&units, i + 1, '-') && at(&units, i + 2, ']') {
             ranges.push(format!("{}\\-", esc(c)));
             i += 2;
-        } else if is(i + 1, '-') {
+        } else if at(&units, i + 1, '-') {
             range_start = Some(c);
             i += 2;
         } else {

@@ -184,6 +184,26 @@ fn matches_glob_answers_like_minimatch() {
         (false, "a/b/c/x/d", "**/a/b/**/c/**/d", true),
         (true, "x/../c:/b", "C:/{./b,b}", false),
         (true, "x/../c:/b", "C:/{a,b}", true),
+        (
+            false,
+            "1000000000000000100",
+            "{1000000000000000128..1000000000000000128}",
+            true,
+        ),
+        (
+            false,
+            "1000000000000000128",
+            "{1000000000000000128..1000000000000000128}",
+            false,
+        ),
+        (false, ".x", "@(!(a)x|z)", false),
+        (false, ".x", "@(.x|z)", true),
+        (false, ".x", "+(!(a)x|z)", false),
+        (false, "z.x", "+(!(a)x|z)", true),
+        (false, "", "@(a|)", false),
+        (false, "", "+(|a)", false),
+        (false, "", "?(a|)", true),
+        (false, "b", "@(a|)b", true),
     ] {
         let (subject_ptr, pattern_ptr) = (string_to_js(subject), string_to_js(pattern));
         let got = if win32 {
@@ -197,11 +217,18 @@ fn matches_glob_answers_like_minimatch() {
             "win32={win32} {subject:?} ~ {pattern:?}"
         );
     }
-    // brace-expansion's length limit counts UTF-16 units, not UTF-8 bytes.
-    let wide = "\u{E9}".repeat(30000);
-    let (subject, pattern) = (format!("{wide}100"), format!("{wide}{{1..100}}"));
+    // brace-expansion's length limit counts UTF-16 units, not UTF-8 bytes or escapes.
+    for wide in ["\u{E9}".repeat(30000), "\0".repeat(30000)] {
+        let (subject, pattern) = (format!("{wide}100"), format!("{wide}{{1..100}}"));
+        assert_eq!(
+            js_path_posix_matches_glob(string_to_js(&subject), string_to_js(&pattern)),
+            1
+        );
+    }
+    // A run of classes compiles in linear time.
+    let classes = "[a]".repeat(20000);
     assert_eq!(
-        js_path_posix_matches_glob(string_to_js(&subject), string_to_js(&pattern)),
+        js_path_posix_matches_glob(string_to_js(&"a".repeat(20000)), string_to_js(&classes)),
         1
     );
     // Lone surrogates as WTF-8 (U+D800 is `ED A0 80`) stay distinct from U+E000.
