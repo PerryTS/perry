@@ -224,7 +224,54 @@ pub extern "C" fn js_util_promisify(fn_value: f64) -> f64 {
         0,
         fn_handle.get_nanbox_f64(),
     );
-    nanbox_pointer(closure_handle.get_raw_const_ptr::<ClosureHeader>() as *const u8)
+    let wrapper = scope.root_nanbox_f64(nanbox_pointer(
+        closure_handle.get_raw_const_ptr::<ClosureHeader>() as *const u8,
+    ));
+    adopt_original_surface(&scope, &wrapper, &fn_handle);
+    wrapper.get_nanbox_f64()
+}
+
+/// Node's `promisify` (lib/internal/util.js) finishes its wrapper with
+/// `ObjectSetPrototypeOf(fn, ObjectGetPrototypeOf(original))`, a
+/// non-enumerable, non-writable `util.promisify.custom` that names the
+/// wrapper itself, and `ObjectDefineProperties(fn,
+/// ObjectGetOwnPropertyDescriptors(original))`: the wrapper reports the
+/// original's `length`, `name`, `prototype` and own keys.
+fn adopt_original_surface(
+    scope: &crate::gc::RuntimeHandleScope,
+    wrapper: &crate::gc::RuntimeHandle<'_>,
+    original: &crate::gc::RuntimeHandle<'_>,
+) {
+    let proto = scope.root_nanbox_f64(crate::object::js_object_get_prototype_of(
+        original.get_nanbox_f64(),
+    ));
+    let current = crate::object::js_object_get_prototype_of(wrapper.get_nanbox_f64());
+    if current.to_bits() != proto.get_nanbox_u64() {
+        crate::object::js_object_set_prototype_of(wrapper.get_nanbox_f64(), proto.get_nanbox_f64());
+    }
+    let custom = scope.root_nanbox_f64(promisify_custom_symbol());
+    let descriptor = crate::object::object_ops::DescView::data(
+        scope,
+        wrapper.get_nanbox_f64(),
+        false,
+        false,
+        true,
+    );
+    unsafe {
+        crate::object::object_ops::define_own_property_decoded(
+            scope,
+            wrapper,
+            &custom,
+            &descriptor,
+        );
+    }
+    let descriptors = scope.root_nanbox_f64(crate::object::js_object_get_own_property_descriptors(
+        original.get_nanbox_f64(),
+    ));
+    crate::object::js_object_define_properties(
+        wrapper.get_nanbox_f64(),
+        descriptors.get_nanbox_f64(),
+    );
 }
 
 fn function_length(value: f64) -> u32 {

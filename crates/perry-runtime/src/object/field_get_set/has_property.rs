@@ -543,15 +543,17 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
                     if present {
                         return nanbox_true;
                     }
-                    // #11492: a constructor's chain ends at %Function.prototype%;
-                    // a user member installed there is `in` every class, as
-                    // `C.myHelper` reads it.
-                    if let Some(proto_ptr) =
-                        crate::closure::function_prototype_fallback_target(0, name)
-                    {
-                        let proto = crate::value::js_nanbox_pointer(proto_ptr as i64);
-                        return js_object_has_property(f64::from_bits(proto.to_bits()), key);
+                    // #11492: the rest of the answer is the constructor's
+                    // actual [[Prototype]]: %Function.prototype% for an
+                    // unchanged base class (its members, the `caller` /
+                    // `arguments` accessors included, are `in` every class, as
+                    // `C.myHelper` reads them), `null` or another object after
+                    // `Object.setPrototypeOf(C, …)`.
+                    let proto = crate::object::js_object_get_prototype_of(obj);
+                    if JSValue::from_bits(proto.to_bits()).is_null() {
+                        return nanbox_false;
                     }
+                    return js_object_has_property(proto, key);
                 }
             }
             // Fallback: emit false for class refs that aren't in either table.
@@ -1115,10 +1117,11 @@ unsafe fn function_has_property(receiver: f64, key: f64) -> bool {
             return false;
         };
         let addr = crate::value::js_nanbox_get_pointer(current.get_nanbox_f64()) as usize;
-        // Keep the existing synthetic poisoned-accessor presence behavior.
-        if matches!(name, "caller" | "arguments")
-            || super::super::has_own_helpers::closure_own_key_present(addr, name)
-        {
+        // `caller` / `arguments` are accessors on %Function.prototype%
+        // (ECMA-262 10.2.4 AddRestrictedFunctionProperties), never own keys of
+        // a function, so they are found by the walk below exactly when the
+        // actual [[Prototype]] chain still reaches %Function.prototype%.
+        if super::super::has_own_helpers::closure_own_key_present(addr, name) {
             return true;
         }
         // This resolves explicit, generator and default Function prototypes.
