@@ -233,7 +233,8 @@ unsafe extern "C" fn churn_readable(_: *const RawClosureHeader, this: JsThis) ->
     let owner = scope.root_nanbox(this.as_f64());
     assert_eq!(p::own_get(owner.get(), "churnOwner"), 11919.0);
     let value = socket::read(owner.get(), p::undefined());
-    if let Some(bytes) = crate::jsvalue_to_socket_bytes(value) {
+    // SAFETY: `value` is the live result of the read above, and no allocation follows it.
+    if let Some(bytes) = unsafe { crate::jsvalue_to_socket_bytes(value) } {
         assert!(
             bytes.iter().all(|byte| *byte == b'x'),
             "N3 echo bytes corrupted"
