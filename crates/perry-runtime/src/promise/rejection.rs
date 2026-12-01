@@ -99,6 +99,10 @@ pub extern "C" fn js_promise_mark_internally_handled(promise: *mut Promise) {
     unsafe {
         (*promise).internally_handled = 1;
     }
+    #[cfg(feature = "native-host-rejections")]
+    if super::host_rejections::notify(4, promise) {
+        return;
+    }
     // If it already rejected before being marked, drop it from the set now.
     mark_rejection_handled(promise);
 }
@@ -112,11 +116,32 @@ static KEEP_PROMISE_MARK_INTERNALLY_HANDLED: extern "C" fn(*mut Promise) =
     js_promise_mark_internally_handled;
 
 pub(super) fn is_internally_handled(promise: *mut Promise) -> bool {
-    !promise.is_null() && unsafe { (*promise).internally_handled != 0 }
+    if promise.is_null() {
+        return false;
+    }
+    if unsafe { (*promise).internally_handled != 0 } {
+        return true;
+    }
+    #[cfg(feature = "native-host-rejections")]
+    if let Some(handled) = super::host_rejections::internally_handled(promise) {
+        return handled;
+    }
+    false
 }
 
 /// Record a rejection that has no reaction attached yet.
 pub(super) fn track_unhandled_rejection(promise: *mut Promise) {
+    #[cfg(feature = "native-host-rejections")]
+    if !promise.is_null() {
+        let notified = super::host_rejections::notify(1, promise);
+        assert!(
+            !crate::gc::host_active() || notified,
+            "native rejection requires an installed host Promise tracker"
+        );
+        if notified {
+            return;
+        }
+    }
     if promise.is_null() {
         return;
     }
@@ -206,6 +231,10 @@ fn describe_rejection_reason(v: f64) -> String {
 ///
 /// Cheap no-op for the common case (both sets are empty on the hot async path).
 pub(crate) fn mark_rejection_handled(promise: *mut Promise) {
+    #[cfg(feature = "native-host-rejections")]
+    if !promise.is_null() && super::host_rejections::notify(2, promise) {
+        return;
+    }
     if promise.is_null() {
         return;
     }
@@ -279,6 +308,17 @@ static KEEP_PROMISE_REPORT_UNHANDLED_REJECTIONS: extern "C" fn() =
 /// re-check — so a `.catch` attached inside an `unhandledRejection` listener
 /// gets its `'rejectionHandled'` in the same turn Node would deliver it.
 pub(super) fn process_rejections() {
+    #[cfg(feature = "native-host-rejections")]
+    {
+        let notified = super::host_rejections::notify(3, std::ptr::null_mut());
+        assert!(
+            !crate::gc::host_active() || notified,
+            "native rejection checkpoint requires an installed host Promise tracker"
+        );
+        if notified {
+            return;
+        }
+    }
     if PROCESSING_REJECTIONS.with(|c| c.replace(true)) {
         return;
     }
@@ -492,4 +532,14 @@ fn print_unhandled_diagnostic(reason: f64) {
     } else {
         eprintln!("Uncaught (in promise) {reason_str}");
     }
+}
+
+#[cfg(feature = "native-host-rejections")]
+pub(super) fn host_registration_ready() -> bool {
+    REJECTIONS.with(|tracker| {
+        let tracker = tracker.borrow();
+        tracker.unhandled.is_empty()
+            && tracker.reported.is_empty()
+            && tracker.pending_handled.is_empty()
+    }) && !PROCESSING_REJECTIONS.with(|state| state.get())
 }

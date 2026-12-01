@@ -25,6 +25,8 @@ test-layout-descriptors = []
 external-gc = []
 # Explicit renderer native exotic objects on the shared host heap.
 native-host-objects = ["external-gc"]
+# The host tracks unhandled rejections (HostPromiseRejectionTracker).
+native-host-rejections = ["external-gc"]
 # Phase A acceptance census and fault hooks. Scalar counts only; compiled out
 # of shipped builds. Ext-net's dev dependency enables the binding witnesses.
 native-payload-test-census = []

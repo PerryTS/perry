@@ -28,9 +28,16 @@ pub(crate) use job_queue::eligible_guest_jobs_pending;
 use job_queue::EnqueuePromiseJob;
 #[cfg(test)]
 mod cross_thread_pin_tests;
+#[cfg(feature = "native-host-rejections")]
+mod host_rejections;
 #[cfg(test)]
 mod iter_result_number_tests;
 pub mod microtasks;
+#[cfg(feature = "native-host-rejections")]
+pub use host_rejections::{
+    perry_install_promise_tracker_v1, perry_promise_has_handler_v1,
+    perry_remove_promise_tracker_v1, HostPromiseTrackerV1,
+};
 pub mod native_async;
 pub(crate) mod operation_owner;
 mod owned_state;
