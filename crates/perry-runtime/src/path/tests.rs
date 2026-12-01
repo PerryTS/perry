@@ -160,6 +160,30 @@ fn matches_glob_answers_like_minimatch() {
         (false, "[ab", "[@(a|b)b", false),
         (true, r#"x.ts/..\c:/b"#, "C:/{a,b}", true),
         (true, r#"x.ts/..\c:/b"#, "C:/b", false),
+        (false, "a", "!(a)*", true),
+        (false, "ab", "!(a)*", false),
+        (false, "a", "!(a|b)*", true),
+        (false, "ab", "!(a|b)*", false),
+        (false, "b", "!(a)b", true),
+        (false, "ab", "!(a)b", false),
+        (false, "x", "x!(a)*", true),
+        (false, "xa", "x!(a)*", false),
+        (false, "x", "!(*)x", true),
+        (false, "ax", "!(*)x", false),
+        (false, "a", "@(!(a)*)", true),
+        (false, "a", "!(b)!(a)*", true),
+        (false, "a.js", "!(a)*.js", false),
+        (false, "\u{1F600}", "[\u{1F600}]", false),
+        (false, "\u{1F600}", "[a-\u{1F600}]", false),
+        (false, "b", "[a-\u{1F600}]", true),
+        (false, "a\u{1F600}", "[[:alpha:]]?", true),
+        (false, ".(", "?(", false),
+        (false, ".(", "*(", false),
+        (false, "x/a/b/c/d", "**/a/b/**/c/**/d", false),
+        (false, "a/b/c/d", "**/a/b/**/c/**/d", false),
+        (false, "a/b/c/x/d", "**/a/b/**/c/**/d", true),
+        (true, "x/../c:/b", "C:/{./b,b}", false),
+        (true, "x/../c:/b", "C:/{a,b}", true),
     ] {
         let (subject_ptr, pattern_ptr) = (string_to_js(subject), string_to_js(pattern));
         let got = if win32 {
@@ -172,6 +196,23 @@ fn matches_glob_answers_like_minimatch() {
             expected,
             "win32={win32} {subject:?} ~ {pattern:?}"
         );
+    }
+    // brace-expansion's length limit counts UTF-16 units, not UTF-8 bytes.
+    let wide = "\u{E9}".repeat(30000);
+    let (subject, pattern) = (format!("{wide}100"), format!("{wide}{{1..100}}"));
+    assert_eq!(
+        js_path_posix_matches_glob(string_to_js(&subject), string_to_js(&pattern)),
+        1
+    );
+    // Lone surrogates as WTF-8 (U+D800 is `ED A0 80`) stay distinct from U+E000.
+    let wtf8 = |b: &[u8]| crate::string::js_string_from_wtf8_bytes(b.as_ptr(), b.len() as u32);
+    for (subject, pattern, expected) in [
+        (&b"\xEE\x80\x80"[..], &b"\xED\xA0\x80"[..], false),
+        (b"\xED\xA0\x80", b"\xED\xA0\x80", true),
+        (b"\xED\xA0\x80", b"\xEE\x80\x80", false),
+    ] {
+        let got = js_path_posix_matches_glob(wtf8(subject), wtf8(pattern));
+        assert_eq!(got == 1, expected, "{subject:x?} ~ {pattern:x?}");
     }
 }
 

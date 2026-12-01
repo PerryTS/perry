@@ -1020,22 +1020,41 @@ pub(crate) fn js_path_posix_to_namespaced_path_value(value: f64) -> f64 {
     string_value_to_namespaced_path(value, false)
 }
 
-/// The text of a `matchesGlob` operand, `""` for a non-string. A lone surrogate
-/// (WTF-8 `ED A0..BF xx`) is spelled as the private-use character U+E000 + its offset:
-/// also one UTF-16 unit and also in no POSIX class, so a wildcard or class answers alike.
+/// The texts of the `matchesGlob` operands, `""` for a non-string. A lone surrogate
+/// (WTF-8 `ED A0..BF xx`) is spelled as a private-use character at the same offset in
+/// the first 2048-character block of U+E000..U+F7FF that neither operand uses: also one
+/// UTF-16 unit and in the same POSIX classes, and distinct from the operands' own text.
 #[cfg(feature = "regex-engine")]
-unsafe fn glob_text(ptr: *const StringHeader) -> String {
-    if crate::value::addr_class::try_read_string_header(ptr).is_none() {
-        return String::new();
-    }
-    let mut bytes = crate::regex::string_as_bytes(ptr).to_vec();
-    for i in 1..bytes.len() {
-        if bytes[i - 1] == 0xED && bytes[i] >= 0xA0 {
-            bytes[i - 1] = 0xEE;
-            bytes[i] -= 0x20;
+unsafe fn glob_texts(path: *const StringHeader, pattern: *const StringHeader) -> (String, String) {
+    let bytes = |ptr: *const StringHeader| {
+        if crate::value::addr_class::try_read_string_header(ptr).is_none() {
+            Vec::new()
+        } else {
+            crate::regex::string_as_bytes(ptr).to_vec()
         }
-    }
-    String::from_utf8(bytes).unwrap_or_default()
+    };
+    let mut texts = [bytes(path), bytes(pattern)];
+    let used = |lead: u8, low: u8| {
+        texts.iter().any(|t| {
+            t.windows(2)
+                .any(|w| w[0] == lead && (low..low + 0x20).contains(&w[1]))
+        })
+    };
+    // shortcut: when the operands use all three blocks, a surrogate may equal their text.
+    let (lead, low) = [(0xEE, 0x80), (0xEE, 0xA0), (0xEF, 0x80)]
+        .into_iter()
+        .find(|&(lead, low)| !used(lead, low))
+        .unwrap_or((0xEE, 0x80));
+    let [path, pattern] = texts.each_mut().map(|t| {
+        for i in 1..t.len() {
+            if t[i - 1] == 0xED && t[i] >= 0xA0 {
+                t[i - 1] = lead;
+                t[i] = t[i] - 0xA0 + low;
+            }
+        }
+        String::from_utf8(std::mem::take(t)).unwrap_or_default()
+    });
+    (path, pattern)
 }
 
 /// `matchesGlob` with each segment pattern compiled to a Perex program
@@ -1048,8 +1067,7 @@ fn perex_path_matches_glob(
 ) -> Result<i32, crate::regex::perex_runtime::EngineError> {
     use crate::regex::{perex_glob::GlobProgram, perex_runtime::EngineError};
     use perex::compiler::CompileError;
-    let path = unsafe { glob_text(path) };
-    let pattern = unsafe { glob_text(pattern) };
+    let (path, pattern) = unsafe { glob_texts(path, pattern) };
     let scope = crate::gc::RuntimeHandleScope::new();
     // A segment that does not compile matches nothing, as minimatch's `$.` does.
     let mut compile = |source: &str, unicode: bool| match GlobProgram::new_with_flags(

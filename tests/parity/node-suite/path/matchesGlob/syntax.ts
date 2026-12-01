@@ -23,7 +23,7 @@ for (const [subject, pattern] of [
   ["", ""],
   ["a", "{,a}"],
 ] as const) {
-  console.log(`posix ${subject} ~ ${pattern}:`, path.matchesGlob(subject, pattern));
+  console.log(`posix ${subject} ~ ${pattern}:`, path.posix.matchesGlob(subject, pattern));
 }
 for (const [subject, pattern] of [
   ["c:\\a\\b.ts", "c:/a/*.ts"],
