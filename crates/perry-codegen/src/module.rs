@@ -22,6 +22,8 @@ use crate::types::LlvmType;
 
 mod inline_copies;
 mod linkage;
+mod native_records;
+mod spooled_text;
 mod unit_graph;
 mod unit_locality;
 #[cfg(test)]
@@ -111,6 +113,9 @@ pub struct LlModule {
     /// function, in allocation order (closes #71: one module-wide table).
     buffer_alias_scopes: Vec<u32>,
     pub(crate) native_rep_records: Vec<NativeRepRecord>,
+    native_rep_retention: native_records::NativeRepRetention,
+    discarded_native_rep_records: usize,
+    discarded_native_rep_inline_bytes: usize,
     fp_flags: FpFlags,
     /// #8175: symbols that must be defined, declared, AND called with the
     /// `preserve_nonecc` calling convention — recursion-participating
@@ -203,11 +208,16 @@ impl LlModule {
             next_metadata_id: 1,
             buffer_alias_scopes: Vec::new(),
             native_rep_records: Vec::new(),
+            native_rep_retention: native_records::NativeRepRetention::default(),
+            discarded_native_rep_records: 0,
+            discarded_native_rep_inline_bytes: 0,
             fp_flags,
             preserve_none_fns: Rc::new(RefCell::new(HashSet::new())),
             fn_infos: Rc::new(RefCell::new(crate::fn_info::FnInfoState::default())),
             gc_effects: None,
             local_exec_tls: false,
+            function_spool: None,
+            spool_finalizing: Rc::new(Cell::new(false)),
         }
     }
 
@@ -1855,13 +1865,13 @@ impl LlModule {
             }
             pre.push('\n');
 
-            parts.push(OwnedCodegenUnitPart {
+            parts.push(pack(OwnedCodegenUnitPart {
                 pre,
                 post: unit_posts[bi].clone(),
                 funcs: items,
                 copies,
                 gc_leaf_callees: Arc::clone(&gc_leaf_callees),
-            });
+            }));
         }
         parts
     }

@@ -93,6 +93,7 @@ impl LlModule {
         }
     }
 
+    #[cfg(any(test, feature = "native-frontend-host"))]
     pub(crate) fn enable_function_spool(&mut self) -> anyhow::Result<()> {
         assert!(self.functions.is_empty(), "enable spool before emission");
         self.function_spool = Some(crate::function_spool::FunctionSpool::new()?);

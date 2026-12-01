@@ -428,7 +428,7 @@ fn lower_module(
     #[cfg(feature = "native-frontend-host")]
     if matches!(opts.output_type.as_str(), "staticlib" | "dylib")
         && !crate::target_layout::wasm32_lowering(&triple)
-        && text_transport_selected()
+        && emit_lowered::text_transport_selected()
     {
         llmod.enable_function_spool()?;
     }
@@ -1041,7 +1041,9 @@ fn lower_module(
     let arena_threaded_functions: std::collections::HashSet<u32> =
         crate::collectors::collect_self_recursive_allocators(hir)
             .into_iter()
-            .filter(|id| !funcs_reading_dynamic_this.contains(id))
+            .filter(|id| {
+                helpers::inline_arena_enabled() && !funcs_reading_dynamic_this.contains(id)
+            })
             .collect();
     let collected = closure_collect::collect_module_closures(hir);
     let closures = collected.closures;
@@ -1772,6 +1774,7 @@ fn lower_module(
             None,
         )
         .with_context(|| format!("lowering specialized entry for function '{}'", f.name))?;
+        llmod.reclaim_completed_functions_since(&mut reclaimed_functions)?;
     }
 
     progress.checkpoint("typed top-level function clones");
@@ -1836,6 +1839,7 @@ fn lower_module(
             }
         },
     )?;
+    llmod.report_native_rep_retention(progress.enabled(), &hir.name);
 
     // A native module phase must not be represented by an empty HIR function:
     // the inliner would erase its call before the backend emits the real work.
@@ -2157,9 +2161,7 @@ fn lower_module(
     closed_targets::apply(&mut llmod);
     emit_buffer_alias_metadata(&mut llmod);
     llmod.number_loop_metadata();
-    llmod
-        .native_rep_records
-        .extend(typed_clone_rejection_records);
+    llmod.publish_native_rep_records(typed_clone_rejection_records);
 
     if let Some(census) = &reach_census {
         census.bind_namespace_getters(&hir.name, &module_prefix, &opts.namespace_entries);
@@ -2178,7 +2180,6 @@ fn lower_module(
         opts: EmissionOptions {
             target: opts.target,
             emit_ir_only: opts.emit_ir_only,
-            verify_native_regions: opts.verify_native_regions,
             output_type: opts.output_type,
         },
         module_prefix,

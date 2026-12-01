@@ -332,9 +332,11 @@ fn lower_constructor_in_scope(
     ctx.in_nonarrow_fn = saved_in_nonarrow_fn;
     ctx.in_constructor_class = saved_ctor_class;
 
+    let func_id = ctx.fresh_func();
+    crate::lower::capture_native_function_source(ctx, func_id, &ctor.span, 8);
     Ok(Function {
         byte_offset: ctor.span.lo.0,
-        id: ctx.fresh_func(),
+        id: func_id,
         name: format!("{}::constructor", class_name),
         type_params: Vec::new(),
         params,

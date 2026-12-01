@@ -813,11 +813,30 @@ pub fn lower_module_full_with_browser_context(
     ctx.is_entry_module = is_entry_module;
     ctx.is_external_module = is_external_module;
     ctx.assign_class_fields = assign_class_fields;
-    ctx.module_strict = module_has_strict_mode(ast_module, source_file_path);
+    ctx.browser_code_type = browser_code_type;
+    if browser_code_type == Some(crate::BrowserCodeType::Script) {
+        ctx.saw_global_this_expr = true;
+    }
+    #[cfg(feature = "native-frontend-host")]
+    {
+        ctx.native_syntactic_module = browser_code_type
+            .map_or(native_facts.flags & 1 != 0, |goal| {
+                goal == crate::BrowserCodeType::Module
+            });
+    }
+    ctx.module_strict = if browser_code_type == Some(crate::BrowserCodeType::Script) {
+        original_script_strict
+    } else {
+        module_has_strict_mode(ast_module, source_file_path) || ctx.native_syntactic_module
+    };
     // #13558: a module's top-level `this` is `undefined`, so lowering needs the
     // module goal beside the strictness it already derives from the same two
-    // inputs (format/package context + in-source module syntax).
-    ctx.module_goal_is_module = module_has_module_goal(ast_module, source_file_path);
+    // inputs (format/package context + in-source module syntax). An explicit
+    // browser goal is never inferred from the path.
+    ctx.module_goal_is_module = match browser_code_type {
+        Some(goal) => goal == crate::BrowserCodeType::Module,
+        None => module_has_module_goal(ast_module, source_file_path) || ctx.native_syntactic_module,
+    };
     ctx.current_strict = ctx.module_strict;
     if let Some(seed) = imported_class_fields {
         ctx.seed_imported_class_fields(seed);
@@ -826,6 +845,32 @@ pub fn lower_module_full_with_browser_context(
         ctx.seed_imported_class_accessors(seed);
     }
     let mut module = Module::new(name);
+    module.browser_code_type = browser_code_type;
+    #[cfg(feature = "native-frontend-host")]
+    if let Some(tracked) = &tracked_script {
+        for private_name in &tracked.locals {
+            let id = ctx.fresh_local();
+            ctx.locals.push((private_name.clone(), id, Type::Any));
+            ctx.native_completion_locals
+                .insert(private_name.clone(), id);
+            module.init.push(Stmt::Let {
+                id,
+                name: private_name.clone(),
+                ty: Type::Any,
+                mutable: true,
+                init: Some(Expr::Undefined),
+                byte_offset: ast_module.span.lo.0,
+            });
+        }
+        module.native_script_completion_local = ctx
+            .native_completion_locals
+            .get(&tracked.completion)
+            .copied();
+    }
+    #[cfg(feature = "native-frontend-host")]
+    {
+        module.native_module_facts = Some(native_facts);
+    }
     module.requested_modules = requested_modules(ast_module);
     module.locally_redeclared_imports = locally_redeclared_imports;
     // #9423: hand codegen the strictness lowering just computed. Set here, next
@@ -1490,6 +1535,12 @@ pub fn lower_module_full_with_browser_context(
         }
         // #4101: flush captured function source text for `fn.toString()`.
         module
+            .native_function_sources
+            .extend(ctx.native_function_sources.drain());
+        module
+            .native_function_kinds
+            .extend(ctx.native_function_kinds.drain());
+        module
             .non_constructor_funcs
             .extend(ctx.non_constructor_funcs.drain());
         for (id, src) in ctx.closure_source_text.drain() {
@@ -1881,7 +1932,11 @@ pub fn lower_module_full_with_browser_context(
 
     super::module_decl::static_import_bindings::prune_unused_named_cells(&mut module);
     if let Some(id) = module.native_script_completion_local {
-        module.init.push(Stmt::Return(Some(Expr::LocalGet(id))));
+        // The script completion stands at the script it completes.
+        let byte_offset = module.byte_offset;
+        module
+            .init
+            .push(Stmt::Return(Some(Expr::LocalGet(id)), byte_offset));
     }
 
     module.local_source_spans = std::mem::take(&mut ctx.local_source_spans);

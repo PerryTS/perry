@@ -70,7 +70,16 @@ impl LlModule {
                     .funcs
                     .into_iter()
                     .collect::<std::io::Result<Vec<_>>>()?;
-                Ok(spool.append_joined(&part.pre, &slices, &part.post)?)
+                // Same order as `OwnedCodegenUnitPart::into_text`: the layout
+                // leaves a copied callee out of `pre`, so its
+                // `available_externally` body must follow the unit's own.
+                let mut post = String::new();
+                for copy in &part.copies {
+                    post.push_str(&copy.text);
+                    post.push('\n');
+                }
+                post.push_str(&part.post);
+                Ok(spool.append_joined(&part.pre, &slices, &post)?)
             },
         );
         let units = units.into_iter().collect::<anyhow::Result<Vec<_>>>()?;
