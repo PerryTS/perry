@@ -193,8 +193,12 @@ LEDGER = Path("scripts/native_result_ledger.tsv")
 # +1 row / +1 provider (#14008): bcrypt.genSalt exposes the existing
 # js_bcrypt_gen_salt provider, which returns a newly allocated Promise.
 # 157 -> 158 rows, 145 -> 146 providers.
-EXPECTED_ROWS = 158
-EXPECTED_PROVIDERS = 146
+# -2 rows / -2 providers (#15715): the global `WebSocket` is an EventTarget
+# built by `js_web_socket_new`, so its constructor (js_ws_connect) and `on`
+# (js_ws_on) rows left native_table/ws_events.rs. 158 -> 156 rows,
+# 146 -> 144 providers, as the script reports on the resolved tree.
+EXPECTED_ROWS = 156
+EXPECTED_PROVIDERS = 144
 KINDS = {
     "NR_GCPTR",
     "NR_NULLABLE_GCPTR",

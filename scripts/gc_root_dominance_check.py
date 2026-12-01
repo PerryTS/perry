@@ -1957,6 +1957,10 @@ POLL_CAPABLE_RUNTIME = {
     "js_object_assign_fresh",
     "js_array_flat", "js_array_flat_depth",
     "js_array_to_spliced",
+    #   js_web_socket_new -> js_template_string_coerce  (object/websocket_global.rs:
+    #       ToString of the url and of each protocol runs a user toString, and a
+    #       protocols iterable runs its iterator)
+    "js_web_socket_new",
 }
 
 
