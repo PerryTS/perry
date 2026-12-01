@@ -10,6 +10,7 @@ mod species;
 
 pub(in crate::builtins) use arrays::{array_method, array_method_on};
 pub(in crate::builtins) use builtin_objects::{bobj_method, worker_post_message};
+pub(crate) use builtin_objects::name_fold_own;
 pub(crate) use calls::to_prim;
 pub(in crate::builtins) use calls::{cb_call, cb_call_in, getter_call, setter_call};
 pub(in crate::builtins) use function_proto::{bound_into_result, function_method};
