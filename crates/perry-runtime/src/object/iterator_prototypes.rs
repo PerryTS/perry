@@ -633,6 +633,36 @@ pub(crate) fn attach_iterator_prototype(obj_ptr: *mut ObjectHeader, class_id: u3
     if obj_ptr.is_null() {
         return;
     }
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        if let Some(family) =
+            super::global_this::host_collection_intrinsics::iterator_family(class_id)
+        {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let owner = scope.root_raw_mut_ptr(obj_ptr);
+            let value =
+                crate::value::js_nanbox_pointer(owner.get_raw_mut_ptr::<ObjectHeader>() as i64);
+            let prototype = super::global_this::host_core_intrinsics::intrinsic_default_prototype(
+                value, family,
+            )
+            .unwrap_or_else(|| {
+                super::throw_object_type_error(
+                    b"Iterator lacks its native creation-realm prototype",
+                )
+            });
+            let prototype = scope.root_nanbox_f64(prototype);
+            super::prototype_chain::object_set_static_prototype(
+                owner.get_raw_mut_ptr::<ObjectHeader>() as usize,
+                prototype.get_nanbox_u64(),
+            );
+            return;
+        }
+        // IteratorHelper has no native realm graph/provider family yet. Do not
+        // materialize the standalone singleton tower into a native agent.
+        if class_id == crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID {
+            super::throw_object_type_error(b"Native IteratorHelper prototype is not installed");
+        }
+    }
     ensure_iterator_prototypes();
     let slot = match class_id {
         crate::array::ARRAY_ITERATOR_CLASS_ID | crate::buffer::BUFFER_ITERATOR_CLASS_ID => {
@@ -660,6 +690,26 @@ pub(crate) fn attach_wrap_for_valid_iterator_prototype(obj_ptr: *mut ObjectHeade
     let proto = WRAP_FOR_VALID_ITERATOR_PROTOTYPE_PTR.load(Ordering::Acquire);
     let proto_bits = crate::value::js_nanbox_pointer(proto).to_bits();
     super::prototype_chain::object_link_created_prototype(obj_ptr as usize, proto_bits);
+}
+
+/// Static records for fresh native realm functions; reuse the current canonical
+/// next algorithms, including the Array/Buffer shared iterator family.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn native_iterator_method_info(family: u32) -> &'static crate::closure::JsFunctionInfo {
+    const FLAGS: u32 =
+        crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_STRICT;
+    unsafe {
+        &*match family {
+            0 => {
+                crate::fn_info!(iterator_proto_symbol_iterator_thunk, 1; with_declared(0), with_flags(FLAGS))
+            }
+            1 => crate::fn_info!(array_iterator_next_thunk, 1; with_declared(0), with_flags(FLAGS)),
+            2 => crate::fn_info!(map_iterator_next_thunk, 1; with_declared(0), with_flags(FLAGS)),
+            3 => crate::fn_info!(set_iterator_next_thunk, 1; with_declared(0), with_flags(FLAGS)),
+            4 => crate::fn_info!(string_iterator_next_thunk, 1; with_declared(0), with_flags(FLAGS)),
+            _ => super::throw_object_type_error(b"Unknown native iterator prototype family"),
+        }
+    }
 }
 
 /// Invoke a user replacement of a built-in iterator prototype's `next`

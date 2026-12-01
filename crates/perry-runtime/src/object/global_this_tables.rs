@@ -83,25 +83,57 @@ pub(crate) struct BuiltinConstructorDeclaration {
     pub realm_seals_namespace: bool,
 }
 
+/// The abstract %TypedArray% constructor of a native realm (never a global).
+#[cfg(feature = "native-host-objects")]
+const INTERNAL_TYPED_ARRAY_DECLARATION: BuiltinConstructorDeclaration =
+    BuiltinConstructorDeclaration {
+        identity: BuiltinConstructorIdentity::TypedArray,
+        name: "TypedArray",
+        info: unsafe { &*super::global_this::host_binary_intrinsics::abstract_call_info() },
+        prototype_class: None,
+        prototype_serial: None,
+        prototype_callable: false,
+        sealed_serial: None,
+        named_serial: None,
+        instance_identity: None,
+        lazy: false,
+        external: false,
+        no_prototype: false,
+        statics: &[],
+        phase_b: false,
+        realm_seals_prototype: false,
+        realm_seals_namespace: false,
+    };
+
 macro_rules! builtin_constructors {
     ($($name:ident => $info:expr_2021 $(; class $class:expr_2021)? $(; serial $serial:expr_2021)? $(; sealed $sealed:expr_2021)? $(; instance $instance:expr_2021)? $(; prototype_callable $callable:expr_2021)? $(; named_serial $named:expr_2021)? $(; lazy $lazy:expr_2021)? $(; external $external:expr_2021)? $(; no_prototype $no_proto:expr_2021)? $(; statics [$($static:literal),* $(,)?])?),* $(,)?) => {
         /// Immutable [[Construct]] identity in bits 23..29 of the function header.
         /// Zero belongs to every ordinary, wrapper and bound function.
         #[repr(u8)]
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum BuiltinConstructorIdentity { None = 0, $($name,)* }
+        pub enum BuiltinConstructorIdentity {
+            None = 0, $($name,)*
+            // Internal %TypedArray% of a native realm: a birth fact without a
+            // global property; it shifts no public constructor identity.
+            #[cfg(feature = "native-host-objects")]
+            TypedArray = 127,
+        }
         impl BuiltinConstructorIdentity {
             #[inline(always)]
             pub(crate) fn from_header(word: u32) -> Option<Self> {
                 let id = (word & crate::codegen_abi::CLOSURE_CONSTRUCT_MASK)
                     >> crate::codegen_abi::CLOSURE_CONSTRUCT_SHIFT;
                 if id == 0 { return None; }
+                #[cfg(feature = "native-host-objects")]
+                if id == Self::TypedArray as u32 { return Some(Self::TypedArray); }
                 // Every discriminant in this range is declared by this macro.
                 assert!(id <= GLOBAL_THIS_BUILTIN_CONSTRUCTORS.len() as u32);
                 Some(unsafe { std::mem::transmute::<u8, Self>(id as u8) })
             }
             #[inline(always)]
             pub(crate) fn declaration(self) -> &'static BuiltinConstructorDeclaration {
+                #[cfg(feature = "native-host-objects")]
+                if self == Self::TypedArray { return &INTERNAL_TYPED_ARRAY_DECLARATION; }
                 &GLOBAL_THIS_BUILTIN_CONSTRUCTORS[self as usize - 1]
             }
             pub(crate) fn name(self) -> &'static str { self.declaration().name }
@@ -112,6 +144,7 @@ macro_rules! builtin_constructors {
             }
         }
         const _: () = assert!((BuiltinConstructorIdentity::Buffer as u32) < 128);
+        const _: () = assert!(GLOBAL_THIS_BUILTIN_CONSTRUCTORS.len() < 127);
         /// Builtin declarations, in the order captured by shared constructor bodies.
         pub(crate) const GLOBAL_THIS_BUILTIN_CONSTRUCTORS: &[BuiltinConstructorDeclaration] = &[
             $(BuiltinConstructorDeclaration {
