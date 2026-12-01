@@ -449,6 +449,9 @@ fn uint8_from_index(args: &[f64], len: usize) -> usize {
     }
 }
 
+/// `%TypedArray%.prototype.lastIndexOf` steps 5-8: an ABSENT `fromIndex`
+/// starts at the last element; a present one is ToIntegerOrInfinity, so an
+/// explicit `undefined` or `NaN` is index 0.
 fn uint8_last_from_index(args: &[f64], len: usize) -> Option<usize> {
     if len == 0 {
         return None;
@@ -456,10 +459,6 @@ fn uint8_last_from_index(args: &[f64], len: usize) -> Option<usize> {
     let Some(value) = args.get(1).copied() else {
         return Some(len - 1);
     };
-    let js_value = crate::value::JSValue::from_bits(value.to_bits());
-    if is_undefined_arg(value) || (js_value.is_number() && js_value.to_number().is_nan()) {
-        return Some(len - 1);
-    }
     let n = to_integer_or_infinity(value);
     if n == f64::NEG_INFINITY {
         return None;

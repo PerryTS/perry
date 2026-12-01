@@ -1255,6 +1255,38 @@ fn js_array_last_index_of_searches_a_buffer_backed_uint8array_by_byte() {
     // `has_from == 0` must mean "no argument" (default length - 1), NOT a
     // forwarded `fromIndex` of 0 — that would answer -1 here.
     assert_eq!(js_array_last_index_of_jsvalue(buf, 9.0, 0.0, 0), 4);
+    // A supplied `undefined` / NaN is ToIntegerOrInfinity: index 0.
+    for from in [f64::NAN, f64::from_bits(crate::value::TAG_UNDEFINED)] {
+        assert_eq!(js_array_last_index_of_jsvalue(buf, 10.0, from, 1), 0);
+        assert_eq!(js_array_last_index_of_jsvalue(buf, 9.0, from, 1), -1);
+    }
+}
+
+/// A Node Buffer that reaches the array helper keeps `Buffer#lastIndexOf`: a
+/// NaN offset searches the whole buffer. The `%TypedArray%` dispatcher, chosen
+/// by the caller (`Uint8Array.prototype.lastIndexOf.call(buffer, ..)`), reads
+/// the same offset as index 0.
+#[test]
+fn last_index_of_nan_follows_the_method_the_caller_chose() {
+    let _serialized = crate::array::test_serialize();
+    let values = [10.0, 44.0, 10.0];
+    let source = crate::array::js_array_from_f64(values.as_ptr(), values.len() as u32);
+    let buf = crate::buffer::js_buffer_from_array(source);
+    let arr = buf as *const ArrayHeader;
+    assert!(crate::buffer::is_node_buffer(buf as usize));
+    assert_eq!(js_array_last_index_of_jsvalue(arr, 10.0, f64::NAN, 1), 2);
+    let typed = |args: &[f64]| unsafe {
+        crate::object::typed_array_proto_thunks::dispatch_uint8_buffer_method(
+            buf as usize,
+            "lastIndexOf",
+            args,
+        )
+    };
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    assert_eq!(typed(&[10.0, f64::NAN]), Some(0.0));
+    assert_eq!(typed(&[10.0, undefined]), Some(0.0));
+    assert_eq!(typed(&[44.0, f64::NAN]), Some(-1.0));
+    assert_eq!(typed(&[10.0]), Some(2.0));
 }
 
 #[test]
