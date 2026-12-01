@@ -192,8 +192,10 @@ The callbacks run in document order, the focused control last, each with what
 the reader entered there. Two entries that meet in one value, such as two
 fields bound to the same state, end as if they had been typed in that order:
 the last one stands, every bound field shows it, and the page logs a console
-warning that an entry was replaced. A picked option is dropped, with the same
-warning, when an earlier callback changed the list it was picked from.
+warning that an entry was replaced. An entry is dropped, with the same warning,
+when an earlier callback changed the list an option was picked from or removed
+the control, as a `ForEach` that rebuilds its rows does: a new control in the
+same place may belong to another record.
 
 Snapshot and live elements are matched by position. Where a list of elements
 differs from the live one (another tag, another number of children, another

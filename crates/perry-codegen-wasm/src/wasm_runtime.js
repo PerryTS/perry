@@ -4244,8 +4244,10 @@ function uiRestoreReader(root, { nodes, scroll, focused, caret, range }) {
   for (const entry of entries) {
     const { a, b, prop } = entry;
     // The callback of an earlier entry may have rewritten this control: one bound to the
-    // same state shows that entry, and a list of options may be another list.
-    if (a.nodeName === "SELECT" && !uiSameOptions(a, b)) { lost = true; continue; }
+    // same state shows that entry, a list of options may be another list, and a rebuilt list
+    // of widgets has new controls. One of those may belong to another record at the same
+    // place, so the entry of a removed control moves to none of them.
+    if (!root.contains(b) || (a.nodeName === "SELECT" && !uiSameOptions(a, b))) { lost = true; continue; }
     if (b[prop] !== a[prop]) {
       b[prop] = a[prop];
       if (b === focus) restoreCaret();
@@ -4255,7 +4257,7 @@ function uiRestoreReader(root, { nodes, scroll, focused, caret, range }) {
     entry.settled = b[prop];
   }
   if (lost || entries.some(({ b, prop, settled }) => b[prop] !== settled)) {
-    console.warn("perry: an entry made before the page started was replaced by the callback or state of another control");
+    console.warn("perry: an entry made before the page started was replaced or dropped by the callback or state of another control");
   }
 }
 

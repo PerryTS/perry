@@ -47,7 +47,7 @@ class El {
   get textContent() { return this.childNodes.map(c => c.textContent).join(""); }
   set textContent(v) { this.childNodes = v === "" ? [] : [new Text(String(v))]; }
   get innerHTML() { return this; }
-  set innerHTML(from) { this.childNodes = from === "" ? [] : [...from.childNodes]; if (this.nodeName === "SELECT") this.selectedIndex = this.childNodes.length ? 0 : -1; }
+  set innerHTML(from) { if (from === "") for (const c of this.childNodes) c.parentNode = null; this.childNodes = from === "" ? [] : [...from.childNodes]; if (this.nodeName === "SELECT") this.selectedIndex = this.childNodes.length ? 0 : -1; }
   addEventListener(t, f) { (this.listeners[t] ??= []).push(f); }
   dispatchEvent(e) { for (const f of this.listeners[e.type] ?? []) f(e); }
   focus() { document.activeElement = this; for (const f of this.listeners.focus ?? []) f({}); }
@@ -390,5 +390,98 @@ selection.setBaseAndExtent(row, 0, row, 2);
             r#"console.log(selection.anchorNode === root.childNodes[0].childNodes[0], selection.anchorNode !== row, selection.focusOffset);"#,
         ),
         "true true 2"
+    );
+}
+
+// `first` rebuilds the rows below it through a state, `rows` deciding what its render makes.
+fn rebuilt_rows(rows: &str) -> String {
+    format!(
+        r#"
+import {{ App, ForEach, State, TextField, VStack }} from "perry/ui";
+const n = State(2);
+const order: string[] = ["x", "y"];
+{rows}
+const list = ForEach(n, (i: number) => row(i));
+const first = TextField("first", (t: string) => {{ console.log("first", t); order.reverse(); n.set(2); }});
+App({{ title: "t", width: 320, height: 240, body: VStack(4, [first, list]) }});
+"#
+    )
+}
+const ROWS_SNAPSHOT: &str = r#"
+console.warn = () => console.log("warned");
+snapshot(field("first"), h("div", {}, field("row"), field("row")));
+"#;
+const FRESH_ROWS: &str = r#"
+function row(i: number) { const key = order[i]; return TextField("row", (t: string) => { console.log("row", key, t); }); }
+"#;
+
+// The first entry's callback rebuilt the rows, so the second one's control is gone. The new
+// control in its place belongs to another record: nothing is put there, no listener of a
+// removed control runs, and the page warns.
+#[test]
+fn an_entry_whose_control_an_earlier_callback_removed_is_dropped_with_a_warning() {
+    assert_eq!(
+        run_prerendered(
+            &rebuilt_rows(FRESH_ROWS),
+            &format!(
+                r#"{ROWS_SNAPSHOT} controls()[0].value = "one"; controls()[1].value = "for x";"#
+            ),
+            r#"console.log(controls().map(c => c.value).join("|"), controls().length);"#,
+        ),
+        "first one\nwarned\none|| 3"
+    );
+}
+
+// A row that rebuilds the list it is in has had its entry heard; the rows after it have not.
+#[test]
+fn a_row_that_rebuilds_its_own_list_is_heard_once() {
+    assert_eq!(
+        run_prerendered(
+            &rebuilt_rows(
+                r#"
+function row(i: number) { const key = order[i]; return TextField("row", (t: string) => { console.log("row", key, t); n.set(2); }); }
+"#
+            ),
+            &format!(
+                r#"{ROWS_SNAPSHOT} controls()[1].value = "for x"; controls()[2].value = "for y";"#
+            ),
+            r#"console.log(controls().map(c => c.value).join("|"));"#,
+        ),
+        "row x for x\nwarned\n||"
+    );
+}
+
+#[test]
+fn an_entry_heard_before_its_control_is_removed_does_not_warn() {
+    assert_eq!(
+        run_prerendered(
+            &rebuilt_rows(FRESH_ROWS),
+            &format!(
+                r#"{ROWS_SNAPSHOT} controls()[0].value = "one"; controls()[1].value = "for x"; document.activeElement = controls()[0];"#
+            ),
+            r#"console.log(controls().map(c => c.value).join("|"));"#,
+        ),
+        "row x for x\nfirst one\none||"
+    );
+}
+
+// Rows that keep their widgets stay in the page through the rebuild, moved or not: the entry
+// follows its control.
+#[test]
+fn an_entry_follows_a_control_that_a_rebuild_moved() {
+    assert_eq!(
+        run_prerendered(
+            &rebuilt_rows(
+                r#"
+const kept: any = { x: TextField("row", (t: string) => { console.log("row x", t); }), y: TextField("row", (t: string) => { console.log("row y", t); }) };
+function row(i: number) { return kept[order[i]]; }
+"#
+            ),
+            &format!(
+                r#"{ROWS_SNAPSHOT} controls()[0].value = "one"; controls()[1].value = "for x";"#
+            ),
+            r#"console.log(controls().map(c => c.value).join("|"));"#,
+        ),
+        "first one\nrow x for x\none||for x"
     );
 }
