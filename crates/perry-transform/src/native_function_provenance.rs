@@ -94,21 +94,27 @@ mod tests {
     fn function(id: u32, is_async: bool, is_generator: bool) -> Function {
         Function {
             id,
+            byte_offset: 0,
             name: format!("authored{id}"),
             type_params: vec![],
             params: vec![],
             return_type: Type::Any,
-            body: vec![Stmt::Return(Some(if is_async && !is_generator {
-                Expr::Await(Box::new(Expr::Number(1.0)))
-            } else {
-                Expr::Yield {
-                    value: Some(Box::new(Expr::Number(1.0))),
-                    delegate: false,
-                }
-            }))],
+            body: vec![Stmt::Return(
+                Some(if is_async && !is_generator {
+                    Expr::Await(Box::new(Expr::Number(1.0)), 0)
+                } else {
+                    Expr::Yield {
+                        value: Some(Box::new(Expr::Number(1.0))),
+                        delegate: false,
+                        byte_offset: 0,
+                    }
+                }),
+                0,
+            )],
             is_strict: true,
             is_async,
             is_generator,
+            construct_only: false,
             is_exported: false,
             captures: vec![],
             decorators: vec![],
@@ -187,7 +193,9 @@ mod tests {
             let inner = function(2, !generator, generator);
             let closure = Expr::Closure {
                 func_id: 2,
+                byte_offset: 0,
                 params: vec![],
+                type_params: vec![],
                 return_type: Type::Any,
                 body: inner.body,
                 captures: vec![],
@@ -199,6 +207,7 @@ mod tests {
                 is_async: !generator,
                 is_generator: generator,
                 is_strict: true,
+                construct_only: false,
             };
             let mut outer = function(1, true, false);
             outer.body.insert(0, Stmt::Expr(closure));

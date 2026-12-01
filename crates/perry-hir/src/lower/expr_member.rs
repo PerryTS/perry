@@ -241,6 +241,9 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
         return Ok(Expr::IndexGet {
             object,
             index: Box::new(index),
+            byte_offset: crate::lower::member_token(member),
+            byte_end: 0,
+            element_offset: member.span.lo.0,
         });
     }
 
@@ -266,6 +269,9 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                 return Ok(Expr::IndexGet {
                     object,
                     index: Box::new(index),
+                    byte_offset: crate::lower::member_token(member),
+                    byte_end: 0,
+                    element_offset: member.span.lo.0,
                 });
             }
             let property = match &member.prop {

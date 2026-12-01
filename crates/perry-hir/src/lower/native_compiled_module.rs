@@ -149,6 +149,8 @@ pub(crate) fn import_meta() -> Expr {
         object: None,
         method: "import_meta".into(),
         args: Vec::new(),
+        // Compiler-private operation with no source construct of its own.
+        byte_offset: 0,
     }
 }
 
@@ -171,7 +173,7 @@ mod tests {
             .body
             .iter()
             .find_map(|stmt| match stmt {
-                Stmt::Return(Some(value)) => Some(value),
+                Stmt::Return(Some(value), _) => Some(value),
                 _ => None,
             })
             .unwrap()
