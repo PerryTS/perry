@@ -81,6 +81,54 @@ impl ShapeRecord {
             .rollback_parent
             .store(parent.0, std::sync::atomic::Ordering::Relaxed);
     }
+    /// The weak delete edge for key position `position` (`ShapeExtras::delete_targets`),
+    /// or 0 when none was written.
+    #[inline]
+    pub(in super::super) fn delete_target(&self, position: u32) -> LayoutWord {
+        if !self.has_boxed_extras() {
+            return LayoutWord(0);
+        }
+        // SAFETY: this live record owns the extension.
+        let extras = unsafe { &*(self.extras as usize as *const ShapeExtras) };
+        LayoutWord(
+            extras
+                .delete_targets
+                .as_ref()
+                .and_then(|t| t.0.get(position as usize))
+                .map_or(0, |w| w.load(std::sync::atomic::Ordering::Relaxed)),
+        )
+    }
+
+    /// Write the weak delete edge for key position `position` of this
+    /// `count`-key shape. Cold: the first named delete of that key from
+    /// this shape. A plain record acquires the extension, preserving its
+    /// scalar rollback edge; the per-position box is sized once.
+    #[cold]
+    #[inline(never)]
+    pub(in super::super) fn note_delete_target(
+        &mut self,
+        position: u32,
+        count: u32,
+        target: LayoutWord,
+    ) {
+        debug_assert!(position < count);
+        if !self.has_boxed_extras() {
+            let parent = self.rollback_parent();
+            self.extras = new_extras(&[], &[]);
+            self.note_rollback_parent(parent);
+        }
+        // SAFETY: this live record owns the extension.
+        let extras = unsafe { &mut *(self.extras as usize as *mut ShapeExtras) };
+        let targets = extras.delete_targets.get_or_insert_with(|| {
+            Box::new(DeleteTargets(
+                (0..count)
+                    .map(|_| std::sync::atomic::AtomicU32::new(0))
+                    .collect(),
+            ))
+        });
+        targets.0[position as usize].store(target.0, std::sync::atomic::Ordering::Relaxed);
+    }
+
     pub(in super::super) fn integrity_target(&self, level: usize) -> LayoutWord {
         if !self.has_boxed_extras() {
             return LayoutWord(0);
