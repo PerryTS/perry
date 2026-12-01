@@ -1,0 +1,1 @@
+Native `path.matchesGlob` (posix and win32) answers as Node's bundled minimatch does, with Node's case-sensitive (Linux) matching: leading dots, brace ranges, negated and nested extglobs, POSIX classes, `.`/`..` and repeated slashes in the path, trailing slashes, win32 drive and UNC roots, and one UTF-16 unit per `?`.
