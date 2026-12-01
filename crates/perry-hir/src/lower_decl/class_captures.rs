@@ -46,10 +46,57 @@ fn stamp_self_constructions(ctx: &mut LoweringContext, class_name: &str, body: &
         closure_free_exprs_of_stmt(stmt, &mut |e| found = found || has_self_new(e, class_name));
         found
     }
+    fn self_new_offset(expr: &Expr, class_name: &str) -> Option<u32> {
+        if matches!(expr, Expr::ClassEnvStamp { .. }) {
+            return None;
+        }
+        if let Expr::New {
+            class_name: cn,
+            byte_offset,
+            ..
+        } = expr
+        {
+            if cn == class_name && *byte_offset != 0 {
+                return Some(*byte_offset);
+            }
+        }
+        if let Expr::Closure { body, .. } = expr {
+            return body.iter().find_map(|s| stmt_self_new_offset(s, class_name));
+        }
+        let mut found = None;
+        crate::walker::walk_expr_children(expr, &mut |child| {
+            if found.is_none() {
+                found = self_new_offset(child, class_name);
+            }
+        });
+        found
+    }
+    fn stmt_self_new_offset(stmt: &Stmt, class_name: &str) -> Option<u32> {
+        let mut found = None;
+        closure_free_exprs_of_stmt(stmt, &mut |e| {
+            if found.is_none() {
+                found = self_new_offset(e, class_name);
+            }
+        });
+        found
+    }
     if !body.iter().any(|s| stmt_has_self_new(s, class_name)) {
         return;
     }
     let eval_id = ctx.fresh_local();
+    // The hoisted evaluation stands for the self-constructions it feeds: its
+    // declaration takes the first one's source position (`new`).
+    if let Some(o) = body
+        .iter()
+        .find_map(|s| stmt_self_new_offset(s, class_name))
+    {
+        ctx.local_source_spans
+            .entry(eval_id)
+            .or_insert(LocalSourceSpan {
+                start: o,
+                end: o + 3,
+            });
+    }
     for stmt in body.iter_mut() {
         stamp_self_new_stmt(stmt, class_name, eval_id);
     }
