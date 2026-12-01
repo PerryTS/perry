@@ -319,6 +319,14 @@ impl<'a> FuncEmitCtx<'a> {
                             func.instruction(&Instruction::I64Const(TAG_UNDEFINED as i64));
                         }
                     }
+                    // `p.m(args)` on a proxy binding: the receiver is the proxy.
+                    Expr::ProxyGet { proxy, key } => {
+                        self.emit_frame_begin(func, 3);
+                        self.emit_store_arg(func, 0, proxy);
+                        self.emit_store_arg(func, 1, key);
+                        self.emit_store_arg(func, 2, &Expr::Array(args.to_vec(), None));
+                        self.emit_memcall(func, "method_call_spread", 3);
+                    }
                     _ => {
                         // Dynamic call via closure bridge: callee, then args, via mem_call
                         // for Firefox NaN safety.
@@ -373,7 +381,11 @@ impl<'a> FuncEmitCtx<'a> {
                         Expr::String(property.clone()),
                         Some(property.as_str()),
                     )),
-                    Expr::IndexGet { object, index, .. } => Some((object, (**index).clone(), None)),
+                    Expr::IndexGet { object, index, .. }
+                    | Expr::ProxyGet {
+                        proxy: object,
+                        key: index,
+                    } => Some((object, (**index).clone(), None)),
                     _ => None,
                 };
                 if let Some((object, name, property)) = member {

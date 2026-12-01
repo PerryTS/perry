@@ -1730,6 +1730,97 @@ function __typeOf(v) {
   return __isPerryClosure(v) ? 'function' : typeof v;
 }
 
+// A program's proxy: a host proxy whose handler runs the program's traps. Its state is
+// private to the proxy itself, where no trap sees it.
+const __HostProxy = Proxy;
+// Set by the first proxy, so a program without one pays no brand checks.
+let __madeProxy = false;
+class __PerryProxy extends (class { constructor(proxy) { return proxy; } }) {
+  #revoke;
+  constructor({ proxy, revoke }) {
+    super(proxy);
+    this.#revoke = revoke;
+    __madeProxy = true;
+  }
+  static is(v) {
+    return __madeProxy && v !== null && (typeof v === 'object' || typeof v === 'function') && #revoke in v;
+  }
+  static revoke(proxy) {
+    if (__PerryProxy.is(proxy)) proxy.#revoke();
+  }
+}
+function __newProxy(target, handler) {
+  // The host throws the TypeError for a target or handler that is no object.
+  if (!__holdsProperties(target) || !__holdsProperties(handler)) return new __HostProxy(target, handler);
+  const host = __isPerryClosure(target) ? __proxyStandIn(target) : target;
+  const proxy = new __PerryProxy(__HostProxy.revocable(host, __proxyHandler(host, target, handler)));
+  // It takes Perry values as a compiled method does (see __jsMethodInvoke).
+  if (typeof proxy === 'function') __classMethodFns.add(proxy);
+  return proxy;
+}
+// The host handler: each trap is read from the program's handler when it runs, with that
+// handler as `this`, and takes the program's target.
+function __proxyHandler(host, target, handler) {
+  const defaults = typeof host === 'function' ? __proxyDefaults(target) : undefined;
+  return new __HostProxy({}, {
+    get(_, key) {
+      const trap = handler[key];
+      if (trap === undefined || trap === null) return defaults?.[key];
+      const isClosure = __isPerryClosure(trap);
+      if (!isClosure && typeof trap !== 'function') return trap;
+      return (_host, ...args) => {
+        args.unshift(target);
+        const result = isClosure ? __callClosureMethod(trap, handler, args) : __reflectApply(trap, handler, args);
+        __memDispatch.propagate_exception(true);
+        return key === 'getOwnPropertyDescriptor' && __holdsProperties(result) ? __hostDescriptor(result) : result;
+      };
+    },
+  });
+}
+// A closure is not callable by the host: a function with no properties of its own, which
+// constructs if the closure does, is the host target of its proxy.
+function __proxyStandIn(closure) {
+  const fn = __PerryClosure.isConstructor(closure) ? (function () {}).bind() : () => {};
+  delete fn.name;
+  delete fn.length;
+  return fn;
+}
+// What a function's proxy does where its handler has no trap.
+function __proxyDefaults(target) {
+  const defaults = {
+    apply: (_, receiver, args) => {
+      const result = __memDispatch.reflect_apply(target, receiver, args);
+      __memDispatch.propagate_exception(true);
+      return result;
+    },
+    construct: (_, args) => {
+      const result = __isPerryClosure(target) ? __constructClosure(target, args) : __constructHostFunction(target, args);
+      __memDispatch.propagate_exception(true);
+      return result;
+    },
+  };
+  if (!__isPerryClosure(target)) return defaults;
+  return Object.assign(defaults, {
+    // A closure's own call / apply / bind need a closure receiver; the host's take the proxy.
+    get: (_, key) => {
+      const value = __memDispatch.reflect_get(target, key);
+      return typeof value === 'function' && value === __PerryClosure.prototype[key] ? Function.prototype[key] : value;
+    },
+    set: (_, key, value) => Reflect.set(target, key, value),
+    has: (_, key) => __memDispatch.reflect_has(target, key),
+    deleteProperty: (_, key) => __memDispatch.reflect_delete_property(target, key),
+    defineProperty: (_, key, desc) => Reflect.defineProperty(target, key, desc),
+    // The stand-in has no non-configurable property to report.
+    getOwnPropertyDescriptor: (_, key) => {
+      const desc = __memDispatch.object_get_own_property_descriptor(target, key);
+      return desc && { ...__hostDescriptor(desc), configurable: true };
+    },
+    ownKeys: () => __memDispatch.reflect_own_keys(target),
+    getPrototypeOf: () => __memDispatch.reflect_get_prototype_of(target),
+    setPrototypeOf: (_, proto) => Reflect.setPrototypeOf(target, proto),
+  });
+}
+
 // The prototype a function of each kind has: plain, async, generator, async generator.
 const __fnKindProtos = [
   Function.prototype,
@@ -1774,7 +1865,8 @@ const classCtorSlotTable = Object.create(null);
 // key). An object literal's shape class has no members to dispatch, so it is a plain
 // `{}`. `proto` is a class-expression evaluation's prototype (see __classCtor).
 const __classTag = Symbol('perry.class');
-function __classOf(obj) { return obj[__classTag]; }
+// Not read through a proxy: the read would run the program's `get` trap.
+function __classOf(obj) { return __PerryProxy.is(obj) ? undefined : obj[__classTag]; }
 // The class whose instance `obj` is, for `instanceof`: a class prototype holds its
 // class's tag as an own key and is an instance of the parent class only.
 function __instanceClassOf(obj) {
@@ -2018,10 +2110,10 @@ function __classCtor(className, ctorIdx, caps, base, init = 0) {
 const __evaluationRecord = Symbol('perry.classEvaluationRecord');
 const __evaluationTag = Symbol('perry.classEvaluation');
 function __evaluationOf(ctor) {
-  return typeof ctor === 'function' ? ctor[__evaluationRecord] : undefined;
+  return typeof ctor === 'function' && !__PerryProxy.is(ctor) ? ctor[__evaluationRecord] : undefined;
 }
 function __instanceEvaluationOf(obj) {
-  return obj !== null && typeof obj === 'object' ? obj[__evaluationTag] : undefined;
+  return obj !== null && typeof obj === 'object' && !__PerryProxy.is(obj) ? obj[__evaluationTag] : undefined;
 }
 // The own keys the runtime keeps on a program's functions and classes, which no own-key
 // reflection reports.
@@ -2108,7 +2200,7 @@ function __classStaticMethodFn(template, name, info, evaluation) {
 // after its captures, or a host function (a class method value, a bound function) called
 // with the values, which supplies its own `this` and class evaluation.
 function __arrayCallback(cb) {
-  if (typeof cb === 'function' && cb.funcIdx === undefined) {
+  if (typeof cb === 'function' && (__PerryProxy.is(cb) || cb.funcIdx === undefined)) {
     return (...bits) => __jsValueToBits(cb(...bits.map(__bitsToJsValue)));
   }
   if (!cb || typeof cb.funcIdx === 'undefined' || !wasmInstance) return undefined;
@@ -2583,6 +2675,20 @@ const __memDispatch = {
   reflect_is_extensible: (obj) => Reflect.isExtensible(obj),
   reflect_prevent_extensions: (obj) => Reflect.preventExtensions(obj),
   reflect_set_prototype_of: (obj, proto) => Reflect.setPrototypeOf(obj, proto),
+  proxy_new: (target, handler) => __newProxy(target, handler),
+  proxy_revocable: (target, handler) => {
+    const proxy = __newProxy(target, handler);
+    const revoke = () => __PerryProxy.revoke(proxy);
+    Object.defineProperty(revoke, 'name', { value: '' });
+    return { proxy, revoke };
+  },
+  // `revoke()` where `const { proxy, revoke } = Proxy.revocable(...)`.
+  proxy_revoke: (proxy) => __PerryProxy.revoke(proxy),
+  // `delete proxy[key]`, as strict code does it.
+  proxy_delete: (proxy, key) => {
+    'use strict';
+    return delete proxy[__hostKey(key)];
+  },
   reflect_get_own_property_descriptor: (obj, key) => __holdsProperties(obj)
     ? __memDispatch.object_get_own_property_descriptor(obj, key)
     : Reflect.getOwnPropertyDescriptor(obj, key),
@@ -3258,6 +3364,14 @@ const __memDispatch = {
   class_instanceof: (obj, classId) => {
     if (!obj || typeof obj !== 'object') return 0;
     const target = String(classId);
+    if (__PerryProxy.is(obj)) {
+      // The chain starts at the proxy's prototype, read through its trap.
+      const proto = Object.getPrototypeOf(obj);
+      if (proto && __classOf(proto)) {
+        for (let cls = __classOf(proto); cls; cls = classParentTable[cls] || null) if (cls === target) return 1;
+        return target === 'Object' ? 1 : 0;
+      }
+    }
     // A user-class instance (see __classInstance): its chain is the class table,
     // and as a plain object it is also an instance of Object.
     if (__classOf(obj)) {
@@ -6700,7 +6814,8 @@ function __constructHostFunction(fn, args) {
       __addMapEntries(m, args[0]);
       return m;
     }
-    return Reflect.construct(fn, __perryClassCtors.has(fn) ? args : args.map(__hostCallback));
+    if (fn === __HostProxy) return __newProxy(args[0], args[1]);
+    return Reflect.construct(fn, __perryClassCtors.has(fn) || __PerryProxy.is(fn) ? args : args.map(__hostCallback));
   } catch (error) {
     if (tryDepth === 0) throw error;
     currentException = error;

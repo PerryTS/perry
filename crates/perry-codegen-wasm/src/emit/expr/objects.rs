@@ -5,8 +5,8 @@
 
 use super::*;
 
-/// The bridge an own-property reflection call runs, with its arguments in order. WASM
-/// and async (JS) bodies call the same one.
+/// The bridge an own-property reflection call or a proxy operation runs, with its
+/// arguments in order. WASM and async (JS) bodies call the same one.
 pub(in crate::emit) fn reflection_bridge(expr: &Expr) -> Option<(&'static str, Vec<&Expr>)> {
     Some(match expr {
         Expr::ObjectGetOwnPropertyDescriptor(obj, key) => {
@@ -45,6 +45,20 @@ pub(in crate::emit) fn reflection_bridge(expr: &Expr) -> Option<(&'static str, V
         Expr::ReflectSetPrototypeOf { target, proto } => {
             ("reflect_set_prototype_of", vec![target, proto])
         }
+        Expr::ProxyNew { target, handler } => ("proxy_new", vec![target, handler]),
+        Expr::ProxyRevocable { target, handler } => ("proxy_revocable", vec![target, handler]),
+        Expr::ProxyRevoke(proxy) => ("proxy_revoke", vec![proxy]),
+        Expr::ProxyGet { proxy, key } => ("object_get_dynamic", vec![proxy, key]),
+        Expr::ProxyHas { proxy, key } => ("reflect_has", vec![proxy, key]),
+        Expr::ProxyDelete { proxy, key } => ("proxy_delete", vec![proxy, key]),
+        Expr::ProxyApply { proxy, args } => (
+            "closure_call_n",
+            std::iter::once(&**proxy).chain(args).collect(),
+        ),
+        Expr::ProxyConstruct { proxy, args } => (
+            "new_dynamic",
+            std::iter::once(&**proxy).chain(args).collect(),
+        ),
         _ => return None,
     })
 }

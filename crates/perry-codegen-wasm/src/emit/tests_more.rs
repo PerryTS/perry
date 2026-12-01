@@ -1576,6 +1576,9 @@ mod web_semantics;
 #[path = "parse_int_radix_tests.rs"]
 mod parse_int_radix;
 
+#[path = "proxy_tests.rs"]
+mod proxy;
+
 #[path = "async_operator_tests.rs"]
 mod async_operator;
 
