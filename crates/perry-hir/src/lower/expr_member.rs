@@ -228,7 +228,7 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
     let member_is_call_callee = ctx.lowering_call_callee;
     ctx.lowering_call_callee = false;
     #[cfg(feature = "native-frontend-host")]
-    if (super::native_host::native_language_global_root(&member.obj)
+    if (super::native_host::native_language_global_root(ctx, &member.obj)
         || super::native_host::native_fetch_property(&member.prop))
         && !matches!(&member.prop, ast::MemberProp::PrivateName(_))
     {

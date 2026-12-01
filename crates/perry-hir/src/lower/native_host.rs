@@ -53,27 +53,79 @@ pub(crate) fn constructor_name(name: &str) -> bool {
     )
 }
 
-pub(crate) fn global_name(name: &str) -> bool {
-    constructor_name(name)
-        || matches!(
+/// An IdentifierReference `name` that resolves to the global environment: no
+/// binding of the program (local, function, import, class, native module, a
+/// lexical or class declared later in scope, a class declared anywhere in the
+/// module) shadows it, and it is not a value
+/// the language or the module wrapper binds. Under a native host the global
+/// environment is the host realm's: Feather installs its own `console` and
+/// timers there before the program runs, and every other global lives there
+/// too. Such a reference reads the global, whatever its name.
+pub(crate) fn global_reference(ctx: &LoweringContext, name: &str) -> bool {
+    !ctx.native_completion_locals.contains_key(name)
+        && !ctx.deferred_unknown_native_imports.contains_key(name)
+        && !ctx.shadows_unqualified_global(name)
+        && ctx.lookup_native_module(name).is_none()
+        && ctx.resolve_class_self_binding(name).is_none()
+        && ctx.resolve_class_inner_binding(name).is_none()
+        && ctx.current_class_inner_name.as_deref() != Some(name)
+        && !ctx.forward_lexical_names.contains(name)
+        && !ctx.forward_class_names.contains(name)
+        // A class the module declares at any depth binds the name when the
+        // reference runs, even where the textual CJS hoister moved the
+        // referencing code out of that class's scope (#8882).
+        && !ctx.class_decl_names_any_depth.contains(name)
+        // Non-writable value properties of the global object (folded exactly),
+        // the global object itself, and the CommonJS wrapper's bindings.
+        && !matches!(
             name,
-            "eval"
-                | "WebAssembly"
-                | "Math"
-                | "JSON"
-                | "console"
-                | "Reflect"
-                | "fetch"
-                | "crypto"
-                | "setTimeout"
-                | "setInterval"
-                | "clearTimeout"
-                | "clearInterval"
-                | "setImmediate"
-                | "clearImmediate"
-                | "queueMicrotask"
-                | "performance"
+            "undefined"
+                | "NaN"
+                | "Infinity"
+                | "globalThis"
+                | "arguments"
+                | "require"
+                | "module"
+                | "exports"
+                | "__dirname"
+                | "__filename"
         )
+}
+
+/// `typeof x` of a global reference: the non-throwing read of the global
+/// environment (GetValue is skipped for an unresolvable reference), behind any
+/// `with` object that may bind the name. `typeof <member>` rooted at a global
+/// is the type of that member's ordinary read. No name folds to a type here:
+/// the host realm may have replaced or removed the global.
+pub(super) fn lower_typeof(
+    ctx: &mut LoweringContext,
+    argument: &ast::Expr,
+    byte_offset: u32,
+) -> Result<Option<Expr>> {
+    match unwrap_transparent(argument) {
+        ast::Expr::Ident(ident) if global_reference(ctx, ident.sym.as_ref()) => {
+            let name = ident.sym.as_ref();
+            let global = Expr::Call {
+                byte_end: 0,
+                callee: Box::new(Expr::ExternFuncRef {
+                    name: "js_global_get_optional".to_string(),
+                    param_types: vec![crate::types::Type::Any],
+                    return_type: crate::types::Type::Any,
+                }),
+                args: vec![Expr::String(name.to_string())],
+                type_args: Vec::new(),
+                byte_offset,
+            };
+            let with_envs = ctx.active_with_envs_for_ident(name);
+            Ok(Some(Expr::TypeOf(Box::new(
+                super::lower_expr::wrap_with_gets(name, global, with_envs),
+            ))))
+        }
+        ast::Expr::Member(member) if native_language_global_root(ctx, &member.obj) => {
+            Ok(Some(Expr::TypeOf(Box::new(lower_expr(ctx, argument)?))))
+        }
+        _ => Ok(None),
+    }
 }
 
 pub(crate) fn native_fetch_member(expression: &ast::Expr) -> bool {
@@ -209,27 +261,27 @@ pub(crate) fn native_fetch_property(property: &ast::MemberProp) -> bool {
     })
 }
 
-pub(crate) fn native_language_global_root(expression: &ast::Expr) -> bool {
+/// An expression rooted at a value of the host realm: a global reference, the
+/// unshadowed `globalThis`, or `import.meta`, through members, calls, `new` and
+/// a comma's last operand. Members and calls on it are ordinary Get / Call on
+/// that value; no name selects a Perry intrinsic.
+pub(crate) fn native_language_global_root(ctx: &LoweringContext, expression: &ast::Expr) -> bool {
     match unwrap_transparent(expression) {
-        ast::Expr::Ident(name) => global_name(name.sym.as_ref()),
-        ast::Expr::MetaProp(meta) => meta.kind == ast::MetaPropKind::ImportMeta,
-        ast::Expr::Member(member) => {
-            if let ast::Expr::Ident(root) = unwrap_transparent(&member.obj) {
-                if matches!(root.sym.as_ref(), "globalThis" | "window" | "self") {
-                    return static_member_prop_name(&member.prop)
-                        .is_some_and(|name| global_name(&name));
-                }
-            }
-            native_language_global_root(&member.obj)
+        ast::Expr::Ident(ident) => {
+            let name = ident.sym.as_ref();
+            global_reference(ctx, name)
+                || (name == "globalThis" && !ctx.shadows_unqualified_global(name))
         }
+        ast::Expr::MetaProp(meta) => meta.kind == ast::MetaPropKind::ImportMeta,
+        ast::Expr::Member(member) => native_language_global_root(ctx, &member.obj),
         ast::Expr::Seq(sequence) => sequence
             .exprs
             .last()
-            .is_some_and(|last| native_language_global_root(last)),
+            .is_some_and(|last| native_language_global_root(ctx, last)),
         ast::Expr::Call(call) => {
-            matches!(&call.callee, ast::Callee::Expr(callee) if native_language_global_root(callee))
+            matches!(&call.callee, ast::Callee::Expr(callee) if native_language_global_root(ctx, callee))
         }
-        ast::Expr::New(new_expr) => native_language_global_root(&new_expr.callee),
+        ast::Expr::New(new_expr) => native_language_global_root(ctx, &new_expr.callee),
         _ => false,
     }
 }
@@ -244,13 +296,16 @@ pub(super) fn lower_new(
     let browser_constructor = match callee_expr {
         ast::Expr::Ident(ident) => {
             constructor_name(ident.sym.as_ref())
+                || global_reference(ctx, ident.sym.as_ref())
                 || (ctx.lookup_class(ident.sym.as_ref()).is_none()
                     && ctx
                         .resolve_class_alias(ident.sym.as_ref())
                         .is_some_and(|name| constructor_name(&name)))
         }
         ast::Expr::Member(member) => match &member.prop {
-            ast::MemberProp::Ident(name) => constructor_name(name.sym.as_ref()),
+            ast::MemberProp::Ident(name) => {
+                constructor_name(name.sym.as_ref()) || native_language_global_root(ctx, &member.obj)
+            }
             ast::MemberProp::Computed(_) => true,
             _ => false,
         },
@@ -287,7 +342,7 @@ pub(super) fn lower_call(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Res
         // argument evaluation; a name alone cannot establish Array identity.
         // Reuse the existing rooted native Get+Call operation, retaining the
         // original receiver and all arguments (including ignored extras).
-        if native_language_global_root(callee)
+        if native_language_global_root(ctx, callee)
             || native_fetch_member(callee)
             || matches!(unwrap_transparent(callee),
                 ast::Expr::Member(member) if matches!(static_member_prop_name(&member.prop).as_deref(),
@@ -459,7 +514,7 @@ mod tests {
                 assert!(
                     matches!(actual, Expr::Conditional { condition, then_expr, else_expr, .. }
                     if matches!(**condition, Expr::ClassIsFirstEvaluation { .. })
-                    && matches!(**then_expr, Expr::New { ref class_name, .. } if class_name == "Worker")
+                    && matches!(**then_expr, Expr::New { ref class_name, .. } if class_name.starts_with("Worker"))
                     && matches!(**else_expr, Expr::NewDynamic { .. })),
                     "{actual:?}"
                 );
@@ -514,7 +569,7 @@ mod tests {
         for name in ["String", "Number", "Boolean"] {
             let module = lowered(&format!("return {name}(first());"));
             assert!(matches!(returned(&module), Expr::Call { callee, args, .. }
-                if matches!(**callee, Expr::Sequence(_)) && args.len() == 1));
+                if is_global_reference(callee, name) && args.len() == 1));
             let module = lowered(&format!("return globalThis.{name}(first());"));
             assert!(
                 matches!(returned(&module), Expr::NativeMethodCall { module, .. }
@@ -541,7 +596,197 @@ mod tests {
             Expr::LocalGet(_) | Expr::ClassRef(_)
         ));
         let module = lowered("return Event;");
-        assert!(matches!(returned(&module), Expr::Sequence(values)
-            if matches!(values.last(), Some(Expr::IndexGet { object, .. }) if matches!(**object, Expr::GlobalThisExpr))));
+        assert!(
+            is_global_reference(returned(&module), "Event"),
+            "{:?}",
+            returned(&module)
+        );
+    }
+
+    fn extern_call<'a>(expr: &'a Expr, extern_name: &str) -> Option<&'a str> {
+        match expr {
+            Expr::Call { callee, args, .. } => match (callee.as_ref(), args.as_slice()) {
+                (Expr::ExternFuncRef { name, .. }, [Expr::String(key)]) if name == extern_name => {
+                    Some(key.as_str())
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// `js_global_get_or_throw_unresolved(name)`: a global reference.
+    fn is_global_reference(expr: &Expr, name: &str) -> bool {
+        extern_call(expr, "js_global_get_or_throw_unresolved") == Some(name)
+    }
+
+    /// `js_global_get_optional(name)`: a global reference under `typeof`.
+    fn is_optional_global_reference(expr: &Expr, name: &str) -> bool {
+        extern_call(expr, "js_global_get_optional") == Some(name)
+    }
+
+    /// The host realm replaces `console` and the timers, and owns every other
+    /// global: a bare global is a global reference whatever its name, never an
+    /// `ExternFuncRef` to a Perry intrinsic or the `GlobalGet(0)` sentinel.
+    #[test]
+    fn native_host_bare_global_identifiers_are_global_references() {
+        for name in [
+            "Object",
+            "Math",
+            "JSON",
+            "Intl",
+            "Atomics",
+            "console",
+            "fetch",
+            "setTimeout",
+            "setInterval",
+            "clearTimeout",
+            "clearInterval",
+            "structuredClone",
+            "btoa",
+            "parseInt",
+            "process",
+            "Buffer",
+            "document",
+            "window",
+        ] {
+            let module = lowered(&format!("return {name};"));
+            let ret = returned(&module);
+            assert!(is_global_reference(ret, name), "{name}: {ret:?}");
+        }
+        // A bare call of the value: callee = the global reference.
+        for name in [
+            "fetch",
+            "setTimeout",
+            "clearInterval",
+            "structuredClone",
+            "parseInt",
+        ] {
+            let module = lowered(&format!("return {name}(first(), 0);"));
+            assert!(
+                matches!(returned(&module), Expr::Call { callee, args, .. }
+                    if is_global_reference(callee, name) && args.len() == 2),
+                "{name}: {:?}",
+                returned(&module)
+            );
+        }
+    }
+
+    #[test]
+    fn native_host_global_references_keep_shadowing_and_language_values() {
+        let module = lowered("const setTimeout = first(); return setTimeout;");
+        assert!(matches!(returned(&module), Expr::LocalGet(_)));
+        let module = lowered("function console() {} return console;");
+        assert!(!is_global_reference(returned(&module), "console"));
+        let module = lowered("return undefined;");
+        assert!(matches!(returned(&module), Expr::Undefined));
+        let module = lowered("return globalThis;");
+        assert!(!is_global_reference(returned(&module), "globalThis"));
+    }
+
+    /// Calls and reads rooted at a global (bare or through `globalThis`) are
+    /// the generic Get(+Call) on the global's value, for every name.
+    #[test]
+    fn native_host_members_rooted_at_globals_are_ordinary_gets() {
+        for callee in [
+            "console.log",
+            "globalThis.console.log",
+            "Atomics.add",
+            "process.nextTick",
+            "Intl.getCanonicalLocales",
+            "globalThis.setTimeout",
+        ] {
+            let module = lowered(&format!("return {callee}(first());"));
+            assert!(
+                matches!(returned(&module), Expr::NativeMethodCall { module, object, .. }
+                    if module == "__perry_native_language" && object.is_some()),
+                "{callee}: {:?}",
+                returned(&module)
+            );
+        }
+        for read in [
+            "globalThis.console",
+            "globalThis.setTimeout",
+            "console.log",
+            "process.env",
+        ] {
+            let module = lowered(&format!("return {read};"));
+            assert!(
+                matches!(returned(&module), Expr::IndexGet { .. }),
+                "{read}: {:?}",
+                returned(&module)
+            );
+        }
+        let module = lowered("return console.log;");
+        let Expr::IndexGet { object, .. } = returned(&module) else {
+            unreachable!()
+        };
+        assert!(is_global_reference(object, "console"), "{object:?}");
+    }
+
+    #[test]
+    fn native_host_typeof_of_globals_is_the_optional_global_reference() {
+        for name in [
+            "setTimeout",
+            "clearInterval",
+            "console",
+            "fetch",
+            "gc",
+            "Function",
+            "Iterator",
+            "Map",
+            "process",
+            "nfhAbsentGlobal",
+        ] {
+            let module = lowered(&format!("return typeof {name};"));
+            let ret = returned(&module);
+            assert!(
+                matches!(ret, Expr::TypeOf(inner) if is_optional_global_reference(inner, name)),
+                "{name}: {ret:?}"
+            );
+        }
+        // A member rooted at a global: the type of its ordinary read, no fold.
+        for operand in [
+            "Math.max",
+            "process.memoryUsage.rss",
+            "globalThis.setTimeout",
+        ] {
+            let module = lowered(&format!("return typeof {operand};"));
+            let ret = returned(&module);
+            assert!(
+                matches!(ret, Expr::TypeOf(inner) if matches!(**inner, Expr::IndexGet { .. })),
+                "{operand}: {ret:?}"
+            );
+        }
+        let module = lowered("const setTimeout = first(); return typeof setTimeout;");
+        assert!(!matches!(returned(&module), Expr::TypeOf(inner)
+            if is_optional_global_reference(inner, "setTimeout")));
+    }
+
+    #[test]
+    fn native_host_new_of_any_global_reads_the_realm() {
+        for callee in [
+            "Float64Array",
+            "Intl.NumberFormat",
+            "WeakRef",
+            "Proxy",
+            "URL",
+            "Blob",
+            "TextEncoder",
+            "FinalizationRegistry",
+            "EventTarget",
+            "CustomEvent",
+            "DOMException",
+            "ReadableStream",
+            "globalThis.URL",
+            "globalThis.FinalizationRegistry",
+        ] {
+            let module = lowered(&format!("return new {callee}(first());"));
+            assert!(
+                matches!(returned(&module), Expr::NewDynamic { .. }),
+                "{callee}: {:?}",
+                returned(&module)
+            );
+        }
     }
 }
