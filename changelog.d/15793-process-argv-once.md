@@ -1,0 +1,1 @@
+process.argv is now created once and returns the same array on every read, like node: process.argv === process.argv holds, a push or splice is seen by later reads, and assigning process.argv = [...] takes effect. Reading it in a loop no longer rebuilds the argument list, which makes a loop bound such as Number(process.argv[2]) about 12x cheaper per read.
