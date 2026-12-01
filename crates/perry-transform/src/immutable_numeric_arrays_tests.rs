@@ -41,7 +41,7 @@ fn length() -> Expr {
 }
 fn fixture(compound: bool, live: bool) -> Module {
     let mut m = Module::new("private_array.ts");
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 1,
         name: "steps".into(),
@@ -73,7 +73,7 @@ fn fixture(compound: bool, live: bool) -> Module {
         }
     };
     m.functions.push(function(vec![Stmt::For {
-        init: Some(Box::new(Stmt::Let {
+        init: Some(Box::new(Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 2,
             name: "j".into(),
@@ -163,7 +163,7 @@ fn aliases_exports_deletes_and_hidden_uses_decline() {
     for case in 0..7 {
         let mut m = fixture(true, true);
         match case {
-            0 => m.init.push(Stmt::Let {
+            0 => m.init.push(Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 4,
                 name: "alias".into(),
@@ -304,7 +304,7 @@ fn an_unproven_read_keeps_even_length_and_other_inbounds_reads_live() {
 #[test]
 fn a_rejected_array_cannot_prove_another_arrays_index_range() {
     let mut m = fixture(true, true);
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 3,
         name: "other".into(),

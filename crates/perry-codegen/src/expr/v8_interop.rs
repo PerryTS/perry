@@ -283,6 +283,15 @@ pub(crate) fn is_global_object_expr(expr: &Expr) -> bool {
 }
 
 pub(crate) fn try_static_class_name<'a>(callee: &'a Expr, ctx: &FnCtx<'_>) -> Option<Cow<'a, str>> {
+    #[cfg(feature = "native-frontend-host")]
+    if matches!(callee, Expr::PropertyGet { object, property, .. }
+        if is_global_object_expr(object)
+            || perry_hir::native_frontend_host_constructor_name(property))
+    {
+        // Global properties and browser constructor members can be replaced.
+        // Read the actual callee rather than inferring a class from its name.
+        return None;
+    }
     match callee {
         Expr::ClassRef(name) => Some(Cow::Borrowed(name.as_str())),
         // Refs #486: `new _X()` where `_X` is the inner self-binding name of

@@ -385,7 +385,7 @@ impl Model {
         // −0 tolerance: unknown code receives the arguments.
         self.zs_call_args(call);
         if t == TOP {
-            self.note_top_call();
+            self.top_calls += 1;
         }
         let foreign = self.foreign_calls.contains(&call) || (t == TOP && self.foreign_fn_value);
         let r = if foreign && t == TOP && self.diagnostic.is_some() {
@@ -1139,7 +1139,7 @@ impl Model {
             }
             TokKind::Top | TokKind::BuiltinFn(_) => {
                 if t == TOP {
-                    self.note_top_call();
+                    self.top_calls += 1;
                 }
                 if !self.realm_held && self.prov.is_some() {
                     self.why_hold(
@@ -1544,11 +1544,13 @@ impl Model {
     /// `recv.key(args)` on token `t`.
     pub(super) fn method_on(&mut self, t: Tok, key: Key, call: CallId) {
         // A name-keyed fold's dispatch (`Gen::name_fold_call`): the helper
-        // serves a receiver of its own kind itself, with no lookup.
+        // serves a receiver of its own kind itself, with no lookup: the body
+        // the prototype method calls too (`name_fold_own`).
         if let Some(&brand) = self.name_fold_calls.get(&call) {
             if let TokKind::Obj(tm, _) = self.toks[t as usize] {
                 if matches!(self.tmpls[tm as usize].kind, TmplKind::BObj { what, .. } if what == brand)
                 {
+                    crate::builtins::name_fold_own(self, t, brand, key, call);
                     return;
                 }
             }

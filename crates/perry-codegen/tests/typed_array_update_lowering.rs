@@ -54,7 +54,7 @@ fn module_with_update(receiver: (Type, Expr), op: BinaryOp, prefix: bool) -> Mod
         params: vec![param(1, "i", Type::Number)],
         return_type: Type::Number,
         body: vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "a".to_string(),

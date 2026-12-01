@@ -294,7 +294,7 @@ pub(super) fn lower_for_of_stmt(
     let arr_expr = record
         .as_mut()
         .map_or(arr_expr, |r| r.guarded_get_iterator(arr_id));
-    result.push(Stmt::Let {
+    result.push(Stmt::Let { lexical: false,
         byte_offset: stmt.span().lo.0,
         id: arr_id,
         name: format!("__arr_{}", arr_id),
@@ -457,7 +457,7 @@ pub(super) fn lower_for_of_stmt(
                         } else {
                             item_expr
                         };
-                        vec![Stmt::Let {
+                        vec![Stmt::Let { lexical: false,
                             byte_offset: stmt.span().lo.0,
                             id,
                             name,
@@ -505,7 +505,7 @@ pub(super) fn lower_for_of_stmt(
                                         },
                                     )
                                 };
-                                stmts.push(Stmt::Let {
+                                stmts.push(Stmt::Let { lexical: false,
                                     byte_offset: stmt.span().lo.0,
                                     id,
                                     name,
@@ -548,7 +548,7 @@ pub(super) fn lower_for_of_stmt(
                     }
                     _ => {
                         let (name, id) = var_ids[0].clone();
-                        vec![Stmt::Let {
+                        vec![Stmt::Let { lexical: false,
                             byte_offset: stmt.span().lo.0,
                             id,
                             name,
@@ -595,7 +595,7 @@ pub(super) fn lower_for_of_stmt(
         let mut full_body = Vec::new();
         let mut guarded_stmts = Vec::new();
         if let Some(id) = binding_value {
-            full_body.push(Stmt::Let {
+            full_body.push(Stmt::Let { lexical: false,
                 byte_offset: stmt.span().lo.0,
                 id,
                 name: format!("__forof_value_{id}"),
@@ -666,7 +666,7 @@ pub(super) fn lower_for_of_stmt(
     // never gets a canonical i32 slot and every i32-counter loop
     // optimization silently declines the `for…of` spelling.
     result.push(Stmt::For {
-        init: Some(Box::new(Stmt::Let {
+        init: Some(Box::new(Stmt::Let { lexical: false,
             byte_offset: stmt.span().lo.0,
             id: idx_id,
             name: format!("__idx_{}", idx_id),

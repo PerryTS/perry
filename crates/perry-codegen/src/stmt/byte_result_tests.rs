@@ -22,7 +22,7 @@ fn ir() -> String {
         ],
         return_type: Type::Any,
         body: vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "short".into(),
@@ -44,7 +44,7 @@ fn ir() -> String {
                     prefix: false,
                 }),
                 body: vec![
-                    Stmt::Let {
+                    Stmt::Let { lexical: false,
                         byte_offset: 0,
                         id: 4,
                         name: "c".into(),

@@ -154,6 +154,12 @@ fn ternary_recursive_fn(id: u32, name: &str, base: Expr) -> Function {
 
 fn module_with(functions: Vec<Function>) -> Module {
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: "i64_spec_ternary.ts".to_string(),
         imports: Vec::new(),

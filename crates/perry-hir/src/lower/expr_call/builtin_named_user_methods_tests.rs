@@ -65,6 +65,7 @@ fn date_names_on_unproven_receivers_stay_method_calls() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn proven_date_receivers_keep_the_date_intrinsics() {
     let hir = lower(

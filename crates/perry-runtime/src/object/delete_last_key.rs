@@ -3,10 +3,12 @@
 //! without the exotic-receiver ladder of `js_object_delete_field`.
 //!
 //! Only a receiver for which that ladder has nothing to say is admitted: a
-//! class-less ordinary object with no meta record (so not a prototype, no
-//! accessor or element record, no spill buffer), no descriptor, tombstone,
-//! freeze or seal flag, and none of the class-less exotics (`process.env`, an
-//! arguments object, a URL record, `Object.prototype`). For such an object
+//! class-less ordinary object (class id 0, or a shape that keeps the default
+//! prototype identity, as the object-literal layouts do) with no meta record
+//! (so not a prototype, no accessor or element record, no spill buffer), no
+//! descriptor, tombstone, freeze or seal flag, and none of the class-less
+//! exotics (`process.env`, an arguments object, a URL record,
+//! `Object.prototype`). For such an object
 //! every own key is a configurable data property, and deleting the last one
 //! is exactly the rollback. Everything else, and every other key, returns
 //! `None` for the full path.
@@ -46,7 +48,9 @@ pub(crate) unsafe fn try_delete_last_added_key_at(
 
 /// `obj`'s shape record when `obj` is a receiver the fast delete admits (the
 /// module docs), else `None`.
-unsafe fn admitted_receiver(obj: *mut ObjectHeader) -> Option<super::shapes::ShapeRecordRef> {
+pub(crate) unsafe fn admitted_receiver(
+    obj: *mut ObjectHeader,
+) -> Option<super::shapes::ShapeRecordRef> {
     let addr = obj as usize;
     let header = crate::value::addr_class::try_read_gc_header(addr)?;
     if crate::object_lacks_meta_word!(header.obj_type)
@@ -58,7 +62,6 @@ unsafe fn admitted_receiver(obj: *mut ObjectHeader) -> Option<super::shapes::Sha
                 | crate::gc::OBJ_FLAG_SEALED
                 | crate::gc::OBJ_FLAG_TYPED_ARRAY_PROTO)
             != 0
-        || (*obj).class_id != 0
         || !crate::meta_read!(crate::meta_obj_from_type!(obj as *mut _, header.obj_type)).is_null()
     {
         return None;
@@ -68,6 +71,16 @@ unsafe fn admitted_receiver(obj: *mut ObjectHeader) -> Option<super::shapes::Sha
         return None;
     }
     let record = super::shapes::shape_record_for_word(LayoutWord(id))?;
+    // Class-less: class id 0, or a class id whose shape keeps the default
+    // prototype identity (the compiler's object-literal layouts; a class
+    // instance's shape carries its class word, `shapes::class_proto_id`).
+    let class_id = (*obj).class_id;
+    if class_id != 0
+        && (record.proto_id() != super::shapes::PROTO_ID_DEFAULT
+            || class_id == super::deferred_namespace::DEFERRED_NAMESPACE_CLASS_ID)
+    {
+        return None;
+    }
     if crate::process::is_process_env_ptr(addr)
         || header._reserved & crate::gc::OBJ_FLAG_ARGUMENTS != 0
         || crate::object::url_layout::is_url_object_shape(obj)

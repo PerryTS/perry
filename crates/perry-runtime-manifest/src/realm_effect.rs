@@ -193,7 +193,10 @@ pub enum RealmEffect {
         slot: RealmSlot,
         protocol: RealmProtocol,
     },
-    /// Calls the function-valued slot with this receiver and arguments.
+    /// Calls the function-valued slot with this receiver and arguments. A
+    /// bare `rest(N)` as the last argument forwards the call's arguments
+    /// from N on, each at its own position (`Function.prototype.call`'s
+    /// forwarding: `run(store, fn, ...args)` calls `fn(...args)`).
     Calls {
         callee: RealmSlot,
         this: RealmOperand,
@@ -424,6 +427,20 @@ pub fn validate_effects(
                 // (node's ReadableStream calls `start` with a controller
                 // whose stream is the result, `cancel` with the reason the
                 // result keeps): an argument may name `result`.
+                // A bare `rest(N)` forwards the arguments from N on: the
+                // last argument only.
+                let forward = |a: &RealmOperand| match a {
+                    RealmOperand::Slot(s) => {
+                        matches!(s.root, RealmSlotRoot::Rest(_)) && s.steps.is_empty()
+                    }
+                    _ => false,
+                };
+                if args.iter().rev().skip(1).any(forward) {
+                    return Err(format!(
+                        "{at}: a bare `rest(N)` call argument forwards the arguments \
+                         from N on: the last argument only"
+                    ));
+                }
                 args.iter().try_for_each(|a| {
                     a.validate(at, names)?;
                     let mut slots = Vec::new();

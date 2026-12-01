@@ -377,7 +377,7 @@ mod tests {
 
     #[test]
     fn declaration_super_home_shares_the_direct_body_but_fresh_home_needs_owner() {
-        let body = vec![perry_hir::Stmt::Let {
+        let body = vec![perry_hir::Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1,
             name: "home".into(),

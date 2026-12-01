@@ -413,6 +413,22 @@ pub(crate) fn test_symbol_registry_probe_count() -> u64 {
 // still works.
 static INTL_FALLBACK_SYMBOL: Mutex<Option<usize>> = Mutex::new(None);
 
+/// Exact immortal symbols accepted by CanBeHeldWeakly on a host heap: the
+/// well-known symbols and %Intl%.[[FallbackSymbol]]. Symbol.for symbols are
+/// excluded (spec). An address-membership proof first; only a registered
+/// symbol's own payload is read.
+#[cfg(feature = "external-gc")]
+pub(crate) fn is_permanent_weak_symbol_key(ptr: usize) -> bool {
+    if ptr == 0
+        || SYMBOL_REGISTRY.lock().unwrap().as_ref()
+            .is_some_and(|symbols| symbols.values().any(|&value| value == ptr))
+    {
+        return false;
+    }
+    is_well_known_symbol(ptr)
+        || INTL_FALLBACK_SYMBOL.lock().unwrap().is_some_and(|value| value == ptr)
+}
+
 /// Return the process-wide `%Intl%.[[FallbackSymbol]]` as a NaN-boxed
 /// (POINTER_TAG) JSValue, allocating & registering it lazily on first use.
 pub fn intl_legacy_constructed_symbol() -> f64 {

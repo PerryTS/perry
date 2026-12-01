@@ -76,6 +76,12 @@ pub(super) fn emit_module_artifacts(
         imported_class_stubs,
         cross_module,
     } = c;
+    let mut reclaimed_functions = llmod.function_count();
+
+    if hir.native_class_image.is_some() || hir.native_module_facts.is_some() {
+        super::native_module_token::emit(llmod, module_prefix);
+    }
+    super::native_class_image::emit(llmod, hir, module_prefix)?;
 
     // Local aliases so the verbatim moved block (which referenced
     // `opts.X`) still reads naturally without an `opts` borrow we
@@ -347,6 +353,7 @@ pub(super) fn emit_module_artifacts(
         cross_module,
     })?;
 
+    reclaimed_functions = llmod.function_count();
     progress.checkpoint("class methods, constructors, and statics");
 
     emit_export_value_wrappers(ExportValueWrapperCtx {
@@ -1109,6 +1116,46 @@ pub(super) fn emit_module_artifacts(
     let class_source_text = class_source_elided
         .as_ref()
         .unwrap_or(&hir.class_source_text);
+    let native_definitions: Vec<(String, perry_hir::NativeFunctionSource, String)> = {
+        #[cfg(feature = "native-frontend-host")]
+        {
+            super::native_compiled_module::callable_entries(
+                llmod,
+                hir,
+                module_prefix,
+                &func_names,
+                materialized_closure_ids.iter().copied(),
+            )
+            .into_iter()
+            .filter_map(|(id, symbol)| {
+                hir.native_function_sources.get(&id).map(|source| {
+                    let display = super::native_compiled_module::definition_display_name(hir, id);
+                    (symbol, source.clone(), display)
+                })
+            })
+            .collect()
+        }
+        #[cfg(not(feature = "native-frontend-host"))]
+        {
+            Vec::new()
+        }
+    };
+    #[cfg(feature = "native-frontend-host")]
+    for (id, symbol) in super::native_compiled_module::callable_entries(
+        llmod,
+        hir,
+        module_prefix,
+        &func_names,
+        materialized_closure_ids.iter().copied(),
+    ) {
+        if hir
+            .native_function_kinds
+            .get(&id)
+            .is_some_and(|kind| *kind != 0)
+        {
+            llmod.note_fn_info(&symbol, |info| info.set_non_constructor());
+        }
+    }
     emit_string_pool(
         llmod,
         strings,
@@ -1145,6 +1192,7 @@ pub(super) fn emit_module_artifacts(
         &user_fn_wrapper_strict,
         &user_fn_display_names,
         &user_fn_source,
+        &native_definitions,
         &super::fresh_class_templates::fresh_class_templates(hir),
     );
     progress.checkpoint("string pool and registration initializer");
@@ -1155,6 +1203,25 @@ pub(super) fn emit_module_artifacts(
     );
 
     super::namespace_value_getters::emit(llmod, module_prefix, cross_module);
+    #[cfg(feature = "native-frontend-host")]
+    {
+        let codes = super::native_compiled_module::callable_symbols(
+            llmod,
+            hir,
+            module_prefix,
+            &func_names,
+            materialized_closure_ids.iter().copied(),
+        );
+        super::native_compiled_module::emit(
+            llmod,
+            hir,
+            module_prefix,
+            is_entry_module,
+            output_type,
+            &codes,
+        )?;
+    }
 
+    llmod.reclaim_completed_functions_since(&mut reclaimed_functions)?;
     Ok(())
 }

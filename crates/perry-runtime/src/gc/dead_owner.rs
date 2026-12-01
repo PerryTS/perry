@@ -452,3 +452,34 @@ fn fan_out(is_dead_owner: &dyn Fn(usize) -> bool, young_only: bool, mut diag: Op
         }
     }
 }
+
+/// Host-owned post-trace cleanup uses the same inventory and ordering as the
+/// standalone collector, but only exact host Dead answers prove owner death.
+/// Native Vec/HashMap scratch uses the Rust allocator; these prunes must never
+/// allocate a managed payload or call authored code. The external allocation
+/// chokepoints reject managed allocation throughout this phase.
+#[cfg(feature = "external-gc")]
+pub(super) unsafe fn prune_dead_owner_side_tables_host_post_trace(
+    context: *mut std::ffi::c_void,
+    query: super::external::LivenessQuery,
+) {
+    let dead = |addr: usize, kind: Option<u8>| host_owner_is_dead(context, query, addr, kind);
+    crate::object::shape_carriers::recompute_after_full_trace();
+    crate::object::shapes::prune_uncarried_shape_descriptors_after_full_trace();
+    crate::object::shapes::rotate_old_carrier_epoch_after_full_trace();
+    crate::string::prune_property_atoms(&|addr| dead(addr, Some(GC_TYPE_STRING)));
+    fan_out(&|addr| dead(addr, None), false, None);
+    crate::weakref::prune_dead_weak_holders(&|addr| dead(addr, Some(GC_TYPE_OBJECT)));
+}
+
+#[cfg(feature = "external-gc")]
+pub(super) unsafe fn host_owner_is_dead(
+    context: *mut std::ffi::c_void,
+    query: super::external::LivenessQuery,
+    addr: usize,
+    expected_kind: Option<u8>,
+) -> bool {
+    if addr < GC_HEADER_SIZE || query(context, addr) != 2 { return false; }
+    // Query proves exact ownership and mapping before reading any header.
+    owner_type_matches(&*header_from_user_ptr(addr as *const u8), expected_kind)
+}

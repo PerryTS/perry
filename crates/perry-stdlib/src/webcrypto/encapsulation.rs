@@ -1,6 +1,5 @@
 use super::*;
 use ml_kem::kem::Decapsulate;
-use rand_core_06::RngCore;
 
 pub(super) unsafe fn reject_type_error_with_code(
     message: &str,
@@ -50,7 +49,7 @@ pub(super) unsafe fn nth_arg(args_ptr: *const f64, args_len: usize, index: usize
 pub(super) fn ml_kem_encapsulate(algo: KeyAlgo, public_der: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     let public_bytes = ml_kem_public_bytes_from_der(algo, public_der)?;
     let mut random = [0u8; 32];
-    rand_core_06::OsRng.fill_bytes(&mut random);
+    getrandom::fill(&mut random).expect("OS RNG");
     let m = ml_kem::B32::try_from(random.as_slice()).ok()?;
     match algo {
         KeyAlgo::MlKem512 => {

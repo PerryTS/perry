@@ -21,6 +21,12 @@ mod widgets;
 
 pub(crate) fn empty_module() -> Module {
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: "test".to_string(),
         imports: vec![],
@@ -152,7 +158,7 @@ pub(crate) fn media_call(method: &str, args: Vec<Expr>) -> Expr {
 
 /// Helper: Let-bind a widget to a LocalId so mutator calls can target it.
 pub(crate) fn let_widget(id: LocalId, name: &str, init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -179,7 +185,7 @@ pub(crate) fn mutator_stmt(method: &str, args: Vec<Expr>) -> Stmt {
 /// `crates/perry-codegen/src/codegen.rs::compile_time_constants`
 /// recognizes).
 pub(crate) fn declare_const(id: LocalId, name: &str) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),

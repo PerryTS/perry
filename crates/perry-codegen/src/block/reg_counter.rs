@@ -98,6 +98,17 @@ pub struct RegCounter {
 }
 
 impl RegCounter {
+    /// After finalized body text and precise-root repair are sealed, only the
+    /// shared function-info/call-convention/effect authorities remain needed.
+    pub(crate) fn release_completed_storage(&self) {
+        *self.byte_owner_root_slots.borrow_mut() = Vec::new();
+        *self.eh_scopes.borrow_mut() = Vec::new();
+        *self.shadow_slot_allocas.borrow_mut() = HashSet::new();
+        *self.stable_packed_revalidation_slots.borrow_mut() = Vec::new();
+        *self.byte_access_dirty_slots.borrow_mut() = Vec::new();
+        *self.guard_memo_slots.borrow_mut() = Vec::new();
+    }
+
     pub fn new() -> Self {
         Self {
             value: Cell::new(0),

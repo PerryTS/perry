@@ -27,7 +27,6 @@ mod namespace_calls;
 mod namespace_lookup;
 mod namespace_members;
 mod native_protocol;
-pub(crate) use native_protocol::note_top_writes_before_interp;
 pub(crate) mod object_statics;
 mod promise_settle;
 mod proto_chain;
@@ -50,6 +49,7 @@ pub(crate) use call_effects::dynamic_code::function_ctor_runs_code;
 pub use call_effects::dynamic_code::{
     async_hook_may_run, async_resource, interpreted_code_runs, set_dyn_eval,
 };
+pub(crate) use effects::internal_atom;
 pub(crate) use call_effects::host_events::{
     host_report_readers, process_worker_event, worker_slot_atom,
 };
@@ -70,12 +70,14 @@ use call_effects::unknown::{
 };
 pub(crate) use collections::construct_into;
 use collections::{array_method, array_method_on, bobj_method, function_method, iterate};
+pub(crate) use collections::name_fold_own;
 pub(crate) use collections::{WK_ASYNC_ITERATOR, WK_ITERATOR, WK_PREFIX};
 pub use constructors::{construct_named, new_builtin_ns};
 pub(crate) use effects::is_internal_key;
 pub(crate) use effects::strkey_set;
 pub(crate) use effects::{
-    construct_layout, declared_construct, declared_member, declared_proto_method,
+    construct_layout, declared_construct, declared_member, declared_proto_getter,
+    declared_proto_method,
     declared_receiver_method, declared_static, declared_super_construct, run_construct,
     run_function, run_member, run_native, run_super_construct,
 };

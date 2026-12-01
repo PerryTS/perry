@@ -600,7 +600,34 @@ pub(in crate::builtins) fn bobj_method(
             ),
             members::BoxChain::Null => {}
         },
+        // A method the realm declares the effects of on the kind's own
+        // prototype (`FinalizationRegistry.prototype.register`): its
+        // declaration runs; a key the program or unknown code wrote on the
+        // chain calls what was written (`intrinsic_unwritten`).
+        (_, Some(n)) if effects::declared_at(&format!("{kind}.prototype"), n).is_some() => {
+            let e = effects::declared_at(&format!("{kind}.prototype"), n).expect("declared");
+            effects::run_native(m, e, t, call);
+            let a = m.atom(n);
+            if !intrinsic_unwritten(m, fam, Some(kind), a, NativeMiss::Call(t, call)) {
+                unknown_method(m, call, &format!("argument of a written method {n}"));
+            }
+        }
         (_, Some(n)) => undescribed_method(m, fam, t, n, call, &format!("argument of {kind}.{n}")),
+    }
+}
+
+/// A name-keyed fold's helper on a receiver of its own kind `brand`
+/// (`Gen::name_fold_call`; perry weakref.rs `js_finreg_register` /
+/// `js_finreg_unregister`, the bodies the prototype methods call too): what
+/// the realm declares of the prototype method of that name, when it does
+/// (`FinalizationRegistry.prototype.register` keeps the held value in
+/// `[[held]]`); else the fold's own operands are its whole model
+/// (`WeakRef.prototype.deref`: the `#target` load).
+pub(crate) fn name_fold_own(m: &mut Model, t: Tok, brand: &str, key: Key, call: CallId) {
+    let Key::Named(a) = key else { return };
+    let n = m.atoms[a as usize].to_string();
+    if let Some(e) = effects::declared_at(&format!("{brand}.prototype"), &n) {
+        effects::run_native(m, e, t, call);
     }
 }
 

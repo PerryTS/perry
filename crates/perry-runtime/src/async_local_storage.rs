@@ -210,6 +210,9 @@ pub extern "C" fn js_async_local_storage_subclass_init(this_value: f64) -> f64 {
     receiver.get_nanbox_f64()
 }
 
+// `new AsyncLocalStorage()` ignores its arguments and makes an instance of
+// the canonical prototype; what it stores goes into that instance.
+crate::realm_decl! { "node:async_hooks.AsyncLocalStorage", effects = { stores(fresh); returns(fresh("node:async_hooks.AsyncLocalStorage.prototype")) } }
 /// Create a new AsyncLocalStorage instance
 #[unsafe(no_mangle)]
 pub extern "C" fn js_async_local_storage_new() -> f64 {

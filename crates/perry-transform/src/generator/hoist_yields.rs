@@ -211,7 +211,7 @@ fn hoist_yields_in_expr_full(expr: &mut Expr, next_id: &mut LocalId, hoisted: &m
     if matches!(expr, Expr::Yield { .. }) {
         let id = alloc_local(next_id);
         let original = std::mem::replace(expr, Expr::LocalGet(id));
-        hoisted.push(Stmt::Let {
+        hoisted.push(Stmt::Let { lexical: false,
             byte_offset: 0, /*HPOS*/
             id,
             name: format!("__ygen_{}", id),
@@ -343,7 +343,7 @@ fn lift_conditional_with_yield_branches(
         // the lifted `if`.
         hoist_yields_in_expr_full(condition.as_mut(), next_id, hoisted);
 
-        hoisted.push(Stmt::Let {
+        hoisted.push(Stmt::Let { lexical: false,
             byte_offset: 0, /*HPOS*/
             id: temp_id,
             name: format!("__ycond_{}", temp_id),
@@ -393,7 +393,7 @@ fn lift_logical_with_yield_rhs(expr: &mut Expr, next_id: &mut LocalId, hoisted: 
         hoist_yields_in_expr_full(left.as_mut(), next_id, hoisted);
 
         // let t = <left>;
-        hoisted.push(Stmt::Let {
+        hoisted.push(Stmt::Let { lexical: false,
             byte_offset: 0, /*HPOS*/
             id: temp_id,
             name: format!("__ylogic_{}", temp_id),
@@ -477,7 +477,7 @@ fn lift_sequence_with_yield(expr: &mut Expr, next_id: &mut LocalId, hoisted: &mu
     for item in items {
         stmts.push(Stmt::Expr(item));
     }
-    stmts.push(Stmt::Let {
+    stmts.push(Stmt::Let { lexical: false,
         byte_offset: 0, /*HPOS*/
         id: temp_id,
         name: format!("__yseq_{}", temp_id),

@@ -325,7 +325,7 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
                     .lookup_local(&func_name)
                     .unwrap_or_else(|| ctx.define_local(func_name.clone(), Type::Any));
                 ctx.function_valued_locals.insert(local_id);
-                result.push(Stmt::Let {
+                result.push(Stmt::Let { lexical: false,
                     byte_offset: stmt.span().lo.0,
                     id: local_id,
                     name: func_name,
@@ -553,7 +553,7 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
                 // Evaluate the discriminant before entering the case block.
                 // All cases share one environment, including fallthrough.
                 let id = ctx.fresh_local();
-                result.push(Stmt::Let {
+                result.push(Stmt::Let { lexical: false,
                     byte_offset: stmt.span().lo.0,
                     id,
                     name: "__switch_discriminant".into(),
@@ -651,7 +651,7 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
                 );
             }
             let env_id = ctx.define_local("__perry_with_env".to_string(), Type::Any);
-            result.push(Stmt::Let {
+            result.push(Stmt::Let { lexical: false,
                 byte_offset: stmt.span().lo.0,
                 id: env_id,
                 name: format!("__perry_with_env_{}", env_id),

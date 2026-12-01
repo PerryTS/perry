@@ -94,6 +94,186 @@ realm_names! {
         "performance" "Performance" "NaN" "Infinity" "undefined"
 }
 
+/// The realm global's declared keys in declaration order: key `i` is the
+/// global object's own key at position `i` of its static layout, and so its
+/// inline slot `i` (`perry-runtime` `object/runtime_layouts/global_atoms.rs`,
+/// `GLOBAL_OBJECT`, whose key list a runtime test checks against this one;
+/// the layout's last key, the realm's private `[[RegExpPrototype]]` slot, is
+/// no property and has no name here). The one declaration of a global's
+/// position: the runtime reads it for a slot ([`realm_global_position`]), and
+/// the compiler colours a declared data global the program reads at it (DYNP2
+/// step 5 rule 1: the read loads that slot of the global binding object an
+/// agent pointer slot names).
+pub const REALM_GLOBAL_KEYS: [&str; 136] = [
+    "globalThis",
+    "global",
+    "Array",
+    "Object",
+    "String",
+    "Number",
+    "Boolean",
+    "Function",
+    "RegExp",
+    "Date",
+    "Error",
+    "TypeError",
+    "RangeError",
+    "SyntaxError",
+    "ReferenceError",
+    "EvalError",
+    "URIError",
+    "AggregateError",
+    "Symbol",
+    "Promise",
+    "Map",
+    "Set",
+    "WeakMap",
+    "WeakSet",
+    "WeakRef",
+    "Proxy",
+    "BigInt",
+    "Uint8Array",
+    "Int8Array",
+    "Uint16Array",
+    "Int16Array",
+    "Uint32Array",
+    "Int32Array",
+    "Float16Array",
+    "Float32Array",
+    "Float64Array",
+    "Uint8ClampedArray",
+    "BigInt64Array",
+    "BigUint64Array",
+    "ArrayBuffer",
+    "SharedArrayBuffer",
+    "DataView",
+    "TextEncoder",
+    "TextDecoder",
+    "TextEncoderStream",
+    "TextDecoderStream",
+    "CompressionStream",
+    "DecompressionStream",
+    "ReadableStream",
+    "ReadableStreamDefaultController",
+    "ReadableStreamDefaultReader",
+    "ReadableByteStreamController",
+    "ReadableStreamBYOBReader",
+    "ReadableStreamBYOBRequest",
+    "WritableStream",
+    "TransformStream",
+    "Navigator",
+    "URL",
+    "URLSearchParams",
+    "URLPattern",
+    "AbortController",
+    "AbortSignal",
+    "EventTarget",
+    "Crypto",
+    "CryptoKey",
+    "SubtleCrypto",
+    "Event",
+    "CustomEvent",
+    "MessageEvent",
+    "CloseEvent",
+    "ErrorEvent",
+    "DOMException",
+    "FormData",
+    "Blob",
+    "File",
+    "Headers",
+    "Request",
+    "Response",
+    "MessageChannel",
+    "MessagePort",
+    "BroadcastChannel",
+    "Storage",
+    "localStorage",
+    "sessionStorage",
+    "WebSocket",
+    "FinalizationRegistry",
+    "DisposableStack",
+    "AsyncDisposableStack",
+    "SuppressedError",
+    "Iterator",
+    "Buffer",
+    "eval",
+    "fetch",
+    "structuredClone",
+    "atob",
+    "btoa",
+    "setTimeout",
+    "clearTimeout",
+    "setInterval",
+    "clearInterval",
+    "setImmediate",
+    "clearImmediate",
+    "queueMicrotask",
+    "gc",
+    "parseInt",
+    "parseFloat",
+    "isNaN",
+    "isFinite",
+    "encodeURI",
+    "decodeURI",
+    "encodeURIComponent",
+    "decodeURIComponent",
+    "escape",
+    "unescape",
+    "console",
+    "process",
+    "Math",
+    "JSON",
+    "Reflect",
+    "Atomics",
+    "Intl",
+    "WebAssembly",
+    "Temporal",
+    "performance",
+    "Performance",
+    "PerformanceEntry",
+    "PerformanceMark",
+    "PerformanceMeasure",
+    "PerformanceObserver",
+    "PerformanceObserverEntryList",
+    "PerformanceResourceTiming",
+    "crypto",
+    "navigator",
+    "NaN",
+    "Infinity",
+    "undefined",
+];
+
+/// The position (inline slot) of the realm global's declared key `name`.
+pub const fn realm_global_position(name: &str) -> Option<u32> {
+    let name = name.as_bytes();
+    let mut i = 0;
+    while i < REALM_GLOBAL_KEYS.len() {
+        let key = REALM_GLOBAL_KEYS[i].as_bytes();
+        if key.len() == name.len() {
+            let mut j = 0;
+            while j < key.len() && key[j] == name[j] {
+                j += 1;
+            }
+            if j == key.len() {
+                return Some(i as u32);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// A declared DATA global with its declared position: a name of
+/// [`REALM_CORE_GLOBALS`] or [`REALM_REST_GLOBALS`], never the global object
+/// itself and never an accessor ([`REALM_VALUE_GLOBALS`]). The only names a
+/// compiled global read loads from the global binding object's slot.
+pub fn realm_data_global(name: &str) -> Option<u32> {
+    if realm_value_global(name) || !(realm_core_global(name) || realm_rest_global(name)) {
+        return None;
+    }
+    realm_global_position(name)
+}
+
 /// The word a phase-B slot holds from the global's birth until phase B binds
 /// it, in a program compiled in check mode (`PERRY_VERIFY_FACTS=1`): a word of
 /// the runtime-internal `0x7FFE` space with a payload of its own. It is no JS

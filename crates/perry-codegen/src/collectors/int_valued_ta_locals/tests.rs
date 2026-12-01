@@ -2,7 +2,7 @@ use super::*;
 use perry_hir::{BinaryOp, Expr, Param, Stmt, UpdateOp};
 
 fn let_stmt(id: u32, ty: HirType, init: Option<Expr>) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: format!("v{id}"),

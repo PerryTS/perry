@@ -576,7 +576,7 @@ fn walk_snapshot(
         pairs.sort();
         for (orig, snap) in pairs {
             introduced.insert(snap);
-            out.push(Stmt::Let {
+            out.push(Stmt::Let { lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: snap,
                 name: format!("__periter_{}", snap),
@@ -1200,7 +1200,7 @@ fn hoist_forward_cell_inits(
             if in_dead_zone {
                 hoisted.checked.insert(id, name.clone());
             }
-            predeclared.push(Stmt::Let {
+            predeclared.push(Stmt::Let { lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id,
                 name,
@@ -1516,7 +1516,7 @@ mod tests {
         let body = vec![Stmt::While {
             condition: Expr::Bool(true),
             body: vec![
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id,
                     name: "value".into(),
@@ -1540,7 +1540,7 @@ mod tests {
             condition: Some(Expr::Bool(true)),
             update: None,
             body: vec![
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id,
                     name: "value".into(),
@@ -1607,7 +1607,7 @@ mod tests {
         };
         let mut loop_body = vec![
             prealloc,
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: read,
                 name: "read".into(),
@@ -1618,7 +1618,7 @@ mod tests {
         ];
         let mut rest = between;
         rest.extend([
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: x,
                 name: "x".into(),
@@ -1985,6 +1985,7 @@ mod tests {
                 byte_offset: 0,
                 class_value: Box::new(Expr::Undefined),
                 captures: vec![read_x()],
+                template: "Holder".into(),
                 env_class: None,
             }),
             Stmt::Expr(Expr::ClassExprFresh {
