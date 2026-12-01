@@ -183,7 +183,21 @@ pub fn enqueue(lease: Lease, message: SerializedValue) {
     }
     drop(message);
 }
-pub fn close(lease: Lease) {
+/// Stop the endpoint sending and transferring, without telling its peer:
+/// `close` does that when the owner's close event is due. False when the
+/// endpoint is already closing or no longer this lease's.
+pub fn begin_close(lease: Lease) -> bool {
+    let mut table = TRANSPORT.lock().unwrap();
+    table
+        .endpoints
+        .get_mut(&lease.endpoint)
+        .filter(|endpoint| open(endpoint, lease))
+        .map(|endpoint| endpoint.closing = true)
+        .is_some()
+}
+/// Remove the endpoint, so its peer sees the closure. False while the endpoint
+/// is dispatching: its owner calls again after the dispatch.
+pub fn close(lease: Lease) -> bool {
     let removed = {
         let mut table = TRANSPORT.lock().unwrap();
         let Some(endpoint) = table
@@ -191,15 +205,16 @@ pub fn close(lease: Lease) {
             .get_mut(&lease.endpoint)
             .filter(|endpoint| matches(endpoint, lease))
         else {
-            return;
+            return true;
         };
         if endpoint.dispatch_depth != 0 {
             endpoint.closing = true;
-            return;
+            return false;
         }
         remove_pair(&mut table, lease.endpoint)
     };
     dispose(removed);
+    true
 }
 
 /// A closing dispatch retains its inbox, but cannot send or transfer its lease.
@@ -220,23 +235,14 @@ pub fn begin_dispatch(lease: Lease) -> Option<DispatchGuard> {
 
 impl Drop for DispatchGuard {
     fn drop(&mut self) {
-        let removed = {
-            let mut table = TRANSPORT.lock().unwrap();
-            let Some(endpoint) = table
-                .endpoints
-                .get_mut(&self.0.endpoint)
-                .filter(|endpoint| matches(endpoint, self.0))
-            else {
-                return;
-            };
+        let mut table = TRANSPORT.lock().unwrap();
+        if let Some(endpoint) = table
+            .endpoints
+            .get_mut(&self.0.endpoint)
+            .filter(|endpoint| matches(endpoint, self.0))
+        {
             endpoint.dispatch_depth -= 1;
-            if endpoint.closing && endpoint.dispatch_depth == 0 {
-                remove_pair(&mut table, self.0.endpoint)
-            } else {
-                Vec::new()
-            }
-        };
-        dispose(removed);
+        }
     }
 }
 fn remove_pair(table: &mut Transport, id: u64) -> Vec<Endpoint> {
