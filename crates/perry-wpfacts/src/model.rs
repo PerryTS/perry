@@ -86,10 +86,6 @@ pub const IDX_INSTANCEOF_WALK: u16 = 68;
 pub const IDX_OWN_PRIM: u16 = 46;
 /// `Cons::Spread` of a String source: the store of its characters (10.4.3).
 pub const IDX_SPREAD_STR: u16 = 47;
-/// `idx_done` tag of `Function.prototype.apply`'s positional arguments
-/// (`builtins::collections::apply_positions`): once per (array node, target,
-/// call).
-pub const IDX_APPLY_POS: u16 = 69;
 /// P-PROTOKEY: an `IdxKey` read under a key that may be a reflective own key
 /// (`Model::key_may_be_reflective`).
 pub const IDX_REFL_KEY: u16 = 70;
@@ -2515,6 +2511,11 @@ pub struct Model {
     /// (call, receiver) pairs bound through each method node.
     pub this_done: crate::pts::FxHashSet<(NodeId, Tok)>,
     pub relays: FxHashMap<CallId, NodeId>,
+    /// F5: the target node of the call `Function.prototype.call`/`apply`
+    /// makes for a call, per (call, maker, argument-list form)
+    /// (`function_proto::fp_made_call`): it holds the call's receiver
+    /// functions, each a callee of the one made call.
+    pub fp_targets: FxHashMap<(CallId, u8, u32), NodeId>,
     /// `Cons::ProtoKey`: per `dst`, the node holding the prototypes read
     /// through a receiver that names no native (it loads the key into `dst`).
     pub proto_key_relays: FxHashMap<NodeId, NodeId>,

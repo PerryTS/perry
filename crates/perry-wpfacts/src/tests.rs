@@ -1907,4 +1907,5 @@ mod rootkey;
 mod getv1;
 mod f3native;
 mod f4native;
+mod f5fpcall;
 mod symkey1;
