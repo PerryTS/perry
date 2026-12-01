@@ -15,6 +15,8 @@ mod common_methods;
 pub(crate) use common_methods::call_function_with_explicit_this;
 mod disposal;
 mod function_shape;
+#[cfg(feature = "native-host-objects")]
+mod host_method_fallback;
 pub(crate) use compiled_target::compiled_target_call;
 pub(crate) use function_shape::run_function_intrinsic;
 mod handle_methods;
@@ -2539,6 +2541,10 @@ unsafe fn native_call_method_tower_keyed(
         }
     }
 
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = host_method_fallback::call(object(), method_name, refreshed_args) {
+        return value;
+    }
     crate::object::class_registry::report_dispatch_miss(
         "call-method (no method/field/proto match)",
         object(),
