@@ -296,13 +296,47 @@ fn string_this_or_throw(
     crate::builtins::js_string_coerce(this)
 }
 
+/// `ToString(this)`, then `ToIntegerOrInfinity(pos)`: the receiver and index
+/// of the character-access methods. A Number `pos` converts without user
+/// code, so the string stays a plain local. Any other `pos` takes the rooted
+/// path.
+#[inline(always)]
+fn string_receiver_and_index(
+    this: crate::closure::JsThis,
+    pos: f64,
+    method: &str,
+) -> (*mut crate::string::StringHeader, i32) {
+    if crate::value::JSValue::from_bits(pos.to_bits()).is_number() {
+        let s = string_this_or_throw(this, method);
+        return (s, crate::string::js_string_index_to_i32(pos));
+    }
+    string_receiver_and_converted_index(this, pos, method)
+}
+
+/// The receiver's `ToString` can run user code that collects and moves an
+/// object `pos`; `pos`'s `valueOf`/`toString` can collect and move the
+/// receiver string. Each stays in a runtime handle across the other's call.
+/// The string is read back after the last conversion, and the caller reads
+/// its unit before it allocates the result.
+#[inline(never)]
+fn string_receiver_and_converted_index(
+    this: crate::closure::JsThis,
+    pos: f64,
+    method: &str,
+) -> (*mut crate::string::StringHeader, i32) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let pos = scope.root_nanbox_f64(pos);
+    let s = scope.root_string_ptr(string_this_or_throw(this, method));
+    let idx = crate::string::js_string_index_to_i32(pos.get_nanbox_f64());
+    (s.get_raw_mut_ptr(), idx)
+}
+
 pub(super) extern "C" fn string_proto_char_at_thunk(
     _c: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
     pos: f64,
 ) -> f64 {
-    let s = string_this_or_throw(this, "charAt");
-    let idx = crate::string::js_string_index_to_i32(pos);
+    let (s, idx) = string_receiver_and_index(this, pos, "charAt");
     let r = crate::string::js_string_char_at(s, idx);
     f64::from_bits(crate::value::JSValue::string_ptr(r).bits())
 }
@@ -312,8 +346,7 @@ pub(super) extern "C" fn string_proto_char_code_at_thunk(
     this: crate::closure::JsThis,
     pos: f64,
 ) -> f64 {
-    let s = string_this_or_throw(this, "charCodeAt");
-    let idx = crate::string::js_string_index_to_i32(pos);
+    let (s, idx) = string_receiver_and_index(this, pos, "charCodeAt");
     crate::string::js_string_char_code_at(s, idx)
 }
 
@@ -322,8 +355,7 @@ pub(super) extern "C" fn string_proto_code_point_at_thunk(
     this: crate::closure::JsThis,
     pos: f64,
 ) -> f64 {
-    let s = string_this_or_throw(this, "codePointAt");
-    let idx = crate::string::js_string_index_to_i32(pos);
+    let (s, idx) = string_receiver_and_index(this, pos, "codePointAt");
     crate::string::js_string_code_point_at(s, idx)
 }
 
@@ -332,8 +364,7 @@ pub(super) extern "C" fn string_proto_at_thunk(
     this: crate::closure::JsThis,
     index: f64,
 ) -> f64 {
-    let s = string_this_or_throw(this, "at");
-    let idx = crate::string::js_string_index_to_i32(index);
+    let (s, idx) = string_receiver_and_index(this, index, "at");
     crate::string::js_string_at(s, idx)
 }
 
@@ -425,3 +456,7 @@ pub(super) extern "C" fn string_proto_index_of_thunk(
         })
     }) as f64
 }
+
+#[cfg(test)]
+#[path = "string_proto_thunks_tests.rs"]
+mod tests;
