@@ -510,6 +510,15 @@ unsafe fn function_apply_args(args_array: f64) -> Vec<f64> {
     if value.is_undefined() || value.is_null() {
         return Vec::new();
     }
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        if !crate::builtins::arithmetic::js_value_is_object(args_array) {
+            throw_type_error_message(b"CreateListFromArrayLike called on non-object");
+        }
+        // Indexed accessors can collect even on an actual Array. The generic
+        // engine roots every preceding result across each following Get.
+        return generic_array_like_to_vec(args_array);
+    }
     // IsArray follows a Proxy's target, but the Proxy value is not an
     // ArrayHeader. CreateListFromArrayLike must observe its length/index get
     // traps (and revoked-proxy errors) through ordinary property access.
@@ -1343,4 +1352,42 @@ mod slice_typed_receiver_tests {
             "concat spreads the sliced Array"
         );
     }
+}
+
+/// The native call boundary enters the actual target creation realm. Reuse
+/// main's CreateListFromArrayLike and callable check before its getters.
+#[cfg(feature = "native-host-objects")]
+pub(crate) unsafe fn native_function_proto_intrinsic(
+    target: f64,
+    which: &str,
+    args: *const f64,
+    len: usize,
+) -> Option<f64> {
+    if !crate::gc::host_active() || !matches!(which, "call" | "apply") {
+        return None;
+    }
+    if !crate::object::value_is_callable(target) {
+        crate::closure::throw_not_callable();
+    }
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target = scope.root_nanbox_f64(target);
+    let input = native_args(args, len);
+    let receiver = scope.root_nanbox_f64(input.first().copied().unwrap_or(undefined));
+    let list = if which == "apply" {
+        function_apply_args(input.get(1).copied().unwrap_or(undefined))
+    } else {
+        input.get(1..).unwrap_or(&[]).to_vec()
+    };
+    let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
+    Some(
+        match crate::object::host_global::invoke_function(
+            target.get_nanbox_f64(),
+            receiver.get_nanbox_f64(),
+            &list,
+        ) {
+            Ok(value) => value,
+            Err(reason) => crate::exception::throw_open(reason),
+        },
+    )
 }

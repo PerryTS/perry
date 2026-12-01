@@ -1141,11 +1141,23 @@ fn rest_first_arg(rest: f64) -> f64 {
 /// one: returns the `this` value, so a subclass that inherits the accessor
 /// answers itself (ECMA-262 23.1.2.5, 24.1.2.3, 24.2.2.2, 25.1.5.3,
 /// 27.2.4.8, 22.2.5.2, 23.2.2.4).
+#[unsafe(no_mangle)]
+#[inline(never)]
 pub(crate) extern "C" fn builtin_species_getter_thunk(
     _closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
     f64::from_bits(this.bits())
+}
+
+/// The shared species getter's function metadata. One exported, non-inlined
+/// accessor keeps one metadata record and one body pointer for every builtin
+/// that installs it, so a host that authenticates native code by its body
+/// pointer sees the same thunk whichever constructor installed it.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn perry_builtin_species_getter_info_v1() -> *const crate::closure::JsFunctionInfo {
+    crate::fn_info!(#[realm(realm_decl! { "%TypedArray%[\"@@species\"].<get>", effects = { returns(this) }; "ArrayBuffer[\"@@species\"].<get>", effects = { returns(this) }; "Array[\"@@species\"].<get>", effects = { returns(this) }; "Map[\"@@species\"].<get>", effects = { returns(this) }; "Promise[\"@@species\"].<get>", effects = { returns(this) }; "RegExp[\"@@species\"].<get>", effects = { returns(this) }; "Set[\"@@species\"].<get>", effects = { returns(this) }; "SharedArrayBuffer[\"@@species\"].<get>", effects = { returns(this) }; })] export crate::object::global_this::install_static::builtin_species_getter_thunk, 0; with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR))
 }
 
 /// Install the standard own `get [Symbol.species]` accessor
@@ -1160,10 +1172,7 @@ pub(crate) fn install_builtin_species_accessor(ctor: *mut crate::closure::Closur
     if sym.is_null() {
         return;
     }
-    let getter = crate::closure::js_closure_alloc(
-        crate::fn_info!(#[realm(realm_decl! { "%TypedArray%[\"@@species\"].<get>", effects = { returns(this) }; "ArrayBuffer[\"@@species\"].<get>", effects = { returns(this) }; "Array[\"@@species\"].<get>", effects = { returns(this) }; "Map[\"@@species\"].<get>", effects = { returns(this) }; "Promise[\"@@species\"].<get>", effects = { returns(this) }; "RegExp[\"@@species\"].<get>", effects = { returns(this) }; "Set[\"@@species\"].<get>", effects = { returns(this) }; "SharedArrayBuffer[\"@@species\"].<get>", effects = { returns(this) }; })] export crate::object::global_this::install_static::builtin_species_getter_thunk, 0; with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
-        0,
-    );
+    let getter = crate::closure::js_closure_alloc(perry_builtin_species_getter_info_v1(), 0);
     if getter.is_null() {
         return;
     }
@@ -1227,4 +1236,45 @@ pub(super) fn web_webcrypto_statics(name: &str, s: &mut ConstructorStatics) {
         }
         _ => {}
     }
+}
+
+/// Body pointers of the Object and Array constructor statics that a native
+/// host realm installs from this runtime (its Object/Array constructors).
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn is_native_core_static_code(code: *const u8) -> bool {
+    [
+        super::bigint_promise::array_from_thunk as *const u8,
+        super::bigint_promise::array_is_array_thunk as *const u8,
+        super::bigint_promise::array_of_thunk as *const u8,
+        super::bigint_promise::object_assign_thunk as *const u8,
+        super::bigint_promise::object_create_thunk as *const u8,
+        super::bigint_promise::object_define_properties_thunk as *const u8,
+        super::bigint_promise::object_define_property_thunk as *const u8,
+        super::bigint_promise::object_entries_thunk as *const u8,
+        super::bigint_promise::object_freeze_thunk as *const u8,
+        super::bigint_promise::object_from_entries_thunk as *const u8,
+        super::bigint_promise::object_get_own_property_descriptor_thunk as *const u8,
+        super::bigint_promise::object_get_own_property_descriptors_thunk as *const u8,
+        super::bigint_promise::object_get_own_property_names_thunk as *const u8,
+        super::bigint_promise::object_get_own_property_symbols_thunk as *const u8,
+        super::bigint_promise::object_get_prototype_of_thunk as *const u8,
+        super::bigint_promise::object_group_by_thunk as *const u8,
+        super::bigint_promise::object_hasown_thunk as *const u8,
+        super::bigint_promise::object_is_extensible_thunk as *const u8,
+        super::bigint_promise::object_is_frozen_thunk as *const u8,
+        super::bigint_promise::object_is_sealed_thunk as *const u8,
+        super::bigint_promise::object_is_thunk as *const u8,
+        super::bigint_promise::object_keys_thunk as *const u8,
+        super::bigint_promise::object_prevent_extensions_thunk as *const u8,
+        super::bigint_promise::object_seal_thunk as *const u8,
+        super::bigint_promise::object_set_prototype_of_thunk as *const u8,
+        super::bigint_promise::object_values_thunk as *const u8,
+        super::array_error::object_prototype_has_own_property_thunk as *const u8,
+        super::array_error::object_prototype_is_prototype_of_thunk as *const u8,
+        super::array_error::object_prototype_property_is_enumerable_thunk as *const u8,
+        super::array_error::object_prototype_to_locale_string_thunk as *const u8,
+        super::array_error::object_prototype_to_string_thunk as *const u8,
+        super::array_error::object_prototype_value_of_thunk as *const u8,
+    ]
+    .contains(&code)
 }
