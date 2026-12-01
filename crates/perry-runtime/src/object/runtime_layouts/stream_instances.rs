@@ -166,6 +166,134 @@ runtime_layout!(PASSTHROUGH, 0x53490008, 0, &raw const PASSTHROUGH_PROTO_FAMILY,
     NP_ATOM_U_EVENTS_COUNT @ emitter_slot::EVENTS_COUNT => OPT,
 ], realm = ["node:stream.PassThrough"]);
 
+// A stream's `_events`: node's constructors preset it (`this._events ??= {
+// close: undefined, ... }`) before `EventEmitter.init`, an ordinary object of
+// `Object.prototype` with the commonly listened events as own keys holding
+// `undefined`. The first listener for one of them is a store into its slot.
+runtime_atom!(SE_ATOM_CLOSE, "close", "636c6f7365");
+runtime_atom!(reuse SE_ATOM_ERROR, "error", "6572726f72");
+runtime_atom!(SE_ATOM_DATA, "data", "64617461");
+runtime_atom!(SE_ATOM_PREFINISH, "prefinish", "70726566696e697368");
+runtime_atom!(SE_ATOM_FINISH, "finish", "66696e697368");
+runtime_atom!(SE_ATOM_DRAIN, "drain", "647261696e");
+
+// Readable's (and IncomingMessage's) preset.
+runtime_layout!(
+    STREAM_EVENTS_READABLE,
+    0x53450001,
+    0,
+    crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
+    [SE_ATOM_CLOSE, SE_ATOM_ERROR, SE_ATOM_DATA, NP_ATOM_END, NP_ATOM_READABLE],
+    // Every program that births a stream's state (READABLE_STATE,
+    // WRITABLE_STATE) reaches one of these owners.
+    realm = [
+        "node:stream.Readable",
+        "node:stream.Writable",
+        "node:stream.Duplex",
+        "node:stream.Transform",
+        "node:stream.PassThrough"
+    ]
+);
+
+// Writable's preset.
+runtime_layout!(
+    STREAM_EVENTS_WRITABLE,
+    0x53450002,
+    0,
+    crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
+    [SE_ATOM_CLOSE, SE_ATOM_ERROR, SE_ATOM_PREFINISH, SE_ATOM_FINISH, SE_ATOM_DRAIN],
+    // Every program that births a stream's state (READABLE_STATE,
+    // WRITABLE_STATE) reaches one of these owners.
+    realm = [
+        "node:stream.Readable",
+        "node:stream.Writable",
+        "node:stream.Duplex",
+        "node:stream.Transform",
+        "node:stream.PassThrough"
+    ]
+);
+
+// Duplex's preset (Transform, PassThrough, net.Socket): Writable's keys, then
+// Readable's own.
+runtime_layout!(
+    STREAM_EVENTS_DUPLEX,
+    0x53450003,
+    0,
+    crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
+    [
+        SE_ATOM_CLOSE,
+        SE_ATOM_ERROR,
+        SE_ATOM_PREFINISH,
+        SE_ATOM_FINISH,
+        SE_ATOM_DRAIN,
+        SE_ATOM_DATA,
+        NP_ATOM_END,
+        NP_ATOM_READABLE
+    ],
+    // Every program that births a stream's state (READABLE_STATE,
+    // WRITABLE_STATE) reaches one of these owners.
+    realm = [
+        "node:stream.Readable",
+        "node:stream.Writable",
+        "node:stream.Duplex",
+        "node:stream.Transform",
+        "node:stream.PassThrough"
+    ]
+);
+
+// node's `OutgoingMessage` preset (ServerResponse, ClientRequest): its
+// constructor's `this._events ??= { close, error, finish, prefinish, drain }`,
+// in that order, an ordinary object of `Object.prototype`.
+runtime_layout!(
+    STREAM_EVENTS_OUTGOING,
+    0x53450004,
+    0,
+    crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
+    [SE_ATOM_CLOSE, SE_ATOM_ERROR, SE_ATOM_FINISH, SE_ATOM_PREFINISH, SE_ATOM_DRAIN],
+    realm = [
+        "node:http.ServerResponse",
+        "node:http2.Http2ServerResponse.prototype",
+        "node:http.OutgoingMessage",
+        "node:http.ClientRequest"
+    ]
+);
+
+// node's `_onceWrap` wrapper, `function wrapper(...args)` with its original
+// set as `wrapper.listener`: the function's own keys after its intrinsic
+// `length` (0) and `name` ("wrapper"). The wrapper's bag is born on it, so a
+// `once` defines `listener` by one slot store.
+runtime_atom!(reuse SE_ATOM_LENGTH, "length", "6c656e677468");
+runtime_atom!(reuse SE_ATOM_NAME, "name", "6e616d65");
+runtime_atom!(SE_ATOM_LISTENER, "listener", "6c697374656e6572");
+runtime_atom!(SE_ATOM_WRAPPER, "wrapper", "77726170706572");
+/// A function's `length` and `name`: read-only, not enumerable, configurable.
+const SE_READ_ONLY: u8 =
+    crate::object::key_attrs::ENTRY_NON_ENUMERABLE | crate::object::key_attrs::ENTRY_NON_WRITABLE;
+runtime_layout!(
+    STREAM_ONCE_WRAPPER,
+    0x53450005,
+    0,
+    crate::object::layout_desc::LAYOUT_PROTO_NULL,
+    [SE_ATOM_LENGTH => SE_READ_ONLY, SE_ATOM_NAME => SE_READ_ONLY, SE_ATOM_LISTENER],
+    // Every caller of `_onceWrap`: EventEmitter.prototype.once and
+    // prependOnceListener, and the emitters whose natives add a once.
+    realm = [
+        "node:events.EventEmitter",
+        "node:events.EventEmitter.prototype.once",
+        "node:events.EventEmitter.prototype.prependOnceListener",
+        "node:stream.Readable",
+        "node:stream.Writable",
+        "node:stream.Duplex",
+        "node:stream.Transform",
+        "node:stream.PassThrough",
+        "node:http.IncomingMessage",
+        "node:http.ServerResponse",
+        "node:http2.Http2ServerResponse.prototype",
+        "node:http.OutgoingMessage",
+        "node:http.ClientRequest"
+    ]
+);
+
 #[cfg(test)]
 #[path = "stream_instances_tests.rs"]
 mod tests;

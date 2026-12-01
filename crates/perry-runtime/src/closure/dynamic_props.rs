@@ -791,6 +791,25 @@ pub fn closure_define_first_props(ptr: usize, entries: &[(&str, f64)]) -> bool {
     closure_define_first_props_with_attrs(ptr, entries, &[])
 }
 
+/// A fresh function's bag born whole on its runtime layout (`bag`, from
+/// `perry_build_runtime_record`, holding the intrinsic `length` and `name`
+/// first): installed, and the closure's shape names its keys. False, with
+/// nothing done, when the function already has a bag.
+pub(crate) fn closure_install_born_bag(ptr: usize, bag: *mut crate::object::ObjectHeader) -> bool {
+    if ptr == 0 || !is_closure_ptr(ptr) {
+        return false;
+    }
+    // SAFETY: `ptr` is a live closure cell and `bag` a live ordinary object.
+    unsafe {
+        if !super::props::bag_of(ptr).is_null() {
+            return false;
+        }
+        super::props::install_bag(ptr, bag);
+    }
+    super::shape::refresh_closure_shape(ptr);
+    true
+}
+
 /// Birth the function bag with the final attributes as well as its values.
 pub(crate) fn closure_define_first_props_with_attrs(
     ptr: usize,
