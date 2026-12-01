@@ -157,6 +157,11 @@ pub unsafe fn adopt_stream(core: *mut TransportCore, link: OwnerLink, fd: i32) -
     attach(core, link, id);
     Ok(())
 }
+/// This transport has no connect without a handle, so a write before the
+/// caller's addresses arrive is refused.
+pub unsafe fn tcp_connect_pending(core: *mut TransportCore, link: OwnerLink) -> NetResult<()> {
+    idle(bind(core, link, "connect")?, "connect")
+}
 pub unsafe fn accept_start(core: *mut TransportCore, link: OwnerLink) -> NetResult<()> {
     let id = bind(core, link, "accept")?
         .id

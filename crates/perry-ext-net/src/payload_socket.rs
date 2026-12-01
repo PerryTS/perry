@@ -583,8 +583,23 @@ pub(crate) fn connect(owner: f64, arg1: f64, arg2: f64, arg3: f64) -> f64 {
     let path_connect = path.clone();
     let result = match (path, custom_lookup) {
         (None, true) => {
-            super::payload_lookup::start(owner.get(), arg1.get(), &host, port as u16, lookup.get());
-            Ok(())
+            // SAFETY: The retained link belongs to this agent; projection checks family/open
+            // lifecycle, and core access ends before `start` runs the lookup.
+            let begun = unsafe {
+                let core =
+                    p::socket_core(socket).unwrap_or_else(super::payload_prototype::throw_miss);
+                tl::link_tcp_connect_pending(&mut *core, socket)
+            };
+            if begun.is_ok() {
+                super::payload_lookup::start(
+                    owner.get(),
+                    arg1.get(),
+                    &host,
+                    port as u16,
+                    lookup.get(),
+                );
+            }
+            begun
         }
         // SAFETY: The retained link belongs to this agent; projection checks family/open
         // lifecycle, and field/core access ends before allocation or JS.
