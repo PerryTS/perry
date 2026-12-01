@@ -101,19 +101,21 @@ pub(super) fn call_has_spread_arg(call: &ast::CallExpr) -> bool {
     call.args.iter().any(|arg| arg.spread.is_some())
 }
 
-/// The callee of a spread call to a built-in static (`JSON.stringify(...xs)`,
-/// `Array.of(...xs)`, `Reflect.has(...xs)`).
+/// The callee of a call to a built-in static that no intrinsic arm takes: a spread
+/// call (`JSON.stringify(...xs)`, `Array.of(...xs)`, `Reflect.has(...xs)`), or a
+/// callee inside parentheses or a TS-only wrapper (`(Array.isArray)(x)`,
+/// `(Math.max as any)(1, 2)`, `JSON.parse!(s)`).
 ///
 /// In member-object position a built-in namespace collapses to the intrinsic
 /// static surface `PropertyGet { GlobalGet(0), method }` — the receiver is
 /// dropped (`expr_member::member_tail`, #973/#4139) because the positional
 /// intrinsic arms recognise that shape. A spread call takes none of those arms
-/// (`call_has_spread_arg`), and the spread dispatch then has no receiver to
-/// find `method` on: it threw "value is not a function". Give it the real
-/// namespace object back, so the call dispatches `method` by name on it, as
+/// (`call_has_spread_arg`), and a wrapped callee is not the member expression they
+/// match on; the generic dispatch then has no receiver to find `method` on. Give it
+/// the real namespace object back, so the call dispatches `method` by name on it, as
 /// `globalThis.JSON.stringify(...xs)` does. `console` keeps the collapsed
 /// shape: codegen's `console.log(...xs)` arm matches it.
-fn restore_builtin_spread_receiver(
+fn restore_builtin_static_receiver(
     ctx: &LoweringContext,
     ast_callee: &ast::Expr,
     callee: Expr,
@@ -178,6 +180,8 @@ mod stream;
 mod textencoder;
 mod url_date_instance;
 mod url_search_params;
+#[cfg(test)]
+mod wrapped_static_callee_tests;
 
 use array_only_methods::try_array_only_methods;
 use globals::try_global_builtins;
@@ -893,7 +897,7 @@ fn lower_call_inner(
 
             // Use CallSpread if any argument has spread
             if let Some(spread_args) = spread_args {
-                let callee = Box::new(restore_builtin_spread_receiver(ctx, expr, *callee));
+                let callee = Box::new(restore_builtin_static_receiver(ctx, expr, *callee));
                 Ok(Expr::CallSpread {
                     byte_offset: 0,
                     byte_end: 0,
@@ -902,6 +906,10 @@ fn lower_call_inner(
                     type_args,
                 })
             } else {
+                let callee = match expr.as_ref() {
+                    ast::Expr::Member(_) => callee,
+                    wrapped => Box::new(restore_builtin_static_receiver(ctx, wrapped, *callee)),
+                };
                 Ok(Expr::Call {
                     byte_end: 0,
                     callee,
