@@ -1434,15 +1434,41 @@ impl WasmModuleEmitter {
                 // A user class, including the `__AnonShape_*` class of an object literal,
                 // has no JS constructor. Birth it as the WASM arm's `class_new` does
                 // (`__classInstance`) and run the compiled constructor, which returns `this`.
-                let instance = format!(
-                    "fromJsValue(__classInstance({}))",
-                    js_string_literal(class_name)
-                );
-                let Some(&ctor_idx) = self.class_ctor_map.get(class_name.as_str()) else {
+                let class = js_string_literal(class_name);
+                let ctor = self.class_ctor_map.get(class_name.as_str());
+                let host_base = self.host_base_parent(class_name);
+                let mut instance = match host_base {
+                    Some(base) => format!(
+                        "__memDispatch.class_new_host({class}, {}, {})",
+                        self.class_ctor_slot(class_name),
+                        js_string_literal(base)
+                    ),
+                    None => format!("__classInstance({class})"),
+                };
+                // The built-in parent's own construction, as in the WASM arm.
+                let forwarded = host_base.is_some()
+                    && (ctor.is_none() || self.implicit_ctor_classes.contains(class_name.as_str()));
+                if forwarded {
+                    instance = format!(
+                        "__memDispatch.host_super_init({instance}, [{}])",
+                        host_args(&args_js)
+                    );
+                }
+                if self.extends_builtin_error(class_name) {
+                    let message = if ctor.is_none() { host_args(&args_js) } else { String::new() };
+                    instance = format!("__memDispatch.error_super_init({instance}, {message})");
+                }
+                let instance = format!("fromJsValue({instance})");
+                let Some(&ctor_idx) = ctor else {
                     return instance;
                 };
                 let mut call_args = vec![format!("f64ToU64({})", instance)];
-                call_args.extend(args_js.iter().map(|a| format!("f64ToU64({})", a)));
+                let cap_args_appended = if forwarded {
+                    0
+                } else {
+                    call_args.extend(args_js.iter().map(|a| format!("f64ToU64({})", a)));
+                    *cap_args_appended
+                };
                 // Through the callback boundary, which packs a rest parameter's arguments
                 // and pads missing ones to the constructor's arity (excess ones are still
                 // evaluated, and the export ignores them): an exception the constructor raised
@@ -1455,9 +1481,25 @@ impl WasmModuleEmitter {
                     call_args.join(", ")
                 )
             }
+            // A user class has no JS binding: its instances answer through the bridges
+            // the WASM arms in `emit/expr/classes.rs` call.
+            Expr::InstanceOf {
+                expr,
+                ty,
+                ty_expr: Some(ty_expr),
+            } if !matches!(&**ty_expr, Expr::ClassRef(_) | Expr::PropertyGet { .. }) => format!(
+                "fromJsValue(__memDispatch.class_instanceof_value({}, {}))",
+                js_string_literal(ty),
+                host_args(&[self.emit_js_expr(expr, locals), self.emit_js_expr(ty_expr, locals)])
+            ),
+            Expr::InstanceOf { expr, ty, .. } if self.user_classes.contains(ty.as_str()) => format!(
+                "fromJsValue(__memDispatch.class_instanceof(toJsValue({}), {}) === 1)",
+                self.emit_js_expr(expr, locals),
+                js_string_literal(ty)
+            ),
             Expr::InstanceOf { expr, ty, .. } => {
                 let e = self.emit_js_expr(expr, locals);
-                // Use the bridge instanceof check
+                // A host constructor: its name is a global.
                 format!(
                     "(toJsValue({}) instanceof {} ? u64ToF64(TAG_TRUE) : u64ToF64(TAG_FALSE))",
                     e, ty

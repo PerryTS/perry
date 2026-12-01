@@ -1045,17 +1045,43 @@ impl<'a> FuncEmitCtx<'a> {
     }
 }
 
-impl FuncEmitCtx<'_> {
+impl WasmModuleEmitter {
     /// Whether `class_name`'s chain of user classes ends at a built-in Error.
-    fn extends_builtin_error(&self, class_name: &str) -> bool {
+    pub(in crate::emit) fn extends_builtin_error(&self, class_name: &str) -> bool {
         let mut name = class_name;
-        while let Some(parent) = self.emitter.class_parent_map.get(name) {
-            if !self.emitter.user_classes.contains(parent) {
+        while let Some(parent) = self.class_parent_map.get(name) {
+            if !self.user_classes.contains(parent) {
                 return BUILTIN_ERROR_PARENTS.contains(&parent.as_str());
             }
             name = parent;
         }
         false
+    }
+
+    /// The built-in at the end of `class_name`'s chain of user classes, when it is one
+    /// whose instances carry internal state that a plain object lacks.
+    pub(in crate::emit) fn host_base_parent(&self, class_name: &str) -> Option<&'static str> {
+        let mut name = class_name;
+        while let Some(parent) = self.class_parent_map.get(name) {
+            if !self.user_classes.contains(parent) {
+                return HOST_BASE_PARENTS
+                    .iter()
+                    .copied()
+                    .find(|base| *base == parent.as_str());
+            }
+            name = parent;
+        }
+        None
+    }
+}
+
+impl FuncEmitCtx<'_> {
+    fn extends_builtin_error(&self, class_name: &str) -> bool {
+        self.emitter.extends_builtin_error(class_name)
+    }
+
+    fn host_base_parent(&self, class_name: &str) -> Option<&'static str> {
+        self.emitter.host_base_parent(class_name)
     }
 
     /// What `new` on an evaluation of `class_name` does for a built-in parent, as the
@@ -1076,22 +1102,6 @@ impl FuncEmitCtx<'_> {
         }
         let base = host.map_or(Expr::Undefined, |h| Expr::String(h.to_string()));
         (base, f64::from(init))
-    }
-
-    /// The built-in at the end of `class_name`'s chain of user classes, when it is one
-    /// whose instances carry internal state that a plain object lacks.
-    fn host_base_parent(&self, class_name: &str) -> Option<&'static str> {
-        let mut name = class_name;
-        while let Some(parent) = self.emitter.class_parent_map.get(name) {
-            if !self.emitter.user_classes.contains(parent) {
-                return HOST_BASE_PARENTS
-                    .iter()
-                    .copied()
-                    .find(|base| *base == parent.as_str());
-            }
-            name = parent;
-        }
-        None
     }
 
     /// Stack: [instance] -> [instance], with the built-in's constructor applied to
