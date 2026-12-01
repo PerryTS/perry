@@ -288,7 +288,8 @@ unsafe fn keys_in_place(
     // enumerable, present string key: no private, non-enumerable,
     // optional-hole, index, internal or symbol key) in one byte; the rest is
     // this object's.
-    if record.enum_facts() & EF_PLAIN != EF_PLAIN || !table_of_object(obj).is_null() {
+    let facts = record.enum_facts();
+    if facts & EF_PLAIN != EF_PLAIN || !table_of_object(obj).is_null() {
         return None;
     }
     let word = (*obj).parent_class_id;
@@ -301,7 +302,25 @@ unsafe fn keys_in_place(
     if !k0_is_list_in_place(k0, n, true) {
         return None;
     }
-    Some((k0, FACT_SET | (u64::from(n) << 32) | u64::from(word), n))
+    let slots = slots_fact(facts, record);
+    Some((
+        k0,
+        FACT_SET | slots | (u64::from(n) << 32) | u64::from(word),
+        n,
+    ))
+}
+
+/// [`FACT_SLOTS`] for in-place keys of a record with the ENUM facts byte
+/// `facts` (DYNP2 R4): its `EF_SLOTS` (key position `p < n` is inline slot
+/// `p`) and no accessor key, so slot `p` holds key `p`'s value; else 0.
+#[inline(always)]
+fn slots_fact(facts: u8, record: crate::object::shapes::ShapeRecordRef) -> u64 {
+    use crate::object::shapes::shapes_store::EF_SLOTS;
+    if facts & EF_SLOTS != 0 && record.summary() & crate::object::key_attrs::SUMMARY_ACCESSOR == 0 {
+        FACT_SLOTS
+    } else {
+        0
+    }
 }
 
 /// [`keys_in_place`] of a positional record that is not plain (DYNP2 R3):
@@ -353,7 +372,7 @@ unsafe fn keys_in_place_masked(
     *mask_out = mask as i64;
     Some((
         k0,
-        FACT_SET | FACT_MASKED | (u64::from(n) << 32) | u64::from(word),
+        FACT_SET | FACT_MASKED | slots_fact(facts, record) | (u64::from(n) << 32) | u64::from(word),
         n,
     ))
 }
@@ -469,11 +488,16 @@ const FACT_SLOW: u64 = 1 << 62;
 /// [`keys_in_place_masked`]) is set; a clear bit is a key the begin did not
 /// see as own enumerable (never visited). Compiled code takes its inline
 /// layout answer only with bits 61 and 62 clear (its `n` field is bits
-/// 32..60), so a masked fact costs a plain loop nothing; to the runtime it is
+/// 32..59), so a masked fact costs a plain loop nothing; to the runtime it is
 /// a layout fact.
 pub(super) const FACT_MASKED: u64 = 1 << 61;
-/// The bound of a fact's `n` (bits 32..60).
-const FACT_N_LIMIT: u64 = 1 << 29;
+/// Loop fact bit (DYNP2 R4): a layout or masked fact of in-place keys whose
+/// key `i < n` is inline slot `i` while the word is the fact's word, and no
+/// key is an accessor ([`slots_fact`]): compiled code reads `o[k]` of the
+/// loop's own key from that slot. Set only by the begin's in-place paths.
+pub(super) const FACT_SLOTS: u64 = 1 << 60;
+/// The bound of a fact's `n` (bits 32..59).
+const FACT_N_LIMIT: u64 = 1 << 28;
 /// The most keys a masked fact covers: the mask word's low 56 bits; its top
 /// byte is the key list's element offset ([`MASK_OFFSET_SHIFT`]).
 const MASK_KEYS: u32 = 56;
@@ -497,7 +521,8 @@ const fn fact_is_table(fact: u64) -> bool {
 /// - a table: snapshot key `i < n` is the table entry `base + i` (`base` =
 ///   the leading non-string entries); the fact holds `base`.
 ///
-/// Bits: [`FACT_SET`], [`FACT_SLOW`] (table), [`FACT_MASKED`], `n` in 32..60,
+/// Bits: [`FACT_SET`], [`FACT_SLOW`] (table), [`FACT_MASKED`], [`FACT_SLOTS`],
+/// `n` in 32..59,
 /// word or base in 0..32.
 /// 0 when nothing is answered (the complete `in` runs per key).
 ///
