@@ -746,24 +746,6 @@ pub(crate) fn lower(
                 Ok(i32_bool_to_nanbox(blk, &i32_v))
             })
         }
-        // #7621: both operands go to the runtime NaN-BOXED. Unboxing them here
-        // would mean two `js_path_arg_header` calls, and the first one
-        // ALLOCATES for an SSO operand — a collection point with the second
-        // operand still live in a bare register. This API cannot close that
-        // window (`with_operands_rooted` yields registers, not slots, and
-        // `RootedSlot` has no `read` by design), so the pair is unboxed inside
-        // one runtime call that roots across its own materialisation.
-        Expr::PathResolveJoin(a, b) => rooting::with_operands_rooted(ctx, &[a, b], |ctx, vals| {
-            let a_box = vals[0].clone();
-            let b_box = vals[1].clone();
-            let blk = ctx.block();
-            let result = blk.call(
-                I64,
-                "js_path_resolve_join_value",
-                &[(DOUBLE, &a_box), (DOUBLE, &b_box)],
-            );
-            Ok(nanbox_string_inline(blk, &result))
-        }),
         Expr::ProcessVersion => {
             let blk = ctx.block();
             let handle = blk.call(I64, "js_process_version", &[]);

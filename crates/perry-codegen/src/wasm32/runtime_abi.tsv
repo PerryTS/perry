@@ -2955,9 +2955,7 @@ js_path_normalize	ptr	ptr
 js_path_parse	ptr	ptr
 js_path_relative	ptr	ptr,ptr
 js_path_relative_checked	ptr	f64,f64
-js_path_resolve	ptr	ptr
-js_path_resolve_join	ptr	ptr,ptr
-js_path_resolve_join_value	ptr	f64,f64
+js_path_resolve_values	ptr	ptr,i32u
 js_path_sep_get	ptr	
 js_path_to_namespaced_path	ptr	ptr
 js_path_to_namespaced_path_value	f64	f64
@@ -2976,9 +2974,7 @@ js_path_win32_normalize	ptr	ptr
 js_path_win32_parse	ptr	ptr
 js_path_win32_relative	ptr	ptr,ptr
 js_path_win32_relative_checked	ptr	f64,f64
-js_path_win32_resolve	ptr	ptr
-js_path_win32_resolve_join	ptr	ptr,ptr
-js_path_win32_resolve_join_value	ptr	f64,f64
+js_path_win32_resolve_values	ptr	ptr,i32u
 js_path_win32_sep_get	ptr	
 js_path_win32_to_namespaced_path	ptr	ptr
 js_path_win32_to_namespaced_path_value	f64	f64

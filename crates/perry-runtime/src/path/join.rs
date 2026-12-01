@@ -33,7 +33,7 @@ fn arg_len(value: f64) -> usize {
 
 /// Node's `normalizeString` for `/`, fed one segment at a time. `out[..len]`
 /// is `res`; `last_seg` is `lastSegmentLength`.
-struct Normalizer<'o> {
+pub(super) struct Normalizer<'o> {
     out: &'o mut [u8],
     start: usize,
     len: usize,
@@ -41,7 +41,30 @@ struct Normalizer<'o> {
     allow_above_root: bool,
 }
 
-impl Normalizer<'_> {
+impl<'o> Normalizer<'o> {
+    /// Write from `out[start..]`, after a root already in `out[..start]`.
+    pub(super) fn new(out: &'o mut [u8], start: usize, allow_above_root: bool) -> Self {
+        Normalizer {
+            out,
+            start,
+            len: start,
+            last_seg: 0,
+            allow_above_root,
+        }
+    }
+
+    /// Feed every segment of `path`, split at `is_sep`.
+    pub(super) fn path(&mut self, path: &[u8], is_sep: impl Fn(u8) -> bool) {
+        for seg in path.split(|&c| is_sep(c)) {
+            self.segment(seg);
+        }
+    }
+
+    /// The bytes of `out` written so far, the root included.
+    pub(super) fn len(&self) -> usize {
+        self.len
+    }
+
     fn res(&self) -> &[u8] {
         &self.out[self.start..self.len]
     }
@@ -100,19 +123,9 @@ fn posix_join_into(args: &[f64], out: &mut [u8]) -> usize {
     if is_absolute {
         out[0] = b'/';
     }
-    let mut norm = Normalizer {
-        out,
-        start,
-        len: start,
-        last_seg: 0,
-        allow_above_root: !is_absolute,
-    };
+    let mut norm = Normalizer::new(out, start, !is_absolute);
     for &v in &args[first..=last] {
-        with_string_value_bytes(v, |bytes| {
-            for seg in bytes.split(|&c| c == b'/') {
-                norm.segment(seg);
-            }
-        });
+        with_string_value_bytes(v, |bytes| norm.path(bytes, |c| c == b'/'));
     }
     let mut len = norm.len;
     let out = norm.out;
@@ -133,7 +146,7 @@ fn posix_join_into(args: &[f64], out: &mut [u8]) -> usize {
 
 /// Run `f` over an output buffer of `cap` bytes and make the JS string of the
 /// prefix it reports.
-fn with_out(cap: usize, f: impl FnOnce(&mut [u8]) -> usize) -> *mut StringHeader {
+pub(super) fn with_out(cap: usize, f: impl FnOnce(&mut [u8]) -> usize) -> *mut StringHeader {
     if cap <= STACK_OUT {
         let mut buf = [0u8; STACK_OUT];
         let n = f(&mut buf[..cap]);
@@ -177,7 +190,7 @@ fn is_windows_reserved_name(part: &[u8], colon: usize) -> bool {
     )
 }
 
-fn is_win32_sep(c: u8) -> bool {
+pub(super) fn is_win32_sep(c: u8) -> bool {
     c == b'/' || c == b'\\'
 }
 
@@ -249,7 +262,7 @@ pub(crate) fn join_values(args: &[f64]) -> *mut StringHeader {
 
 /// # Safety
 /// `args` points to `n` NaN-boxed values.
-unsafe fn args_slice<'a>(args: *const f64, n: u32) -> &'a [f64] {
+pub(super) unsafe fn args_slice<'a>(args: *const f64, n: u32) -> &'a [f64] {
     if n == 0 || args.is_null() {
         &[]
     } else {
