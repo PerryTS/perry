@@ -321,6 +321,7 @@ unsafe fn finalize_once_with(handle: *mut NativeHandleHeader, account: bool) -> 
 /// A drop the host collector's finalizer owes but may not run in place: the
 /// cell's finalizer and its resource. The resource is a separate native
 /// allocation, never the cell, so it outlives the reclaimed cell.
+#[cfg(feature = "external-gc")]
 struct OwedRelease {
     finalizer: NativeHandleFinalizer,
     resource: *mut c_void,
@@ -328,8 +329,10 @@ struct OwedRelease {
 
 /// This thread's owed drops, oldest first. Thread exit runs what is left,
 /// as the arena's teardown walk does for its own cells.
+#[cfg(feature = "external-gc")]
 struct DeferredReleases(std::cell::RefCell<std::collections::VecDeque<OwedRelease>>);
 
+#[cfg(feature = "external-gc")]
 impl Drop for DeferredReleases {
     fn drop(&mut self) {
         for owed in self.0.get_mut().drain(..) {
@@ -338,6 +341,7 @@ impl Drop for DeferredReleases {
     }
 }
 
+#[cfg(feature = "external-gc")]
 crate::perry_thread_local! {
     static DEFERRED_RELEASES: DeferredReleases =
         DeferredReleases(std::cell::RefCell::new(std::collections::VecDeque::new()));
@@ -349,6 +353,7 @@ crate::perry_thread_local! {
 /// finalized and its external bytes released now; the drop is queued and the
 /// existing safepoint-pending word armed, so the next precise safepoint (an
 /// armed loop poll or a runtime poll) runs it, outside every region.
+#[cfg(feature = "external-gc")]
 pub(crate) unsafe fn defer_native_handle_release_for_gc(handle: *mut NativeHandleHeader) {
     let _ = release_once_with(handle, true, |finalizer, resource| {
         DEFERRED_RELEASES.with(|queue| {
@@ -365,6 +370,7 @@ pub(crate) unsafe fn defer_native_handle_release_for_gc(handle: *mut NativeHandl
 /// where collection is allowed (`gc::external::host_precise_safepoint`), never
 /// inside a no-collect region. A drop may allocate and so queue more; the loop
 /// runs those too. True when anything ran.
+#[cfg(feature = "external-gc")]
 pub(crate) fn drain_deferred_releases() -> bool {
     let mut ran = false;
     loop {
@@ -377,7 +383,7 @@ pub(crate) fn drain_deferred_releases() -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "external-gc"))]
 pub(crate) fn deferred_release_count() -> usize {
     DEFERRED_RELEASES.with(|queue| queue.0.borrow().len())
 }
