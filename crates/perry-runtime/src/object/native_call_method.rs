@@ -1403,17 +1403,54 @@ unsafe fn native_call_method_tower_keyed(
     }
 
     #[cfg(feature = "native-host-objects")]
-    if crate::gc::host_active()
-        && super::global_this::host_error_intrinsics::owned_error(object()).is_some()
-    {
-        let method = root_scope.root_nanbox_f64(
-            super::global_this::host_error_intrinsics::property(object(), method_name),
-        );
-        let args = refreshed_args();
-        return match super::host_global::invoke_function(method.get_nanbox_f64(), object(), &args) {
-            Ok(value) => value,
-            Err(reason) => crate::exception::throw_open(reason),
-        };
+    if crate::gc::host_active() {
+        if super::global_this::host_collection_intrinsics::family(object()).is_some()
+            || super::global_this::host_binary_intrinsics::family(object()).is_some()
+        {
+            let key = root_scope.root_nanbox_f64(crate::value::js_nanbox_string(
+                crate::string::js_string_from_bytes(method_name.as_ptr(), method_name.len() as u32)
+                    as i64,
+            ));
+            let method = root_scope.root_nanbox_f64(
+                super::global_this::host_collection_intrinsics::get_property(
+                    object(),
+                    key.get_nanbox_f64(),
+                    object(),
+                )
+                .or_else(|| {
+                    super::global_this::host_binary_intrinsics::get_property(
+                        object(),
+                        key.get_nanbox_f64(),
+                        object(),
+                    )
+                })
+                .expect("Native owned property route"),
+            );
+            let args = refreshed_args();
+            let _boundary = super::prototype_chain::UserCodeResolutionBoundary::enter();
+            return match super::host_global::invoke_function(
+                method.get_nanbox_f64(),
+                object(),
+                &args,
+            ) {
+                Ok(value) => value,
+                Err(reason) => crate::exception::throw_open(reason),
+            };
+        }
+        if super::global_this::host_error_intrinsics::owned_error(object()).is_some() {
+            let method = root_scope.root_nanbox_f64(
+                super::global_this::host_error_intrinsics::property(object(), method_name),
+            );
+            let args = refreshed_args();
+            return match super::host_global::invoke_function(
+                method.get_nanbox_f64(),
+                object(),
+                &args,
+            ) {
+                Ok(value) => value,
+                Err(reason) => crate::exception::throw_open(reason),
+            };
+        }
     }
 
     // An explicit `Object.setPrototypeOf(instance, proto)` replaces the

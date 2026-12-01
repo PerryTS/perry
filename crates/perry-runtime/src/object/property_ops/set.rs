@@ -358,7 +358,9 @@ pub(crate) fn property_key_to_rust_string(value: f64) -> Option<String> {
 
 pub(crate) fn own_set_descriptor(target: f64, key: f64) -> Option<OwnSetDescriptor> {
     #[cfg(feature = "native-host-objects")]
-    if crate::object::perry_host_object_is_v1(target.to_bits()) {
+    if crate::object::perry_host_object_is_v1(target.to_bits())
+        || crate::object::global_this::host_collection_intrinsics::family(target).is_some()
+    {
         let scope = crate::gc::RuntimeHandleScope::new();
         let target = scope.root_nanbox_f64(target);
         let key = scope.root_nanbox_f64(key);
@@ -727,14 +729,26 @@ pub(crate) fn prototype_of_for_set(value: f64) -> Option<f64> {
             .then_some(prototype);
     }
     #[cfg(feature = "native-host-objects")]
-    if crate::gc::host_active()
-        && crate::object::global_this::host_error_intrinsics::owned_error(value).is_some()
-    {
-        let prototype = crate::object::global_this::host_error_intrinsics::prototype_of(value)
-            .unwrap_or_else(|| {
-                crate::object::throw_object_type_error(b"Error lacks its creation-realm prototype")
-            });
-        return (prototype.to_bits() != TAG_NULL).then_some(prototype);
+    if crate::gc::host_active() {
+        if crate::object::global_this::host_collection_intrinsics::family(value).is_some() {
+            let prototype =
+                crate::object::global_this::host_collection_intrinsics::prototype_of(value)
+                    .unwrap_or_else(|| {
+                        crate::object::throw_object_type_error(
+                            b"Collection lacks its creation-realm prototype",
+                        )
+                    });
+            return (prototype.to_bits() != TAG_NULL).then_some(prototype);
+        }
+        if crate::object::global_this::host_error_intrinsics::owned_error(value).is_some() {
+            let prototype = crate::object::global_this::host_error_intrinsics::prototype_of(value)
+                .unwrap_or_else(|| {
+                    crate::object::throw_object_type_error(
+                        b"Error lacks its creation-realm prototype",
+                    )
+                });
+            return (prototype.to_bits() != TAG_NULL).then_some(prototype);
+        }
     }
     // A tagged Proxy receiver must dispatch before an ObjectHeader read.
     // Its own target/handler fields provide the prototype operation.
@@ -972,10 +986,12 @@ pub(crate) fn create_or_update_receiver_property(receiver: f64, key: f64, value:
     if !reflect_value_is_object(receiver) {
         return false;
     }
-    // Receiver.[[DefineOwnProperty]] on a native Error cell (never its [[Set]]).
+    // Receiver.[[DefineOwnProperty]] on a native Error or collection cell
+    // (never its [[Set]]).
     #[cfg(feature = "native-host-objects")]
     if crate::gc::host_active()
-        && crate::object::global_this::host_error_intrinsics::owned_error(receiver).is_some()
+        && (crate::object::global_this::host_error_intrinsics::owned_error(receiver).is_some()
+            || crate::object::global_this::host_collection_intrinsics::family(receiver).is_some())
     {
         let scope = crate::gc::RuntimeHandleScope::new();
         let receiver = scope.root_nanbox_f64(receiver);

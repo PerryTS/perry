@@ -57,6 +57,32 @@ fn proxy_receiver_get(raw_addr: u64, key: *const crate::StringHeader) -> Option<
     Some(JSValue::from_bits(v.to_bits()))
 }
 
+/// A collection's named properties belong to its object/prototype graph, not
+/// its entry store. Reached only after the shape data probe declined (a Map,
+/// Set or byte cell has no ordinary layout word), before the legacy Map/Set
+/// shortcuts of the generic read.
+#[cfg(feature = "native-host-objects")]
+#[cold]
+#[inline(never)]
+fn native_collection_get_by_name(
+    obj: *const ObjectHeader,
+    key: *const crate::StringHeader,
+) -> Option<JSValue> {
+    let bits = obj as u64;
+    if key.is_null() || !matches!(bits >> 48, 0 | 0x7ffd) {
+        return None;
+    }
+    let receiver = crate::value::js_nanbox_pointer((bits & crate::value::POINTER_MASK) as i64);
+    let key = crate::value::js_nanbox_string(key as i64);
+    crate::object::global_this::host_collection_intrinsics::get_property(receiver, key, receiver)
+        .or_else(|| {
+            crate::object::global_this::host_binary_intrinsics::get_property(
+                receiver, key, receiver,
+            )
+        })
+        .map(|value| JSValue::from_bits(value.to_bits()))
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_field_by_name(
     obj: *const ObjectHeader,
@@ -546,6 +572,10 @@ fn get_field_by_name_past_data_probe(
     obj: *const ObjectHeader,
     key: *const crate::StringHeader,
 ) -> JSValue {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = native_collection_get_by_name(obj, key) {
+        return value;
+    }
     // Guard hoisted to the call site: an ordinary key is rejected on a length
     // compare and one byte here, so the overwhelmingly common property read
     // makes no call into the private-member path at all.

@@ -205,6 +205,18 @@ pub extern "C" fn js_object_get_prototype_of(obj_value: f64) -> f64 {
         && obj_value.to_bits() & crate::value::TAG_MASK == crate::value::POINTER_TAG
     {
         let raw = (obj_value.to_bits() & crate::value::POINTER_MASK) as usize;
+        if crate::object::global_this::host_binary_intrinsics::family(obj_value).is_some() {
+            return crate::object::global_this::host_binary_intrinsics::prototype_of(obj_value)
+                .unwrap_or_else(|| {
+                    throw_object_type_error(b"Binary value lacks its creation-realm prototype")
+                });
+        }
+        if crate::object::global_this::host_collection_intrinsics::family(obj_value).is_some() {
+            return crate::object::global_this::host_collection_intrinsics::prototype_of(obj_value)
+                .unwrap_or_else(|| {
+                    throw_object_type_error(b"Collection lacks its creation-realm prototype")
+                });
+        }
         if crate::object::global_this::host_error_intrinsics::owned_error(obj_value).is_some() {
             return crate::object::global_this::host_error_intrinsics::prototype_of(obj_value).unwrap_or_else(|| {
                 throw_object_type_error(b"Error lacks its creation-realm prototype")

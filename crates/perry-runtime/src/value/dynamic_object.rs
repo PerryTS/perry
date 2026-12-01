@@ -369,26 +369,45 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
         .unwrap();
     }
     #[cfg(feature = "native-host-objects")]
-    if crate::gc::host_active()
-        && crate::object::global_this::host_error_intrinsics::owned_error(obj_value).is_some()
-    {
-        assert!(!property_name_ptr.is_null() || property_name_len == 0);
-        let name = if property_name_len == 0 {
-            &[][..]
-        } else {
-            std::slice::from_raw_parts(property_name_ptr.cast::<u8>(), property_name_len)
-        };
-        let scope = crate::gc::RuntimeHandleScope::new();
-        let object = scope.root_nanbox_f64(obj_value);
-        let key = scope.root_nanbox_f64(crate::value::js_nanbox_string(
-            crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32) as i64,
-        ));
-        return crate::object::global_this::host_error_intrinsics::get_property(
-            object.get_nanbox_f64(),
-            key.get_nanbox_f64(),
-            object.get_nanbox_f64(),
-        )
-        .expect("native Error dynamic Get");
+    if crate::gc::host_active() {
+        if crate::object::global_this::host_collection_intrinsics::family(obj_value).is_some() {
+            assert!(!property_name_ptr.is_null() || property_name_len == 0);
+            let name = if property_name_len == 0 {
+                &[][..]
+            } else {
+                std::slice::from_raw_parts(property_name_ptr.cast::<u8>(), property_name_len)
+            };
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let object = scope.root_nanbox_f64(obj_value);
+            let key = scope.root_nanbox_f64(crate::value::js_nanbox_string(
+                crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32) as i64,
+            ));
+            return crate::object::global_this::host_collection_intrinsics::get_property(
+                object.get_nanbox_f64(),
+                key.get_nanbox_f64(),
+                object.get_nanbox_f64(),
+            )
+            .expect("Native collection dynamic property route");
+        }
+        if crate::object::global_this::host_error_intrinsics::owned_error(obj_value).is_some() {
+            assert!(!property_name_ptr.is_null() || property_name_len == 0);
+            let name = if property_name_len == 0 {
+                &[][..]
+            } else {
+                std::slice::from_raw_parts(property_name_ptr.cast::<u8>(), property_name_len)
+            };
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let object = scope.root_nanbox_f64(obj_value);
+            let key = scope.root_nanbox_f64(crate::value::js_nanbox_string(
+                crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32) as i64,
+            ));
+            return crate::object::global_this::host_error_intrinsics::get_property(
+                object.get_nanbox_f64(),
+                key.get_nanbox_f64(),
+                object.get_nanbox_f64(),
+            )
+            .expect("native Error dynamic Get");
+        }
     }
     if !property_name_ptr.is_null() && property_name_len != 0 {
         let name = std::slice::from_raw_parts(property_name_ptr as *const u8, property_name_len);
