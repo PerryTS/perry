@@ -334,6 +334,13 @@ pub(crate) unsafe fn publish_word(
     publish_word_slow(obj, previous, id, prototype)
 }
 
+/// [`publish_key_add_word`]'s immutable admission for a key spelled `bytes`
+/// (a key-add edge computes it once): true proves the add only carries the
+/// bit for a receiver of that bucket (`any_member`).
+pub(crate) fn key_add_mask_rejects(bytes: &[u8], any_member: bool) -> bool {
+    names().is_none_or(|names| !mask_admits(names, bytes, any_member))
+}
+
 /// [`publish_word`] for an append of exactly `key` (the producer's transition
 /// is keyed on it): admission tests that key, nothing is re-derived.
 #[inline(always)]

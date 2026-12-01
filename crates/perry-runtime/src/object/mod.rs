@@ -299,6 +299,7 @@ mod function_family_birth;
 pub mod layout_desc;
 pub(crate) mod native_instance_layout;
 pub(crate) use shapes::layout_probe;
+pub(crate) use shapes::shapes_store::key_add_edge;
 #[cfg(test)]
 mod layout_desc_tests;
 pub mod runtime_layouts;
@@ -1556,6 +1557,7 @@ fn transition_cache_insert(
     if target_len != 0 {
         shape_carriers::note_shape_id(target_shape_id);
         shapes::note_last_key_parent(target_shape_id, prev_shape_id);
+        unsafe { key_add_edge::publish(prev_shape_id, interned_key, target_shape_id) };
     }
     if !array_tail_owner.is_null() {
         array_tail_transition::record_numeric_tail_transition(
