@@ -912,7 +912,7 @@ pub(super) unsafe fn jwk_import_key_bytes(
         let d = jwk_uint_field(obj_bits, b"d")?;
         let p = jwk_uint_field(obj_bits, b"p")?;
         let q = jwk_uint_field(obj_bits, b"q")?;
-        let private_key = RsaPrivateKey::from_components(n, e, d, vec![p, q]).ok()?;
+        let private_key = rsa_private_key_from_components(&n, &e, &d, &[&p, &q])?;
         let der = private_key.to_pkcs8_der().ok()?;
         Some(der.as_bytes().to_vec())
     } else {
@@ -934,42 +934,27 @@ pub(super) unsafe fn rsa_jwk_export_object(
         }
         set_object_string_field(obj, b"kty", "RSA");
         set_object_string_field(obj, b"alg", rsa_jwk_alg(mat.algo, mat.hash));
-        set_object_string_field(obj, b"n", &b64u_uint(public_key.n()));
-        set_object_string_field(obj, b"e", &b64u_uint(public_key.e()));
+        set_object_string_field(obj, b"n", &b64u_uint(&rsa_n(&public_key)));
+        set_object_string_field(obj, b"e", &b64u_uint(&rsa_e(&public_key)));
         return Some(obj);
     }
 
     let private_key = RsaPrivateKey::from_pkcs8_der(key_bytes).ok()?;
-    let primes = private_key.primes();
-    if primes.len() < 2 {
-        return None;
-    }
-    let p = &primes[0];
-    let q = &primes[1];
-    let one = RsaBigUint::from(1u8);
-    let dp = private_key
-        .dp()
-        .cloned()
-        .unwrap_or_else(|| private_key.d() % (p - &one));
-    let dq = private_key
-        .dq()
-        .cloned()
-        .unwrap_or_else(|| private_key.d() % (q - &one));
-    let qi = private_key.qinv()?.to_biguint()?;
+    let parts = crate::crypto::util::rsa_private_jwk_parts(&private_key)?;
     let obj = js_object_alloc(0, 10);
     if obj.is_null() {
         return None;
     }
     set_object_string_field(obj, b"kty", "RSA");
     set_object_string_field(obj, b"alg", rsa_jwk_alg(mat.algo, mat.hash));
-    set_object_string_field(obj, b"n", &b64u_uint(private_key.n()));
-    set_object_string_field(obj, b"e", &b64u_uint(private_key.e()));
-    set_object_string_field(obj, b"d", &b64u_uint(private_key.d()));
-    set_object_string_field(obj, b"p", &b64u_uint(p));
-    set_object_string_field(obj, b"q", &b64u_uint(q));
-    set_object_string_field(obj, b"dp", &b64u_uint(&dp));
-    set_object_string_field(obj, b"dq", &b64u_uint(&dq));
-    set_object_string_field(obj, b"qi", &b64u_uint(&qi));
+    set_object_string_field(obj, b"n", &b64u_uint(&rsa_n(&private_key)));
+    set_object_string_field(obj, b"e", &b64u_uint(&rsa_e(&private_key)));
+    set_object_string_field(obj, b"d", &b64u_uint(&parts.d));
+    set_object_string_field(obj, b"p", &b64u_uint(&parts.p));
+    set_object_string_field(obj, b"q", &b64u_uint(&parts.q));
+    set_object_string_field(obj, b"dp", &b64u_uint(&parts.dp));
+    set_object_string_field(obj, b"dq", &b64u_uint(&parts.dq));
+    set_object_string_field(obj, b"qi", &b64u_uint(&parts.qi));
     Some(obj)
 }
 

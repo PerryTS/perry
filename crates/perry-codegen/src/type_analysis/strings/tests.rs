@@ -47,6 +47,12 @@ fn rec_alias() -> HashMap<String, Type> {
 /// `function probe(r: Rec): string { return "t:" + r.<property>; }`
 fn concat_probe_ir(property: &str) -> String {
     let module = Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: "alias_string_concat.ts".to_string(),
         imports: Vec::new(),

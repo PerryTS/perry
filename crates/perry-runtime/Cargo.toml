@@ -21,6 +21,10 @@ crate-type = ["rlib"]
 # runtime without a compiled program. Enable ONLY from [dev-dependencies];
 # the realm link-graph gate asserts a release program never carries them.
 test-layout-descriptors = []
+# Experimental host-owned ordinary-value foundation; explicit install opt-in.
+external-gc = []
+# Explicit renderer native exotic objects on the shared host heap.
+native-host-objects = ["external-gc"]
 # Phase A acceptance census and fault hooks. Scalar counts only; compiled out
 # of shipped builds. Ext-net's dev dependency enables the binding witnesses.
 native-payload-test-census = []
@@ -314,7 +318,7 @@ ahash = "0.8.12"
 perex = { workspace = true, optional = true }
 # Taffy — flexbox / grid layout engine for the perry/tui module
 # (#358 Phase 3). Same crate Bevy and Dioxus use; pure Rust, no FFI.
-taffy = { version = "0.15", default-features = false, features = ["std", "flexbox", "taffy_tree"] }
+taffy = { version = "0.16", default-features = false, features = ["std", "flexbox", "taffy_tree"] }
 miniz_oxide = "=0.9.1"
 itoa.workspace = true
 ryu.workspace = true
@@ -470,7 +474,7 @@ windows-sys = { version = "0.61", features = [
 # too, and gating the dependency more narrowly than the code silently drops
 # those targets into the no-section stub — i.e. a collector with no roots.
 [target.'cfg(target_vendor = "apple")'.dependencies]
-mach2 = "0.6"
+mach2 = "0.7"
 
 # build.rs auto-generates no-op `perry_ui_*` FFI stubs for the harmonyos
 # build (cfg(feature = "ohos-napi")) by reading the dispatch tables here.

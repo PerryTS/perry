@@ -81,6 +81,7 @@ fn test_create_require_local_keeps_the_native_namespace_fast_path() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 /// Bun exposes a synchronous module loader as `import.meta.require`.  It must
 /// share Perry's synchronous dynamic-require path; the generic import.meta
 /// member lowering intentionally maps unknown properties to `undefined`.

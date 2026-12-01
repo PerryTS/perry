@@ -143,6 +143,7 @@ fn imported_buffer_statics_with_spread_reach_the_generic_tail() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn global_buffer_and_uint8array_statics_with_spread_decline() {
     for src in [
@@ -251,6 +252,7 @@ fn bucket_backed_sub_namespaces_are_diverted() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn non_module_spread_intrinsics_are_untouched() {
     // `Math` / `Object` / array receivers are not node-core modules, so their
@@ -262,6 +264,7 @@ fn non_module_spread_intrinsics_are_untouched() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn mixed_fixed_and_spread_math_calls_keep_the_spread_marker() {
     for src in [
@@ -292,6 +295,7 @@ fn mixed_fixed_and_spread_math_calls_keep_the_spread_marker() {
 // `Array.of(...)`, `parseInt(...)` and the rest of those arms.
 // Behaviour against node: `tests/parity/language/spread/test_gap_builtin_static_spread_args.ts`.
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn object_assign_with_spread_declines_the_static_fast_path() {
     let h = hir(r#"
@@ -306,6 +310,7 @@ fn object_assign_with_spread_declines_the_static_fast_path() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn object_assign_without_spread_keeps_the_static_fast_path() {
     let h = hir("const t: any = {}; console.log(Object.assign(t, { x: 1 }, { y: 2 }));");
@@ -315,6 +320,7 @@ fn object_assign_without_spread_keeps_the_static_fast_path() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn builtin_statics_with_spread_decline_their_fast_paths() {
     for (src, folded) in [
@@ -359,6 +365,7 @@ fn builtin_statics_with_spread_decline_their_fast_paths() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn builtin_statics_without_spread_keep_their_fast_paths() {
     for (src, folded) in [
@@ -383,6 +390,7 @@ fn builtin_statics_without_spread_keep_their_fast_paths() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn builtin_static_spread_call_keeps_its_namespace_receiver() {
     // The collapsed static surface `PropertyGet { GlobalGet(0), "stringify" }`
@@ -402,6 +410,7 @@ fn builtin_static_spread_call_keeps_its_namespace_receiver() {
 // coerced / described the array itself. Behaviour against node:
 // `tests/parity/language/spread/test_gap_builtin_ctor_spread_args.ts`.
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn builtin_constructors_with_spread_construct_the_global_by_value() {
     for name in [
@@ -440,6 +449,7 @@ fn builtin_constructors_with_spread_construct_the_global_by_value() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn builtin_constructors_without_spread_keep_their_lowering() {
     for (src, folded) in [
@@ -491,6 +501,7 @@ fn imported_builtin_constructor_names_do_not_reach_the_global() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn bigint_and_symbol_with_spread_read_the_expanded_first_argument() {
     for (src, call) in [
@@ -512,6 +523,7 @@ fn bigint_and_symbol_with_spread_read_the_expanded_first_argument() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn bigint_and_symbol_without_spread_keep_their_lowering() {
     let h = hir("const a: any = 42; console.log(BigInt(a), Symbol(\"d\"));");
@@ -520,6 +532,7 @@ fn bigint_and_symbol_without_spread_keep_their_lowering() {
     assert!(!h.contains("ArraySpread"), "{h}");
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn more_builtin_statics_with_spread_decline_their_fast_paths() {
     for (src, folded) in [
@@ -564,6 +577,7 @@ fn more_builtin_statics_with_spread_decline_their_fast_paths() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn more_builtin_statics_without_spread_keep_their_fast_paths() {
     for (src, folded) in [

@@ -30,6 +30,8 @@ mod exotic_view;
 /// buffers with no integer-indexed own properties.
 #[cfg(test)]
 mod exotic_view_tests;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod external;
 mod from;
 pub(crate) mod header;
 /// #10694: the brand is the cell's GC type byte.

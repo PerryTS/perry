@@ -214,15 +214,21 @@ pub fn native_construct_fold(module: &str, method: &str) -> bool {
     )
 }
 
-/// The realm constructor `C` when `NativeMethodCall { module, object: None,
-/// method }` is the HIR's fold of the static call `C.<method>(..args)`:
-/// `URL.createObjectURL(blob)` lowers to `{ module: "url", method:
-/// "createObjectURL" }` (expr_call/module_static.rs). Codegen calls the
-/// static's runtime function directly, whatever the program stored under the
-/// name, and wpfacts models the node as a call of the static `C.<method>`.
-pub fn native_static_fold(module: &str, method: &str) -> Option<&'static str> {
+/// The realm constructor `C` and the key `k` of its static when
+/// `NativeMethodCall { module, object: None, method }` is the HIR's fold of
+/// the static call `C.k(..args)`: `URL.createObjectURL(blob)` lowers to
+/// `{ module: "url", method: "createObjectURL" }`, `Response.json(data,
+/// init)` (or `json(..)` of `const { json } = Response`) to `{ module:
+/// "fetch", method: "static_json" }` (expr_call/module_static.rs,
+/// post_args_dispatch.rs). Codegen calls the static's runtime function
+/// directly, whatever the program stored under the name, and wpfacts models
+/// the node as a call of the static `C.k`.
+pub fn native_static_fold(module: &str, method: &str) -> Option<(&'static str, &'static str)> {
     match (module, method) {
-        ("url", "createObjectURL") => Some("URL"),
+        ("url", "createObjectURL") => Some(("URL", "createObjectURL")),
+        ("fetch", "static_json") => Some(("Response", "json")),
+        ("fetch", "static_redirect") => Some(("Response", "redirect")),
+        ("fetch", "static_error") => Some(("Response", "error")),
         _ => None,
     }
 }

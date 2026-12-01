@@ -121,7 +121,7 @@ fn fixture() -> Module {
         .classes
         .push(class(2, "Registry", vec![], vec![read]));
     module.init.extend([
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 10,
             name: "registry".to_string(),
@@ -136,7 +136,7 @@ fn fixture() -> Module {
                 cap_args_appended: 0,
             }),
         },
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 11,
             name: "entity".to_string(),

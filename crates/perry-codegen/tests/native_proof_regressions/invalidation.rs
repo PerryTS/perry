@@ -529,7 +529,7 @@ fn inclusive_array_length_write_uses_extension_capable_index_set_path() {
 }
 
 fn array_alias_let(id: u32, name: &str, source_id: u32) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),
@@ -824,7 +824,7 @@ fn guarded_put_value_store_loop_accepts_conservative_preloop_call_hazard() {
 #[test]
 fn mixed_layout_numeric_window_loop_uses_transactional_bulk_helper() {
     let body = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1,
             name: "arr".to_string(),
@@ -863,7 +863,7 @@ fn mixed_layout_numeric_window_loop_uses_transactional_bulk_helper() {
 #[test]
 fn mixed_layout_numeric_window_accepts_runtime_validated_start_expression() {
     let body = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1,
             name: "arr".to_string(),
@@ -871,7 +871,7 @@ fn mixed_layout_numeric_window_accepts_runtime_validated_start_expression() {
             mutable: true,
             init: Some(Expr::Array(vec![int(1), int(2), int(3)], None)),
         },
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 2,
             name: "offset".to_string(),
@@ -991,7 +991,7 @@ fn local_array_alias_length_set_blocks_length_and_bounds_proofs() {
 fn indirect_array_alias_from_container_blocks_length_and_bounds_proofs() {
     let body = vec![
         number_array_let(1, "arr", vec![0, 0, 0]),
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 5,
             name: "box".to_string(),
@@ -1003,7 +1003,7 @@ fn indirect_array_alias_from_container_blocks_length_and_bounds_proofs() {
             2,
             length(1),
             vec![
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 6,
                     name: "alias".to_string(),

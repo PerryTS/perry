@@ -24,7 +24,7 @@ fn native_step_output_is_an_unknown_value_rooted_before_the_body() {
                 Expr::LocalSet(3, Box::new(marker)),
             ],
         };
-        let let_any = |id| Stmt::Let {
+        let let_any = |id| Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: format!("step_{id}"),

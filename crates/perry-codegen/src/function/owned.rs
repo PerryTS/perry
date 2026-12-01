@@ -73,6 +73,8 @@ impl LlFunction {
             personality,
 
             blocks,
+            spooled_body,
+            spool_finalizing,
             block_counter,
             reg_counter,
             fp_flags,
@@ -93,6 +95,11 @@ impl LlFunction {
             pre_return_void_calls,
             entry_tls_addresses,
         } = self;
+        // A worker module has no function spool: the owning module releases
+        // its bodies after the merge, and re-installs its own finalizing
+        // phase in `LlModule::add_outlined_helper`.
+        assert!(spooled_body.is_none(), "worker function was spooled");
+        drop(spool_finalizing);
         let blocks = blocks
             .into_iter()
             .map(LlBlock::into_owned)
@@ -219,6 +226,8 @@ impl OwnedFunction {
             personality,
 
             blocks,
+            spooled_body: None,
+            spool_finalizing: Rc::new(std::cell::Cell::new(false)),
             block_counter,
             reg_counter,
             fp_flags,

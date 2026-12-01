@@ -218,11 +218,29 @@ impl<'a> Gen<'a> {
                 } else {
                     // A key built from literal parts writes only names
                     // matching them (`Model::key_shape`).
-                    let key = match self.key_of(fx.module, index) {
-                        Key::Any(_) => Key::Any(self.key_shape(fx.module, index)),
-                        k => k,
+                    let (key, widen) = match self.key_of(fx.module, index) {
+                        Key::Any(_) => {
+                            let (s, w) = self.store_key_shape(fx.module, index);
+                            (Key::Any(s), w)
+                        }
+                        k => (k, None),
                     };
                     let site = self.store_elem(fx, e, o, key, i, v, "[]=");
+                    // Rule SF-PAIR: what a replaced `Symbol.for` returns
+                    // stores under any key.
+                    if let Some(w) = widen {
+                        let shape = self.m.key_shape(None);
+                        self.m.cons(
+                            w,
+                            Cons::StoreIndexed {
+                                o,
+                                src: v,
+                                site,
+                                shape,
+                                region: self.region(),
+                            },
+                        );
+                    }
                     self.in_bounds_site(fx, e, o, key, site);
                 }
                 let key = match index.as_ref() {

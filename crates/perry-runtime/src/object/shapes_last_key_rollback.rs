@@ -2,10 +2,18 @@
 //! A last-key delete reinstalls the exact recorded parent, including its live
 //! bound and representation. A pruned parent makes this a miss; the edge is
 //! neither a side table nor an independent GC carrier.
+//!
+//! The named delete shape step (`shapes_delete_step`) lives here too: its
+//! last-key case is this rollback, its other keys the per-position edge.
 
 use super::*;
 
 use crate::codegen_abi::LayoutWord;
+
+#[path = "shapes_delete_step.rs"]
+mod shapes_delete_step;
+pub(crate) use shapes_delete_step::{try_delete_named_step, NamedDelete};
+
 /// Learn the reverse of an admitted canonical key-add edge. Prefix equality
 /// is checked once at the write; all uses still validate the live records.
 #[cold]

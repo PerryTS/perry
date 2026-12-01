@@ -98,7 +98,7 @@ fn call(local: u32, arity: usize) -> Stmt {
 
 fn alias_then_call() -> Vec<Stmt> {
     vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: CALLBACK_ALIAS,
             name: "cb".to_string(),

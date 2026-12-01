@@ -100,7 +100,7 @@ fn module_with_boxed_local() -> Module {
         params: Vec::new(),
         return_type: Type::Any,
         body: vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: ACC,
                 name: "acc".to_string(),
@@ -108,7 +108,7 @@ fn module_with_boxed_local() -> Module {
                 mutable: true,
                 init: Some(Expr::Array(Vec::new(), None)),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: BUMP,
                 name: "bump".to_string(),
@@ -136,7 +136,7 @@ fn module_with_boxed_local() -> Module {
                     is_strict: false,
                 }),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: PLAIN,
                 name: "plain".to_string(),

@@ -172,7 +172,7 @@ mod tests {
     }
 
     fn awaited_let(id: LocalId) -> Stmt {
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: "v".into(),
@@ -306,7 +306,7 @@ mod tests {
     fn every_released_id_is_also_preallocated() {
         let mut m = async_module(vec![
             awaited_let(50),
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 51,
                 name: "w".into(),

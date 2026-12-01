@@ -106,39 +106,70 @@ pub(super) fn js_object_entries_shape(obj: *const ObjectHeader) -> *mut ArrayHea
         } else {
             crate::object::object_live_slot_count(obj) as usize
         };
-        let result = crate::array::js_array_alloc(count as u32);
+        own_enumerable_by_key_words(obj, count, true)
+    }
+}
 
-        // #2438: emit pairs in OrdinaryOwnPropertyKeys order (array-index keys
-        // first, ascending; then string keys in insertion order).
+/// The generic EnumerableOwnProperties of `Object.entries` (`pairs`) and
+/// `Object.values` over an object's own key list (`count` = its logical key
+/// count), for the receivers the structural fronts do not prove (a table, a
+/// non-enumerable, optional or attributed key, an own accessor, a refused
+/// class instance).
+///
+/// Spec: the own key list is determined ONCE up front, then `[[Get]]` runs per
+/// key. A getter that adds, removes or hides a future key must not change the
+/// set reported (test262 entries/getter-adding-key, getter-removing-future-key,
+/// getter-making-future-key-nonenumerable), so each key is re-checked at read
+/// time: still own ([`own_key_present`]) and still enumerable
+/// ([`descriptor_marks_non_enumerable`]).
+///
+/// The snapshot is the key list's own key WORDS (PCL3 #8 ENUM-E), copied into
+/// one fresh GC array rooted here with the receiver and the result: a key
+/// string is used as the lookup key and as the pair's key as it is, never
+/// copied to bytes and re-allocated. Only a short-string word is materialised
+/// (the by-name reads take a `StringHeader`). Symbols are skipped. A key a
+/// getter deletes stays alive in the snapshot; one it adds is not visited.
+///
+/// # Safety
+/// `obj` is a live ordinary object (validated by the caller).
+pub(super) unsafe fn own_enumerable_by_key_words(
+    obj: *const ObjectHeader,
+    count: usize,
+    pairs: bool,
+) -> *mut ArrayHeader {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let obj_h = scope.root_raw_const_ptr(obj);
+    let obj = || obj_h.with_const_ptr::<ObjectHeader, _>(|o| o);
+    let result_h = scope.root_raw_mut_ptr(crate::array::js_array_alloc(count as u32));
+    // The snapshot's birth comes before the key list is read: the fill below
+    // allocates nothing, so the view, the order and the hidden-key answers
+    // stay current. A young birth that cannot collect is filled in place (no
+    // barrier, as `values_young`); a refused one takes the collecting birth
+    // and the push.
+    let young = crate::array::js_array_try_alloc_tag_scanned_unfilled(count as u32);
+    let snapshot_h = scope.root_raw_mut_ptr(if young.is_null() {
+        crate::array::js_array_alloc(count as u32)
+    } else {
+        young
+    });
+    {
+        let obj = obj();
+        let keys_view = crate::object::object_keys(obj);
+        let keys = keys_view.arr();
+        // #2438: OrdinaryOwnPropertyKeys order (array-index keys first,
+        // ascending; then string keys in insertion order).
         let order = ecma_own_key_order(keys_view);
-        let pos = |j: usize| -> u32 {
-            match &order {
+        // The shape answers for every key at once: an own key is hidden only
+        // when the receiver is a class instance or its shape has a private
+        // entry (#11791), and no key of this snapshot becomes one.
+        let hide_private = own_keys_may_hide(obj);
+        let mut snapshot: *mut ArrayHeader = snapshot_h.with_mut_ptr(|p| p);
+        let mut taken = 0u32;
+        for j in 0..count {
+            let i = match &order {
                 Some(ord) => ord[j],
                 None => j as u32,
-            }
-        };
-        // Spec (EnumerableOwnProperties): the own key list is determined ONCE up
-        // front, then `[[Get]]` is invoked per key. A getter that adds, removes,
-        // or hides a future key during enumeration must not change the set of
-        // entries reported (test262 entries/getter-adding-key,
-        // getter-removing-future-key, getter-making-future-key-nonenumerable).
-        //
-        // Snapshot the own key *bytes* (not NaN-boxed pointers): a getter fired
-        // by `js_object_get_field_by_name` can delete a future key and
-        // allocate/GC before we visit it, and a key kept only inside this
-        // Rust-heap `Vec` is not a stack-visible GC root — it could dangle.
-        // Owning the bytes and rematerializing the string at read time sidesteps
-        // that. Enumerability is likewise re-evaluated per key in the read phase
-        // (an earlier getter can create a descriptor or flip a future key's
-        // enumerability), so we deliberately do NOT filter it during the snapshot.
-        // The shape answers for every key at once: an own key is hidden
-        // only when the receiver is a class instance or its shape has a
-        // private entry (#11791), and no key of this snapshot becomes one.
-        let hide_private = own_keys_may_hide(obj);
-        let mut snapshot_keys: Vec<Vec<u8>> = Vec::with_capacity(count);
-        let mut key_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-        for j in 0..count {
-            let i = pos(j);
+            };
             if keys.is_null() || i >= keys_view.count() {
                 continue;
             }
@@ -146,50 +177,98 @@ pub(super) fn js_object_entries_shape(obj: *const ObjectHeader) -> *mut ArrayHea
             if hide_private && own_slot_hidden(obj, i, key_val) {
                 continue;
             }
-            if let Some(bytes) = crate::string::js_string_key_bytes(key_val, &mut key_buf) {
-                snapshot_keys.push(bytes.to_vec());
+            if !key_val.is_string() && !key_val.is_short_string() {
+                continue;
+            }
+            if young.is_null() {
+                // Within the birth's capacity: no allocation.
+                snapshot =
+                    crate::array::js_array_push_f64(snapshot, f64::from_bits(key_val.bits()));
+            } else {
+                // GC_STORE_AUDIT(INIT): young snapshot before its length is
+                // published.
+                crate::array::array_elements_ptr(snapshot)
+                    .add(taken as usize)
+                    .write(key_val.bits());
+                taken += 1;
             }
         }
-
-        for key_bytes in snapshot_keys {
-            let key_str =
-                crate::string::js_string_from_bytes(key_bytes.as_ptr(), key_bytes.len() as u32);
-            if key_str.is_null() {
-                continue;
-            }
-            // Spec EnumerableOwnProperties re-reads `[[GetOwnProperty]]` per key
-            // and skips it when the descriptor is now undefined or no longer
-            // enumerable — a getter earlier in the loop may have deleted or
-            // hidden a key that was in the initial snapshot (test262
-            // entries/getter-removing-future-key, getter-making-future-key-
-            // nonenumerable).
-            if !super::super::own_key_present(obj as *mut ObjectHeader, key_str) {
-                continue;
-            }
-            if descriptor_marks_non_enumerable(obj, JSValue::string_ptr(key_str)) {
-                continue;
-            }
-            // Create a pair array [key, value].
-            let pair = crate::array::js_array_alloc(2);
-            crate::array::js_array_push_f64(
-                pair,
-                f64::from_bits(JSValue::string_ptr(key_str).bits()),
-            );
-
-            // Read the value through the name-keyed `[[Get]]`, which fires an
-            // own accessor's getter (the raw index-based field read returned the
-            // empty data slot for accessor-defined properties — test262
-            // entries/getter-adding-key expected the getter's "B").
-            let value = js_object_get_field_by_name(obj as *const ObjectHeader, key_str);
-            crate::array::js_array_push_f64(pair, f64::from_bits(value.bits()));
-
-            // Push the pair to result (NaN-box the array pointer)
-            let pair_boxed = crate::value::js_nanbox_pointer(pair as i64);
-            crate::array::js_array_push_f64(result, pair_boxed);
+        if !young.is_null() {
+            (*snapshot).length = taken;
+            crate::array::fill_capacity_with_holes_from(snapshot, taken);
         }
-
-        result
+        snapshot_h.set_raw_mut_ptr(snapshot);
     }
+    let taken = snapshot_h.with_mut_ptr(|p: *mut ArrayHeader| (*p).length);
+    // The current key, rooted across the reads and the pair birth.
+    let key_h = scope.root_nanbox_f64(0.0);
+    let key = || {
+        crate::value::js_nanbox_get_pointer(key_h.get_nanbox_f64()) as *const crate::StringHeader
+    };
+    for idx in 0..taken {
+        let word = snapshot_h.with_mut_ptr(|p: *mut ArrayHeader| {
+            JSValue::from_bits(
+                *(crate::array::array_elements_ptr(p) as *const u64).add(idx as usize),
+            )
+        });
+        let key_str = if word.is_string() {
+            word.as_string_ptr()
+        } else {
+            let mut key_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+            match crate::string::js_string_key_bytes(word, &mut key_buf) {
+                Some(bytes) => {
+                    crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32)
+                }
+                None => continue,
+            }
+        };
+        if key_str.is_null() {
+            continue;
+        }
+        key_h.set_nanbox_f64(crate::value::nanbox_string_key(key_str));
+        if !super::super::own_key_present(obj() as *mut ObjectHeader, key()) {
+            continue;
+        }
+        if descriptor_marks_non_enumerable(obj(), JSValue::string_ptr(key() as *mut _)) {
+            continue;
+        }
+        // The name-keyed `[[Get]]` fires an own accessor's getter (test262
+        // entries/getter-adding-key expects the getter's "B").
+        let value = js_object_get_field_by_name(obj(), key());
+        let word = if pairs {
+            pair_of(key_h.get_nanbox_f64(), value)
+        } else {
+            f64::from_bits(value.bits())
+        };
+        let grown = result_h
+            .with_mut_ptr(|out: *mut ArrayHeader| crate::array::js_array_push_f64(out, word));
+        result_h.set_raw_mut_ptr(grown);
+    }
+    result_h.with_mut_ptr(|p| p)
+}
+
+/// A fresh `[key, value]` pair, NaN-boxed: a young birth that cannot collect,
+/// written in place; a refused one roots both words across the collecting
+/// birth.
+#[inline]
+unsafe fn pair_of(key: f64, value: JSValue) -> f64 {
+    let pair = crate::array::js_array_try_alloc_tag_scanned_unfilled(2);
+    if !pair.is_null() {
+        let pd = crate::array::array_elements_ptr(pair);
+        // GC_STORE_AUDIT(INIT): young pair before its length is published.
+        pd.write(key.to_bits());
+        pd.add(1).write(value.bits());
+        (*pair).length = 2;
+        crate::array::fill_capacity_with_holes_from(pair, 2);
+        return crate::value::js_nanbox_pointer(pair as i64);
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let key_h = scope.root_nanbox_f64(key);
+    let value_h = scope.root_nanbox_f64(f64::from_bits(value.bits()));
+    let pair = crate::array::js_array_alloc(2);
+    let pair = crate::array::js_array_push_f64(pair, key_h.get_nanbox_f64());
+    let pair = crate::array::js_array_push_f64(pair, value_h.get_nanbox_f64());
+    crate::value::js_nanbox_pointer(pair as i64)
 }
 
 /// What [`array_own_enumerable`] collects of each own enumerable property.

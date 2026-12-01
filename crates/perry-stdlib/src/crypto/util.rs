@@ -1,9 +1,6 @@
 use super::ec_sign::{parse_ec_public_key_pem, parse_ec_signing_key_pem};
 pub(super) use crate::common::handle::{get_handle_mut, register_handle, Handle};
 pub(super) use aes::{Aes128, Aes192, Aes256};
-pub(super) use aes_09::{
-    Aes128 as Aes128CbcCipher, Aes192 as Aes192CbcCipher, Aes256 as Aes256CbcCipher,
-};
 pub(super) use cbc::{
     cipher::{
         block_padding::{NoPadding, Pkcs7},
@@ -17,6 +14,7 @@ pub(super) use ecb::cipher::{
 };
 pub(super) use hkdf::Hkdf;
 pub(super) use md5::{Digest as Md5Digest, Md5};
+pub(super) use num_bigint::BigUint as RsaBigUint;
 pub(super) use p256::ecdh::diffie_hellman as p256_diffie_hellman;
 pub(super) use p256::ecdsa::SigningKey as P256EcdsaSigningKey;
 pub(super) use p256::elliptic_curve::sec1::ToSec1Point;
@@ -30,7 +28,6 @@ pub(super) use perry_runtime::{
     js_string_from_bytes, JSValue, ObjectHeader, StringHeader,
 };
 pub(super) use rand::{Rng, RngExt};
-pub(super) use rand_core_06::RngCore;
 pub(super) use rsa::pkcs1v15::{Pkcs1v15Sign, Signature as RsaPkcs1v15Signature};
 pub(super) use rsa::pss::{
     Signature as RsaPssSignature, SigningKey as RsaPssSigningKey,
@@ -40,7 +37,7 @@ pub(super) use rsa::sha2::{Sha256 as RsaSha256, Sha384 as RsaSha384, Sha512 as R
 pub(super) use rsa::signature::{RandomizedSigner, SignatureEncoding, Verifier};
 pub(super) use rsa::traits::{PrivateKeyParts, PublicKeyParts};
 pub(super) use rsa::Oaep;
-pub(super) use rsa::{BigUint as RsaBigUint, RsaPrivateKey, RsaPublicKey};
+pub(super) use rsa::{BoxedUint, PrivateKey as RsaPrivateKey, PublicKey as RsaPublicKey};
 pub(super) use sha1::Sha1;
 pub(super) use sha2::{Digest as Sha256Digest, Sha224, Sha256, Sha384, Sha512, Sha512_256};
 // SHAKE128/256 moved out of `sha3`'s root into the separate `shake` crate
@@ -120,7 +117,7 @@ pub(crate) enum RsaDigestKind {
 }
 
 /// DER `DigestInfo` prefix for SHA-1 in an RSASSA-PKCS1-v1_5 signature. The
-/// `sha1` 0.10 build the RSA helpers use has no `AssociatedOid`, so
+/// `sha1` build the RSA helpers use has no `AssociatedOid`, so
 /// `Pkcs1v15Sign::new::<Sha1>()` is unavailable; spell the prefix out.
 const SHA1_DIGEST_INFO_PREFIX: [u8; 15] = [
     0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14,
@@ -132,7 +129,7 @@ impl RsaDigestKind {
     pub(crate) fn digest(self, data: &[u8]) -> Vec<u8> {
         use rsa::sha2::Digest as _;
         match self {
-            RsaDigestKind::Sha1 => rsa_sha1::Sha1::digest(data).to_vec(),
+            RsaDigestKind::Sha1 => Sha1::digest(data).to_vec(),
             RsaDigestKind::Sha224 => rsa::sha2::Sha224::digest(data).to_vec(),
             RsaDigestKind::Sha256 => RsaSha256::digest(data).to_vec(),
             RsaDigestKind::Sha384 => RsaSha384::digest(data).to_vec(),
@@ -217,11 +214,57 @@ pub(crate) fn parse_rsa_public_key_pem(pem: &str) -> Option<RsaPublicKey> {
 }
 
 /// OpenSSL's limit on the modulus of a public key operation. The `rsa` crate's
-/// decoders stop at 4096 bits.
+/// decoders stop at 8192 bits.
 const RSA_MAX_PUBLIC_MODULUS_BITS: usize = 16384;
 
+/// Longest signature a key within that limit produces; `Signature::try_from`
+/// stops at the `rsa` crate's 8192-bit default.
+pub(crate) const RSA_MAX_SIGNATURE_LEN: usize = RSA_MAX_PUBLIC_MODULUS_BITS / 8;
+
+/// `rsa` integers are fixed-width; JWK, DH and prime arithmetic use `RsaBigUint`.
+pub(crate) fn rsa_to_boxed(v: &RsaBigUint) -> BoxedUint {
+    BoxedUint::from_be_slice_vartime(&v.to_bytes_be())
+}
+
+pub(crate) fn rsa_from_boxed(v: &BoxedUint) -> RsaBigUint {
+    RsaBigUint::from_bytes_be(&v.to_be_bytes())
+}
+
+pub(crate) fn rsa_n(key: &impl PublicKeyParts) -> RsaBigUint {
+    rsa_from_boxed(key.n().as_ref())
+}
+
+pub(crate) fn rsa_e(key: &impl PublicKeyParts) -> RsaBigUint {
+    rsa_from_boxed(key.e())
+}
+
+/// Node accepts RSA moduli below 1024 bits, which `PublicKey::new` and the `rsa`
+/// public-key decoders refuse, so every public key is built through this
+/// size-limited constructor.
 pub(crate) fn rsa_public_key(n: RsaBigUint, e: RsaBigUint) -> Option<RsaPublicKey> {
-    RsaPublicKey::new_with_max_size(n, e, RSA_MAX_PUBLIC_MODULUS_BITS).ok()
+    RsaPublicKey::new_with_size_limits(
+        rsa_to_boxed(&n),
+        rsa_to_boxed(&e),
+        1..=RSA_MAX_PUBLIC_MODULUS_BITS,
+    )
+    .ok()
+}
+
+/// Private key from JWK-style components. `from_components` applies no minimum
+/// modulus size, so keys below 1024 bits load.
+pub(crate) fn rsa_private_key_from_components(
+    n: &RsaBigUint,
+    e: &RsaBigUint,
+    d: &RsaBigUint,
+    primes: &[&RsaBigUint],
+) -> Option<RsaPrivateKey> {
+    RsaPrivateKey::from_components(
+        rsa_to_boxed(n),
+        rsa_to_boxed(e),
+        rsa_to_boxed(d),
+        primes.iter().map(|p| rsa_to_boxed(p)).collect(),
+    )
+    .ok()
 }
 
 pub(crate) fn rsa_public_key_from_spki_der(der: &[u8]) -> Option<RsaPublicKey> {
@@ -233,7 +276,7 @@ pub(crate) fn rsa_public_key_from_spki_der(der: &[u8]) -> Option<RsaPublicKey> {
 }
 
 fn rsa_public_key_from_pkcs1_der(der: &[u8]) -> Option<RsaPublicKey> {
-    let key = rsa::pkcs1::RsaPublicKey::try_from(der).ok()?;
+    let key = rsa::pkcs1::RsaPublicKeyRef::try_from(der).ok()?;
     rsa_public_key(
         RsaBigUint::from_bytes_be(key.modulus.as_bytes()),
         RsaBigUint::from_bytes_be(key.public_exponent.as_bytes()),
@@ -621,43 +664,67 @@ pub(crate) unsafe fn rsa_public_jwk_object(public_key: &RsaPublicKey) -> Option<
         return None;
     }
     set_object_string_field(obj, b"kty", "RSA");
-    set_object_string_field(obj, b"n", &b64u_uint(public_key.n()));
-    set_object_string_field(obj, b"e", &b64u_uint(public_key.e()));
+    set_object_string_field(obj, b"n", &b64u_uint(&rsa_n(public_key)));
+    set_object_string_field(obj, b"e", &b64u_uint(&rsa_e(public_key)));
     Some(obj)
+}
+
+/// The private members of an RSA JWK, as `RsaBigUint` so they encode without
+/// leading zeros.
+pub(crate) struct RsaPrivateJwkParts {
+    pub(crate) d: RsaBigUint,
+    pub(crate) p: RsaBigUint,
+    pub(crate) q: RsaBigUint,
+    pub(crate) dp: RsaBigUint,
+    pub(crate) dq: RsaBigUint,
+    pub(crate) qi: RsaBigUint,
+}
+
+pub(crate) fn rsa_private_jwk_parts(private_key: &RsaPrivateKey) -> Option<RsaPrivateJwkParts> {
+    let primes = private_key.primes();
+    if primes.len() < 2 {
+        return None;
+    }
+    let p = rsa_from_boxed(primes[0].as_ref());
+    let q = rsa_from_boxed(primes[1].as_ref());
+    let d = rsa_from_boxed(private_key.d());
+    let one = RsaBigUint::from(1u8);
+    let dp = private_key
+        .dp()
+        .map(rsa_from_boxed)
+        .unwrap_or_else(|| &d % (&p - &one));
+    let dq = private_key
+        .dq()
+        .map(rsa_from_boxed)
+        .unwrap_or_else(|| &d % (&q - &one));
+    let qi = rsa_from_boxed(&private_key.qinv()?.retrieve());
+    Some(RsaPrivateJwkParts {
+        d,
+        p,
+        q,
+        dp,
+        dq,
+        qi,
+    })
 }
 
 pub(crate) unsafe fn rsa_private_jwk_object(
     private_key: &RsaPrivateKey,
 ) -> Option<*mut ObjectHeader> {
-    let primes = private_key.primes();
-    if primes.len() < 2 {
-        return None;
-    }
-    let p = &primes[0];
-    let q = &primes[1];
-    let one = RsaBigUint::from(1u8);
-    let dp = private_key
-        .dp()
-        .cloned()
-        .unwrap_or_else(|| private_key.d() % (p - &one));
-    let dq = private_key
-        .dq()
-        .cloned()
-        .unwrap_or_else(|| private_key.d() % (q - &one));
-    let qi = private_key.qinv()?.to_biguint()?;
+    let parts = rsa_private_jwk_parts(private_key)?;
     let obj = js_object_alloc(0, 9);
     if obj.is_null() {
         return None;
     }
     set_object_string_field(obj, b"kty", "RSA");
-    set_object_string_field(obj, b"n", &b64u_uint(private_key.n()));
-    set_object_string_field(obj, b"e", &b64u_uint(private_key.e()));
-    set_object_string_field(obj, b"d", &b64u_uint(private_key.d()));
-    set_object_string_field(obj, b"p", &b64u_uint(p));
-    set_object_string_field(obj, b"q", &b64u_uint(q));
-    set_object_string_field(obj, b"dp", &b64u_uint(&dp));
-    set_object_string_field(obj, b"dq", &b64u_uint(&dq));
-    set_object_string_field(obj, b"qi", &b64u_uint(&qi));
+    set_object_string_field(obj, b"n", &b64u_uint(&rsa_n(private_key)));
+    set_object_string_field(obj, b"e", &b64u_uint(&rsa_e(private_key)));
+    set_object_string_field(obj, b"d", &b64u_uint(&parts.d));
+    set_object_string_field(obj, b"p", &b64u_uint(&parts.p));
+    set_object_string_field(obj, b"q", &b64u_uint(&parts.q));
+    set_object_string_field(obj, b"dp", &b64u_uint(&parts.dp));
+    set_object_string_field(obj, b"dq", &b64u_uint(&parts.dq));
+    set_object_string_field(obj, b"qi", &b64u_uint(&parts.qi));
     Some(obj)
 }
 
@@ -713,7 +780,7 @@ pub(super) unsafe fn jwk_rsa_private_to_pem(jwk_bits: u64) -> Option<String> {
     let d = jwk_uint_field(jwk_bits, b"d")?;
     let p = jwk_uint_field(jwk_bits, b"p")?;
     let q = jwk_uint_field(jwk_bits, b"q")?;
-    let key = RsaPrivateKey::from_components(n, e, d, vec![p, q]).ok()?;
+    let key = rsa_private_key_from_components(&n, &e, &d, &[&p, &q])?;
     key.to_pkcs8_pem(Default::default())
         .ok()
         .map(|pem| pem.to_string())
@@ -926,14 +993,14 @@ pub(super) fn sign_rsa_pss_data(
     where
         D: rsa::sha2::Digest + rsa::sha2::digest::FixedOutputReset,
     {
-        let mut rng = rand_core_06::OsRng;
+        let mut rng = rand::rngs::SysRng;
         RsaPssSigningKey::<D>::new_with_salt_len(private_key, salt_len)
-            .sign_with_rng(&mut rng, data)
-            .to_bytes()
-            .to_vec()
+            .try_sign_with_rng(&mut rng, data)
+            .map(|signature| signature.to_bytes().to_vec())
+            .unwrap_or_default()
     }
     match alg {
-        RsaDigestKind::Sha1 => sign::<rsa_sha1::Sha1>(private_key, data, salt_len),
+        RsaDigestKind::Sha1 => sign::<Sha1>(private_key, data, salt_len),
         RsaDigestKind::Sha224 => sign::<rsa::sha2::Sha224>(private_key, data, salt_len),
         RsaDigestKind::Sha256 => sign::<RsaSha256>(private_key, data, salt_len),
         RsaDigestKind::Sha384 => sign::<RsaSha384>(private_key, data, salt_len),
@@ -977,7 +1044,7 @@ pub(super) fn verify_rsa_pss_data(
             .is_ok()
     }
     match alg {
-        RsaDigestKind::Sha1 => verify::<rsa_sha1::Sha1>(public_key, data, signature, salt_len),
+        RsaDigestKind::Sha1 => verify::<Sha1>(public_key, data, signature, salt_len),
         RsaDigestKind::Sha224 => verify::<rsa::sha2::Sha224>(public_key, data, signature, salt_len),
         RsaDigestKind::Sha256 => verify::<RsaSha256>(public_key, data, signature, salt_len),
         RsaDigestKind::Sha384 => verify::<RsaSha384>(public_key, data, signature, salt_len),
@@ -990,10 +1057,11 @@ pub(super) fn rsa_public_unpad_pkcs1_type1(
     encrypted: &[u8],
 ) -> Option<Vec<u8>> {
     let sig = RsaBigUint::from_bytes_be(encrypted);
-    if &sig >= public_key.n() || encrypted.len() != public_key.size() {
+    let n = rsa_n(public_key);
+    if sig >= n || encrypted.len() != public_key.size() {
         return None;
     }
-    let m = sig.modpow(public_key.e(), public_key.n());
+    let m = sig.modpow(&rsa_e(public_key), &n);
     let mut em = m.to_bytes_be();
     if em.len() > public_key.size() {
         return None;

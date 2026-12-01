@@ -148,6 +148,13 @@ fn canonical_parts(out: Vec<StringPart>) -> Vec<StringPart> {
         .collect()
 }
 
+/// The Number-to-String names that are no digit string (ECMA-262
+/// 6.1.6.1.20 Number::toString steps 1-4): keys a program writes via
+/// `obj[NaN]`, `obj[1 / 0]`, `obj[-1 / 0]`. Interned before the solve
+/// (`solve_fixpoint`), so a key that names one is a spelled name, as the
+/// keys a program writes are (`Model::spelled_atoms`).
+pub(crate) const NUMBER_KEY_NAMES: [&str; 3] = ["NaN", "Infinity", "-Infinity"];
+
 impl Model {
     /// The interned set of `atoms` (sorted, distinct; `STRS_TOP` past
     /// `STRS_K`).
@@ -376,6 +383,75 @@ impl Model {
         let a = self.prefix_atom("");
         let set = self.str_set(&[a]);
         self.run_born(set)
+    }
+
+    /// Rule STR-KEYS: the own String keys of a String value (ECMA-262
+    /// 10.4.3.3 [[OwnPropertyKeys]] of a String exotic object: its integer
+    /// indices below its length, then `length`, which is not enumerable,
+    /// 10.4.3.1 / 10.4.3.5 StringGetOwnProperty): each index is ToString
+    /// of an integer, spelled of ASCII digits only (6.1.6.1.20). So the
+    /// keys are the exclusion entry "a String holding no ASCII character
+    /// but a digit" (`EXCL_MARK`), a superset of the index names that
+    /// holds no member name of an intrinsic prototype (each has a letter);
+    /// with `length` the own names (20.1.2.10). Born at run time
+    /// (`run_born`).
+    pub(crate) fn string_own_key_strs(&mut self, length: bool) -> StrSet {
+        let e = !ascii_mask("0123456789");
+        let mut v = vec![self.excl_atom(e, "").expect("a non-empty exclusion")];
+        if length {
+            v.push(self.atom("length"));
+        }
+        v.sort_unstable();
+        let set = self.str_set(&v);
+        self.run_born(set)
+    }
+
+    /// Rules EK-ARRAY, EK-ENTRY: the names a Number key spells (7.1.19 ToPropertyKey
+    /// of a Number or BigInt is its ToString, 6.1.6.1.20 / 6.1.6.2.21):
+    /// ASCII digits with `.`, `e`, `+`, `-`, or `NaN`, `Infinity`,
+    /// `-Infinity`. As entries: the exclusion entry "no ASCII character but
+    /// those" and the three names, a superset that holds no member name of
+    /// an intrinsic prototype.
+    pub(crate) fn number_key_atoms(&mut self) -> Vec<Atom> {
+        let e = !ascii_mask("0123456789.e+-");
+        let mut v = vec![self.excl_atom(e, "").expect("a non-empty exclusion")];
+        for name in NUMBER_KEY_NAMES {
+            v.push(self.atom(name));
+        }
+        v
+    }
+
+    /// Rule EK-ENTRY: the String entries that spell exactly the keys the
+    /// computed-key shape `s` admits (`model/key_shape.rs`): an exact name
+    /// itself, glob `p*` its prefix entry, `*s` its suffix entry, `*c*` its
+    /// infix entry, a free form `X + s` its exclusion entry, the numeric
+    /// form the Number-key names (`number_key_atoms`). `None` when a part
+    /// has no entry form (an except form, another glob): any String.
+    pub(crate) fn shape_entry_atoms(&mut self, s: KeyShapeId) -> Option<Vec<Atom>> {
+        let shape = self.key_shapes[s as usize].clone();
+        if !shape.except.is_empty() {
+            return None;
+        }
+        let mut out = Vec::new();
+        if shape.numeric {
+            out.extend(self.number_key_atoms());
+        }
+        for g in &shape.globs {
+            let a = match g.as_slice() {
+                [x] => self.atom(x),
+                [p, x] if x.is_empty() && !p.is_empty() => self.prefix_atom(p),
+                [x, sfx] if x.is_empty() && !sfx.is_empty() => self.suffix_atom(sfx),
+                [x, c, y] if x.is_empty() && y.is_empty() && c.chars().count() == 1 => {
+                    self.infix_atom(c.chars().next().expect("one char"))
+                }
+                _ => return None,
+            };
+            out.push(a);
+        }
+        for (e, sfx) in &shape.free {
+            out.push(self.excl_atom(*e, sfx)?);
+        }
+        Some(out)
     }
 
     /// May the key node `n` hold a reflective own key

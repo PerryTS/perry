@@ -390,7 +390,11 @@ pub fn build_graph(archives: &[PathBuf]) -> Result<Graph> {
                         });
                 }
                 for section in file.sections() {
-                    if data_holds_addresses(section.kind(), section.name().unwrap_or("")) {
+                    if data_holds_addresses(
+                        section.kind(),
+                        fmt == Format::Elf,
+                        section.name().unwrap_or(""),
+                    ) {
                         // The addresses a data section holds (a vtable, a
                         // static table, a function-info record).
                         let mut targets = Vec::new();
@@ -510,14 +514,14 @@ pub fn build_graph(archives: &[PathBuf]) -> Result<Graph> {
 /// Whether a relocation in this section is an address the program's data
 /// holds. Unwind tables, exception tables and debug sections name every
 /// function without holding a callable address.
-fn data_holds_addresses(kind: SectionKind, name: &str) -> bool {
+fn data_holds_addresses(kind: SectionKind, elf: bool, name: &str) -> bool {
     let data = match kind {
         SectionKind::Data
         | SectionKind::ReadOnlyData
         | SectionKind::ReadOnlyDataWithRel
         | SectionKind::Tls => true,
-        // `.init_array` and its kin.
-        SectionKind::Elf(_) => name.contains("_array"),
+        // `.init_array` and its kin: ELF section types `SectionKind` does not name.
+        SectionKind::Unknown if elf => name.contains("_array"),
         _ => false,
     };
     data && !["eh_frame", "except_tab", "unwind", "debug", "llvm", "note"]

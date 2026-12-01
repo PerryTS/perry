@@ -9,6 +9,12 @@ pub(crate) struct Backing {
     data: *mut u8,
     capacity: u32,
     alignment: u32,
+    // A host storage reference is released through its own allocator contract.
+    #[cfg(feature = "native-host-objects")]
+    external_release: Option<(
+        unsafe extern "C" fn(*mut std::ffi::c_void),
+        *mut std::ffi::c_void,
+    )>,
 }
 
 // Exclusive ownership crosses the queue; no JS access remains after detach.
@@ -27,6 +33,8 @@ impl Backing {
             data,
             capacity,
             alignment: 8,
+            #[cfg(feature = "native-host-objects")]
+            external_release: None,
         }
     }
 
@@ -42,6 +50,8 @@ impl Backing {
             data,
             capacity,
             alignment: 8,
+            #[cfg(feature = "native-host-objects")]
+            external_release: None,
         }
     }
 
@@ -62,6 +72,31 @@ impl Backing {
             data,
             capacity,
             alignment: 1,
+            #[cfg(feature = "native-host-objects")]
+            external_release: None,
+        }
+    }
+
+    /// Take exactly one immutable-span host reference. The host callback may
+    /// release native storage, but must not run JS or allocate managed objects.
+    #[cfg(feature = "native-host-objects")]
+    pub(crate) unsafe fn external(
+        data: *mut u8,
+        capacity: u32,
+        opaque: *mut std::ffi::c_void,
+        release: unsafe extern "C" fn(*mut std::ffi::c_void),
+    ) -> Self {
+        #[cfg(test)]
+        LIVE_BACKINGS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self {
+            data: if data.is_null() {
+                std::ptr::NonNull::<u64>::dangling().as_ptr().cast()
+            } else {
+                data
+            },
+            capacity,
+            alignment: 8,
+            external_release: Some((release, opaque)),
         }
     }
 
@@ -90,6 +125,13 @@ impl Drop for Backing {
         let layout =
             Layout::from_size_align((self.capacity as usize).max(1), self.alignment as usize)
                 .expect("buffer backing layout");
+        #[cfg(feature = "native-host-objects")]
+        if let Some((release, opaque)) = self.external_release {
+            unsafe { release(opaque) };
+            #[cfg(test)]
+            LIVE_BACKINGS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            return;
+        }
         unsafe { dealloc(self.data, layout) };
         #[cfg(test)]
         LIVE_BACKINGS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);

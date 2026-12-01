@@ -114,7 +114,7 @@ fn recursive_module(lhs: Expr, rhs: Expr) -> Module {
 fn guarded_recursive_module(lhs: Expr, rhs: Expr) -> Module {
     let mut module = recursive_module(lhs, rhs);
     module.init.clear();
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 20,
         name: "k".to_string(),

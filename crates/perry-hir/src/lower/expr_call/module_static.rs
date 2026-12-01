@@ -28,6 +28,11 @@ fn peel_webassembly_receiver_expr(mut expr: &ast::Expr) -> &ast::Expr {
 }
 
 fn is_webassembly_namespace_receiver(ctx: &LoweringContext, expr: &ast::Expr) -> bool {
+    // Browser namespace/callee Get must precede every argument. The early
+    // native_host operation preserves getters, overrides and the real receiver.
+    if cfg!(feature = "native-frontend-host") {
+        return false;
+    }
     match peel_webassembly_receiver_expr(expr) {
         ast::Expr::Ident(id) => {
             id.sym.as_ref() == "WebAssembly" && !ctx.shadows_unqualified_global("WebAssembly")
@@ -569,7 +574,8 @@ pub(super) fn try_module_static_methods(
             //   helper kept for compatibility with the first PoC pass)
             // The standard `inst.exports.<method>(...)` shape is
             // recognised separately below as a syntactic pattern.
-            if obj_ident.sym.as_ref() == "WebAssembly"
+            if !cfg!(feature = "native-frontend-host")
+                && obj_ident.sym.as_ref() == "WebAssembly"
                 && !ctx.shadows_unqualified_global("WebAssembly")
             {
                 if let ast::MemberProp::Ident(method_ident) = &member.prop {
