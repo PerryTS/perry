@@ -113,6 +113,7 @@ mod respjson1;
 mod respget1;
 mod creq1;
 mod clsenv1;
+mod clsanon1;
 mod dynamic_import_options;
 mod e20g2_self_store;
 mod globesc1;

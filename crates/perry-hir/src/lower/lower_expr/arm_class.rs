@@ -380,6 +380,7 @@ pub(crate) fn lower_class_expr(
             ctx.body_class_expr_captures.push((
                 owner,
                 ids,
+                synthetic_name.clone(),
                 env_class.clone(),
                 class_expr.class.span.lo.0,
             ));
@@ -394,6 +395,7 @@ pub(crate) fn lower_class_expr(
             ctx.body_class_expr_captures.push((
                 owner,
                 ids,
+                synthetic_name.clone(),
                 env_class.clone(),
                 class_expr.class.span.lo.0,
             ));

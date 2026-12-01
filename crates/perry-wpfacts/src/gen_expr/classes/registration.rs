@@ -42,21 +42,23 @@ impl<'a> Gen<'a> {
                 }
                 self.prim_node(prim::UNDEF)
             }
+            // The refresh rewrites the evaluated class object's capture
+            // array (and, for a class-environment class, its environment):
+            // the slots the template's members read (`ClassCaptureValue`,
+            // `ClassEnvGet`) and its evaluation's `captured_args` fill. A
+            // class keeping per-instance snapshots receives them from that
+            // array at `new <class value>()`, the same slots.
             Expr::RefreshClassExprCaptures {
                 class_value,
                 captures,
-                env_class,
+                template,
                 ..
             } => {
                 let cv = self.expr(fx, class_value);
-                let name = env_class.clone().unwrap_or_default();
                 for (i, c) in captures.iter().enumerate() {
                     let v = self.snapshot_read(fx, c);
-                    let env = self.class_env(mi, &name, i);
+                    let env = self.class_env(mi, template, i);
                     self.m.edge(v, env);
-                    if env_class.is_none() {
-                        self.to_sink(v, "class capture of an unnamed class expression");
-                    }
                 }
                 cv
             }

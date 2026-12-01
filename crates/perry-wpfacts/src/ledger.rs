@@ -197,8 +197,7 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || starts("FinalizationRegistry")
         {
             Route::External
-        } else if starts("class capture of an unnamed class expression")
-            || starts("untransformed yield")
+        } else if starts("untransformed yield")
             || starts("super() outside a known class")
             || starts("method registered on an unresolved class")
             || starts("result of unmodeled HIR construct")

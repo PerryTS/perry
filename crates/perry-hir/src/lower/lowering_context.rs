@@ -1112,9 +1112,10 @@ pub struct LoweringContext {
     /// every other body-lowering path must truncate back to its entry mark so
     /// entries (whose ids are only meaningful in THEIR OWN function scope)
     /// never leak into an enclosing body's refresh statements.
-    /// The third element names the template class when it keeps its
-    /// captures in the class environment, so the refresh rewrites that too.
-    pub(crate) body_class_expr_captures: Vec<(LocalId, Vec<LocalId>, Option<String>, u32)>,
+    /// The third element is the template class whose members read the
+    /// captures; the fourth names it again when it keeps its captures in
+    /// the class environment, so the refresh rewrites that too.
+    pub(crate) body_class_expr_captures: Vec<(LocalId, Vec<LocalId>, String, Option<String>, u32)>,
     /// Issue #740: `let_name → class_name` for `let/const/var <name> = <ClassRef>`
     /// initializers. Lets `Expr::New { class_name }` (where `class_name` is
     /// the source-level identifier of an alias binding) resolve to the

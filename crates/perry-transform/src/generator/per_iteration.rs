@@ -1985,6 +1985,7 @@ mod tests {
                 byte_offset: 0,
                 class_value: Box::new(Expr::Undefined),
                 captures: vec![read_x()],
+                template: "Holder".into(),
                 env_class: None,
             }),
             Stmt::Expr(Expr::ClassExprFresh {

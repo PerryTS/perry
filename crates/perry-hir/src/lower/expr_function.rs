@@ -1628,7 +1628,7 @@ fn compute_closure_captures(
 /// mutate an object retained by an earlier factory call.
 pub(crate) fn apply_class_expr_capture_refreshes(
     body: &mut Vec<Stmt>,
-    entries: Vec<(LocalId, Vec<LocalId>, Option<String>, u32)>,
+    entries: Vec<(LocalId, Vec<LocalId>, String, Option<String>, u32)>,
 ) {
     if entries.is_empty() {
         return;
@@ -1638,7 +1638,7 @@ pub(crate) fn apply_class_expr_capture_refreshes(
     let mut refreshes = Vec::new();
     let mut refresh_capsets = Vec::new();
     let mut seen_owners = std::collections::HashSet::new();
-    for (owner, ids, env_class, byte_offset) in entries {
+    for (owner, ids, template, env_class, byte_offset) in entries {
         if seen_owners.insert(owner) {
             owner_lets.push(Stmt::Let {
                 byte_offset: 0, /*HPOS*/
@@ -1655,6 +1655,7 @@ pub(crate) fn apply_class_expr_capture_refreshes(
         let refresh = Stmt::Expr(Expr::RefreshClassExprCaptures {
             class_value: Box::new(Expr::LocalGet(owner)),
             captures: ids.iter().map(|id| Expr::LocalGet(*id)).collect(),
+            template,
             env_class,
             byte_offset,
         });
