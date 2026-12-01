@@ -83,7 +83,21 @@ impl<'a> Gen<'a> {
                 let _ = self.expr(fx, evaluation);
                 i
             }
-            Expr::ClassEnvCurrent { .. } => self.m.top_val("ClassEnvCurrent"),
+            // The evaluation the enclosing member of the class runs in
+            // (perry-runtime class_env.rs `js_class_env_current`): the
+            // evaluation recorded for the member's lexical brand, its static
+            // owner or its receiver (`member_evaluation`), each a class value
+            // of this class, or `undefined` while the class has had a single
+            // evaluation and for its first one. Every evaluation of the class
+            // is its class object here, the value `ClassRef` of the name has.
+            Expr::ClassEnvCurrent { class_name } => {
+                let out = self.tmp("class.evaluation");
+                let c = self.class_value(mi, class_name);
+                self.m.edge(c, out);
+                let u = self.prim_node(prim::UNDEF);
+                self.m.edge(u, out);
+                out
+            }
             Expr::ClassCaptureValue {
                 class_name,
                 index,
