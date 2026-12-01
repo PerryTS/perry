@@ -122,7 +122,7 @@ fn fp_made_call(
         Some(&n) => n,
         None => {
             let n = m.node_l("fp-target");
-            m.nodes[n as usize].frame = m.call_run(call);
+            m.set_native_frame(n, m.call_run(call));
             m.fp_targets.insert((call, mk, form), n);
             let cs = site(m);
             if let Some(call2) = m.solver_call_keyed(call, (mk, 0, form), Some(n), cs) {
@@ -340,7 +340,7 @@ pub(in crate::builtins) fn function_method(
             // passes that value alone to a one-parameter step, otherwise
             // (numeric operation, value); public extra arguments are ignored.
             let arg = m.node_l("gen-resume-arg");
-            m.nodes[arg as usize].frame = m.call_run(call);
+            m.set_native_frame(arg, m.call_run(call));
             match c.arg(0) {
                 Some(&value) => m.edge(value, arg),
                 None => m.add_prim(arg, prim::UNDEF),
@@ -356,12 +356,12 @@ pub(in crate::builtins) fn function_method(
                 vec![arg]
             } else {
                 let op = m.node_l("gen-resume-op");
-                m.nodes[op as usize].frame = m.call_run(call);
+                m.set_native_frame(op, m.call_run(call));
                 m.add_prim(op, prim::NUM);
                 vec![op, arg]
             };
             let raw = m.node_l("gen-step-raw");
-            m.nodes[raw as usize].frame = m.call_run(call);
+            m.set_native_frame(raw, m.call_run(call));
             let call2 = m.solver_call(
                 call,
                 CallSite {
