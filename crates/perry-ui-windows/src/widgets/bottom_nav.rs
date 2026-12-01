@@ -158,7 +158,7 @@ pub fn create(on_select: f64) -> i64 {
 }
 
 pub fn add_item(handle: i64, icon_ptr: *const u8, label_ptr: *const u8) {
-    let icon = unsafe { str_from_header(icon_ptr) };
+    let _icon = unsafe { str_from_header(icon_ptr) };
     let label = unsafe { str_from_header(label_ptr) };
 
     #[cfg(target_os = "windows")]
@@ -218,7 +218,7 @@ pub fn add_item(handle: i64, icon_ptr: *const u8, label_ptr: *const u8) {
 
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (handle, icon, label);
+        let _ = (handle, _icon, label);
     }
 }
 
