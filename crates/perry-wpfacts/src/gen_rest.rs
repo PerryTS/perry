@@ -177,6 +177,15 @@ impl<'a> Gen<'a> {
                     }
                     if crate::builtins::process_emitter_call(&mut self.m, method, call) {
                         process_ret = Some(ret);
+                    } else if method == "emit" && !self.m.unit_mode {
+                        // `process.emit(e, ..args)`: perry-runtime
+                        // `js_process_emit` (`builtins::process_emit`).
+                        let may_be_error = !matches!(
+                            args.first(),
+                            Some(Expr::String(e)) if e != "error"
+                        );
+                        crate::builtins::process_emit(&mut self.m, call, may_be_error);
+                        process_ret = Some(ret);
                     }
                 }
                 let key = if m0 == "array"

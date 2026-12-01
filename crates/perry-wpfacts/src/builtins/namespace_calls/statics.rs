@@ -56,18 +56,17 @@ pub(crate) fn process_listener_registered(m: &mut Model, call: CallId) {
     let pe = m.process_event;
     m.edge(pe, e);
     // The listener itself runs with them (os_process_emitter.rs
-    // `emit_process_uncaught_exception`: listener(err, origin), this =
-    // process); another event name, or a computed one, may be any of
-    // them. Its own throw is the host's to report.
+    // `emit_process_uncaught_exception`: listener(err, origin)); another
+    // event name, or a computed one, may be any of them. Every call of a
+    // process listener, the host's and `emit`'s, has `this` undefined
+    // (`emit_process_event` and the host events: `plain_call_receiver`). Its
+    // own throw is the host's to report.
     let c = m.calls[call as usize].clone();
     if let Some(&cb) = c.arg(1) {
         let arg = m.node_l("process-listener-arg");
         m.edge(h, arg);
         m.edge(pe, arg);
-        let p = m.tok(TokKind::Builtin(BuiltinNs::Process));
-        let this = m.node_l("process-listener-this");
-        m.add_tok(this, p);
-        let _ = collections::cb_call_in(m, call, cb, ThisArg::Node(this), vec![arg], h);
+        let _ = collections::cb_call_in(m, call, cb, ThisArg::Undef, vec![arg], h);
     }
 }
 
@@ -76,16 +75,42 @@ pub(crate) fn process_listener_registered(m: &mut Model, call: CallId) {
 /// ignores `this`; a registration, a removal and `setMaxListeners` return
 /// the process object, `process_namespace_value`). A call of such a member,
 /// by name or as its function value, runs the EventEmitter contract with
-/// the process object as the emitter (`event_emitter_method`); the host's
-/// calls of a registered listener are `process_listener_registered`.
+/// the process object as the emitter and `this` undefined for its listeners
+/// (`event_emitter_method`); the host's calls of a registered listener are
+/// `process_listener_registered`. The event name is ToString'd
+/// (`coerce_event_name`).
 /// `false`: a member the realm does not declare on `process`, or no method
 /// of the contract.
 pub(crate) fn process_emitter_call(m: &mut Model, name: &str, call: CallId) -> bool {
     if m.unit_mode || members::realm_entry(&format!("process.{name}")).is_none() {
         return false;
     }
+    process_emitter(m, name, call, true)
+}
+
+/// `process.emit(e, ..args)` as the HIR names it, receiver-less (codegen
+/// lowers it to perry-runtime `js_process_emit`; the realm declares no
+/// `process.emit` property and the runtime's process object owns none): the
+/// contract's `emit` on the process object (`emit_process_event`).
+/// `event_may_be_error`: false when the event name is a string literal other
+/// than `"error"` (`emit_process_event` throws only for an `error` event
+/// with no listener: `throw_unhandled_error_event`).
+pub(crate) fn process_emit(m: &mut Model, call: CallId, event_may_be_error: bool) {
+    let handled = process_emitter(m, "emit", call, event_may_be_error);
+    debug_assert!(handled);
+}
+
+/// The EventEmitter contract on the process object: the event name of a
+/// method that takes one is ToString'd (os_process_emitter.rs
+/// `coerce_event_name`), the listeners run with `this` undefined.
+fn process_emitter(m: &mut Model, name: &str, call: CallId, event_may_be_error: bool) -> bool {
+    if !matches!(name, "setMaxListeners" | "getMaxListeners" | "eventNames") {
+        if let Some(&e) = m.calls[call as usize].arg(0) {
+            string_methods::to_prim(m, e, "process event name");
+        }
+    }
     let p = m.tok(TokKind::Builtin(BuiltinNs::Process));
-    native_protocol::event_emitter_method(m, p, name, call)
+    native_protocol::event_emitter_method(m, p, ThisArg::Undef, event_may_be_error, name, call)
 }
 
 /// The declaration of what a call of the process object's own method `name`
