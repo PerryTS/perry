@@ -211,24 +211,22 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
     } else if {
         #[cfg(feature = "native-frontend-host")]
         {
-            super::super::native_host::global_name(&name)
+            super::super::native_host::global_reference(ctx, &name)
         }
         #[cfg(not(feature = "native-frontend-host"))]
         {
             false
         }
     } {
-        // GetValue strips the member receiver for a bare global call.
-        Ok(Expr::Sequence(vec![
-            Expr::Number(0.0),
-            Expr::IndexGet {
-                object: Box::new(Expr::GlobalThisExpr),
-                index: Box::new(Expr::String(name)),
-                byte_offset: ident.span.lo.0,
-                byte_end: 0,
-                element_offset: 0,
-            },
-        ]))
+        // An IdentifierReference that resolves to the global environment is a
+        // global reference whatever its name: it reads the realm's global and
+        // a miss throws. Under a native host that realm is the host's, so no
+        // name binds a Perry intrinsic (the host replaces `console` and the
+        // timers). A bare call of the value gets `this = undefined`.
+        Ok(super::helpers::unresolved_global_get_expr(
+            name,
+            ident.span.lo.0,
+        ))
     } else if crate::patched_builtins::global_function_patched(&name) {
         // The program may rebind this global function
         // (`globalThis.setTimeout = f`): read the binding, as
