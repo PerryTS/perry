@@ -248,6 +248,10 @@ fn test_incremental_barrier_marks_closure_static_prototype_store() {
     let _guard = GcTestIsolationGuard::new();
     reset_remembered_set();
     clear_marks();
+    // The first prototype mark builds %Object.prototype%. Outside the window:
+    // this guard arms the barrier without a cycle's allocate-black births.
+    let (_, object_prototype) = crate::object::global_this::ensure_object_intrinsics();
+    assert!(!object_prototype.is_null());
     let proto = unsafe { alloc_nursery_test_object(0).0 as usize };
     let closure = js_closure_alloc(crate::fn_info!(test_no_capture_singleton_func, 0), 0);
     mark_user_ptr(closure as usize);
