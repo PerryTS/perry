@@ -853,7 +853,7 @@ fn new_target_prototype_get(new_target: f64) -> Option<f64> {
     ))
 }
 
-fn constructor_prototype_bits(new_target: f64) -> Option<u64> {
+pub(crate) fn constructor_prototype_bits(new_target: f64) -> Option<u64> {
     let Some(proto) = new_target_prototype_get(new_target) else {
         return global_object_prototype_bits();
     };

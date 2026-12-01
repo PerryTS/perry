@@ -27,7 +27,7 @@ mod ctor_guard;
 pub(crate) mod hooked;
 static CANONICALIZE_LANGUAGE_TAG: feature_hooks::Hook<fn(&str) -> Option<String>> =
     feature_hooks::Hook::empty();
-use ctor_guard::{constructor_target_prototype, require_new_target};
+use ctor_guard::{constructor_target_prototype, own_new_target, require_new_target};
 mod date_collator;
 mod date_time_locale;
 mod display_names;
@@ -1568,7 +1568,13 @@ fn make_instance_this(
         _ => {}
     }
 
-    let proto = closure_handle.with_const_ptr(constructor_target_prototype);
+    let new_target = scope.root_nanbox_f64(
+        closure_handle
+            .with_const_ptr(|closure| own_new_target(closure, this_handle.get_nanbox_f64())),
+    );
+    let proto = closure_handle.with_const_ptr(|closure| {
+        constructor_target_prototype(closure, new_target.get_nanbox_f64())
+    });
     if JSValue::from_bits(proto.to_bits()).is_pointer() {
         obj_handle.with_mut_ptr(|obj: *mut ObjectHeader| {
             object::prototype_chain::object_set_static_prototype(obj as usize, proto.to_bits())
@@ -1579,7 +1585,12 @@ fn make_instance_this(
     // Intl.Collator ignores its this-value, so it is deliberately excluded.
     if matches!(kind, KIND_NUMBER | KIND_DATE_TIME) {
         if let Some(this_value) = closure_handle.with_const_ptr(|closure| {
-            ctor_guard::chain_legacy_constructed(closure, this_handle.get_nanbox_f64(), instance)
+            ctor_guard::chain_legacy_constructed(
+                closure,
+                this_handle.get_nanbox_f64(),
+                instance,
+                new_target.get_nanbox_f64(),
+            )
         }) {
             return this_value;
         }

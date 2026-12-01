@@ -116,6 +116,7 @@ pub(crate) use class_registry::async_resource_prototype_value;
 pub(crate) use class_registry::class_registry_census;
 #[cfg(feature = "regex-engine")]
 pub(crate) use class_registry::construct_two_rooted;
+pub(crate) use class_registry::constructor_prototype_bits;
 pub(crate) use class_registry::{
     construct_rooted_arguments, scan_current_new_target_root_mut, ClassDeclarationValueKind,
 };

@@ -376,11 +376,12 @@ pub(super) extern "C" fn of_thunk(
 
 pub(super) extern "C" fn constructor_thunk(
     closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
+    this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
-    super::make_instance(
+    super::make_instance_this(
         closure,
+        this,
         super::KIND_DISPLAY_NAMES,
         super::rest_arg(rest, 0),
         super::rest_arg(rest, 1),
