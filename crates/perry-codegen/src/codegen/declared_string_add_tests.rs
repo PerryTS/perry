@@ -70,6 +70,12 @@ fn probe_fn_with_body(params: Vec<Param>, body: Vec<Stmt>) -> Function {
 
 fn module_with(function: Function) -> Module {
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: "declared_string_add.ts".to_string(),
         imports: Vec::new(),
