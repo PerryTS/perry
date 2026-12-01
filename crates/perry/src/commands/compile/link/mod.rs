@@ -367,6 +367,7 @@ mod native_package_selection_tests {
             backends: Vec::new(),
             swift_sources: Vec::new(),
             metal_sources: vec![PathBuf::from("shaders/default.metal")],
+            host_surface: None,
         }
     }
 

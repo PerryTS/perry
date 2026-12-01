@@ -155,6 +155,26 @@ pub(super) fn run(
     // HIR: a proven call is the same HIR a build without the pair has, so
     // class layouts, births, constructor contracts, providers and module
     // options see what they see there.
+    // HOSTSURF §2.1: the host-surface manifests the link includes: the
+    // target runtime's (`--host-surface`) and those the linked native
+    // libraries ship for this target. A native-browser compile with facts
+    // needs one.
+    let host_surfaces: Vec<PathBuf> = args
+        .host_surface
+        .iter()
+        .cloned()
+        .chain(
+            ctx.native_libraries
+                .iter()
+                .filter_map(|l| l.target_config.as_ref()?.host_surface.clone()),
+        )
+        .collect();
+    super::host_surface_guard::require_host_surface(
+        args.native_browser_code_type.is_some(),
+        perry_wpfacts::enabled_from_env(),
+        &host_surfaces,
+    )?;
+    let host = super::host_surface_guard::load(&host_surfaces, args.target.as_deref())?;
     let program_facts = super::super::program_facts::run(
         &ctx.native_modules,
         super::super::program_facts::export_sources(&ctx),
@@ -178,6 +198,7 @@ pub(super) fn run(
         // perry installs the Node-API host, the only loader of a `.node`
         // file, for a program with an approved native addon.
         !ctx.native_addons.is_empty(),
+        host,
     );
     {
         let (index, methods) =

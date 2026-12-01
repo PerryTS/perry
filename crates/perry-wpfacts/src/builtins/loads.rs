@@ -237,6 +237,17 @@ pub(super) fn family_member(
 /// through a described token is still booked on the shared sink
 /// (`Model::native_proto_alias`).
 pub(super) fn family_proto_value(m: &mut Model, fam: Family, what: Option<&str>, dst: NodeId) {
+    // A host singleton's [[Prototype]] is the parent its declaration names.
+    if let Some(parent) = what.and_then(|w| crate::host::effects::singleton_parent(m, w)) {
+        match parent {
+            Some(p) => {
+                let t = realm_proto_tok(m, p);
+                m.add_tok(dst, t);
+            }
+            None => m.add_prim(dst, prim::NULL),
+        }
+        return;
+    }
     let op = m.tok(TokKind::ObjectProto);
     match fam {
         Family::Object => return m.add_tok(dst, op),
@@ -268,6 +279,11 @@ pub(super) fn family_proto_value(m: &mut Model, fam: Family, what: Option<&str>,
 /// (`ObjectProto` is that prototype) and for a prototype the model does
 /// not describe, whose chain keeps the family read (`seed_family`).
 pub(crate) fn family_proto_tok(m: &mut Model, fam: Family, what: Option<&str>) -> Option<Tok> {
+    // A host singleton's: the parent its declaration names (a null parent
+    // seeds no token, `Model::seed_chain`).
+    if let Some(parent) = what.and_then(|w| crate::host::effects::singleton_parent(m, w)) {
+        return parent.map(|p| realm_proto_tok(m, p));
+    }
     match fam {
         Family::Object => return None,
         Family::Box
@@ -443,6 +459,10 @@ fn realm_chain_load(
                     Some(e) => super::effects::getter_load(m, e, t, a, dst),
                     None => return false,
                 }
+            } else if let V::Reference(r) = p.value {
+                // A provider's data property: the host object or function
+                // it declares (HOSTSURF §2.1).
+                return crate::host::effects::reference_value(m, r, dst);
             } else {
                 return false;
             }
@@ -1282,6 +1302,18 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
         }
         m.add_prim(dst, prim::UNDEF);
         return;
+    }
+    // HOSTSURF §2.1: a global a provider declares (or `replaces`) is the
+    // provider's member of the global object; perry's by-name model of
+    // the name does not apply.
+    let global = matches!(
+        m.toks[t as usize],
+        TokKind::Builtin(BuiltinNs::Other | BuiltinNs::GlobalThis)
+    );
+    if let (true, Some(n)) = (global, name.as_deref()) {
+        if crate::host::effects::global_load(m, n, dst) {
+            return;
+        }
     }
     match m.toks[t as usize].clone() {
         TokKind::Builtin(BuiltinNs::Other) => match name.as_deref() {

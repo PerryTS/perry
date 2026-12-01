@@ -34,6 +34,9 @@ pub struct SiteClaim {
 pub enum SiteVerdict {
     OwnLength,
     NativeMember,
+    /// HOSTSURF §2.3: a host-surface provider's member, proven at a read
+    /// (a data member or a getter) or a call.
+    HostMember,
     T0Mono,
     T0Set,
     E0,
@@ -48,6 +51,7 @@ impl SiteVerdict {
         match self {
             Self::OwnLength => "OwnLength",
             Self::NativeMember => "NativeMember",
+            Self::HostMember => "HostMember",
             Self::T0Mono => "T0Mono",
             Self::T0Set => "T0Set",
             Self::E0 => "E0",
@@ -70,6 +74,7 @@ impl SiteVerdict {
             Self::NsExport => 8,
             Self::IntrinsicCall => 7,
             Self::Throws => 10,
+            Self::HostMember => 11,
         }
     }
 }

@@ -301,6 +301,7 @@ fn build_once(
         unloadable_image: false,
         native_class_id_start: None,
         native_browser_code_type: None,
+        host_surface: Vec::new(),
         native_class_id_limit: None,
         native_class_id_receipt: None,
         bundle_extensions: None,

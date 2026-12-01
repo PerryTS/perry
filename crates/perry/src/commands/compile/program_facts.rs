@@ -232,6 +232,7 @@ pub(crate) fn run(
     activation: Option<perry_wpfacts::Activation>,
     native_externs: BTreeMap<String, perry_wpfacts::NativeResult>,
     node_addons: bool,
+    host: Option<&'static perry_wpfacts::host::HostTable>,
 ) -> Option<Arc<perry_wpfacts::ProgramFacts>> {
     if !perry_wpfacts::enabled_from_env() {
         return None;
@@ -310,6 +311,7 @@ pub(crate) fn run(
         optimistic_json_key: std::env::var("PERRY_FACTS_OPTIMISTIC_JSON_KEY").as_deref() == Ok("1"),
         json_positions: std::env::var("PERRY_FACTS_JSON_POSITIONS").as_deref() == Ok("1"),
         node_addons,
+        host,
         sabotage: std::env::var("PERRY_FACTS_SABOTAGE")
             .ok()
             .filter(|s| !s.is_empty()),
@@ -1802,6 +1804,8 @@ fn verification_sites(
             let verdict = match site.verdict {
                 perry_wpfacts::Verdict::OwnLength => SiteVerdict::OwnLength,
                 perry_wpfacts::Verdict::NativeMember => SiteVerdict::NativeMember,
+                perry_wpfacts::Verdict::HostMember { .. }
+                | perry_wpfacts::Verdict::HostGet { .. } => SiteVerdict::HostMember,
                 perry_wpfacts::Verdict::T0Mono => SiteVerdict::T0Mono,
                 perry_wpfacts::Verdict::T0Set => SiteVerdict::T0Set,
                 perry_wpfacts::Verdict::E0 => SiteVerdict::E0,
@@ -1814,6 +1818,7 @@ fn verification_sites(
                 | perry_wpfacts::Verdict::AccessorSet
                 | perry_wpfacts::Verdict::AddsKey
                 | perry_wpfacts::Verdict::KnownObjectStore
+                | perry_wpfacts::Verdict::HostSet { .. }
                 | perry_wpfacts::Verdict::PerKind
                 | perry_wpfacts::Verdict::ProxyTrap
                 | perry_wpfacts::Verdict::No(_) => return None,

@@ -175,7 +175,7 @@ pub(crate) fn read_only(m: &mut Model, recv: NodeId, key: &str) {
 fn method_call(m: &mut Model, by: CallId, recv: NodeId, key: &str, args: Vec<NodeId>) -> NodeId {
     let a = m.atom(key);
     let ret = m.node_l("builtin-ret");
-    m.nodes[ret as usize].frame = m.call_run(by);
+    m.set_native_frame(ret, m.call_run(by));
     let call = m.calls.len() as CallId;
     let _call = m.chain_call(
         by,
@@ -861,7 +861,7 @@ fn split(m: &mut Model, call: CallId, recv: NodeId) {
 #[track_caller]
 fn construct(m: &mut Model, by: CallId, ctor: NodeId, args: Vec<NodeId>) -> NodeId {
     let ret = m.node_l("builtin-new");
-    m.nodes[ret as usize].frame = m.call_run(by);
+    m.set_native_frame(ret, m.call_run(by));
     let call = m.calls.len() as CallId;
     let _call = m.chain_call(
         by,

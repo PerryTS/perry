@@ -47,6 +47,7 @@ mod gen_rest;
 mod gen_sources;
 mod held_lengths;
 mod hold_ledger;
+pub mod host;
 mod ledger;
 pub mod list_caps;
 mod literal_strings;
@@ -260,6 +261,9 @@ pub struct FactsConfig {
     /// the receiver of a missed intrinsic method call). The compiler sets it
     /// from `PERRY_FACTS_BIRTH_CENSUS`. Facts do not depend on it.
     pub birth_census: bool,
+    /// HOSTSURF: the host-surface manifests the link includes for the
+    /// compile target, loaded (`host::load`). `None`: perry's realm alone.
+    pub host: Option<&'static host::HostTable>,
 }
 
 /// Module path → `export … from` source → the module path it resolves to.
@@ -858,6 +862,7 @@ impl Activation {
 /// run; a body is walked once an active body's transfer solves to its
 /// function or the function escapes, until none is left.
 pub fn activation(modules: &[(String, &Module)], cfg: &FactsConfig) -> Activation {
+    let _host = host::table::install(cfg.host);
     let mut sorted: Vec<(&str, &Module)> = modules.iter().map(|(p, m)| (p.as_str(), *m)).collect();
     sorted.sort_by(|a, b| a.0.cmp(b.0));
     let (act, live) = match activation_pass(&sorted, cfg, std::time::Instant::now()) {
@@ -953,6 +958,7 @@ fn compute_act<'a>(
     // the activation pass; `Some(Some(a))` is the compile's pass, given.
     gate: Option<Option<Activation>>,
 ) -> ProgramFacts {
+    let _host = host::table::install(cfg.host);
     let t0 = std::time::Instant::now();
     let mut sorted: Vec<(&str, &Module)> = modules.iter().map(|(p, m)| (p.as_str(), *m)).collect();
     sorted.sort_by(|a, b| a.0.cmp(b.0));

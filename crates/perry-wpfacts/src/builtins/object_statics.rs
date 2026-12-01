@@ -186,7 +186,7 @@ pub(crate) fn group_by(m: &mut Model, k: NodeId, group: NodeId, t: Tok) {
 
 fn node(m: &mut Model, call: CallId, what: &'static str) -> NodeId {
     let n = m.node_l(what);
-    m.nodes[n as usize].frame = m.call_run(call);
+    m.set_native_frame(n, m.call_run(call));
     n
 }
 

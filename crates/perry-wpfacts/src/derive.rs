@@ -89,3 +89,9 @@ pub fn derive(g: &mut Gen) -> (Vec<TemplateFacts>, Vec<SiteFacts>) {
     out.retain(|t| !foreign.contains_key(&t.id));
     (out, sites)
 }
+
+/// HOSTSURF §2.3: no builtin prototype is written under `a` or under any
+/// key, and nothing is stored into ⊤ (`builtin_protos_unwritten`).
+pub(crate) fn protos_unwritten(m: &crate::model::Model, a: crate::model::Atom) -> bool {
+    builtin_protos_unwritten(m, None, a).is_ok()
+}

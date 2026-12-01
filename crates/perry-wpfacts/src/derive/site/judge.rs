@@ -93,6 +93,14 @@ pub(in crate::derive) fn judge(
     // The intrinsic member of one builtin family. Like OwnLength it names
     // no layout slot or body. A write onto a builtin prototype that alone
     // keeps it from the site is the site's reason.
+    // HOSTSURF §2.3: a provider member on host receivers.
+    let op = match s.is_call {
+        true => crate::host::verdict::Op::Call,
+        false => crate::host::verdict::Op::Read,
+    };
+    if let Some((v, receivers)) = crate::host::verdict::site(m, s.key, op, toks, prim) {
+        return (receivers, false, v, true, FxHashMap::default());
+    }
     let native_why = match native_member(m, s, toks, prim) {
         Ok(receivers) => {
             return (

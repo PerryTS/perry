@@ -929,6 +929,24 @@ impl Model {
                     .push((t, a, NativeMiss::Store(src, site)));
                 return;
             }
+            // HOSTSURF §2.1: a [[Set]] on a host object whose declared chain
+            // finds an accessor with a declared setter runs that setter with
+            // the receiver as `this` (ECMA-262 10.1.9.2 step 7) and writes no
+            // own property. Until a native write may have replaced the
+            // accessor: then the store runs again on the ordinary path. A
+            // definition takes the ordinary path (as above).
+            // With no host-surface manifest `chain_setter` returns at once.
+            if !elem && !theirs && !define && !self.unit_mode {
+                let setter = crate::host::effects::chain_setter(self, t, &self.atoms[a as usize])
+                    .filter(|_| !builtins::native_written(self, t, a));
+                if let Some(e) = setter {
+                    let origin = self.store_recv.unwrap_or(t);
+                    self.with_b(|m| builtins::realm_setter_store(m, e, origin, a, src));
+                    self.native_missing
+                        .push((t, a, NativeMiss::Store(src, site)));
+                    return;
+                }
+            }
         }
         // Native function values use ordinary fields below. Constructors
         // and namespaces retain the realm-declared boundary: the runtime
