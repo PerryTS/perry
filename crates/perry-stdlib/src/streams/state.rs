@@ -157,11 +157,18 @@ fn in_band(id: usize) -> bool {
     id == 0 || (STREAM_HANDLE_ID_START..STREAM_HANDLE_ID_END).contains(&id)
 }
 
+/// One past the highest address a ref can name. A 32-bit address space lies
+/// whole below a NaN-box's 48 bits, so there only the sentinels bound it.
+#[cfg(target_pointer_width = "64")]
+const OBJECT_ADDRESS_END: usize = 1 << 48;
+#[cfg(not(target_pointer_width = "64"))]
+const OBJECT_ADDRESS_END: usize = super::native::BODY_READER;
+
 /// The object value a readable-family ref names; None for 0, a band id or a
 /// sentinel (`usize::MAX` tee lock, the body consumer's reader).
 #[inline]
 pub(super) fn object_at(id: usize) -> Option<f64> {
-    if in_band(id) || id < 0x1000 || id >= (1usize << 48) {
+    if in_band(id) || id < 0x1000 || id >= OBJECT_ADDRESS_END {
         return None;
     }
     Some(perry_runtime::value::js_nanbox_pointer(id as i64))
