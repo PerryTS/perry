@@ -583,6 +583,7 @@ fn class_expr_capture_refresh_rereads_its_capture_array_below_each_capture() {
             byte_offset: 0,
             class_value: Box::new(Expr::Undefined),
             captures: vec![allocating("first"), allocating("second")],
+            template: "Holder".into(),
             env_class: None,
         })],
     );
@@ -626,6 +627,7 @@ fn capture_refresh(name: &str, captures: Vec<Expr>) -> String {
             byte_offset: 0,
             class_value: Box::new(Expr::Undefined),
             captures,
+            template: "Holder".into(),
             env_class: None,
         })],
     )

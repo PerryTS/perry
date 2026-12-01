@@ -233,6 +233,22 @@ pub fn native_static_fold(module: &str, method: &str) -> Option<(&'static str, &
     }
 }
 
+/// The realm class `C` when `NativeMethodCall { module, object: Some(recv),
+/// method: k, args: [] }` is the HIR's fold of the read `recv.k` of the data
+/// getter `C.prototype.k` on an instance of `C`: a Response the HIR knows
+/// (`fetch(..)`, `new Response(..)`, `Response.json(..)`) reads `res.body`,
+/// `res.status`, `res.headers`, ... as `{ module: "fetch", method: "body" }`
+/// (lower/expr_member.rs, `is_fetch_response_getter_name`). Codegen calls the
+/// getter's runtime body on the receiver (lower_call/options/fetch.rs),
+/// whatever the program stored under the key, and wpfacts models the node as
+/// a call of the declared getter `C.prototype.k.<get>`.
+pub fn native_getter_fold(module: &str, method: &str) -> Option<&'static str> {
+    match module {
+        "fetch" => crate::lower::is_fetch_response_getter_name(method).then_some("Response"),
+        _ => None,
+    }
+}
+
 /// `recv.push(..args)` as the HIR folds it for a receiver that is no local:
 /// `NativeMethodCall { module: "array", method: "push_single" | "push" }`
 /// (`this.items.push(v)` in value position or in a constructor, `o.list.push(v)`).

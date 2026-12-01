@@ -642,6 +642,10 @@ pub enum Expr {
     RefreshClassExprCaptures {
         class_value: Box<Expr>,
         captures: Vec<Expr>,
+        /// The template class of the evaluated class object: its members
+        /// read these captures (`ClassCaptureValue` / `ClassEnvGet` of the
+        /// template), whichever storage the class keeps them in.
+        template: String,
         /// The template class whose members read their captures from the
         /// class environment (`ClassEnvGet`), when the class takes that path.
         /// The refresh then also rewrites the environment slots, so members

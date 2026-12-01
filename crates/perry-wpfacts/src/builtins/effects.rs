@@ -442,6 +442,18 @@ pub(super) fn declared_getter(proto: &str, key: &str) -> Option<&'static RealmEn
     declared_at(&format!("{proto}.{key}"), "<get>")
 }
 
+/// The declaration of getter `identity` (`Response.prototype.body.<get>`)
+/// when the runtime declares what a call of it does without naming `this`
+/// or the callee: what the call returns, whatever the receiver (one of
+/// another brand gets no more than the declaration: a superset).
+pub(crate) fn declared_proto_getter(identity: &str) -> Option<&'static RealmEntry> {
+    let (proto, key) = identity.strip_suffix(".<get>")?.rsplit_once('.')?;
+    if !proto.ends_with(".prototype") {
+        return None;
+    }
+    declared_getter(proto, key).filter(|e| !names_this(e.effects))
+}
+
 /// `PERRY_FACTS_DECLARED_GETTER_RESULTS=0`: a load of an accessor whose
 /// getter the runtime declares, on a builtin object whose realm holder
 /// locks it (a RegExp's `flags`), reads an unknown value as before
