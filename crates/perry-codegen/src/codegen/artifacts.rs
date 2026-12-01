@@ -77,7 +77,6 @@ pub(super) fn emit_module_artifacts(
         imported_class_stubs,
         cross_module,
     } = c;
-    let mut reclaimed_functions = llmod.function_count();
 
     if hir.native_class_image.is_some() || hir.native_module_facts.is_some() {
         super::native_module_token::emit(llmod, module_prefix);
@@ -354,7 +353,7 @@ pub(super) fn emit_module_artifacts(
         cross_module,
     })?;
 
-    reclaimed_functions = llmod.function_count();
+    let mut reclaimed_functions = llmod.function_count();
     progress.checkpoint("class methods, constructors, and statics");
 
     emit_export_value_wrappers(ExportValueWrapperCtx {

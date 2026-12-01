@@ -1,11 +1,14 @@
 //! One append-only file owns completed function texts. Slices retain no body
 //! allocation; reads are explicit, bounded to one function or admitted unit.
-use std::fs::{File, OpenOptions};
+use std::fs::File;
+#[cfg(any(test, feature = "native-frontend-host"))]
+use std::fs::OpenOptions;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+#[cfg(any(test, feature = "native-frontend-host"))]
 static NONCE: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) struct FunctionSpool {
@@ -32,6 +35,7 @@ fn checksum(bytes: &[u8]) -> u64 {
 }
 
 impl FunctionSpool {
+    #[cfg(any(test, feature = "native-frontend-host"))]
     pub(crate) fn new() -> std::io::Result<Arc<Self>> {
         let nonce = NONCE.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
