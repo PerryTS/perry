@@ -300,7 +300,7 @@ pub(crate) fn atom(
         &llmod.target_triple,
         "perry_atoms",
         "__DATA,__perry_atoms",
-        ".pryatm$m",
+        ".perryatm$m",
     );
     let atom_storage = atom_storage(&llmod.target_triple);
     llmod.add_coalesced_global(&name, format!(
@@ -342,7 +342,7 @@ fn symbol_atom(
             &llmod.target_triple,
             "perry_atoms",
             "__DATA,__perry_atoms",
-            ".pryatm$m",
+            ".perryatm$m",
         );
         let atom_storage = atom_storage(&llmod.target_triple);
         llmod.add_raw_global(format!(
@@ -385,7 +385,7 @@ fn symbol_atom(
         &llmod.target_triple,
         "perry_atoms",
         "__DATA,__perry_atoms",
-        ".pryatm$m",
+        ".perryatm$m",
     );
     let atom_storage = atom_storage(&llmod.target_triple);
     llmod.add_coalesced_global(&name, format!(
@@ -889,7 +889,7 @@ pub(crate) fn emit_module_layouts(
         &llmod.target_triple,
         "perry_layouts",
         "__DATA,__perry_layouts",
-        ".prylay$m",
+        ".perrylay$m",
     );
     let mut n = 0usize;
     // Step 1: the carried family states first (generated code references
@@ -911,7 +911,7 @@ pub(crate) fn emit_module_layouts(
                 &llmod.target_triple,
                 "perry_atoms",
                 "__DATA,__perry_atoms",
-                ".pryatm$m",
+                ".perryatm$m",
             );
             let hash = crate::runtime_abi::well_known_symbol_atom_hash(
                 crate::runtime_abi::WELL_KNOWN_SYMBOL_ITERATOR,
