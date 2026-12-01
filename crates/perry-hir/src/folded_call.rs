@@ -200,6 +200,18 @@ pub fn fs_receiver_dispatch(module: &str, method: &str) -> bool {
     matches!(module, "fs" | "node:fs") && !FS_STREAM_METHODS.contains(&method)
 }
 
+/// Is `NativeMethodCall { module, object: Some(recv), method }` lowered to
+/// the runtime method dispatch on `recv` (`js_native_call_method_nullsafe`:
+/// the call `recv.method(..args)`, whose callee the receiver's chain gives)?
+/// So is every fs method no stream arm takes ([`fs_receiver_dispatch`]) and
+/// every receiver method of node:async_hooks: codegen's async_hooks table has
+/// no receiver row and no arm takes the module (an AsyncLocalStorage
+/// instance is an ordinary object whose methods its prototype holds;
+/// `perry-codegen native_table::async_hooks` asserts the empty rows).
+pub fn native_receiver_dispatch(module: &str, method: &str) -> bool {
+    fs_receiver_dispatch(module, method) || matches!(module, "async_hooks" | "node:async_hooks")
+}
+
 /// Is `NativeMethodCall { module, object: None, method }` the HIR's fold of
 /// `new <module>.<method>(..args)`, `new` of the realm constructor
 /// `node:<module>.<method>`? Both lowering sites (`new inspector.Session()`
