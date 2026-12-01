@@ -266,6 +266,7 @@ pub(super) fn lower_new(
                     callee,
                     args: lower_new_spread_args(ctx, args)?,
                     byte_offset: new_byte_offset,
+                    byte_end: new_expr.span.hi.0,
                 }));
             }
         }
@@ -273,6 +274,7 @@ pub(super) fn lower_new(
             callee,
             args: lower_optional_args(ctx, new_expr.args.as_deref())?,
             byte_offset: new_byte_offset,
+            byte_end: new_expr.span.hi.0,
         }));
     }
     Ok(None)
@@ -354,6 +356,8 @@ pub(super) fn lower_call(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Res
                         })
                         .collect(),
                     type_args,
+                    byte_offset: call.span.lo.0,
+                    byte_end: call.span.hi.0,
                 }));
             }
             return Ok(Some(Expr::Call {
@@ -361,6 +365,7 @@ pub(super) fn lower_call(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Res
                 args,
                 type_args,
                 byte_offset: call.span.lo.0,
+                byte_end: call.span.hi.0,
             }));
         }
     }

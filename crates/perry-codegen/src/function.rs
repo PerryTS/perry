@@ -793,7 +793,7 @@ impl LlFunction {
     pub(crate) fn bind_entry_shadow_slot(&mut self, index: u32, slot: &str) {
         crate::ext_registry::record_ffi_call("js_shadow_slot_bind");
         self.reg_counter
-            .note_shadow_slot_bind("js_shadow_slot_bind", Some(slot));
+            .note_shadow_slot_write("js_shadow_slot_bind", Some(slot));
         self.entry_allocas.push(format!(
             "  call void @js_shadow_slot_bind(i32 {index}, ptr {slot})"
         ));
