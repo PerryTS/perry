@@ -3058,6 +3058,7 @@ pub struct Model {
             u32,
             u32,
             bool,
+            NodeId,
         ),
         (CallId, NodeId),
     >,
@@ -3370,6 +3371,15 @@ pub struct Model {
     /// node per (namespace token, key) (`builtins::loads::namespace_any_read`),
     /// as a chain's is `chain_any_nodes`.
     pub namespace_any_reads: FxHashMap<(Tok, Key), NodeId>,
+    /// GETV1: the value [[Get]] of a key reads on a token with that token
+    /// as receiver (7.3.2 GetV of a method call), one node per (token,
+    /// key) (`Model::member_value`): it does not depend on the call.
+    pub member_values: FxHashMap<(Tok, Key), NodeId>,
+    /// F3: the receiver node of a native body whose work depends on the
+    /// receiver only through the tokens it holds, one per (call, body)
+    /// (`Model::native_recv`); each receiver the call runs with adds its
+    /// token to it.
+    pub native_recvs: FxHashMap<(CallId, &'static str), NodeId>,
     /// GLOBK G2: the global object's fields under String keys the solver
     /// cannot name: what the program stores there under a key proven a
     /// String (ECMA-262 7.1.19, 10.1.9), one field per key shape (0: any

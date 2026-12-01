@@ -317,9 +317,14 @@ impl Model {
             }
             let why = self.reason("ToString(this) of a String.prototype method");
             self.implicit(r, why, Protocol::ToPrimitive, self.thrown);
-            self.with_native(call, |m, call| {
-                builtins::prim_method(m, prim::STR, Key::Named(key), call)
-            });
+            // F3: what the method does with ToString(this) is a string,
+            // whichever receiver it came from: its body runs once per
+            // (call, function), not once per receiver token.
+            if self.bind_done.insert((call, t, u32::MAX - 9)) {
+                self.with_native(call, |m, call| {
+                    builtins::prim_method(m, prim::STR, Key::Named(key), call)
+                });
+            }
         }
         true
     }

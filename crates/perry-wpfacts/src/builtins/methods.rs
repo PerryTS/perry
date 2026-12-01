@@ -814,13 +814,16 @@ pub(super) fn proto_method_inner(m: &mut Model, p: Tok, origin: Tok, key: Key, c
             // 20.1.3.6 step 15: `Get(O, @@toStringTag)` runs a getter there;
             // what it returns is only shown.
             "toString" => {
-                let key = Key::Named(m.atom(&format!("{WK_PREFIX}toStringTag")));
-                let recv = m.node_l("tostringtag-recv");
-                let dst = m.node_l("tostringtag-read");
-                m.nodes[dst as usize].sink = true;
-                m.cons(recv, Cons::Load { key, dst });
+                // F3: one receiver node per call; each receiver adds its token.
+                let (recv, fresh) = m.native_recv(call, "tostringtag-recv");
+                if fresh {
+                    let key = Key::Named(m.atom(&format!("{WK_PREFIX}toStringTag")));
+                    let dst = m.node_l("tostringtag-read");
+                    m.nodes[dst as usize].sink = true;
+                    m.cons(recv, Cons::Load { key, dst });
+                    ret_prim(m, call, prim::STR);
+                }
                 m.add_tok(recv, origin);
-                ret_prim(m, call, prim::STR);
             }
             // 20.1.3.5: `Invoke(O, "toString")`. ToPrimitive's calls include
             // it (they also look up `valueOf` and `@@toPrimitive`: more can
