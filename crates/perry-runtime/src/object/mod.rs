@@ -2020,3 +2020,29 @@ pub(crate) use field_get_set::{
 pub(crate) use native_call_method::namespace_override_depth;
 #[cfg(any(test, target_os = "wasi"))]
 pub(crate) use native_call_method::namespace_override_restore_depth;
+
+// Optional native exotic receivers (embedder host heap). These modules retain only
+// callback code pointers; managed state lives in ordinary object/closure fields or
+// in the traced native peer.
+#[cfg(feature = "native-host-objects")]
+mod shapes_native_host;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_objects;
+#[cfg(feature = "native-host-objects")]
+pub use host_objects::*;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_mutation;
+#[cfg(feature = "native-host-objects")]
+pub use host_mutation::*;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_structure;
+#[cfg(feature = "native-host-objects")]
+pub use host_structure::*;
+#[cfg(feature = "native-host-objects")]
+mod host_functions;
+#[cfg(feature = "native-host-objects")]
+pub use host_functions::*;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_global;
+#[cfg(feature = "native-host-objects")]
+pub use host_global::*;

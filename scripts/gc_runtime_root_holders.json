@@ -3220,6 +3220,48 @@
       "name": "TEXTFIELD_BG_ALPHA",
       "verdict": "not_a_gc_pointer",
       "why": "RefCell<HashMap<i64, (f64, f64, f64, f64)>>: textfield handle id to an (r, g, b, a) colour tuple. The f64s are colour components, not NaN-boxed values; windows-only drawing state."
+    },
+    {
+      "file": "crates/perry-runtime/src/object/host_global.rs",
+      "name": "INVOCATION",
+      "verdict": "not_a_gc_pointer",
+      "why": "Native invocation code pointer only. The function accepts borrowed rooted arguments and returns a completion; the TLS cell never stores target, receiver, argument or result words. The C++ provider owns its traced realm state."
+    },
+    {
+      "file": "crates/perry-runtime/src/object/host_global.rs",
+      "name": "CODE_GENERATION",
+      "verdict": "not_a_gc_pointer",
+      "why": "Native string-code-generation denial code pointer only. Target/function values are scoped runtime handles during each call and never retained in this cell."
+    },
+    {
+      "file": "crates/perry-runtime/src/object/host_mutation.rs",
+      "name": "DELETE",
+      "verdict": "not_a_gc_pointer",
+      "why": "Native delete callback code pointer only, installed idempotently by function address. Managed target and PropertyKey are independently rooted in the dispatch scope; native peer state is traced by cppgc."
+    },
+    {
+      "file": "crates/perry-runtime/src/object/host_objects.rs",
+      "name": "DEFINE",
+      "verdict": "not_a_gc_pointer",
+      "why": "Native descriptor callback code pointer only. Receiver/key and the current DescView fields remain runtime handles during synchronous invocation; neither descriptor fields nor managed completion words are stored in TLS."
+    },
+    {
+      "file": "crates/perry-runtime/src/object/host_objects.rs",
+      "name": "GET_OWN_DESCRIPTOR",
+      "verdict": "not_a_gc_pointer",
+      "why": "Native own-descriptor callback code pointer only. Managed receiver/key/completion are scoped runtime handles, and cppgc owns the traced native peer; the installed function address is not a GC payload."
+    },
+    {
+      "file": "crates/perry-runtime/src/object/host_objects.rs",
+      "name": "OWN_KEYS",
+      "verdict": "not_a_gc_pointer",
+      "why": "Native own-key callback code pointer only. Its returned managed array is rooted and copied into a rooted snapshot by the caller; the TLS cell retains no array/key/peer address."
+    },
+    {
+      "file": "crates/perry-runtime/src/object/host_objects.rs",
+      "name": "DEFINE_DATA",
+      "verdict": "not_a_gc_pointer",
+      "why": "Native complete-data-definition callback code pointer only. Managed receiver/key/value and result words are scope-rooted while C++ runs; the installation retains executable code, not JS state."
     }
   ],
   "_FRONTIER_README": "Identity-pinned debt ratchet over new perry-ui* candidates and otherwise-unclassified core raw/Perry TLS declarations (see the census docstring, “The identity-pinned frontier”). A new uncovered holder fails until it is scanned, receives a researched holders verdict, or is deliberately pinned as debt. Moving a researched false positive to holders graduates it from this list. A fixed or classified holder makes its old frontier pin stale, so the receipt must be deleted.",

@@ -1,0 +1,111 @@
+//! Native function bridges use the closure's normal traced property holder.
+use crate::gc::RuntimeHandleScope;
+
+fn direct(value: u64) -> Option<usize> {
+    if value >> 48 != 0x7ffd {
+        return None;
+    }
+    let raw = (value & crate::value::POINTER_MASK) as usize;
+    (crate::gc::host_owns_payload(raw) && crate::closure::is_closure_ptr(raw)).then_some(raw)
+}
+
+/// 2 denotes a non-direct or unsupported callable representation.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_host_direct_function_constructibility_v1(value: u64) -> u32 {
+    let Some(raw) = direct(value) else {
+        return 2;
+    };
+    let closure = raw as *const crate::closure::ClosureHeader;
+    let code = crate::closure::get_valid_func_ptr(closure);
+    if code.is_null()
+        || code == crate::closure::BOUND_FUNCTION_FUNC_PTR
+        || code == crate::closure::BOUND_METHOD_FUNC_PTR
+    {
+        return 2;
+    }
+    if crate::closure::closure_info(closure).is_some_and(|info| {
+        info.flags
+            & (perry_abi::FN_ARROW
+                | perry_abi::FN_ASYNC
+                | perry_abi::FN_GENERATOR
+                | perry_abi::FN_ASYNC_GENERATOR
+                | perry_abi::FN_NON_CONSTRUCTOR)
+            != 0
+    }) || super::native_module::builtin_closure_is_non_constructable_value(f64::from_bits(value))
+    {
+        0
+    } else {
+        1
+    }
+}
+
+/// Birth-time linkage; both values remain rooted across property-holder allocation.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_host_function_link_prototype_v1(function: u64, prototype: u64) -> bool {
+    let Some(raw) = direct(function) else {
+        return false;
+    };
+    if crate::closure::closure_static_prototype(raw).is_some() {
+        return false;
+    }
+    if prototype != crate::value::TAG_NULL {
+        let parent = (prototype & crate::value::POINTER_MASK) as usize;
+        if prototype >> 48 != 0x7ffd
+            || parent == raw
+            || !crate::gc::host_owns_payload(parent)
+            || !unsafe { super::value_is_object_like(f64::from_bits(prototype)) }
+        {
+            return false;
+        }
+    }
+    let scope = RuntimeHandleScope::new();
+    let function = scope.root_nanbox_u64(function);
+    let prototype = scope.root_nanbox_u64(prototype);
+    crate::closure::closure_set_static_prototype(
+        (function.get_nanbox_u64() & crate::value::POINTER_MASK) as usize,
+        prototype.get_nanbox_u64(),
+    );
+    true
+}
+
+fn prepare_this(target: f64, receiver: f64, rebind: bool) -> super::host_objects::HostObjectResult {
+    let scope = RuntimeHandleScope::new();
+    let target = scope.root_nanbox_f64(target);
+    let receiver = scope.root_nanbox_f64(receiver);
+    let result = crate::exception::catch_js_throw(|| {
+        if direct(target.get_nanbox_u64()).is_none() {
+            super::throw_object_type_error(
+                b"Native receiver preparation requires an actual managed closure",
+            );
+        }
+        if rebind {
+            crate::closure::rebind_explicit_this(target.get_nanbox_f64(), receiver.get_nanbox_f64())
+        } else {
+            crate::closure::coerce_call_this(target.get_nanbox_f64(), receiver.get_nanbox_f64())
+        }
+    });
+    let (status, value) = match result {
+        Ok(value) => (0, value),
+        Err(reason) => (1, reason),
+    };
+    let value = scope.root_nanbox_f64(value);
+    super::host_objects::HostObjectResult {
+        status,
+        reserved: 0,
+        bits: value.get_nanbox_u64(),
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_host_function_coerce_this_v1(
+    target: f64,
+    receiver: f64,
+) -> super::host_objects::HostObjectResult {
+    prepare_this(target, receiver, false)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_host_function_rebind_this_v1(
+    target: f64,
+    receiver: f64,
+) -> super::host_objects::HostObjectResult {
+    prepare_this(target, receiver, true)
+}
