@@ -4169,6 +4169,9 @@ function uiReadSnapshot(root) {
 }
 const uiControls = new Set(["INPUT", "TEXTAREA", "SELECT"]);
 const uiHoldsControl = n => uiControls.has(n.nodeName) || (n.nodeType === 1 && n.querySelector("input,textarea,select") !== null);
+// Concatenated text would hide where one option ends: ["AB", "C"] is not ["A", "BC"].
+const uiSameOptions = (a, b) => a.children.length === b.children.length
+  && Array.from(a.children).every((o, i) => o.textContent === b.children[i].textContent);
 // Pairs the snapshot's nodes with the live ones by position, into `pairs`. A list whose
 // shapes differ is left unpaired, as is one that holds a control beside different text: what
 // was typed under one label never moves under another.
@@ -4178,7 +4181,7 @@ function uiPairSnapshot(before, after, pairs) {
   if (before.length !== after.length || !before.every((a, i) => {
     const b = after[i];
     if (a.nodeName !== b.nodeName) return false;
-    if (a.nodeName === "SELECT" && a.textContent !== b.textContent) return false;
+    if (a.nodeName === "SELECT" && !uiSameOptions(a, b)) return false;
     if (uiControls.has(a.nodeName)) return identity.every(n => a.getAttribute(n) === b.getAttribute(n));
     return !text || uiHoldsControl(a) || a.textContent === b.textContent;
   })) return;
@@ -4200,42 +4203,59 @@ function uiPristineControl(el) {
 function uiRestoreReader(root, { nodes, scroll, focused, caret, range }) {
   const pairs = new Map();
   uiPairSnapshot(nodes, Array.from(root.childNodes), pairs);
-  const changed = [];
+  const entries = [];
   for (const [a, b] of pairs) {
     if (a.nodeName === "DETAILS" && a.open) b.open = true;
     // A file input accepts no value from a script.
     if (!uiControls.has(a.nodeName) || a.type === "file") continue;
     const first = uiPristineControl(a);
-    if (a.type === "checkbox" || a.type === "radio") {
-      if (a.checked === first.checked || b.checked === a.checked) continue;
-      // Unchecking a radio is the other half of checking its sibling, which fires.
-      if (a.type === "radio" && !a.checked) continue;
-      b.checked = a.checked;
-    } else if (a.nodeName === "SELECT") {
-      if (a.selectedIndex === first.selectedIndex || b.selectedIndex === a.selectedIndex) continue;
-      b.selectedIndex = a.selectedIndex;
-    } else {
-      if (a.value === first.value || b.value === a.value) continue;
-      b.value = a.value;
-    }
-    changed.push(b);
+    const prop = a.type === "checkbox" || a.type === "radio" ? "checked" : a.nodeName === "SELECT" ? "selectedIndex" : "value";
+    if (a[prop] === first[prop] || b[prop] === a[prop]) continue;
+    // Unchecking a radio is the other half of checking its sibling, which fires.
+    if (a.type === "radio" && !a.checked) continue;
+    b[prop] = a[prop];
+    entries.push({ a, b, prop });
   }
   const focus = pairs.get(focused);
-  if (focus) {
-    focus.focus({ preventScroll: true });
+  const restoreCaret = () => {
     if (caret && typeof focus.selectionStart === "number") focus.setSelectionRange(...caret);
-  }
-  if (range && pairs.has(range[0]) && pairs.has(range[2])) {
+  };
+  if (focus) { focus.focus({ preventScroll: true }); restoreCaret(); }
+  // An offset into an element counts its children, so it holds only where they are the same
+  // ones; setBaseAndExtent throws past the end. A text node pairs on equal data.
+  const sameBoundary = (a) => {
+    const b = pairs.get(a);
+    if (!b) return false;
+    if (a.nodeType === 3) return a.data === b.data;
+    return a.childNodes.length === b.childNodes.length
+      && Array.from(a.childNodes).every((c, i) => pairs.get(c) === b.childNodes[i]);
+  };
+  if (range && sameBoundary(range[0]) && sameBoundary(range[2])) {
     getSelection().setBaseAndExtent(pairs.get(range[0]), range[1], pairs.get(range[2]), range[3]);
   }
   for (const [a, [top, left]] of scroll) {
     const b = pairs.get(a);
     if (b) { b.scrollTop = top; b.scrollLeft = left; }
   }
-  // The program learns of the change the way it would have: one event per control.
-  for (const b of changed) {
-    const text = b.nodeName === "TEXTAREA" || (b.nodeName === "INPUT" && !["checkbox", "radio", "date"].includes(b.type));
+  // The program learns of each entry as it would have: one event per control, as if the
+  // reader had made the entries in document order and the one in the focused control last.
+  entries.sort((x, y) => (x.b === focus) - (y.b === focus));
+  let lost = false;
+  for (const entry of entries) {
+    const { a, b, prop } = entry;
+    // The callback of an earlier entry may have rewritten this control: one bound to the
+    // same state shows that entry, and a list of options may be another list.
+    if (a.nodeName === "SELECT" && !uiSameOptions(a, b)) { lost = true; continue; }
+    if (b[prop] !== a[prop]) {
+      b[prop] = a[prop];
+      if (b === focus) restoreCaret();
+    }
+    const text = prop === "value" && b.type !== "date";
     b.dispatchEvent(new Event(text ? "input" : "change", { bubbles: true }));
+    entry.settled = b[prop];
+  }
+  if (lost || entries.some(({ b, prop, settled }) => b[prop] !== settled)) {
+    console.warn("perry: an entry made before the page started was replaced by the callback or state of another control");
   }
 }
 

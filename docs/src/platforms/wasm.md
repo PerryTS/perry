@@ -188,6 +188,13 @@ options, opened disclosures, the focused control with its caret, the text
 selection and the scroll positions. A control whose value the reader changed
 fires its callback once, after the program's entry point has returned.
 
+The callbacks run in document order, the focused control last, each with what
+the reader entered there. Two entries that meet in one value, such as two
+fields bound to the same state, end as if they had been typed in that order:
+the last one stands, every bound field shows it, and the page logs a console
+warning that an entry was replaced. A picked option is dropped, with the same
+warning, when an earlier callback changed the list it was picked from.
+
 Snapshot and live elements are matched by position. Where a list of elements
 differs from the live one (another tag, another number of children, another
 placeholder, or a control beside different text), nothing beneath it is carried

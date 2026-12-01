@@ -28,7 +28,7 @@ class El {
     if (this._value !== undefined) return this._value;
     return this.nodeName === "TEXTAREA" ? this.textContent : this.attrs.value ?? (this.type === "range" ? "50" : "");
   }
-  set value(v) { this._value = String(v); this.selectionStart = this.selectionEnd = this._value.length; this.selectionDirection = "none"; }
+  set value(v) { if (this.value === String(v)) return; this._value = String(v); this.selectionStart = this.selectionEnd = this._value.length; this.selectionDirection = "none"; }
   appendChild(c) {
     if (this.nodeName === "SELECT" && this.childNodes.length === 0) this.selectedIndex = 0;
     c.parentNode?.childNodes.splice(c.parentNode.childNodes.indexOf(c), 1); c.parentNode = this; this.childNodes.push(c); return c;
@@ -54,7 +54,10 @@ class El {
   setSelectionRange(s, e, d) { this.selectionStart = s; this.selectionEnd = e; this.selectionDirection = d; }
 }
 const selection = { anchorNode: null, get isCollapsed() { return this.anchorNode === this.focusNode && this.anchorOffset === this.focusOffset; },
-  setBaseAndExtent(a, ao, f, fo) { this.anchorNode = a; this.anchorOffset = ao; this.focusNode = f; this.focusOffset = fo; } };
+  setBaseAndExtent(a, ao, f, fo) {
+    for (const [n, o] of [[a, ao], [f, fo]]) if (o > (n.data ?? n.childNodes).length) throw new DOMException("offset", "IndexSizeError");
+    this.anchorNode = a; this.anchorOffset = ao; this.focusNode = f; this.focusOffset = fo;
+  } };
 globalThis.getSelection = () => selection;
 const root = new El("div"); root.id = "perry-root"; root.setAttribute("data-perry-prerendered", "");
 globalThis.document = { createElement: tag => new El(tag), getElementById: id => (id === "perry-root" ? root : null), head: new El("head"), body: new El("body") };
@@ -102,7 +105,8 @@ App({ title: "t", width: 320, height: 240, body: VStack(4, [Text("live")]) });
 }
 
 // The reader used the snapshot before the WASM booted. The live controls hold what was
-// entered, and each callback hears of it once, after the entry point has returned.
+// entered, and each callback hears of it once, the focused control's last, after the entry
+// point has returned.
 #[test]
 fn the_swap_keeps_typed_text_caret_focus_checks_and_scroll() {
     assert_eq!(
@@ -121,7 +125,7 @@ live.value = "more"; live.dispatchEvent({ type: "input" });
 liveBox.checked = false; liveBox.dispatchEvent({ type: "change" });
 "#,
         ),
-        "typed $& </div> 中文 declared after App\nagree true\n\
+        "agree true\ntyped $& </div> 中文 declared after App\n\
          true true \"$& </div> 中文\" 2 5 backward true true 30\n\
          typed more declared after App\nagree false"
     );
@@ -234,5 +238,157 @@ controls()[0].selectedIndex = 1;
             r#"console.log(controls()[0].selectedIndex);"#,
         ),
         "picked 1\n1"
+    );
+}
+
+// Equal text cut into options at another place is another list: index 1 of the snapshot's
+// is not index 1 of the live one's.
+#[test]
+fn a_pick_is_dropped_when_the_options_differ_with_the_same_text() {
+    assert_eq!(
+        run_prerendered(
+            r#"
+import { App, Picker, VStack, pickerAddItem } from "perry/ui";
+const pick = Picker((i: number) => { console.log("picked", i); });
+pickerAddItem(pick, "A"); pickerAddItem(pick, "BC");
+App({ title: "t", width: 320, height: 240, body: VStack(4, [pick]) });
+"#,
+            r#"
+snapshot(h("select", {}, h("option", {}, "AB"), h("option", {}, "C")));
+controls()[0].selectedIndex = 1;
+"#,
+            r#"console.log(controls()[0].selectedIndex);"#,
+        ),
+        "0"
+    );
+}
+
+const SHARED_STATE: &str = r#"
+import { App, State, TextField, VStack, stateBindTextfield, stateOnChange } from "perry/ui";
+const s = State("");
+const a = TextField("a", (t: string) => { console.log("a", t); });
+const b = TextField("b", (t: string) => { console.log("b", t); });
+stateBindTextfield(s, a); stateBindTextfield(s, b);
+stateOnChange(s as any, (v: any) => { console.log("state", v); });
+App({ title: "t", width: 320, height: 240, body: VStack(4, [a, b, TextField("c", (t: string) => { console.log("c", t); })]) });
+"#;
+const SHARED_STATE_SNAPSHOT: &str = r#"
+console.warn = () => console.log("warned");
+snapshot(field("a"), field("b"), field("c"));
+const [one, two, three] = controls();
+"#;
+
+// One state holds one value. The fields are replayed in document order, each with its own
+// entry, so the later one stands and no callback hears another field's text as its own.
+#[test]
+fn the_last_of_two_entries_for_one_state_stands_and_the_page_warns() {
+    assert_eq!(
+        run_prerendered(
+            SHARED_STATE,
+            &format!(
+                r#"{SHARED_STATE_SNAPSHOT} one.value = "one"; two.value = "two"; three.value = "three";"#
+            ),
+            r#"console.log(controls().map(c => c.value).join("|"));"#,
+        ),
+        "a one\nstate one\nb two\nstate two\nc three\nwarned\ntwo|two|three"
+    );
+}
+
+// The focused field is the one the reader was last in, so its entry stands, caret included.
+#[test]
+fn the_focused_entry_for_a_shared_state_stands() {
+    assert_eq!(
+        run_prerendered(
+            SHARED_STATE,
+            &format!(
+                r#"{SHARED_STATE_SNAPSHOT} one.value = "one"; two.value = "two"; one.setSelectionRange(1, 2, "forward"); document.activeElement = one;"#
+            ),
+            r#"
+const [live] = controls();
+console.log(controls().map(c => c.value).join("|"), live.selectionStart, live.selectionEnd, document.activeElement === live);
+"#,
+        ),
+        "b two\nstate two\na one\nstate one\nwarned\none|one| 1 2 true"
+    );
+}
+
+#[test]
+fn one_entry_for_a_shared_state_reaches_the_other_field_without_a_warning() {
+    assert_eq!(
+        run_prerendered(
+            SHARED_STATE,
+            &format!(r#"{SHARED_STATE_SNAPSHOT} two.value = "two";"#),
+            r#"console.log(controls().map(c => c.value).join("|"));"#,
+        ),
+        "b two\nstate two\ntwo|two|"
+    );
+}
+
+// The first pick's callback changes the second list: the reader's index there points at
+// nothing they chose.
+#[test]
+fn a_pick_is_dropped_when_an_earlier_entry_changed_its_options() {
+    assert_eq!(
+        run_prerendered(
+            r#"
+import { App, Picker, VStack, pickerAddItem } from "perry/ui";
+const city = Picker((i: number) => { console.log("city", i); });
+const country = Picker((i: number) => { console.log("country", i); pickerAddItem(city, "z"); });
+for (const p of [country, city]) { pickerAddItem(p, "x"); pickerAddItem(p, "y"); }
+App({ title: "t", width: 320, height: 240, body: VStack(4, [country, city]) });
+"#,
+            r#"
+console.warn = () => console.log("warned");
+const list = () => h("select", {}, h("option", {}, "x"), h("option", {}, "y"));
+snapshot(list(), list());
+for (const c of controls()) c.selectedIndex = 1;
+"#,
+            "",
+        ),
+        "country 1\nwarned"
+    );
+}
+
+// The stack's text is equal but its children are not, so an offset counting them does not
+// carry over, and dropping the selection leaves the rest of the restore to finish.
+#[test]
+fn a_selection_whose_offsets_no_longer_fit_is_dropped_alone() {
+    assert_eq!(
+        run_prerendered(
+            r#"
+import { App, HStack, Text, TextField, VStack } from "perry/ui";
+App({ title: "t", width: 320, height: 240, body: VStack(4, [
+  HStack(4, [Text("ABC")]), TextField("name", (s: string) => { console.log("typed", s); }),
+]) });
+"#,
+            r#"
+snapshot(h("div", {}, text("A"), text("B"), text("C")), field("name"));
+controls()[0].value = "kept"; root.childNodes[0].scrollTop = 30;
+const row = root.childNodes[0].childNodes[0];
+selection.setBaseAndExtent(row, 0, row, 3);
+"#,
+            r#"console.log(controls()[0].value, root.childNodes[0].scrollTop, selection.anchorNode);"#,
+        ),
+        "typed kept\nkept 30 null"
+    );
+}
+
+// Where the children are the same ones, an offset that counts them carries over.
+#[test]
+fn a_selection_of_whole_elements_is_kept() {
+    assert_eq!(
+        run_prerendered(
+            r#"
+import { App, HStack, Text, VStack } from "perry/ui";
+App({ title: "t", width: 320, height: 240, body: VStack(4, [HStack(4, [Text("A"), Text("B")])]) });
+"#,
+            r#"
+snapshot(h("div", {}, text("A"), text("B")));
+const row = root.childNodes[0].childNodes[0];
+selection.setBaseAndExtent(row, 0, row, 2);
+"#,
+            r#"console.log(selection.anchorNode === root.childNodes[0].childNodes[0], selection.anchorNode !== row, selection.focusOffset);"#,
+        ),
+        "true true 2"
     );
 }
