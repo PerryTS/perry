@@ -477,13 +477,27 @@ pub(super) fn declared_getter_results() -> bool {
 /// receiver `t`: its declaration runs as a member call's does (`run_native`,
 /// one evaluator of declared results), in the one getter call on `t`
 /// (`collections::getter_call`); a `fresh` result is born at that call.
+///
+/// An `open` getter (HOSTSURF §2.5) is unknown code, never interpreted:
+/// the load reads the ⊤ seed that names it (`host::effects::unknown`),
+/// whether or not `PERRY_FACTS_STOP_ON_TOP` stops there. The realm chain
+/// finds it as a getter (a load of its key runs it), so every load path
+/// meets it here.
 pub(crate) fn getter_load(m: &mut Model, e: &'static RealmEntry, t: Tok, a: Atom, dst: NodeId) {
+    if declares_open(e.effects) {
+        return crate::host::effects::unknown(m, dst, e.name);
+    }
     let (call, made) = super::collections::getter_call(m, t, a);
     if made {
         run_native(m, e, t, call);
     }
     let ret = m.calls[call as usize].ret;
     m.edge(ret, dst);
+}
+
+/// The declaration is `open`: unknown code does what a call of it does.
+pub(crate) fn declares_open(effects: &[RealmEffect]) -> bool {
+    effects.iter().any(|e| matches!(e, RealmEffect::Open))
 }
 
 /// `src` stored through declared setter `e` of key `a` on receiver `t`
