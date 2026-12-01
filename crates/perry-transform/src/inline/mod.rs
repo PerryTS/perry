@@ -1314,6 +1314,7 @@ mod tests {
                     args: vec![Expr::ClassRef("Base".into())],
                     type_args: Vec::new(),
                     byte_offset: 0,
+                    byte_end: 0,
                 }),
             });
             module
