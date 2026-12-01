@@ -88,3 +88,61 @@ inAsync();
         "4 undefined 4 true true x,y\n5 6 7 2 1\nnew undefined\n8\ntrue\ntrue\ntrue\nboom\nasync 9 new\nboom"
     );
 }
+
+// A function expression's `prototype` is made on its first read and is not enumerable; an
+// arrow or async function has none. Expected output is Node's.
+#[test]
+fn a_function_expression_has_a_prototype_its_instances_inherit() {
+    assert_eq!(
+        run_web_source(
+            r#"
+const E: any = function (this: any, x: number) { this.x = x; };
+E.prototype.get = function (this: any) { return this.x; };
+const e: any = new E(8);
+console.log(e.get(), e.constructor === E, Object.getPrototypeOf(e) === E.prototype, E.prototype.constructor === E);
+console.log(Object.keys(E).length, Object.keys(E.prototype).join(" "), Object.hasOwn(E, "prototype"), Object.create(E).prototype === E.prototype);
+const make = () => { let n = 0; return function () { n++; }; };
+const A: any = make(), B: any = make();
+const fresh = new A();
+console.log(fresh.constructor === A, A.prototype === B.prototype, Object.getPrototypeOf(A) === Function.prototype);
+B.prototype = { tag: "B" };
+console.log(new B().tag, Object.keys(B).length);
+const kid: any = Object.create(A);
+kid.prototype = 3;
+console.log(kid.prototype, Object.keys(kid).join(" "), A.prototype.constructor === A);
+const fns: any[] = [() => 1, async () => 1, async function () {}];
+console.log(fns.map((f) => typeof f.prototype + " " + ("prototype" in f)).join(" | "));
+async function inAsync(): Promise<void> {
+  const F: any = function (this: any) { this.k = 1; };
+  F.prototype.tag = "async";
+  const f: any = new F();
+  console.log(f.tag, f.k, f.constructor === F);
+}
+inAsync();
+"#
+        ),
+        "8 true true true\n0 get true true\ntrue false true\nB 0\n3 prototype true\nundefined false | undefined false | undefined false\nasync 1 true"
+    );
+}
+
+// Any object is a constructor's prototype, a function included; a primitive is not.
+// Expected output is Node's.
+#[test]
+fn a_function_is_a_constructor_prototype() {
+    assert_eq!(
+        run_web_source(
+            r#"
+function base() { return 1; }
+for (const proto of [Object, base, () => 1, null, 5] as any[]) {
+  function P() {}
+  (P as any).prototype = proto;
+  const C: any = P;
+  const made = Object.getPrototypeOf(new C());
+  const bound = Object.getPrototypeOf(new (C.bind(null))());
+  console.log(made === proto, made === Object.prototype, bound === made);
+}
+"#
+        ),
+        "true false true\ntrue false true\ntrue false true\nfalse true true\nfalse true true"
+    );
+}
