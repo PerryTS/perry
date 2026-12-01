@@ -189,6 +189,15 @@ pub extern "C" fn js_object_create(proto_value: f64) -> f64 {
 /// Refs #420 / #618 followup.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_prototype_of(obj_value: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_structure::operation(
+        obj_value,
+        0,
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    ) {
+        return value;
+    }
+
     // A default-link proof returns the realm's Object.prototype. It cannot
     // expose an iterator-family prototype, so it needs no exposure probes.
     // The intrinsic must already be complete: this arm cannot collect.

@@ -62,6 +62,10 @@ pub extern "C" fn js_object_get_field_by_name(
     obj: *const ObjectHeader,
     key: *const crate::StringHeader,
 ) -> JSValue {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::get(obj, key) {
+        return value;
+    }
     let receiver_bits = obj as u64;
     let receiver = JSValue::from_bits(receiver_bits);
     if receiver.is_bool() || receiver.is_bigint() {
@@ -516,6 +520,13 @@ pub(crate) fn get_field_by_name_after_site_miss(
     obj: *const ObjectHeader,
     key: *const crate::StringHeader,
 ) -> JSValue {
+    // Compiled property sites enter here after their shape probes decline.
+    // A native exotic's Get is authoritative even on this optimized miss path;
+    // reading its ordinary backing would skip the live outer and its policy.
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::get(obj, key) {
+        return value;
+    }
     if let Some(value) = unsafe { super::super::native_get::try_settled_get_by_name(obj, key) } {
         return value;
     }

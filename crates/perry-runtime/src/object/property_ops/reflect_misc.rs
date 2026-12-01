@@ -51,6 +51,11 @@ pub extern "C" fn js_reflect_construct(target: f64, args_like: f64, new_target: 
 /// validation) via [`proxy_own_keys`].
 #[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_own_keys(target: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::own_keys(target, 0) {
+        return value;
+    }
+
     if lookup(target).is_some() {
         return proxy_own_keys(target);
     }
@@ -154,6 +159,15 @@ pub extern "C" fn js_reflect_define_property(obj: f64, key: f64, bag: f64) -> f6
 /// including `null` for null-prototype objects, not the object itself.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_get_prototype_of(obj: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_structure::operation(
+        obj,
+        0,
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    ) {
+        return value;
+    }
+
     // Reflect.getPrototypeOf on a non-object target must throw TypeError (spec
     // step 1). Note `Object.getPrototypeOf` is more lenient (ToObject-coerces
     // primitives), so guard here before delegating. Proxies have a registered
@@ -172,6 +186,15 @@ pub extern "C" fn js_reflect_get_prototype_of(obj: f64) -> f64 {
 /// proxy, dispatches to the `isExtensible` trap when present.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_is_extensible(target: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_structure::operation(
+        target,
+        2,
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    ) {
+        return value;
+    }
+
     if lookup(target).is_some() {
         return proxy_is_extensible(target);
     }
@@ -187,6 +210,15 @@ pub extern "C" fn js_reflect_is_extensible(target: f64) -> f64 {
 /// to the `preventExtensions` trap when present and returns its coerced result.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_prevent_extensions(target: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_structure::operation(
+        target,
+        3,
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    ) {
+        return value;
+    }
+
     if lookup(target).is_some() {
         return proxy_prevent_extensions(target);
     }

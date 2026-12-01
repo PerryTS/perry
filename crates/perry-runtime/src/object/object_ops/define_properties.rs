@@ -172,6 +172,11 @@ pub extern "C" fn js_object_define_properties(target: f64, properties: f64) -> f
 /// + inherited property dispatch can consult it.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_set_prototype_of(obj_value: f64, proto: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_structure::set_prototype(obj_value, proto) {
+        return value;
+    }
+
     #[cfg(perry_contract_checks)]
     crate::contracts::hard_value(obj_value, "Object.setPrototypeOf");
     crate::array::subclass_elements::deopt_value(obj_value);

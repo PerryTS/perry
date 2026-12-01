@@ -190,6 +190,11 @@ unsafe fn boxed_string_own_property_names(obj_value: f64, str_value: f64) -> f64
 /// TAG_UNDEFINED if the property doesn't exist.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_own_property_descriptor(obj_value: f64, key_value: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::get_own_descriptor(obj_value, key_value) {
+        return value;
+    }
+
     // A Number has no own property, whichever Number it is. The decodes
     // below read the low 48 bits of some Numbers as an address (clear top 16
     // bits; a negative denormal), so every Number takes one placeholder.
@@ -1128,6 +1133,11 @@ pub(crate) use builders::{
 /// Takes a NaN-boxed f64 object pointer, returns a NaN-boxed f64 array pointer.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_own_property_names(obj_value: f64) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_objects::own_keys(obj_value, 1) {
+        return value;
+    }
+
     let obj_value = crate::process::refresh_process_env(obj_value);
     if let Some(result) = super::deferred_namespace::with_keys_target(obj_value, |target| {
         js_object_get_own_property_names(target)
