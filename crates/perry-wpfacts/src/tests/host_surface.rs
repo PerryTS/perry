@@ -293,6 +293,72 @@ fn an_open_member_is_unknown_code_named_by_the_stop() {
     );
 }
 
+/// Open members with the stop off: the solve goes on. A load through an
+/// open getter on a host instance (`Node.prototype.nodeValue`) reads the
+/// ⊤ seed that names the getter, never the effect interpreter; a call of
+/// an open method (`console.log`) and a store through an open setter take
+/// the unknown callee's and the undeclared setter's paths. No panic.
+const OPEN_MEMBERS: &str = r#"
+const d = globalThis.document;
+const e = d.getElementById('x');
+const v: any = e.nodeValue;
+console.log(v.probe);
+e.nodeValue = 'n';
+const o = { k: 1 };
+const r: any = console.log(o);
+console.log(r.rk, o.k);
+"#;
+
+#[test]
+fn open_members_with_the_stop_off_are_named_seeds() {
+    let module = perry_parser::parse_typescript(OPEN_MEMBERS, "t.ts").expect("parses");
+    let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+    let host = crate::host::load(&[("t-dom.json", T_DOM)], "macos").unwrap();
+    let mut cfg = FactsConfig {
+        host: Some(host),
+        diagnostics: true,
+        ..FactsConfig::default()
+    };
+    cfg.max_work.get_or_insert(50_000_000);
+    let pf = compute(&[("t.ts".to_string(), &hir)], &cfg);
+    let site = |k: &str| {
+        pf.sites
+            .iter()
+            .find(|s| s.key == k)
+            .unwrap_or_else(|| panic!(".{k}: {}", pf.dump_text()))
+    };
+    assert!(site("probe").top, "{}", pf.dump_text());
+    assert!(site("rk").top, "{}", pf.dump_text());
+    let named = pf
+        .diagnostics
+        .iter()
+        .flat_map(|d| d.1.iter())
+        .any(|l| l.contains("host member t-dom:Node.prototype.nodeValue.<get> is open"));
+    assert!(named, "{:#?}", pf.diagnostics);
+}
+
+/// The same getter with the stop on: the stop names it (no console call
+/// before it: that one stops first).
+#[test]
+fn an_open_getter_is_named_by_the_stop() {
+    let src = "const e = globalThis.document.getElementById('x');\nconst v: any = e.nodeValue;\nv.probe = 1;\n";
+    let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
+    let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+    let host = crate::host::load(&[("t-dom.json", T_DOM)], "macos").unwrap();
+    let mut cfg = FactsConfig {
+        host: Some(host),
+        ..FactsConfig::default()
+    };
+    cfg.max_work.get_or_insert(50_000_000);
+    crate::topstop::capture_on();
+    let _ = compute(&[("t.ts".to_string(), &hir)], &cfg);
+    let blocks = crate::topstop::take_captured();
+    assert!(
+        blocks.iter().any(|b| b.contains("t-dom:Node.prototype.nodeValue.<get>")),
+        "{blocks:#?}"
+    );
+}
+
 /// Decisions (b), (c): `setTimeout(f, t, a, b)` with the provider's timer:
 /// f runs with the global object as `this` and a, b as its parameters.
 #[test]
