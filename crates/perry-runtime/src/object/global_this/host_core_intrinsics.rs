@@ -188,6 +188,8 @@ fn identity(value: f64) -> Option<Identity> {
     let id = global_this_tables::constructor_identity(value)?;
     (matches!(id, Identity::Object | Identity::Array)
         || super::host_error_intrinsics::is_constructor_identity(id)
+        || super::host_collection_intrinsics::is_constructor_identity(id)
+        || super::host_binary_intrinsics::is_constructor_identity(id)
         || (cfg!(feature = "native-host-jobs")
             && super::host_promise_intrinsics::is_constructor_identity(id)))
     .then_some(id)
@@ -285,6 +287,20 @@ pub(crate) unsafe fn construct_direct(function: f64, args: &[f64], new_target: f
             Some(crate::value::js_nanbox_pointer(
                 array.get_raw_mut_ptr::<crate::array::ArrayHeader>() as i64,
             ))
+        }
+        _ if super::host_collection_intrinsics::is_constructor_identity(id) => {
+            super::host_collection_intrinsics::construct_direct(
+                id,
+                &RuntimeHandleScope::refreshed_nanbox_f64_slice(&args),
+                target.get_nanbox_f64(),
+            )
+        }
+        _ if super::host_binary_intrinsics::is_constructor_identity(id) => {
+            super::host_binary_intrinsics::construct_direct(
+                id,
+                &RuntimeHandleScope::refreshed_nanbox_f64_slice(&args),
+                target.get_nanbox_f64(),
+            )
         }
         _ if super::host_error_intrinsics::is_constructor_identity(id) => {
             super::host_error_intrinsics::construct_direct(

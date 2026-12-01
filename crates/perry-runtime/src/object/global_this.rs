@@ -47,6 +47,10 @@ mod object_intrinsic;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_array_intrinsics;
 #[cfg(feature = "native-host-objects")]
+pub(crate) mod host_binary_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_collection_intrinsics;
+#[cfg(feature = "native-host-objects")]
 pub(crate) mod host_core_intrinsics;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_error_intrinsics;
