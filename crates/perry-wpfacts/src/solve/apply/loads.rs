@@ -227,11 +227,30 @@ impl Model {
                         // `name` (a String) and `length` (a Number).
                         self.add_prim(dst, prim::STR | prim::NUM);
                     }
-                    if fun
-                        || matches!(
-                            self.toks[t as usize],
-                            TokKind::ObjectProto | TokKind::Builtin(_)
-                        )
+                    // The own properties only (20.1.2.8 -> 10.1.5.1
+                    // OrdinaryGetOwnProperty), no [[Get]] up the chain:
+                    // neither an inherited value nor an accessor there
+                    // (`Function.prototype`'s `caller` / `arguments`, the
+                    // realm's `__proto__` getter) runs with `t` as `this`.
+                    // A function's own properties are `name`, `length`
+                    // (above) and its fields (a function's `prototype`, a
+                    // class's statics: the own fields a computed key reads);
+                    // a builtin namespace's and `Object.prototype`'s are
+                    // also the members the realm declares on it.
+                    if fun {
+                        let own = self.key_fields(t, Key::any());
+                        self.edge(own, dst);
+                    }
+                    // A host object the realm declares with every own
+                    // property (`console`) owns exactly those and the
+                    // program's fields (`own_values_of`): no read up its
+                    // chain (`Object.prototype`'s members are not its own).
+                    let declared = match self.toks[t as usize] {
+                        TokKind::Builtin(ns) => crate::builtins::realm_declares_own_props(ns),
+                        _ => false,
+                    };
+                    if !declared
+                        && matches!(self.toks[t as usize], TokKind::ObjectProto | TokKind::Builtin(_))
                     {
                         self.load_from(t, t, Key::any(), dst);
                     }

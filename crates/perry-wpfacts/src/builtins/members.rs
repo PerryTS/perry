@@ -1028,6 +1028,26 @@ pub(super) fn realm_fn_own_accessor(name: Option<&str>) -> bool {
         })
 }
 
+/// The own accessors of the one function the realm declares as entry
+/// `identity`: does its declaration list one (`None`: no declaration)? A
+/// builtin function owns the data properties `length` and `name` (10.3
+/// CreateBuiltinFunction) and what its declaration lists
+/// (`realm_fn_own_accessor` is the union of these).
+pub(super) fn realm_entry_own_accessor(identity: &str) -> Option<bool> {
+    let e = realm_entry(identity)?;
+    Some(e.own.iter().any(|p| matches!(p.value, RealmOwnValue::Accessor { .. })))
+}
+
+/// The own accessors of host object `ns` the realm declares with every own
+/// property (`realm_declared_own`: `console`'s one birth): does that
+/// declaration list one (`None`: not declared that way)? Its own properties
+/// are exactly the declared ones (10.1.5.1 OrdinaryGetOwnProperty), as for
+/// a declared builtin function (`realm_entry_own_accessor`).
+pub(super) fn realm_declared_own_accessor(ns: BuiltinNs) -> Option<bool> {
+    let own = realm_declared_own(ns)?;
+    Some(own.iter().any(|p| matches!(p.value, RealmOwnValue::Accessor { .. })))
+}
+
 fn returns_receiver(e: &RealmEntry) -> bool {
     matches!(e.effects, [RealmEffect::Returns(RealmOperand::Slot(s))]
         if s.root == RealmSlotRoot::This && s.steps.is_empty())
@@ -1061,6 +1081,16 @@ fn host_statics(name: &str) -> NsStatics {
         .filter(|own| own.iter().all(|p| realm_mem(p).is_some()))
         .map(Own::Realm);
     NsStatics { prototype, members }
+}
+
+/// The own properties the realm declares for namespace `ns` when that
+/// declaration describes all of them (`Own::Realm`: `host_statics`,
+/// `console`'s one birth, every own key, attribute and value).
+pub(crate) fn realm_declared_own(ns: BuiltinNs) -> Option<&'static [RealmOwn]> {
+    match ns_statics(ns).members {
+        Some(Own::Realm(own)) => Some(own),
+        _ => None,
+    }
 }
 
 /// The own properties and [[Prototype]] of a builtin namespace. Missing
@@ -1322,7 +1352,7 @@ pub(super) fn ns_statics(ns: BuiltinNs) -> NsStatics {
         // `console` is one native namespace object (native_module.rs
         // `js_create_native_module_namespace`), its one birth declared by
         // the realm: its own keys and [[Prototype]] are that declaration.
-        BuiltinNs::Console => return host_statics("console"),
+        BuiltinNs::Console => return host_statics(host_entry(ns).unwrap_or_default()),
         BuiltinNs::Stdout | BuiltinNs::Stderr => (NsProto::Unknown(Family::Object), Some(STDOUT)),
         BuiltinNs::Stdin => (NsProto::Unknown(Family::Object), Some(STDIN)),
         // `Other`, the HIR global sentinel (what a bare global name is read
@@ -1410,6 +1440,36 @@ pub(super) fn realm_read_statics(ns: BuiltinNs) -> &'static [&'static str] {
         BuiltinNs::Promise => &["resolve"],
         _ => &[],
     }
+}
+
+/// The realm entry (and native-module namespace) a host object is born as:
+/// `console` is the `console` module's namespace object (native_module.rs
+/// `js_create_native_module_namespace`, the global's own `console`).
+pub(crate) fn host_entry(ns: BuiltinNs) -> Option<&'static str> {
+    match ns {
+        BuiltinNs::Console => Some("console"),
+        _ => None,
+    }
+}
+
+/// Does perry-runtime read member `key` (`None`: any member) of the host
+/// object `ns` by name at run time (PROCON5, owner 2026-11-24 RTREAD)? The
+/// set is derived by the realm table from the runtime's own by-name reads of
+/// a namespace member (`RUNTIME_NAMESPACE_READS`, perry-runtime-manifest
+/// `realm_global_reads::read_namespace`), never written down. A member
+/// compiled code picks (`console.log`, `console[k]`:
+/// `js_global_or_console_property_by_name`, `js_console_method_by_value`)
+/// is read at that program site, which the model reads there. A member `*`
+/// is one the extraction cannot name (any). A host object with no namespace
+/// (`host_entry`) answers yes.
+pub(crate) fn host_runtime_reads(ns: BuiltinNs, key: Option<&str>) -> bool {
+    let Some(entry) = host_entry(ns) else {
+        return true;
+    };
+    perry_realm_table::RUNTIME_NAMESPACE_READS.iter().any(|&(m, k)| {
+        let m = m.strip_prefix("node:").unwrap_or(m);
+        m.split('.').next() == Some(entry) && (k == "*" || key.is_none_or(|key| key == k))
+    })
 }
 
 /// The global object's own properties perry-runtime reads by name at run

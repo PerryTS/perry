@@ -3456,6 +3456,9 @@ pub struct Model {
     /// HARD), by `DefineAny::id`: two defines under one key node (one local
     /// key) each install their own descriptor.
     pub define_any_old: crate::pts::FxHashMap<(NodeId, NodeId), NodeId>,
+    /// PROCON4: the receiver node of a computed-key data define on a host
+    /// object whose own properties the realm declares, by `DefineAny::id`.
+    pub define_any_host: crate::pts::FxHashMap<(NodeId, NodeId), NodeId>,
     /// ToPropertyKey (7.1.19): the result node of ToPrimitive on a token
     /// (`implicit`); a computed key's object value stores under what its
     /// ToPrimitive returns (`Cons::StoreIndexed` on that node).
