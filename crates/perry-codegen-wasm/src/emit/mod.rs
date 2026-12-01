@@ -54,7 +54,7 @@ use wasm_encoder::{
 // Explicit named re-exports of cross-sibling items. Sub-modules with
 // `use super::*;` see these names at module scope.
 use closures::{
-    closure_this, collect_closures_from_expr, collect_closures_from_stmts,
+    closure_this, collect_closures_from_expr, collect_closures_from_stmts, function_receives_this,
     generator_record_captures, ClosureThis, CollectedClosure,
 };
 use constants::{

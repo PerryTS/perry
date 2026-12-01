@@ -1510,6 +1510,9 @@ mod get_prototype_of;
 #[path = "function_bind_tests.rs"]
 mod function_bind;
 
+#[path = "function_receiver_tests.rs"]
+mod function_receiver;
+
 #[path = "overwritten_call_tests.rs"]
 mod overwritten_call;
 

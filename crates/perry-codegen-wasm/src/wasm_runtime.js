@@ -1695,18 +1695,20 @@ class __PerryClosure {
 // made by its registration and held by its class's method table or template, with the
 // member's table index.
 class __FnInfo {
-  constructor(name, length, protoKind, funcIdx, constructible = false) {
+  constructor(name, length, protoKind, funcIdx, constructible = false, receivesThis = false) {
     this.name = name;
     this.length = length;
     this.protoKind = protoKind | 0;
     this.funcIdx = funcIdx | 0;
     // `new` may make an instance: not an arrow, a method, or an async or generator function.
     this.constructible = constructible;
+    // A declaration whose body reads its own `this` (see `__PerryReceiverClosure`).
+    this.receivesThis = receivesThis;
     Object.freeze(this);
   }
 }
-// A function expression whose body reads its own `this`: its body takes the
-// receiver of a method call through `closure_this` on entry.
+// A function expression or declaration whose body reads its own `this`: its body takes
+// the receiver of a method call through `closure_this` on entry.
 class __PerryReceiverClosure extends __PerryClosure {}
 let __closureReceiver;
 // One value per function declaration, keyed by its table index (`function_value`).
@@ -2782,8 +2784,8 @@ const __memDispatch = {
   // __jsValueToBits converts JS values to BigInt for WASM calls.
   // __bitsToJsValue converts BigInt return values back to JS.
   // A function's `__FnInfo`, made once per function before any of its closures.
-  fn_info: (name, length, protoKind, constructible) =>
-    new __FnInfo(name, length, protoKind, 0, constructible === true || constructible === 1),
+  fn_info: (name, length, protoKind, constructible, receivesThis) =>
+    new __FnInfo(name, length, protoKind, 0, constructible === true || constructible === 1, receivesThis === true || receivesThis === 1),
   closure_new: (funcIdx, captureCount, receivesThis, info) =>
     receivesThis
       ? new __PerryReceiverClosure(funcIdx, captureCount, info)
@@ -2800,7 +2802,7 @@ const __memDispatch = {
   function_value: (funcIdx, info) => {
     let fn = __functionValues.get(funcIdx);
     if (!fn) {
-      fn = new __PerryClosure(funcIdx, 0, info);
+      fn = __memDispatch.closure_new(funcIdx, 0, info?.receivesThis, info);
       Object.defineProperty(fn, 'length', { value: info?.length ?? 0, configurable: true });
       Object.defineProperty(fn, 'name', { value: info?.name ?? '', configurable: true });
       const prototype = {};
@@ -2862,15 +2864,13 @@ const __memDispatch = {
   },
   // `new callee(...args)` with a callee known only at run time (`new Map()` reaches here
   // through `global_property`). A host constructor must be constructed: called without
-  // `new`, Map / Set / URLSearchParams throw. A Perry closure keeps the plain call the
-  // closure_call_N bridges make, for any number of arguments.
+  // `new`, Map / Set / URLSearchParams throw. A Perry closure constructs as `new` on an
+  // ordinary function does; one that is no constructor throws.
   new_dynamic: (callee, ...args) => {
     if (typeof callee === 'function') return __constructHostFunction(callee, args);
-    if (!callee || typeof callee.funcIdx === 'undefined' || !wasmInstance) return undefined;
-    const fn = wasmInstance.exports.__indirect_function_table?.get(callee.funcIdx | 0);
-    if (!fn) return undefined;
-    const padded = __padBigintArgs(fn, callee.captures.length, args.map(__jsValueToBits));
-    return __bitsToJsValue(fn(...callee.captures, ...padded));
+    if (!__isPerryClosure(callee)) return undefined;
+    if (!__PerryClosure.isConstructor(callee)) throw new TypeError(`${callee.name} is not a constructor`);
+    return __constructClosure(callee, args);
   },
   reflect_apply: (fn, thisArg, args) => {
     const argArr = Array.isArray(args) ? args : args !== null && typeof args === 'object' ? Array.from(args) : [];
@@ -6836,8 +6836,8 @@ function __closureReceiverCheck(fn, method) {
     throw new TypeError(`Function.prototype.${method} called on a value that is not a function`);
   }
 }
-// `new` on a closure (from a bound function): an object on the closure's `prototype`,
-// unless the closure returns an object.
+// `new` on a closure: an object on the closure's `prototype`, unless the closure returns
+// an object.
 function __constructClosure(closure, args) {
   const proto = closure.prototype;
   const self = Object.create(proto !== null && typeof proto === 'object' ? proto : Object.prototype);
