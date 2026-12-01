@@ -495,6 +495,7 @@ mod native_resource_tests {
                 ],
                 swift_sources: Vec::new(),
                 metal_sources: Vec::new(),
+                host_surface: None,
             }),
         });
 
@@ -611,6 +612,7 @@ mod native_resource_tests {
                 ],
                 swift_sources: Vec::new(),
                 metal_sources: Vec::new(),
+                host_surface: None,
             }),
         });
 
