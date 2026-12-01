@@ -826,6 +826,30 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     blk.call_void("js_removeenv", &[(I64, &key_handle)]);
                     Ok(blk.bitcast_i64_to_double(crate::nanbox::TAG_TRUE_I64))
                 }
+                // `delete x` of a global reference (sloppy only; strict code
+                // rejects it at parse time; reached through a `with` fallback):
+                // DeleteBinding on the global Environment Record = [[Delete]]
+                // on the global object. An absent binding deletes nothing and
+                // yields true; it never throws.
+                #[cfg(feature = "native-frontend-host")]
+                Expr::Call { callee, args, .. }
+                    if matches!(callee.as_ref(), Expr::ExternFuncRef { name, .. }
+                        if name == "js_global_get_or_throw_unresolved")
+                        && matches!(args.as_slice(), [Expr::String(_)]) =>
+                {
+                    let [Expr::String(key)] = args.as_slice() else {
+                        unreachable!()
+                    };
+                    let binding = Expr::PropertyGet {
+                        byte_end: 0,
+                        byte_offset: 0,
+                        object: Box::new(
+                            crate::expr::property_get::globalget::global_object_value(),
+                        ),
+                        property: key.clone(),
+                    };
+                    lower_expr(ctx, &Expr::Delete(Box::new(binding)))
+                }
                 Expr::PropertyGet {
                     object, property, ..
                 } => {
