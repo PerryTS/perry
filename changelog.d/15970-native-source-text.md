@@ -1,0 +1,1 @@
+- Native-browser builds install Function.prototype.toString from the host (intrinsic kind 3) and keep exact source text for functions and class evaluations.
