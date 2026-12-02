@@ -434,6 +434,15 @@ pub(crate) unsafe fn js_object_get_symbol_property_with_receiver(
         ) {
             return value;
         }
+        if let Some(value) =
+            crate::object::global_this::host_string_intrinsics::primitive_get_with_receiver(
+                obj_f64,
+                sym_f64,
+                receiver_f64,
+            )
+        {
+            return value;
+        }
         if let Some(value) = crate::object::global_this::host_collection_intrinsics::get_property(
             obj_f64,
             sym_f64,
