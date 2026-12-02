@@ -1,0 +1,1 @@
+Internal: host-object receiver checks read the GC header through `gc::header_from_trusted_user_ptr` after the host proves it owns the payload, so the address-classification audit passes on main again.
