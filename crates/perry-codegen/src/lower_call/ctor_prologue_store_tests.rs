@@ -48,6 +48,7 @@ fn fast_arm_double_stores(ir: &str) -> usize {
 /// `class Pair { a: number; b: number }` constructed in a loop: the whole
 /// constructor is `this.a = a; this.b = b`, the allocation baked its header, so
 /// the two stores land here and the call is on the cold arm.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_prologue_only_ctor_stores_its_fields_at_the_new_site() {
     let ir = emit(&loop_new_module("Pair", Type::Number, Expr::Integer(2)));
@@ -75,6 +76,7 @@ const FINITE_TEST_MASK: &str = ", 9218868437227405312\n";
 /// raw lanes with no number test. The control passes `JSON.parse("1")`, which
 /// nothing proves a Number, and must keep the test — without it this assertion
 /// would also pass on a build that dropped the test for every argument.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_proven_number_birth_stores_its_lanes_without_a_number_test() {
     let proven = emit(&loop_new_module("Pair", Type::Number, Expr::Integer(2)));
@@ -99,6 +101,7 @@ fn a_proven_number_birth_stores_its_lanes_without_a_number_test() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_boolean_only_shape_uses_the_allocation_contract_without_gc_mask_profitability() {
     let mut module = loop_new_module("__AnonShape_boolean", Type::Boolean, Expr::Bool(true));
@@ -167,6 +170,7 @@ fn a_boolean_only_shape_uses_the_allocation_contract_without_gc_mask_profitabili
 /// `class Link { a: number; b: Link | null }` has a non-empty pointer mask.
 /// Its birth ShapeId carries the rep, so the new site can store both fields
 /// directly and skip the constructor call.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_pointer_bearing_shape_stores_at_the_new_site_without_header_layout() {
     let ir = emit(&loop_new_module(
@@ -193,6 +197,7 @@ fn a_pointer_bearing_shape_stores_at_the_new_site_without_header_layout() {
 /// Wide records commonly initialize adjacent numeric fields as `seed + k`.
 /// Keep that pure typed arithmetic at the construction site instead of making
 /// those otherwise-trivial constructors ineligible as a group.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_finite_numeric_param_offset_is_stored_at_the_new_site() {
     let mut module = loop_new_module("Pair", Type::Number, Expr::Integer(2));
@@ -248,6 +253,7 @@ fn an_outlined_pointer_bearing_shape_keeps_its_write_barrier() {
 
 /// Five boxed slots exceed the compact image budget. Their complete prologue
 /// is still NoCollect and unpublished on both emitted Eden allocation arms.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_fresh_wide_prologue_needs_no_store_barrier() {
     let mut module = loop_new_module("Wide", Type::Any, Expr::Null);

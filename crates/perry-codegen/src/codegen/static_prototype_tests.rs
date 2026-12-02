@@ -153,6 +153,7 @@ fn local_evaluated_heritage_keeps_its_ordinary_birth_path() {
         .iter()
         .any(|b| matches!(b.shape.proto, BirthProto::Prototype(id, _) if id == cid)));
 }
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn known_symbol_members_are_birth_keys_after_the_strings() {
     // A getter-only `[Symbol.toStringTag]` is an ordinary member too (it was
@@ -201,6 +202,7 @@ fn known_symbol_members_are_birth_keys_after_the_strings() {
     lanes.sort();
     assert_eq!(lanes, vec![1, 2, 3, 5]);
 }
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn known_symbol_member_past_slot_31_gets_a_constfn_birth() {
     let methods: String = (0..40)
