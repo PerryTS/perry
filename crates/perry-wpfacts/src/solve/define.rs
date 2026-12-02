@@ -535,7 +535,7 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: false, spread_pos: None, this: ThisArg::Tok(origin),
-            args, spread: vec![], ret, site: call, region, fwd_of: None,
+            args, spread: vec![], ordered_spreads: Vec::new(), ret, site: call, region, fwd_of: None,
         });
         self.why_mint(call, Some(origin), u32::MAX);
         self.cons(callee, Cons::Call { call });
