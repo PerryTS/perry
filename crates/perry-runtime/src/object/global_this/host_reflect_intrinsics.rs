@@ -62,6 +62,31 @@ fn argument_list<'a>(scope: &'a RuntimeHandleScope, list: f64) -> Vec<RuntimeHan
     result
 }
 
+// The compiler-emitted exact-arity call: `apply_with_native_invocation` over a
+// fresh dense array of `arguments`, without building or reading the array.
+pub(crate) fn call_with_native_invocation(target: f64, receiver: f64, arguments: &[f64]) -> f64 {
+    let result = {
+        let scope = RuntimeHandleScope::new();
+        let target = scope.root_nanbox_f64(target);
+        let receiver = scope.root_nanbox_f64(receiver);
+        let list = scope.root_nanbox_f64_slice(arguments);
+        if !crate::collection_iter::is_callable(target.get_nanbox_f64()) {
+            crate::object::throw_object_type_error(b"Reflect.apply target is not callable");
+        }
+        let values: Vec<f64> = list.iter().map(|v| v.get_nanbox_f64()).collect();
+        let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
+        crate::object::host_global::invoke_function(
+            target.get_nanbox_f64(),
+            receiver.get_nanbox_f64(),
+            &values,
+        )
+    };
+    match result {
+        Ok(value) => value,
+        Err(reason) => crate::exception::throw_open(reason),
+    }
+}
+
 // Shared with compiler-emitted apply calls. The host provider authenticates
 // the actual function and enters its creation realm; a raw closure call cannot.
 pub(crate) fn apply_with_native_invocation(target: f64, receiver: f64, arguments: f64) -> f64 {
