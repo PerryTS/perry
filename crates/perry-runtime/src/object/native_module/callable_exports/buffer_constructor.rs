@@ -168,6 +168,25 @@ pub(crate) fn buffer_intrinsic_prototype_parent(owner: usize) -> Option<f64> {
         .map(f64::from_bits)
 }
 
+/// The `length` Node reports for each `Buffer.prototype` method. The members
+/// share one native body, whose arity cannot supply it.
+fn buffer_prototype_method_length(method: &str) -> u32 {
+    match method {
+        "compare" => 5,
+        "copy" | "fill" | "write" | "indexOf" | "lastIndexOf" | "includes" => 4,
+        "toString" | "toLocaleString" | "writeUIntLE" | "writeUIntBE" | "writeUintLE"
+        | "writeUintBE" | "writeIntLE" | "writeIntBE" | "asciiWrite" | "base64Write"
+        | "base64urlWrite" | "hexWrite" | "latin1Write" | "ucs2Write" | "utf8Write" => 3,
+        "inspect" | "slice" | "subarray" | "readUIntLE" | "readUIntBE" | "readUintLE"
+        | "readUintBE" | "readIntLE" | "readIntBE" | "asciiSlice" | "base64Slice"
+        | "base64urlSlice" | "hexSlice" | "latin1Slice" | "ucs2Slice" | "utf8Slice" => 2,
+        "toJSON" | "swap16" | "swap32" | "swap64" | "readBigInt64BE" | "readBigInt64LE"
+        | "readBigUInt64BE" | "readBigUint64BE" | "readBigUInt64LE" | "readBigUint64LE"
+        | "readFloatBE" | "readFloatLE" | "readDoubleBE" | "readDoubleLE" => 0,
+        _ => 1,
+    }
+}
+
 /// `Buffer.prototype`'s methods and its `parent` / `offset` accessors, in
 /// declaration order after `constructor`. Reached only through the
 /// typed-array install's slot (`typedarray_hook_slots::buffer_prototype_members`),
@@ -196,7 +215,7 @@ pub(crate) fn install_buffer_prototype_members(proto: *mut ObjectHeader) {
         }
         let method_closure = scope.root_raw_mut_ptr(method_closure);
         method_closure.with_mut_ptr::<crate::closure::ClosureHeader, _>(|ptr| {
-            set_bound_native_closure_name(ptr, method)
+            set_bound_native_closure_metadata(ptr, method, buffer_prototype_method_length(method))
         });
         let key = scope.root_string_ptr(crate::string::js_string_from_bytes(
             method.as_ptr(),
