@@ -753,6 +753,12 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     module.declare_function("js_reflect_own_keys", DOUBLE, &[DOUBLE]);
     module.declare_function("js_reflect_apply", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE]);
     #[cfg(feature = "native-frontend-host")]
+    module.declare_function(
+        "js_native_language_call",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, PTR, I64],
+    );
+    #[cfg(feature = "native-frontend-host")]
     module.declare_function("js_native_import_meta", DOUBLE, &[PTR]);
     #[cfg(feature = "native-frontend-host")]
     module.declare_function(
