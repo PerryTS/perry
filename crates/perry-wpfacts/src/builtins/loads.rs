@@ -2369,7 +2369,7 @@ fn pn151_ruleb_load(m: &mut Model, t: Tok, key: Key, name: Option<&str>, dst: No
 }
 
 /// make_require returns the named_closure allocated for require_thunk. Its
-/// own property installs never replace a ToPrimitive hook. Resolve the
+/// own String properties do not shadow the coercion and object-tag lookups. Resolve the
 /// protocol against that closure's declared prototype chain, and keep both
 /// own writes and prototype writes subscribed as the solve grows.
 fn require_coercion_member(m: &mut Model, t: Tok, key: Key, dst: NodeId) -> bool {
@@ -2378,14 +2378,14 @@ fn require_coercion_member(m: &mut Model, t: Tok, key: Key, dst: NodeId) -> bool
         return false;
     }
     let name = m.atoms[a as usize].clone();
-    if !Protocol::ToPrimitive.keys().is_some_and(|keys| keys.contains(&name.as_str())) {
+    if !crate::model::OBJECT_TAG_KEYS.contains(&name.as_str()) {
         return false;
     }
     let Some(proto) = members::realm_entry("Function.prototype") else { return false };
     if !hostval_member(m, t, proto, a, &name, true, dst) {
         return false;
     }
-    if !intrinsic_unwritten(m, Family::Function, None, a, NativeMiss::Load(dst)) {
+    if !intrinsic_miss_on(m, Some(proto.name), a, NativeMiss::Load(dst)) {
         opaque_member(m, dst);
     }
     true

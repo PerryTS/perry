@@ -1539,6 +1539,9 @@ pub const DESCRIPTOR_KEYS: [&str; 6] = [
 pub const WK_TO_PRIMITIVE: &str = "@@__perry_wk_toPrimitive";
 pub const WK_HAS_INSTANCE: &str = "@@__perry_wk_hasInstance";
 pub const WK_TO_STRING_TAG: &str = "@@__perry_wk_toStringTag";
+/// The ordered lookups of ToPrimitive followed by Object.prototype.toString.
+/// ObjTagProbe uses each position to interpret its result.
+pub(crate) const OBJECT_TAG_KEYS: [&str; 4] = [WK_TO_PRIMITIVE, "toString", "valueOf", WK_TO_STRING_TAG];
 /// A class's `[util.inspect.custom]()` as HIR names it (perry-hir
 /// lower_decl/class_members.rs); the formatter calls it by that name
 /// (`class_method_slot_target`, perry-runtime builtins/formatting.rs).
