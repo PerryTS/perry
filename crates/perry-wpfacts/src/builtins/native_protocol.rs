@@ -1892,6 +1892,16 @@ pub fn cjs_linked(m: &mut Model) -> NodeId {
     linked
 }
 
+/// Every successful null_stub_value reads the same realm slot.
+pub(crate) fn unresolved_namespace(m: &mut Model) -> Tok {
+    if let Some(t) = m.unresolved_namespace {
+        return t;
+    }
+    let t = anon_tmpl(m, "unresolved namespace");
+    m.unresolved_namespace = Some(t);
+    t
+}
+
 pub(crate) fn anon_tmpl(m: &mut Model, what: &'static str) -> Tok {
     anon_tmpl_kind(m, what, false)
 }

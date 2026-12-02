@@ -1512,6 +1512,16 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 }
             }
         }
+        TokKind::Builtin(BuiltinNs::ReadlineStdinHandle) => {
+            if m.key_may_name_str(key, "constructor") {
+                let stub = super::native_protocol::unresolved_namespace(m);
+                m.add_tok(dst, stub);
+            }
+            // The registered property dispatchers are function pointers.
+            // Their successful results and own accessor results are boxed JS values.
+            m.add_top(dst, |_| "registered native handle property result".into());
+            m.add_prim(dst, prim::ALL);
+        }
         TokKind::Builtin(BuiltinNs::Require) => match name.as_deref() {
             Some("cache") | Some("extensions") => {
                 require_parts(m);

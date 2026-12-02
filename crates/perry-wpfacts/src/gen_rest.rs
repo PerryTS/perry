@@ -654,16 +654,14 @@ impl<'a> Gen<'a> {
                         self.m.add_prim(n, prim::UNDEF);
                         n
                     }
-                    // perry-stdlib readline `js_readline_stdin_remove_listener`
-                    // returns the stdin readline interface handle
-                    // (`js_nanbox_handle(STDIN_READLINE_HANDLE)`, the value
-                    // `readline.createInterface` gives for stdin); the stub
-                    // returns `undefined`. The model has no native-handle
-                    // value yet (OPAQUE-BUILTIN lane).
-                    _ => self
-                        .m
-                        .top_val("process.stdin.removeListener result: readline handle"),
+                    _ => self.stdin_readline_handle(),
                 }
+            }
+            Expr::ProcessStdinLifecycle(_) => self.stdin_readline_handle(),
+            Expr::ProcessStdinSetRawMode(enabled) => {
+                // The native consumes ToBoolean(enabled).
+                self.expr(fx, enabled);
+                self.stdin_readline_handle()
             }
             Expr::ProcessUptime
             | Expr::ProcessCwd
@@ -681,8 +679,6 @@ impl<'a> Gen<'a> {
             | Expr::ProcessPosixCredential(..)
             | Expr::ProcessTitle
             | Expr::ProcessSetTitle(..)
-            | Expr::ProcessStdinSetRawMode(..)
-            | Expr::ProcessStdinLifecycle(..)
             | Expr::ProcessStdinIsTTY
             | Expr::ProcessStdoutIsTTY
             | Expr::ProcessStderrIsTTY

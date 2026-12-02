@@ -320,6 +320,9 @@ pub enum BuiltinNs {
     Stdout,
     Stderr,
     Stdin,
+    /// The boxed registry id returned by the stdin readline operations.
+    /// The process namespace's stdin stream has a separate identity.
+    ReadlineStdinHandle,
     /// A node module object (`require("fs")`, `import * as fs from "fs"`):
     /// the realm's namespace declaration of that name (`node:fs`), one object
     /// per program (node: `require("fs") === require("node:fs")`). Its
@@ -427,6 +430,7 @@ pub enum Native {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Shared {
     Top,
+    UnresolvedNamespace,
     ObjectProto,
     Builtin(BuiltinNs),
     BuiltinFn,
@@ -3360,6 +3364,8 @@ pub struct Model {
     /// the runtime's own objects, opaque, when no CommonJS support module
     /// installs the program's (`cjs_cache`, `cjs_ext` hold them as well).
     pub require_parts: Option<(Tok, Tok)>,
+    /// The GC-rooted ordinary object held in the realm's NULL_STUB_SLOT.
+    pub unresolved_namespace: Option<Tok>,
     /// The records the runtime's `link_parent` (`module_require.rs`) links
     /// to the requiring module's record (`builtins::cjs_linked`).
     pub cjs_linked: Option<NodeId>,
