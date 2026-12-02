@@ -13,7 +13,7 @@ pub(crate) use weak_collections::host_weak_key_is_valid;
 mod root_attribution;
 #[path="external_array.rs"]
 mod array_growth;
-pub(crate) use array_growth::{host_array_growth_prepare,host_array_growth_transfer,host_array_identity_bits};
+pub(crate) use array_growth::{host_array_growth_prepare,host_array_growth_transfer};
 #[path = "external_bytes.rs"]
 mod external_bytes;
 pub(crate) use external_bytes::host_note_external_bytes;
@@ -367,10 +367,16 @@ pub unsafe extern "C" fn perry_gc_visit_object_edges(
     if (*header).obj_type == GC_TYPE_WEAK_STORAGE {
         return;
     }
+    // A WeakRef / finalization record's weak slots are the adapter's too
+    // (`perry_gc_visit_weak_collection_v2`); a v2 host traces them strongly.
+    let weak_holder = host_weak_collections_enabled() && crate::weakref::is_weak_holder_header(header);
     // Main's descriptor includes ArrayHeader.named, ClosureHeader.props/info
     // metadata, ObjectMeta.arguments, shape children, and raw pointer widths.
     // No old owner-keyed arguments/symbol pruning is copied into this module.
     visit_gc_rewrite_slots::<{ cfg!(test) }>(header, |slot| {
+        if weak_holder && crate::weakref::is_weak_target_trace_slot(header, slot.slot) {
+            return;
+        }
         let bits = slot.read();
         reject_handle(bits);
         // Heap descriptors still admit raw pointer fields. This mixed decoder

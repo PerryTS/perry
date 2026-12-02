@@ -1,0 +1,385 @@
+//! A non-moving test heap implements the synchronous version-3 callbacks.
+//! Retain the payload bytes so lookups can check the identity of a cleared key.
+use super::*;
+use crate::object::ObjectHeader;
+use crate::value::js_nanbox_pointer;
+use std::cell::RefCell;
+use std::collections::HashSet;
+
+thread_local! {
+    static OWNED: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+    static DEAD: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+    static NEXT_EPOCH: Cell<u64> = const { Cell::new(1) };
+}
+
+unsafe extern "C" fn allocate(size: usize, align: usize, _kind: u8) -> *mut u8 {
+    let align = align.max(GC_HEADER_SIZE).max(16);
+    let layout = std::alloc::Layout::from_size_align(size + align, align).unwrap();
+    let base = std::alloc::alloc_zeroed(layout);
+    assert!(!base.is_null());
+    let payload = base.add(align);
+    OWNED.with(|owned| owned.borrow_mut().insert(payload as usize));
+    payload
+}
+unsafe extern "C" fn reallocate(_: *mut u8, _: usize) -> *mut u8 {
+    unreachable!("no relocation in this test")
+}
+unsafe extern "C" fn collect() -> u64 {
+    0
+}
+unsafe extern "C" fn owns(addr: usize) -> u32 {
+    OWNED.with(|owned| u32::from(owned.borrow().contains(&addr)))
+}
+unsafe extern "C" fn query(_: *mut c_void, addr: usize) -> u32 {
+    if DEAD.with(|dead| dead.borrow().contains(&addr)) {
+        2
+    } else {
+        owns(addr)
+    }
+}
+unsafe extern "C" fn record(context: *mut c_void, slots: *const PerryEphemeronV2) {
+    let records = &mut *(context as *mut Vec<(usize, usize, u32)>);
+    records.push((
+        (*slots).key_candidate,
+        (*slots).value_candidate,
+        (*slots).key_kind,
+    ));
+}
+
+unsafe extern "C" fn note(_: u32, _: usize) -> u32 {
+    1
+}
+unsafe extern "C" fn safepoint() -> u32 {
+    1
+}
+unsafe extern "C" fn live() -> usize {
+    0
+}
+
+unsafe extern "C" fn transfer(source: usize, target: usize) -> u32 {
+    assert_eq!((owns(source), owns(target)), (1, 1));
+    // The host retains the old allocation through the replacement's alias
+    // edge. Store it in the test allocator's prefix, before the GC header.
+    *((target - GC_HEADER_SIZE) as *mut usize).sub(1) = source;
+    1
+}
+
+unsafe extern "C" fn identity(source: usize) -> usize {
+    panic!("collection hashing must use the array's identity token: {source}")
+}
+
+/// A fresh test thread: every managed allocation is the host's.
+fn install(version: u32) {
+    crate::string::reset_native_program_atom_directory();
+    unsafe { std::env::set_var("PERRY_EXPERIMENTAL_EXTERNAL_GC_FOUNDATION", "1") };
+    let table = HostGC {
+        version,
+        size: std::mem::size_of::<HostGC>() as u32,
+        allocate,
+        reallocate,
+        collect,
+        owns_payload: owns,
+    };
+    assert_eq!(unsafe { perry_gc_set_host(&table) }, 1);
+    let growth = super::super::array_growth::HostArrayGrowthV1 {
+        version: 1,
+        size: std::mem::size_of::<super::super::array_growth::HostArrayGrowthV1>() as u32,
+        transfer: Some(transfer),
+        identity: Some(identity),
+    };
+    assert_eq!(
+        unsafe { super::super::array_growth::perry_gc_set_host_array_growth_v1(&growth) },
+        1
+    );
+    let bytes = super::super::HostExternalBytesV1 {
+        version: 1,
+        size: std::mem::size_of::<super::super::HostExternalBytesV1>() as u32,
+        note,
+        safepoint,
+        live_bytes: live,
+    };
+    assert_eq!(
+        unsafe { super::super::perry_gc_set_host_external_bytes_v1(&bytes) },
+        1
+    );
+}
+
+/// One host collection: `weak` runs between the fixed point and post-trace.
+fn host_epoch(weak: impl FnOnce()) {
+    let epoch = NEXT_EPOCH.with(|next| next.replace(next.get() + 1));
+    assert_eq!(perry_gc_host_trace_begin_v3(epoch), 1);
+    weak();
+    assert_eq!(
+        unsafe { perry_gc_host_post_trace_v3(epoch, std::ptr::null_mut(), Some(query)) },
+        1
+    );
+}
+
+fn visit(payload: *mut u8) -> (u32, Vec<(usize, usize, u32)>) {
+    let mut records = Vec::new();
+    let rc = unsafe {
+        perry_gc_visit_weak_collection_v2(
+            payload,
+            (&mut records as *mut Vec<_>).cast(),
+            Some(record),
+        )
+    };
+    (rc, records)
+}
+
+fn clear(payload: *mut u8) -> (u32, u32) {
+    let mut removed = u32::MAX;
+    let rc = unsafe {
+        perry_gc_clear_dead_weak_collection_v2(
+            payload,
+            std::ptr::null_mut(),
+            Some(query),
+            &mut removed,
+        )
+    };
+    (rc, removed)
+}
+
+unsafe extern "C" fn edge(context: *mut c_void, address: usize) {
+    (*context.cast::<Vec<usize>>()).push(address);
+}
+
+/// Run the host marking and ephemeron fixed point from the test program's
+/// roots. Clearing visits only live payloads reported by the weak adapter.
+fn collect_from(roots: &[usize]) -> u32 {
+    let mut removed = 0;
+    host_epoch(|| {
+        let mut work = roots.to_vec();
+        let mut live = HashSet::new();
+        let mut weak = Vec::new();
+        let mut pending = Vec::new();
+        loop {
+            while let Some(address) = work.pop() {
+                if unsafe { owns(address) } == 0 || !live.insert(address) {
+                    continue;
+                }
+                let alias = unsafe { *((address - GC_HEADER_SIZE) as *const usize).sub(1) };
+                work.push(alias);
+                let payload = address as *mut u8;
+                let (kind, records) = visit(payload);
+                match kind {
+                    0 => unsafe {
+                        perry_gc_visit_object_edges(
+                            payload,
+                            (&mut work as *mut Vec<usize>).cast(),
+                            edge,
+                        );
+                    },
+                    1 => {
+                        weak.push(payload);
+                        for (key, value, kind) in records {
+                            match kind {
+                                1 => pending.push((key, value)),
+                                2 => work.push(value),
+                                _ => panic!("invalid ephemeron kind {kind}"),
+                            }
+                        }
+                    }
+                    _ => panic!("invalid weak collection"),
+                }
+            }
+            pending.retain(|&(key, value)| {
+                if live.contains(&key) {
+                    work.push(value);
+                    false
+                } else {
+                    true
+                }
+            });
+            if work.is_empty() {
+                break;
+            }
+        }
+        DEAD.with(|dead| {
+            OWNED.with(|owned| {
+                *dead.borrow_mut() = owned.borrow().difference(&live).copied().collect();
+            })
+        });
+        for payload in weak {
+            let (rc, count) = clear(payload);
+            assert_eq!(rc, 1);
+            removed += count;
+        }
+    });
+    removed
+}
+
+fn boxed<T>(ptr: *const T) -> f64 {
+    js_nanbox_pointer(ptr as i64)
+}
+
+fn truthy(value: f64) -> bool {
+    value.to_bits() == crate::value::TAG_TRUE
+}
+
+fn host_key() -> *mut ObjectHeader {
+    let object = crate::object::js_object_alloc(0, 0);
+    assert!(host_owns_payload(object as usize));
+    object
+}
+
+/// The weak pass sees every live entry as a conditional pair (an immortal
+/// symbol key as a permanent one), unlinks exactly the dead key after the
+/// fixed point, and keeps the others by their stable hash.
+#[test]
+fn host_weak_pass_unlinks_only_the_dead_key() {
+    install(3);
+    let (dead, live) = (host_key(), host_key());
+    let runtime = crate::symbol::persistent_symbol("perry.c8c.table");
+    let keys = [boxed(dead), boxed(live), boxed(runtime)];
+    let map = crate::weakref::js_weakmap_new();
+    for (index, key) in keys.iter().enumerate() {
+        crate::weakref::js_weakmap_set(boxed(map), *key, index as f64);
+    }
+    let has = |key| truthy(crate::weakref::js_weakmap_has(boxed(map), key));
+    // A value reachable only through a live key becomes a live key itself.
+    let chained = host_key();
+    crate::weakref::js_weakmap_set(boxed(map), boxed(live), boxed(chained));
+    crate::weakref::js_weakmap_set(boxed(map), boxed(chained), 42.0);
+    let before = perry_gc_weak_entries_cleared_epoch_v1();
+    let roots = [map as usize, live as usize];
+    assert_eq!(collect_from(&roots), 1);
+    assert!(has(boxed(chained)));
+    assert_ne!(perry_gc_weak_entries_cleared_epoch_v1(), before);
+    assert!(!has(keys[0]));
+    assert!(has(keys[1]));
+    assert!(has(keys[2]));
+    // A second collection with nothing dead removes nothing.
+    assert_eq!(collect_from(&roots), 0);
+    assert!(has(keys[1]));
+}
+
+/// Host objects keep their identity in Map, Set and WeakMap across a host
+/// collection, and a grown array (a second address behind a forwarding
+/// stub) is found by both names through main's identity token.
+#[test]
+#[cfg(feature = "native-host-objects")]
+fn map_set_and_weakmap_identity_survive_a_host_epoch_and_array_growth() {
+    install(3);
+    let map = crate::map::js_map_alloc(4);
+    let set = crate::set::js_set_alloc(4);
+    let weak = boxed(crate::weakref::js_weakmap_new());
+    let object = boxed(crate::object::js_object_alloc(0, 0));
+    let array = crate::array::js_array_alloc(1);
+    let old = boxed(array);
+    let map = crate::map::js_map_set(map, object, 1.0);
+    let map = crate::map::js_map_set(map, old, 2.0);
+    let set = crate::set::js_set_add(set, object);
+    let set = crate::set::js_set_add(set, old);
+    crate::weakref::js_weakmap_set(weak, object, 3.0);
+    crate::weakref::js_weakmap_set(weak, old, 4.0);
+    let roots = [
+        map as usize,
+        set as usize,
+        (weak.to_bits() & crate::value::POINTER_MASK) as usize,
+    ];
+    assert_eq!(collect_from(&roots), 0);
+    let mut grown = array;
+    for i in 0..64 {
+        grown = crate::array::js_array_push_f64(grown, f64::from(i));
+    }
+    assert_ne!(grown, array, "growth gave the array a second address");
+    for key in [object, old, boxed(grown)] {
+        assert_eq!(crate::map::js_map_has(map, key), 1);
+        assert_eq!(crate::set::js_set_has(set, key), 1);
+        assert!(truthy(crate::weakref::js_weakmap_has(weak, key)));
+    }
+    assert_eq!(collect_from(&roots), 0);
+    assert_eq!(crate::map::js_map_has(map, boxed(grown)), 1);
+    assert_eq!(crate::set::js_set_has(set, boxed(grown)), 1);
+    assert!(truthy(crate::weakref::js_weakmap_has(weak, boxed(grown))));
+}
+
+/// CanBeHeldWeakly on a host heap: a host cell and the immortal runtime and
+/// well-known symbols may be weak keys; Symbol.for symbols and primitives
+/// may not.
+#[test]
+fn host_weak_key_admission_follows_can_be_held_weakly_for_symbols() {
+    install(3);
+    let runtime = crate::symbol::persistent_symbol("perry.c8c.runtime");
+    let well_known = crate::symbol::well_known_symbol("iterator");
+    let name = crate::string::js_string_from_bytes(b"c8c".as_ptr(), 3);
+    let registered = unsafe {
+        crate::symbol::js_symbol_for(f64::from_bits(
+            crate::value::JSValue::string_ptr(name).bits(),
+        ))
+    };
+    for (name, value, admitted) in [
+        ("runtime", boxed(runtime), true),
+        ("well-known", boxed(well_known), true),
+        ("host cell", boxed(host_key()), true),
+        (
+            "fresh symbol",
+            unsafe { crate::symbol::js_symbol_new_empty() },
+            true,
+        ),
+        ("Symbol.for", registered, false),
+        ("number", 5.0, false),
+    ] {
+        assert_eq!(
+            crate::weakref::is_valid_weak_target(value),
+            admitted,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn host_weak_pass_clears_weakref_targets_and_queues_finalization() {
+    install(3);
+    extern "C" fn cleanup(
+        _: *const crate::closure::ClosureHeader,
+        _: crate::closure::JsThis,
+        _: f64,
+    ) -> f64 {
+        0.0
+    }
+    let callback = crate::closure::js_closure_alloc(crate::fn_info!(cleanup, 1), 0);
+    let registry = crate::weakref::js_finreg_new(boxed(callback));
+    let (dead, live) = (
+        crate::object::js_object_alloc(0, 0),
+        crate::object::js_object_alloc(0, 0),
+    );
+    let dead_ref = crate::weakref::js_weakref_new(boxed(dead));
+    let live_ref = crate::weakref::js_weakref_new(boxed(live));
+    crate::weakref::js_finreg_register(boxed(registry), boxed(dead), 7.0, boxed(dead));
+    assert!(!crate::weakref::weak_target_holders_allocated());
+    let jobs = crate::weakref::pending_finalization_jobs_count();
+    let roots = [
+        registry as usize,
+        dead_ref as usize,
+        live_ref as usize,
+        live as usize,
+    ];
+    // The target occurs in three weak slots: the WeakRef, the record's
+    // target, and its unregister token. Each slot is cleared exactly once,
+    // regardless of the host's relative visit order for record and registry.
+    assert_eq!(collect_from(&roots), 3);
+    assert_eq!(collect_from(&roots), 0);
+    assert_eq!(
+        crate::weakref::js_weakref_deref(boxed(dead_ref)).to_bits(),
+        crate::value::TAG_UNDEFINED
+    );
+    assert_eq!(
+        crate::weakref::js_weakref_deref(boxed(live_ref)).to_bits(),
+        boxed(live).to_bits()
+    );
+    assert_eq!(crate::weakref::pending_finalization_jobs_count(), jobs + 1);
+}
+
+/// A version-2 host clears no weak storage: weak collections are refused at
+/// construction, while WeakRef keeps main's admission (and stays strong).
+#[test]
+#[should_panic(expected = "weak semantics require a host weak/ephemeron adapter")]
+fn version_2_host_refuses_weak_collections() {
+    install(2);
+    assert!(crate::weakref::is_valid_weak_target(boxed(
+        crate::object::js_object_alloc(0, 0)
+    )));
+    crate::weakref::require_host_weak_collections();
+}

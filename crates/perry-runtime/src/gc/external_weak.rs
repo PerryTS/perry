@@ -1,4 +1,5 @@
-//! Version-3 host capability: main's object-owned conditional weak storage.
+//! Version-3 host capability: main's object-owned conditional weak storage
+//! and the weak slots of WeakRef / FinalizationRegistry records.
 //! cppgc owns ephemeron reachability; Rust only enumerates and unlinks entries.
 //! No weak key is added to a strong root registry or standalone mark worklist.
 use super::*;
@@ -78,7 +79,7 @@ unsafe fn table(payload: *mut u8) -> Option<*mut WeakStorage> {
     }
     let table = payload.cast::<WeakStorage>();
     let capacity = (*table).capacity;
-    let bytes = (capacity as usize).checked_mul(28)?
+    let bytes = (capacity as usize).checked_mul(crate::weakref::storage::BYTES_PER_SLOT)?
         .checked_add(std::mem::size_of::<WeakStorage>())?;
     (capacity >= 4
         && capacity.is_power_of_two()
@@ -87,7 +88,33 @@ unsafe fn table(payload: *mut u8) -> Option<*mut WeakStorage> {
         .then_some(table)
 }
 
-/// 0: ordinary object, 1: enumerated storage (including empty), 2: invalid.
+/// A WeakRef, finalization record or registry: its weak slots are kind-1
+/// records with no value (an immortal symbol never dies: no record), every
+/// other traced word a kind-2 strong record. The registry has no weak slot;
+/// it is enumerated so its clear pass queues cleanup after the fixed point.
+unsafe fn visit_weak_holder(header: *mut GcHeader, context: *mut c_void, emit: EphemeronEmit) {
+    visit_gc_rewrite_slots::<false>(header, |slot| {
+        let bits = slot.read();
+        reject_handle(bits);
+        let (key_candidate, value_candidate, key_kind) =
+            if crate::weakref::is_weak_target_trace_slot(header, slot.slot) {
+                match key_kind(bits) {
+                    Some(WeakKey::Managed(address)) => (address, 0, 1),
+                    _ => return,
+                }
+            } else {
+                match decode_root_word(bits) {
+                    Some(word) => (0, word.addr(), 2),
+                    None => return,
+                }
+            };
+        let record = PerryEphemeronV2 { key_candidate, value_candidate, key_kind, reserved: 0 };
+        emit(context, &record);
+    });
+}
+
+/// 0: ordinary object, 1: enumerated storage (including empty) or weak
+/// holder, 2: invalid.
 /// Each emitted record lives only until its synchronous callback returns.
 /// # Safety
 /// `payload` is a host allocation; callback/context obey the synchronous ABI.
@@ -100,8 +127,19 @@ pub unsafe extern "C" fn perry_gc_visit_weak_collection_v2(
     if !active_epoch() || payload.is_null() || !host_owns_payload(payload as usize) {
         return 2;
     }
-    if (*header_from_user_ptr(payload)).obj_type != GC_TYPE_WEAK_STORAGE {
+    let header = header_from_user_ptr(payload);
+    if (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
         return 0;
+    }
+    if (*header).obj_type != GC_TYPE_WEAK_STORAGE {
+        if !crate::weakref::host_holders::is_host_weak_holder(header) {
+            return 0;
+        }
+        let Some(emit) = emit else {
+            return 2;
+        };
+        visit_weak_holder(header, context, emit);
+        return 1;
     }
     let (Some(emit), Some(table)) = (emit, table(payload)) else {
         return 2;
@@ -167,8 +205,23 @@ pub unsafe extern "C" fn perry_gc_clear_dead_weak_collection_v2(
     let Some(query) = query else {
         return 2;
     };
-    if payload.is_null() || query(context, payload as usize) != 1 {
+    if payload.is_null() || !host_owns_payload(payload as usize) || query(context, payload as usize) != 1 {
         return 2;
+    }
+    let header = header_from_user_ptr(payload);
+    if (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
+        return 2;
+    }
+    if crate::weakref::host_holders::is_host_weak_holder(header) {
+        let alive = |address: usize| query(context, address);
+        let Some(cleared) = crate::weakref::host_holders::clear_dead_slots(header, &alive) else {
+            return 2;
+        };
+        *removed = cleared;
+        if cleared != 0 {
+            WEAK_CLEARED_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
+        }
+        return 1;
     }
     let Some(table) = table(payload) else {
         return 2;
@@ -194,3 +247,7 @@ pub unsafe extern "C" fn perry_gc_clear_dead_weak_collection_v2(
     }
     1
 }
+
+#[cfg(test)]
+#[path = "external_weak_tests.rs"]
+mod tests;
