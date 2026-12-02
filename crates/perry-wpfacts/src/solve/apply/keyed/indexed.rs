@@ -187,6 +187,12 @@ impl Model {
                     }
                 }
                 let not_str = obj_key || prim & (prim::SYMBOL | prim::BIGINT) != 0;
+                // Rule KEY-SYM: a key that is a Symbol and nothing else (no
+                // String, no Number, no object, not ⊤) stays that Symbol
+                // (ECMA-262 7.1.19); OrdinarySet (10.1.9) writes the one
+                // Symbol-keyed property, which no String name spells: the
+                // store is the any-Symbol shape's (`any_symbol_shape`).
+                let sym_only = shape == 0 && !obj_key && toks.is_empty() && prim == prim::SYMBOL;
                 // ECMA-262 7.1.19: a key that is a Number or a BigInt and
                 // nothing else (no String, no Symbol, no object, not ⊤) is
                 // ToString of one: decimal digits, never a non-digit name.
@@ -236,7 +242,20 @@ impl Model {
                     true => (2, self.any_string_shape()),
                     false => (0, shape),
                 };
-                if digits {
+                if sym_only {
+                    if self.index_store_done.insert((n, o, src, site, 6)) {
+                        let key = Key::Any(self.any_symbol_shape());
+                        self.cons(
+                            o,
+                            Cons::Store {
+                                key,
+                                src,
+                                site,
+                                region,
+                            },
+                        );
+                    }
+                } else if digits {
                     if self.index_store_done.insert((n, o, src, site, 5)) {
                         let key = self.digits_key();
                         self.cons(
