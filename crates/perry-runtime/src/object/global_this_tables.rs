@@ -18,7 +18,7 @@ const fn error_constructor_info(
     }
 }
 
-// Native String/Number/Symbol/Proxy declarations keep their immutable
+// Native String/Number/Symbol/Date/Proxy declarations keep their immutable
 // constructor identity with the native call protocol; standalone builds keep
 // their existing body and ABI.
 const fn language_constructor_info(
@@ -29,6 +29,7 @@ const fn language_constructor_info(
     {
         match _kind {
             1 => super::global_this::host_language_intrinsics::symbol_call_info(),
+            2 => super::global_this::host_language_intrinsics::date_call_info(),
             3 => super::global_this::host_language_intrinsics::number_call_info(),
             4 => super::global_this::host_string_intrinsics::call_info(),
             5 => super::global_this::host_language_intrinsics::proxy_call_info(),
@@ -226,7 +227,7 @@ builtin_constructors! {
     Boolean => crate::fn_info!(#[realm(Boolean, kind = constructor, provider = builtin_constructor)] export crate::object::global_this::builtin_thunks::global_this_boolean_thunk, 1; with_declared(1)); instance BuiltinInstanceIdentity::Class(0xFFFF00D2),
     Function => crate::fn_info!(#[realm(Function, kind = constructor, provider = builtin_constructor, spec = {length = 1}, emit = metadata(realm_function_metadata))] export unwind_in_tests crate::object::global_this::builtin_thunks::global_this_function_call_thunk, 1; with_rest(0)); serial crate::closure::shape::INTRINSIC_SERIAL_FUNCTION; instance BuiltinInstanceIdentity::Class(0xFFFF00F0); prototype_callable true,
     RegExp => regexp_constructor_info(crate::fn_info!(#[realm(RegExp, kind = constructor, provider = builtin_constructor, members = { escape; prototype; [Symbol.species] = accessor(get = "RegExp[\"@@species\"].<get>"); }, births = [Array, String])] export crate::object::global_this::ctor_thunks::regexp_constructor_call_thunk, 2; with_declared(2))); instance BuiltinInstanceIdentity::Class(0xFFFF0021),
-    Date => crate::fn_info!(#[realm(Date, kind = constructor, provider = builtin_constructor, members = { now; parse; UTC; prototype; }, spec = {length = 7}, emit = metadata(realm_date_metadata))] export crate::object::global_this::fetch_globals::global_this_date_thunk, 1; with_declared(1)); instance BuiltinInstanceIdentity::Class(0xFFFF0020),
+    Date => language_constructor_info(2, crate::fn_info!(#[realm(Date, kind = constructor, provider = builtin_constructor, members = { now; parse; UTC; prototype; }, spec = {length = 7}, emit = metadata(realm_date_metadata))] export crate::object::global_this::fetch_globals::global_this_date_thunk, 1; with_declared(1))); instance BuiltinInstanceIdentity::Class(0xFFFF0020),
     Error => error_constructor_info(crate::fn_info!(#[realm(Error, kind = constructor, provider = builtin_constructor, members = { captureStackTrace; isError; prepareStackTrace; stackTraceLimit = 10.0, attrs = writable | enumerable | configurable; })] export crate::object::global_this::ctor_thunks::error_constructor_call_thunk, 1; with_declared(1))); instance BuiltinInstanceIdentity::Class(crate::error::CLASS_ID_ERROR),
     TypeError => error_constructor_info(crate::fn_info!(#[realm(TypeError, kind = constructor, provider = builtin_constructor, extends = Error)] export crate::object::global_this::ctor_thunks::type_error_constructor_call_thunk, 1; with_declared(1))); instance BuiltinInstanceIdentity::Class(crate::error::CLASS_ID_TYPE_ERROR),
     RangeError => error_constructor_info(crate::fn_info!(#[realm(RangeError, kind = constructor, provider = builtin_constructor, extends = Error)] export crate::object::global_this::ctor_thunks::range_error_constructor_call_thunk, 1; with_declared(1))); instance BuiltinInstanceIdentity::Class(crate::error::CLASS_ID_RANGE_ERROR),
