@@ -1802,6 +1802,74 @@ mod tests {
         });
     }
 
+    /// A native payload birth (`native_payload::alloc`) is born with the
+    /// payload as key 0 in slot 0: its record states the payload-birth
+    /// lineage (`shapes::payload_slot_of_word` answers slot 0), still after a
+    /// program key add, and the reader answers from that slot. A payload
+    /// attached after another key is not key 0: no lineage, found by key.
+    #[test]
+    fn a_native_payload_birth_reads_its_payload_from_slot_zero() {
+        on_a_fresh_thread(|| unsafe {
+            static FAMILY: crate::native_payload::NativePayloadFamily =
+                crate::native_payload::NativePayloadFamily {
+                    class_id: crate::native_class_ids::CRYPTO_HASH,
+                    links_owner: false,
+                    name: "PayloadBirthProbe",
+                    constructor_export: None,
+                    constructor_length: 0,
+                    install_prototype: no_methods,
+                };
+            let _no_move = crate::gc::GcSuppressScope::new();
+            let slot_of = |obj: usize| {
+                crate::object::shapes::payload_slot_of_word(
+                    crate::object::layout_desc::layout_id_of_word(
+                        (*(obj as *const ObjectHeader)).parent_class_id,
+                    ),
+                )
+            };
+            let born = crate::native_payload::alloc(&FAMILY, 7u64, 0, &[]);
+            let obj = (born.to_bits() & POINTER_MASK) as usize;
+            assert_eq!(slot_of(obj), Some(0), "a payload birth states slot 0");
+            let slot0 = *((obj + std::mem::size_of::<ObjectHeader>()) as *const u64);
+            let cell = crate::native_payload::payload_cell_of_object(obj as *const ObjectHeader)
+                .expect("the birth owns its cell");
+            assert_eq!(slot0 & POINTER_MASK, cell as u64, "slot 0 holds the cell");
+            assert_eq!(
+                crate::object::shapes::runtime_base_of_word(
+                    (*(obj as *const ObjectHeader)).parent_class_id
+                ),
+                0,
+                "the lineage names no runtime layout"
+            );
+            crate::object::js_object_set_field_by_name(
+                obj as *mut ObjectHeader,
+                (atom("perryAddedKey") & POINTER_MASK) as *const crate::StringHeader,
+                3.0,
+            );
+            assert_eq!(slot_of(obj), Some(0), "an add keeps the lineage");
+            assert_eq!(
+                crate::native_payload::payload_cell_of_object(obj as *const ObjectHeader),
+                Some(cell)
+            );
+            assert_eq!(get(obj, "perryAddedKey"), 3.0f64.to_bits());
+
+            // A payload attached after a program key: key 1, no lineage.
+            let plain = crate::object::js_object_create(f64::from_bits(crate::value::TAG_NULL));
+            let p = (plain.to_bits() & POINTER_MASK) as usize;
+            crate::object::js_object_set_field_by_name(
+                p as *mut ObjectHeader,
+                (atom("perryFirstKey") & POINTER_MASK) as *const crate::StringHeader,
+                1.0,
+            );
+            assert!(crate::native_payload::attach_to_object(plain, &FAMILY, 9u64, 0));
+            assert_eq!(slot_of(p), None, "the payload is not key 0");
+            assert!(
+                crate::native_payload::payload_cell_of_object(p as *const ObjectHeader).is_some(),
+                "found by key"
+            );
+        });
+    }
+
     /// The response layout lists the payload key: the attach fills its slot,
     /// and the response stays on its layout (no key-add transition).
     #[test]

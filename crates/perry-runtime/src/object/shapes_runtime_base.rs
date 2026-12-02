@@ -17,6 +17,14 @@
 //! key-prefix facts), so a reader loads one field: no search, no recheck. It
 //! is never identity and no table holds it. A deleted base key leaves a hole
 //! in its slot, which every reader still treats as absence.
+//!
+//! The third lineage is the native payload birth (`native_payload::
+//! alloc_with_cell`): every instance of a native payload family (a net
+//! socket, a server, a hash) is born with `[[NativePayload]]` as its first
+//! key, in inline slot 0. A record whose immutable key prefix starts so
+//! states code 3, and the payload reader loads slot 0 instead of a key
+//! lookup. The key is private and runtime-only: no program write, delete or
+//! reflection reaches it, so the add-only lineage cannot lose it.
 
 use super::*;
 
@@ -54,6 +62,39 @@ pub(crate) fn runtime_base_of_word(word: u32) -> u32 {
     }
 }
 
+/// The inline slot of `[[NativePayload]]` on an object whose unshadowed
+/// layout word is `word`: the payload slot of the runtime layout it is on or
+/// descends from (`INCOMING_MESSAGE`, `SERVER_RESPONSE`), slot 0 for a
+/// native payload birth ([`PAYLOAD_BIRTH_CODE`]), else `None` (the caller
+/// looks the key up in the key list). The shape is the authority: one
+/// compare per layout word, else one load of the record's base field.
+#[inline]
+pub(crate) fn payload_slot_of_word(word: u32) -> Option<u32> {
+    use crate::object::runtime_layouts as rl;
+    let [incoming, response] = bases();
+    let code = if word == incoming {
+        1
+    } else if word == response {
+        2
+    } else {
+        if word & crate::object::layout_desc::LAYOUT_SHADOW_BIT != 0 {
+            return None;
+        }
+        let record = ShapeSlab::agent_record_for_word_present(LayoutWord(word))?;
+        // SAFETY: a present slab record of this agent.
+        unsafe { (*record).runtime_base_code() }
+    };
+    match code {
+        1 => Some(rl::incoming_slot::PAYLOAD),
+        2 => Some(rl::response_slot::PAYLOAD),
+        PAYLOAD_BIRTH_CODE => Some(0),
+        _ => None,
+    }
+}
+
+/// The runtime base code of a native payload birth's lineage.
+pub(in crate::object) const PAYLOAD_BIRTH_CODE: u32 = 3;
+
 /// The runtime base code of `record`, published (or republished) under
 /// `word`: 0 none, else the index + 1 of the base layout it descends from.
 /// One compare per base rejects every record whose first key or key count
@@ -75,7 +116,47 @@ pub(in crate::object) fn runtime_base_code_of(record: &ShapeRecord, word: u32) -
             return code;
         }
     }
+    // SAFETY: `record` is the caller's copy; its key list is live while
+    // nothing allocates here.
+    if unsafe { payload_birth_prefix(record) } {
+        return PAYLOAD_BIRTH_CODE;
+    }
     0
+}
+
+/// Does `record`'s immutable key prefix start with `[[NativePayload]]`, a
+/// private entry stored in inline slot 0 as a boxed value, on an ordinary
+/// object? That is the key list `native_payload::alloc_with_cell` gives
+/// every native payload birth, and every add after it keeps.
+///
+/// # Safety
+/// `record`'s key list is live; nothing allocates while it is read.
+unsafe fn payload_birth_prefix(record: &ShapeRecord) -> bool {
+    if record.logical_key_count == 0
+        || record.keys == 0
+        || record.live_inline_slot_count == 0
+        || !(record.kind_is(ShapeObjectKind::Ordinary)
+            || record.kind_is(ShapeObjectKind::OrdinaryUnmarked))
+    {
+        return false;
+    }
+    // No object lists the key before its symbol is bound.
+    let Some(symbol) = crate::object::runtime_layouts::bound_runtime_symbol(
+        &crate::object::runtime_layouts::NP_SYMBOL_NATIVE_PAYLOAD,
+    ) else {
+        return false;
+    };
+    let keys = crate::object::ObjectKeys::new(
+        record.keys as usize as *mut crate::ArrayHeader,
+        record.logical_key_count,
+    );
+    keys.get(0).bits() == crate::value::POINTER_TAG | symbol as u64
+        && keys_prefix_is_immutable(keys.arr())
+        && keys.storage_slot(0) == 0
+        && crate::object::key_attrs::keys_entry(keys.arr(), 0)
+            & crate::object::key_attrs::ENTRY_PRIVATE
+            != 0
+        && record.lane(0) == crate::object::field_rep::REP_ANY
 }
 
 /// Does `own` keep every key of `layout` at its position, slot, entry and
