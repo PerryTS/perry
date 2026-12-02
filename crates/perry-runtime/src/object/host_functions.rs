@@ -123,8 +123,24 @@ pub extern "C" fn perry_host_function_is_native_intrinsic_v1(value: u64) -> bool
     {
         return true;
     }
+    if super::global_this_tables::constructor_identity(f64::from_bits(value))
+        .is_some_and(super::global_this::host_language_intrinsics::is_callable_identity)
+    {
+        return true;
+    }
     if unsafe { (*closure).capture_count } != 0 {
         return false;
+    }
+    if crate::closure::closure_info(closure)
+        .is_some_and(super::global_this::host_string_intrinsics::is_method_info)
+    {
+        return true;
+    }
+    #[cfg(feature = "regex-engine")]
+    if crate::closure::closure_info(closure)
+        .is_some_and(super::global_this::host_regexp_intrinsics::is_method_info)
+    {
+        return true;
     }
     if crate::closure::closure_info(closure)
         .is_some_and(super::global_this::host_collection_intrinsics::is_method_info)

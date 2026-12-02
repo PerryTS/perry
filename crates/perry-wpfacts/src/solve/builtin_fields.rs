@@ -308,7 +308,7 @@ impl Model {
     /// not (rule M9's exclusion entries; `realm_str_dsts`) is any string.
     pub(crate) fn realm_widen_strs(&mut self) {
         for d in std::mem::take(&mut self.realm_str_dsts) {
-            self.add_s(d, &[], prim::STR, STRS_TOP);
+            self.add_s(d, &[], prim::STR, STRS_ALL);
         }
     }
 

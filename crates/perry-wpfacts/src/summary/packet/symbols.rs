@@ -58,6 +58,8 @@ impl Model {
             Cons::Meta { op, reason } => format!("Meta {op:?} reason={reason}"),
             Cons::LenIndex { lo, hi } => format!("LenIndex {lo} {hi}"),
             Cons::LenPermuted { t } => format!("LenPermuted {t}"),
+            Cons::ClassBindingGet { dst } => format!("ClassBindingGet dst={dst:?}"),
+            Cons::ClassBindingSet { src } => format!("ClassBindingSet src={src:?}"),
             Cons::CjsPublish { dst } => format!("CjsPublish dst={:?}", dst),
             Cons::Store { key, src, site, .. } => format!(
                 "Store key={:?} src={:?} site={:?}",

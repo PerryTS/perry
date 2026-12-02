@@ -157,11 +157,11 @@ fn install_generic_string_proto_methods(proto_obj: *mut ObjectHeader) {
             continue;
         }
 
-        // `call_fixed_arity = 0` → the thunk receives all args as a rest array.
+        // The thunk takes the call's arguments in place (`FN_REST_NATIVE_ARGS`).
         super::global_this::install_proto_method_rest_with_length(
             proto_obj,
             name,
-            crate::fn_info!(#[realm(realm_decl! { String.prototype.big; String.prototype.blink; String.prototype.bold; String.prototype.fixed; String.prototype.isWellFormed; String.prototype.italics; String.prototype.normalize; String.prototype.small; String.prototype.strike; String.prototype.sub; String.prototype.sup; String.prototype.toLocaleLowerCase; String.prototype.toLocaleUpperCase; String.prototype.toLowerCase; String.prototype.toUpperCase; String.prototype.toWellFormed; String.prototype.trim; String.prototype.trimEnd; String.prototype.anchor, spec = {length = 1}, emit = metadata(realm_string_prototype_anchor_metadata); String.prototype.concat, spec = {length = 1}, emit = metadata(realm_string_prototype_concat_metadata); String.prototype.endsWith, spec = {length = 1}, emit = metadata(realm_string_prototype_endswith_metadata); String.prototype.fontcolor, spec = {length = 1}, emit = metadata(realm_string_prototype_fontcolor_metadata); String.prototype.fontsize, spec = {length = 1}, emit = metadata(realm_string_prototype_fontsize_metadata); String.prototype.includes, spec = {length = 1}, emit = metadata(realm_string_prototype_includes_metadata); String.prototype.lastIndexOf, spec = {length = 1}, emit = metadata(realm_string_prototype_lastindexof_metadata); String.prototype.link, spec = {length = 1}, emit = metadata(realm_string_prototype_link_metadata); String.prototype.localeCompare, spec = {length = 1}, emit = metadata(realm_string_prototype_localecompare_metadata); String.prototype.padEnd, spec = {length = 1}, emit = metadata(realm_string_prototype_padend_metadata); String.prototype.padStart, spec = {length = 1}, emit = metadata(realm_string_prototype_padstart_metadata); String.prototype.repeat, spec = {length = 1}, emit = metadata(realm_string_prototype_repeat_metadata); String.prototype.slice, spec = {length = 2}, emit = metadata(realm_string_prototype_slice_metadata); String.prototype.startsWith, spec = {length = 1}, emit = metadata(realm_string_prototype_startswith_metadata); String.prototype.substr, spec = {length = 2}, emit = metadata(realm_string_prototype_substr_metadata); String.prototype.substring, spec = {length = 2}, emit = metadata(realm_string_prototype_substring_metadata); String.prototype.trimStart, alias = String.prototype.trimLeft; })] export crate::object::string_proto_thunks::string_proto_generic_thunk, 1; with_rest(0), with_flags(crate::closure::FN_BUILTIN)),
+            crate::fn_info!(#[realm(realm_decl! { String.prototype.big; String.prototype.blink; String.prototype.bold; String.prototype.fixed; String.prototype.isWellFormed; String.prototype.italics; String.prototype.normalize; String.prototype.small; String.prototype.strike; String.prototype.sub; String.prototype.sup; String.prototype.toLocaleLowerCase; String.prototype.toLocaleUpperCase; String.prototype.toLowerCase; String.prototype.toUpperCase; String.prototype.toWellFormed; String.prototype.trim; String.prototype.trimEnd; String.prototype.anchor, spec = {length = 1}, emit = metadata(realm_string_prototype_anchor_metadata); String.prototype.concat, spec = {length = 1}, emit = metadata(realm_string_prototype_concat_metadata); String.prototype.endsWith, spec = {length = 1}, emit = metadata(realm_string_prototype_endswith_metadata); String.prototype.fontcolor, spec = {length = 1}, emit = metadata(realm_string_prototype_fontcolor_metadata); String.prototype.fontsize, spec = {length = 1}, emit = metadata(realm_string_prototype_fontsize_metadata); String.prototype.includes, spec = {length = 1}, emit = metadata(realm_string_prototype_includes_metadata); String.prototype.lastIndexOf, spec = {length = 1}, emit = metadata(realm_string_prototype_lastindexof_metadata); String.prototype.link, spec = {length = 1}, emit = metadata(realm_string_prototype_link_metadata); String.prototype.localeCompare, spec = {length = 1}, emit = metadata(realm_string_prototype_localecompare_metadata); String.prototype.padEnd, spec = {length = 1}, emit = metadata(realm_string_prototype_padend_metadata); String.prototype.padStart, spec = {length = 1}, emit = metadata(realm_string_prototype_padstart_metadata); String.prototype.repeat, spec = {length = 1}, emit = metadata(realm_string_prototype_repeat_metadata); String.prototype.slice, spec = {length = 2}, emit = metadata(realm_string_prototype_slice_metadata); String.prototype.startsWith, spec = {length = 1}, emit = metadata(realm_string_prototype_startswith_metadata); String.prototype.substr, spec = {length = 2}, emit = metadata(realm_string_prototype_substr_metadata); String.prototype.substring, spec = {length = 2}, emit = metadata(realm_string_prototype_substring_metadata); String.prototype.trimStart, alias = String.prototype.trimLeft; })] export native_args crate::object::string_proto_thunks::string_proto_generic_thunk, 0; with_flags(crate::closure::FN_BUILTIN)),
             spec_length,
         );
     }
@@ -186,12 +186,21 @@ fn install_generic_string_proto_methods(proto_obj: *mut ObjectHeader) {
 /// a boxed `new String("x")` / `new Boolean(false)` / `{ toString }` receiver
 /// works and a `null`/`undefined`/`Symbol` receiver throws a `TypeError`. One
 /// thunk backs every method in `GENERIC_STRING_PROTO_METHODS`; it reads its
-/// own method name off the closure. Args arrive as a rest array.
-pub(super) extern "C" fn string_proto_generic_thunk(
+/// own method name off the closure. It takes the call's arguments in place
+/// (`FN_REST_NATIVE_ARGS`); reading the name and coercing `this` can collect,
+/// so the arguments are rooted before either and read back afterwards.
+pub(super) unsafe extern "C" fn string_proto_generic_thunk(
     closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
-    rest: f64,
+    args: *const f64,
+    len: usize,
 ) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let roots = scope.root_nanbox_f64_slice(if len == 0 || args.is_null() {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(args, len) }
+    });
     // Copy the method name to an owned String — `string_this_or_throw` may run
     // user `toString`/`valueOf` (allocates, can move the closure's name string
     // under GC), so a borrow into the header would dangle.
@@ -202,7 +211,7 @@ pub(super) extern "C" fn string_proto_generic_thunk(
         .unwrap_or_default();
     let s = string_this_or_throw(this, &name);
     let s_val = f64::from_bits(crate::value::JSValue::string_ptr(s).bits());
-    let args = super::global_this::global_this_rest_array_values(rest);
+    let args: Vec<f64> = roots.iter().map(|root| root.get_nanbox_f64()).collect();
     let (args_ptr, args_len) = if args.is_empty() {
         (std::ptr::null::<f64>(), 0)
     } else {
@@ -292,6 +301,13 @@ fn string_this_or_throw(
     // generic `js_string_coerce` (which would render the description).
     if unsafe { crate::symbol::js_is_symbol(this) } != 0 {
         crate::collection_iter::throw_type_error("Cannot convert a Symbol value to a string");
+    }
+    // Host ToString differs from main only for an object receiver (realm
+    // ToPrimitive); strings and other primitives skip the host check.
+    #[cfg(feature = "native-host-objects")]
+    if jv.is_pointer() && !jv.is_any_string() && crate::gc::host_active() {
+        let string = super::global_this::host_string_intrinsics::to_string(this);
+        return crate::value::js_get_string_pointer_unified(string) as *mut crate::StringHeader;
     }
     crate::builtins::js_string_coerce(this)
 }
@@ -455,6 +471,106 @@ pub(super) extern "C" fn string_proto_index_of_thunk(
             crate::string::js_string_index_of_from(string_ptr, needle_ptr, from)
         })
     }) as f64
+}
+
+// Native methods bind their dispatch key in an immutable body, independent of
+// writable function.name. Standalone installation retains its existing ABI.
+#[cfg(feature = "native-host-objects")]
+fn native_generic(this: crate::closure::JsThis, rest: f64, name: &'static str) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_nanbox_f64(this.as_f64());
+    let rest = scope.root_nanbox_f64(rest);
+    let source = string_this_or_throw(
+        crate::closure::JsThis::from_f64(receiver.get_nanbox_f64()),
+        name,
+    );
+    let source = scope.root_string_ptr(source);
+    let args = super::global_this::global_this_rest_array_values(rest.get_nanbox_f64());
+    let args = scope.root_nanbox_f64_slice(&args);
+    let refreshed = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
+    unsafe {
+        super::native_call_method::string_native_method(
+            crate::value::js_nanbox_string(source.get_raw_const_ptr::<crate::StringHeader>() as i64),
+            name, &refreshed,
+        ).unwrap_or_else(|| super::throw_object_type_error(b"Missing native String method body"))
+    }
+}
+
+#[cfg(feature = "native-host-objects")]
+macro_rules! native_string_methods {
+    ($(($name:literal, $body:ident, $length:literal)),* $(,)?) => {
+        $(extern "C" fn $body(
+            _closure: *const crate::closure::ClosureHeader,
+            this: crate::closure::JsThis, rest: f64,
+        ) -> f64 { native_generic(this, rest, $name) })*
+        pub(crate) fn native_generic_specs() -> Vec<(&'static str, &'static crate::closure::JsFunctionInfo, u32)> {
+            const FLAGS: u32 = crate::closure::FN_BUILTIN | crate::closure::FN_STRICT | crate::closure::FN_NON_CONSTRUCTOR;
+            vec![$(($name, unsafe { &*crate::fn_info!($body, 1; with_rest(0), with_flags(FLAGS)) }, $length)),*]
+        }
+    }
+}
+#[cfg(feature = "native-host-objects")]
+native_string_methods! {
+    ("anchor", native_string_anchor, 1),
+    ("big", native_string_big, 0),
+    ("blink", native_string_blink, 0),
+    ("bold", native_string_bold, 0),
+    ("fixed", native_string_fixed, 0),
+    ("fontcolor", native_string_fontcolor, 1),
+    ("fontsize", native_string_fontsize, 1),
+    ("italics", native_string_italics, 0),
+    ("link", native_string_link, 1),
+    ("small", native_string_small, 0),
+    ("strike", native_string_strike, 0),
+    ("sub", native_string_sub, 0),
+    ("sup", native_string_sup, 0),
+    ("concat", native_string_concat, 1),
+    ("endsWith", native_string_ends_with, 1),
+    ("includes", native_string_includes, 1),
+    ("isWellFormed", native_string_is_well_formed, 0),
+    ("lastIndexOf", native_string_last_index_of, 1),
+    ("localeCompare", native_string_locale_compare, 1),
+    ("normalize", native_string_normalize, 0),
+    ("padEnd", native_string_pad_end, 1),
+    ("padStart", native_string_pad_start, 1),
+    ("repeat", native_string_repeat, 1),
+    ("slice", native_string_slice, 2),
+    ("startsWith", native_string_starts_with, 1),
+    ("substr", native_string_substr, 2),
+    ("substring", native_string_substring, 2),
+    ("toLocaleLowerCase", native_string_to_locale_lower_case, 0),
+    ("toLocaleUpperCase", native_string_to_locale_upper_case, 0),
+    ("toLowerCase", native_string_to_lower_case, 0),
+    ("toUpperCase", native_string_to_upper_case, 0),
+    ("toWellFormed", native_string_to_well_formed, 0),
+    ("trim", native_string_trim, 0),
+    ("trimEnd", native_string_trim_end, 0),
+    ("trimStart", native_string_trim_start, 0),
+}
+
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn native_specs() -> Vec<(&'static str, &'static crate::closure::JsFunctionInfo, u32)> {
+    const FLAGS: u32 =
+        crate::closure::FN_BUILTIN | crate::closure::FN_STRICT | crate::closure::FN_NON_CONSTRUCTOR;
+    let mut specs = native_generic_specs();
+    macro_rules! add { ($name:literal,$body:ident,$arity:tt,$length:literal) => {
+        specs.push(($name, unsafe { &*crate::fn_info!($body, $arity; with_declared($arity), with_flags(FLAGS)) }, $length));
+    } }
+    add!("at", string_proto_at_thunk, 1, 1);
+    add!("charAt", string_proto_char_at_thunk, 1, 1);
+    add!("charCodeAt", string_proto_char_code_at_thunk, 1, 1);
+    add!("codePointAt", string_proto_code_point_at_thunk, 1, 1);
+    add!("indexOf", string_proto_index_of_thunk, 2, 1);
+    #[cfg(feature = "regex-engine")]
+    {
+        add!("match", string_proto_match_thunk, 1, 1);
+        add!("matchAll", string_proto_match_all_thunk, 1, 1);
+        add!("replace", string_proto_replace_thunk, 2, 2);
+        add!("replaceAll", string_proto_replace_all_thunk, 2, 2);
+        add!("search", string_proto_search_thunk, 1, 1);
+        add!("split", string_proto_split_thunk, 2, 2);
+    }
+    specs
 }
 
 #[cfg(test)]

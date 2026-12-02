@@ -85,7 +85,7 @@ pub(crate) fn intrinsic_default_prototype(owner: f64, kind: u32) -> Option<f64> 
 pub(crate) fn get_prototype_from_constructor(new_target: f64, kind: u32) -> f64 {
     let scope = RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(new_target);
-    let key = crate::string::js_string_from_bytes(b"prototype".as_ptr(), 9);
+    let key = crate::string::static_key_atom(b"prototype");
     let value = crate::value::js_dyn_index_get(
         target.get_nanbox_f64(),
         f64::from_bits(JSValue::string_ptr(key).bits()),
@@ -103,7 +103,7 @@ pub(crate) fn get_prototype_from_constructor(new_target: f64, kind: u32) -> f64 
 }
 pub(crate) fn define_data(
     target: u64,
-    name: &str,
+    name: &'static str,
     value: u64,
     writable: bool,
     enumerable: bool,
@@ -119,14 +119,14 @@ pub(crate) fn define_data(
         ("enumerable", JSValue::bool(enumerable).bits()),
         ("configurable", JSValue::bool(configurable).bits()),
     ] {
-        let key = crate::string::js_string_from_bytes(field.as_ptr(), field.len() as u32);
+        let key = crate::string::static_key_atom(field.as_bytes());
         crate::object::js_object_set_field_by_name(
             descriptor.get_raw_mut_ptr(),
             key,
             f64::from_bits(bits),
         );
     }
-    let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+    let key = crate::string::static_key_atom(name.as_bytes());
     let result = crate::object::js_object_define_property(
         target.get_nanbox_f64(),
         crate::value::js_nanbox_string(key as i64),
@@ -175,6 +175,17 @@ pub(crate) fn factory_function(
     );
     result
 }
+fn native_regexp_identity(id: Identity) -> bool {
+    #[cfg(feature = "regex-engine")]
+    {
+        super::host_regexp_intrinsics::is_constructor_identity(id)
+    }
+    #[cfg(not(feature = "regex-engine"))]
+    {
+        let _ = id;
+        false
+    }
+}
 fn identity(value: f64) -> Option<Identity> {
     if !crate::gc::host_active() {
         return None;
@@ -188,7 +199,10 @@ fn identity(value: f64) -> Option<Identity> {
     let id = global_this_tables::constructor_identity(value)?;
     (matches!(id, Identity::Object | Identity::Array)
         || super::host_error_intrinsics::is_constructor_identity(id)
+        || super::host_language_intrinsics::is_constructor_identity(id)
         || super::host_collection_intrinsics::is_constructor_identity(id)
+        || super::host_string_intrinsics::is_constructor_identity(id)
+        || native_regexp_identity(id)
         || super::host_binary_intrinsics::is_constructor_identity(id)
         || (cfg!(feature = "native-host-jobs")
             && super::host_promise_intrinsics::is_constructor_identity(id)))
@@ -298,6 +312,26 @@ pub(crate) unsafe fn construct_direct(function: f64, args: &[f64], new_target: f
         _ if super::host_binary_intrinsics::is_constructor_identity(id) => {
             super::host_binary_intrinsics::construct_direct(
                 id,
+                &RuntimeHandleScope::refreshed_nanbox_f64_slice(&args),
+                target.get_nanbox_f64(),
+            )
+        }
+        #[cfg(feature = "regex-engine")]
+        Identity::RegExp => super::host_regexp_intrinsics::construct_direct(
+            function.get_nanbox_f64(),
+            &RuntimeHandleScope::refreshed_nanbox_f64_slice(&args),
+            target.get_nanbox_f64(),
+        ),
+        _ if super::host_string_intrinsics::is_constructor_identity(id) => {
+            super::host_string_intrinsics::construct_direct(
+                id,
+                &RuntimeHandleScope::refreshed_nanbox_f64_slice(&args),
+                target.get_nanbox_f64(),
+            )
+        }
+        _ if super::host_language_intrinsics::is_constructor_identity(id) => {
+            super::host_language_intrinsics::construct_direct(
+                function.get_nanbox_f64(),
                 &RuntimeHandleScope::refreshed_nanbox_f64_slice(&args),
                 target.get_nanbox_f64(),
             )
@@ -559,7 +593,8 @@ fn publish_own_descriptors(source: f64, target: f64) {
 }
 
 pub(crate) fn is_intrinsic_code(code: *const u8) -> bool {
-    super::host_error_intrinsics::is_intrinsic_code(code)
+    super::host_language_intrinsics::is_intrinsic_code(code)
+        || super::host_error_intrinsics::is_intrinsic_code(code)
         || super::host_array_intrinsics::is_intrinsic_code(code)
         || super::proto_methods::is_native_core_method_code(code)
         || super::install_static::is_native_core_static_code(code)

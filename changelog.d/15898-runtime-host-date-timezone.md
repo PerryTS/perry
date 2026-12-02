@@ -1,0 +1,1 @@
+Runtime: native realms get Date intrinsics and a host timezone provider (zone name and offsets from the host, no embedded zone data), behind the off-by-default `native-host-objects` feature. Native Date cells and `@@toPrimitive` calls are handled in each path's existing receiver classification. Default builds are unchanged.

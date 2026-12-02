@@ -2840,6 +2840,8 @@ impl Model {
             Cons::AddsKeys { .. }
             | Cons::BoundCall { .. }
             | Cons::CallerValue { .. }
+            | Cons::ClassBindingGet { .. }
+            | Cons::ClassBindingSet { .. }
             | Cons::CjsPublish { .. }
             | Cons::ContractThis { .. }
             | Cons::ForInBody { .. }

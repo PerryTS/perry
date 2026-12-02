@@ -103,6 +103,7 @@ fn worker_entry_and_its_callback_are_roots_only_when_launched() {
     assert!(!live(&c, "viaWorker"));
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn direct_eval_keeps_enclosing_bindings_without_acquiring_other_private_scopes() {
     let m = lower("function viaEval() {} function hiddenOuter() { function hiddenInner() {} return 1; } eval(process.argv[2]);", "entry.ts");

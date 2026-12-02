@@ -161,6 +161,17 @@ pub(crate) fn class(e: &Expr) -> Node {
         | Expr::ReflectDeleteMetadata { .. } => Node::Core,
         Expr::BigInt { .. } | Expr::ProcessHrtimeBigint { .. } | Expr::BigIntCoerce { .. } => Node::Fam(&["bigint"]),
         Expr::WithGet { .. } | Expr::WithSet { .. } => Node::All("with"),
+        // NL-APPLY: the native-browser member call `recv[key](..)`, a key
+        // that is a value names any member, as `IndexGet` (a constant key is
+        // the named member call, as `PropertyGet`).
+        Expr::NativeMethodCall { module, method, args, object: Some(_), .. }
+            if module == "__perry_native_language" && method == "apply" =>
+        {
+            match args.first() {
+                Some(Expr::String(_)) => Node::Core,
+                _ => Node::Computed,
+            }
+        }
         Expr::NativeModuleRef { .. } | Expr::NativeMethodCall { .. }
         | Expr::DynamicImport { .. } => Node::Module,
         Expr::IndexGet { .. } | Expr::RegionOut { .. } | Expr::IndexSet { .. } | Expr::IndexUpdate { .. }

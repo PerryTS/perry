@@ -359,6 +359,7 @@ pub(crate) fn property_key_to_rust_string(value: f64) -> Option<String> {
 pub(crate) fn own_set_descriptor(target: f64, key: f64) -> Option<OwnSetDescriptor> {
     #[cfg(feature = "native-host-objects")]
     if crate::object::perry_host_object_is_v1(target.to_bits())
+        || crate::object::host_date_properties::owned(target).is_some()
         || crate::object::global_this::host_collection_intrinsics::family(target).is_some()
     {
         let scope = crate::gc::RuntimeHandleScope::new();
@@ -740,6 +741,15 @@ pub(crate) fn prototype_of_for_set(value: f64) -> Option<f64> {
                     });
             return (prototype.to_bits() != TAG_NULL).then_some(prototype);
         }
+        if crate::object::host_date_properties::owned(value).is_some() {
+            let prototype = crate::object::host_date_properties::prototype_of(value)
+                .unwrap_or_else(|| {
+                    crate::object::throw_object_type_error(
+                        b"Date lacks its creation-realm prototype",
+                    )
+                });
+            return (prototype.to_bits() != TAG_NULL).then_some(prototype);
+        }
         if crate::object::global_this::host_error_intrinsics::owned_error(value).is_some() {
             let prototype = crate::object::global_this::host_error_intrinsics::prototype_of(value)
                 .unwrap_or_else(|| {
@@ -986,11 +996,12 @@ pub(crate) fn create_or_update_receiver_property(receiver: f64, key: f64, value:
     if !reflect_value_is_object(receiver) {
         return false;
     }
-    // Receiver.[[DefineOwnProperty]] on a native Error or collection cell
-    // (never its [[Set]]).
+    // Receiver.[[DefineOwnProperty]] on a native Error, Date or collection
+    // cell (never its [[Set]]).
     #[cfg(feature = "native-host-objects")]
     if crate::gc::host_active()
         && (crate::object::global_this::host_error_intrinsics::owned_error(receiver).is_some()
+            || crate::object::host_date_properties::owned(receiver).is_some()
             || crate::object::global_this::host_collection_intrinsics::family(receiver).is_some())
     {
         let scope = crate::gc::RuntimeHandleScope::new();

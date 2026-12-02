@@ -19,6 +19,17 @@ crate::perry_thread_local! {
 /// site's registered word); it is read after the allocation, the only
 /// collecting action here, so no handle is needed for it.
 pub(super) fn new(data: impl FnOnce() -> *const RegExpData) -> *mut RegExpHeader {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        let scope = RuntimeHandleScope::new();
+        let data = scope.root_raw_const_ptr(data());
+        let receiver = scope.root_raw_mut_ptr(crate::object::object_alloc_plain_born(2, LayoutWord(0)).0);
+        let owner = receiver.with_const_ptr::<RegExpHeader, _>(|r| js_nanbox_pointer(r as i64));
+        let prototype = scope.root_nanbox_f64(
+            crate::object::global_this::host_regexp_intrinsics::owner_prototype(owner, 28),
+        );
+        return initialize_native(&receiver, &data, prototype.get_nanbox_f64());
+    }
     let shape = BIRTH_SHAPE.with(Cell::get);
     #[cfg(perry_gc_instruments)]
     crate::wpfacts_check::family::born("regex_engine", || "a RegExp is born".into());
@@ -99,18 +110,65 @@ fn new_slow(shape: LayoutWord, data: impl FnOnce() -> *const RegExpData) -> *mut
 #[cold]
 #[inline(never)]
 fn prepare_shape(receiver: *mut RegExpHeader) -> *mut RegExpHeader {
+    prepare_shape_for(receiver, intrinsic_prototype(), true)
+}
+
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn new_with_prototype(
+    data: &crate::gc::RuntimeHandle<'_>,
+    prototype: f64,
+) -> *mut RegExpHeader {
+    let scope = RuntimeHandleScope::new();
+    let prototype = scope.root_nanbox_f64(prototype);
+    let receiver = scope.root_raw_mut_ptr(crate::object::object_alloc_plain_born(2, LayoutWord(0)).0);
+    initialize_native(&receiver, data, prototype.get_nanbox_f64())
+}
+
+#[cfg(feature = "native-host-objects")]
+fn initialize_native(
+    receiver: &crate::gc::RuntimeHandle<'_>,
+    data: &crate::gc::RuntimeHandle<'_>,
+    prototype: f64,
+) -> *mut RegExpHeader {
+    let receiver = prepare_shape_for(receiver.get_raw_mut_ptr(), prototype, false);
+    unsafe {
+        crate::object::store_object_field_slot_layout_deferred(
+            receiver,
+            0,
+            data.with_const_ptr::<RegExpData, _>(|d| js_nanbox_pointer(d as i64).to_bits()),
+        );
+        crate::object::store_object_field_slot_layout_deferred(receiver, 1, 0.0f64.to_bits());
+    }
+    receiver
+}
+
+fn prepare_shape_for(
+    receiver: *mut RegExpHeader,
+    prototype_value: f64,
+    retain_memo: bool,
+) -> *mut RegExpHeader {
     let scope = &RuntimeHandleScope::new();
     let receiver = &scope.root_raw_mut_ptr(receiver);
     use crate::object::canonical_keys::{CanonicalKeys, SharedLayout};
     use crate::object::key_attrs::{attr_bits_to_entry, PRIVATE_FIELD_ENTRY};
-    let prototype = scope.root_raw_mut_ptr(
-        crate::value::js_nanbox_get_pointer(intrinsic_prototype()) as *mut RegExpHeader,
-    );
-    let proto_id = prototype
-        .with_mut_ptr::<RegExpHeader, _>(|p| unsafe {
-            crate::object::proto_validity::mark_object_as_prototype(p as usize)
-        })
-        .expect("intrinsic prototype has a stable identity");
+    let prototype = scope.root_nanbox_f64(prototype_value);
+    let serial = if prototype.get_nanbox_u64() & crate::value::TAG_MASK == crate::value::POINTER_TAG
+    {
+        unsafe {
+            crate::object::proto_validity::mark_object_as_prototype(
+                crate::value::js_nanbox_get_pointer(prototype.get_nanbox_f64()) as usize,
+            )
+        }
+    } else {
+        None
+    };
+    let proto_id = if retain_memo {
+        serial.expect("intrinsic prototype has a stable identity")
+    } else {
+        // Registered class-reference objects are genuine prototype values but
+        // have no GcHeader to mark. Use the existing scalar identity-word path.
+        serial.unwrap_or_else(crate::object::shapes::fresh_unique_proto_id)
+    };
     let private_key = super::MATCHER_READ.birth_key();
     let proof = SharedLayout::shape_cache_entry();
     let keys = unsafe {
@@ -140,7 +198,7 @@ fn prepare_shape(receiver: *mut RegExpHeader) -> *mut RegExpHeader {
             final_keys,
             2,
             proto_id,
-            prototype.with_const_ptr::<RegExpHeader, _>(|p| js_nanbox_pointer(p as i64).to_bits()),
+            prototype.get_nanbox_u64(),
             |_| false,
         ));
         let shape = crate::object::shapes::object_shape_stamp(r);
@@ -151,15 +209,19 @@ fn prepare_shape(receiver: *mut RegExpHeader) -> *mut RegExpHeader {
         // no live RegExp must not retire it and hand the next birth a new
         // ShapeId (#12313). Its keys and prototype words stay repaired by the
         // shape table's scanner while no receiver carries it.
-        crate::object::shapes::note_external_shape_carrier(
-            crate::object::shapes::shape_descriptor_for_word(shape),
-        );
+        if retain_memo {
+            crate::object::shapes::note_external_shape_carrier(
+                crate::object::shapes::shape_descriptor_for_word(shape),
+            );
+        }
         assert_eq!(
             crate::object::shapes::shape_rep_for_word(shape),
             0,
             "the fixed RegExp birth must have only Any lanes"
         );
-        BIRTH_SHAPE.with(|memo| memo.set(shape.0));
+        if retain_memo {
+            BIRTH_SHAPE.with(|memo| memo.set(shape.0));
+        }
     });
     receiver.with_mut_ptr::<RegExpHeader, _>(|r| r)
 }

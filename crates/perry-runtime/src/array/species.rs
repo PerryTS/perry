@@ -67,7 +67,7 @@ unsafe fn read_constructor(original: f64) -> f64 {
             }
         }
     }
-    let key = crate::string::js_string_from_bytes(b"constructor".as_ptr(), 11);
+    let key = crate::string::static_key_atom(b"constructor");
     let key_v = f64::from_bits(JSValue::string_ptr(key).bits());
     crate::object::js_object_get_property_key(original, key_v)
 }

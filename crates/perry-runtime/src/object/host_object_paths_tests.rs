@@ -43,13 +43,13 @@ fn is_type_error(thrown: f64) -> bool {
     }
 }
 
-/// An ordinary object holding `key` in its list and its overflow, moved to
-/// the NativeHost kind (no host heap: only the kind speaks for it).
+/// An ordinary object holding `key` in its list, moved to the NativeHost
+/// kind (no host heap: only the kind speaks for it). A NativeHost object never
+/// has an overflow table: its own keys are the host's.
 unsafe fn host_kind_object(key: u64) -> *mut crate::object::ObjectHeader {
     let obj = crate::object::js_object_alloc(0, 2);
     crate::object::mark_object_plain_ordinary(obj);
     crate::object::js_object_set_field_by_name(obj, key_ptr(key), 3.0);
-    assert!(!crate::object::overflow::ensure(obj).is_null());
     assert_ne!(
         crate::object::shapes_native_host::transition_object_shape_to_native_host(obj).0,
         0
@@ -59,11 +59,7 @@ unsafe fn host_kind_object(key: u64) -> *mut crate::object::ObjectHeader {
         shape.object_kind,
         crate::object::shapes::ShapeObjectKind::NativeHost
     );
-    assert_ne!(
-        (*obj).parent_class_id & crate::object::overflow::SHADOW_BIT,
-        0,
-        "the overflow stays the object's own-key authority"
-    );
+    assert!(crate::object::overflow::table(obj).is_null());
     obj
 }
 
@@ -76,7 +72,7 @@ fn the_chain_proof_declines_a_native_host_prototype() {
         crate::gc::initialize_runtime_fixture();
         let _no_move = crate::gc::GcSuppressScope::new();
         let dir = crate::object::layout_probe::test_dir();
-        for with_overflow in [false, true] {
+        for with_overflow in [false] {
             let (key, hash) = atom(if with_overflow {
                 "hostChainOverflowKey"
             } else {
@@ -307,11 +303,7 @@ unsafe fn host_object() -> u64 {
         crate::object::host_objects::perry_host_object_install_own_keys_v1(Some(host_own_keys))
     );
     let host = crate::object::host_objects::perry_host_object_new_v1();
-    // The runtime under test allocates objects in its own arena (the host
-    // table above serves only gc_malloc kinds), so the test host claims the
-    // host object it was just handed: ownership is the host heap's answer,
-    // the NativeHost shape kind is the runtime's.
-    OWNED.with(|owned| owned.borrow_mut().insert((host & POINTER_MASK) as usize));
+    assert_eq!(owns((host & POINTER_MASK) as usize), 1);
     assert!(crate::object::host_objects::perry_host_object_is_v1(host));
     host
 }
@@ -349,6 +341,52 @@ fn compiled_entries_reach_the_host_for_a_host_object() {
             7.0
         );
         assert_eq!(GETS.with(Cell::get), 1);
+    });
+}
+
+/// The computed read and the site-miss read reach the host's Get from the
+/// receiver classification (the data probe and the key-kind arms decline a
+/// NativeHost receiver), with no host check at the head of either entry.
+#[test]
+fn computed_and_site_miss_reads_reach_the_host_by_classification() {
+    on_big_stack(|| unsafe {
+        let host = host_object();
+        let obj = (host & POINTER_MASK) as *const crate::object::ObjectHeader;
+        let value = f64::from_bits(host);
+        let (key, _) = atom("hostComputedKey");
+        let before = GETS.with(Cell::get);
+        // A string key.
+        assert_eq!(
+            crate::value::js_dyn_index_get(value, f64::from_bits(key)),
+            7.0
+        );
+        assert_eq!(GETS.with(Cell::get), before + 1);
+        // An integer key.
+        assert_eq!(crate::value::js_dyn_index_get(value, 3.0), 7.0);
+        assert_eq!(GETS.with(Cell::get), before + 2);
+        // A Symbol key.
+        let symbol = crate::symbol::js_symbol_new(f64::from_bits(key));
+        assert_eq!(crate::value::js_dyn_index_get(value, symbol), 7.0);
+        assert_eq!(GETS.with(Cell::get), before + 3);
+        // The generic read a compiled site reaches after its probes decline.
+        let missed =
+            crate::object::field_get_set::get_field_by_name_after_site_miss(obj, key_ptr(key));
+        assert_eq!(f64::from_bits(missed.bits()), 7.0);
+        assert_eq!(GETS.with(Cell::get), before + 4);
+    });
+}
+
+/// Overflow creation is refused for a NativeHost object, so the computed read
+/// never meets a host object's ordinary backing.
+#[test]
+#[should_panic(expected = "overflow table was requested for a NativeHost object")]
+fn overflow_creation_is_refused_for_a_native_host_object() {
+    on_big_stack(|| unsafe {
+        crate::gc::initialize_runtime_fixture();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let (key, _) = atom("hostNoOverflowKey");
+        let obj = host_kind_object(key);
+        crate::object::overflow::ensure(obj);
     });
 }
 

@@ -13,7 +13,7 @@ pub(crate) use weak_collections::host_weak_key_is_valid;
 mod root_attribution;
 #[path="external_array.rs"]
 mod array_growth;
-pub(crate) use array_growth::{host_array_growth_prepare,host_array_growth_transfer,host_array_identity_bits};
+pub(crate) use array_growth::{host_array_growth_prepare,host_array_growth_transfer};
 #[path = "external_bytes.rs"]
 mod external_bytes;
 pub(crate) use external_bytes::host_note_external_bytes;
@@ -129,6 +129,8 @@ fn supported(kind: u8) -> bool {
         GC_TYPE_ARRAY
             | GC_TYPE_OBJECT
             | GC_TYPE_STRING
+            // A symbol's description is an ordinary strong edge in both host versions.
+            | GC_TYPE_SYMBOL
             | GC_TYPE_CLOSURE
             | GC_TYPE_BIGINT
             | GC_TYPE_ERROR
@@ -170,8 +172,7 @@ fn supported(kind: u8) -> bool {
         // (offsets only) reached through the cell's one traced edge, which
         // the RegexProgram rewrite descriptor visits.
         && matches!(kind, GC_TYPE_REGEXP | GC_TYPE_REGEX_PROGRAM | crate::gc::GC_TYPE_REGEX_CACHE))
-        || (host_weak_collections_enabled()
-            && matches!(kind, GC_TYPE_SYMBOL | GC_TYPE_WEAK_STORAGE))
+        || (host_weak_collections_enabled() && kind == GC_TYPE_WEAK_STORAGE)
 }
 /// Internal runtime polls do not expose the standalone collector's progress
 /// protocol. Under the admitted atomic cppgc policy the host owns pressure and
@@ -367,10 +368,16 @@ pub unsafe extern "C" fn perry_gc_visit_object_edges(
     if (*header).obj_type == GC_TYPE_WEAK_STORAGE {
         return;
     }
+    // A WeakRef / finalization record's weak slots are the adapter's too
+    // (`perry_gc_visit_weak_collection_v2`); a v2 host traces them strongly.
+    let weak_holder = host_weak_collections_enabled() && crate::weakref::is_weak_holder_header(header);
     // Main's descriptor includes ArrayHeader.named, ClosureHeader.props/info
     // metadata, ObjectMeta.arguments, shape children, and raw pointer widths.
     // No old owner-keyed arguments/symbol pruning is copied into this module.
     visit_gc_rewrite_slots::<{ cfg!(test) }>(header, |slot| {
+        if weak_holder && crate::weakref::is_weak_target_trace_slot(header, slot.slot) {
+            return;
+        }
         let bits = slot.read();
         reject_handle(bits);
         // Heap descriptors still admit raw pointer fields. This mixed decoder

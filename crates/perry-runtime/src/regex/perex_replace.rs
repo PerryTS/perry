@@ -5,7 +5,9 @@ use super::perex_dispatch as dispatch;
 use super::perex_match_search::{advance, scan_flags, subject};
 use super::perex_memory::{MemoryBudget, StorageError};
 use super::perex_output::{Offsets, Output, Text};
-use super::perex_replace_storage::{boxed, call, call_native, length, text, List, NativeArgs};
+use super::perex_replace_storage::{
+    boxed, call_native, call_values, invoke, length, text, List, NativeArgs,
+};
 use super::perex_runtime::{self as host, EngineError};
 use super::perex_substitution::{emit, parse, Parts};
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
@@ -31,7 +33,7 @@ pub(super) fn callable(value: &RuntimeHandle<'_>) -> Result<bool, EngineError> {
     if crate::proxy_hooks::proxy_wraps_callable(value.get_nanbox_f64()) {
         return Ok(true);
     }
-    if !crate::proxy::reflect_value_is_object(value.get_nanbox_f64()) {
+    if !dispatch::semantic_object(value.get_nanbox_f64()) {
         return Ok(false);
     }
     // Function.prototype has an ordinary object representation in Perry.
@@ -109,11 +111,20 @@ fn unmatched(receiver: f64, argument: f64, replacement: f64) -> Option<f64> {
 }
 
 pub(crate) fn regexp(receiver: f64, argument: f64, replacement: f64) -> Result<f64, EngineError> {
+    regexp_owned(receiver, argument, replacement, None)
+}
+pub(crate) fn regexp_owned(
+    receiver: f64,
+    argument: f64,
+    replacement: f64,
+    owner: Option<f64>,
+) -> Result<f64, EngineError> {
     if let Some(unchanged) = unmatched(receiver, argument, replacement) {
         return Ok(unchanged);
     }
     dispatch::require_object(receiver)?;
     let scope = RuntimeHandleScope::new();
+    let owner = owner.map(|v| scope.root_nanbox_f64(v));
     let receiver = scope.root_nanbox_f64(receiver);
     let argument = scope.root_nanbox_f64(argument);
     let replacement = scope.root_nanbox_f64(replacement);
@@ -163,12 +174,17 @@ pub(crate) fn regexp(receiver: f64, argument: f64, replacement: f64) -> Result<f
             &memory,
         );
     }
-    // Only the general path collects results; the direct one never did.
-    let mut results = List::new(&scope)?;
+    // Only the general path collects results; the direct one never did. The
+    // first result waits in a handle and a list exists only from the second
+    // on, so a replace without a match, and every non-global one, allocates
+    // no scratch array.
+    let first = scope.root_nanbox_f64(f64::from_bits(TAG_UNDEFINED));
+    let mut more = List::deferred(&scope);
+    let mut found = 0usize;
     let input_length = length(&input);
     loop {
         let local = RuntimeHandleScope::new();
-        let Some(result) = dispatch::execute(
+        let Some(result) = dispatch::execute_owned(
             &receiver,
             &input,
             true,
@@ -176,12 +192,19 @@ pub(crate) fn regexp(receiver: f64, argument: f64, replacement: f64) -> Result<f
             &memory,
             &mut host::poll,
             Some(&reuse),
+            owner.as_ref(),
         )?
         else {
             break;
         };
         let result = local.root_nanbox_f64(result.object());
-        results.push(result.get_nanbox_f64(), &mut budget)?;
+        if found == 0 {
+            host::charge(&mut budget, 1)?;
+            first.set_nanbox_f64(result.get_nanbox_f64());
+        } else {
+            more.push(result.get_nanbox_f64(), &mut budget)?;
+        }
+        found += 1;
         if !global {
             break;
         }
@@ -195,35 +218,48 @@ pub(crate) fn regexp(receiver: f64, argument: f64, replacement: f64) -> Result<f
         }
         host::poll()?;
     }
-    if results.len() == 0 {
+    if found == 0 {
         return Ok(boxed(&input));
     }
     let mut subject_text = Text::new(&bound)?;
     let mut output = Output::with_capacity(byte_length(&input))?;
     let mut next_source = 0;
-    for index in 0..results.len() {
+    // One result's replacer arguments, laid out as the call takes them:
+    // matched, the captures, position, the subject and, when present, the
+    // groups object. A template reads the captures from the same cells.
+    let mut args = NativeArgs::new(0)?;
+    let this = scope.root_nanbox_f64(f64::from_bits(TAG_UNDEFINED));
+    for index in 0..found {
         let local = RuntimeHandleScope::new();
-        let result = local.root_nanbox_f64(results.get(index));
+        let result = local.root_nanbox_f64(if index == 0 {
+            first.get_nanbox_f64()
+        } else {
+            more.get(index - 1)
+        });
         let count = local.root_nanbox_f64(dispatch::get(&result, b"length")?);
         let count = (dispatch::to_length(&count)? - 1.0).max(0.0);
         if count > (api::SCRATCH_BYTES / 8) as f64 {
             return Err(StorageError::Limit.into());
         }
+        let count = count as usize;
         let matched = local.root_nanbox_f64(dispatch::get(&result, b"0")?);
         let matched = text(&local, &matched)?;
         let position = local.root_nanbox_f64(dispatch::get(&result, b"index")?);
         // ToLength followed by this clamp agrees with ToIntegerOrInfinity
         // followed by clamping to [0, input.length], including negative zero.
         let position = dispatch::to_length(&position)?.min(input_length as f64) as usize;
-        let mut captures = List::new(&local)?;
-        for capture in 1..=count as usize {
+        // The previous result's `local`, which rooted the cells, is gone.
+        args.reset(count + 4)?;
+        // SAFETY: `args` is not reset again before `local` is dropped at the
+        // end of this iteration (or by an early return).
+        unsafe { args.root(&local) };
+        args.set(0, boxed(&matched));
+        for capture in 1..=count {
             let capture_scope = RuntimeHandleScope::new();
             let value = capture_scope.root_nanbox_f64(index_property(&result, capture)?);
-            if value.get_nanbox_f64().to_bits() == TAG_UNDEFINED {
-                captures.push(value.get_nanbox_f64(), &mut budget)?;
-            } else {
+            if value.get_nanbox_f64().to_bits() != TAG_UNDEFINED {
                 let value = text(&capture_scope, &value)?;
-                captures.push(boxed(&value), &mut budget)?;
+                args.set(capture, boxed(&value));
             }
             if capture % api::QUANTUM == 0 {
                 host::poll()?;
@@ -232,18 +268,16 @@ pub(crate) fn regexp(receiver: f64, argument: f64, replacement: f64) -> Result<f
         let groups = local.root_nanbox_f64(dispatch::get(&result, b"groups")?);
         let accepted = position >= next_source;
         if functional {
-            let mut args = List::new(&local)?;
-            args.push(boxed(&matched), &mut budget)?;
-            for i in 0..captures.len() {
-                args.push(captures.get(i), &mut budget)?;
-            }
-            args.push(position as f64, &mut budget)?;
-            args.push(boxed(&input), &mut budget)?;
-            if groups.get_nanbox_f64().to_bits() != TAG_UNDEFINED {
-                args.push(groups.get_nanbox_f64(), &mut budget)?;
-            }
-            let this = local.root_nanbox_f64(f64::from_bits(TAG_UNDEFINED));
-            let value = local.root_nanbox_f64(call(&replacement, &this, &args, &memory)?);
+            args.set(count + 1, position as f64);
+            args.set(count + 2, boxed(&input));
+            let arity = if groups.get_nanbox_f64().to_bits() == TAG_UNDEFINED {
+                count + 3
+            } else {
+                args.set(count + 3, groups.get_nanbox_f64());
+                count + 4
+            };
+            let value = invoke(&replacement, &this, &args.cells()[..arity], &memory)?;
+            let value = local.root_nanbox_f64(value);
             let value = text(&local, &value)?;
             if accepted {
                 output.span(&mut subject_text, next_source, position, &mut budget)?;
@@ -261,7 +295,7 @@ pub(crate) fn regexp(receiver: f64, argument: f64, replacement: f64) -> Result<f
             let template = template.as_ref().unwrap();
             // A result's capture count and groups are its own, so the
             // template is read against each result.
-            let tokens = parse(template, captures.len(), groups.is_some())?;
+            let tokens = parse(template, count, groups.is_some())?;
             if accepted {
                 output.span(&mut subject_text, next_source, position, &mut budget)?;
             }
@@ -281,7 +315,7 @@ pub(crate) fn regexp(receiver: f64, argument: f64, replacement: f64) -> Result<f
                 position,
                 &mut Results {
                     matched: &matched,
-                    captures: &captures,
+                    captures: &args.cells()[1..=count],
                     groups: groups.as_ref(),
                 },
                 target,
@@ -307,7 +341,9 @@ fn byte_length(s: &RuntimeHandle<'_>) -> usize {
 /// not be spans of the subject.
 struct Results<'a, 's> {
     matched: &'a RuntimeHandle<'s>,
-    captures: &'a List<'s>,
+    /// Rooted cells of the replacer argument buffer; `undefined` is an
+    /// unmatched capture.
+    captures: &'a [std::cell::UnsafeCell<f64>],
     groups: Option<&'a RuntimeHandle<'s>>,
 }
 
@@ -330,7 +366,8 @@ impl Parts for Results<'_, '_> {
         output: &mut Output,
         budget: &mut Budget,
     ) -> Result<(), EngineError> {
-        let value = self.captures.get(index - 1);
+        // SAFETY: the cells are rooted for the whole `emit`.
+        let value = unsafe { *self.captures[index - 1].get() };
         if value.to_bits() == TAG_UNDEFINED {
             return Ok(());
         }
@@ -406,7 +443,7 @@ pub(crate) fn string(
     let replacement = scope.root_nanbox_f64(replacement);
     let memory = MemoryBudget::new(api::SCRATCH_BYTES);
     let mut budget = Budget::new(api::WORK);
-    if crate::proxy::reflect_value_is_object(search.get_nanbox_f64()) {
+    if dispatch::semantic_object(search.get_nanbox_f64()) {
         if all && dispatch::is_regexp(&search)? {
             let flags = scope.root_nanbox_f64(dispatch::get(&search, b"flags")?);
             coercible(flags.get_nanbox_f64())?;
@@ -422,10 +459,8 @@ pub(crate) fn string(
             if !callable(&method)? {
                 return Err(EngineError::Type("Symbol.replace is not callable"));
             }
-            let mut args = List::new(&scope)?;
-            args.push(receiver.get_nanbox_f64(), &mut budget)?;
-            args.push(replacement.get_nanbox_f64(), &mut budget)?;
-            return call(&method, &search, &args, &memory);
+            let args = [receiver.get_nanbox_f64(), replacement.get_nanbox_f64()];
+            return call_values(&method, &search, &args, &memory);
         }
     }
     let input = text(&scope, &receiver)?;
@@ -458,14 +493,9 @@ pub(crate) fn string(
     let input_length = length(&input);
     let mut subject_text = Text::new(&source)?;
     let mut output = Output::with_capacity(byte_length(&input))?;
-    // An ordinary replacer's arguments go straight into shadow-stack slots;
-    // a proxy's reach its `apply` trap as an array.
-    let mut native_args =
-        if functional && crate::proxy_hooks::proxy_is_proxy(replacement.get_nanbox_f64()) != 1 {
-            Some(NativeArgs::new(3)?)
-        } else {
-            None
-        };
+    // A replacer's arguments go straight into rooted native cells; a proxy's
+    // reach its `apply` trap as an array built at the call.
+    let mut native_args = NativeArgs::new(if functional { 3 } else { 0 })?;
     let this = scope.root_nanbox_f64(f64::from_bits(TAG_UNDEFINED));
     let mut end = 0;
     for &position in &positions.values {
@@ -486,21 +516,12 @@ pub(crate) fn string(
             )?,
             _ => {
                 let local = RuntimeHandleScope::new();
-                let value = match native_args.as_mut() {
-                    Some(args) => call_native(&replacement, &this, args, &memory, |set| {
-                        set(0, boxed(&needle));
-                        set(1, position as f64);
-                        set(2, boxed(&input));
-                        Ok(())
-                    })?,
-                    None => {
-                        let mut args = List::new(&local)?;
-                        args.push(boxed(&needle), &mut budget)?;
-                        args.push(position as f64, &mut budget)?;
-                        args.push(boxed(&input), &mut budget)?;
-                        call(&replacement, &this, &args, &memory)?
-                    }
-                };
+                let value = call_native(&replacement, &this, &mut native_args, &memory, |set| {
+                    set(0, boxed(&needle));
+                    set(1, position as f64);
+                    set(2, boxed(&input));
+                    Ok(())
+                })?;
                 let value = local.root_nanbox_f64(value);
                 output.value(&value, &mut budget)?;
             }

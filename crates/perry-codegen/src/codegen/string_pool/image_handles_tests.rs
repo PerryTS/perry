@@ -51,7 +51,6 @@ fn emitted_for_output(target: &str, agent_strings_tls: bool, output: &str) -> St
         &HashSet::new(),
         &[],
         &[],
-        &[],
         &HashSet::new(),
     );
     module.to_ir()

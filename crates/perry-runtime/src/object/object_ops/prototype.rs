@@ -198,7 +198,15 @@ pub extern "C" fn js_object_get_prototype_of(obj_value: f64) -> f64 {
         return value;
     }
 
-    // A native realm's Error and Promise cells answer their creation-realm
+    #[cfg(feature = "native-host-objects")]
+    if crate::JSValue::from_bits(obj_value.to_bits()).is_any_string() {
+        if let Some(value) =
+            crate::object::global_this::host_string_intrinsics::primitive_prototype(obj_value)
+        {
+            return value;
+        }
+    }
+    // A native realm's Error, Date and Promise cells answer their creation-realm
     // prototype. The other native families add their arms with their PRs.
     #[cfg(feature = "native-host-objects")]
     if crate::gc::host_active()
@@ -216,6 +224,11 @@ pub extern "C" fn js_object_get_prototype_of(obj_value: f64) -> f64 {
                 .unwrap_or_else(|| {
                     throw_object_type_error(b"Collection lacks its creation-realm prototype")
                 });
+        }
+        if crate::object::host_date_properties::owned(obj_value).is_some() {
+            return crate::object::host_date_properties::prototype_of(obj_value).unwrap_or_else(
+                || throw_object_type_error(b"Date lacks its creation-realm prototype"),
+            );
         }
         if crate::object::global_this::host_error_intrinsics::owned_error(obj_value).is_some() {
             return crate::object::global_this::host_error_intrinsics::prototype_of(obj_value).unwrap_or_else(|| {

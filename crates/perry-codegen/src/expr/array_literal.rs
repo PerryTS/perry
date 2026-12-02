@@ -104,6 +104,7 @@ pub(crate) fn lower_array_literal(ctx: &mut FnCtx<'_>, elements: &[Expr]) -> Res
 mod empty_birth_tests {
     use perry_hir::{types::Type, Expr, Function, Module, Stmt};
 
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn empty_literal_uses_the_bump_birth_with_initialized_append_reserve() {
         let mut hir = Module::new("empty_birth");

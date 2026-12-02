@@ -395,6 +395,14 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
     {
         let jsv = crate::value::JSValue::from_bits((val_h.get_nanbox_f64()).to_bits());
         if jsv.is_any_string() {
+            #[cfg(feature = "native-host-objects")]
+            if let Some(iterator) =
+                crate::object::global_this::host_string_intrinsics::get_iterator(
+                    val_h.get_nanbox_f64(),
+                )
+            {
+                return iterator;
+            }
             let sptr = crate::value::js_get_string_pointer_unified(val_h.get_nanbox_f64())
                 as *const crate::StringHeader;
             return crate::string::string_values_iter(sptr);
@@ -512,7 +520,14 @@ pub unsafe extern "C" fn js_to_primitive(value: f64, hint: i32) -> f64 {
     // which does not route through `js_to_primitive`. This mirrors the Temporal
     // short-circuit above and avoids re-routing a hot, well-tested path.
     if crate::date::is_date_value(value) {
-        return value;
+        // A native realm's Date runs its realm @@toPrimitive below.
+        #[cfg(feature = "native-host-objects")]
+        let host_owned_date = crate::gc::host_active();
+        #[cfg(not(feature = "native-host-objects"))]
+        let host_owned_date = false;
+        if !host_owned_date {
+            return value;
+        }
     }
     let hint: &[u8] = match hint {
         1 => b"number",

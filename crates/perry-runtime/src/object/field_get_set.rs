@@ -237,6 +237,8 @@ pub(crate) use primitive_canonical_read::primitive_canonical_get;
 mod array_canonical_read;
 pub(crate) use get_slow::call_getter;
 pub(crate) use get_slow::get_field_by_name_of_value;
+#[cfg(test)]
+pub(crate) use get_field_by_name::get_field_by_name_after_site_miss;
 pub use get_slow::{
     js_object_get_field_nonptr, js_object_get_field_site_slow, js_object_get_field_slow,
     js_object_get_field_value, js_object_get_field_value_site, js_object_get_keyed_slow,

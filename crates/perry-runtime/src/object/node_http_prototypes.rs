@@ -1047,12 +1047,19 @@ unsafe fn incoming_init(
             b"Cannot set properties of undefined (setting 'readingMore')".as_slice()
         });
     }
-    crate::runtime_state_key::js_runtime_state_key_set(
+    // The sealed `%ReadableStatePrototype%` setter, when the state's shape
+    // proves it is the one the [[Set]] reaches; otherwise the [[Set]].
+    if !crate::node_stream::set_reading_more_on_sealed_state(
         state.get_nanbox_f64(),
-        b"readingMore".as_ptr(),
-        11,
         bool_value(true),
-    );
+    ) {
+        crate::runtime_state_key::js_runtime_state_key_set(
+            state.get_nanbox_f64(),
+            b"readingMore".as_ptr(),
+            11,
+            bool_value(true),
+        );
+    }
     let one_pass = on_layout && parsed.is_some();
     // Every value is allocated before the first store, so the stores below
     // allocate nothing on the layout path and the object does not move.
@@ -1271,13 +1278,43 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
                 )
             })
     };
+    // A run of stores with no program code between them, in the layout's
+    // key order, on an object still on the layout whose every key from the
+    // run's first slot on (and the late `_eventsCount`) is the hole: each
+    // store creates its key at the end of node's order or overwrites a key
+    // the constructor created, so it is its slot's alone (`incoming_init`'s
+    // `in_order`). Decided once per run ([`decide`]); a read that may run
+    // program code ends the run.
+    let in_order = std::cell::Cell::new(false);
+    let decide = |from: u32| {
+        let fresh = on_layout()
+            && crate::object::field_get_set::runtime_read_site::object_receiver(
+                this.get_nanbox_f64(),
+            )
+            .is_some_and(|obj| {
+                let fields =
+                    (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
+                *fields.add(emitter_slot::EVENTS_COUNT as usize) == crate::value::TAG_HOLE
+                    && (from..=s::STATUS_CODE)
+                        .all(|slot| *fields.add(slot as usize) == crate::value::TAG_HOLE)
+            });
+        in_order.set(fresh);
+    };
     let put = |slot: u32, name: &'static [u8], value: f64| {
         let obj =
             crate::object::field_get_set::runtime_read_site::object_receiver(this.get_nanbox_f64())
                 .expect("a live response");
         let fields = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
-        if on_layout() && *fields.add(slot as usize) == crate::value::TAG_HOLE {
-            crate::node_stream::instance_birth::birth_store(obj, slot, value);
+        if in_order.get() {
+            crate::object::store_object_field_slot(obj, slot as usize, value.to_bits());
+        } else if on_layout() {
+            if *fields.add(slot as usize) == crate::value::TAG_HOLE {
+                crate::node_stream::instance_birth::birth_store(obj, slot, value);
+            } else {
+                // A key the constructor created on the layout: an own,
+                // writable data property, so `[[Set]]` writes its slot.
+                crate::object::store_object_field_slot(obj, slot as usize, value.to_bits());
+            }
         } else {
             crate::runtime_state_key::js_runtime_state_key_set(
                 this.get_nanbox_f64(),
@@ -1296,6 +1333,7 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
         let events = crate::node_stream::new_stream_events_object(
             crate::node_stream::StreamEvents::Outgoing,
         );
+        decide(emitter_slot::EVENTS);
         put(emitter_slot::EVENTS, b"_events", events);
         put(emitter_slot::MAX_LISTENERS, b"_maxListeners", undefined());
     } else {
@@ -1377,8 +1415,11 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
             undefined()
         }
     };
+    // A read of `req` may run program code: it ends the run.
+    in_order.set(false);
     let method = field_of(req.get_nanbox_f64(), b"method");
     let head = string_text(method).is_some_and(|m| m == "HEAD");
+    decide(s::REQ);
     if head {
         put(s::HAS_BODY, b"_hasBody", f);
     }
@@ -1386,6 +1427,7 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
     put(s::SEND_DATE, b"sendDate", t);
     put(s::SENT100, b"_sent100", f);
     put(s::EXPECT_CONTINUE, b"_expect_continue", f);
+    in_order.set(false);
     let major = field_of(req.get_nanbox_f64(), b"httpVersionMajor");
     let minor = field_of(req.get_nanbox_f64(), b"httpVersionMinor");
     let below_one = |v: f64| {
@@ -1767,6 +1809,74 @@ mod tests {
         });
     }
 
+    /// A native payload birth (`native_payload::alloc`) is born with the
+    /// payload as key 0 in slot 0: its record states the payload-birth
+    /// lineage (`shapes::payload_slot_of_word` answers slot 0), still after a
+    /// program key add, and the reader answers from that slot. A payload
+    /// attached after another key is not key 0: no lineage, found by key.
+    #[test]
+    fn a_native_payload_birth_reads_its_payload_from_slot_zero() {
+        on_a_fresh_thread(|| unsafe {
+            static FAMILY: crate::native_payload::NativePayloadFamily =
+                crate::native_payload::NativePayloadFamily {
+                    class_id: crate::native_class_ids::CRYPTO_HASH,
+                    links_owner: false,
+                    name: "PayloadBirthProbe",
+                    constructor_export: None,
+                    constructor_length: 0,
+                    install_prototype: no_methods,
+                };
+            let _no_move = crate::gc::GcSuppressScope::new();
+            let slot_of = |obj: usize| {
+                crate::object::shapes::payload_slot_of_word(
+                    crate::object::layout_desc::layout_id_of_word(
+                        (*(obj as *const ObjectHeader)).parent_class_id,
+                    ),
+                )
+            };
+            let born = crate::native_payload::alloc(&FAMILY, 7u64, 0, &[]);
+            let obj = (born.to_bits() & POINTER_MASK) as usize;
+            assert_eq!(slot_of(obj), Some(0), "a payload birth states slot 0");
+            let slot0 = *((obj + std::mem::size_of::<ObjectHeader>()) as *const u64);
+            let cell = crate::native_payload::payload_cell_of_object(obj as *const ObjectHeader)
+                .expect("the birth owns its cell");
+            assert_eq!(slot0 & POINTER_MASK, cell as u64, "slot 0 holds the cell");
+            assert_eq!(
+                crate::object::shapes::runtime_base_of_word(
+                    (*(obj as *const ObjectHeader)).parent_class_id
+                ),
+                0,
+                "the lineage names no runtime layout"
+            );
+            crate::object::js_object_set_field_by_name(
+                obj as *mut ObjectHeader,
+                (atom("perryAddedKey") & POINTER_MASK) as *const crate::StringHeader,
+                3.0,
+            );
+            assert_eq!(slot_of(obj), Some(0), "an add keeps the lineage");
+            assert_eq!(
+                crate::native_payload::payload_cell_of_object(obj as *const ObjectHeader),
+                Some(cell)
+            );
+            assert_eq!(get(obj, "perryAddedKey"), 3.0f64.to_bits());
+
+            // A payload attached after a program key: key 1, no lineage.
+            let plain = crate::object::js_object_create(f64::from_bits(crate::value::TAG_NULL));
+            let p = (plain.to_bits() & POINTER_MASK) as usize;
+            crate::object::js_object_set_field_by_name(
+                p as *mut ObjectHeader,
+                (atom("perryFirstKey") & POINTER_MASK) as *const crate::StringHeader,
+                1.0,
+            );
+            assert!(crate::native_payload::attach_to_object(plain, &FAMILY, 9u64, 0));
+            assert_eq!(slot_of(p), None, "the payload is not key 0");
+            assert!(
+                crate::native_payload::payload_cell_of_object(p as *const ObjectHeader).is_some(),
+                "found by key"
+            );
+        });
+    }
+
     /// The response layout lists the payload key: the attach fills its slot,
     /// and the response stays on its layout (no key-add transition).
     #[test]
@@ -1834,6 +1944,10 @@ mod tests {
         });
     }
 }
+
+#[cfg(test)]
+#[path = "node_http_status_order_tests.rs"]
+mod status_order_tests;
 
 #[cfg(test)]
 mod incoming_init_tests {

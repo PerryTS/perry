@@ -239,6 +239,10 @@ pub(crate) mod native_method_install;
 pub(crate) mod native_module;
 mod nm_namespace_hooks;
 pub(crate) use native_module::class_ref_id;
+#[cfg(feature = "native-host-objects")]
+pub use native_module::host_method::{
+    existing_class_method_body_code_v2, runtime_function_body_code_v1,
+};
 pub(crate) use native_module::install_native_module_vtable;
 pub(crate) use native_module::{class_instance_has_method, class_method_value_target};
 pub(crate) use native_module::{
@@ -384,8 +388,8 @@ pub use groupby::*;
 pub use instanceof::*;
 pub(crate) use iterator_prototypes::{
     attach_iterator_prototype, attach_wrap_for_valid_iterator_prototype,
-    call_overridden_iterator_next, iterator_next_property_owner, iterator_prototype_for_class_id,
-    ensure_url_search_params_iterator_prototype,
+    call_overridden_iterator_next, ensure_url_search_params_iterator_prototype,
+    iterator_next_property_owner, iterator_prototype_for_class_id,
     iterator_prototypes_materialized, iterator_step_method_is_builtin,
 };
 pub use namespace_create::*;
@@ -2027,9 +2031,9 @@ pub(crate) use native_call_method::namespace_override_restore_depth;
 // callback code pointers; managed state lives in ordinary object/closure fields or
 // in the traced native peer.
 #[cfg(feature = "native-host-objects")]
-mod shapes_native_host;
-#[cfg(feature = "native-host-objects")]
 pub(crate) mod host_objects;
+#[cfg(feature = "native-host-objects")]
+mod shapes_native_host;
 #[cfg(feature = "native-host-objects")]
 pub use host_objects::*;
 #[cfg(feature = "native-host-objects")]
@@ -2048,5 +2052,8 @@ mod host_ordinary_prototype;
 pub use host_functions::*;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_global;
+
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_date_properties;
 #[cfg(feature = "native-host-objects")]
 pub use host_global::*;

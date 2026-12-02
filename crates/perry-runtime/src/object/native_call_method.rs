@@ -1404,6 +1404,35 @@ unsafe fn native_call_method_tower_keyed(
 
     #[cfg(feature = "native-host-objects")]
     if crate::gc::host_active() {
+        if jsval().is_any_string() {
+            let key = root_scope.root_nanbox_f64(crate::value::js_nanbox_string(
+                crate::string::js_string_from_bytes(method_name.as_ptr(), method_name.len() as u32)
+                    as i64,
+            ));
+            let args = refreshed_args();
+            return super::global_this::host_string_intrinsics::try_call_key(
+                object(),
+                key.get_nanbox_f64(),
+                args.as_ptr(),
+                args.len(),
+            )
+            .expect("Native String receiver");
+        }
+        #[cfg(feature = "regex-engine")]
+        if super::global_this::host_regexp_intrinsics::owned(object()) {
+            let key = root_scope.root_nanbox_f64(crate::value::js_nanbox_string(
+                crate::string::js_string_from_bytes(method_name.as_ptr(), method_name.len() as u32)
+                    as i64,
+            ));
+            let args = refreshed_args();
+            return super::global_this::host_regexp_intrinsics::try_call_key(
+                object(),
+                key.get_nanbox_f64(),
+                args.as_ptr(),
+                args.len(),
+            )
+            .expect("Native RegExp method receiver");
+        }
         if super::global_this::host_collection_intrinsics::family(object()).is_some()
             || super::global_this::host_binary_intrinsics::family(object()).is_some()
         {
@@ -1426,6 +1455,20 @@ unsafe fn native_call_method_tower_keyed(
                 })
                 .expect("Native owned property route"),
             );
+            let args = refreshed_args();
+            let _boundary = super::prototype_chain::UserCodeResolutionBoundary::enter();
+            return match super::host_global::invoke_function(
+                method.get_nanbox_f64(),
+                object(),
+                &args,
+            ) {
+                Ok(value) => value,
+                Err(reason) => crate::exception::throw_open(reason),
+            };
+        }
+        if super::host_date_properties::owned(object()).is_some() {
+            let method = root_scope
+                .root_nanbox_f64(super::host_date_properties::property(object(), method_name));
             let args = refreshed_args();
             let _boundary = super::prototype_chain::UserCodeResolutionBoundary::enter();
             return match super::host_global::invoke_function(

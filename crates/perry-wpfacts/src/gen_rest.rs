@@ -140,6 +140,11 @@ impl<'a> Gen<'a> {
                 args,
                 ..
             } => {
+                if let Some(result) =
+                    self.native_language_member_call(fx, module, method, object.as_deref(), args)
+                {
+                    return result;
+                }
                 let o = object.as_ref().map(|o| self.expr(fx, o));
                 // A native step writes its own value binding (the
                 // `LocalSet(value, iteratorStepOutput())` among its

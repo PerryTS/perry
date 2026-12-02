@@ -1145,6 +1145,21 @@ pub(crate) unsafe fn property_atom_from_bytes(bytes: &[u8]) -> *const StringHead
     mint_property_atom(bytes, hash, units, flags)
 }
 
+/// The property atom of a key name spelled in runtime code (`"prototype"`,
+/// `"constructor"`, a descriptor field, a builtin method name), for a single
+/// lookup or definition by that name. A fresh string per call would be
+/// allocated, scanned and dropped; the atom is found with one probe, and the
+/// first use mints it. The `'static` bound keeps data-derived text (an index,
+/// a user string) out: such text never becomes an atom here.
+///
+/// The result is an unrooted heap pointer, as `js_string_from_bytes`'s is.
+#[inline]
+pub(crate) fn static_key_atom(name: &'static [u8]) -> *mut StringHeader {
+    // SAFETY: `name` is text of the runtime image; the caller treats the
+    // result as it treated a fresh string.
+    unsafe { property_atom_from_bytes(name) as *mut StringHeader }
+}
+
 /// Allocate the atom of `bytes` (no atom with this text exists) and publish it
 /// in the agent's atom table, replacing a plain string entry of the same text.
 unsafe fn mint_property_atom(

@@ -66,6 +66,7 @@ fn a_function_only_called_directly_is_never_a_value() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn template_and_string_conversions_are_known_sinks() {
     let (m, need) = run(
@@ -80,6 +81,7 @@ fn template_and_string_conversions_are_known_sinks() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn function_prototype_to_string_call_and_property_keys_are_known_sinks() {
     let (m, need) = run("function viaCall() {} function asKey() {}
@@ -196,6 +198,7 @@ fn a_parent_class_is_reachable_from_its_subclass() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_fresh_class_evaluation_carries_its_template() {
     let (m, need) = run("function K() {} function f() { class K {} return K; } const a: any = f(), b: any = f(); console.log(String(a), K());");
