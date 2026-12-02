@@ -294,7 +294,14 @@ impl WasmModuleEmitter {
         // Field initializers: class_init_field(this, field_name, value) via mem_call
         let emit_field_inits = |func: &mut Function| {
             for field in &class.fields {
-                let Some(init) = &field.init else { continue };
+                // A private field (`#x`) is defined at construction, `undefined` when it
+                // has no initializer, since its guard checks that the instance holds it.
+                let private = field.is_private && field.name.starts_with('#');
+                let init = match &field.init {
+                    Some(init) => init,
+                    None if private && field.origin.is_definition() => &Expr::Undefined,
+                    None => continue,
+                };
                 let mut ctx = FuncEmitCtx::new(self, &local_map, temp_local_idx, temp_i32_idx);
                 // A computed field is named by the key its class definition resolved
                 // into the hidden slot `field.name`.
@@ -342,8 +349,13 @@ impl WasmModuleEmitter {
                 }));
                 // Store value to slot 2
                 ctx.emit_store_arg(func, 2, init);
-                // Call via mem_call
-                ctx.emit_memcall_void(func, "class_init_field", 3);
+                // A private field (`#x`) is no property the program can enumerate.
+                let bridge = if private {
+                    "class_init_private"
+                } else {
+                    "class_init_field"
+                };
+                ctx.emit_memcall_void(func, bridge, 3);
             }
         };
         // A derived class initializes its fields when `super()` returns, so the parent
