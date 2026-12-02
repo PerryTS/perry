@@ -1539,22 +1539,9 @@ unsafe fn native_call_method_tower_keyed(
             }
         }
     }
-    // RAII recursion depth guard: prevent stack overflow from circular module deps.
-    // The guard auto-decrements on drop, covering all ~20 return points in this function.
-    // When max depth is hit, return a pointer to a static empty object instead of undefined.
-    // This prevents crashes when callers NaN-unbox the result and dereference it as a pointer.
-    let _depth_guard = match CallMethodDepthGuard::enter(method_name) {
-        Some(g) => g,
-        None => {
-            crate::object::class_registry::report_dispatch_miss(
-                "call-method (recursion-depth guard)",
-                object(),
-                method_name,
-                "empty object",
-            );
-            return crate::object::null_stub_value();
-        }
-    };
+    // No dispatch depth limit: a method call at any depth performs its Get and
+    // Call (ECMA-262 13.3.6). Runaway recursion passes a compiled body prologue
+    // on every cycle and throws RangeError there (`crate::stack_guard`).
 
     // #6230: a native-module namespace object (globalThis.process, console, or an
     // imported node module) reached as a dynamic value — `const p = process;
