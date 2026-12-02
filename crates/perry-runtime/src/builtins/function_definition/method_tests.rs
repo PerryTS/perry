@@ -54,10 +54,6 @@ fn copied_method_definition_survives_prototype_replacement() {
         unsafe { object::runtime_function_body_code_v1(closure) },
         Some(raw as *const () as usize)
     );
-    let result = unsafe {
-        closure::body_call::call_value(handle.get_nanbox_f64(), closure::JsThis::UNDEFINED, &[])
-    };
-    assert!(JSValue::from_bits(result.to_bits()).is_undefined());
     let mut output = PerryFunctionDefinitionV1::default();
     let (mut module, mut name) = ([0; 18], [0; 11]);
     assert_eq!(
@@ -75,4 +71,8 @@ fn copied_method_definition_survives_prototype_replacement() {
     );
     assert_eq!(output.character_position, 42);
     assert_eq!(&name, "handler😀".as_bytes());
+    let result = unsafe {
+        closure::body_call::call_value(handle.get_nanbox_f64(), closure::JsThis::UNDEFINED, &[])
+    };
+    assert!(JSValue::from_bits(result.to_bits()).is_undefined());
 }
