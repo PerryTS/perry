@@ -1097,6 +1097,26 @@ impl WasmModuleEmitter {
         }
         None
     }
+
+    /// What `new` on an evaluation of `class_name` does for a built-in parent, as the
+    /// `Expr::New` arm does for a declared class: the host base the instance is made
+    /// from (or `undefined`), and the `init` bits of `__classCtor` (1: the implicit
+    /// constructor forwards its args to the host base, 2: the parent is an Error,
+    /// 4: that Error takes the forwarded message).
+    pub(in crate::emit) fn builtin_base_init(&self, class_name: &str) -> (Expr, f64) {
+        let ctor = self.class_ctor_map.get(class_name);
+        let implicit = ctor.is_none() || self.implicit_ctor_classes.contains(class_name);
+        let host = self.host_base_parent(class_name);
+        let mut init = 0u8;
+        if host.is_some() && implicit {
+            init |= 1;
+        }
+        if self.extends_builtin_error(class_name) {
+            init |= if implicit { 2 | 4 } else { 2 };
+        }
+        let base = host.map_or(Expr::Undefined, |h| Expr::String(h.to_string()));
+        (base, f64::from(init))
+    }
 }
 
 impl FuncEmitCtx<'_> {
@@ -1114,24 +1134,8 @@ impl FuncEmitCtx<'_> {
         self.extends_builtin_error(class_name) || self.host_base_parent(class_name).is_some()
     }
 
-    /// What `new` on an evaluation of `class_name` does for a built-in parent, as the
-    /// `Expr::New` arm does for a declared class: the host base the instance is made
-    /// from (or `undefined`), and the `init` bits of `__classCtor` (1: the implicit
-    /// constructor forwards its args to the host base, 2: the parent is an Error,
-    /// 4: that Error takes the forwarded message).
     pub(in crate::emit) fn builtin_base_init(&self, class_name: &str) -> (Expr, f64) {
-        let ctor = self.emitter.class_ctor_map.get(class_name);
-        let implicit = ctor.is_none() || self.emitter.implicit_ctor_classes.contains(class_name);
-        let host = self.host_base_parent(class_name);
-        let mut init = 0u8;
-        if host.is_some() && implicit {
-            init |= 1;
-        }
-        if self.extends_builtin_error(class_name) {
-            init |= if implicit { 2 | 4 } else { 2 };
-        }
-        let base = host.map_or(Expr::Undefined, |h| Expr::String(h.to_string()));
-        (base, f64::from(init))
+        self.emitter.builtin_base_init(class_name)
     }
 
     /// Stack: [instance] -> [instance], with the built-in's constructor applied to

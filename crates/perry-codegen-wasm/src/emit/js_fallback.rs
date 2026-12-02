@@ -487,43 +487,10 @@ impl WasmModuleEmitter {
             Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
                 let args_js: Vec<String> =
                     args.iter().map(|a| self.emit_js_expr(a, locals)).collect();
-                let call_direct = |func_idx: u32| -> String {
-                    // An async function is its JS implementation here: WASM reaches it
-                    // through an import, which is not exported.
-                    if let Some((name, _, param_count)) = self
-                        .async_func_imports
-                        .iter()
-                        .find(|(_, idx, _)| *idx == func_idx)
-                    {
-                        let mut args: Vec<String> = self
-                            .with_rest_packed(Some(func_idx), args)
-                            .iter()
-                            .map(|a| self.emit_js_expr(a, locals))
-                            .collect();
-                        args.resize(
-                            args.len().max(*param_count),
-                            "u64ToF64(TAG_UNDEFINED)".to_string(),
-                        );
-                        return format!("__asyncFuncImpls.__async_{name}({})", args.join(", "));
-                    }
-                    // Call exported WASM function. WASM funcs use i64 params/result; one
-                    // with no result returns `undefined`. The callback boundary packs a
-                    // rest parameter's arguments, pads missing ones and rethrows an
-                    // exception left pending under an enclosing WASM `try`.
-                    let args_i64: Vec<String> =
-                        args_js.iter().map(|a| format!("f64ToU64({})", a)).collect();
-                    format!(
-                        "u64ToF64(__invokeWasmCallback({}) ?? TAG_UNDEFINED)",
-                        std::iter::once(format!("wasmInstance.exports.__wasm_func_{func_idx}"))
-                            .chain(args_i64)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                };
                 match callee.as_ref() {
                     Expr::FuncRef(id) => {
                         if let Some(&func_idx) = self.func_map.get(id) {
-                            call_direct(func_idx)
+                            self.emit_js_direct_call(func_idx, args, locals)
                         } else {
                             "u64ToF64(TAG_UNDEFINED)".to_string()
                         }
@@ -563,7 +530,7 @@ impl WasmModuleEmitter {
                     }
                     Expr::ExternFuncRef { name, .. } => {
                         if let Some(&func_idx) = self.func_name_map.get(name) {
-                            call_direct(func_idx)
+                            self.emit_js_direct_call(func_idx, args, locals)
                         } else {
                             "u64ToF64(TAG_UNDEFINED)".to_string()
                         }
@@ -1486,6 +1453,144 @@ impl WasmModuleEmitter {
                 js_string_literal(class_name),
                 self.class_ctor_slot(class_name)
             ),
+            // The static side and the evaluation of a class: the calls and bridges of the
+            // WASM arms in `emit/expr/classes.rs` and `emit/expr/class_eval.rs`.
+            Expr::StaticFieldGet {
+                class_name,
+                field_name,
+            } => self.emit_js_class_bridge(
+                "class_get_static",
+                class_name,
+                &[
+                    &Expr::String(field_name.clone()),
+                    &Expr::Number(self.class_ctor_slot(class_name)),
+                ],
+                locals,
+            ),
+            Expr::StaticFieldSet {
+                class_name,
+                field_name,
+                value,
+                ..
+            } => self.emit_js_class_bridge(
+                "class_set_static",
+                class_name,
+                &[
+                    &Expr::String(field_name.clone()),
+                    value,
+                    &Expr::Number(self.class_ctor_slot(class_name)),
+                ],
+                locals,
+            ),
+            Expr::StaticMethodCall {
+                class_name,
+                method_name,
+                args,
+                ..
+            } => match self
+                .class_static_map
+                .get(class_name.as_str())
+                .and_then(|statics| statics.get(method_name.as_str()))
+            {
+                Some(&static_idx) => self.emit_js_direct_call(static_idx, args, locals),
+                // A static without a compiled function is read off the class value.
+                None => {
+                    let class = self.emit_js_expr(&Expr::ClassRef(class_name.clone()), locals);
+                    let args_js: Vec<String> =
+                        args.iter().map(|a| self.emit_js_expr(a, locals)).collect();
+                    format!(
+                        "fromJsValue(__jsMethodInvoke(__jsMethodGet(toJsValue({}), {}), [{}]))",
+                        class,
+                        js_string_literal(method_name),
+                        host_args(&args_js)
+                    )
+                }
+            },
+            Expr::ClassIsFirstEvaluation { value, .. } => format!(
+                "({}, u64ToF64(TAG_FALSE))",
+                self.emit_js_expr(value, locals)
+            ),
+            Expr::ClassExprFresh {
+                template,
+                evaluation_owner,
+                named_statics,
+                computed_keys,
+                computed_statics,
+                static_init_order,
+                captured_args,
+                definition_steps,
+                ..
+            } => {
+                let ctor_slot = Expr::Number(self.class_ctor_slot(template));
+                let (base, init) = self.builtin_base_init(template);
+                let init = Expr::Number(init);
+                let caps = Expr::Array(captured_args.clone(), None);
+                if named_statics.is_empty()
+                    && computed_keys.is_empty()
+                    && computed_statics.is_empty()
+                    && static_init_order.is_empty()
+                    && definition_steps.is_empty()
+                {
+                    return self.emit_js_class_bridge(
+                        "class_fresh",
+                        template,
+                        &[&ctor_slot, &caps, &base, &init],
+                        locals,
+                    );
+                }
+                // ClassDefinitionEvaluation order: the binding, the computed names in
+                // source order, then static fields and blocks in source order. The
+                // value is the one `class_eval_end` returns.
+                let begin =
+                    self.emit_js_class_bridge("class_eval_begin", template, &[&ctor_slot, &base, &init], locals);
+                let mut steps = vec![match evaluation_owner {
+                    Some(owner) => self.emit_js_local_set(*owner, &begin, locals),
+                    None => begin,
+                }];
+                steps.extend(definition_steps.iter().map(|step| self.emit_js_expr(step, locals)));
+                for (slot, key) in computed_keys {
+                    let key = super::expr::template_static_read(template, key);
+                    let slot = Expr::String(slot.clone());
+                    steps.push(self.emit_js_class_bridge("class_eval_slot", template, &[&slot, &key], locals));
+                }
+                if !captured_args.is_empty() {
+                    steps.push(self.emit_js_class_bridge("class_eval_caps", template, &[&caps], locals));
+                }
+                for step in static_init_order {
+                    let (bridge, key, init) = match step {
+                        perry_hir::ClassFreshStaticInit::Named(i) => {
+                            let Some((name, init)) = named_statics.get(*i as usize) else {
+                                continue;
+                            };
+                            ("class_eval_static", Expr::String(name.clone()), Some(init))
+                        }
+                        perry_hir::ClassFreshStaticInit::Computed(i) => {
+                            let Some((slot, init)) = computed_statics.get(*i as usize) else {
+                                continue;
+                            };
+                            ("class_eval_static_computed", Expr::String(slot.clone()), Some(init))
+                        }
+                        perry_hir::ClassFreshStaticInit::Block(i) => (
+                            "class_eval_block",
+                            Expr::Number(self.static_block_slot(template, *i)),
+                            None,
+                        ),
+                    };
+                    let args: Vec<&Expr> = std::iter::once(&key).chain(init).collect();
+                    steps.push(self.emit_js_class_bridge(bridge, template, &args, locals));
+                }
+                steps.push(self.emit_js_class_bridge("class_eval_end", template, &[], locals));
+                format!("({})", steps.join(", "))
+            }
+            Expr::RefreshClassExprCaptures {
+                class_value,
+                captures,
+                ..
+            } => self.emit_js_bridge_call(
+                "class_env_refresh",
+                &[class_value, &Expr::Array(captures.clone(), None)],
+                locals,
+            ),
             // A user class has no JS binding: its instances answer through the bridges
             // the WASM arms in `emit/expr/classes.rs` call.
             Expr::InstanceOf {
@@ -1663,6 +1768,64 @@ impl WasmModuleEmitter {
                 ))
             ),
         }
+    }
+
+    /// JS that calls compiled function `func_idx` with `args`, as a direct WASM call does.
+    fn emit_js_direct_call(
+        &self,
+        func_idx: u32,
+        args: &[Expr],
+        locals: &BTreeMap<u32, String>,
+    ) -> String {
+        // An async function is its JS implementation here: WASM reaches it
+        // through an import, which is not exported.
+        if let Some((name, _, param_count)) = self
+            .async_func_imports
+            .iter()
+            .find(|(_, idx, _)| *idx == func_idx)
+        {
+            let mut args: Vec<String> = self
+                .with_rest_packed(Some(func_idx), args)
+                .iter()
+                .map(|a| self.emit_js_expr(a, locals))
+                .collect();
+            args.resize(
+                args.len().max(*param_count),
+                "u64ToF64(TAG_UNDEFINED)".to_string(),
+            );
+            return format!("__asyncFuncImpls.__async_{name}({})", args.join(", "));
+        }
+        // Call exported WASM function. WASM funcs use i64 params/result; one
+        // with no result returns `undefined`. The callback boundary packs a
+        // rest parameter's arguments, pads missing ones and rethrows an
+        // exception left pending under an enclosing WASM `try`.
+        let args_i64: Vec<String> = args
+            .iter()
+            .map(|a| format!("f64ToU64({})", self.emit_js_expr(a, locals)))
+            .collect();
+        format!(
+            "u64ToF64(__invokeWasmCallback({}) ?? TAG_UNDEFINED)",
+            std::iter::once(format!("wasmInstance.exports.__wasm_func_{func_idx}"))
+                .chain(args_i64)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
+
+    /// JS that calls the class bridge `bridge(class_name, args...)`, as `emit_class_bridge`
+    /// does for the WASM arms.
+    fn emit_js_class_bridge(
+        &self,
+        bridge: &str,
+        class_name: &str,
+        args: &[&Expr],
+        locals: &BTreeMap<u32, String>,
+    ) -> String {
+        let class = Expr::String(class_name.to_string());
+        let operands: Vec<&Expr> = std::iter::once(&class)
+            .chain(args.iter().copied())
+            .collect();
+        self.emit_js_bridge_call(bridge, &operands, locals)
     }
 
     /// JS that calls `__memDispatch.<bridge>` on `operands` and NaN-boxes its result.
