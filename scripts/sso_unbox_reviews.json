@@ -457,6 +457,16 @@
       "support_files": [
         "crates/perry-runtime/src/object/layout_probe/write.rs"
       ]
+    },
+    {
+      "path": "crates/perry-runtime/src/string/raw.rs",
+      "function": "native_string_raw",
+      "body_sha256": "c32b442b6b9fa51098169f4036b952f8c1cdef8756515a3fbba2df0c909a4c7b",
+      "claim": "Reviewed 2026-12-02 (introduced by 39dceae3b5): the masked value in append is host_string_intrinsics::to_string's result, js_nanbox_string of js_string_coerce's heap StringHeader, never an inline string; it is rooted across the borrow.",
+      "rule": "mask-cast",
+      "support_files": [
+        "crates/perry-runtime/src/object/global_this/host_string_intrinsics.rs"
+      ]
     }
   ],
   "support_files": {
@@ -470,6 +480,7 @@
     "crates/perry-runtime/src/object/layout_probe/computed.rs": "12dea09d1b79d96a8c1f4c00b0a793b7872b01f3fd460b54338cd3930afc3607",
     "crates/perry-runtime/src/object/property_key.rs": "2e3f26154c1475d2edb973978fecf308b240b4dafbc9abb32652a1ac26ff7e1e",
     "crates/perry-runtime/src/object/key_add_edge.rs": "6296fba2605300c33099427d0e6b1939808886568bb1f2a457191f4a9d2421db",
-    "crates/perry-runtime/src/object/layout_probe/write.rs": "d51a672f17c3cb7b88dd74941ec7dbb695ec89ef373ab72ff18e7520600910ef"
+    "crates/perry-runtime/src/object/layout_probe/write.rs": "d51a672f17c3cb7b88dd74941ec7dbb695ec89ef373ab72ff18e7520600910ef",
+    "crates/perry-runtime/src/object/global_this/host_string_intrinsics.rs": "5dfc552827fa2e1da0fa250ef102ae8cecb3b56f58f66b3795976874e3f959ba"
   }
 }
