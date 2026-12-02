@@ -47,9 +47,8 @@ pub struct ProxyRec {
     /// Rule PXCALL: the target may be callable, so the Proxy has a
     /// [[Call]] (`Model::proxy_callable`).
     pub callable: bool,
-    /// Rule PXCALL: the calls of the Proxy (callee node, rule) made while
-    /// its target held no callable value; they run when it gets one.
-    pub calls: Vec<(NodeId, Cons)>,
+    /// Calls and accessor definitions waiting for ProxyCreate's [[Call]].
+    pub on_callable: Vec<(NodeId, Cons)>,
 }
 
 /// An operation class of one Proxy. Each is made once: its trap call and
@@ -208,7 +207,7 @@ impl Model {
                     handler,
                     ops: Default::default(),
                     callable: false,
-                    calls: Vec::new(),
+                    on_callable: Vec::new(),
                 });
                 self.proxy_index.insert(key, p);
                 p
@@ -1434,7 +1433,7 @@ impl Model {
                 self.add_prim(ret, prim::STR);
             }
         }
-        self.proxies[p as usize].calls.push((n, c));
+        self.proxies[p as usize].on_callable.push((n, c));
         self.proxy_callee_rule(p, p);
     }
 
@@ -1746,9 +1745,12 @@ impl Model {
             return;
         }
         self.proxies[p as usize].callable = true;
-        let calls = std::mem::take(&mut self.proxies[p as usize].calls);
-        for (_, c) in calls {
-            self.proxy_call_run(c, p);
+        let waiting = std::mem::take(&mut self.proxies[p as usize].on_callable);
+        for (n, c) in waiting {
+            match c {
+                Cons::Accessor { .. } | Cons::DefineAnyKey { .. } => self.proxy_apply(n, &c, p),
+                _ => self.proxy_call_run(c, p),
+            }
         }
     }
 
@@ -2283,7 +2285,6 @@ impl Model {
             // its arms above. `DefineKeyed` on a key node that holds the
             // Proxy: an object key is no constant (ToPropertyKey is its own
             // rule), the computed-key definition.
-            | Cons::DefineAnyKey { .. }
             | Cons::DefineKeyed { .. }
             | Cons::DeleteKeyed { .. }
             // ENUM-DEL: a Proxy in the watch of a global object's unknown-key
@@ -2732,21 +2733,22 @@ impl Model {
             // accessor group's call of a non-program function value
             // (`group_call`: `call_tok`, the Proxy's [[Call]], `proxy_call`:
             // the apply trap or the forward once its target is callable).
-            Cons::Accessor {
-                holder,
-                key,
-                setter,
-            } => {
+            Cons::Accessor { .. } | Cons::DefineAnyKey { .. } => {
+                let function_operand = match *c {
+                    Cons::DefineAnyKey { get, set, .. } => n == get || n == set,
+                    _ => true,
+                };
+                if function_operand && !self.proxies[p as usize].callable {
+                    let waiting = &mut self.proxies[p as usize].on_callable;
+                    if !waiting.contains(&(n, *c)) {
+                        waiting.push((n, *c));
+                    }
+                    self.proxy_callee_rule(p, p);
+                }
+                // A computed definition can already install its data or a
+                // different function alternative while this Proxy waits.
                 let t = self.tok(TokKind::Proxy(p));
-                self.cons(
-                    holder,
-                    Cons::AccessorInstall {
-                        key,
-                        f: t,
-                        setter,
-                        from: n,
-                    },
-                );
+                self.apply_inner(n, c, Tokens::Slice(&[t]), 0);
             }
             // ForInAcc (F-A path watch): a body read of the Proxy runs
             // p.[[Get]] (10.5.8): its `get` trap, the invariant check's

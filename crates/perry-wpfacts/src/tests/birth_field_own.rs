@@ -86,7 +86,7 @@ fn proxy(m: &mut Model, handler: Tok) -> (u32, Tok, Tok) {
         handler: h,
         ops: Default::default(),
         callable: false,
-        calls: Vec::new(),
+        on_callable: Vec::new(),
     });
     (p, m.tok(TokKind::Proxy(p)), tt)
 }
@@ -144,4 +144,58 @@ fn proxy_at_a_top_sink_still_escapes() {
         .ops
         .contains_key(&crate::solve::proxy::ProxyOp::Escape));
     assert!(m.is_escaped(tt), "the Proxy target escapes");
+}
+
+#[test]
+fn proxy_accessor_waits_for_callable_target_and_preserves_identity() {
+    let mut m = copy_solver_model();
+    let handler = m.tok(TokKind::ObjectProto);
+    let (p, px, holder_tok) = proxy(&mut m, handler);
+    let holder = m.node_l("accessor holder");
+    m.add_tok(holder, holder_tok);
+    let f = m.node_l("accessor function");
+    let key = m.atom("prop");
+    m.add_tok(f, px);
+    m.cons(f, Cons::Accessor { holder, key, setter: true });
+    m.solve();
+    assert!(m.accessors.get(&(holder_tok, key)).is_none(), "non-callable setter installed");
+    let callable = m.tok(TokKind::Builtin(crate::model::BuiltinNs::Object));
+    let target = m.proxies[p as usize].target;
+    m.add_tok(target, callable);
+    m.solve();
+    let (_, setters) = &m.accessors[&(holder_tok, key)];
+    assert!(setters.contains(&px), "late callable Proxy setter missing");
+    assert!(!setters.contains(&callable), "setter lost Proxy identity");
+}
+
+#[test]
+fn proxy_symbol_descriptor_replays_when_target_becomes_callable() {
+    use crate::model::{BuiltinNs, NO_NODE};
+    let mut m = copy_solver_model();
+    let handler = m.tok(TokKind::ObjectProto);
+    let (p, px, _) = proxy(&mut m, handler);
+    let g = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
+    let o = m.node_l("global holder");
+    m.add_tok(o, g);
+    let key = m.node_l("symbol key");
+    m.add_prim(key, prim::SYMBOL);
+    let get = m.node_l("get");
+    let set = m.node_l("set");
+    let value = m.node_l("value");
+    m.add_tok(set, px);
+    let reason = m.reason("define property");
+    let c = Cons::DefineAnyKey {
+        o, key, get, set, value, reason, site: u32::MAX, accessor: true, desc: NO_NODE,
+    };
+    for n in [o, key, get, set] {
+        m.cons(n, c);
+    }
+    m.solve();
+    assert!(m.global_symbol_descriptor.is_none(), "non-callable setter installed");
+    let target = m.proxies[p as usize].target;
+    let callable = m.tok(TokKind::Builtin(BuiltinNs::Object));
+    m.add_tok(target, callable);
+    m.solve();
+    let (_, setters) = m.global_symbol_descriptor.expect("late Symbol setter");
+    assert_eq!(m.nodes[setters as usize].pts.to_sorted(), vec![px]);
 }

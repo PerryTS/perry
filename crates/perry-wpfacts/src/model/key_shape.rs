@@ -24,6 +24,12 @@ pub const SF_PREFIX: &str = "@@__perry_sf_";
 /// the key of a computed store whose key is a Symbol and nothing else.
 pub const SYM_ANY: &str = "@@__perry_sym_any";
 
+fn symbol_glob(parts: &[String]) -> bool {
+    matches!(parts, [name] if name == SYM_ANY
+        || name.starts_with(crate::builtins::WK_PREFIX)
+        || name.starts_with(SF_PREFIX))
+}
+
 /// The key `Symbol.for("nodejs.util.inspect.custom")` (`SF_PREFIX` +
 /// its string): the `[util.inspect.custom]` hook's key, which a class
 /// method under `INSPECT_CUSTOM_METHOD` also carries.
@@ -510,6 +516,19 @@ impl Model {
         id
     }
 
+    /// Every alternative of this shape is a Symbol (an exact well-known
+    /// or registry Symbol, or the whole Symbol domain). Native global
+    /// lookups by String name cannot observe stores under such a key.
+    pub(crate) fn symbol_only_shape(&self, id: KeyShapeId) -> bool {
+        self.key_shapes.get(id as usize).is_some_and(|shape| {
+            !shape.globs.is_empty()
+                && shape.free.is_empty()
+                && shape.except.is_empty()
+                && !shape.numeric
+                && shape.globs.iter().all(|parts| symbol_glob(parts))
+        })
+    }
+
     /// Rule KEY-SYM: the shape of a key that is a Symbol and nothing else
     /// (ECMA-262 7.1.19 ToPropertyKey keeps a Symbol): it may name every
     /// Symbol-keyed property (a well-known symbol's, a registry symbol's:
@@ -639,12 +658,7 @@ impl Model {
         let sym = |x: KeyShapeId| self.key_shapes[x as usize].globs.iter().any(|g| g.len() == 1 && g[0] == SYM_ANY);
         if sym(a) || sym(b) {
             let o = if sym(a) { b } else { a };
-            return self.key_shapes[o as usize].globs.iter().any(|g| {
-                g.len() == 1
-                    && (g[0] == SYM_ANY
-                        || g[0].starts_with(crate::builtins::WK_PREFIX)
-                        || g[0].starts_with(SF_PREFIX))
-            });
+            return self.key_shapes[o as usize].globs.iter().any(|g| symbol_glob(g));
         }
         self.key_shapes[a as usize].meets(&self.key_shapes[b as usize])
     }

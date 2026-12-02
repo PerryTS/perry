@@ -1037,14 +1037,13 @@ pub(crate) fn surely_callable(m: &Model, t: Tok) -> bool {
     }
 }
 
-/// Callable values other than a program function that an accessor may
-/// hold: ⊤, a builtin function, a bound function, a class. Only ⊤ is an
-/// opaque accessor (`Cons::AccessorInstall`); the others run as an ordinary
-/// call of that value (`Model::group_call`).
+/// Values that can supply a getter or setter. ProxyCreate (10.5.14)
+/// preserves its target's [[Call]]. Keep the Proxy as the function value
+/// so invocation uses its handler and descriptor queries return the Proxy.
 pub(crate) fn accessor_callable(m: &Model, t: Tok) -> bool {
     match m.toks[t as usize] {
-        TokKind::Top | TokKind::BuiltinFn(_) | TokKind::Bound(_) | TokKind::ClassObj(_) => true,
-        TokKind::Builtin(ns) => members::ns_chain(ns) == Family::Function,
-        _ => false,
+        TokKind::Top | TokKind::NativeProto(_, Some(BuiltinNs::Function)) => true,
+        TokKind::Proxy(p) => m.proxies[p as usize].callable,
+        _ => surely_callable(m, t),
     }
 }
