@@ -467,6 +467,23 @@ impl WasmModuleEmitter {
                 };
                 format!("((((__t) => ({keep_left} ? [__t] : null))({l}) ?? [{r}])[0])")
             }
+            // The bridges the WASM arms (`emit/expr/objects.rs`) call.
+            Expr::WellKnownSymbol(name) => format!(
+                "fromJsValue(__memDispatch.symbol_well_known({}))",
+                js_string_literal(name)
+            ),
+            Expr::SymbolNew(desc) => {
+                let desc: Vec<String> = desc.iter().map(|d| self.emit_js_expr(d, locals)).collect();
+                format!("fromJsValue(__memDispatch.symbol_new({}))", host_args(&desc))
+            }
+            Expr::SymbolFor(key) | Expr::SymbolKeyFor(key) => {
+                let bridge = match expr {
+                    Expr::SymbolFor(_) => "symbol_for",
+                    _ => "symbol_key_for",
+                };
+                let key = self.emit_js_expr(key, locals);
+                format!("fromJsValue(__memDispatch.{bridge}(toJsValue({key})))")
+            }
             Expr::Unary { op, operand } => {
                 let o = self.emit_js_expr(operand, locals);
                 match op {
