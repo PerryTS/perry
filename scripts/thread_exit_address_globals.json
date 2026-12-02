@@ -4074,6 +4074,22 @@
    ],
    "verdict": "no_heap_address",
    "why": "AtomicUsize count of page discards: fetch_add(1) in the discard path and load for the PERRY_GC_LOG line, nothing else. A number, never an address. The gate's counter-only discharge matches uses by name across the runtime, and the const generic `CALLS: bool` of object/layout_probe/inherited.rs (19405df1d0) defeats it, so the verdict is stated here."
+  },
+  {
+   "file": "crates/perry-runtime/src/object/global_this/host_string_intrinsics.rs",
+   "names": [
+    "CURRENT_INTRINSIC"
+   ],
+   "verdict": "no_heap_address",
+   "why": "A native code address: perry_host_current_string_intrinsic_install_v1 stores only the CurrentIntrinsic extern \"C\" function the host registers (compare_exchange from null), and the load calls it. Never a JsValue or arena data."
+  },
+  {
+   "file": "crates/perry-runtime/src/host_timezone.rs",
+   "names": [
+    "SERVICE"
+   ],
+   "verdict": "no_heap_address",
+   "why": "The host timezone service: a OnceLock of the host's HostTimezone (a version, a size and two extern \"C\" callbacks), an AtomicU64 generation, and a Mutex caching the host-owned zone-name bytes the name callback returns (data from the embedder, never Perry arena memory). No JsValue and no arena address."
   }
  ]
 }
