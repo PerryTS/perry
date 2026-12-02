@@ -157,6 +157,17 @@ impl Model {
                             let s = self.any_string_shape();
                             self.load_from(origin, obj, Key::Any(s), dst);
                         }
+                        // A computed read under a mixed key still sees every
+                        // class prototype its string arm can name.
+                        if named
+                            && self.key_may_name_str(Key::Any(shape), "prototype")
+                            && self.strs_can_spell(self.nodes[n as usize].strs, "prototype")
+                        {
+                            let a = self.atom("prototype");
+                            if self.idx_atom_done.insert((n, obj, dst, a)) {
+                                self.load_from(origin, obj, Key::Named(a), dst);
+                            }
+                        }
                     }
                 }
                 // ToPropertyKey of a Number or BigInt is a numeric string: the
