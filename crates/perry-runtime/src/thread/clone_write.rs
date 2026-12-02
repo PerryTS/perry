@@ -56,6 +56,10 @@ pub(super) unsafe fn serialize_capture_for_thread(slot_bits: u64) -> SerializedV
 }
 
 fn require_attached_transfer_buffer(buffer: usize) -> Result<(), String> {
+    #[cfg(feature = "native-host-objects")]
+    if crate::buffer::external::has_detach_key(buffer) {
+        return Err("An ArrayBuffer with a detach key cannot be transferred.".to_string());
+    }
     if crate::buffer::is_detached_buffer(buffer) {
         return Err("An ArrayBuffer is detached and could not be cloned.".to_string());
     }

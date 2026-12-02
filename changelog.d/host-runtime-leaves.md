@@ -1,0 +1,1 @@
+The browser runtime can install native constructor and import.meta callbacks. Host objects expose their own symbol keys, and host program names survive collection. Structured cloning rejects transfers of buffers with a detach key.

@@ -74,3 +74,16 @@ ToBigInt, resizable ArrayBuffer allocation and the view length-tracking query.
 With `native-host-jobs`, an embedder can claim a worker identity before heap
 initialization and retire abandoned microtask drains at its outer termination
 boundary.
+
+### Browser constructor callbacks
+
+With `native-host-objects`, the embedder calls
+`perry_host_browser_constructor_install_v1(identify, construct)` at realm setup.
+Both callbacks have process lifetime. Installing the same pair succeeds across
+realms. The predicate takes the boxed closure bits and checks its native
+constructor identity without allocating or calling JavaScript. The construct
+callback takes the boxed target, a borrowed array of boxed doubles, the argument
+count (`size_t`), and the boxed new target. Its C result contains a 32-bit
+status, a zero 32-bit reserved field, and 64 bits of value. Status 0 returns
+the value, 1 throws it, and 2 continues ordinary construction. With no
+installed pair, construction follows the ordinary runtime path.
