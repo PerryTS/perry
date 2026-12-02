@@ -128,6 +128,10 @@ pub extern "C" fn perry_host_function_is_native_intrinsic_v1(value: u64) -> bool
     {
         return true;
     }
+    #[cfg(feature = "native-host-wasm")]
+    if unsafe { crate::native_wasm_v2::authenticates(closure) } {
+        return true;
+    }
     if unsafe { (*closure).capture_count } != 0 {
         return false;
     }

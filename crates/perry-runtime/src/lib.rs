@@ -205,6 +205,10 @@ pub mod module_require;
 pub mod native_abi;
 pub mod native_arena;
 pub mod native_handle;
+#[cfg(feature = "native-host-wasm")]
+pub(crate) mod native_wasm_v2;
+#[cfg(all(test, feature = "native-host-wasm"))]
+extern crate perry_wasm_host_native;
 pub mod native_payload;
 pub mod native_payload_abi;
 pub mod native_payload_buffer;

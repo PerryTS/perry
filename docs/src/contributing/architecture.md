@@ -35,6 +35,7 @@ Native Executable
 | `perry-codegen-js` | Legacy JavaScript code generator (still present for the JS minifier; the JS-emit `--target web` path was consolidated into `perry-codegen-wasm`) |
 | `perry-codegen-swiftui` | SwiftUI code generation for WidgetKit extensions |
 | `perry-runtime` | Runtime library: NaN-boxed values, GC, arena allocator, objects, arrays, strings |
+| `perry-wasm-host-native` | WebAssembly engine linked by native renderers that enable `perry-runtime/native-host-wasm`. The runtime uses host jobs for asynchronous operations and keeps engine-owned memory alive through ArrayBuffer leases. |
 | `perry-ffi` | Stable interface used by native binding crates |
 | `perry-stdlib` | Runtime-coupled Node.js and Perry standard-library implementations |
 | `perry-ext-*` | Independently linked native bindings selected per program |

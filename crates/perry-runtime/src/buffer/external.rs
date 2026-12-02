@@ -39,7 +39,7 @@ unsafe fn units<'a>(data: *const u16, length: u64) -> Option<&'a [u16]> {
     }
     Some(std::slice::from_raw_parts(data, length))
 }
-fn span_length(data: *mut u8, length: u64) -> Option<u32> {
+pub(super) fn span_length(data: *mut u8, length: u64) -> Option<u32> {
     let length = i32::try_from(length).ok()? as u32;
     if length != 0 && (data.is_null() || data as usize % 8 != 0) {
         return None;

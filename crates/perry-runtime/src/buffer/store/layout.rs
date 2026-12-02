@@ -754,12 +754,13 @@ pub(crate) fn alloc_backing(
 ) -> *mut BufferHeader {
     assert!(length <= backing.capacity());
     let capacity = backing.capacity();
+    let accounted = backing.accounted_capacity();
     let ptr = alloc_foreign(brand, backing.data(), length);
     unsafe {
         (*ptr).capacity = capacity;
         (*(ptr as *mut ForeignBuffer)).owned = Some(backing);
     }
-    crate::gc::gc_note_external_side_alloc(capacity as usize);
+    crate::gc::gc_note_external_side_alloc(accounted);
     ptr
 }
 
@@ -786,7 +787,7 @@ pub(crate) fn take_owned_backing(addr: usize) -> Option<super::super::backing::B
         backing
     };
     if let Some(ref backing) = backing {
-        crate::gc::gc_note_external_side_free(backing.capacity() as usize);
+        crate::gc::gc_note_external_side_free(backing.accounted_capacity());
     }
     backing
 }
@@ -1014,6 +1015,7 @@ pub(crate) fn native_replace_backing(
     assert!(is_foreign_backed_buffer(owner));
     assert!(!super::super::bytes::has_pins(owner));
     let capacity = backing.capacity();
+    let accounted = backing.accounted_capacity();
     let old = unsafe {
         let cell = &mut *(owner as *mut ForeignBuffer);
         cell.data = backing.data();
@@ -1021,8 +1023,8 @@ pub(crate) fn native_replace_backing(
         cell.owned.replace(backing)
     };
     if let Some(ref old) = old {
-        crate::gc::gc_note_external_side_free(old.capacity() as usize);
+        crate::gc::gc_note_external_side_free(old.accounted_capacity());
     }
-    crate::gc::gc_note_external_side_alloc(capacity as usize);
+    crate::gc::gc_note_external_side_alloc(accounted);
     old
 }

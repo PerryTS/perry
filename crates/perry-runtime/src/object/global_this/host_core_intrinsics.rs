@@ -197,6 +197,11 @@ fn identity(value: f64) -> Option<Identity> {
         return None;
     }
     let id = global_this_tables::constructor_identity(value)?;
+    #[cfg(feature = "native-host-wasm")]
+    if crate::native_wasm_v2::constructors::is_constructor_identity(id) {
+        let closure = crate::JSValue::from_bits(bits).as_pointer::<ClosureHeader>();
+        return crate::native_wasm_v2::constructor_facts::is_intrinsic_code(closure).then_some(id);
+    }
     (matches!(id, Identity::Object | Identity::Array)
         || super::host_error_intrinsics::is_constructor_identity(id)
         || super::host_language_intrinsics::is_constructor_identity(id)
@@ -331,6 +336,14 @@ pub(crate) unsafe fn construct_direct(function: f64, args: &[f64], new_target: f
         }
         _ if super::host_language_intrinsics::is_constructor_identity(id) => {
             super::host_language_intrinsics::construct_direct(
+                function.get_nanbox_f64(),
+                &RuntimeHandleScope::refreshed_nanbox_f64_slice(&args),
+                target.get_nanbox_f64(),
+            )
+        }
+        #[cfg(feature = "native-host-wasm")]
+        _ if crate::native_wasm_v2::constructors::is_constructor_identity(id) => {
+            crate::native_wasm_v2::constructors::construct_direct(
                 function.get_nanbox_f64(),
                 &RuntimeHandleScope::refreshed_nanbox_f64_slice(&args),
                 target.get_nanbox_f64(),

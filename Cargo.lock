@@ -5746,6 +5746,7 @@ dependencies = [
  "perry-parser",
  "perry-runtime",
  "perry-runtime-manifest",
+ "perry-wasm-host-native",
  "rand 0.10.4",
  "rustc-demangle",
  "ryu",
