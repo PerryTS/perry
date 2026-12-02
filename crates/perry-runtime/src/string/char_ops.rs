@@ -543,10 +543,14 @@ pub extern "C" fn js_string_from_char_code_array(value: f64) -> *mut StringHeade
         return js_string_from_bytes(std::ptr::null(), 0);
     }
 
+    // An element's ToNumber can run user code that collects and moves the
+    // array: read every element through the handle.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let arr = scope.root_raw_mut_ptr(arr);
     let mut cps: Vec<u32> = Vec::with_capacity(len);
     for i in 0..len {
-        let unit = fromcharcode_arg_to_uint16(crate::array::js_array_get_f64(arr, i as u32));
-        cps.push(unit as u32);
+        let code = crate::array::js_array_get_f64(arr.get_raw_const_ptr(), i as u32);
+        cps.push(fromcharcode_arg_to_uint16(code) as u32);
     }
     let (out, has_lone_surrogate) = encode_code_points_wtf8(&cps);
     let units = cps.iter().map(|&cp| if cp > 0xffff { 2 } else { 1 }).sum();
@@ -569,6 +573,22 @@ fn throw_invalid_code_point(code: f64) -> ! {
     crate::exception::throw_core(crate::error::CoreError::range_error(msg_str))
 }
 
+/// `String.fromCodePoint` per-argument step (ECMA-262 22.1.2.2): `ToNumber`,
+/// then `RangeError` unless the number is an integer in `0..=0x10FFFF`. A
+/// bare Number skips the conversion; anything else (a numeric string, a
+/// boolean, `{ valueOf }`) converts first, and a BigInt or Symbol throws.
+fn code_point_arg_to_u32(code: f64) -> u32 {
+    let code = if crate::value::JSValue::from_bits(code.to_bits()).is_number() {
+        code
+    } else {
+        crate::builtins::js_number_coerce(code)
+    };
+    if !code.is_finite() || code.fract() != 0.0 || code < 0.0 || code > 0x10FFFF as f64 {
+        throw_invalid_code_point(code);
+    }
+    code as u32
+}
+
 /// Create a string from a Unicode code point (String.fromCodePoint).
 /// Supports the full Unicode range (0..=0x10FFFF), unlike fromCharCode
 /// (0..=0xFFFF). Per spec (#2788), a negative, non-integer, or `> 0x10FFFF`
@@ -577,10 +597,7 @@ fn throw_invalid_code_point(code: f64) -> ! {
 /// `3.14` to `3` and silently produced a character).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_from_code_point(code: f64) -> *mut StringHeader {
-    if !code.is_finite() || code.fract() != 0.0 || code < 0.0 || code > 0x10FFFF as f64 {
-        throw_invalid_code_point(code);
-    }
-    let cp = code as u32;
+    let cp = code_point_arg_to_u32(code);
     // A surrogate code point (`0xD800..=0xDFFF`) is a valid `fromCodePoint`
     // argument but not a Rust `char`; `string_from_code_unit` round-trips it
     // through WTF-8 instead of substituting U+FFFD (#4793). Astral code points
@@ -616,13 +633,15 @@ pub fn js_string_from_code_point_array(value: f64) -> *mut StringHeader {
         return js_string_from_bytes(std::ptr::null(), 0);
     }
     let len = crate::array::js_array_length(arr) as usize;
+    // Each element is converted, then checked, in order (ECMA-262 22.1.2.2):
+    // its ToNumber can run user code that collects and moves the array, so
+    // every element is read through the handle.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let arr = scope.root_raw_mut_ptr(arr);
     let mut cps: Vec<u32> = Vec::with_capacity(len);
     for i in 0..len {
-        let code = crate::array::js_array_get_f64(arr, i as u32);
-        if !code.is_finite() || code.fract() != 0.0 || code < 0.0 || code > 0x10FFFF as f64 {
-            throw_invalid_code_point(code);
-        }
-        cps.push(code as u32);
+        let code = crate::array::js_array_get_f64(arr.get_raw_const_ptr(), i as u32);
+        cps.push(code_point_arg_to_u32(code));
     }
     let (out, has_lone_surrogate) = encode_code_points_wtf8(&cps);
     let units = cps.iter().map(|&cp| if cp > 0xffff { 2 } else { 1 }).sum();
