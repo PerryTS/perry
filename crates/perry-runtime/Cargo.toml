@@ -243,6 +243,8 @@ url-engine = ["dep:url", "dep:idna"]
 intl-namespace = ["dep:icu_decimal", "dep:icu_provider"]
 # CLDR-accurate Intl.DateTimeFormat / toLocaleString date-time patterns and a
 # compiled IANA database for explicit named `timeZone` options.
+intl-collation = ["dep:perry-intl-data", "perry-intl-data/collation", "dep:icu_provider", "dep:icu_collator", "dep:icu_normalizer"]
+intl-full-data = ["dep:perry-intl-data", "perry-intl-data/full", "intl-namespace", "intl-datetime", "icu_decimal/unstable", "dep:icu_list", "dep:icu_experimental", "dep:icu_properties", "dep:tinystr", "dep:potential_utf", "dep:icu_plurals", "dep:fixed_decimal"]
 intl-datetime = ["dep:icu_datetime", "dep:icu_time", "dep:icu_calendar", "dep:timezone_provider", "dep:writeable"]
 # `full` only opt-ins the small Node-API helpers (os.hostname / os.homedir).
 # `postgres`, `redis`, `whoami` were previously listed here but were either
@@ -386,6 +388,16 @@ icu_locale_core = { version = "2" }
 # CLDR decimal grouping metadata (primary/secondary group widths and the
 # locale's minimum grouping threshold), shared by Intl.NumberFormat and
 # Number/BigInt.prototype.toLocaleString.
+perry-intl-data = { path = "../perry-intl-data", version = "0.5.1663", optional = true }
+icu_collator = { version = "2", default-features = false, features = ["compiled_data"], optional = true }
+icu_normalizer = { version = "~2.3", default-features = false, features = ["compiled_data"], optional = true }
+icu_list = { version = "2.3", default-features = false, features = ["compiled_data"], optional = true }
+icu_experimental = { version = "0.6", default-features = false, features = ["compiled_data"], optional = true }
+icu_properties = { version = "2.3", default-features = false, features = ["compiled_data"], optional = true }
+tinystr = { version = "0.8", optional = true }
+potential_utf = { version = "0.1", optional = true }
+icu_plurals = { version = "2", default-features = false, features = ["compiled_data", "unstable"], optional = true }
+fixed_decimal = { version = "0.7", optional = true }
 icu_decimal = { version = "2", default-features = false, features = ["compiled_data"], optional = true }
 icu_provider = { version = "2", default-features = false, optional = true }
 # CLDR date/time formatting for Intl.DateTimeFormat / Date.prototype.toLocale*

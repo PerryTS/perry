@@ -42,7 +42,13 @@ pub(super) fn next_grapheme_boundary(text: &str, from: usize) -> Option<usize> {
 fn segment_bounds_impl<'a>(granularity: &str, input: &'a str) -> Vec<&'a str> {
     use unicode_segmentation::UnicodeSegmentation;
     match granularity {
-        "word" => input.split_word_bounds().collect(),
+        "word" => {
+            let bounds: Vec<&str> = input.split_word_bounds().collect();
+            // ICU's dictionary engines (CJK, Thai, Lao, Khmer, Burmese), #26.
+            #[cfg(feature = "intl-full-data")]
+            let bounds = super::segmenter_dict::refine_word_bounds(input, bounds);
+            bounds
+        }
         "sentence" => input.split_sentence_bounds().collect(),
         // "grapheme" (default): extended grapheme clusters (emoji ZWJ
         // sequences, combining marks, regional-indicator flags).
