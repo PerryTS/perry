@@ -7,8 +7,8 @@
 //! family's late keys) lists them where node's constructor would create
 //! them; a fill whose later keys are all holes is in order and fills the slot
 //! in place (`key_view::fill_hole`, `layout_desc::fill_in_order`). With a
-//! later key present, `[[Set]]`'s CreateDataProperty must enumerate the key
-//! last. S' says exactly that, so no ordered overflow is needed and later
+//! later key present, a store or definition matching the key's entry enumerates
+//! it last. S' says exactly that, so no ordered overflow is needed and later
 //! reads and writes keep the slot. Nothing moves: S and S' differ only in the
 //! order of one list; slots, lanes, inline width, kind, prototype, brands and
 //! body facts are S's. S' names no family descriptor (its positions are not
@@ -40,9 +40,8 @@ use crate::codegen_abi::LayoutWord;
 /// # Safety
 /// `obj` is a live ordinary object whose own list holds an optional key at
 /// position `pos` with storage slot `slot` holding the hole; the caller has
-/// settled `[[Set]]`'s semantics (no inherited setter or read-only data,
-/// the object is extensible) and holds no other raw heap pointer across the
-/// call (it can collect).
+/// settled the semantics of the add (including the attribute entry and, for
+/// `[[Set]]`, inherited setters or read-only data) and roots other live operands across the call.
 pub(crate) unsafe fn fill_last(
     obj: *mut crate::object::ObjectHeader,
     pos: u32,

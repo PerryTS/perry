@@ -1,0 +1,1 @@
+Defining an optional data property after a later key preserves JavaScript insertion order on a sibling shape when the slot already carries the requested attributes. The property keeps its storage slot without allocating an overflow table.

@@ -37,7 +37,7 @@ mod define_field;
 pub(crate) mod methods;
 use crate::codegen_abi::{LayoutWord, ShapeId};
 use crate::string::StringHeader;
-pub(crate) use define_field::family_define_field;
+pub(crate) use define_field::{family_define_field, DefinedFill};
 use define_field::family_define_own;
 
 /// Bit 30 of the layout word: THE shadow bit (object model §3.6, §6a). One
@@ -1922,27 +1922,27 @@ pub(crate) use store::later_late_key_present;
 /// tombstone the hole then is. The definition meets an absent key and adds
 /// it, in definition order, with exactly the descriptor's attributes. A
 /// data definition whose attributes are exactly the ones the layout carries
-/// the key with fills the slot in place instead
+/// the key with fills the slot, moving the key last if necessary
 /// (`define_field::family_define_own`): `true`, the definition is done. May
 /// allocate: the caller holds its operands in handles.
 ///
 /// # Safety
 /// `receiver` is a live value.
 pub(crate) unsafe fn prepare_hole_define(
-    receiver: u64,
+    receiver: &crate::gc::RuntimeHandle<'_>,
     key: u64,
     descriptor: &super::object_ops::DescView<'_>,
 ) -> bool {
-    if receiver & !crate::value::POINTER_MASK != crate::value::POINTER_TAG {
+    if receiver.get_nanbox_u64() & !crate::value::POINTER_MASK != crate::value::POINTER_TAG {
         return false;
     }
-    let obj = (receiver & crate::value::POINTER_MASK) as *mut ObjectHeader;
-    if super::key_view::own_key_is_hole(obj, crate::JSValue::from_bits(key)) {
-        if family_define_own(obj, f64::from_bits(key), descriptor) {
+    let obj = || (receiver.get_nanbox_u64() & crate::value::POINTER_MASK) as *mut ObjectHeader;
+    if super::key_view::own_key_is_hole(obj(), crate::JSValue::from_bits(key)) {
+        if family_define_own(obj(), f64::from_bits(key), descriptor) {
             return true;
         }
         note_install_cause(install_cause::DEFINE);
-        super::overflow::ensure(obj);
+        super::overflow::ensure(obj());
     }
     false
 }
