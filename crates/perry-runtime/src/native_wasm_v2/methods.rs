@@ -3,7 +3,7 @@
 use super::{
     bridge,
     common::*,
-    descriptors as d, ffi, owned_resource as owners,
+    descriptors as d, ffi,
     surface::{self, Family},
 };
 use crate::{

@@ -189,9 +189,15 @@ impl Model {
     /// are non-configurable, non-writable (19.1): the define throws a
     /// TypeError (`global_any_names` leaves them out). `__proto__` is no
     /// exception: [[DefineOwnProperty]] never runs the `__proto__` setter.
-    /// Any other receiver, a key that may be a Symbol or an object, a
-    /// setter, unit mode, or G2 off: E5 HARD on `o`, `value` under any key
-    /// and the computed-key accessors (`define_any_old`), as before.
+    /// Rule KEY-SYM (defines): a key that may be a Symbol and is otherwise
+    /// one of finitely many String spellings (`split_sym_key`: no object, no
+    /// ⊤, no Number) stays that Symbol or is that String (7.1.19), so the
+    /// define (direct or a value call) creates or replaces one own property
+    /// under one of them (10.1.6.3). Its String spellings are defined by
+    /// name. On the global object its Symbol part carries the data value
+    /// under the any-Symbol shape. Accessors run on overlapping property
+    /// accesses with their actual receiver (10.1.8.1, 10.1.9.2). Neither
+    /// kind of definition names a String binding or seeds E5.
     pub(crate) fn define_computed_key(&mut self, d: DefineAny) {
         let kn = &self.nodes[d.key as usize];
         // A key node with no value yet: no define has run (the rule runs
@@ -200,11 +206,21 @@ impl Model {
         if kn.prim == 0 && kn.pts.is_empty() {
             return;
         }
+        // Rule KEY-SYM (defines): a key that may be a Symbol and is
+        // otherwise finitely many String spellings (`split_sym_key`).
+        let split = self.split_sym_key(d.key);
+        let sym = split.is_some();
         // A value call (`desc`): a key of String constants defines each by
         // name, as the direct call does; any other key the computed-key path
         // on every receiver, as before (the named defines kept beside it).
+        // A key that may be a Symbol: its String spellings by name, its
+        // Symbol on the KEY-SYM path below, as the direct call takes it.
         if d.desc != NO_NODE {
-            match self.const_str_keys(d.key) {
+            let named = match &split {
+                Some(atoms) => Some(atoms.clone()),
+                None => self.const_str_keys(d.key),
+            };
+            match named {
                 Some(atoms) => {
                     for a in atoms {
                         if self.global_key_def_done.insert((d.id(), a)) {
@@ -224,41 +240,74 @@ impl Model {
                     for t in self.nodes[d.o as usize].pts.to_sorted() {
                         self.define_any_old(d, t);
                     }
+                    return;
                 }
             }
-            return;
+            if !sym {
+                return;
+            }
         }
-        let str_key = kn.pts.is_empty() && kn.prim & prim::SYMBOL == 0;
+        let kn = &self.nodes[d.key as usize];
+        let str_key = !sym && kn.pts.is_empty() && kn.prim & prim::SYMBOL == 0;
         // A `set` that is not callable (nor undefined) makes the define
         // throw (ToPropertyDescriptor 6.2.6.5 step 15.b): no define.
-        let no_set = !self.nodes[d.set as usize]
-            .pts
-            .to_sorted()
-            .into_iter()
-            .any(|t| {
-                t == TOP
-                    || matches!(self.toks[t as usize], TokKind::Func(..))
-                    || crate::builtins::accessor_callable(self, t)
-            });
-        let ok = str_key && no_set && !self.unit_mode && !self.global_any_off;
+        let no_set = !self.may_hold_callable(d.set);
+        let ok = !self.unit_mode && (sym || (str_key && no_set && !self.global_any_off));
         // E5 exact key set: a key that is one of finitely many String
         // constants defines exactly those keys (each as a named define does).
-        let exact = match no_set && !self.unit_mode {
-            true => self.exact_global_keys(d.key),
-            false => None,
+        // A key that may be a Symbol: its String spellings (none for a value
+        // call, which defined them above).
+        let exact = match (&split, no_set && !self.unit_mode) {
+            (_, false) => None,
+            (Some(_), true) if d.desc != NO_NODE => Some(Vec::new()),
+            (Some(atoms), true) => Some(atoms.clone()),
+            (None, true) => self.exact_global_keys(d.key),
         };
         // Per receiver: `o` may also hold what a read of `globalThis`
         // yields after such a define (`globalThis` is configurable).
         let mut glob = None;
         for t in self.nodes[d.o as usize].pts.to_sorted() {
-            match crate::builtins::global_object(self, t) && (ok || exact.is_some()) {
+            match crate::builtins::global_object(self, t) && (ok || (!sym && exact.is_some())) {
                 true => glob = Some(t),
+                false if sym && self.ordinary_symbol_holder(t) => {
+                    let shape = self.any_symbol_shape();
+                    self.install_symbol_accessors(d, t);
+                    self.ordinary_define_part(d, t, Key::Any(shape));
+                    if d.desc == NO_NODE {
+                        for &a in split.as_ref().unwrap() {
+                            self.ordinary_define_part(d, t, Key::Named(a));
+                        }
+                    }
+                }
+                false if d.desc == NO_NODE && self.ordinary_symbol_holder(t)
+                    && self.const_str_keys(d.key).is_some() => {
+                    for a in self.const_str_keys(d.key).unwrap() {
+                        self.ordinary_define_part(d, t, Key::Named(a));
+                    }
+                }
                 false => self.define_any_old(d, t),
             }
         }
         let Some(g) = glob else {
             return;
         };
+        if sym {
+            // The value-call path installed all finite String alternatives
+            // above. A direct define with a possible setter installs its
+            // descriptor under each such name.
+            if d.desc == NO_NODE {
+                let atoms = split.as_deref().unwrap();
+                if !atoms.is_empty() {
+                    if no_set {
+                        self.define_global_keys(d, g, atoms);
+                    } else {
+                        self.define_global_named_descriptor(d, g, atoms);
+                    }
+                }
+            }
+            self.define_global_sym(d, g);
+            return;
+        }
         if let Some(atoms) = exact {
             self.define_global_keys(d, g, &atoms);
             return;
@@ -268,6 +317,234 @@ impl Model {
         }
         self.global_defs.push((d, g));
         let gd = crate::builtins::global_def_field(self);
+        self.global_define_into(d, g, gd);
+    }
+
+    /// Rule KEY-SYM (defines): the keys of a define whose key node `k` may
+    /// be a Symbol, holds no object and no ⊤, and is otherwise one of
+    /// finitely many String constants (`const_str_keys`), `undefined`,
+    /// `null` or a Boolean: ToPropertyKey (ECMA-262 7.1.19) keeps a Symbol
+    /// and is ToString (7.1.17) of the rest. The String spellings (no
+    /// solver mark, no `navigator`: its reads take the define field); `None`
+    /// for any other key (a Number spells unknown digits) or one that is
+    /// never a Symbol.
+    fn split_sym_key(&mut self, k: NodeId) -> Option<Vec<Atom>> {
+        let kn = &self.nodes[k as usize];
+        let p = kn.prim;
+        let rest = prim::STR | prim::UNDEF | prim::NULL | prim::BOOL;
+        if !kn.pts.is_empty() || p & prim::SYMBOL == 0 || p & !(rest | prim::SYMBOL) != 0 {
+            return None;
+        }
+        let strs = kn.strs;
+        let mut atoms = Vec::new();
+        if p & prim::STR != 0 {
+            if strs & !crate::model::STRS_RUN < crate::model::STRS_SET0 {
+                return None;
+            }
+            atoms = self.str_atoms(strs).to_vec();
+            if atoms.iter().any(|&a| self.atom_is_mark(a)) {
+                return None;
+            }
+        }
+        for (bit, n) in [
+            (prim::UNDEF, "undefined"),
+            (prim::NULL, "null"),
+            (prim::TRUE, "true"),
+            (prim::FALSE, "false"),
+        ] {
+            if p & bit != 0 {
+                let a = self.atom(n);
+                if !atoms.contains(&a) {
+                    atoms.push(a);
+                }
+            }
+        }
+        let named = |a: &Atom| {
+            let n = &self.atoms[*a as usize];
+            n != "navigator" && n != crate::STAR_KEY
+        };
+        atoms.iter().all(named).then_some(atoms)
+    }
+
+    fn ordinary_symbol_holder(&self, t: Tok) -> bool {
+        !self.unit_mode && matches!(self.toks[t as usize], TokKind::Obj(tm, _)
+            if matches!(self.tmpls[tm as usize].kind,
+                TmplKind::Class { .. } | TmplKind::Lit { .. } | TmplKind::ObjCreate { .. } | TmplKind::FnInst { .. }))
+    }
+
+    fn ordinary_define_part(&mut self, d: DefineAny, t: Tok, key: Key) {
+        if self.ordinary_def_holders.contains_key(&(d.id(), t, key)) {
+            return;
+        }
+        let h = self.node_l("ordinary-define-holder");
+        self.ordinary_def_holders.insert((d.id(), t, key), h);
+        self.add_tok(h, t);
+        match key {
+            Key::Any(_) => self.cons(h, Cons::Hard { kind: Hard::E5DefineProperty, reason: d.reason }),
+            Key::Named(a) => {
+                self.cons(h, Cons::DefineKey { key: a, data: !d.accessor, reason: d.reason });
+                for (src, setter) in [(d.get, false), (d.set, true)] {
+                    self.cons(src, Cons::Accessor { holder: h, key: a, setter });
+                }
+            }
+        }
+        if !d.accessor {
+            self.cons(h, Cons::Store { key, src: d.value, site: d.site, region: self.thrown });
+        }
+    }
+
+    fn symbol_holder(&mut self, t: Tok) -> Tok {
+        if crate::builtins::global_object(self, t) {
+            self.tok(TokKind::Builtin(BuiltinNs::GlobalThis))
+        } else {
+            t
+        }
+    }
+
+    /// The Symbol part of a global definition. The data value is a shaped
+    /// store. Descriptor functions join the getter and setter for that shape.
+    fn define_global_sym(&mut self, d: DefineAny, g: Tok) {
+        // The key is stable on this arm, but its descriptor functions
+        // grow independently. Revisit those even after installing the value.
+        self.install_symbol_accessors(d, g);
+        if !self.global_sym_def_done.insert(d.id()) {
+            return;
+        }
+        // [[DefineOwnProperty]] updates the property directly. Sending the
+        // definition through [[Set]] could call the setter being installed.
+        let shape = self.any_symbol_shape();
+        let v = crate::builtins::global_any_field(self, shape);
+        if !d.accessor {
+            self.edge(d.value, v);
+        }
+        // An accessor with no getter reads undefined (10.1.8.1).
+        self.add_prim(v, prim::UNDEF);
+    }
+
+    fn define_global_named_descriptor(&mut self, d: DefineAny, g: Tok, atoms: &[Atom]) {
+        for &a in atoms {
+            // Accessors can arrive after the initial data/getter projection.
+            // Their node-to-holder constraints must remain live in that case.
+            if !crate::builtins::global_any_names(self, &self.atoms[a as usize]) {
+                continue;
+            }
+            if !self.global_named_accessor_done.insert((d.id(), a)) {
+                continue;
+            }
+            let h = self.node_l("named-define-holder");
+            self.add_tok(h, g);
+            self.cons(h, Cons::DefineKey { key: a, data: !d.accessor, reason: d.reason });
+            if !d.accessor {
+                let field = crate::builtins::global_field(self, g, a);
+                self.edge(d.value, field);
+            }
+            for (f, setter) in [(d.get, false), (d.set, true)] {
+                self.cons(f, Cons::Accessor { holder: h, key: a, setter });
+            }
+        }
+    }
+
+    fn install_symbol_accessors(&mut self, d: DefineAny, t: Tok) {
+        if !self.may_hold_callable(d.get) && !self.may_hold_callable(d.set) {
+            return;
+        }
+        let holder = self.symbol_holder(t);
+        let (get, set) = match self.symbol_descriptors.get(&holder).copied() {
+            Some(nodes) => nodes,
+            None => {
+                let nodes = (self.node_l("global-symbol-getter"), self.node_l("global-symbol-setter"));
+                self.symbol_descriptors.insert(holder, nodes);
+                // Demand recorded before the descriptor appeared.
+                for (origin, act) in self.symbol_uses.get(&holder).cloned().unwrap_or_default() {
+                    self.call_symbol_accessor(origin, act, nodes);
+                }
+                // Named symbol walks may have been deferred on other
+                // receivers before this holder acquired its descriptor.
+                let shape = self.any_symbol_shape();
+                let names: Vec<_> = (0..self.atoms.len() as Atom)
+                    .filter(|&a| self.key_may_name(Key::Any(shape), a))
+                    .collect();
+                for a in names {
+                    self.add_accessor_atom(a);
+                }
+                nodes
+            }
+        };
+        let had_setter = !self.nodes[set as usize].pts.is_empty();
+        for (src, dst) in [(d.get, get), (d.set, set)] {
+            for t in self.nodes[src as usize].pts.to_sorted() {
+                if crate::builtins::accessor_callable(self, t) {
+                    self.add_tok(dst, t);
+                }
+            }
+        }
+        if !had_setter && !self.nodes[set as usize].pts.is_empty() {
+            for (_, act) in self.symbol_uses.get(&holder).cloned().unwrap_or_default() {
+                if let ChainAct::Store(src, _) = act {
+                    self.store_live(src);
+                }
+            }
+        }
+    }
+
+    pub(super) fn overlaps_global_symbol(&mut self, key: Key) -> bool {
+        let shape = self.any_symbol_shape();
+        match key {
+            Key::Named(a) => self.key_may_name(Key::Any(shape), a),
+            Key::Any(other) => self.shapes_meet(shape, other),
+        }
+    }
+
+    /// The access reaches this holder. OrdinaryGet and OrdinarySet use
+    /// the original receiver, and keep the exception in the access's region.
+    pub(super) fn symbol_access(&mut self, origin: Tok, holder: Tok, key: Key, act: ChainAct) {
+        if self.unit_mode || !(crate::builtins::global_object(self, holder) || self.ordinary_symbol_holder(holder))
+            || !self.overlaps_global_symbol(key)
+        {
+            return;
+        }
+        let holder = self.symbol_holder(holder);
+        if !self.symbol_uses.entry(holder).or_default().insert((origin, act))
+        {
+            return;
+        }
+        if let Some(nodes) = self.symbol_descriptors.get(&holder).copied() {
+            self.call_symbol_accessor(origin, act, nodes);
+        }
+    }
+
+    fn call_symbol_accessor(&mut self, origin: Tok, act: ChainAct, (get, set): (NodeId, NodeId)) {
+        let (callee, args, ret, region) = match act {
+            ChainAct::Lookup { dst, setter } => {
+                self.edge(if setter { set } else { get }, dst);
+                return;
+            }
+            ChainAct::Load(dst, region) => (get, vec![], dst, region),
+            ChainAct::Call(call) => {
+                let dst = self.node_l("global-symbol-get-callee");
+                self.bind_via(dst, call, origin);
+                (get, vec![], dst, self.calls[call as usize].region)
+            }
+            ChainAct::Store(src, region) => {
+                if !self.nodes[set as usize].pts.is_empty() {
+                    self.store_live(src);
+                }
+                (set, vec![src], self.node_l("global-symbol-set-result"), region)
+            }
+        };
+        let call = self.calls.len() as CallId;
+        self.calls.push(CallSite {
+            first_arg_fixed: false, spread_pos: None, this: ThisArg::Tok(origin),
+            args, spread: vec![], ret, site: call, region, fwd_of: None,
+        });
+        self.why_mint(call, Some(origin), u32::MAX);
+        self.cons(callee, Cons::Call { call });
+    }
+
+    /// A computed-key define `d` taken onto the global object `g`: its
+    /// `value` and what a call of its `get` with `this` = `g` returns join
+    /// `gd`.
+    fn global_define_into(&mut self, d: DefineAny, g: Tok, gd: NodeId) {
         if !d.accessor {
             self.edge(d.value, gd);
         }
@@ -385,14 +662,8 @@ impl Model {
     /// May node `n` (a descriptor's `get` or `set`) hold a function: ⊤, a
     /// program function, or a callable builtin (`accessor_callable`)?
     fn may_hold_callable(&self, n: NodeId) -> bool {
-        self.nodes[n as usize].pts.to_sorted().into_iter().any(|t| {
-            t == TOP
-                || matches!(
-                    self.toks[t as usize],
-                    TokKind::Func(..) | TokKind::Bound(_) | TokKind::ClassObj(_)
-                )
-                || crate::builtins::accessor_callable(self, t)
-        })
+        self.nodes[n as usize].pts.to_sorted().into_iter()
+            .any(|t| crate::builtins::accessor_callable(self, t))
     }
 
     /// GLOBK3: the old path of a computed-key define for receiver `t`: the
@@ -400,6 +671,7 @@ impl Model {
     /// `value` under any key, the get / set installed under the
     /// computed-key star, as `o` had before.
     pub(crate) fn define_any_old(&mut self, d: DefineAny, t: Tok) {
+
         // PROCON4: a data descriptor (its `get` and `set` hold no function;
         // the rule runs again as either grows) under a computed key on a
         // host object whose own properties the realm declares

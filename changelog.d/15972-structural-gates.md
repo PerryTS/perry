@@ -1,0 +1,1 @@
+- The GC root-holder inventory and the file-size allowlist match main again.

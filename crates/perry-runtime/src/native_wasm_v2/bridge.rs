@@ -31,7 +31,7 @@ pub(super) unsafe fn module_bytes(bytes: &[u8], owner: f64, prototype: f64) -> f
     let mut reason = std::ptr::null_mut();
     let native = ffi::perry_wasm_host_module_new(bytes.as_ptr(), bytes.len(), &mut reason);
     if native.is_null() {
-        crate::exception::js_throw(engine_error(owner.get_nanbox_f64(), 5, reason))
+        crate::exception::throw_open(engine_error(owner.get_nanbox_f64(), 5, reason))
     }
     owners::adopt(cell.get_raw_mut_ptr(), owners::Kind::Module, native);
     surface::new(
@@ -55,7 +55,13 @@ pub(super) unsafe fn encode(value: f64, kind: u32) -> ffi::Value {
     let value = d::to_value(value, value_type(kind))
         .unwrap_or_else(|_| fail(b"Unsupported WebAssembly reference type"));
     let bits = match value {
-        d::WireValue::Numeric { bits, .. } => bits,
+        d::WireValue::Numeric {
+            kind: wire_kind,
+            bits,
+        } => {
+            debug_assert_eq!(u32::from(wire_kind), kind);
+            bits
+        }
         d::WireValue::Extern(v) => v.to_bits(),
         d::WireValue::NullFunc => 0,
         d::WireValue::Func(v) => function_handle(v) as u64,
@@ -323,7 +329,7 @@ pub(super) unsafe fn instance(module: f64, imports: f64, owner: f64, prototype: 
                 if value.get_nanbox_u64() & crate::value::TAG_MASK != crate::value::POINTER_TAG
                     || !crate::collection_iter::is_callable(value.get_nanbox_f64())
                 {
-                    crate::exception::js_throw(error(
+                    crate::exception::throw_open(error(
                         owner.get_nanbox_f64(),
                         6,
                         "Imported function is not callable",
@@ -366,10 +372,10 @@ pub(super) unsafe fn instance(module: f64, imports: f64, owner: f64, prototype: 
         if !reason.is_null() {
             ffi::perry_wasm_host_string_free(reason)
         }
-        crate::exception::js_throw(abrupt)
+        crate::exception::throw_open(abrupt)
     }
     if native.is_null() {
-        crate::exception::js_throw(engine_error(owner.get_nanbox_f64(), 6, reason))
+        crate::exception::throw_open(engine_error(owner.get_nanbox_f64(), 6, reason))
     }
     owners::adopt(cell.get_raw_mut_ptr(), owners::Kind::Instance, native);
     let result = scope.root_nanbox_f64(surface::new(
@@ -536,12 +542,12 @@ extern "C" fn exported_call(
             }
             drop(output);
             drop(results);
-            crate::exception::js_throw(abrupt)
+            crate::exception::throw_open(abrupt)
         }
         if ok != 1 {
             drop(output);
             drop(results);
-            crate::exception::js_throw(engine_error(function.get_nanbox_f64(), 7, reason))
+            crate::exception::throw_open(engine_error(function.get_nanbox_f64(), 7, reason))
         }
         let mut values = Vec::with_capacity(result_count);
         for (i, bits) in output.into_iter().take(result_count).enumerate() {

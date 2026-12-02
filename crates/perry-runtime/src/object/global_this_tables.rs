@@ -150,6 +150,22 @@ macro_rules! builtin_constructors {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum BuiltinConstructorIdentity {
             None = 0, $($name,)*
+            #[cfg(feature = "native-host-wasm")]
+            WasmModule = 112,
+            #[cfg(feature = "native-host-wasm")]
+            WasmInstance = 113,
+            #[cfg(feature = "native-host-wasm")]
+            WasmMemory = 114,
+            #[cfg(feature = "native-host-wasm")]
+            WasmTable = 115,
+            #[cfg(feature = "native-host-wasm")]
+            WasmGlobal = 116,
+            #[cfg(feature = "native-host-wasm")]
+            WasmCompileError = 117,
+            #[cfg(feature = "native-host-wasm")]
+            WasmLinkError = 118,
+            #[cfg(feature = "native-host-wasm")]
+            WasmRuntimeError = 119,
             // Internal %TypedArray% of a native realm: a birth fact without a
             // global property; it shifts no public constructor identity.
             #[cfg(feature = "native-host-objects")]
@@ -163,6 +179,10 @@ macro_rules! builtin_constructors {
                 if id == 0 { return None; }
                 #[cfg(feature = "native-host-objects")]
                 if id == Self::TypedArray as u32 { return Some(Self::TypedArray); }
+                #[cfg(feature = "native-host-wasm")]
+                if let Some(identity) = crate::native_wasm_v2::constructor_facts::identity_from_id(id) {
+                    return Some(identity);
+                }
                 // Every discriminant in this range is declared by this macro.
                 assert!(id <= GLOBAL_THIS_BUILTIN_CONSTRUCTORS.len() as u32);
                 Some(unsafe { std::mem::transmute::<u8, Self>(id as u8) })
@@ -171,6 +191,10 @@ macro_rules! builtin_constructors {
             pub(crate) fn declaration(self) -> &'static BuiltinConstructorDeclaration {
                 #[cfg(feature = "native-host-objects")]
                 if self == Self::TypedArray { return &INTERNAL_TYPED_ARRAY_DECLARATION; }
+                #[cfg(feature = "native-host-wasm")]
+                if let Some(facts) = crate::native_wasm_v2::constructor_facts::declaration(self) {
+                    return facts;
+                }
                 &GLOBAL_THIS_BUILTIN_CONSTRUCTORS[self as usize - 1]
             }
             pub(crate) fn name(self) -> &'static str { self.declaration().name }

@@ -67,7 +67,7 @@ impl Model {
                 let s = self.atoms[a as usize].as_str();
                 (crate::builtins::members::is_index_name(s), s == "length")
             }
-            k => (true, self.key_may_name_str(k, "length")),
+            Key::Any(s) => (self.shape_may_be_numeric(s), self.key_may_name_str(key, "length")),
         };
         if index {
             self.add_prim(dst, prim::STR);

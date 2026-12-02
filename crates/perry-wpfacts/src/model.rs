@@ -1070,6 +1070,8 @@ pub enum NativeMiss {
     /// An accessor descriptor query (the getter, or the setter if true)
     /// answered into this node.
     Lookup(NodeId, bool),
+    ShapedLookup(NodeId, bool, KeyShapeId),
+    OwnData(NodeId, Key),
     /// A method call with this receiver.
     Call(Tok, CallId),
     /// A program-owned global (`builtins::global_user_key`) read into the
@@ -1555,6 +1557,9 @@ pub const DESCRIPTOR_KEYS: [&str; 6] = [
 pub const WK_TO_PRIMITIVE: &str = "@@__perry_wk_toPrimitive";
 pub const WK_HAS_INSTANCE: &str = "@@__perry_wk_hasInstance";
 pub const WK_TO_STRING_TAG: &str = "@@__perry_wk_toStringTag";
+/// The ordered lookups of ToPrimitive followed by Object.prototype.toString.
+/// ObjTagProbe uses each position to interpret its result.
+pub(crate) const OBJECT_TAG_KEYS: [&str; 4] = [WK_TO_PRIMITIVE, "toString", "valueOf", WK_TO_STRING_TAG];
 /// A class's `[util.inspect.custom]()` as HIR names it (perry-hir
 /// lower_decl/class_members.rs); the formatter calls it by that name
 /// (`class_method_slot_target`, perry-runtime builtins/formatting.rs).
@@ -3123,6 +3128,7 @@ pub struct Model {
     /// function value, by source: the any-key node each copies into. A
     /// native minted later that may denote the source joins them
     /// (`builtin_token_created`).
+    pub native_descriptor_uses: FxHashMap<Tok, Vec<(Key, [NodeId; 3])>>,
     pub own_copies: FxHashMap<Tok, Vec<NodeId>>,
     /// An accessor was installed on `Object.prototype` while solving: every
     /// lookup in the program may run it. Kills every fact (derive).
@@ -3485,6 +3491,18 @@ pub struct Model {
     /// GLOBK3: the defines already taken onto the global object, by
     /// `DefineAny::id`.
     pub global_def_done: crate::pts::FxHashSet<(NodeId, NodeId)>,
+    /// Rule KEY-SYM (defines): the Symbol-only-key defines already taken
+    /// onto the global object (`define_global_sym`), by `DefineAny::id`.
+    /// Direct finite-name alternatives already given their accessor constraint.
+    pub global_named_accessor_done: crate::pts::FxHashSet<((NodeId, NodeId), Atom)>,
+    /// Callable [[Get]] and [[Set]] alternatives installed on the global
+    /// object under the any-Symbol shape, shared by its two token aliases.
+    pub symbol_descriptors: crate::pts::FxHashMap<Tok, (NodeId, NodeId)>,
+    /// Accesses that can reach that shape, including accesses preceding
+    /// installation in worklist order. Replayed on the first install.
+    pub symbol_uses: crate::pts::FxHashMap<Tok, crate::pts::FxHashSet<(Tok, ChainAct)>>,
+    pub ordinary_def_holders: crate::pts::FxHashMap<((NodeId, NodeId), Tok, Key), NodeId>,
+    pub global_sym_def_done: crate::pts::FxHashSet<(NodeId, NodeId)>,
     /// E5 exact key set: per computed-key define on the global object
     /// (`DefineAny::id`), the node its `get` call returns into
     /// (`Model::define_global_keys`).
@@ -4171,6 +4189,7 @@ mod key_shape;
 #[path = "model/operations.rs"]
 mod operations;
 pub use key_shape::KeyShape;
+pub(crate) use key_shape::SF_PREFIX;
 pub(crate) use operations::why_act;
 
 /// A property key as one whitespace-free token for the dump and the

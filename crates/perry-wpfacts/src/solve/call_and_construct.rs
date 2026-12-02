@@ -207,6 +207,11 @@ impl Model {
                 m.cur_native_call = pc;
                 m.cur_this = prev;
             }),
+            // The intrinsic Function prototype has [[Call]] and returns
+            // undefined regardless of its receiver or arguments (20.2.3).
+            TokKind::NativeProto(_, Some(BuiltinNs::Function)) => {
+                self.add_prim(self.calls[call as usize].ret, prim::UNDEF);
+            }
             TokKind::Obj(_, _)
             | TokKind::Proto(_)
             | TokKind::ObjectProto
@@ -236,14 +241,11 @@ impl Model {
     /// A parameter marker stands for the caller's values (one may be a
     /// function), so it is none.
     pub(crate) fn no_call_tok(&self, t: Tok) -> bool {
-        matches!(
-            self.toks[t as usize],
-            TokKind::Obj(_, _)
-                | TokKind::Proto(_)
-                | TokKind::ObjectProto
-                | TokKind::NativeProto(..)
-                | TokKind::ModNs(_)
-        ) && !self.is_marker(t)
+        match self.toks[t as usize] {
+            TokKind::NativeProto(_, Some(BuiltinNs::Function)) => false,
+            TokKind::NativeProto(..) | TokKind::ModNs(_) => !self.is_marker(t),
+            _ => builtins::never_callable(self, t),
+        }
     }
 
     /// The own parameters marker `t` stands for (DECISIONS 140): its

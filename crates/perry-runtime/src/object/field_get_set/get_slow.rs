@@ -32,22 +32,15 @@ pub(crate) unsafe fn call_getter(
     }
     #[cfg(feature = "native-host-objects")]
     if crate::gc::host_active() && crate::closure::is_closure_bits(acc.get) {
-        // The closure carries its creation realm. Direct body entry preserves
-        // the receiver but bypasses that realm, including for Promise GetThen.
         let scope = crate::gc::RuntimeHandleScope::new();
         let receiver = scope.root_nanbox_f64(this);
         let getter = scope.root_nanbox_u64(acc.get);
         let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
-        return Some(
-            match crate::object::host_global::invoke_function(
-                getter.get_nanbox_f64(),
-                receiver.get_nanbox_f64(),
-                &[],
-            ) {
-                Ok(value) => value,
-                Err(reason) => crate::exception::throw_open(reason),
-            },
-        );
+        return Some(crate::object::host_global::call_function(
+            getter.get_nanbox_f64(),
+            receiver.get_nanbox_f64(),
+            &[],
+        ));
     }
     // A getter that takes `this` from the call (not a capture) is called with
     // the receiver directly, as a site accessor entry calls it

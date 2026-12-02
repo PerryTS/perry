@@ -187,6 +187,58 @@ pub(crate) fn annexb_lookup(m: &mut Model, origin: Option<Tok>, call: CallId, se
 /// Native member descriptions do not distinguish data from accessor descriptors.
 /// A described member can therefore return an unknown function; its value and
 /// unrelated member functions are never read or invoked by a descriptor query.
+pub(crate) fn lookup_own_native_descriptor(m: &mut Model, holder: Tok, key: Key, dst: NodeId, setter: bool) {
+    use perry_hir::realm_manifest::RealmOwnValue;
+    if super::global_object(m, holder) && crate::host::current().is_some() {
+        m.add_top(dst, |_| "own accessor of a provider global".into());
+        return;
+    }
+    let own = match m.toks[holder as usize] {
+        _ if super::global_object(m, holder) => members::realm_entry("%Global%").map(|e| e.own),
+        TokKind::Builtin(ns) => members::realm_declared_own(ns),
+        TokKind::BuiltinFn(Native::Member { identity, .. }) => members::realm_entry(identity).map(|e| e.own),
+        _ => None,
+    };
+    let Some(own) = own else {
+        return lookup_native_descriptor(m, holder, holder, key, dst, setter);
+    };
+    for p in own {
+        if let RealmOwnValue::Accessor { get, set } = p.value {
+            let name = match (p.symbol, p.key.strip_prefix("@@")) {
+                (true, Some(wk)) => format!("{WK_PREFIX}{wk}"),
+                _ => p.key.to_owned(),
+            };
+            if m.key_may_name_str(key, &name) && (if setter { set } else { get }).is_some() {
+                realm_accessor_into(m, dst);
+                break;
+            }
+        }
+    }
+    lookup_accessor_writes(m, holder, key, dst, setter);
+}
+
+fn lookup_accessor_writes(m: &mut Model, holder: Tok, key: Key, dst: NodeId, setter: bool) {
+    let (a, miss, unknown) = match key {
+        Key::Named(a) => {
+            let unknown = native_accessor_written(m, holder, a);
+            if !unknown {
+                native_accessor_known(m, holder, a, dst, setter);
+            }
+            (a, NativeMiss::Lookup(dst, setter), unknown)
+        }
+        Key::Any(shape) => {
+            let star = m.atom(crate::STAR_KEY);
+            let unknown = super::native_protocol::shaped_accessor_writes(m, holder, star, shape, dst, setter);
+            (star, NativeMiss::ShapedLookup(dst, setter, shape), unknown)
+        }
+    };
+    if unknown {
+        m.add_top(dst, |_| "accessor descriptor of a written intrinsic key".into());
+    } else {
+        m.native_missing.push((holder, a, miss));
+    }
+}
+
 pub(crate) fn lookup_native_descriptor(
     m: &mut Model,
     origin: Tok,

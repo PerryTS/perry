@@ -41,7 +41,7 @@ impl Model {
             | Cons::OwnValues { .. }
             | Cons::OwnKeys { .. }
             | Cons::OwnNames { .. }
-            | Cons::OwnDescValues { .. }
+            | Cons::OwnDescriptor { .. }
             | Cons::Store { .. } => self.apply_loads(n, c, toks, prim),
             Cons::Call { .. }
             | Cons::CallThis { .. }
@@ -129,7 +129,7 @@ impl Model {
             | Cons::EnumLoad { .. }
             | Cons::EnumChain { .. }
             | Cons::ForInAcc { .. }
-            | Cons::OwnDescAcc { .. }
+            | Cons::DescriptorKey { .. }
             | Cons::ForInMeet { .. }
             | Cons::ElemUndef { .. }
             | Cons::IdxOwnLoad { .. }

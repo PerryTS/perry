@@ -25,6 +25,8 @@ test-layout-descriptors = []
 external-gc = []
 # Explicit renderer native exotic objects on the shared host heap.
 native-host-objects = ["external-gc"]
+# The renderer supplies the native engine archive.
+native-host-wasm = ["native-host-jobs"]
 # The host owns microtask checkpoint scheduling; only the shared Promise FIFO is drained.
 native-host-jobs = ["native-host-rejections", "native-host-objects"]
 # The host tracks unhandled rejections (HostPromiseRejectionTracker).
@@ -535,6 +537,11 @@ hostname = { version = "0.4", optional = true }
 [target.'cfg(target_family = "wasm")'.dependencies]
 # Constructor-based enumeration of relocated image records in linear memory.
 inventory = "=0.3.21"
+
+# The engine's custody and lease ABI uses 64-bit native pointers. The
+# renderer supplies the engine in production. Library tests link it here.
+[target.'cfg(all(not(target_family = "wasm"), target_pointer_width = "64"))'.dev-dependencies]
+perry-wasm-host-native = { path = "../perry-wasm-host-native" }
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 # Test-only runtime layout definitions (DESIGN 3.2 item 10) for this crate's

@@ -47,9 +47,8 @@ pub struct ProxyRec {
     /// Rule PXCALL: the target may be callable, so the Proxy has a
     /// [[Call]] (`Model::proxy_callable`).
     pub callable: bool,
-    /// Rule PXCALL: the calls of the Proxy (callee node, rule) made while
-    /// its target held no callable value; they run when it gets one.
-    pub calls: Vec<(NodeId, Cons)>,
+    /// Calls and accessor definitions waiting for ProxyCreate's [[Call]].
+    pub on_callable: Vec<(NodeId, Cons)>,
 }
 
 /// An operation class of one Proxy. Each is made once: its trap call and
@@ -177,10 +176,9 @@ pub enum ProxyOp {
     FromLike(NodeId),
     /// Rule PXOWN: the descriptor values one getOwnPropertyDescriptor(s)
     /// node takes: the trap result's fields and the forward.
-    DescValues(NodeId),
-    /// Rule PXOWN: the getters (false) / setters (true) of those
-    /// descriptors one node takes.
-    DescAcc(bool, NodeId),
+    Descriptor(Option<Key>, [NodeId; 3]),
+    /// The trap result for a singular descriptor query under this key.
+    DescriptorResult(Key),
     /// Rule PXTRAP: one definition of `key` on the objects of the node by
     /// the Proxy as its descriptor (`Cons::DefineDesc`).
     DefineDesc(NodeId, Atom),
@@ -208,7 +206,7 @@ impl Model {
                     handler,
                     ops: Default::default(),
                     callable: false,
-                    calls: Vec::new(),
+                    on_callable: Vec::new(),
                 });
                 self.proxy_index.insert(key, p);
                 p
@@ -290,8 +288,10 @@ impl Model {
             return k;
         }
         match key {
-            Key::Named(a) if self.atoms[a as usize].starts_with(builtins::WK_PREFIX) => {
-                self.add_prim(k, prim::SYMBOL);
+            Key::Named(a) if self.atoms[a as usize].starts_with(builtins::WK_PREFIX)
+                || self.atoms[a as usize].starts_with(crate::model::SF_PREFIX) => {
+                let names = self.str_set(&[a]);
+                self.add_s(k, &[], prim::STR | prim::SYMBOL, names);
             }
             // The String and its one entry arrive together, as at a string
             // literal (`Gen::str_literal`): a String added without an entry
@@ -300,6 +300,8 @@ impl Model {
                 let s = self.str_set(&[a]);
                 self.add_s(k, &[], prim::STR, s);
             }
+            Key::Any(s) if self.symbol_only_shape(s) => self.add_prim(k, prim::SYMBOL),
+            Key::Any(s) if !self.overlaps_global_symbol(Key::Any(s)) => self.add_prim(k, prim::STR),
             Key::Any(_) => self.add_prim(k, prim::STR | prim::SYMBOL),
         }
         k
@@ -542,7 +544,7 @@ impl Model {
     /// neither an Object nor `undefined` throws a realm TypeError (step 7).
     /// What a descriptor hands out (`value`, `get`, `set`) is
     /// `Cons::OwnDescValues` / `Cons::OwnDescAcc`'s.
-    fn proxy_own_prop(&mut self, p: u32, key: Key, idx: NodeId) {
+    fn proxy_own_prop(&mut self, p: u32, key: Key, idx: NodeId) -> NodeId {
         let t = self.proxies[p as usize].target;
         let k = self.proxy_key_arg(key, idx);
         let ret = self.node_l("proxy-gopd-ret");
@@ -563,6 +565,7 @@ impl Model {
         );
         self.cons(t, Cons::OwnProp { key, idx });
         self.proxy_inv(p, None, true);
+        ret
     }
 
     /// Rule PXDEFINE: p.[[DefineOwnProperty]](key, desc) (10.5.6) with a
@@ -1438,7 +1441,7 @@ impl Model {
                 self.add_prim(ret, prim::STR);
             }
         }
-        self.proxies[p as usize].calls.push((n, c));
+        self.proxies[p as usize].on_callable.push((n, c));
         self.proxy_callee_rule(p, p);
     }
 
@@ -1751,9 +1754,12 @@ impl Model {
             return;
         }
         self.proxies[p as usize].callable = true;
-        let calls = std::mem::take(&mut self.proxies[p as usize].calls);
-        for (_, c) in calls {
-            self.proxy_call_run(c, p);
+        let waiting = std::mem::take(&mut self.proxies[p as usize].on_callable);
+        for (n, c) in waiting {
+            match c {
+                Cons::Accessor { .. } | Cons::DefineAnyKey { .. } => self.proxy_apply(n, &c, p),
+                _ => self.proxy_call_run(c, p),
+            }
         }
     }
 
@@ -2288,7 +2294,6 @@ impl Model {
             // its arms above. `DefineKeyed` on a key node that holds the
             // Proxy: an object key is no constant (ToPropertyKey is its own
             // rule), the computed-key definition.
-            | Cons::DefineAnyKey { .. }
             | Cons::DefineKeyed { .. }
             | Cons::DeleteKeyed { .. }
             // ENUM-DEL: a Proxy in the watch of a global object's unknown-key
@@ -2517,51 +2522,33 @@ impl Model {
                 self.proxy_own_props(p, r);
                 self.add_prim(dst, prim::STR);
             }
-            // Rule PXOWN: Object.getOwnPropertyDescriptor(s) of p (20.1.2.8,
-            // 20.1.2.9): p.[[OwnPropertyKeys]]() and p.[[GetOwnProperty]]( k )
-            // (the `getOwnPropertyDescriptor` trap, its result
-            // ToPropertyDescriptor'd, then FromPropertyDescriptor'd: a fresh
-            // object whose `value` is the trap result's; `get` / `set` are
-            // `Cons::OwnDescAcc`'s); without the trap the target's own
-            // descriptor (the forward). getOwnPropertyDescriptor runs one
-            // key's trap: the [[OwnPropertyKeys]] here is a superset.
-            Cons::OwnDescValues { dst, key } => {
-                let r = self.reason("getOwnPropertyDescriptor(s) of a Proxy");
-                self.proxy_own_props(p, r);
-                if !self.proxy_made(p, ProxyOp::DescValues(dst)) {
-                    let d = self.proxies[p as usize].ops[&ProxyOp::OwnDesc];
-                    let a = self.atom("value");
-                    self.cons(
-                        d,
-                        Cons::Load {
-                            key: Key::Named(a),
-                            dst,
-                        },
-                    );
-                    let t = self.proxies[p as usize].target;
-                    self.cons(t, Cons::OwnDescValues { dst, key });
+            Cons::OwnDescriptor { key, fields } => {
+                if self.proxy_made(p, ProxyOp::Descriptor(key, fields)) {
+                    return;
                 }
-            }
-            // Rule PXOWN: the `get` (or `set`) of those descriptors: the
-            // trap result's field (ToPropertyDescriptor 6.2.6.5 reads it,
-            // FromPropertyDescriptor hands it out), and the forward, the
-            // target's own accessors.
-            Cons::OwnDescAcc { setter, dst } => {
-                let r = self.reason("getOwnPropertyDescriptor(s) of a Proxy");
-                self.proxy_own_props(p, r);
-                if !self.proxy_made(p, ProxyOp::DescAcc(setter, dst)) {
-                    let d = self.proxies[p as usize].ops[&ProxyOp::OwnDesc];
-                    let a = self.atom(if setter { "set" } else { "get" });
-                    self.cons(
-                        d,
-                        Cons::Load {
-                            key: Key::Named(a),
-                            dst,
-                        },
-                    );
-                    let t = self.proxies[p as usize].target;
-                    self.cons(t, Cons::OwnDescAcc { setter, dst });
+                let desc = match key {
+                    Some(key) => {
+                        let op = ProxyOp::DescriptorResult(key);
+                        if let Some(&d) = self.proxies[p as usize].ops.get(&op) {
+                            d
+                        } else {
+                            let d = self.proxy_own_prop(p, key, NO_NODE);
+                            self.proxies[p as usize].ops.insert(op, d);
+                            d
+                        }
+                    }
+                    None => {
+                        let r = self.reason("Object.getOwnPropertyDescriptors of a Proxy");
+                        self.proxy_own_props(p, r);
+                        self.proxies[p as usize].ops[&ProxyOp::OwnDesc]
+                    }
+                };
+                for (name, dst) in ["value", "get", "set"].into_iter().zip(fields) {
+                    let a = self.atom(name);
+                    self.cons(desc, Cons::Load { key: Key::Named(a), dst });
                 }
+                let target = self.proxies[p as usize].target;
+                self.cons(target, *c);
             }
             // Rule PXOWN: CopyDataProperties( target, p, excluded ) (7.3.25:
             // `{ ...p }`, object rest; Object.assign 20.1.2.1 the same reads):
@@ -2737,21 +2724,22 @@ impl Model {
             // accessor group's call of a non-program function value
             // (`group_call`: `call_tok`, the Proxy's [[Call]], `proxy_call`:
             // the apply trap or the forward once its target is callable).
-            Cons::Accessor {
-                holder,
-                key,
-                setter,
-            } => {
+            Cons::Accessor { .. } | Cons::DefineAnyKey { .. } => {
+                let function_operand = match *c {
+                    Cons::DefineAnyKey { get, set, .. } => n == get || n == set,
+                    _ => true,
+                };
+                if function_operand && !self.proxies[p as usize].callable {
+                    let waiting = &mut self.proxies[p as usize].on_callable;
+                    if !waiting.contains(&(n, *c)) {
+                        waiting.push((n, *c));
+                    }
+                    self.proxy_callee_rule(p, p);
+                }
+                // A computed definition can already install its data or a
+                // different function alternative while this Proxy waits.
                 let t = self.tok(TokKind::Proxy(p));
-                self.cons(
-                    holder,
-                    Cons::AccessorInstall {
-                        key,
-                        f: t,
-                        setter,
-                        from: n,
-                    },
-                );
+                self.apply_inner(n, c, Tokens::Slice(&[t]), 0);
             }
             // ForInAcc (F-A path watch): a body read of the Proxy runs
             // p.[[Get]] (10.5.8): its `get` trap, the invariant check's
@@ -2843,6 +2831,7 @@ impl Model {
             Cons::AddsKeys { .. }
             | Cons::BoundCall { .. }
             | Cons::CallerValue { .. }
+            | Cons::DescriptorKey { .. }
             | Cons::ClassBindingGet { .. }
             | Cons::ClassBindingSet { .. }
             | Cons::CjsPublish { .. }

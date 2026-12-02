@@ -1,4 +1,4 @@
-//! PRIVATE runtime counterpart, intended inside perry-runtime, not yet wired.
+//! Native WebAssembly active-call root scanner.
 //! Only temporary active-call root slots; no Store/JS/realm pointers in a
 //! permanent registry. Normal RuntimeRootVisitor scans these exact typed words.
 use crate::gc::RuntimeRootVisitor;
@@ -99,7 +99,7 @@ pub(crate) static BRIDGE: CustodyV2 = CustodyV2 {
     end,
     note_bytes,
 };
-pub(crate) const SCANNER: &str = "crate::native_wasm::custody::scan";
+pub(crate) const SCANNER: &str = "crate::native_wasm_v2::custody::scan";
 pub(crate) fn scan(visitor: &mut RuntimeRootVisitor<'_>) {
     FRAMES.with(|frames| {
         for frame in frames.borrow_mut().iter_mut() {

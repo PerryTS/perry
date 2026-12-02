@@ -57,6 +57,8 @@ pub mod validate;
 pub(crate) mod view;
 #[cfg(test)]
 mod view_tests;
+#[cfg(feature = "native-host-wasm")]
+pub(crate) mod wasm_memory;
 
 // Canonical view-resolving span accessor. Every path that hands a raw data
 // pointer to native code routes through this so a Uint8Array view over an
