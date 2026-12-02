@@ -699,8 +699,6 @@ impl<'a> Gen<'a> {
             | Expr::PathMatchesGlob(..)
             | Expr::PathResolveJoin(..)
             | Expr::PathWin32Join(..)
-            | Expr::SymbolFor(..)
-            | Expr::WellKnownSymbol(..)
             | Expr::SymbolKeyFor(..)
             | Expr::SymbolDescription(..)
             | Expr::RegExpEscape(..)
@@ -752,6 +750,17 @@ impl<'a> Gen<'a> {
                     Protocol::ToPrimitive,
                 )
             }
+            // Rule SYMKEY-VAL: `Symbol.for(key)` is a Symbol (ECMA-262
+            // 20.4.2.2: ToString(key), then the registry's Symbol for that
+            // String, made if absent), and a well-known symbol is one; the
+            // operand is converted as above, and the result is no String.
+            Expr::SymbolFor(..) | Expr::WellKnownSymbol(..) => self.prim_kids(
+                fx,
+                e,
+                prim::SYMBOL,
+                "primitive builtin operand",
+                Protocol::ToPrimitive,
+            ),
             // `Symbol(d)` is a Symbol (ECMA-262 20.4.1.1: ToString of `d`
             // unless undefined).
             // Rule PXINV: [[IsExtensible]] of the operand (20.1.2.16,

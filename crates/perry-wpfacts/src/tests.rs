@@ -1780,6 +1780,7 @@ mod cover3;
 mod create_require_members;
 mod d1;
 mod d3accessor;
+mod keysym;
 mod date_then;
 mod elems1;
 mod env1;
