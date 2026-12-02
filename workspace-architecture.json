@@ -298,6 +298,10 @@
       "category": "compiler-core",
       "decision": "keep"
     },
+    "perry-intl-data": {
+      "category": "runtime-core",
+      "decision": "keep"
+    },
     "perry-runtime": {
       "category": "runtime-core",
       "decision": "keep"

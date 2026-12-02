@@ -9,3 +9,7 @@ crates/perry-codegen/src/wasm32/runtime_abi.tsv whitespace=-blank-at-eol
 
 # Pinned upstream wac test fixtures retain their published whitespace.
 third_party/wac-graph/** whitespace=-trailing-space,-space-before-tab
+crates/perry-intl-data/cldr/*.txt text eol=lf
+crates/perry-intl-data/dictionaries/*.txt text eol=lf
+crates/perry-intl-data/**/*.idx binary
+crates/perry-intl-data/**/*.cost binary
