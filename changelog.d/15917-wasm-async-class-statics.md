@@ -1,0 +1,1 @@
+`--target web`: in an async function body, a class's static methods (async ones included) and static fields read, write and call as in synchronous code, and a class expression or a class declared in the body evaluates to its class instead of `undefined`.
