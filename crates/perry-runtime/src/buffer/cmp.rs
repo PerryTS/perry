@@ -108,8 +108,9 @@ pub extern "C" fn js_buffer_compare_range(
     result.unwrap_or_else(|| super::numeric::throw_out_of_range())
 }
 
-/// Search for a byte sequence in a buffer.
-fn buffer_index_of_bytes(buf: *const BufferHeader, needle: &[u8], start: i32) -> i32 {
+/// Search for a byte sequence in a buffer, ending before byte `end` (clamped
+/// to the data); `start` resolves against the whole data.
+fn buffer_index_of_bytes(buf: *const BufferHeader, needle: &[u8], start: i32, end: i32) -> i32 {
     if buf.is_null() {
         return -1;
     }
@@ -122,13 +123,14 @@ fn buffer_index_of_bytes(buf: *const BufferHeader, needle: &[u8], start: i32) ->
         } else {
             (start as usize).min(len)
         };
+        let end = (end.max(0) as usize).min(len);
         if needle.is_empty() {
-            return from as i32;
+            return from.min(end) as i32;
         }
-        if needle.len() > len.saturating_sub(from) {
+        if needle.len() > end.saturating_sub(from) {
             return -1;
         }
-        for i in from..=(len - needle.len()) {
+        for i in from..=(end - needle.len()) {
             if &data[i..i + needle.len()] == needle {
                 return i as i32;
             }
@@ -137,8 +139,14 @@ fn buffer_index_of_bytes(buf: *const BufferHeader, needle: &[u8], start: i32) ->
     })
 }
 
-/// Reverse search for a byte sequence in a buffer.
-fn buffer_last_index_of_bytes(buf: *const BufferHeader, needle: &[u8], start: i32) -> i32 {
+/// Reverse search for a byte sequence in a buffer, in the bytes before `end`
+/// (clamped to the data); `start` resolves against the whole data.
+fn buffer_last_index_of_bytes(
+    buf: *const BufferHeader,
+    needle: &[u8],
+    start: i32,
+    end: i32,
+) -> i32 {
     if buf.is_null() {
         return -1;
     }
@@ -146,21 +154,23 @@ fn buffer_last_index_of_bytes(buf: *const BufferHeader, needle: &[u8], start: i3
         let data =
             super::bytes::bytes(crate::value::js_nanbox_pointer(buf as i64), scope).unwrap_or(&[]);
         let len = data.len();
+        let end = (end.max(0) as usize).min(len);
         if needle.is_empty() {
-            return if start < 0 {
+            let at = if start < 0 {
                 ((len as i32) + start).clamp(0, len as i32)
             } else {
                 (start as usize).min(len) as i32
             };
+            return at.min(end as i32);
         }
-        if needle.len() > len {
+        if needle.len() > end {
             return -1;
         }
         // A negative `start` counts from the end; one below `-len` leaves no
         // position to search (ECMA-262 %TypedArray%.prototype.lastIndexOf
         // step 7, and Node's `Buffer#lastIndexOf`). Every candidate clamps to
-        // `max_start` so the needle window stays inside the data.
-        let max_start = len - needle.len();
+        // `max_start` so the needle window stays inside the searched bytes.
+        let max_start = end - needle.len();
         let resolved = if start < 0 {
             len as i64 + start as i64
         } else {
@@ -187,20 +197,23 @@ const ENCODING_UTF16LE: i32 = 6;
 /// 2-byte code units, so a match starts at an even byte and an odd trailing
 /// byte of either operand takes no part. A string needle resolves the offset
 /// against the whole units and rounds an odd forward one up to the next unit;
-/// a view needle resolves it against the byte length and rounds it down.
+/// a view needle resolves it against the byte length and rounds it down. The
+/// search ends before byte `end`, clamped to that length and rounded down to a
+/// whole unit.
 fn utf16le_search(
     data: &[u8],
     needle: &[u8],
     start: i32,
+    end: i32,
     forward: bool,
     needle_is_string: bool,
 ) -> i32 {
-    let search_end = data.len() as i64 & !1;
     let len = if needle_is_string {
-        search_end
+        data.len() as i64 & !1
     } else {
         data.len() as i64
     };
+    let search_end = i64::from(end).clamp(0, len) & !1;
     let needle_len = needle.len() as i64;
     let start = i64::from(start);
     let mut offset = if start < 0 {
@@ -246,12 +259,13 @@ fn utf16le_search(
     found.map_or(-1, |unit| unit as i32 * 2)
 }
 
-/// Search `buf` for `needle`: by UTF-16 code unit under the UTF-16LE encoding,
-/// by byte under every other one.
+/// Search `buf` for `needle` before byte `end`: by UTF-16 code unit under the
+/// UTF-16LE encoding, by byte under every other one.
 fn buffer_search(
     buf: *const BufferHeader,
     needle: &[u8],
     start: i32,
+    end: i32,
     encoding: i32,
     forward: bool,
     needle_is_string: bool,
@@ -260,13 +274,13 @@ fn buffer_search(
         return super::bytes::no_gc(|scope| {
             let data = super::bytes::bytes(crate::value::js_nanbox_pointer(buf as i64), scope)
                 .unwrap_or(&[]);
-            utf16le_search(data, needle, start, forward, needle_is_string)
+            utf16le_search(data, needle, start, end, forward, needle_is_string)
         });
     }
     if forward {
-        buffer_index_of_bytes(buf, needle, start)
+        buffer_index_of_bytes(buf, needle, start, end)
     } else {
-        buffer_last_index_of_bytes(buf, needle, start)
+        buffer_last_index_of_bytes(buf, needle, start, end)
     }
 }
 
@@ -357,6 +371,17 @@ pub extern "C" fn js_buffer_index_of_enc(
     start: i32,
     encoding: i32,
 ) -> i32 {
+    buffer_index_of_in(buf_ptr, needle, start, i32::MAX, encoding)
+}
+
+/// [`js_buffer_index_of_enc`] in the bytes before `end`.
+pub(crate) fn buffer_index_of_in(
+    buf_ptr: f64,
+    needle: f64,
+    start: i32,
+    end: i32,
+    encoding: i32,
+) -> i32 {
     let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *const BufferHeader;
     if buf.is_null() {
         return -1;
@@ -364,7 +389,7 @@ pub extern "C" fn js_buffer_index_of_enc(
     let needle_bits = needle.to_bits();
     let top16 = needle_bits >> 48;
     if let Some(bytes) = sso_needle_bytes(needle, encoding) {
-        return buffer_search(buf, &bytes, start, encoding, true, true);
+        return buffer_search(buf, &bytes, start, end, encoding, true, true);
     }
 
     // Buffer needle (POINTER_TAG-boxed or raw)
@@ -381,7 +406,7 @@ pub extern "C" fn js_buffer_index_of_enc(
             let needle =
                 super::bytes::bytes(crate::value::js_nanbox_pointer(raw_ptr as i64), scope)
                     .unwrap_or(&[]);
-            buffer_search(buf, needle, start, encoding, true, false)
+            buffer_search(buf, needle, start, end, encoding, true, false)
         });
     }
     // String needle (STRING_TAG-boxed)
@@ -393,7 +418,7 @@ pub extern "C" fn js_buffer_index_of_enc(
                 let data_ptr = (str_ptr as *const u8).add(std::mem::size_of::<StringHeader>());
                 let bytes = std::slice::from_raw_parts(data_ptr, len);
                 let decoded = super::from::buffer_string_bytes_for_encoding(bytes, encoding);
-                return buffer_search(buf, &decoded, start, encoding, true, true);
+                return buffer_search(buf, &decoded, start, end, encoding, true, true);
             }
         }
     }
@@ -405,7 +430,7 @@ pub extern "C" fn js_buffer_index_of_enc(
         return -1;
     };
     let byte = [byte_val as u8];
-    buffer_index_of_bytes(buf, &byte, start)
+    buffer_index_of_bytes(buf, &byte, start, end)
 }
 
 /// `buf.lastIndexOf(needle, start?)` where `needle` is a string, buffer,
@@ -416,7 +441,7 @@ pub extern "C" fn js_buffer_last_index_of(buf_ptr: f64, needle: f64, start: i32)
     let Some(bytes) = buffer_search_needle(buf, needle) else {
         return -1;
     };
-    buffer_last_index_of_bytes(buf, &bytes, start)
+    buffer_last_index_of_bytes(buf, &bytes, start, i32::MAX)
 }
 
 #[unsafe(no_mangle)]
@@ -426,13 +451,32 @@ pub extern "C" fn js_buffer_last_index_of_enc(
     start: i32,
     encoding: i32,
 ) -> i32 {
+    buffer_last_index_of_in(buf_ptr, needle, start, i32::MAX, encoding)
+}
+
+/// [`js_buffer_last_index_of_enc`] in the bytes before `end`.
+pub(crate) fn buffer_last_index_of_in(
+    buf_ptr: f64,
+    needle: f64,
+    start: i32,
+    end: i32,
+    encoding: i32,
+) -> i32 {
     let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *const BufferHeader;
     let Some(bytes) = buffer_search_needle_with_encoding(buf, needle, encoding) else {
         return -1;
     };
     let value = crate::value::JSValue::from_bits(needle.to_bits());
     let encoding = if value.is_number() { 0 } else { encoding };
-    buffer_search(buf, &bytes, start, encoding, false, value.is_any_string())
+    buffer_search(
+        buf,
+        &bytes,
+        start,
+        end,
+        encoding,
+        false,
+        value.is_any_string(),
+    )
 }
 
 /// `buf.includes(needle, start?)` — boolean i32.
@@ -535,11 +579,28 @@ mod tests {
         let buf = buffer_ptr(subject());
         // `len + start` lands past `len - needle.len()`; the window must not
         // run off the end of the data.
-        assert_eq!(buffer_last_index_of_bytes(buf, &[7, 8], -1), 0);
-        assert_eq!(buffer_last_index_of_bytes(buf, &[8, 7], -1), 1);
-        assert_eq!(buffer_last_index_of_bytes(buf, &[7, 8], -4), -1);
+        assert_eq!(buffer_last_index_of_bytes(buf, &[7, 8], -1, i32::MAX), 0);
+        assert_eq!(buffer_last_index_of_bytes(buf, &[8, 7], -1, i32::MAX), 1);
+        assert_eq!(buffer_last_index_of_bytes(buf, &[7, 8], -4, i32::MAX), -1);
         // An empty needle keeps Node's clamp-to-zero answer.
-        assert_eq!(buffer_last_index_of_bytes(buf, &[], -10), 0);
+        assert_eq!(buffer_last_index_of_bytes(buf, &[], -10, i32::MAX), 0);
+    }
+
+    #[test]
+    fn byte_search_stops_before_end() {
+        let _serialized = crate::array::test_serialize();
+        let buf = buffer_ptr(subject());
+        // `[7, 8, 7]`: an occurrence must end at or before `end`; `start`
+        // still resolves against the whole data.
+        assert_eq!(buffer_index_of_bytes(buf, &[7], 1, 2), -1);
+        assert_eq!(buffer_index_of_bytes(buf, &[7], 1, 3), 2);
+        assert_eq!(buffer_index_of_bytes(buf, &[8, 7], 0, 2), -1);
+        assert_eq!(buffer_index_of_bytes(buf, &[7], -1, 2), -1);
+        assert_eq!(buffer_index_of_bytes(buf, &[], 3, 1), 1);
+        assert_eq!(buffer_last_index_of_bytes(buf, &[7], 2, 2), 0);
+        assert_eq!(buffer_last_index_of_bytes(buf, &[7, 8], 2, 1), -1);
+        assert_eq!(buffer_last_index_of_bytes(buf, &[7], 2, 0), -1);
+        assert_eq!(buffer_last_index_of_bytes(buf, &[], 3, 2), 2);
     }
 
     #[test]
@@ -547,32 +608,46 @@ mod tests {
         // The unit `61 00` occurs at byte 1 (misaligned) and at byte 4.
         let data = [0x00, 0x61, 0x00, 0x62, 0x61, 0x00, 0x61];
         let a = [0x61, 0x00];
-        assert_eq!(utf16le_search(&data, &a, 0, true, false), 4);
-        assert_eq!(utf16le_search(&data, &a, 6, false, false), 4);
-        assert_eq!(utf16le_search(&data, &a, 3, false, false), -1);
-        assert_eq!(utf16le_search(&data, &[0x00, 0x62], 0, true, false), 2);
+        assert_eq!(utf16le_search(&data, &a, 0, i32::MAX, true, false), 4);
+        assert_eq!(utf16le_search(&data, &a, 6, i32::MAX, false, false), 4);
+        assert_eq!(utf16le_search(&data, &a, 3, i32::MAX, false, false), -1);
+        assert_eq!(
+            utf16le_search(&data, &[0x00, 0x62], 0, i32::MAX, true, false),
+            2
+        );
         // An odd forward offset rounds up for a string, down for a view.
-        assert_eq!(utf16le_search(&data, &[0x00, 0x62], 3, true, true), -1);
-        assert_eq!(utf16le_search(&data, &[0x00, 0x62], 3, true, false), 2);
+        assert_eq!(
+            utf16le_search(&data, &[0x00, 0x62], 3, i32::MAX, true, true),
+            -1
+        );
+        assert_eq!(
+            utf16le_search(&data, &[0x00, 0x62], 3, i32::MAX, true, false),
+            2
+        );
         // Odd trailing bytes take no part; a lone byte is no unit.
         assert_eq!(
-            utf16le_search(&data, &[0x61, 0x00, 0x77], 0, true, false),
+            utf16le_search(&data, &[0x61, 0x00, 0x77], 0, i32::MAX, true, false),
             4
         );
         assert_eq!(
-            utf16le_search(&data, &[0x00, 0x62, 0x77], 0, true, false),
+            utf16le_search(&data, &[0x00, 0x62, 0x77], 0, i32::MAX, true, false),
             2
         );
-        assert_eq!(utf16le_search(&data, &[0x61], 0, true, false), -1);
+        assert_eq!(utf16le_search(&data, &[0x61], 0, i32::MAX, true, false), -1);
         // A negative offset counts from the last whole unit for a string, from
         // the last byte for a view.
-        assert_eq!(utf16le_search(&data, &a, -2, true, true), 4);
-        assert_eq!(utf16le_search(&data, &a, -2, true, false), -1);
+        assert_eq!(utf16le_search(&data, &a, -2, i32::MAX, true, true), 4);
+        assert_eq!(utf16le_search(&data, &a, -2, i32::MAX, true, false), -1);
         // An empty needle answers the offset, clamped to whole units.
-        assert_eq!(utf16le_search(&data, &[], 3, true, false), 3);
-        assert_eq!(utf16le_search(&data, &[], 7, true, false), 6);
-        assert_eq!(utf16le_search(&[], &a, 0, false, false), -1);
-        assert_eq!(utf16le_search(&[], &[], -1, false, false), 0);
+        assert_eq!(utf16le_search(&data, &[], 3, i32::MAX, true, false), 3);
+        assert_eq!(utf16le_search(&data, &[], 7, i32::MAX, true, false), 6);
+        assert_eq!(utf16le_search(&[], &a, 0, i32::MAX, false, false), -1);
+        assert_eq!(utf16le_search(&[], &[], -1, i32::MAX, false, false), 0);
+        // `end` bounds the units searched and rounds down to a whole unit.
+        assert_eq!(utf16le_search(&data, &a, 0, 5, true, false), -1);
+        assert_eq!(utf16le_search(&data, &a, 0, 6, true, false), 4);
+        assert_eq!(utf16le_search(&data, &a, 6, 5, false, false), -1);
+        assert_eq!(utf16le_search(&data, &[], 6, 3, true, true), 2);
     }
 
     fn buffer_ptr(boxed: f64) -> *const BufferHeader {

@@ -174,6 +174,7 @@ pub use copy_bytes::js_buffer_copy_bytes_from;
 pub use copy_write::{js_buffer_copy, js_buffer_write, js_buffer_write_len};
 
 // ---- Re-exports: compare / search ----
+pub(crate) use cmp::{buffer_index_of_in, buffer_last_index_of_in};
 pub use cmp::{
     js_buffer_compare, js_buffer_compare_range, js_buffer_equals, js_buffer_includes,
     js_buffer_includes_enc, js_buffer_index_of, js_buffer_index_of_enc, js_buffer_last_index_of,
