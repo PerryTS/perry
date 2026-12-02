@@ -373,8 +373,12 @@ pub(crate) unsafe fn build_keys_source_array(
     let arr_handle = scope.root_raw_mut_ptr(arr);
     let mut arr = arr;
     for (j, key_bytes) in keys.iter().enumerate() {
+        // The atom minted above (a table probe, no allocation), else a
+        // string for a name no pool would give an atom.
         let (str_ptr, reloaded) = arr_handle.across_mut::<ArrayHeader, _>(|| {
-            crate::string::js_string_from_bytes(key_bytes.as_ptr(), key_bytes.len() as u32)
+            pool_atom_of(key_bytes).unwrap_or_else(|| {
+                crate::string::js_string_from_bytes(key_bytes.as_ptr(), key_bytes.len() as u32)
+            })
         });
         arr = reloaded;
         let bits = crate::value::STRING_TAG | (str_ptr as u64 & crate::value::POINTER_MASK);
@@ -408,14 +412,25 @@ pub(crate) unsafe fn build_keys_source_array(
 /// not UTF-8, and gets none). Nothing is held across the allocation; the
 /// atom table roots the atom.
 fn mint_pool_atom(name: &[u8]) {
+    pool_atom_of(name);
+}
+
+/// The pool atom of key literal `name` (minted on first use), `None` for a
+/// literal no pool gives one to.
+fn pool_atom_of(name: &[u8]) -> Option<*mut crate::StringHeader> {
     if name.is_empty()
         || name.len() > crate::string::INTERN_MAX_BYTE_LEN as usize
         || std::str::from_utf8(name).is_err()
     {
-        return;
+        return None;
     }
     let hash = super::key_bytes_hash(name.as_ptr(), name.len());
-    crate::string::js_string_pool_atom(name.as_ptr(), name.len() as u32, hash, 0);
+    Some(crate::string::js_string_pool_atom(
+        name.as_ptr(),
+        name.len() as u32,
+        hash,
+        0,
+    ))
 }
 
 /// Fast class instance allocator that takes a pre-built keys_array

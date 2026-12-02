@@ -1326,25 +1326,49 @@ pub(super) fn install_class_decl_prototype_method_field_at(
     let method_handle = scope.root_nanbox_f64(
         crate::object::native_module::class_prototype_method_value_at(class_id, name, at),
     );
-    let key_handle = scope.root_string_ptr(crate::string::js_string_from_bytes(
-        name.as_ptr(),
-        name.len() as u32,
-    ));
+    // A literal member name is program text in the image: its key is the
+    // name's atom, which the key-add would intern anyway. A computed name is
+    // a runtime string and stays one.
+    let literal_name = at.and_then(|index| {
+        super::declarations::class_declaration(class_id)?
+            .members()
+            .get(index as usize)?
+            .name_bytes()
+    });
+    let key_handle = scope.root_string_ptr(match literal_name {
+        Some(literal) => crate::string::static_key_atom(literal),
+        None => crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32),
+    });
     let method = method_handle.get_nanbox_f64();
+    let attrs = PropertyAttrs::new(true, false, true);
     proto_handle.with_mut_ptr::<ObjectHeader, _>(|proto| {
         key_handle.with_const_ptr::<crate::StringHeader, _>(|key| {
             // A ClassBody member defines an own property. It must not run an
             // inherited setter while this prototype is being initialized.
+            // The key is claimed carrying its ClassBody attributes before the
+            // value is stored: one key-add per method, where adding it
+            // default and then editing its entry copied the prototype's key
+            // list once per method.
             unsafe {
+                if crate::object::key_attrs::attrs_live_in_keys_for_install(proto as usize) {
+                    let _no_move = crate::gc::GcSuppressScope::new();
+                    crate::object::object_ops::ensure_key_in_keys_array_with_entry(
+                        proto,
+                        key,
+                        crate::object::key_attrs::attr_bits_to_entry(attrs.bits),
+                    );
+                }
                 crate::object::object_ops::define_property_force_store_value(proto, key, method)
             }
         })
     });
+    // The entry already says so on a claimed key (no rewrite); a key that was
+    // own before keeps its position and takes the attributes here.
     proto_handle.with_mut_ptr::<ObjectHeader, _>(|proto| {
         crate::object::descriptor_state::set_builtin_property_attrs_bytes(
             proto as usize,
             name,
-            PropertyAttrs::new(true, false, true),
+            attrs,
         )
     });
 }
@@ -1662,18 +1686,15 @@ pub(crate) fn class_decl_prototype_value_selected(class_id: u32) -> f64 {
     // probes on `gc-handoff/apps/shapes.ts` failed here).
     proto.with_mut_ptr::<ObjectHeader, _>(|p| link_decl_prototype_object(class_id, p));
 
-    let constructor_key = scope.root_string_ptr(crate::string::js_string_from_bytes(
-        b"constructor".as_ptr(),
-        "constructor".len() as u32,
-    ));
+    let constructor_key = scope.root_string_ptr(crate::string::static_key_atom(b"constructor"));
     let constructor = class_constructor_ref_value(class_id);
     proto.with_mut_ptr::<ObjectHeader, _>(|p| {
         constructor_key.with_const_ptr::<crate::StringHeader, _>(|key| {
-            define_builtin_data_property(
+            crate::object::descriptor_state::define_builtin_data_property_bytes(
                 p,
                 key,
                 constructor,
-                "constructor".to_string(),
+                b"constructor",
                 PropertyAttrs::new(true, false, true),
             );
         });
