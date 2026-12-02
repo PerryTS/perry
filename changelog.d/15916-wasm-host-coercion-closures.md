@@ -1,0 +1,1 @@
+`--target web`: `String(o)`, `` `${o}` ``, `"" + o` and `o.toString()` run a `toString`, `valueOf` or `Symbol.toPrimitive` defined on an object literal, in synchronous code and in async bodies, instead of throwing "Cannot convert object to primitive value".
