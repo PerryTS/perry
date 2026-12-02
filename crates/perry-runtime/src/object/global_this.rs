@@ -55,6 +55,8 @@ pub(crate) mod host_core_intrinsics;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_error_intrinsics;
 #[cfg(feature = "native-host-objects")]
+pub(crate) mod host_function_source;
+#[cfg(feature = "native-host-objects")]
 pub(crate) mod host_language_intrinsics;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_promise_intrinsics;

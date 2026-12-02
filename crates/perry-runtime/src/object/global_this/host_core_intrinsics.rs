@@ -402,6 +402,7 @@ pub extern "C" fn perry_host_function_intrinsic_new_v1(
                 },
                 1,
             ),
+            3 => ("toString", super::host_function_source::TO_STRING, 0),
             _ => crate::object::throw_object_type_error(b"Unknown native Function intrinsic"),
         };
         factory_function(name, info, length, false, function_proto)

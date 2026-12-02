@@ -131,9 +131,10 @@ pub extern "C" fn perry_host_function_is_native_intrinsic_v1(value: u64) -> bool
     if unsafe { (*closure).capture_count } != 0 {
         return false;
     }
-    if crate::closure::closure_info(closure)
-        .is_some_and(super::global_this::host_string_intrinsics::is_method_info)
-    {
+    if crate::closure::closure_info(closure).is_some_and(|info| {
+        std::ptr::eq(info, super::global_this::host_function_source::TO_STRING)
+            || super::global_this::host_string_intrinsics::is_method_info(info)
+    }) {
         return true;
     }
     #[cfg(feature = "regex-engine")]

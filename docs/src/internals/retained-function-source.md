@@ -35,6 +35,11 @@ Classes, raw method/accessor bodies, runtime source overrides and unloadable
 images keep their existing raw registration and ownership contracts. In
 particular, module initialization does not eagerly decode retained source.
 
+In a native browser realm, calls through the global `String` binding and through
+`Function.prototype.toString.call` can reach user code. The compiler retains
+source for values passed through these calls. The realm's own
+`Function.prototype.toString` reads the receiver's function or class record.
+
 ## Reflection census
 
 Set `PERRY_SOURCE_READ_COUNT=1` when running a program to report these counters
