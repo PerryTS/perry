@@ -520,7 +520,14 @@ pub unsafe extern "C" fn js_to_primitive(value: f64, hint: i32) -> f64 {
     // which does not route through `js_to_primitive`. This mirrors the Temporal
     // short-circuit above and avoids re-routing a hot, well-tested path.
     if crate::date::is_date_value(value) {
-        return value;
+        // A native realm's Date runs its realm @@toPrimitive below.
+        #[cfg(feature = "native-host-objects")]
+        let host_owned_date = crate::gc::host_active();
+        #[cfg(not(feature = "native-host-objects"))]
+        let host_owned_date = false;
+        if !host_owned_date {
+            return value;
+        }
     }
     let hint: &[u8] = match hint {
         1 => b"number",

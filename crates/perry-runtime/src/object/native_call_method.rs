@@ -1466,6 +1466,20 @@ unsafe fn native_call_method_tower_keyed(
                 Err(reason) => crate::exception::throw_open(reason),
             };
         }
+        if super::host_date_properties::owned(object()).is_some() {
+            let method = root_scope
+                .root_nanbox_f64(super::host_date_properties::property(object(), method_name));
+            let args = refreshed_args();
+            let _boundary = super::prototype_chain::UserCodeResolutionBoundary::enter();
+            return match super::host_global::invoke_function(
+                method.get_nanbox_f64(),
+                object(),
+                &args,
+            ) {
+                Ok(value) => value,
+                Err(reason) => crate::exception::throw_open(reason),
+            };
+        }
         if super::global_this::host_error_intrinsics::owned_error(object()).is_some() {
             let method = root_scope.root_nanbox_f64(
                 super::global_this::host_error_intrinsics::property(object(), method_name),

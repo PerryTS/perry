@@ -59,7 +59,7 @@ fn proxy_receiver_get(raw_addr: u64, key: *const crate::StringHeader) -> Option<
 
 /// A collection's named properties belong to its object/prototype graph, not
 /// its entry store. Reached only after the shape data probe declined (a Map,
-/// Set or byte cell has no ordinary layout word), before the legacy Map/Set
+/// Set, byte cell or native Date cell has no ordinary layout word), before the legacy Map/Set
 /// shortcuts of the generic read.
 #[cfg(feature = "native-host-objects")]
 #[cold]
@@ -80,6 +80,7 @@ fn native_collection_get_by_name(
                 receiver, key, receiver,
             )
         })
+        .or_else(|| crate::object::host_date_properties::get_property(receiver, key, receiver))
         .map(|value| JSValue::from_bits(value.to_bits()))
 }
 
