@@ -136,7 +136,7 @@ runtime_layout!(
     0x7f000018,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
-    [H_A, H_B => DEFINED]
+    [H_A, H_B => DEFINED, H_C => OPT]
 );
 
 runtime_layout!(
@@ -1360,3 +1360,5 @@ fn an_out_of_order_optional_fill_steps_to_the_fill_last_sibling() {
     }
     finish();
 }
+
+mod define_fill_last_tests;

@@ -1105,9 +1105,26 @@ pub(crate) unsafe fn private_element_set_on(
 /// semantics. In particular, inherited setters are bypassed and Proxy
 /// receivers observe `defineProperty`, not `set`.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_class_field_add(receiver: f64, key: f64, value: f64) -> f64 {
-    if unsafe { crate::object::layout_desc::family_define_field(receiver, key, value) } {
-        return family_holder_built(receiver, value);
+pub extern "C" fn js_class_field_add(mut receiver: f64, mut key: f64, mut value: f64) -> f64 {
+    use crate::object::layout_desc::{family_define_field, DefinedFill};
+    match unsafe { family_define_field(receiver, key, value) } {
+        DefinedFill::Filled => return family_holder_built(receiver, value),
+        DefinedFill::MoveLast { pos, slot } => {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let owner = scope.root_nanbox_f64(receiver);
+            let name = scope.root_nanbox_f64(key);
+            let field = scope.root_nanbox_f64(value);
+            let obj = (receiver.to_bits() & crate::value::POINTER_MASK) as *mut ObjectHeader;
+            let filled =
+                unsafe { crate::object::shapes::fill_last(obj, pos, slot, value.to_bits()) };
+            receiver = owner.get_nanbox_f64();
+            value = field.get_nanbox_f64();
+            if filled.is_ok() {
+                return family_holder_built(receiver, value);
+            }
+            key = name.get_nanbox_f64();
+        }
+        DefinedFill::Declined => {}
     }
     if unsafe { class_field_chain::try_define(receiver, key, value) } {
         return value;

@@ -22,12 +22,10 @@
 //! holes skipped. A store that fills a hole is an add of the key
 //! (`layout_desc::family_store`, `layout_desc::family_create`): it fills the
 //! slot in place only when no key after it in the sequence is present, so the
-//! key position is the insertion order. A plain fill with a later key present
-//! steps the object to the sibling key list that lists the filled key LAST,
-//! every key at its same storage slot (`shapes::fill_last`): the position
-//! again is the insertion order. A fill that step does not admit (and a
-//! definition, `layout_desc::prepare_hole_define`) first gives the object its
-//! overflow, which then orders it.
+//! key position is the insertion order. With a later key present, a fill
+//! matching the key's declared attributes can move the receiver to a sibling
+//! shape. Its list puts the filled key last and preserves every storage slot
+//! (`shapes::fill_last`). The overflow orders fills the sibling step declines.
 //!
 //! **Overflow.** Once an object has an ordered overflow table (§3.4), the
 //! table is the order and presence authority: `overflow::ensure` records a
