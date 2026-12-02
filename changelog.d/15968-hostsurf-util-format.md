@@ -1,0 +1,1 @@
+- host-surface manifests: new util_format effect; manifest members and the perry console share one formatting model in wpfacts.
