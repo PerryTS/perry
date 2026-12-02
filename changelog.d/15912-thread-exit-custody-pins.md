@@ -1,0 +1,1 @@
+Internal: the thread-exit custody gate matches the tree again (the arena block pin is re-audited, three counters it discharges itself lose their entries, the host and WebSocket code-address slots have verdicts, two `thread_local!` blocks are spelled so the scanner sees them as thread-local, and the wasm discard counter has a verdict).
