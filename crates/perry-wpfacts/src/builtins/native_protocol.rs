@@ -453,6 +453,26 @@ fn written_by(
                 && stored_key(t, k)
         })
     };
+    // PROCON8: a computed read of the global object reads each program key
+    // it may name as a named read of that key does (`global_shaped_read`
+    // takes every global field; ECMA-262 10.1.8.1 OrdinaryGet): under a key
+    // where the program installed its accessor (`note_native_accessor`,
+    // which names the key's field), that named read runs the getter with
+    // the receiver and takes what the key's writes stored, so an entry
+    // made of the program's accessor and plain writes (no value the solver
+    // does not name: not opaque, no unknown accessor) is no write the
+    // computed read misses. The entry alone decides: it is recorded before
+    // the install joins `Model::accessors`, and the replay it starts must
+    // see it as a read made after the install does.
+    let program_accessor = |t: Tok, k: Option<Atom>| {
+        field_carries_stores
+            && k.is_some_and(|k| {
+                super::program_global_key(m, t, k)
+                    && m.native_writes.get(&(t, Some(k))).is_some_and(|w| {
+                        !w.opaque && !w.accessor && !(w.getters.is_empty() && w.setters.is_empty())
+                    })
+            })
+    };
     let program_key = m.atom_index.get(crate::PROGRAM_GLOBAL_KEY).copied();
     let hit_d = |t: Tok, d: bool| {
         has_on(t, None, d)
@@ -467,7 +487,7 @@ fn written_by(
                     .range((t, None)..=(t, Some(Atom::MAX)))
                     .any(|(&(_, k), x)| x.absent && field_named(t, k) && lands(t, k, d)))
             || num.is_some_and(|n| has_on(t, Some(n), d))
-            || (any && any_on_d(t, &|k| !field_named(t, k), d))
+            || (any && any_on_d(t, &|k| !field_named(t, k) && !program_accessor(t, k), d))
             || (num_read && any_on_d(t, &|k| k.is_some_and(|k| m.numeric_atom(k)), d))
     };
     let hit = |t: Tok| hit_d(t, false);
@@ -803,7 +823,14 @@ pub enum WriteValue {
 /// accessor, and what the realm held stays for a read made before the
 /// definition.
 pub fn note_native_accessor(m: &mut Model, t: Tok, key: Option<Key>, f: Tok, setter: bool) {
-    let value = if matches!(key, Some(Key::Named(a)) if super::program_global_key(m, t, a)) {
+    let value = if let Some(Key::Named(a)) = key.filter(|k| {
+        matches!(k, Key::Named(a) if super::program_global_key(m, t, *a))
+    }) {
+        // PROCON8: the key's field, so a computed read of the global object
+        // that may name the key reads it by name (`global_field` replays the
+        // shaped reads made before; `written_by`'s `program_accessor`).
+        let g = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
+        global_field(m, g, a);
         WriteValue::Accessor
     } else {
         WriteValue::Opaque
