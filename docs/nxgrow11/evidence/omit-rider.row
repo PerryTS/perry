@@ -1,0 +1,8 @@
+body_reach.complete=true
+aborted=false widened=false
+field t.ts:Target.nxPayload definite=false post=1 top=true
+field t.ts:Target.nxChosen definite=false post=1 top=true
+body picked active=false
+site witness top=true receivers=["TOP", "fn:t.ts:picked", "t.ts:Payload"]
+site callableWitness top=true receivers=["TOP", "fn:t.ts:picked", "t.ts:Payload"]
+site siblingWitness top=true receivers=["TOP", "fn:t.ts:picked", "t.ts:Payload"]
