@@ -233,3 +233,21 @@ fn descriptor_follows_late_receiver_key_field_and_accessor() {
     m.solve();
     assert!(m.nodes[fields[2] as usize].pts.contains_tok(setter));
 }
+
+#[test]
+fn worker_descriptor_projects_only_matching_worker_births() {
+    use crate::model::{BuiltinNs, WK_TO_STRING_TAG};
+    for side in [false, true] {
+        let mut m = copy_solver_model();
+        m.worker_side = vec![false, side];
+        let global = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
+        let own = Key::Named(m.atom("self"));
+        let symbol = Key::Named(m.atom(WK_TO_STRING_TAG));
+        for (key, expected) in [(own, side), (symbol, false)] {
+            let dst = m.node_l("descriptor value");
+            crate::builtins::descriptor_birth_values(&mut m, global, key, dst);
+            m.solve();
+            assert_eq!(m.nodes[dst as usize].pts.contains_tok(global), expected);
+        }
+    }
+}
