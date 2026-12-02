@@ -2766,8 +2766,8 @@ const __memDispatch = {
   },
   string_split: (str, delim) => String(str).split(String(delim)),
   string_fromCharCode: (code) => String.fromCharCode(code),
-  string_padStart: (str, len, fill) => String(str).padStart(len, String(fill)),
-  string_padEnd: (str, len, fill) => String(str).padEnd(len, String(fill)),
+  string_padStart: (str, len, fill) => String(str).padStart(len, fill),
+  string_padEnd: (str, len, fill) => String(str).padEnd(len, fill),
   string_repeat: (str, count) => String(str).repeat(count),
   string_match: (str, regex) => {
     const s = String(str);
