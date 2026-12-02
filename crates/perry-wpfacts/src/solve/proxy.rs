@@ -336,6 +336,7 @@ impl Model {
         );
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: true,
             spread_pos: None,
             this: ThisArg::Node(h),
@@ -776,6 +777,7 @@ impl Model {
         self.add_prim(arg, prim::ALL);
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
             this: ThisArg::Tok(t),
@@ -823,6 +825,7 @@ impl Model {
         self.add_prim(arg, prim::ALL);
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
             this: ThisArg::Tok(t),
@@ -1372,6 +1375,7 @@ impl Model {
         self.add_prim(arg, prim::ALL);
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
             this: ThisArg::Tok(t),
@@ -1511,6 +1515,7 @@ impl Model {
         let c = self.calls[call as usize].clone();
         let call2 = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: c.first_arg_fixed,
             spread_pos: c.spread_pos,
             this,

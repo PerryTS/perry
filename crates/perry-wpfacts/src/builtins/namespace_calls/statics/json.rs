@@ -64,6 +64,7 @@ pub(super) fn json_parse(m: &mut Model, call: CallId) {
                 hi as u32,
                 rv,
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this: ThisArg::Tok(holder),

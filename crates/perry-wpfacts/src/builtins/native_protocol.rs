@@ -1557,6 +1557,7 @@ pub(super) fn answer_stored(m: &mut Model, np: Tok, a: Atom, miss: NativeMiss) -
                 (crate::summary::MK_WRITTEN_PRIM, a, p as u32),
                 Some(w),
                 crate::model::CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this: crate::model::ThisArg::Node(this),
@@ -2591,6 +2592,7 @@ pub(crate) fn event_emitter_method(
                 0,
                 fl,
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this: listener_this,
