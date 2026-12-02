@@ -194,3 +194,25 @@ console.log("block", typeof KK.__perry_static_init_0, Object.prototype.hasOwnPro
         "block undefined false 2"
     );
 }
+
+// An arrow in a static method or static block takes the method's `this`: the class it
+// was called on.
+#[test]
+fn an_arrow_in_a_static_method_takes_its_class_as_this() {
+    assert_eq!(
+        run_web_source(
+            r#"
+class A {
+  static tag = "A";
+  static same(x: number) { const f = () => this === A; return f(); }
+  static read() { const f = () => this.tag; return f(); }
+  static nested() { const g = () => () => this.tag; return g()(); }
+}
+class B extends A { static tag = "B"; }
+class D { static tag = "D"; static { const g = () => this.tag; console.log("block", g()); } }
+console.log(A.same(1), A.read(), A.nested(), B.same(1), B.read());
+"#
+        ),
+        "block D\ntrue A A false B"
+    );
+}
