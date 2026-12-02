@@ -271,6 +271,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::Objects { .. }
         | Cons::NotNullish { .. }
         | Cons::NotBuffer { .. }
+        | Cons::StackOverride { .. }
         | Cons::NotObjectProto { .. }
         | Cons::NotError { .. }
         | Cons::NotRegExp { .. }
@@ -303,6 +304,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         Cons::DefineAll { .. }
         | Cons::DefineDesc { .. }
         | Cons::AddsKeys
+        | Cons::CaptureStack { .. }
         | Cons::AnnexBDefine { .. }
         | Cons::UnnamedSet { .. } => Reject(R2Write(c.kind_name().into())),
         Cons::ClassBindingGet { .. } | Cons::ClassBindingSet { .. } => Allowed,
@@ -438,6 +440,7 @@ fn array_use(c: &Cons, m: &Model) -> Use {
         | Cons::Objects { .. }
         | Cons::NotNullish { .. }
         | Cons::NotBuffer { .. }
+        | Cons::StackOverride { .. }
         | Cons::NotObjectProto { .. }
         | Cons::NotError { .. }
         | Cons::NotRegExp { .. }
@@ -1379,6 +1382,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                                     | Cons::Objects { .. }
                                     | Cons::NotNullish { .. }
                                     | Cons::NotBuffer { .. }
+                                    | Cons::StackOverride { .. }
                                     | Cons::NotObjectProto { .. }
                                     | Cons::NotError { .. }
                                     | Cons::NotRegExp { .. }
@@ -1953,6 +1957,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::Objects { .. }
                 | Cons::NotNullish { .. }
                 | Cons::NotBuffer { .. }
+                | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
                 | Cons::NotError { .. }
                 | Cons::NotRegExp { .. }
@@ -1982,6 +1987,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::DefineDesc { .. }
                 | Cons::AddsKeys
                 | Cons::ProtoFrom { .. }
+                | Cons::CaptureStack { .. }
                 | Cons::AnnexBDefine { .. }
                 | Cons::IndexHole
                 | Cons::IndexHoleIn { .. }

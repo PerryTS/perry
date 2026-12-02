@@ -1300,6 +1300,9 @@ impl Model {
         // beyond any contract too (DECISIONS 203), its contract functions
         // included (`escape`).
         let reason = self.beyond_contract(reason);
+        if matches!(self.toks[t as usize], TokKind::BuiltinFn(Native::StackGetter(_))) {
+            builtins::stack_hook_escape(self, reason);
+        }
         self.mark_escape_why(t, &|m: &Self| match m
             .diagnostic
             .as_ref()

@@ -591,3 +591,44 @@ fn descriptor_data_preserves_explicit_undefined() {
         const d = Object.getOwnPropertyDescriptor(globalThis, key);",
         &["a.ts:V", "primitive:undefined (TypeError)"]);
 }
+
+#[test]
+fn keysym_capture_stack_preserves_unrelated_global_bindings() {
+    global_reads_proven("Error.captureStackTrace(globalThis);");
+}
+
+
+#[test]
+fn capture_stack_locked_ordinary_replacement_includes_formatter_value() {
+    let src = "class V { x = 1 } class W { x = 2 }
+        const t: any = {};
+        Object.defineProperty(t, 'stack', { value: new V(), writable: false, configurable: false });
+        Error.prepareStackTrace = function () { return new W(); };
+        try { Error.captureStackTrace(t); } catch (e) {}
+        function use() { console.log(t.stack.x); } use();";
+    let r = reads(&facts(src), src, "x");
+    assert_eq!(r.len(), 1, "{r:?}");
+    assert!(r[0].1.iter().any(|name| name.ends_with("a.ts:W")), "{r:?}");
+}
+
+#[test]
+fn capture_stack_ordinary_descriptor_does_not_format_until_read() {
+    check_seen("const t = {};
+        Error.prepareStackTrace = function () { seen = new W(); return 1; };
+        Error.captureStackTrace(t); Object.getOwnPropertyDescriptor(t, 'stack');", false);
+}
+
+#[test]
+fn capture_stack_ordinary_getter_uses_its_call_receiver() {
+    check_seen("const t = {}; const alternate = { slot: new W() };
+        Error.prepareStackTrace = function(receiver, frames) { return receiver.slot; };
+        Error.captureStackTrace(t);
+        const d = Object.getOwnPropertyDescriptor(t, 'stack'); seen = d.get.call(alternate);", true);
+}
+
+#[test]
+fn capture_stack_error_subclass_reaches_formatter() {
+    check_seen("class E extends Error {}
+        Error.prepareStackTrace = function () { seen = new W(); return 1; };
+        const e = new E(m); console.log(e.stack);", true);
+}

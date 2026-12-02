@@ -410,6 +410,10 @@ pub use crate::builtins::Family;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Native {
     Any,
+    /// The lazy getter closure allocated at a capture site.
+    StackGetter(CallId),
+    /// Permanent closure, indexed by its body in the derived frame table.
+    StackFrameMethod(usize),
     /// `holder`: for a closure native whose declaration reads its own
     /// internal slots (`islot(callee, self)`), the object whose
     /// declaration installed this value (one value per holder, as the

@@ -46,6 +46,13 @@ pub fn prim_plain_key(m: &mut Model, prim: u16, call: CallId) {
 
 pub fn tok_store(m: &mut Model, t: Tok, _key: Key, src: NodeId) {
     crate::family_reach::tok(m, t, _key);
+    // This exact slot is read by the two runtime stack getters. Other
+    // units or unseen modules may call them outside the current solve.
+    if !m.foreign_code() && matches!(m.toks[t as usize], TokKind::Builtin(BuiltinNs::Error))
+        && matches!(_key, Key::Named(a) if m.atoms[a as usize] == "prepareStackTrace")
+    {
+        return;
+    }
     // R-GLOBAL-NAME: a named global the runtime never reads by name is the
     // program's own property of the global object (its field, written by
     // the store); no E20 sink. The self keys (`globalThis`, `global`) are

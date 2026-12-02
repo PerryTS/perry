@@ -661,32 +661,11 @@ pub(in crate::builtins) fn ns_method_inner(
             BuiltinNs::Error | BuiltinNs::NativeError(_) | BuiltinNs::AggregateError,
             "captureStackTrace",
         ) => {
-            // E21: a writer of `stack` on the target. The runtime installs a
-            // lazy `stack` GETTER (`install_lazy_stack_accessor`), an
-            // accessor definition like `defineProperty` (E5): the slot no
-            // longer holds the value, so the target is HARD.
-            if let Some(o) = arg(m, call, 0) {
-                let r = m.reason("E21 Error.captureStackTrace installs a stack accessor");
-                m.cons(
-                    o,
-                    Cons::Hard {
-                        kind: Hard::E5DefineProperty,
-                        reason: r,
-                    },
-                );
-                let a = m.atom("stack");
-                let s = m.node_l("stack");
-                m.add_prim(s, prim::STR);
-                let site = m.anon_post_site("Error.captureStackTrace");
-                m.cons(
-                    o,
-                    Cons::Store {
-                        key: Key::Named(a),
-                        src: s,
-                        site,
-                        region: m.thrown,
-                    },
-                );
+            if let Some(target) = arg(m, call, 0) {
+                m.cons(target, Cons::CaptureStack { call });
+            } else {
+                let err = m.runtime_error();
+                m.add_tok(m.calls[call as usize].region, err);
             }
             ret_prim(m, call, prim::UNDEF);
         }
