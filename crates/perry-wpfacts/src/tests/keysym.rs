@@ -527,7 +527,10 @@ fn check_descriptor_data(src: &str, expected: &[&str]) {
     assert_eq!(sites.len(), 1);
     let site = sites[0];
     assert!(!site.top, "{:?}", site.verdict);
-    assert_eq!(site.receivers.len(), expected.len(), "{:?}", site.receivers);
+    // FromPropertyDescriptor represents data and accessor descriptors in
+    // the same box. Reading its value may also take the undefined arm.
+    assert!(site.receivers.iter().all(|r| r == "primitive:undefined (TypeError)"
+        || expected.iter().any(|suffix| r.ends_with(suffix))), "{:?}", site.receivers);
     for suffix in expected {
         assert!(site.receivers.iter().any(|r| r.ends_with(suffix)), "{:?}", site.receivers);
     }
@@ -568,4 +571,23 @@ fn require_coercion_member_observes_program_write() {
         req[Symbol.toPrimitive] = function() { seen = new W(); return 'ok'; };
         const target = {};
         Object.getOwnPropertyDescriptor(target, req);", true);
+}
+
+#[test]
+fn require_object_tag_member_tracks_own_write() {
+    let source = "import { createRequire } from 'node:module';
+        const req: any = createRequire('/a.js');";
+    let query = "const f = req[Symbol.toStringTag]; if (f) f();";
+    check_seen(&format!("{source} {query}"), false);
+    check_seen(&format!("{source}
+        req[Symbol.toStringTag] = function() {{ seen = new W(); }};
+        {query}"), true);
+}
+
+#[test]
+fn descriptor_data_preserves_explicit_undefined() {
+    check_descriptor_data("const key = Symbol.for('descriptor');
+        Object.defineProperty(globalThis, key, {value: Date.now() ? new V() : undefined});
+        const d = Object.getOwnPropertyDescriptor(globalThis, key);",
+        &["a.ts:V", "primitive:undefined (TypeError)"]);
 }
