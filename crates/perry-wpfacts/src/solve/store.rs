@@ -825,7 +825,7 @@ impl Model {
         if builtins::global_object(self, t) && !self.own_define_site(site) {
             let origin = self.store_recv.unwrap_or(t);
             let region = self.store_region.unwrap_or(self.thrown);
-            self.global_symbol_access(origin, t, key, ChainAct::Store(src, region));
+            self.symbol_access(origin, t, key, ChainAct::Store(src, region));
         }
         // GLOBK G2: a store on the global object under a String key the
         // solver cannot name (a nonzero key shape never names a symbol;

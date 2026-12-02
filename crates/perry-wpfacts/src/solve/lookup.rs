@@ -65,7 +65,7 @@ impl Model {
         )) {
             return;
         }
-        self.global_symbol_access(origin, t, key, ChainAct::Load(dst, self.thrown));
+        self.symbol_access(origin, t, key, ChainAct::Load(dst, self.thrown));
         self.mark_use(t, crate::model::MARK_READ);
         // A class private field on an object this unit does not own: what
         // the class's code stored (`private_field`).
@@ -575,8 +575,8 @@ impl Model {
     /// may be defined under walk the chain per receiver; computed keys
     /// visit, through the prototype closure, only holders with accessors.
     pub(crate) fn accessor_walk(&mut self, origin: Tok, t: Tok, key: Key, act: ChainAct) {
-        self.global_symbol_access(origin, t, key, act);
-        if self.global_symbol_descriptor.is_some() {
+        self.symbol_access(origin, t, key, act);
+        if !self.symbol_descriptors.is_empty() {
             if let Key::Named(a) = key {
                 if !self.accessor_atoms.contains(&a) && self.overlaps_global_symbol(key) {
                     self.add_accessor_atom(a);

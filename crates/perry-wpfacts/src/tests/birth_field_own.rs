@@ -191,12 +191,13 @@ fn proxy_symbol_descriptor_replays_when_target_becomes_callable() {
         m.cons(n, c);
     }
     m.solve();
-    assert!(m.global_symbol_descriptor.is_none(), "non-callable setter installed");
+    assert!(m.symbol_descriptors.is_empty(), "non-callable setter installed");
     let target = m.proxies[p as usize].target;
     let callable = m.tok(TokKind::Builtin(BuiltinNs::Object));
     m.add_tok(target, callable);
     m.solve();
-    let (_, setters) = m.global_symbol_descriptor.expect("late Symbol setter");
+    let global = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
+    let &(_, setters) = m.symbol_descriptors.get(&global).expect("late Symbol setter");
     assert_eq!(m.nodes[setters as usize].pts.to_sorted(), vec![px]);
 }
 

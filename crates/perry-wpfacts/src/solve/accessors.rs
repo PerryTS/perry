@@ -489,6 +489,7 @@ impl Model {
     /// results leave through their contracts. An accessor installed on `t`
     /// later joins (`accessor_installed`).
     pub(crate) fn leave_walk(&mut self, t: Tok, dst: NodeId) {
+        self.symbol_access(t, t, Key::any(), ChainAct::Load(dst, self.thrown));
         let seen = self.leave_loads.insert(t, dst).is_some();
         if !self.needs_accessor_walk(Key::any()) {
             return;
