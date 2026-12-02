@@ -360,10 +360,9 @@ pub(crate) fn to_number(value: &RuntimeHandle<'_>) -> Result<f64, EngineError> {
 
 fn to_primitive(value: &RuntimeHandle<'_>, string_hint: bool) -> Result<f64, EngineError> {
     use super::perex_replace::callable;
-    use super::perex_replace_storage::{call, List};
+    use super::perex_replace_storage::call_values;
     let scope = RuntimeHandleScope::new();
     let method = scope.root_nanbox_f64(get_symbol(value, "toPrimitive")?);
-    let mut budget = Budget::new(api::WORK);
     let memory = MemoryBudget::new(api::SCRATCH_BYTES);
     if !matches!(
         method.get_nanbox_f64().to_bits(),
@@ -372,11 +371,9 @@ fn to_primitive(value: &RuntimeHandle<'_>, string_hint: bool) -> Result<f64, Eng
         if !callable(&method)? {
             return Err(EngineError::Type("Symbol.toPrimitive is not callable"));
         }
-        let mut args = List::new(&scope)?;
         let name = if string_hint { b"string" } else { b"number" };
         let hint = api::caught(|| crate::string::js_string_from_bytes(name.as_ptr(), 6))?;
-        args.push(js_nanbox_string(hint as i64), &mut budget)?;
-        let result = call(&method, value, &args, &memory)?;
+        let result = call_values(&method, value, &[js_nanbox_string(hint as i64)], &memory)?;
         if semantic_object(result) {
             return Err(EngineError::Type(
                 "Cannot convert object to primitive value",
@@ -384,7 +381,6 @@ fn to_primitive(value: &RuntimeHandle<'_>, string_hint: bool) -> Result<f64, Eng
         }
         return Ok(result);
     }
-    let args = List::new(&scope)?;
     let order = if string_hint {
         [b"toString".as_slice(), b"valueOf"]
     } else {
@@ -394,7 +390,7 @@ fn to_primitive(value: &RuntimeHandle<'_>, string_hint: bool) -> Result<f64, Eng
         let local = RuntimeHandleScope::new();
         let method = local.root_nanbox_f64(get(value, name)?);
         if callable(&method)? {
-            let result = call(&method, value, &args, &memory)?;
+            let result = call_values(&method, value, &[], &memory)?;
             if !semantic_object(result) {
                 return Ok(result);
             }

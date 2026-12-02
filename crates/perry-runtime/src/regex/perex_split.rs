@@ -8,7 +8,7 @@ use super::perex_output::Output;
 use super::perex_owner::GcProgram;
 use super::perex_owner::HeapSubject;
 use super::perex_replace::{callable, index_property};
-use super::perex_replace_storage::{boxed, call, length, text, List, Units};
+use super::perex_replace_storage::{boxed, call_values, length, text, List, Units};
 use super::perex_runtime::{self as host, CaptureMode, EngineError};
 use super::perex_strings::SpanCopies;
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
@@ -489,7 +489,6 @@ pub(crate) fn string(receiver: f64, separator: f64, limit_value: f64) -> Result<
     let receiver = scope.root_nanbox_f64(receiver);
     let separator = scope.root_nanbox_f64(separator);
     let limit_value = scope.root_nanbox_f64(limit_value);
-    let mut budget = Budget::new(api::WORK);
     let memory = MemoryBudget::new(api::SCRATCH_BYTES);
     if crate::object::regex_read_sites::builtin_behavior(separator.get_nanbox_f64()) {
         // `Get(separator, @@split)` would reach the builtin without running
@@ -506,10 +505,8 @@ pub(crate) fn string(receiver: f64, separator: f64, limit_value: f64) -> Result<
             if !callable(&method)? {
                 return Err(EngineError::Type("Symbol.split is not callable"));
             }
-            let mut args = List::new(&scope)?;
-            args.push(receiver.get_nanbox_f64(), &mut budget)?;
-            args.push(limit_value.get_nanbox_f64(), &mut budget)?;
-            return call(&method, &separator, &args, &memory);
+            let args = [receiver.get_nanbox_f64(), limit_value.get_nanbox_f64()];
+            return call_values(&method, &separator, &args, &memory);
         }
     }
     // No `@@split`, so the plain string algorithm applies and the engine has
