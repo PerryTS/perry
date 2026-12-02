@@ -389,6 +389,25 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
             )
             .expect("Native collection dynamic property route");
         }
+        if crate::object::host_date_properties::owned(obj_value).is_some() {
+            assert!(!property_name_ptr.is_null() || property_name_len == 0);
+            let name = if property_name_len == 0 {
+                &[][..]
+            } else {
+                std::slice::from_raw_parts(property_name_ptr.cast::<u8>(), property_name_len)
+            };
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let object = scope.root_nanbox_f64(obj_value);
+            let key = scope.root_nanbox_f64(crate::value::js_nanbox_string(
+                crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32) as i64,
+            ));
+            return crate::object::host_date_properties::get_property(
+                object.get_nanbox_f64(),
+                key.get_nanbox_f64(),
+                object.get_nanbox_f64(),
+            )
+            .expect("native Date dynamic Get");
+        }
         if crate::object::global_this::host_error_intrinsics::owned_error(obj_value).is_some() {
             assert!(!property_name_ptr.is_null() || property_name_len == 0);
             let name = if property_name_len == 0 {

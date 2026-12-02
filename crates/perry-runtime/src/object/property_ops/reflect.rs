@@ -106,6 +106,11 @@ fn reflect_get_key<const CANONICAL: bool>(
             return value;
         }
         if let Some(value) =
+            crate::object::host_date_properties::get_property(target, property_key, recv)
+        {
+            return value;
+        }
+        if let Some(value) =
             crate::object::global_this::host_error_intrinsics::get_property(target, property_key, recv)
         {
             return value;
