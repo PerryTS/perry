@@ -552,15 +552,7 @@ pub extern "C" fn js_string_from_char_code_array(value: f64) -> *mut StringHeade
         let code = crate::array::js_array_get_f64(arr.get_raw_const_ptr(), i as u32);
         cps.push(fromcharcode_arg_to_uint16(code) as u32);
     }
-    let (out, has_lone_surrogate) = encode_code_points_wtf8(&cps);
-    let units = cps.iter().map(|&cp| if cp > 0xffff { 2 } else { 1 }).sum();
-    let flags = STRING_FLAG_WTF8_VALIDATED
-        | if has_lone_surrogate {
-            STRING_FLAG_HAS_LONE_SURROGATES
-        } else {
-            0
-        };
-    js_string_from_bytes_known_utf16(out.as_ptr(), out.len() as u32, units, flags)
+    string_from_code_points(&cps)
 }
 
 /// Throw `RangeError: Invalid code point <n>` for `String.fromCodePoint`,
@@ -643,7 +635,12 @@ pub fn js_string_from_code_point_array(value: f64) -> *mut StringHeader {
         let code = crate::array::js_array_get_f64(arr.get_raw_const_ptr(), i as u32);
         cps.push(code_point_arg_to_u32(code));
     }
-    let (out, has_lone_surrogate) = encode_code_points_wtf8(&cps);
+    string_from_code_points(&cps)
+}
+
+/// The string of the code points `cps` (WTF-8, lone surrogates flagged).
+fn string_from_code_points(cps: &[u32]) -> *mut StringHeader {
+    let (out, has_lone_surrogate) = encode_code_points_wtf8(cps);
     let units = cps.iter().map(|&cp| if cp > 0xffff { 2 } else { 1 }).sum();
     let flags = STRING_FLAG_WTF8_VALIDATED
         | if has_lone_surrogate {
@@ -652,6 +649,43 @@ pub fn js_string_from_code_point_array(value: f64) -> *mut StringHeader {
             0
         };
     js_string_from_bytes_known_utf16(out.as_ptr(), out.len() as u32, units, flags)
+}
+
+/// `String.fromCharCode(...units)` over the call's own argument values (a
+/// native-arguments body). Number units convert without running code; any
+/// other may run `valueOf` and collect, so then the values are rooted first
+/// and each is read from its handle in order.
+pub(crate) fn js_string_from_char_code_values(args: &[f64]) -> *mut StringHeader {
+    let mut cps: Vec<u32> = Vec::with_capacity(args.len());
+    if args
+        .iter()
+        .all(|value| crate::value::JSValue::from_bits(value.to_bits()).is_number())
+    {
+        cps.extend(args.iter().map(|&value| u32::from(to_uint16(value))));
+    } else {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let roots = scope.root_nanbox_f64_slice(args);
+        cps.extend(
+            roots
+                .iter()
+                .map(|root| u32::from(fromcharcode_arg_to_uint16(root.get_nanbox_f64()))),
+        );
+    }
+    string_from_code_points(&cps)
+}
+
+/// `String.fromCodePoint(...points)` over the call's own argument values (a
+/// native-arguments body). Nothing runs code or collects before the result
+/// string is allocated from the collected code points.
+pub(crate) fn js_string_from_code_point_values(args: &[f64]) -> *mut StringHeader {
+    let mut cps: Vec<u32> = Vec::with_capacity(args.len());
+    for &code in args {
+        if !code.is_finite() || code.fract() != 0.0 || code < 0.0 || code > 0x10FFFF as f64 {
+            throw_invalid_code_point(code);
+        }
+        cps.push(code as u32);
+    }
+    string_from_code_points(&cps)
 }
 
 /// String.prototype.at(index) — supports negative indices.
