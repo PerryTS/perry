@@ -399,13 +399,21 @@ impl WasmModuleEmitter {
                 )
             }
             Expr::GlobalSet(_, val) => self.emit_js_expr(val, locals),
+            // `+` is the WASM arm's bridge, which runs a conversion method that is a Perry
+            // closure.
+            Expr::Binary {
+                op: BinaryOp::Add,
+                left,
+                right,
+                ..
+            } => self.emit_js_bridge_call("js_add", &[left, right], locals),
             Expr::Binary {
                 op, left, right, ..
             } => {
                 let l = self.emit_js_expr(left, locals);
                 let r = self.emit_js_expr(right, locals);
-                // The operator runs on the decoded JS values, which applies ToNumber (or
-                // string concatenation for `+`) as the sync path does.
+                // The operator runs on the decoded JS values, which applies ToNumber as the
+                // sync path does.
                 let js_op = match op {
                     BinaryOp::Add => "+",
                     BinaryOp::Sub => "-",
@@ -1153,13 +1161,10 @@ impl WasmModuleEmitter {
                 let val = self.emit_js_expr(value, locals);
                 format!("fromJsValue(toJsValue({}).push(toJsValue({})))", arr, val)
             }
-            Expr::StringCoerce(val) => {
-                let v = self.emit_js_expr(val, locals);
-                format!("fromJsValue(String(toJsValue({})))", v)
-            }
+            // The WASM arms' bridges, which run a conversion method that is a Perry closure.
+            Expr::StringCoerce(val) => self.emit_js_bridge_call("jsvalue_to_string", &[val], locals),
             Expr::TemplateStringCoerce(val) => {
-                let v = self.emit_js_expr(val, locals);
-                format!("fromJsValue(`${{toJsValue({})}}`)", v)
+                self.emit_js_bridge_call("jsvalue_to_template_string", &[val], locals)
             }
             Expr::ObjectCoerce(val) => {
                 let v = self.emit_js_expr(val, locals);

@@ -2383,7 +2383,7 @@ const __memDispatch = {
 
   // String core — args are already decoded JS values via __bitsToJsValue
   string_concat: (a, b) => String(a) + String(b),
-  js_add: (a, b) => a + b,
+  js_add: (a, b) => __hostKey(a) + __hostKey(b),
   string_eq: (a, b) => a === b ? 1 : 0,
   string_len: (val) => {
     if (typeof val === 'string') return val.length;
@@ -2393,8 +2393,8 @@ const __memDispatch = {
     if (typeof val === 'function' || __isPerryClosure(val)) return val.length;
     return 0;
   },
-  jsvalue_to_string: (val) => String(val),
-  jsvalue_to_template_string: (val) => `${val}`,
+  jsvalue_to_string: (val) => String(__hostKey(val)),
+  jsvalue_to_template_string: (val) => `${__hostKey(val)}`,
   is_truthy: (val) => {
     if (val === false || val === null || val === undefined || val === 0 || val === '') return 0;
     if (Number.isNaN(val)) return 0;
@@ -6764,8 +6764,9 @@ function __hostDescriptors(props) {
   return descs;
 }
 
-// A property key the host converts itself. Perry closures are not callable by the host,
-// so an object key is handed over as a view whose conversion methods run them.
+// A value the host converts itself: a property key, or an operand of `String()`, a template
+// or `+`. Perry closures are not callable by the host, so an object is handed over as a
+// view whose conversion methods run them.
 function __hostKey(key) {
   if (!__holdsProperties(key)) return key;
   const method = (name) => {
