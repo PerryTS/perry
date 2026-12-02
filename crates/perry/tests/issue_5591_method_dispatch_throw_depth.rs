@@ -1,23 +1,17 @@
 //! Regression test for #5591: the `js_native_call_method` recursion-depth
 //! guard leaked across thrown-and-caught exceptions.
 //!
-//! Method dispatch is wrapped in a RAII `CallMethodDepthGuard` (a stack-overflow
-//! backstop for circular module init). Perry's exceptions unwind with
-//! `setjmp`/`longjmp`, which does NOT run Rust `Drop`s — so every exception
-//! thrown from inside a method call and caught by an outer `try` skipped the
-//! guard's decrement, leaking one count per throw/catch. After
-//! `MAX_CALL_METHOD_DEPTH` (512) such cycles the guard tripped *permanently* and
-//! every subsequent method call returned the empty null-object fallback instead
-//! of dispatching — so a method that should throw (or compute) silently no-op'd.
+//! Method dispatch was wrapped in a RAII `CallMethodDepthGuard` (a recursion
+//! cap of 512 that returned a shared empty object). Perry's exceptions unwind
+//! without running Rust `Drop`s, so every exception thrown inside a method
+//! call and caught by an outer `try` leaked one level; after 512 such cycles
+//! every later method call returned that object instead of dispatching. This
+//! surfaced in test262's `%TypedArray%.prototype.{every,some}`
+//! callbackfn-not-callable cases.
 //!
-//! This surfaced in test262's `%TypedArray%.prototype.{every,some}`
-//! callbackfn-not-callable cases: each runs ~11 `assert.throws` cycles per typed
-//! array across every constructor, blowing past 512 cumulative throws mid-suite,
-//! after which the next non-callable `every(NaN)` stopped throwing.
-//!
-//! The fix snapshots the dispatch depth at each `try` (`js_try_push`) and
-//! restores it on the `longjmp` unwind (`js_throw`), mirroring the existing
-//! shadow-stack / async-context restore. This test pins that a long
+//! The cap is gone: dispatch performs Get and Call at any depth, and runaway
+//! recursion throws `RangeError` from the compiled body prologue
+//! (`perry_runtime::stack_guard`). This test still pins that a long
 //! throw-and-catch loop through method dispatch leaves dispatch fully working.
 
 use std::path::PathBuf;
@@ -38,7 +32,7 @@ fn method_dispatch_survives_many_caught_throws() {
         r#"
 const u = new Uint8Array([10, 20]);
 
-// Throw-and-catch through method dispatch far more than MAX_CALL_METHOD_DEPTH
+// Throw-and-catch through method dispatch far more than the old depth cap
 // (512) times. Each `.every(NaN)` must throw a TypeError (NaN is not callable);
 // with the pre-fix depth leak the throws stopped firing partway through.
 let caught = 0;

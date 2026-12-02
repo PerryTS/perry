@@ -783,18 +783,11 @@ pub(crate) mod read_stub;
 pub(crate) use keys_lookup::*;
 
 pub(crate) mod array_tail_transition;
-mod call_method_depth;
-#[cfg(test)]
-pub(crate) use call_method_depth::call_method_depth;
-#[cfg(test)]
-pub(crate) use call_method_depth::test_enter_catch_method;
 #[cfg(test)]
 mod a1_death_tests;
 pub(crate) mod header;
 pub(crate) use header::*;
 mod meta_accessors;
-use call_method_depth::CallMethodDepthGuard;
-pub(crate) use call_method_depth::{call_method_depth_check_marks, call_method_depth_unwind_to};
 pub(crate) use meta_accessors::*;
 
 /// Fast direct-mapped inline cache for class shape keys arrays.
@@ -2008,9 +2001,6 @@ mod address_free_slots_tests;
 pub(crate) mod property_ops;
 
 pub(crate) mod url_layout;
-
-#[cfg(any(test, target_os = "wasi"))]
-pub(crate) use call_method_depth::call_method_depth_restore_depth;
 
 #[cfg(any(test, target_os = "wasi"))]
 pub(crate) use this_binding::{

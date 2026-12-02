@@ -587,8 +587,7 @@ pub(crate) mod stdlib_pump {
         fn drop(&mut self) {
             // A landing pad may already have popped this level (its frame was
             // abandoned and a later system-unwinder cleanup runs this drop):
-            // then it must not pop an enclosing level a second time. This
-            // mirrors CallMethodDepthGuard.
+            // then it must not pop an enclosing level a second time.
             let popped = PUMP_DEPTH.with(|depth| {
                 let mut depth = depth.borrow_mut();
                 let popped = depth.len() > self.depth_before;
