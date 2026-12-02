@@ -361,6 +361,19 @@ static COLOUR_SLOTS: [std::cell::Cell<u32>; 127] = [const { std::cell::Cell::new
 #[thread_local]
 static COLOUR_BY_HASH: [std::cell::Cell<u8>; 256] = [const { std::cell::Cell::new(0) }; 256];
 
+#[cfg(feature = "external-gc")]
+pub(crate) fn reset_native_atom_colours() {
+    for entry in &COLOUR_ATOMS {
+        entry.set(0);
+    }
+    for entry in &COLOUR_SLOTS {
+        entry.set(0);
+    }
+    for entry in &COLOUR_BY_HASH {
+        entry.set(0);
+    }
+}
+
 /// Colour this agent's atoms of the program's coloured keys (object model
 /// step 5, case 2c). Runs once per agent with the static atom seeds, before
 /// any key list is built from user code.

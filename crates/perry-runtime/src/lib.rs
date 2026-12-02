@@ -253,6 +253,8 @@ pub mod dyn_eval;
 pub use node_submodules::{
     js_zlib_resolve_level, js_zlib_validate_buffer_arg, js_zlib_validate_options,
 };
+#[cfg(feature = "external-gc")]
+pub mod frontend_module;
 pub mod object;
 pub mod os;
 pub mod path;

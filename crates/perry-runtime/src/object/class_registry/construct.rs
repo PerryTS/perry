@@ -872,8 +872,31 @@ fn constructor_prototype_bits(new_target: f64) -> Option<u64> {
     }
 }
 
+#[cfg(not(feature = "native-host-objects"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_new_function_construct_with_new_target(
+    func_value: f64,
+    args_ptr: *const f64,
+    args_len: usize,
+    new_target: f64,
+) -> f64 {
+    new_function_construct_with_new_target_impl(func_value, args_ptr, args_len, new_target)
+}
+
+// Host callback exceptions may cross this generated-code entry.
+#[cfg(feature = "native-host-objects")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_new_function_construct_with_new_target(
+    func_value: f64,
+    args_ptr: *const f64,
+    args_len: usize,
+    new_target: f64,
+) -> f64 {
+    new_function_construct_with_new_target_impl(func_value, args_ptr, args_len, new_target)
+}
+
+#[inline(always)]
+unsafe fn new_function_construct_with_new_target_impl(
     func_value: f64,
     args_ptr: *const f64,
     args_len: usize,

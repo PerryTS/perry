@@ -287,6 +287,12 @@ pub(crate) fn host_allocate(size: usize, align: usize, kind: u8) -> Option<*mut 
         (*header).obj_type = kind;
         (*header).gc_flags = 0;
         (*header)._reserved = 0;
+        // A host Array inherits its creation realm's prototype. The existing
+        // per-array indexed-access guards must follow that chain for holes.
+        #[cfg(feature = "native-host-objects")]
+        if kind == GC_TYPE_ARRAY {
+            (*header)._reserved |= GC_ARRAY_CUSTOM_PROTO;
+        }
         (*header).size = size_word;
     }
     Some(payload)
