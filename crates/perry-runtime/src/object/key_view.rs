@@ -22,9 +22,12 @@
 //! holes skipped. A store that fills a hole is an add of the key
 //! (`layout_desc::family_store`, `layout_desc::family_create`): it fills the
 //! slot in place only when no key after it in the sequence is present, so the
-//! key position is the insertion order; any other fill (and a definition,
-//! `layout_desc::prepare_hole_define`) first gives the object its overflow,
-//! which then orders it.
+//! key position is the insertion order. A plain fill with a later key present
+//! steps the object to the sibling key list that lists the filled key LAST,
+//! every key at its same storage slot (`shapes::fill_last`): the position
+//! again is the insertion order. A fill that step does not admit (and a
+//! definition, `layout_desc::prepare_hole_define`) first gives the object its
+//! overflow, which then orders it.
 //!
 //! **Overflow.** Once an object has an ordered overflow table (§3.4), the
 //! table is the order and presence authority: `overflow::ensure` records a
@@ -226,15 +229,17 @@ unsafe fn own_key_is_hole_slow(obj: *const ObjectHeader, key: JSValue) -> bool {
 /// way `[[DefineOwnProperty]]` creates a new key: it enumerates LAST. When
 /// every key after it in the layout's sequence is a hole and the object has
 /// no overflow, its key position already is the end, and the value goes into
-/// the slot. Otherwise the ordered overflow becomes the order authority and
-/// the key is appended to it as a reference to the slot (§3.2 "delete, then
-/// re-add"). The caller has already settled `[[Set]]`'s semantics (no
-/// inherited setter or read-only data, the object is extensible).
+/// the slot. Otherwise, without an overflow, the object steps to the sibling
+/// key list with the key last at the same slot (`shapes::fill_last`). Else
+/// the ordered overflow becomes the order authority and the key is appended
+/// to it as a reference to the slot (§3.2 "delete, then re-add"). The caller
+/// has already settled `[[Set]]`'s semantics (no inherited setter or
+/// read-only data, the object is extensible).
 ///
 /// # Safety
 /// `obj` is a live ordinary object whose layout holds `slot`, which holds the
-/// hole. Can collect when the overflow is created.
-pub(crate) unsafe fn fill_hole(obj: *mut ObjectHeader, slot: u32, value: u64) {
+/// hole. Can collect (the step's mint, the overflow's creation).
+pub(crate) unsafe fn fill_hole(mut obj: *mut ObjectHeader, slot: u32, mut value: u64) {
     let keys = super::object_keys(obj);
     let position = (0..keys.count()).find(|&p| keys.storage_slot(p) == slot);
     let at_end = !super::overflow::has_overflow(obj)
@@ -249,7 +254,16 @@ pub(crate) unsafe fn fill_hole(obj: *mut ObjectHeader, slot: u32, value: u64) {
         });
     match position {
         Some(position) if !at_end => {
-            let key = keys.get(position);
+            if !super::overflow::has_overflow(obj) {
+                match super::shapes::fill_last(obj, position, slot, value) {
+                    Ok(()) => return,
+                    Err((moved, moved_value)) => {
+                        obj = moved;
+                        value = moved_value;
+                    }
+                }
+            }
+            let key = super::object_keys(obj).get(position);
             super::overflow::store_routed(obj, key.as_string_ptr(), f64::from_bits(value));
         }
         _ => super::store_object_field_slot(obj, slot as usize, value),
