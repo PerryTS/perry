@@ -1771,16 +1771,16 @@ pub(crate) fn is_family_layout_word(word: u32) -> bool {
 // key, and a birth writes none: a key is absent while its slot holds the
 // hole and present, at its key position, once written (`key_view`).
 //
-// A family object keeps its layout word for life. Writing a key is an add
+// Writing an absent key to a family object is an add
 // ([`family_store`] at the runtime's store entries; a constructor's stores
 // on a clean chain are plain slot stores in codegen):
 //
 // * In order (no key after it in the list is present yet: a constructor
 //   stores its keys in key order), the write fills the slot in place: the
 //   enumeration order is the key sequence.
-// * Out of order, the object's overflow (§3.4) is installed first. It is the
-//   presence and order authority from then on: the hole slots are its
-//   tombstones, and the write appends the key with a reference to its slot.
+// * Out of order, an eligible plain fill moves to a sibling shape whose
+//   last key names the filled slot. Otherwise the overflow (§3.4) orders
+//   the add and holds a reference to the slot.
 // * A write that is not a plain add (a non-extensible object, a prototype
 //   chain that may intercept it) is the ordinary `[[Set]]`'s: it sees the
 //   unwritten key as absent, and its CreateDataProperty step, when it gets

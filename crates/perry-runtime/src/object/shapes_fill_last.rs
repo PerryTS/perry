@@ -1,0 +1,164 @@
+//! An out-of-order fill of an optional key as a SHAPE STEP (object model
+//! §3.2, key order): the receiver moves from its shape S to S' = S's key list
+//! with the filled key's position `p` moved LAST, every key keeping its own
+//! storage slot and attribute entry, and the value goes into the key's slot.
+//!
+//! A layout with optional keys (a runtime layout's optional members, a
+//! family's late keys) lists them where node's constructor would create
+//! them; a fill whose later keys are all holes is in order and fills the slot
+//! in place (`key_view::fill_hole`, `layout_desc::fill_in_order`). With a
+//! later key present, `[[Set]]`'s CreateDataProperty must enumerate the key
+//! last. S' says exactly that, so no ordered overflow is needed and later
+//! reads and writes keep the slot. Nothing moves: S and S' differ only in the
+//! order of one list; slots, lanes, inline width, kind, prototype, brands and
+//! body facts are S's. S' names no family descriptor (its positions are not
+//! the descriptor's), so it is a plain hole-capable ordinary shape; the moved
+//! key keeps its optional entry, so a later delete leaves a hole as before.
+//!
+//! The edge `S --(fill-last p)--> S'` lives on S (`ShapeSteps::fill_last`),
+//! is written by the first such fill (the mutation, never a read) and is
+//! weak: a use checks that S' is present and mints it again if not. ShapeIds
+//! are never reused, so a present id is the record the edge named. Only
+//! orders a program uses are minted: one per (S, p).
+//!
+//! Admission: a shaped ordinary-layout receiver on its unshadowed word, no
+//! overflow table, no integrity level, not a marked prototype (its writes
+//! report through the overflow's shadow bit), no pending lane deprecation,
+//! the key's slot inline and position `p` an optional key at that slot.
+//! Anything else takes the overflow unchanged.
+
+use super::*;
+
+use crate::codegen_abi::LayoutWord;
+
+/// Fill optional key position `pos` of `obj` (its storage slot `slot`, which
+/// holds the hole) with `value` as the key added LAST: step to S's
+/// fill-last sibling and store into the slot. `Err` changed nothing and
+/// hands back the object and value at their current addresses (a mint may
+/// have collected); the caller then takes the overflow.
+///
+/// # Safety
+/// `obj` is a live ordinary object whose own list holds an optional key at
+/// position `pos` with storage slot `slot` holding the hole; the caller has
+/// settled `[[Set]]`'s semantics (no inherited setter or read-only data,
+/// the object is extensible) and holds no other raw heap pointer across the
+/// call (it can collect).
+pub(crate) unsafe fn fill_last(
+    obj: *mut crate::object::ObjectHeader,
+    pos: u32,
+    slot: u32,
+    value: u64,
+) -> Result<(), (*mut crate::object::ObjectHeader, u64)> {
+    let Some(from) = admitted(obj, pos, slot) else {
+        return Err((obj, value));
+    };
+    let Some(record) = ShapeSlab::agent_record_for_word_present(from) else {
+        return Err((obj, value));
+    };
+    let (mut obj, mut value) = (obj, value);
+    let mut to = (*record).fill_last_target(pos);
+    if to == LayoutWord(0) || ShapeSlab::agent_record_for_word_present(to).is_none() {
+        let (minted, moved, moved_value) = mint_fill_last_target(obj, value, from, pos);
+        obj = moved;
+        value = moved_value;
+        if object_shape_stamp(obj) != from {
+            return Err((obj, value));
+        }
+        to = minted;
+    }
+    // A GC leaf from here: the stamp first, so the slot store's lane check
+    // reads S' (whose lanes are S's).
+    stamp_object_shape_id_with_carrier_note(obj, to);
+    crate::object::store_object_field_slot(obj, slot as usize, value);
+    debug_assert_object_shape_parity(obj);
+    Ok(())
+}
+
+/// The receiver's shape when the step admits it (module docs), else `None`.
+#[inline]
+unsafe fn admitted(
+    obj: *mut crate::object::ObjectHeader,
+    pos: u32,
+    slot: u32,
+) -> Option<LayoutWord> {
+    if !shape_word_is_writable(obj) || crate::object::overflow::has_overflow(obj) {
+        return None;
+    }
+    let word = (*obj).parent_class_id;
+    if !is_layout_word(word) || object_shape_stamp(obj).0 != word {
+        return None;
+    }
+    let gc = crate::gc::header_from_trusted_user_ptr(obj.cast());
+    if (*gc)._reserved
+        & (crate::gc::OBJ_FLAG_FROZEN
+            | crate::gc::OBJ_FLAG_SEALED
+            | crate::gc::OBJ_FLAG_NO_EXTEND
+            | crate::gc::OBJ_FLAG_STABLE_TOMBSTONES)
+        != 0
+        || slot >= crate::object::object_inline_capacity(obj)
+        || (crate::object::proto_validity::any_prototype_marked()
+            && crate::object::proto_validity::object_is_marked_prototype(obj as usize))
+    {
+        return None;
+    }
+    let record = object_shape_record(obj)?;
+    let r = &*record.0.as_ptr();
+    let keys = r.keys as usize as *const ArrayHeader;
+    let admitted = pos < r.logical_key_count
+        && !keys.is_null()
+        && r.object_kind().is_ordinary_layout()
+        && r.integrity_flags() == 0
+        && !r.deprecation_pending()
+        && crate::object::key_attrs::key_storage_slot(keys, pos) == slot
+        && crate::object::key_attrs::keys_entry(keys, pos)
+            & crate::object::key_attrs::ENTRY_OPTIONAL
+            != 0;
+    admitted.then_some(LayoutWord(word))
+}
+
+/// Mint S' = `from`'s list with key position `p` moved last and write the
+/// edge on `from`. Cold: once per (S, p) while S' lives. Allocates (the
+/// canonical key list), so `obj` and `value` are rooted and handed back at
+/// their new addresses.
+#[cold]
+#[inline(never)]
+unsafe fn mint_fill_last_target(
+    obj: *mut crate::object::ObjectHeader,
+    value: u64,
+    from: LayoutWord,
+    p: u32,
+) -> (LayoutWord, *mut crate::object::ObjectHeader, u64) {
+    let d = shape_descriptor_for_word(from).expect("an admitted receiver's shape is present");
+    let infos = d.constfn_infos().to_vec();
+    let brands = d.brands().to_vec();
+    let proof = crate::object::canonical_keys::SharedLayout::of_receiver(obj)
+        .expect("an admitted receiver has no overflow table");
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let obj_h = scope.root_raw_mut_ptr(obj);
+    let value_h = scope.root_nanbox_u64(value);
+    let keys = crate::object::canonical_keys::rebuild_moving_last(&proof, d.keys_view(), p);
+    let obj = obj_h.get_raw_mut_ptr::<crate::object::ObjectHeader>();
+    let to = publish_shape_result(shape_descriptor_intern_with_special(
+        keys.view(),
+        d.logical_key_count,
+        d.live_inline_slot_count,
+        d.semantic_generation,
+        d.object_kind,
+        d.hole_count,
+        d.proto_id,
+        receiver_extra_summary(obj)
+            | crate::object::key_attrs::keys_summary_checked(
+                keys.view().arr(),
+                d.logical_key_count,
+            ),
+        d.rep,
+        &infos,
+        &brands,
+        None,
+        0,
+    ));
+    if let Some(record) = ShapeSlab::agent_record_for_word_present(from) {
+        (*record).note_fill_last_target(p, d.logical_key_count, to);
+    }
+    (to, obj, value_h.get_nanbox_u64())
+}

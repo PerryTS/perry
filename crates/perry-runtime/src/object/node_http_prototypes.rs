@@ -1946,6 +1946,10 @@ mod tests {
 }
 
 #[cfg(test)]
+#[path = "node_http_status_order_tests.rs"]
+mod status_order_tests;
+
+#[cfg(test)]
 mod incoming_init_tests {
     use super::*;
 
