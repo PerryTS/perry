@@ -120,7 +120,7 @@ pub(super) fn call_host(
     arguments: &[f64],
 ) -> Result<f64, EngineError> {
     let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
-    crate::object::host_global::invoke_function(
+    crate::object::host_global::try_call_function(
         method.get_nanbox_f64(),
         receiver.get_nanbox_f64(),
         arguments,

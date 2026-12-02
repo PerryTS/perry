@@ -1,4 +1,10 @@
 //! The entered native realm owns its outer; these slots contain code only.
+mod call;
+pub(crate) use call::{call_function, initialize_native_binding, try_call_function};
+#[cfg(test)]
+#[path = "host_global_hostcall_tests.rs"]
+mod hostcall_tests;
+
 use super::host_objects::HostObjectResult;
 use crate::gc::RuntimeHandleScope;
 type Provider = extern "C" fn() -> HostObjectResult;
@@ -165,10 +171,7 @@ pub(super) fn is_codegen_endpoint(closure: *const crate::closure::ClosureHeader)
         .is_some_and(|info| std::ptr::eq(info, &EVAL) || std::ptr::eq(info, &FUNCTION))
 }
 
-/// OrdinaryToPrimitive(value, string) on a host heap: [[Get]] `toString` then
-/// `valueOf` through the actual receiver and call the original method through
-/// the native invocation boundary (a clone would give a foreign callback the
-/// caller's allocation realm instead of its own). `None` for a non-object.
+/// OrdinaryToPrimitive(value, string) reads each method on the actual receiver.
 pub(crate) unsafe fn ordinary_to_primitive_string(value: f64) -> Option<f64> {
     if !crate::builtins::arithmetic::js_value_is_object(value)
         && super::class_ref_id(value).is_none()
@@ -190,10 +193,7 @@ pub(crate) unsafe fn ordinary_to_primitive_string(value: f64) -> Option<f64> {
             continue;
         }
         let _boundary = super::prototype_chain::UserCodeResolutionBoundary::enter();
-        let result = match invoke_function(method.get_nanbox_f64(), receiver.get_nanbox_f64(), &[]) {
-            Ok(value) => value,
-            Err(reason) => crate::exception::throw_open(reason),
-        };
+        let result = call_function(method.get_nanbox_f64(), receiver.get_nanbox_f64(), &[]);
         if !crate::builtins::arithmetic::js_value_is_object(result)
             && super::class_ref_id(result).is_none()
         {

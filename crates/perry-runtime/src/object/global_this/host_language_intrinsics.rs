@@ -36,10 +36,7 @@ fn is_object(value: f64) -> bool {
 }
 fn invoke(function: f64, receiver: f64, args: &[f64]) -> f64 {
     let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
-    match crate::object::host_global::invoke_function(function, receiver, args) {
-        Ok(value) => value,
-        Err(reason) => crate::exception::throw_open(reason),
-    }
+    crate::object::host_global::call_function(function, receiver, args)
 }
 fn get(target: f64, name: &str) -> f64 {
     let scope = RuntimeHandleScope::new();
