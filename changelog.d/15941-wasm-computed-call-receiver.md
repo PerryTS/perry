@@ -1,0 +1,1 @@
+`--target web`: `obj[key](args)` with a computed key (a symbol, a variable, an index) calls the method with `obj` as its receiver, so `gen[Symbol.iterator]()` is `gen` and `o[key]()` sees `this` (#15929).
