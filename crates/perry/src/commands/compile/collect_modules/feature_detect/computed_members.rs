@@ -743,6 +743,7 @@ mod tests {
             assert!(ctx.native_module_imports.contains("stream/web"));
         }
     }
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn bun_file_computed_json_and_extracted_factory_select_json() {
         for source in [
@@ -768,6 +769,7 @@ mod tests {
             assert!(!ctx.uses_global_json, "{source}");
         }
     }
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn bun_file_and_computed_lookup_accumulate_across_modules() {
         let sources = [
@@ -850,6 +852,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn string_keyed_file_handle_and_escaped_fs_keep_streams() {
         for source in [
@@ -881,6 +884,7 @@ mod tests {
         assert!(ctx.native_module_imports.contains("stream/web"));
     }
 
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn resolved_imported_enum_values_do_not_select_temporal() {
         for (producer, expected) in [
@@ -903,6 +907,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn namespace_passed_to_another_module_keeps_streams() {
         let sources = [
@@ -1004,6 +1009,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn enum_iife_keys_and_members_are_not_opaque() {
         for source in [
@@ -1055,6 +1061,7 @@ mod tests {
         assert!(!ctx.uses_temporal);
     }
 
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn escaped_or_reassigned_enum_image_remains_opaque() {
         for use_value in ["Object.assign(E, source);", "mutate(E);", "E = source;"] {

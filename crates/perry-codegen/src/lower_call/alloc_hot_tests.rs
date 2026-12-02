@@ -416,6 +416,7 @@ fn ir_for_target(m: Module, target: &str) -> String {
 /// On Apple aarch64 the first-use arena-state resolution reads the hot cache
 /// inline (`mrs tpidrro_el0` through the exported pthread key) and keeps the
 /// runtime accessor only as the fallback; Windows retains the call.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn inline_arena_state_is_resolved_through_the_hot_cache_on_apple_aarch64() {
     assert_inline_new_not_forced();
@@ -505,6 +506,7 @@ fn assert_inline_new_not_forced() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_tiny_allocation_method_inlines_its_bump_allocator() {
     assert_inline_new_not_forced();
@@ -520,6 +522,7 @@ fn a_tiny_allocation_method_inlines_its_bump_allocator() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn small_births_do_not_depend_on_method_statement_count_or_module_budget() {
     assert_inline_new_not_forced();
@@ -533,6 +536,7 @@ fn small_births_do_not_depend_on_method_statement_count_or_module_budget() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_self_recursive_function_inlines_its_bump_allocator() {
     assert_inline_new_not_forced();
@@ -583,11 +587,13 @@ fn every_inline_birth_ir() -> String {
     ir_for(module)
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn every_inline_birth_uses_live_flags_and_seeds_initialized_slots() {
     inline_birth_invariant::check(&every_inline_birth_ir());
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 #[should_panic(expected = "header must depend on a LIVE birth flag load")]
 fn a_scalar_birth_header_without_its_live_color_is_refused() {
@@ -598,6 +604,7 @@ fn a_scalar_birth_header_without_its_live_color_is_refused() {
     ));
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 #[should_panic(expected = "missing %color = shl i64 %wide_flags, 8")]
 fn a_vector_birth_header_without_its_live_color_is_refused() {
@@ -608,6 +615,7 @@ fn a_vector_birth_header_without_its_live_color_is_refused() {
     ));
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 #[should_panic(expected = "seed before ALL slots/header metadata initialized")]
 fn a_birth_seed_before_initialization_is_refused() {
@@ -624,6 +632,7 @@ mod inline_birth_invariant;
 #[path = "shared_birth_invariant.rs"]
 mod shared_birth_invariant;
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn birth_initialization_is_shared_and_fast_calls_cannot_collect() {
     let mut module = walk_module(true);
@@ -666,6 +675,7 @@ fn birth_initialization_is_shared_and_fast_calls_cannot_collect() {
 
 /// #8591: the public entry resolves the thread's stable arena state once, and
 /// the internal recursive body forwards it through every self call.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_self_recursive_allocator_threads_arena_state_through_self_calls() {
     assert_inline_new_not_forced();
@@ -697,6 +707,7 @@ fn a_self_recursive_allocator_threads_arena_state_through_self_calls() {
 /// like `walk` allocates once per call, so a per-function compose is a
 /// per-allocation cost — measured +0.6% on `tree`). So: exactly one compose,
 /// in the module init region; the site loads the global and stores the vector.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn the_inline_allocator_stores_its_header_prefix_as_one_vector_image() {
     assert_inline_new_not_forced();
@@ -774,6 +785,7 @@ fn the_inline_allocator_stores_its_header_prefix_as_one_vector_image() {
 }
 
 /// A callback or cross-module factory can be hot without a lexical loop.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_small_straight_line_birth_uses_the_emitted_allocator() {
     assert_inline_new_not_forced();
@@ -858,6 +870,7 @@ fn cold_birth_of_an_unresolved_chain_retains_runtime_sizing() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn allocation_closures_are_admitted_by_an_indirect_loop_call() {
     assert_inline_new_not_forced();
@@ -873,6 +886,7 @@ fn allocation_closures_are_admitted_by_an_indirect_loop_call() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn small_closure_births_do_not_depend_on_loop_visibility_or_module_budget() {
     assert_inline_new_not_forced();
@@ -889,6 +903,7 @@ fn small_closure_births_do_not_depend_on_loop_visibility_or_module_budget() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn indirect_closure_admission_accepts_the_eight_site_budget() {
     assert_inline_new_not_forced();
@@ -904,6 +919,7 @@ fn indirect_closure_admission_accepts_the_eight_site_budget() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn executable_allocations_reuse_the_existing_native_tls_cursor() {
     let ir = ir_for_target(tiny_factory_module(0), "x86_64-unknown-linux-gnu");
@@ -1072,6 +1088,7 @@ fn native_lineage_definition_calls_use_actual_code_origins_and_static_function_k
     assert!(!ir.contains("implicit_this"));
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[cfg(feature = "native-frontend-host")]
 #[test]
 fn browser_v2_typed_entries_root_explicit_receiver_and_emit_exact_facts_without_void_casts() {

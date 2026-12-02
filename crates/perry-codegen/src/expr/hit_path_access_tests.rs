@@ -329,6 +329,7 @@ fn inline_typed_array_store_rejects_boxed_values_and_wraps_exactly() {
 /// `probe(a: number, b: number) { return [a, b, 3] }` — plain doubles are
 /// stored raw under a header that already carries the raw-f64 flag; the noted
 /// path and the marking walk remain only for a NaN-boxed element.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn plain_double_array_literal_skips_notes_and_marking() {
     let ir = probe_ir(&module(

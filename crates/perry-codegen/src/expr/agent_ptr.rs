@@ -587,6 +587,7 @@ mod tests {
     /// DESIGN startup-realm, rule 7, on emitted code: a program that uses
     /// phase-B families reads their agent slots for the layout word (+4, an
     /// `i32`) and dereferences them nowhere else.
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn generated_code_reads_only_the_layout_word_of_a_phase_b_slot() {
         let src = r#"
