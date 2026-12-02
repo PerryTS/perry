@@ -551,6 +551,12 @@ fn jsvalue_to_number(v: f64) -> f64 {
         0x7FFD => {
             // Pointer: a Date contributes its time value; any other object (and
             // arrays) coerce via OrdinaryToPrimitive(number) → ToNumber.
+            // A native realm's objects run the realm's ToNumber (ToPrimitive
+            // with the host callee entry); primitives never reach this arm.
+            #[cfg(feature = "native-host-objects")]
+            if crate::gc::host_active() {
+                return crate::object::global_this::host_language_intrinsics::to_number(v, false);
+            }
             if is_date_value(v) {
                 return date_cell_timestamp(v);
             }
@@ -764,9 +770,7 @@ pub extern "C" fn js_date_new_local_components(
         s as i64,
         ms as i64,
     );
-    let local_secs = (local_ms as i64).div_euclid(1000);
-    let (_, _, _, _, _, _, tz_offset) = timestamp_to_local_components(local_secs);
-    alloc_date_cell(time_clip(local_ms - (tz_offset * 1000) as f64))
+    alloc_date_cell(time_clip(local_wall_clock_to_utc(local_ms)))
 }
 
 // --- UTC getters -----------------------------------------------------------
@@ -1058,11 +1062,9 @@ fn rebuild_local_with(
         second.map(|v| v as i64).unwrap_or(cs),
         millisecond.map(|v| v as i64).unwrap_or(cur_ms),
     );
-    let local_secs = (local_ms as i64).div_euclid(1000);
-    let (_, _, _, _, _, _, tz_offset) = timestamp_to_local_components(local_secs);
     // TimeClip after the local→UTC adjustment so an overflowing local setter
     // (`new Date(8.64e15).setHours(24)`) makes the Date Invalid.
-    date_cell_store(date, time_clip(local_ms - (tz_offset * 1000) as f64))
+    date_cell_store(date, time_clip(local_wall_clock_to_utc(local_ms)))
 }
 
 // --- String-returning Date methods ---
@@ -1274,7 +1276,9 @@ pub use crate::date_layout::{
 
 #[cfg(feature = "intl-datetime")]
 pub(crate) use crate::calendar::{canonicalize_tzdb_name, install_compiled_tzdb};
-pub(crate) use crate::calendar::{components_to_timestamp, timestamp_to_local_components};
+pub(crate) use crate::calendar::{
+    components_to_timestamp, local_wall_clock_to_utc, timestamp_to_local_components,
+};
 pub use crate::calendar::{host_time_zone_name, timestamp_to_components, zone_offset_seconds};
 
 pub use crate::clock::js_performance_now;
@@ -1282,3 +1286,6 @@ pub use crate::clock::js_performance_now;
 pub use crate::builtins::js_number_to_locale_string;
 
 use crate::string::alloc_runtime_string;
+
+#[cfg(all(test, feature = "native-host-objects"))]
+mod host_timezone_tests;

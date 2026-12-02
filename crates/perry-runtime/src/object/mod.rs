@@ -2048,5 +2048,8 @@ mod host_ordinary_prototype;
 pub use host_functions::*;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_global;
+
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_date_properties;
 #[cfg(feature = "native-host-objects")]
 pub use host_global::*;

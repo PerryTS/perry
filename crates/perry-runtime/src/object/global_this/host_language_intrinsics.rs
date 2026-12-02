@@ -183,7 +183,10 @@ fn symbol_data(target: u64, name: &str, value: u64, writable: bool) {
     );
 }
 pub(crate) fn is_constructor_identity(identity: Identity) -> bool {
-    matches!(identity, Identity::Number | Identity::Proxy)
+    matches!(
+        identity,
+        Identity::Number | Identity::Date | Identity::Proxy
+    )
 }
 pub(crate) fn is_callable_identity(identity: Identity) -> bool {
     is_constructor_identity(identity) || identity == Identity::Symbol
@@ -217,6 +220,9 @@ extern "C" fn symbol_call(_closure: *const ClosureHeader, _this: JsThis, descrip
     }
     unsafe { crate::symbol::js_symbol_new(description.get_nanbox_f64()) }
 }
+extern "C" fn date_call(_closure: *const ClosureHeader, _this: JsThis, _ignored: f64) -> f64 {
+    crate::value::js_nanbox_string(crate::date::js_date_to_string(crate::date::js_date_now()) as i64)
+}
 extern "C" fn proxy_call(_closure: *const ClosureHeader, _this: JsThis) -> f64 {
     fail(b"Constructor Proxy requires 'new'")
 }
@@ -228,6 +234,9 @@ pub(crate) const fn number_call_info() -> *const JsFunctionInfo {
 }
 pub(crate) const fn symbol_call_info() -> *const JsFunctionInfo {
     crate::fn_info!(symbol_call, 1; with_declared(0), with_flags(METHOD))
+}
+pub(crate) const fn date_call_info() -> *const JsFunctionInfo {
+    crate::fn_info!(date_call, 1; with_declared(7), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_STRICT))
 }
 
 pub(crate) unsafe fn construct_direct(function: f64, args: &[f64], new_target: f64) -> Option<f64> {
@@ -258,7 +267,34 @@ pub(crate) unsafe fn construct_direct(function: f64, args: &[f64], new_target: f
             prototype.get_nanbox_f64(),
         ));
     }
-    unreachable!("language constructor identity")
+    let date = if args.is_empty() {
+        crate::date::js_date_new()
+    } else if args.len() == 1 {
+        let value = args[0].get_nanbox_f64();
+        if crate::date::is_date_value(value) {
+            crate::date::js_date_new_from_timestamp(crate::date::date_cell_timestamp(value))
+        } else {
+            let primitive = scope.root_nanbox_f64(to_primitive(value, "default"));
+            crate::date::js_date_new_from_value(primitive.get_nanbox_f64())
+        }
+    } else {
+        let mut values = [0.0; 7];
+        values[2] = 1.0;
+        for (index, arg) in args.iter().take(7).enumerate() {
+            values[index] = to_number(arg.get_nanbox_f64(), false);
+        }
+        crate::date::js_date_new_local_components(
+            values[0], values[1], values[2], values[3], values[4], values[5], values[6],
+        )
+    };
+    let date = scope.root_nanbox_f64(date);
+    let prototype =
+        scope.root_nanbox_f64(get_prototype_from_constructor(target.get_nanbox_f64(), 3));
+    crate::object::prototype_chain::object_set_static_prototype(
+        (date.get_nanbox_u64() & crate::value::POINTER_MASK) as usize,
+        prototype.get_nanbox_u64(),
+    );
+    Some(date.get_nanbox_f64())
 }
 
 extern "C" fn symbol_description(closure: *const ClosureHeader, this: JsThis) -> f64 {
@@ -294,6 +330,66 @@ extern "C" fn number_parse_int(
         radix,
     )
 }
+extern "C" fn date_parse(_closure: *const ClosureHeader, _this: JsThis, value: f64) -> f64 {
+    let scope = RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(to_string(value));
+    crate::date::js_date_parse(JSValue::from_bits(value.get_nanbox_u64()).as_string_ptr())
+}
+extern "C" fn date_utc(
+    _closure: *const ClosureHeader,
+    _this: JsThis,
+    args: *const f64,
+    len: usize,
+) -> f64 {
+    assert!(len == 0 || !args.is_null());
+    let scope = RuntimeHandleScope::new();
+    let input = if len == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(args, len) }
+    };
+    let roots = scope.root_nanbox_f64_slice(input);
+    let values: Vec<_> = roots
+        .iter()
+        .take(7)
+        .map(|arg| to_number(arg.get_nanbox_f64(), false))
+        .collect();
+    crate::date::js_date_utc(values.as_ptr(), values.len() as i32)
+}
+macro_rules! date_formatter {
+    ($name:ident, $formatter:path) => {
+        extern "C" fn $name(_closure: *const ClosureHeader, this: JsThis) -> f64 {
+            let value = this.as_f64();
+            if !crate::date::is_date_value(value) {
+                fail(b"this is not a Date object.");
+            }
+            crate::value::js_nanbox_string($formatter(value) as i64)
+        }
+    };
+}
+date_formatter!(date_to_string, crate::date::js_date_to_string);
+date_formatter!(date_to_date_string, crate::date::js_date_to_date_string);
+date_formatter!(date_to_time_string, crate::date::js_date_to_time_string);
+
+pub(crate) fn date_json(this: f64) -> f64 {
+    if matches!(
+        this.to_bits(),
+        crate::value::TAG_UNDEFINED | crate::value::TAG_NULL
+    ) {
+        fail(b"Cannot convert undefined or null to object");
+    }
+    let scope = RuntimeHandleScope::new();
+    let this = scope.root_nanbox_f64(this);
+    let object = scope.root_nanbox_f64(crate::object::js_object_coerce(this.get_nanbox_f64()));
+    let primitive = scope.root_nanbox_f64(to_primitive(object.get_nanbox_f64(), "number"));
+    let value = JSValue::from_bits(primitive.get_nanbox_u64());
+    if value.is_number() && !primitive.get_nanbox_f64().is_finite() {
+        return f64::from_bits(crate::value::TAG_NULL);
+    }
+    let method = scope.root_nanbox_f64(get(object.get_nanbox_f64(), "toISOString"));
+    invoke(method.get_nanbox_f64(), object.get_nanbox_f64(), &[])
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_host_language_prototype_new_v1(
     kind: u32,
@@ -362,6 +458,7 @@ pub extern "C" fn perry_host_language_intrinsic_new_v1(
         }
         let identity = match kind {
             1 => Identity::Symbol,
+            2 => Identity::Date,
             3 => Identity::Number,
             5 => Identity::Proxy,
             _ => fail(b"Unknown native language intrinsic"),
@@ -387,6 +484,7 @@ pub extern "C" fn perry_host_language_intrinsic_new_v1(
             "length",
             (match kind {
                 1 => 0.0f64,
+                2 => 7.0,
                 5 => 2.0,
                 _ => 1.0,
             })
@@ -422,9 +520,9 @@ pub extern "C" fn perry_host_language_intrinsic_new_v1(
                         "revocable",
                         unsafe {
                             &*crate::fn_info!(
-                            super::builtin_thunks::proxy_revocable_thunk,
-                            2; with_declared(2), with_flags(METHOD)
-                        )
+                                super::builtin_thunks::proxy_revocable_thunk,
+                                2; with_declared(2), with_flags(METHOD)
+                            )
                         },
                         2,
                     ),
@@ -542,6 +640,46 @@ pub extern "C" fn perry_host_language_intrinsic_new_v1(
                     intrinsic_proto.get_nanbox_u64(),
                     "toStringTag",
                     tag.get_nanbox_u64(),
+                    false,
+                );
+            }
+            2 => {
+                for spec in date_specs() {
+                    let value = scope.root_nanbox_f64(method(
+                        intrinsic_proto.get_nanbox_u64(),
+                        function_proto.get_nanbox_u64(),
+                        spec,
+                    ));
+                    if spec.0 == "toUTCString" {
+                        define_data(
+                            intrinsic_proto.get_nanbox_u64(),
+                            "toGMTString",
+                            value.get_nanbox_u64(),
+                            true,
+                            false,
+                            true,
+                        );
+                    }
+                }
+                for spec in date_statics() {
+                    method(
+                        constructor.get_nanbox_u64(),
+                        function_proto.get_nanbox_u64(),
+                        spec,
+                    );
+                }
+                let info = crate::object::date_proto_thunks::native_to_primitive_info();
+                let primitive = scope.root_nanbox_f64(factory_function(
+                    "[Symbol.toPrimitive]",
+                    info,
+                    1,
+                    false,
+                    function_proto.get_nanbox_u64(),
+                ));
+                symbol_data(
+                    intrinsic_proto.get_nanbox_u64(),
+                    "toPrimitive",
+                    primitive.get_nanbox_u64(),
                     false,
                 );
             }
@@ -861,16 +999,59 @@ fn symbol_specs() -> [Spec; 2] {
         ),
     ]
 }
+fn date_statics() -> [Spec; 3] {
+    [
+        (
+            "now",
+            crate::object::date_proto_thunks::native_now_info(),
+            0,
+        ),
+        (
+            "parse",
+            unsafe { &*crate::fn_info!(date_parse, 1; with_flags(METHOD)) },
+            1,
+        ),
+        (
+            "UTC",
+            unsafe { &*crate::fn_info!(native_args date_utc, 7; with_flags(METHOD)) },
+            7,
+        ),
+    ]
+}
+fn date_specs() -> impl Iterator<Item = Spec> {
+    crate::object::date_proto_thunks::native_prototype_specs()
+        .into_iter()
+        .chain([
+            (
+                "toString",
+                unsafe { &*crate::fn_info!(date_to_string, 0; with_flags(METHOD)) },
+                0,
+            ),
+            (
+                "toDateString",
+                unsafe { &*crate::fn_info!(date_to_date_string, 0; with_flags(METHOD)) },
+                0,
+            ),
+            (
+                "toTimeString",
+                unsafe { &*crate::fn_info!(date_to_time_string, 0; with_flags(METHOD)) },
+                0,
+            ),
+        ])
+}
 pub(crate) fn is_intrinsic_code(code: *const u8) -> bool {
     math_specs()
         .into_iter()
         .chain(number_statics())
         .chain(number_methods())
         .chain(symbol_specs())
+        .chain(date_specs())
+        .chain(date_statics())
         .any(|(_, info, _)| info.code == code)
         || code == symbol_for as *const u8
         || code == super::bigint_promise::symbol_key_for_thunk as *const u8
         || code == symbol_description as *const u8
         || code == symbol_to_primitive as *const u8
         || code == super::builtin_thunks::proxy_revocable_thunk as *const u8
+        || code == crate::object::date_proto_thunks::native_to_primitive_info().code
 }
