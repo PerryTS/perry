@@ -11,7 +11,7 @@ fn copied_method_definition_survives_prototype_replacement() {
     }
     unsafe {
         object::js_register_class_name(CID, b"SourceHolder".as_ptr(), 12);
-        object::class_registry::js_register_class_method_with_entry(
+        object::js_register_class_method_with_entry(
             CID.into(),
             key.as_ptr(),
             key.len() as i64,
