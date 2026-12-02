@@ -395,6 +395,15 @@ pub(crate) unsafe fn ensure(obj: *mut ObjectHeader) -> *mut Table {
 /// `obj` is live with an empty layout; the caller holds no other raw heap
 /// pointer across the call (it allocates).
 pub(crate) unsafe fn start_empty(obj: *mut ObjectHeader, live: u32) -> *mut Table {
+    // The other creation point: a NativeHost object (empty layout) never
+    // gets a table (see `ensure_adding`). Asked only while none exists.
+    #[cfg(feature = "native-host-objects")]
+    assert!(
+        !table(obj).is_null()
+            || super::shapes::object_shape_descriptor(obj)
+                .is_none_or(|shape| shape.object_kind != super::shapes::ShapeObjectKind::NativeHost),
+        "an overflow table was requested for a NativeHost object"
+    );
     home::start_in::<false>(obj as usize, live)
 }
 
@@ -413,6 +422,15 @@ pub(crate) unsafe fn ensure_adding(obj: *mut ObjectHeader, adding: Option<u32>) 
     );
     let obj = owner.with_mut_ptr::<ObjectHeader, _>(|owner_ptr| owner_ptr);
     let shape = super::shapes::object_shape_descriptor(obj).unwrap();
+    // A NativeHost object's own keys are the host's: every add, delete and
+    // attribute change on it goes through the host's Set/Define hooks, so no
+    // creation path may reach it. The invariant is held here, at the one
+    // creation point, so the read paths need no per-read host check.
+    #[cfg(feature = "native-host-objects")]
+    assert!(
+        shape.object_kind != super::shapes::ShapeObjectKind::NativeHost,
+        "an overflow table was requested for a NativeHost object"
+    );
     let prefix = shape
         .logical_key_count
         .max(shape.live_inline_slot_count)
