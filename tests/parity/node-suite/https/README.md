@@ -1,6 +1,6 @@
 # `node:https` granular parity coverage
 
-This directory contains 47 independent print-and-diff fixtures for contracts
+This directory contains 48 independent print-and-diff fixtures for contracts
 owned by `node:https`. Node.js 26.5.0 is the oracle. Network fixtures bind only
 `127.0.0.1` on port `0`, use fixed repository certificates, and close every
 request, socket, agent, and server from an event barrier rather than a sleep.
@@ -76,6 +76,7 @@ counts are only an audit input; the suite keeps semantic contracts, not copies.
 | `server/alpn-default.ts`                       | Default ALPN wire value is `http/1.1`                         | `test-https-argument-of-creating.js`                                                            |
 | `server/alpn-callback-option.ts`               | An explicit ALPN callback suppresses the default list         | `test-https-argument-of-creating.js`                                                            |
 | `server/secure-response.ts`                    | Secure request/response lifecycle and close                   | `test-https-simple.js`                                                                          |
+| `server/request-body.ts`                       | The request body reaches `req` as `'data'` then `'end'`       | `test-https-simple.js`                                                                          |
 | `tls/allow-untrusted-state.ts`                 | `rejectUnauthorized: false` exposes unauthorized socket state | `test-https-client-reject.js`                                                                   |
 | `tls/reject-untrusted.ts`                      | Default verification rejects the fixed self-signed cert       | `test-https-simple.js`                                                                          |
 | `tls/explicit-ca-authorized.ts`                | Explicit CA trust authorizes the HTTPS socket                 | `test-https-client-reject.js`                                                                   |
