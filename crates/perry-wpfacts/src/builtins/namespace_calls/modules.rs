@@ -262,6 +262,7 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
         0,
         handlers,
         CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
             this: ThisArg::Undef,

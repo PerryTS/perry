@@ -239,6 +239,7 @@ impl<'a> Gen<'a> {
                 }
                 if self.arr_lengths {
                     self.m.arr_birth_len.insert(tm, elems.len() as i64);
+                    self.m.literal_width.insert(tm, elems.len() as i64);
                 }
                 // A push-filled birth is born with its final length.
                 let filled = crate::push_fills::born_at(self, e, tm);

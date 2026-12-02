@@ -542,7 +542,21 @@ impl Model {
         let caps: Vec<Option<NodeId>> = (0..nparams)
             .map(|i| self.capture_param(f as FnIdx, i))
             .collect();
-        for i in 0..nargs {
+        let shifted = self.calls[c].has_shifted_args();
+        if shifted {
+            for (i, &cap) in caps.iter().enumerate() {
+                let arg = cap.unwrap_or_else(|| self.argument_projection(call, i, false));
+                self.edge(arg, self.funcs[f].params[i]);
+            }
+            for (arr, first) in [(rest, nparams), (args_obj, 0)] {
+                if let Some(arr) = arr {
+                    let tail = self.argument_projection(call, first, true);
+                    let dst = self.rest_elem_node(arr, None);
+                    self.edge(tail, dst);
+                }
+            }
+        }
+        for i in 0..if shifted { 0 } else { nargs } {
             let a = self.calls[c].args[i];
             if i < nparams {
                 let p = self.funcs[f].params[i];
@@ -562,7 +576,7 @@ impl Model {
             }
         }
         // Missing arguments are undefined.
-        for i in nargs..nparams {
+        for i in (if shifted { nparams } else { nargs })..nparams {
             let p = self.funcs[f].params[i];
             match caps[i] {
                 Some(env) => self.edge(env, p),
@@ -570,7 +584,7 @@ impl Model {
             }
         }
         let nspread = self.calls[c].spread.len();
-        for j in 0..nspread {
+        for j in 0..if shifted { 0 } else { nspread } {
             let s = self.calls[c].spread[j];
             // Spread arrays: their elements may be any parameter. A spread
             // yields elements, never a method a computed key could name.
@@ -640,7 +654,7 @@ impl Model {
         let c = call as usize;
         if self.funcs[f as usize].foreign_params
             || self.ctor_calls.contains(&call)
-            || !self.calls[c].spread.is_empty()
+            || (!self.calls[c].spread.is_empty() && !self.calls[c].has_shifted_args())
             || i >= self.funcs[f as usize].params.len()
             || self.capture_param(f, i).is_some()
         {
@@ -648,7 +662,10 @@ impl Model {
         }
         let cret = self.calls[c].ret;
         self.rel(|| format!("retparam {call} {f} {i}"));
-        match self.calls[c].args.get(i).copied() {
+        let arg = if self.calls[c].has_shifted_args() {
+            Some(self.argument_projection(call, i, false))
+        } else { self.calls[c].args.get(i).copied() };
+        match arg {
             Some(a) => self.edge(a, cret),
             None => self.add_prim(cret, prim::UNDEF),
         }
@@ -675,11 +692,12 @@ impl Model {
             (crate::summary::MK_BOUND_CALL, b, 0),
             None,
             CallSite {
+                ordered_spreads: Vec::new(),
                 first_arg_fixed: false,
                 spread_pos: None,
                 this: ThisArg::Node(bthis),
                 args,
-                spread: c.spread.clone(),
+                spread: self.bound_list_spread.get(&b).copied().into_iter().chain(c.spread.iter().copied()).collect(),
                 ret: c.ret,
                 site: c.site,
                 region: self.calls[call as usize].region,
@@ -717,6 +735,7 @@ impl Model {
         let ret = self.node_l("bound-ret");
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
             this: if k != 0 {
@@ -725,7 +744,7 @@ impl Model {
                 ThisArg::Node(bthis)
             },
             args: bargs,
-            spread: vec![arr, sp],
+            spread: [arr, sp].into_iter().chain(self.bound_list_spread.get(&b).copied()).collect(),
             ret,
             site: 0,
             region: self.thrown,
@@ -823,6 +842,7 @@ impl Model {
             CallSite {
                 // No spread leads the list: `args[0]` is still the call's
                 // own first argument, and the view says so.
+                ordered_spreads: Vec::new(),
                 first_arg_fixed: fixed == 1,
                 spread_pos: None,
                 this: c.this.clone(),
@@ -834,6 +854,7 @@ impl Model {
                 fwd_of: None,
             },
         );
+        self.spread_view_source.insert(v, call);
         self.spread_view.insert(call, v);
         self.spread_view.insert(v, v);
         // A view of a solver-made bound call is solver-made too: a bound
@@ -1199,11 +1220,12 @@ impl Model {
                     (crate::summary::MK_BOUND_NEW, b, 0),
                     None,
                     CallSite {
+                        ordered_spreads: Vec::new(),
                         first_arg_fixed: false,
                         spread_pos: None,
                         this: ThisArg::Undef,
                         args,
-                        spread: c.spread.clone(),
+                        spread: self.bound_list_spread.get(&b).copied().into_iter().chain(c.spread.iter().copied()).collect(),
                         ret: c.ret,
                         site: c.site,
                         region: self.calls[call as usize].region,
@@ -1250,11 +1272,12 @@ impl Model {
                     (crate::summary::MK_BOUND_NEW_PROGRAM, b, 0),
                     None,
                     CallSite {
+                        ordered_spreads: Vec::new(),
                         first_arg_fixed: false,
                         spread_pos: None,
                         this: ThisArg::Undef,
                         args,
-                        spread: c.spread.clone(),
+                        spread: self.bound_list_spread.get(&b).copied().into_iter().chain(c.spread.iter().copied()).collect(),
                         ret: c.ret,
                         site: c.site,
                         region: self.calls[call as usize].region,

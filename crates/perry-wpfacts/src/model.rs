@@ -851,8 +851,18 @@ pub struct SpreadPosArgs {
     pub joined: NodeId,
 }
 
+/// One spread in the source argument list. A dense array literal supplies its
+/// ordered initializer nodes when its iterator is the intrinsic array iterator.
+#[derive(Clone, Debug)]
+pub struct SpreadOperand {
+    pub before: usize,
+    pub source: NodeId,
+    pub literal: Option<Vec<NodeId>>,
+}
+
 #[derive(Clone, Debug)]
 pub struct CallSite {
+    pub ordered_spreads: Vec<SpreadOperand>,
     pub this: ThisArg,
     pub args: Vec<NodeId>,
     /// Spread argument arrays: their elements may land in any parameter.
@@ -876,6 +886,14 @@ pub struct CallSite {
 }
 
 impl CallSite {
+    /// An explicit operand may move right when an earlier spread yields.
+    /// Synthesized lists without provenance admit every such shift.
+    pub fn has_shifted_args(&self) -> bool {
+        !self.args.is_empty() && !self.spread.is_empty() && self.spread_pos.is_none()
+            && (self.ordered_spreads.is_empty()
+                || self.ordered_spreads.iter().any(|op| op.before < self.args.len()))
+    }
+
     /// Argument position `i` as a builtin model reads it (ECMA-262 13.3.8.1
     /// ArgumentListEvaluation). Without a spread: `args[i]`. A call with a
     /// spread reaches a model only as its view (`Model::builtin_args_view`),
@@ -2284,6 +2302,7 @@ pub struct Model {
     pub arr_len: FxHashMap<Tok, NodeId>,
     /// The birth length of an array literal template (`solve::arr_len`).
     pub arr_birth_len: FxHashMap<TmplId, i64>,
+    pub literal_width: FxHashMap<TmplId, i64>,
     /// Array tokens written after their birth (`Model::arr_written`).
     pub arr_stored: crate::pts::FxHashSet<Tok>,
     /// The elements of an array literal template whose elements may all be
@@ -3016,7 +3035,7 @@ pub struct Model {
     pub interp_free: bool,
     /// The bound value per (birth site, root target, whether the target is
     /// itself a bound value).
-    pub bound_index: FxHashMap<(CallId, Tok, bool), u32>,
+    pub bound_index: FxHashMap<(CallId, Tok, bool, usize, bool), u32>,
     /// PROXY2: the Proxy objects, one per birth context of a `new Proxy`.
     pub proxies: Vec<crate::solve::proxy::ProxyRec>,
     pub proxy_index: FxHashMap<CallId, u32>,
@@ -3047,6 +3066,12 @@ pub struct Model {
     /// A call with spread arguments -> the call a builtin model reads
     /// (`Model::builtin_args_view`); a view maps to itself.
     pub spread_view: FxHashMap<CallId, CallId>,
+    pub spread_view_source: FxHashMap<CallId, CallId>,
+    pub argument_projections: FxHashMap<(CallId, usize, bool), NodeId>,
+    pub argument_guards: std::collections::BTreeMap<(CallId, usize, bool), Option<Vec<usize>>>,
+    pub bound_literal_guards: std::collections::BTreeMap<(CallId, Tok), Option<Vec<usize>>>,
+    pub bound_spread_reads: FxHashMap<(NodeId, u32), NodeId>,
+    pub bound_list_spread: FxHashMap<u32, NodeId>,
     /// A spread source node -> the one node holding its elements
     /// (`Model::spread_elems_of`).
     pub spread_elems: FxHashMap<NodeId, NodeId>,

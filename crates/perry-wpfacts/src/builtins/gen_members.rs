@@ -71,6 +71,7 @@ fn pulled(m: &mut Model, t: Tok, call: CallId) -> NodeId {
         let c2 = m.solver_call(
             call,
             CallSite {
+                ordered_spreads: Vec::new(),
                 first_arg_fixed: false,
                 spread_pos: None,
                 this: ThisArg::Node(recv),

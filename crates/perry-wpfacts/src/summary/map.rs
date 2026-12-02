@@ -698,6 +698,11 @@ pub fn map_cons(
 
 pub fn map_call(c: &CallSite, mut n: impl FnMut(NodeId) -> NodeId) -> CallSite {
     CallSite {
+        ordered_spreads: c.ordered_spreads.iter().map(|operand| crate::model::SpreadOperand {
+            before: operand.before,
+            source: n(operand.source),
+            literal: operand.literal.as_ref().map(|values| values.iter().map(|&v| n(v)).collect()),
+        }).collect(),
         first_arg_fixed: c.first_arg_fixed,
         spread_pos: c.spread_pos.map(|sp| crate::model::SpreadPosArgs { src: n(sp.src), joined: n(sp.joined), ..sp }),
         this: match c.this {
