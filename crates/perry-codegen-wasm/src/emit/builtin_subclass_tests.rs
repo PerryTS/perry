@@ -205,3 +205,90 @@ main();
         "3 1--5 6 3 4 7,8 t 4,3 2 true 0 boom true [1,2] 6\ntrue false true true true false true true false false"
     );
 }
+
+// The implicit constructor of an Error subclass that declares fields passes its message on,
+// once. Expected output is Node's.
+#[test]
+fn a_field_only_error_subclass_hands_its_arguments_to_the_error() {
+    assert_eq!(
+        run_web_source(
+            r#"
+class E extends TypeError { code = 1; }
+class F extends E { more = "m"; }
+class G extends E { constructor(m: string) { super(m + "!"); } }
+class H extends E { constructor(...m: string[]) { super(...(m as [string])); } }
+class V extends G { z = 3; }
+class Own extends Error { code = 1; constructor() { super("own"); } }
+class O extends Error { code = 1; get shout() { return this.message + "!"; } }
+let calls = 0;
+function text() { calls++; return "t" + calls; }
+function evaluated(k: string): any { return class extends Error { code = k; }; }
+function sync(): string {
+  const C = evaluated("k"), c: any = new C("ev");
+  return [new E("e").message, new E("e").code, new F("f").message, new F("f").code, new F("f").more, new G("g").message, new H("h").message,
+    new V("v").message, new Own().message, new O("o").shout, new E().message === "", new E(text()).message, calls, c.message, c.code].join(" ");
+}
+async function inAsync(): Promise<string> {
+  const C = evaluated("k"), c: any = new C("ev");
+  return [new E("e").message, new E("e").code, new F("f").message, new F("f").code, new F("f").more, new G("g").message, new H("h").message,
+    new V("v").message, new Own().message, new O("o").shout, new E().message === "", new E(text()).message, calls, c.message, c.code].join(" ");
+}
+console.log(sync());
+inAsync().then((line) => console.log(line));
+"#
+        ),
+        "e 1 f 1 m g! h v! own o! true t1 1 ev k\ne 1 f 1 m g! h v! own o! true t2 2 ev k"
+    );
+}
+
+// `instanceof` a parameter, a property or any other value asks that value, in a sync and in
+// an async body alike. Expected output is Node's.
+#[test]
+fn instanceof_a_value_asks_that_value() {
+    assert_eq!(
+        run_web_source(
+            r#"
+class P { y = 1; }
+class Q extends P {}
+class A extends Array<number> {}
+class Other {}
+const Named = class {};
+const mk = (): any => class extends P {};
+const Made = mk(), Made2 = mk();
+const box: any = { C: P, D: Date, nothing: undefined, five: 5, inner: { Q } };
+const even: any = { [Symbol.hasInstance]: (v: any) => v % 2 === 0 };
+function answer(f: () => boolean): string {
+  try { return String(f()); } catch (e) { return e instanceof TypeError ? "TypeError" : "other"; }
+}
+function inSync(): string {
+  const at = (x: any, c: any) => answer(() => x instanceof c);
+  const of = (x: any, b: any) => answer(() => x instanceof b.C);
+  return [at(new P(), P), at(new Q(), P), at(new P(), Q), at(new A(), A), at(new A(), Array), at([], A), at(new Date(), Date), at(new Date(), Map),
+    at(new Made(), P), at(new Made(), Made), at(new Made(), Made2), at(new P(), Made), at(new Named(), Named), at(new P(), Named), at(5, P), at(4, even), at(3, even),
+    at({}, undefined), at({}, null), at({}, 5), at({}, {}), at(5, undefined), of(new Q(), box), of(new Other(), box), of({}, { C: 5 }), of({}, {})].join(" ");
+}
+async function at(x: any, c: any): Promise<boolean> { return x instanceof c; }
+async function ofC(x: any, b: any): Promise<boolean> { return x instanceof b.C; }
+async function settled(p: Promise<boolean>): Promise<string> {
+  try { return String(await p); } catch (e) { return e instanceof TypeError ? "TypeError" : "other"; }
+}
+async function inAsync(): Promise<string> {
+  const ps = [at(new P(), P), at(new Q(), P), at(new P(), Q), at(new A(), A), at(new A(), Array), at([], A), at(new Date(), Date), at(new Date(), Map),
+    at(new Made(), P), at(new Made(), Made), at(new Made(), Made2), at(new P(), Made), at(new Named(), Named), at(new P(), Named), at(5, P), at(4, even), at(3, even),
+    at({}, undefined), at({}, null), at({}, 5), at({}, {}), at(5, undefined), ofC(new Q(), box), ofC(new Other(), box), ofC({}, { C: 5 }), ofC({}, {})];
+  const out: string[] = [];
+  for (let i = 0; i < ps.length; i++) out.push(await settled(ps[i]));
+  return out.join(" ");
+}
+async function members(d: any, b: any): Promise<string> {
+  const local: any = P, q = new b.inner.Q();
+  return [d instanceof b.D, q instanceof b.inner.Q, q instanceof local, d instanceof Date, d instanceof (globalThis as any).Date,
+    new Intl.NumberFormat() instanceof Intl.NumberFormat, d instanceof Intl.NumberFormat, new TypeError("x") instanceof Error].join(" ");
+}
+console.log(inSync());
+inAsync().then((line) => { console.log(line); return members(new Date(), box); }).then((line) => console.log(line));
+"#
+        ),
+        "true true false true true false true false true true false false true false false true false TypeError TypeError TypeError TypeError TypeError true false TypeError TypeError\ntrue true false true true false true false true true false false true false false true false TypeError TypeError TypeError TypeError TypeError true false TypeError TypeError\ntrue true true true true true false true"
+    );
+}

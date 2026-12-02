@@ -353,20 +353,19 @@ impl<'a> FuncEmitCtx<'a> {
                     .copied();
                 // An implicit constructor forwards its args to the built-in's; a
                 // synthesized one (field initializers only) then takes none.
-                let forwarded = host_base.is_some()
+                let is_error = self.extends_builtin_error(class_name);
+                let forwarded = (host_base.is_some() || is_error)
                     && (ctor.is_none()
                         || self
                             .emitter
                             .implicit_ctor_classes
                             .contains(class_name.as_str()));
-                if forwarded {
-                    self.emit_host_super_init(func, args);
-                }
-                if self.extends_builtin_error(class_name) {
-                    // An Error's message is "" until a `super(msg)` sets it. With no
-                    // compiled constructor, the implicit one forwards its args there.
-                    let fwd: &[Expr] = if ctor.is_none() { args } else { &[] };
+                if is_error {
+                    // An Error's message is "" until a `super(msg)` sets it.
+                    let fwd: &[Expr] = if forwarded { args } else { &[] };
                     self.emit_error_super_init(func, fwd);
+                } else if forwarded {
+                    self.emit_host_super_init(func, args);
                 }
                 // Call the compiled constructor if it exists
                 if let Some(ctor_idx) = ctor {
@@ -456,14 +455,18 @@ impl<'a> FuncEmitCtx<'a> {
                             let implicit = &self.emitter.implicit_ctor_classes;
                             let forwarded = implicit.contains(parent_name)
                                 && !implicit.contains(current_class)
-                                && self.host_base_parent(current_class).is_some();
+                                && self.has_builtin_base(current_class);
                             // A synthesized constructor's own parameters are already the
                             // parent's, a rest one packed.
                             let passes_params_on =
                                 self.emitter.forwarding_ctor_classes.contains(current_class);
                             if forwarded {
                                 func.instruction(&Instruction::LocalGet(0));
-                                self.emit_host_super_init(func, args);
+                                if self.extends_builtin_error(current_class) {
+                                    self.emit_error_super_init(func, args);
+                                } else {
+                                    self.emit_host_super_init(func, args);
+                                }
                                 func.instruction(&Instruction::Drop);
                             }
                             let ctor_args: &[Expr] = if forwarded { &[] } else { args };
@@ -546,10 +549,14 @@ impl<'a> FuncEmitCtx<'a> {
                     let implicit = &self.emitter.implicit_ctor_classes;
                     let forwarded = implicit.contains(parent_name)
                         && !implicit.contains(&current_class)
-                        && self.host_base_parent(&current_class).is_some();
+                        && self.has_builtin_base(&current_class);
                     let ctor_args = if forwarded {
                         func.instruction(&Instruction::LocalGet(0));
-                        self.emit_host_super_init_list(func, &list);
+                        if self.extends_builtin_error(&current_class) {
+                            self.emit_error_super_init(func, &[first_element(list)]);
+                        } else {
+                            self.emit_host_super_init_list(func, &list);
+                        }
                         func.instruction(&Instruction::Drop);
                         Expr::Array(Vec::new(), None)
                     } else {
@@ -582,15 +589,8 @@ impl<'a> FuncEmitCtx<'a> {
                     self.emit_memcall(func, "super_call_spread", 4);
                     func.instruction(&Instruction::Drop);
                 } else if self.extends_builtin_error(&current_class) {
-                    let message = Expr::IndexGet {
-                        object: Box::new(list),
-                        index: Box::new(Expr::Number(0.0)),
-                        byte_offset: 0,
-                        byte_end: 0,
-                        element_offset: 0,
-                    };
                     func.instruction(&Instruction::LocalGet(0));
-                    self.emit_error_super_init(func, &[message]);
+                    self.emit_error_super_init(func, &[first_element(list)]);
                     func.instruction(&Instruction::Drop);
                 } else if self.host_base_parent(&current_class).is_some() {
                     func.instruction(&Instruction::LocalGet(0));
@@ -918,13 +918,15 @@ impl<'a> FuncEmitCtx<'a> {
                 }
             }
 
-            // `x instanceof C` with C a value that may be a class-expression evaluation.
+            // `x instanceof C` with C a value.
             Expr::InstanceOf {
                 expr,
                 ty,
                 ty_expr: Some(ty_expr),
             } if !matches!(**ty_expr, Expr::ClassRef(_)) => {
-                self.emit_class_bridge(func, "class_instanceof_value", ty, &[expr, ty_expr]);
+                let external = Expr::Bool(is_external_value(ty_expr));
+                let args = [&**expr, &**ty_expr, &external];
+                self.emit_class_bridge(func, "class_instanceof_value", ty, &args);
             }
             // --- InstanceOf ---
             Expr::InstanceOf { expr, ty, .. } => {
@@ -1045,6 +1047,28 @@ impl<'a> FuncEmitCtx<'a> {
     }
 }
 
+/// `list[0]`.
+fn first_element(list: Expr) -> Expr {
+    Expr::IndexGet {
+        object: Box::new(list),
+        index: Box::new(Expr::Number(0.0)),
+        byte_offset: 0,
+        byte_end: 0,
+        element_offset: 0,
+    }
+}
+
+/// Whether `expr` reads a module's export or a global, which may have no value on this
+/// target where Node has one.
+pub(in crate::emit) fn is_external_value(expr: &Expr) -> bool {
+    match expr {
+        Expr::ExternFuncRef { .. } | Expr::NativeModuleRef(_) | Expr::GlobalGet(_) => true,
+        Expr::PropertyGet { object, .. } => is_external_value(object),
+        Expr::Call { callee, .. } => matches!(&**callee, Expr::ExternFuncRef { .. }),
+        _ => false,
+    }
+}
+
 impl WasmModuleEmitter {
     /// Whether `class_name`'s chain of user classes ends at a built-in Error.
     pub(in crate::emit) fn extends_builtin_error(&self, class_name: &str) -> bool {
@@ -1084,6 +1108,12 @@ impl FuncEmitCtx<'_> {
         self.emitter.host_base_parent(class_name)
     }
 
+    /// Whether `super(...)` up `class_name`'s chain of user classes ends at a built-in
+    /// that takes its arguments.
+    fn has_builtin_base(&self, class_name: &str) -> bool {
+        self.extends_builtin_error(class_name) || self.host_base_parent(class_name).is_some()
+    }
+
     /// What `new` on an evaluation of `class_name` does for a built-in parent, as the
     /// `Expr::New` arm does for a declared class: the host base the instance is made
     /// from (or `undefined`), and the `init` bits of `__classCtor` (1: the implicit
@@ -1098,7 +1128,7 @@ impl FuncEmitCtx<'_> {
             init |= 1;
         }
         if self.extends_builtin_error(class_name) {
-            init |= if ctor.is_none() { 2 | 4 } else { 2 };
+            init |= if implicit { 2 | 4 } else { 2 };
         }
         let base = host.map_or(Expr::Undefined, |h| Expr::String(h.to_string()));
         (base, f64::from(init))
