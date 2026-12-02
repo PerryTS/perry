@@ -236,11 +236,19 @@ enum Event {
     Completion(u8, NetCompletion, Vec<u8>, Option<transport::Pin>),
     Accepted(u8, i64, Handle, Option<transport::Pin>),
 }
+/// A `Closed` owed to the close-callbacks phase.
+struct Closing {
+    subsystem: u8,
+    id: i64,
+    owner: Option<transport::Pin>,
+}
 #[derive(Default)]
 struct State {
     handles: HashMap<i64, Handle>,
     timers: HashMap<i64, Timer>,
     events: VecDeque<Event>,
+    /// Closes in call order, delivered by [`close_phase`].
+    closing: Vec<Closing>,
 }
 thread_local! { static STATE: RefCell<State> = RefCell::new(State::default()); }
 
@@ -453,12 +461,11 @@ pub fn close(id: i64) -> NetResult<()> {
     STATE.with(|state| {
         let mut state = state.borrow_mut();
         if let Some(h) = state.handles.remove(&id) {
-            state.events.push_back(Event::Completion(
-                h.subsystem,
-                NetCompletion::closed(id),
-                Vec::new(),
-                h.owner.clone(),
-            ));
+            state.closing.push(Closing {
+                subsystem: h.subsystem,
+                id,
+                owner: h.owner.clone(),
+            });
         }
         state.timers.remove(&id);
         Ok(())
@@ -485,13 +492,24 @@ fn resume(id: i64, backlog: Backlog) -> NetResult<()> {
 fn closed_without_handle(id: i64, subsystem: u8, owner: transport::Pin) {
     initialize();
     STATE.with(|state| {
-        completion(
-            &mut state.borrow_mut().events,
+        state.borrow_mut().closing.push(Closing {
             subsystem,
-            Some(&owner),
-            NetCompletion::closed(id),
-        )
+            id,
+            owner: Some(owner),
+        })
     });
+}
+/// Node's close-callbacks phase, which follows the check phase: a socket's
+/// `'close'` comes from its handle's close callback, so it runs after the poll
+/// phase of the iteration that closed it. libuv runs the phase newest close
+/// first and drains ticks and microtasks after each callback. A close the phase
+/// itself starts waits for the next one.
+pub(crate) fn close_phase() {
+    let mut closing = STATE.with(|s| std::mem::take(&mut s.borrow_mut().closing));
+    while let Some(c) = closing.pop() {
+        transport::emit(c.subsystem, NetCompletion::closed(c.id), c.owner.as_ref());
+        crate::promise::microtasks::js_promise_run_microtasks_checkpoint();
+    }
 }
 pub fn set_ref(id: i64, referenced: bool) -> NetResult<()> {
     with_handle(id, "ref", |h| {
@@ -591,6 +609,7 @@ extern "C" fn has_active() -> i32 {
         let s = s.borrow();
         i32::from(
             !s.events.is_empty()
+                || !s.closing.is_empty()
                 || s.handles.values().any(|h| h.referenced)
                 || s.timers.values().any(|t| t.referenced),
         )
@@ -602,7 +621,7 @@ extern "C" fn has_active() -> i32 {
 pub(crate) fn next_wake_ms() -> f64 {
     STATE.with(|s| {
         let s = s.borrow();
-        if !s.events.is_empty() {
+        if !s.events.is_empty() || !s.closing.is_empty() {
             return 0.0;
         }
         // A connect still pending (`connecting`) is not work: its descriptor
@@ -645,6 +664,7 @@ extern "C" fn pump() -> i32 {
             handles,
             timers,
             events,
+            ..
         } = &mut *s;
         for (&id, h) in handles.iter_mut() {
             if h.connecting {
