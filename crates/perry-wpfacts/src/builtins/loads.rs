@@ -802,7 +802,9 @@ pub(crate) fn declared_own_values(m: &mut Model, t: Tok, dst: NodeId) {
 pub(crate) fn descriptor_birth_values(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
     use perry_hir::realm_manifest::RealmOwnValue as V;
     let global = super::global_object(m, t);
-    if global {
+    if global && !m.unit_mode {
+        super::native_protocol::global_descriptor_data(m, t, key, dst);
+    } else if global {
         super::native_protocol::global_any_read_key(m, key, dst);
     }
     let entry = match &m.toks[t as usize] {
@@ -1541,6 +1543,7 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 m.add_tok(dst, bf);
             }
             _ if hostval_load(m, t, "require", key, name.as_deref(), dst) => {}
+            _ if require_coercion_member(m, t, key, dst) => {}
             _ if pn151_ruleb_load(m, t, key, name.as_deref(), dst) => {}
             // REALMVAL: every member the `require` declaration gives has a
             // value side (RealmManifest::validate) that an arm above reads.
@@ -2363,6 +2366,29 @@ fn pn151_ruleb_load(m: &mut Model, t: Tok, key: Key, name: Option<&str>, dst: No
             true
         }
     }
+}
+
+/// make_require returns the named_closure allocated for require_thunk. Its
+/// own property installs never replace a ToPrimitive hook. Resolve the
+/// protocol against that closure's declared prototype chain, and keep both
+/// own writes and prototype writes subscribed as the solve grows.
+fn require_coercion_member(m: &mut Model, t: Tok, key: Key, dst: NodeId) -> bool {
+    let Key::Named(a) = key else { return false };
+    if m.unit_mode {
+        return false;
+    }
+    let name = m.atoms[a as usize].clone();
+    if !Protocol::ToPrimitive.keys().is_some_and(|keys| keys.contains(&name.as_str())) {
+        return false;
+    }
+    let Some(proto) = members::realm_entry("Function.prototype") else { return false };
+    if !hostval_member(m, t, proto, a, &name, true, dst) {
+        return false;
+    }
+    if !intrinsic_unwritten(m, Family::Function, None, a, NativeMiss::Load(dst)) {
+        opaque_member(m, dst);
+    }
+    true
 }
 
 /// HOSTVAL what-if (env PERRY_HOSTVAL=1): a member of a host object the

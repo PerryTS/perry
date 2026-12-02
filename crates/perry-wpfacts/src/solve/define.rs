@@ -269,6 +269,22 @@ impl Model {
         for t in self.nodes[d.o as usize].pts.to_sorted() {
             match crate::builtins::global_object(self, t) && (ok || (!sym && exact.is_some())) {
                 true => glob = Some(t),
+                false if sym && self.ordinary_symbol_holder(t) => {
+                    let shape = self.any_symbol_shape();
+                    self.install_symbol_accessors(d, t);
+                    self.ordinary_define_part(d, t, Key::Any(shape));
+                    if d.desc == NO_NODE {
+                        for &a in split.as_ref().unwrap() {
+                            self.ordinary_define_part(d, t, Key::Named(a));
+                        }
+                    }
+                }
+                false if d.desc == NO_NODE && self.ordinary_symbol_holder(t)
+                    && self.const_str_keys(d.key).is_some() => {
+                    for a in self.const_str_keys(d.key).unwrap() {
+                        self.ordinary_define_part(d, t, Key::Named(a));
+                    }
+                }
                 false => self.define_any_old(d, t),
             }
         }
@@ -350,12 +366,47 @@ impl Model {
         atoms.iter().all(named).then_some(atoms)
     }
 
+    fn ordinary_symbol_holder(&self, t: Tok) -> bool {
+        !self.unit_mode && matches!(self.toks[t as usize], TokKind::Obj(tm, _)
+            if matches!(self.tmpls[tm as usize].kind,
+                TmplKind::Class { .. } | TmplKind::Lit { .. } | TmplKind::ObjCreate { .. } | TmplKind::FnInst { .. }))
+    }
+
+    fn ordinary_define_part(&mut self, d: DefineAny, t: Tok, key: Key) {
+        if self.ordinary_def_holders.contains_key(&(d.id(), t, key)) {
+            return;
+        }
+        let h = self.node_l("ordinary-define-holder");
+        self.ordinary_def_holders.insert((d.id(), t, key), h);
+        self.add_tok(h, t);
+        match key {
+            Key::Any(_) => self.cons(h, Cons::Hard { kind: Hard::E5DefineProperty, reason: d.reason }),
+            Key::Named(a) => {
+                self.cons(h, Cons::DefineKey { key: a, data: !d.accessor, reason: d.reason });
+                for (src, setter) in [(d.get, false), (d.set, true)] {
+                    self.cons(src, Cons::Accessor { holder: h, key: a, setter });
+                }
+            }
+        }
+        if !d.accessor {
+            self.cons(h, Cons::Store { key, src: d.value, site: d.site, region: self.thrown });
+        }
+    }
+
+    fn symbol_holder(&mut self, t: Tok) -> Tok {
+        if crate::builtins::global_object(self, t) {
+            self.tok(TokKind::Builtin(BuiltinNs::GlobalThis))
+        } else {
+            t
+        }
+    }
+
     /// The Symbol part of a global definition. The data value is a shaped
     /// store. Descriptor functions join the getter and setter for that shape.
     fn define_global_sym(&mut self, d: DefineAny, g: Tok) {
         // The key is stable on this arm, but its descriptor functions
         // grow independently. Revisit those even after installing the value.
-        self.install_global_symbol_accessors(d);
+        self.install_symbol_accessors(d, g);
         if !self.global_sym_def_done.insert(d.id()) {
             return;
         }
@@ -393,18 +444,19 @@ impl Model {
         }
     }
 
-    fn install_global_symbol_accessors(&mut self, d: DefineAny) {
+    fn install_symbol_accessors(&mut self, d: DefineAny, t: Tok) {
         if !self.may_hold_callable(d.get) && !self.may_hold_callable(d.set) {
             return;
         }
-        let (get, set) = match self.global_symbol_descriptor {
+        let holder = self.symbol_holder(t);
+        let (get, set) = match self.symbol_descriptors.get(&holder).copied() {
             Some(nodes) => nodes,
             None => {
                 let nodes = (self.node_l("global-symbol-getter"), self.node_l("global-symbol-setter"));
-                self.global_symbol_descriptor = Some(nodes);
+                self.symbol_descriptors.insert(holder, nodes);
                 // Demand recorded before the descriptor appeared.
-                for (origin, act) in self.global_symbol_uses.clone() {
-                    self.call_global_symbol_accessor(origin, act, nodes);
+                for (origin, act) in self.symbol_uses.get(&holder).cloned().unwrap_or_default() {
+                    self.call_symbol_accessor(origin, act, nodes);
                 }
                 // Named symbol walks may have been deferred on other
                 // receivers before this holder acquired its descriptor.
@@ -427,7 +479,7 @@ impl Model {
             }
         }
         if !had_setter && !self.nodes[set as usize].pts.is_empty() {
-            for (_, act) in self.global_symbol_uses.clone() {
+            for (_, act) in self.symbol_uses.get(&holder).cloned().unwrap_or_default() {
                 if let ChainAct::Store(src, _) = act {
                     self.store_live(src);
                 }
@@ -445,18 +497,23 @@ impl Model {
 
     /// The access reaches this holder. OrdinaryGet and OrdinarySet use
     /// the original receiver, and keep the exception in the access's region.
-    pub(super) fn global_symbol_access(&mut self, origin: Tok, holder: Tok, key: Key, act: ChainAct) {
-        if self.unit_mode || !crate::builtins::global_object(self, holder)
-            || !self.overlaps_global_symbol(key) || !self.global_symbol_uses.insert((origin, act))
+    pub(super) fn symbol_access(&mut self, origin: Tok, holder: Tok, key: Key, act: ChainAct) {
+        if self.unit_mode || !(crate::builtins::global_object(self, holder) || self.ordinary_symbol_holder(holder))
+            || !self.overlaps_global_symbol(key)
         {
             return;
         }
-        if let Some(nodes) = self.global_symbol_descriptor {
-            self.call_global_symbol_accessor(origin, act, nodes);
+        let holder = self.symbol_holder(holder);
+        if !self.symbol_uses.entry(holder).or_default().insert((origin, act))
+        {
+            return;
+        }
+        if let Some(nodes) = self.symbol_descriptors.get(&holder).copied() {
+            self.call_symbol_accessor(origin, act, nodes);
         }
     }
 
-    fn call_global_symbol_accessor(&mut self, origin: Tok, act: ChainAct, (get, set): (NodeId, NodeId)) {
+    fn call_symbol_accessor(&mut self, origin: Tok, act: ChainAct, (get, set): (NodeId, NodeId)) {
         let (callee, args, ret, region) = match act {
             ChainAct::Lookup { dst, setter } => {
                 self.edge(if setter { set } else { get }, dst);

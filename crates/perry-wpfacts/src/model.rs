@@ -1052,6 +1052,8 @@ pub enum NativeMiss {
     /// An accessor descriptor query (the getter, or the setter if true)
     /// answered into this node.
     Lookup(NodeId, bool),
+    ShapedLookup(NodeId, bool, KeyShapeId),
+    OwnData(NodeId, Key),
     /// A method call with this receiver.
     Call(Tok, CallId),
     /// A program-owned global (`builtins::global_user_key`) read into the
@@ -3467,10 +3469,11 @@ pub struct Model {
     pub global_named_accessor_done: crate::pts::FxHashSet<((NodeId, NodeId), Atom)>,
     /// Callable [[Get]] and [[Set]] alternatives installed on the global
     /// object under the any-Symbol shape, shared by its two token aliases.
-    pub global_symbol_descriptor: Option<(NodeId, NodeId)>,
+    pub symbol_descriptors: crate::pts::FxHashMap<Tok, (NodeId, NodeId)>,
     /// Accesses that can reach that shape, including accesses preceding
     /// installation in worklist order. Replayed on the first install.
-    pub global_symbol_uses: crate::pts::FxHashSet<(Tok, ChainAct)>,
+    pub symbol_uses: crate::pts::FxHashMap<Tok, crate::pts::FxHashSet<(Tok, ChainAct)>>,
+    pub ordinary_def_holders: crate::pts::FxHashMap<((NodeId, NodeId), Tok, Key), NodeId>,
     pub global_sym_def_done: crate::pts::FxHashSet<(NodeId, NodeId)>,
     /// E5 exact key set: per computed-key define on the global object
     /// (`DefineAny::id`), the node its `get` call returns into

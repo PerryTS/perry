@@ -507,3 +507,65 @@ fn keysym_ordinary_descriptor_excludes_inherited_data() {
     check_seen("const p = { value: new W() }; const o = Object.create(p);
         const d = Object.getOwnPropertyDescriptor(o, 'value'); if (d) seen = d.value;", false);
 }
+
+#[test]
+fn descriptor_symbol_query_excludes_string_setter() {
+    check_seen("const dp = Object.defineProperty;
+        dp(globalThis, 'plain', {set(v) { seen = v; }});
+        const k = Symbol.for('descriptor');
+        dp(globalThis, k, {value: 1});
+        const d = Object.getOwnPropertyDescriptor(globalThis, k);
+        if (d && d.set) d.set(new W());", false);
+}
+
+fn check_descriptor_data(src: &str, expected: &[&str]) {
+    let src = format!("class V {{ x = 1 }} class W {{ x = 2 }}\n{src}
+        function use() {{ console.log(d.value.x); }} use();");
+    let pf = facts(&src);
+    let at = src.find("function use").unwrap();
+    let sites: Vec<_> = pf.sites.iter().filter(|s| s.key == "x" && !s.is_call && s.byte_offset as usize >= at).collect();
+    assert_eq!(sites.len(), 1);
+    let site = sites[0];
+    assert!(!site.top, "{:?}", site.verdict);
+    assert_eq!(site.receivers.len(), expected.len(), "{:?}", site.receivers);
+    for suffix in expected {
+        assert!(site.receivers.iter().any(|r| r.ends_with(suffix)), "{:?}", site.receivers);
+    }
+}
+
+#[test]
+fn descriptor_string_data_excludes_ordinary_symbol_value() {
+    check_descriptor_data("const k = Symbol.for('descriptor');
+        const o = {text: new V()};
+        Object.defineProperty(o, k, {value: new W()});
+        const d = Object.getOwnPropertyDescriptor(o, 'text');", &["a.ts:V"]);
+}
+
+#[test]
+fn descriptor_ordinary_symbol_accessor_keeps_receiver_and_key() {
+    let source = "const k = Symbol.for('descriptor');
+        const o = { text: 0 };
+        Object.defineProperty(o, k, {set(v) { seen = v; }});";
+    check_seen(&format!("{source} const d = Object.getOwnPropertyDescriptor(o, 'text');
+        if (d && d.set) d.set(new W());"), false);
+    check_seen(&format!("{source} const d = Object.getOwnPropertyDescriptor(o, k);
+        if (d && d.set) d.set(new W());"), true);
+}
+
+#[test]
+fn descriptor_global_symbol_data_keeps_key() {
+    let source = "const k = Symbol.for('descriptor');
+        Object.defineProperty(globalThis, 'plain', {value: new V()});
+        Object.defineProperty(globalThis, k, {value: new W()});";
+    check_descriptor_data(&format!("{source} const d = Object.getOwnPropertyDescriptor(globalThis, 'plain');"), &["a.ts:V"]);
+    check_descriptor_data(&format!("{source} const d = Object.getOwnPropertyDescriptor(globalThis, k);"), &["a.ts:W"]);
+}
+
+#[test]
+fn require_coercion_member_observes_program_write() {
+    check_seen("import { createRequire } from 'node:module';
+        const req: any = createRequire('/a.js');
+        req[Symbol.toPrimitive] = function() { seen = new W(); return 'ok'; };
+        const target = {};
+        Object.getOwnPropertyDescriptor(target, req);", true);
+}
