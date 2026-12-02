@@ -1418,6 +1418,8 @@ pub extern "C" fn js_native_module_bind_method(
 }
 
 mod class_method_bind;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_method;
 use class_method_bind::build_bound_method_closure_with_private_brand;
 pub use class_method_bind::{
     js_class_method_bind, js_class_method_bind_by_id, js_class_method_snapshot_bind,
