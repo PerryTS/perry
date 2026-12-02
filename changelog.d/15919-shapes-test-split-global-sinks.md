@@ -1,0 +1,1 @@
+Internal: `object/shapes.rs` keeps its image-replay delta tests in a sibling file, so the file-size gate passes on main again with lower recorded counts; the per-test global-sink floor follows the four statics #15647 deleted, and its reviews are re-audited.
