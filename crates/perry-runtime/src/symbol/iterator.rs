@@ -395,6 +395,14 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
     {
         let jsv = crate::value::JSValue::from_bits((val_h.get_nanbox_f64()).to_bits());
         if jsv.is_any_string() {
+            #[cfg(feature = "native-host-objects")]
+            if let Some(iterator) =
+                crate::object::global_this::host_string_intrinsics::get_iterator(
+                    val_h.get_nanbox_f64(),
+                )
+            {
+                return iterator;
+            }
             let sptr = crate::value::js_get_string_pointer_unified(val_h.get_nanbox_f64())
                 as *const crate::StringHeader;
             return crate::string::string_values_iter(sptr);

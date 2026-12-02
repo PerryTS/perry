@@ -5,6 +5,21 @@ pub(crate) fn primitive_canonical_get(receiver: f64, key: f64, intrinsic: &str) 
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
     let key = scope.root_nanbox_f64(key);
+    #[cfg(feature = "native-host-objects")]
+    if intrinsic == "String" {
+        if let Some(prototype) =
+            crate::object::global_this::host_string_intrinsics::primitive_prototype(
+                receiver.get_nanbox_f64(),
+            )
+        {
+            let prototype = scope.root_nanbox_f64(prototype);
+            return crate::object::property_ops::reflect::canonical_get(
+                prototype.get_nanbox_f64(),
+                key.get_nanbox_f64(),
+                receiver.get_nanbox_f64(),
+            );
+        }
+    }
     let prototype = scope.root_nanbox_f64(crate::object::builtin_prototype_value(intrinsic));
     let holder = JSValue::from_bits(prototype.get_nanbox_u64());
     if holder.is_pointer()

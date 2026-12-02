@@ -198,6 +198,14 @@ pub extern "C" fn js_object_get_prototype_of(obj_value: f64) -> f64 {
         return value;
     }
 
+    #[cfg(feature = "native-host-objects")]
+    if crate::JSValue::from_bits(obj_value.to_bits()).is_any_string() {
+        if let Some(value) =
+            crate::object::global_this::host_string_intrinsics::primitive_prototype(obj_value)
+        {
+            return value;
+        }
+    }
     // A native realm's Error and Promise cells answer their creation-realm
     // prototype. The other native families add their arms with their PRs.
     #[cfg(feature = "native-host-objects")]
