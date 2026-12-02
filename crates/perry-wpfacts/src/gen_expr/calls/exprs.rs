@@ -3,8 +3,38 @@
 use crate::model::*;
 use crate::r#gen::{Fx, Gen};
 use perry_hir::{CallArg, Expr};
+use super::build::ArgItem;
 
 impl<'a> Gen<'a> {
+    /// A call with a spread argument list `items`: `call` makes the call(s)
+    /// from the list's plain arguments and spread nodes.
+    pub(crate) fn spread_call(
+        &mut self,
+        fx: &Fx,
+        items: &[ArgItem],
+        call: impl FnOnce(&mut Self, Vec<NodeId>, Vec<NodeId>) -> NodeId,
+    ) -> NodeId {
+        let (a, s) = self.arg_items(fx, items);
+        // The calls made from this argument list hold its spread
+        // nodes (fresh above): their `args[0]` is the first argument
+        // unless a spread leads the list.
+        let lead = matches!(items.first(), Some(ArgItem::Spread(_)));
+        let (c0, spreads) = (self.m.calls.len(), s.clone());
+        // The call is fixed when it is made (`new_call`): a builtin
+        // model run for it then (the console formatter) reads it.
+        let prev = std::mem::replace(&mut self.fixed_spreads, (!lead).then(|| spreads.clone()));
+        let ret = call(self, a, s);
+        self.fixed_spreads = prev;
+        if !lead {
+            for c in &mut self.m.calls[c0..] {
+                if c.spread == spreads {
+                    c.first_arg_fixed = true;
+                }
+            }
+        }
+        ret
+    }
+
     /// `__step_self(e, true)` in a plain-async step: its error carrier.
     fn step_error_reentry(&self, mi: u32, callee: &Expr, args: &[Expr]) -> Option<NodeId> {
         match (callee, args) {
@@ -50,29 +80,17 @@ impl<'a> Gen<'a> {
                 result
             }
             Expr::CallSpread { callee, args, .. } => {
-                let (a, s) = self.call_args(fx, args);
-                // The calls made from this argument list hold its spread
-                // nodes (fresh above): their `args[0]` is the first argument
-                // unless a spread leads the list.
-                let lead = matches!(args.first(), Some(CallArg::Spread(_)));
-                let (c0, spreads) = (self.m.calls.len(), s.clone());
-                // The call is fixed when it is made (`new_call`): a builtin
-                // model run for it then (the console formatter) reads it.
-                let prev =
-                    std::mem::replace(&mut self.fixed_spreads, (!lead).then(|| spreads.clone()));
+                let items: Vec<ArgItem> = args
+                    .iter()
+                    .map(|x| match x {
+                        CallArg::Expr(e) => ArgItem::Plain(e),
+                        CallArg::Spread(e) => ArgItem::Spread(e),
+                    })
+                    .collect();
                 // FACTS-GAP: a spread value call `f(...xs)` passes no site
                 // (no `call_sites_at`/`read_sites` record); giving it the
                 // CallSpread's identity adds facts, a separate measured step.
-                let ret = self.call_with(fx, callee, a, s, None);
-                self.fixed_spreads = prev;
-                if !lead {
-                    for c in &mut self.m.calls[c0..] {
-                        if c.spread == spreads {
-                            c.first_arg_fixed = true;
-                        }
-                    }
-                }
-                ret
+                self.spread_call(fx, &items, |g, a, s| g.call_with(fx, callee, a, s, None))
             }
             Expr::FuncRef(id) if self.view.is_some_and(|v| v.foreign_funcs.contains_key(id)) => {
                 let name = &self.view.expect("view").foreign_funcs[id];

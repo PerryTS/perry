@@ -1,0 +1,1 @@
+wpfacts: the native-browser lowering's member call `__perry_native_language.apply(recv, key, [..args])` is modelled as the member call `recv[key](..args)` it is (rule NL-APPLY): its arguments reach the callee's parameters and no longer escape as arguments of a native module.

@@ -1921,3 +1921,5 @@ mod f3native;
 mod f4native;
 mod f5fpcall;
 mod symkey1;
+#[cfg(feature = "native-frontend-host")]
+mod native_language_apply;
