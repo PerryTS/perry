@@ -439,3 +439,71 @@ fn keysym_proxy_getter_over_math_is_not_callable() {
         const get = new Proxy(Math, {apply() { seen = new W(); return 1; }});
         try { dp(globalThis, k, {get}); console.log(globalThis[k]); } catch (e) {}", false);
 }
+
+#[test]
+fn keysym_string_descriptor_query_excludes_symbol_setter() {
+    let src = format!(
+        "{HEAD}let seen: any = new V(); const g: any = globalThis;
+         const k = Symbol.for('descriptor'); const dp = Object.defineProperty;
+         dp(g, k, {{ set(v: any) {{ seen = v; }} }});
+         dp(g, 'plain', {{ value: 1 }});
+         const desc = Object.getOwnPropertyDescriptor(g, 'plain');
+         if (desc && desc.set) {{ desc.set(new W()); }}
+         function use() {{ console.log(seen.x); }}
+         use();"
+    );
+    let pf = facts(&src);
+    let r = reads(&pf, &src, "x");
+    assert!(
+        !r.is_empty() && r.iter().all(|(v, receivers)| proven(v)
+            && receivers.iter().all(|name| !name.contains("a.ts:W"))),
+        "String descriptor acquired the Symbol setter: {r:?}"
+    );
+}
+
+#[test]
+fn keysym_descriptor_query_does_not_invoke_getter() {
+    check_seen("const k = Symbol.for('getter'); const dp = Object.defineProperty;
+        dp(globalThis, k, {get() { seen = new W(); }});
+        Object.getOwnPropertyDescriptor(globalThis, k);", false);
+}
+
+#[test]
+fn keysym_plural_descriptor_returns_getter_without_running_it() {
+    check_seen("const o = { get item() { seen = new W(); return 1; } };
+        Object.getOwnPropertyDescriptors(o);", false);
+}
+
+#[test]
+fn keysym_reflect_descriptor_value_call_excludes_unrelated_setter() {
+    check_seen("const o = { set other(v) { seen = v; }, plain: 0 };
+        const describe = Reflect.getOwnPropertyDescriptor;
+        const d = describe(o, 'plain'); if (d.set) d.set(new W());", false);
+}
+
+#[test]
+fn keysym_singular_descriptor_skips_proxy_own_keys() {
+    check_seen("const p = new Proxy({ plain: 1 }, {
+        ownKeys() { seen = new W(); return ['plain']; }
+    }); Object.getOwnPropertyDescriptor(p, 'plain');", false);
+}
+
+#[test]
+fn keysym_plural_descriptor_runs_proxy_own_keys() {
+    check_seen("const p = new Proxy({ plain: 1 }, {
+        ownKeys() { seen = new W(); return ['plain']; }
+    }); Object.getOwnPropertyDescriptors(p);", true);
+}
+
+#[test]
+fn keysym_descriptor_reads_getter_on_proxy_trap_result() {
+    check_seen("const p = new Proxy({}, { getOwnPropertyDescriptor() {
+        return { configurable: true, get value() { seen = new W(); return 1; } };
+    } }); Object.getOwnPropertyDescriptor(p, 'plain');", true);
+}
+
+#[test]
+fn keysym_ordinary_descriptor_excludes_inherited_data() {
+    check_seen("const p = { value: new W() }; const o = Object.create(p);
+        const d = Object.getOwnPropertyDescriptor(o, 'value'); if (d) seen = d.value;", false);
+}

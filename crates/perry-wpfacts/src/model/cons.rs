@@ -170,19 +170,11 @@ pub enum Cons {
     /// on it, each a String constant; of any other value, any String.
     /// Looked at again in `settle_for_in`, as rule EK.
     OwnNames { dst: NodeId },
-    /// The `value` field of an own-property descriptor of each t (20.1.2.8,
-    /// 10.1.5.1 OrdinaryGetOwnProperty): `OwnValues`, plus the own data
-    /// properties the realm makes, which `OwnValues` (EnumerableOwnProperties
-    /// of a namespace or a function) leaves out: a function's `name` and
-    /// `length` (10.2.9, 10.2.10), its `prototype` (10.2.5), a namespace's
-    /// members (`Math.PI`, 21.3.1.6), the methods of `Object.prototype`, a
-    /// String's `length` (10.4.3). Those values are read by an any-key [[Get]]
-    /// on the intrinsic-bearing object (a superset of its own data values).
-    /// `key`: the key node of the call (`NO_NODE`: not decided by it). A
-    /// for-in run's one key (`Model::key_nodes`) is the one property the
-    /// descriptor describes (20.1.2.8): its `value` is that own property
-    /// only (`Model::idx_own_load_tok`), never every own value.
-    OwnDescValues { dst: NodeId, key: NodeId },
+    /// ToPropertyKey of this operand selects an own descriptor of `object`.
+    /// The outputs are its value, getter and setter, in that order.
+    DescriptorKey { object: NodeId, fields: [NodeId; 3] },
+    /// [[GetOwnProperty]] on this receiver. None enumerates all own keys.
+    OwnDescriptor { key: Option<Key>, fields: [NodeId; 3] },
     /// A store under an index of each Array in the node: it may leave a
     /// hole (`Model::mark_hole`); an append never does.
     IndexHole,
@@ -834,11 +826,6 @@ pub enum Cons {
         setter: bool,
         probe: NodeId,
     },
-    /// SKINDESC1: the property descriptors of this node's values
-    /// (`Object.getOwnPropertyDescriptor`, ECMA-262 6.2.6.4
-    /// FromPropertyDescriptor): per value, its OWN getters (or setters),
-    /// no prototype walk (`Model::own_accessor_lookup`), into `dst`.
-    OwnDescAcc { setter: bool, dst: NodeId },
     /// F-A: a value of this node that is ⊤ or also in `other` (with
     /// `other` `NO_NODE`: any value but a built-in function) opens the
     /// gate: `src` flows into `gate`, whose loads are the ordinary reads.
@@ -1230,6 +1217,7 @@ impl Cons {
             Cons::StoreIndexed { .. }
                 | Cons::Plus { .. }
                 | Cons::IdxKey { .. }
+                | Cons::DescriptorKey { .. }
                 | Cons::CaseMap { .. }
                 | Cons::ConsoleFormat { .. }
                 | Cons::Captures { .. }
@@ -1305,7 +1293,7 @@ impl Cons {
             Cons::MapEntryAt { .. } => "mapentryat",
             Cons::OwnKeys { .. } => "ownkeys",
             Cons::OwnNames { .. } => "ownnames",
-            Cons::OwnDescValues { .. } => "owndescvalues",
+            Cons::OwnDescriptor { .. } => "owndescriptor",
             Cons::IndexHole => "indexhole",
             Cons::IndexHoleIn { .. } => "indexholein",
             Cons::IndexKept => "indexkept",
@@ -1376,7 +1364,7 @@ impl Cons {
             Cons::EnumChain { .. } => "enumchain",
             Cons::EnumLoad { .. } => "enumload",
             Cons::ForInAcc { .. } => "forinacc",
-            Cons::OwnDescAcc { .. } => "owndescacc",
+            Cons::DescriptorKey { .. } => "descriptorkey",
             Cons::ForInMeet { .. } => "forinmeet",
             Cons::ProtoGiven { .. } => "protogiven",
             Cons::ParentGiven { .. } => "parentgiven",
@@ -1591,7 +1579,7 @@ impl Cons {
             // (OwnComputedKey) records the key for a later copy of that object; a copy of
             // a Proxy source is its ownKeys / getOwnPropertyDescriptor / get traps
             // (`SpreadFrom`), so the record runs no internal method.
-            Cons::ProtoKeySet { .. } | Cons::OwnComputedKey { .. } => ProxyOperand::Value,
+            Cons::DescriptorKey { .. } | Cons::ProtoKeySet { .. } | Cons::OwnComputedKey { .. } => ProxyOperand::Value,
             // A for-in body's function values (ForInBody): the rule runs each Func token
             // per value of the subject; a Proxy is none (its [[Call]] is no body run).
             Cons::ForInBody { .. } => ProxyOperand::Value,
@@ -1602,7 +1590,7 @@ impl Cons {
             | Cons::OwnValues { .. }
             | Cons::OwnKeys { .. }
             | Cons::OwnNames { .. }
-            | Cons::OwnDescValues { .. }
+            | Cons::OwnDescriptor { .. }
             | Cons::Store { .. }
             | Cons::Call { .. }
             | Cons::CallThis { .. }
@@ -1627,7 +1615,6 @@ impl Cons {
             | Cons::HasInstance { .. }
             | Cons::ChainUnion { .. }
             | Cons::EnumChain { .. }
-            | Cons::OwnDescAcc { .. }
             | Cons::ProtoClosure { .. }
             | Cons::ChainSet { .. }
             | Cons::ChainRecv { .. }

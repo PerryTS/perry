@@ -341,7 +341,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::Chain { .. }
         | Cons::EnumChain { .. }
         | Cons::ForInAcc { .. }
-        | Cons::OwnDescAcc { .. }
+        | Cons::DescriptorKey { .. }
         | Cons::ForInMeet { .. }
         | Cons::ProtoFrom { .. }
         | Cons::ProtoGiven { .. }
@@ -409,7 +409,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::OwnValues { .. }
         | Cons::OwnKeys { .. }
         | Cons::OwnNames { .. }
-        | Cons::OwnDescValues { .. } => Reject(R5Iterate(c.kind_name().into())),
+        | Cons::OwnDescriptor { .. } => Reject(R5Iterate(c.kind_name().into())),
         // Accessors.
         Cons::Accessor { .. }
         | Cons::AccessorInstall { .. }

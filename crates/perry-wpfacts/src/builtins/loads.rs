@@ -796,6 +796,49 @@ pub(crate) fn declared_own_values(m: &mut Model, t: Tok, dst: NodeId) {
     }
 }
 
+/// Data properties present at birth, including non-enumerable properties.
+/// A declared accessor has no [[Value]]. Writes are joined by the field
+/// graph and the native-write subscriptions used for declared data.
+pub(crate) fn descriptor_birth_values(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
+    use perry_hir::realm_manifest::RealmOwnValue as V;
+    let global = super::global_object(m, t);
+    if global {
+        super::native_protocol::global_any_read_key(m, key, dst);
+    }
+    let entry = match &m.toks[t as usize] {
+        _ if global => members::realm_entry("%Global%"),
+        TokKind::ObjectProto => members::realm_entry("Object.prototype"),
+        TokKind::NativeProto(n, _) => members::realm_entry(&format!("{n}.prototype")),
+        TokKind::BuiltinFn(Native::Member { identity, .. }) => members::realm_entry(identity),
+        TokKind::Builtin(BuiltinNs::Module(name)) => members::realm_entry(name),
+        TokKind::Builtin(_) => m.native_shape(t).and_then(|s| members::realm_entry(s.name)),
+        _ => None,
+    };
+    if let Some(entry) = entry {
+        for p in entry.own {
+            let name = match (p.symbol, p.key.strip_prefix("@@")) {
+                (true, Some(symbol)) => format!("{WK_PREFIX}{symbol}"),
+                _ => p.key.to_owned(),
+            };
+            if !m.key_may_name_str(key, &name) || matches!(p.value, V::Accessor { .. }) {
+                continue;
+            }
+            let a = m.atom(&name);
+            if let Some(bits) = realm_prim(p) {
+                m.add_prim(dst, bits);
+                if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+                    opaque_member(m, dst);
+                }
+            } else {
+                tok_load(m, t, Key::Named(a), dst);
+                if matches!(m.toks[t as usize], TokKind::ObjectProto) {
+                    super::intrinsic_proto_own(m, Key::Named(a), dst);
+                }
+            }
+        }
+    }
+}
+
 /// The own members of `t`'s declaration (`declared_entry`) that reference a
 /// node module object: key, that object, and whether the key is enumerable.
 pub(crate) fn declared_own_module_members(

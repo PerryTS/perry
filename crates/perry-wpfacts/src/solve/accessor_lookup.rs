@@ -90,6 +90,9 @@ impl Model {
             Key::Any(_) => self.accessor_keys.get(&holder).cloned().unwrap_or_default(),
         };
         for a in keys {
+            if a != star && !self.key_may_name(key, a) {
+                continue;
+            }
             if let Some((getters, setters)) = self.accessors.get(&(holder, a)) {
                 let functions = if setter { setters } else { getters }.clone();
                 for f in functions {
