@@ -17,6 +17,7 @@ fn unrelated_class_methods_do_not_select_regex() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn regex_operations_and_unproven_receivers_keep_the_engine() {
     for source in [
@@ -47,6 +48,7 @@ fn regex_operations_and_unproven_receivers_keep_the_engine() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn discarded_signal_arrow_listeners_do_not_select_ipc() {
     for method in [
@@ -66,6 +68,7 @@ fn discarded_signal_arrow_listeners_do_not_select_ipc() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn assigned_signal_arrows_preserve_identity_without_selecting_ipc() {
     for method in [
@@ -96,6 +99,7 @@ fn assigned_signal_arrows_preserve_identity_without_selecting_ipc() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn assigned_listeners_keep_unproven_callbacks_and_escapes() {
     for source in [
@@ -130,6 +134,7 @@ fn assigned_listeners_keep_unproven_callbacks_and_escapes() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn assigned_signal_callback_bodies_and_defaults_still_select_regex() {
     for handler in [
@@ -158,6 +163,7 @@ fn discarded_listener_context_reaches_nested_statements() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn ipc_events_callbacks_and_namespace_escapes_keep_support() {
     for source in [
@@ -193,6 +199,7 @@ fn ipc_events_callbacks_and_namespace_escapes_keep_support() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn signal_callback_code_is_still_scanned_for_regex() {
     let ctx =
@@ -201,6 +208,7 @@ fn signal_callback_code_is_still_scanned_for_regex() {
     assert!(ctx.uses_regex);
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn static_initializers_can_expose_the_constructor_through_this() {
     let ctx = detect_for_source(

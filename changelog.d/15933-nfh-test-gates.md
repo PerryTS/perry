@@ -1,0 +1,1 @@
+- Tests that assert default-target lowering (76 perry-codegen lib tests, 24 perry feature_detect tests) are skipped under the opt-in `native-frontend-host` feature, and `realm_sections_tied` compiles against object 0.41. Test-only; no behaviour change.

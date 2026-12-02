@@ -936,6 +936,7 @@ pub(super) fn emit_guarded_direct_method_call(
     } else {
         crate::proto_constants::holder_constant(ctx, receiver_class_name, property)
     };
+    let no_compiled_arm = certificate.is_none() && !multi_arm && holder_ok == "false";
     if let Some(cert) = certificate {
         // Method identity was selected before the arguments. The exact
         // canonical word admits the existing layout clone after them.
@@ -1983,24 +1984,6 @@ pub(super) fn emit_guarded_direct_method_call(
         layout_misses.push((value, truthy, end));
     }
     ctx.current_block = fallback_idx;
-    let (args_ptr, args_len) = if fallback_user_args.is_empty() {
-        ("null".to_string(), "0".to_string())
-    } else {
-        let n = fallback_user_args.len();
-        let buf_reg = ctx.func.alloca_entry_array(DOUBLE, n);
-        for (i, a_val) in fallback_user_args.iter().enumerate() {
-            let slot = ctx
-                .block()
-                .gep(DOUBLE, &buf_reg, &[(I64, &format!("{}", i))]);
-            ctx.block().store(DOUBLE, a_val, &slot);
-        }
-        let ptr_reg = ctx.block().next_reg();
-        ctx.block().emit_raw(format!(
-            "{} = getelementptr [{} x double], ptr {}, i64 0, i64 0",
-            ptr_reg, n, buf_reg
-        ));
-        (ptr_reg, n.to_string())
-    };
     if let Some(site_id) = site_id {
         crate::expr::emit_typed_feedback_record_call(
             ctx.block(),
@@ -2013,19 +1996,54 @@ pub(super) fn emit_guarded_direct_method_call(
         "receiver/method-entry guard matched no compiled target arm",
         "receiver layout and method-entry identity",
     );
-    let fallback_value = if let Some(cert) = certificate {
-        match cert.lookup {
-            Some((lookup, value)) => super::console_promise::emit_split_call_half(
+    let fallback_value = match certificate.and_then(|cert| cert.lookup.map(|l| (cert, l))) {
+        Some((cert, (lookup, value))) => super::console_promise::emit_split_call_half(
+            ctx,
+            lookup,
+            recv_box,
+            value,
+            fallback_user_args,
+            property,
+            cert.call_byte_offset,
+            &method_id,
+        ),
+        // A guard with no compiled arm: no certificate, no subclass arm, and
+        // the holder test is the constant `false` (the prototype holder is
+        // not a compile-time constant), so every arm above is unreachable and
+        // the call is `recv.m(args)` with nothing proven about `recv`. That
+        // is the One Path method site's operation (ECMA-262 13.3.6.1, [[Get]]
+        // of `m` on `recv`, then Call with `recv` as `this`). The arguments
+        // are already evaluated here, as they were for the by-id dispatcher
+        // this replaces, so the read happens at the same point. The site's
+        // probe answers a data property by shape; its miss is the universal
+        // by-name dispatcher. A guard that can take a compiled arm keeps the
+        // by-id call as its miss.
+        None if no_compiled_arm
+            && crate::expr::method_site::method_site_enabled(
                 ctx,
-                lookup,
-                recv_box,
-                value,
-                fallback_user_args,
                 property,
-                cert.call_byte_offset,
+                fallback_user_args.len(),
+            ) =>
+        {
+            let feedback = emit_typed_feedback_register_site(
+                ctx,
+                TypedFeedbackKind::MethodCall,
+                property,
+                TypedFeedbackContract::method_call(),
+            );
+            crate::expr::method_site::emit_method_site(
+                ctx,
+                property,
+                recv_box,
+                fallback_user_args,
+                &feedback,
                 &method_id,
-            ),
-            None => ctx.block().call(
+                &[],
+            )
+        }
+        None => {
+            let (args_ptr, args_len) = fallback_args_buffer(ctx, fallback_user_args);
+            ctx.block().call(
                 DOUBLE,
                 "js_native_call_method_by_id",
                 &[
@@ -2034,19 +2052,8 @@ pub(super) fn emit_guarded_direct_method_call(
                     (crate::types::PTR, &args_ptr),
                     (I64, &args_len),
                 ],
-            ),
+            )
         }
-    } else {
-        ctx.block().call(
-            DOUBLE,
-            "js_native_call_method_by_id",
-            &[
-                (DOUBLE, recv_box),
-                (I64, &method_id),
-                (crate::types::PTR, &args_ptr),
-                (I64, &args_len),
-            ],
-        )
     };
     let fallback_truthy = truthy_result_kind.map(|_| total_value_truthy(ctx, &fallback_value));
     let after_fallback = ctx.block().label.clone();

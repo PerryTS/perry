@@ -48,9 +48,12 @@ pub use reflect_misc::{
 pub use own_keys::js_proxy_own_keys;
 pub use prototype::js_reflect_set_prototype_of;
 
-pub(crate) use reflect::js_reflect_get_with_explicit_receiver;
+#[cfg(not(feature = "native-host-objects"))]
+pub(crate) use crate::object::property_ops::reflect::js_reflect_get_with_explicit_receiver;
 #[cfg(feature = "native-host-objects")]
-pub(crate) use reflect::js_reflect_set_with_explicit_receiver;
+pub use crate::object::property_ops::reflect::{
+    js_reflect_get_with_explicit_receiver, js_reflect_set_with_explicit_receiver,
+};
 pub use reflect::{
     js_reflect_delete, js_reflect_get, js_reflect_get_own_property_descriptor, js_reflect_has,
     js_reflect_set,

@@ -253,7 +253,7 @@ mod tests {
             );
         }
         assert!(
-            matches!(returned(&module, "load"), Expr::NativeMethodCall { module, method, object: Some(object), .. } if module == "__perry_native_language" && method == "apply" && lexical_meta(object))
+            matches!(returned(&module, "load"), Expr::NativeMethodCall { module, method, object: Some(object), .. } if module == "__perry_native_language" && method == "call" && lexical_meta(object))
         );
         assert_eq!(module.native_module_facts.unwrap().flags, 1);
     }

@@ -87,12 +87,23 @@ thread_local! {
 /// seed (design step 4): once the thread reports its own agent, and before
 /// any user code on it can mint a seeded literal's facts under a counter id.
 pub fn enter_worker_agent() -> AgentId {
-    let id = NEXT_AGENT.fetch_add(1, Ordering::Relaxed);
-    crate::object::method_site::note_worker_agent();
-    CURRENT_AGENT.with(|slot| slot.set(Some(id)));
+    let id = claim_identity();
     crate::object::static_shapes::js_shape_run_static_seed();
     id
 }
+
+#[inline]
+fn claim_identity() -> AgentId {
+    let id = NEXT_AGENT.fetch_add(1, Ordering::Relaxed);
+    crate::object::method_site::note_worker_agent();
+    CURRENT_AGENT.with(|slot| slot.set(Some(id)));
+    id
+}
+
+#[cfg(feature = "native-host-jobs")]
+mod host;
+#[cfg(feature = "native-host-jobs")]
+pub use host::claim_worker_agent;
 
 /// Make the calling thread report an EXISTING agent id, without minting a new
 /// one. Models the second-thread-of-one-agent shape — Android's UI thread
