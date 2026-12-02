@@ -804,6 +804,11 @@ pub(crate) fn descriptor_birth_values(m: &mut Model, t: Tok, key: Key, dst: Node
     let global = super::global_object(m, t);
     if global && !m.unit_mode {
         super::native_protocol::global_descriptor_data(m, t, key, dst);
+        // The global token represents the global of every reachable realm.
+        // A Worker installs additional own data properties on that object.
+        if m.worker_side.iter().any(|&side| side) {
+            worker_descriptor_data(m, key, dst);
+        }
     } else if global {
         super::native_protocol::global_any_read_key(m, key, dst);
     }
@@ -2536,6 +2541,25 @@ fn hostval_member(
 /// realm's global members (`%WorkerGlobal%.<name>`, perry-stdlib
 /// worker_threads/worker_surface.rs `install_web_worker_globals`).
 pub const WORKER_GLOBAL_PREFIX: &str = "%WorkerGlobal%.";
+
+/// The Worker surface is emitted as individual realm entries at the
+/// install_web_worker_globals birth. Reflecting an own key reads its
+/// declared value, including the alias back to the Worker global.
+fn worker_descriptor_data(m: &mut Model, key: Key, dst: NodeId) {
+    if let Key::Named(a) = key {
+        let name = m.atoms[a as usize].clone();
+        worker_global_member(m, &name, dst);
+        return;
+    }
+    let realm = crate::native_effects::realm();
+    let first = realm.partition_point(|entry| entry.name < WORKER_GLOBAL_PREFIX);
+    for entry in &realm[first..] {
+        let Some(name) = entry.name.strip_prefix(WORKER_GLOBAL_PREFIX) else { break };
+        if m.key_may_name_str(key, name) {
+            worker_global_member(m, name, dst);
+        }
+    }
+}
 
 /// S8 in a module a Worker may run: what the Worker global's own member
 /// `n` holds, beside [[Get]] on the main realm's global object (the caller's
