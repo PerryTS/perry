@@ -14,7 +14,7 @@ mod class_birth_image;
 mod image;
 mod metadata_constants;
 #[cfg(feature = "native-frontend-host")]
-mod native_definitions;
+pub(super) mod native_definitions;
 
 /// Bytes of an image string's `StringHeader`: its text follows them
 /// (perry-runtime `fn_metadata::function_name_image`).
@@ -181,7 +181,6 @@ pub(super) fn emit_string_pool(
         bool,
         perry_hir::types::FuncId,
     )],
-    native_definitions: &[(String, perry_hir::NativeFunctionSource, String)],
     // The templates the module evaluates per evaluation (`ClassExprFresh`):
     // their static methods' entries run in the function object's home.
     fresh_class_templates: &std::collections::HashSet<String>,
@@ -448,10 +447,6 @@ pub(super) fn emit_string_pool(
     );
     let _ = user_fn_name_constants;
 
-    #[cfg(feature = "native-frontend-host")]
-    native_definitions::emit(&mut chunker, module_prefix, native_definitions);
-    #[cfg(not(feature = "native-frontend-host"))]
-    let _ = native_definitions;
 
     // #11420: every input to a class's birth [[Prototype]] identity
     // (`shapes::class_proto_id`: the anon-shape set and the generic-origin

@@ -1157,6 +1157,11 @@ pub(super) fn emit_module_artifacts(
             llmod.note_fn_info(&symbol, |info| info.set_non_constructor());
         }
     }
+    // Author definitions are tails of their bodies' infos, not registrations.
+    #[cfg(feature = "native-frontend-host")]
+    super::string_pool::native_definitions::attach(llmod, module_prefix, &native_definitions);
+    #[cfg(not(feature = "native-frontend-host"))]
+    let _ = native_definitions;
     emit_string_pool(
         llmod,
         strings,
@@ -1194,7 +1199,6 @@ pub(super) fn emit_module_artifacts(
         &user_fn_wrapper_strict,
         &user_fn_display_names,
         &user_fn_source,
-        &native_definitions,
         &super::fresh_class_templates::fresh_class_templates(hir),
     );
     progress.checkpoint("string pool and registration initializer");
