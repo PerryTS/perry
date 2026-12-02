@@ -7,3 +7,14 @@
 use perry_hir::realm_manifest;
 
 include!(concat!(env!("OUT_DIR"), "/realm_table.rs"));
+
+#[derive(Clone, Copy, Debug)]
+pub enum StackMethodResult {
+    Undefined,
+    Null,
+    Bool(bool),
+    Number(f64),
+    String(&'static str),
+}
+
+include!(concat!(env!("OUT_DIR"), "/stack_frame_methods.rs"));

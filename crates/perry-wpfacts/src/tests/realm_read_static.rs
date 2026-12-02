@@ -101,7 +101,8 @@ fn a_read_of_a_declared_static_sees_the_store() {
 }
 
 /// Controls: the stores the realm may read back keep the sink. A key that
-/// may name V8's stack hooks or `Promise.resolve`, an undescribed
+/// may name V8's stack hooks (a named `Error.prepareStackTrace` store is
+/// read only by the modelled stack getters: `capture_stack_*` in keysym.rs) or `Promise.resolve`, an undescribed
 /// constructor's statics (Date's are described from the realm: see
 /// `date_store_under_a_c_key_is_its_own_field`), a non-callable namespace, a prototype.
 #[test]
@@ -112,7 +113,6 @@ fn realm_read_statics_still_sink() {
         "(Error as any)[`p${k}`] = n;",
         "(AggregateError as any)[`s${k}`] = n;",
         "(Promise as any)[`r${k}`] = n;",
-        "(Error as any).prepareStackTrace = n;",
         "(Error as any).stackTraceLimit = n;",
         "(Promise as any)[k] = n;",
         "(Promise as any).resolve = n;",

@@ -7,6 +7,12 @@ mod realm_codegen;
 fn main() {
     let manifest_dir = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let frames = manifest_dir.join("../perry-runtime/src/error.rs");
+    println!("cargo:rerun-if-changed={}", frames.display());
+    let source = std::fs::read_to_string(frames).expect("read structured stack factory");
+    let methods = perry_runtime_manifest::realm_source::stack_frame_table(&source)
+        .expect("derive structured stack method values");
+    std::fs::write(out.join("stack_frame_methods.rs"), methods).expect("write stack method table");
     realm_codegen::generate(&manifest_dir.join("../perry-runtime/src"), &out)
         .expect("generate compiler realm table from runtime declarations");
 }

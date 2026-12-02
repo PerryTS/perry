@@ -16,7 +16,7 @@ impl Model {
     pub(super) fn per_receiver_callee(&self, t: Tok) -> bool {
         matches!(
             self.toks[t as usize],
-            TokKind::Builtin(_) | TokKind::BuiltinFn(Native::Member { .. })
+            TokKind::Builtin(_) | TokKind::BuiltinFn(Native::Member { .. } | Native::StackGetter(_) | Native::StackFrameMethod(_))
         )
     }
 
@@ -24,6 +24,19 @@ impl Model {
     /// call's own `this`). `false`: not a named native, or a receiver its
     /// model does not cover: the caller runs the unknown callee's arm.
     pub(super) fn native_call(&mut self, call: CallId, t: Tok, this_tok: Option<Tok>) -> bool {
+        match self.toks[t as usize] {
+            TokKind::BuiltinFn(Native::StackGetter(_)) => {
+                if self.bind_done.insert((call, t, this_tok.unwrap_or(NO_CTX))) {
+                    self.with_native(call, |m, c| builtins::stack_get(m, c, this_tok));
+                }
+                return true;
+            }
+            TokKind::BuiltinFn(Native::StackFrameMethod(i)) => {
+                builtins::stack_frame_result(self, call, i);
+                return true;
+            }
+            _ => {}
+        }
         let TokKind::BuiltinFn(Native::Member { identity, .. }) = self.toks[t as usize] else {
             return false;
         };
@@ -394,6 +407,9 @@ impl Model {
     /// method (generic `ToObject(this)`) the primitive is an unknown
     /// callee's call.
     pub(super) fn native_this(&mut self, call: CallId, f: Tok, toks: Tokens<'_>, prim: u16) {
+        if prim != 0 && matches!(self.toks[f as usize], TokKind::BuiltinFn(Native::StackGetter(_) | Native::StackFrameMethod(_))) {
+            self.call_tok(call, f, None);
+        }
         for &r in toks {
             self.call_tok(call, f, Some(r));
         }

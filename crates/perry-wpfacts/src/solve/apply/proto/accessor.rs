@@ -33,6 +33,15 @@ impl Model {
             // The Annex B rules run `Object.prototype`'s native for the
             // program call `call`, as its dispatch does (`call_tok`): in that
             // native's frame (`Model::native_frame`).
+            Cons::CaptureStack { call } => {
+                for &t in toks {
+                    builtins::capture_stack_on(self, call, t);
+                }
+                if prim != 0 {
+                    let err = self.runtime_error();
+                    self.add_tok(self.calls[call as usize].region, err);
+                }
+            }
             Cons::AnnexBDefine { call, setter } => {
                 let name = if setter {
                     "__defineSetter__"

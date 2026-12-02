@@ -1830,7 +1830,7 @@ impl Model {
             Cons::NativeThis { call, f }
                 if matches!(
                     self.toks[f as usize],
-                    TokKind::Builtin(BuiltinNs::ObjectProtoMethod)
+                    TokKind::Builtin(BuiltinNs::ObjectProtoMethod) | TokKind::BuiltinFn(Native::StackGetter(_) | Native::StackFrameMethod(_))
                 ) || builtins::native_model(self, f)
                     .is_some_and(|(fam, _, name)| Self::proxy_this_model(fam, name)) =>
             {
@@ -1845,6 +1845,10 @@ impl Model {
             // target's [[GetOwnProperty]], and the forward to the target
             // (`annexb_define` installs `f` on the Proxy holder:
             // `Cons::AccessorInstall`, `proxy_define_accessor`).
+            Cons::CaptureStack { call } => {
+                let t = self.tok(TokKind::Proxy(p));
+                builtins::capture_stack_on(self, call, t);
+            }
             Cons::AnnexBDefine { call, setter } => {
                 let t = self.tok(TokKind::Proxy(p));
                 self.with_native(call, |m, call| builtins::annexb_define(m, t, call, setter));
@@ -2263,6 +2267,7 @@ impl Model {
             | Cons::IndexHoleIn { .. }
             | Cons::IndexKept
             | Cons::ArrayLenArg { .. }
+            | Cons::StackOverride { .. }
             | Cons::NotObjectProto { .. }
             | Cons::NotError { .. }
             | Cons::ObjTagProbe { .. }
