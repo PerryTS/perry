@@ -1331,7 +1331,7 @@ pub(crate) fn try_recv_pending_nonblocking(server_handle: i64) -> Option<HttpPen
 
 /// A heap request's body reaches its stream once the `'request'` listeners
 /// have run, as node's parser pushes it after `parserOnIncoming` returns.
-fn deliver_heap_body(req: f64) {
+pub(crate) fn deliver_heap_body(req: f64) {
     let handle = object_handle(req);
     if crate::server::request_payload::is_request(handle) {
         crate::server::request_payload::deliver_body(handle);

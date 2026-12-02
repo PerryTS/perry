@@ -229,10 +229,17 @@ unsafe extern "C" fn secure_ready(closure: *const RawClosureHeader, _: JsThis) -
         let scope = TransientRootScope::enter();
         let state = scope.root_nanbox(net::state(socket.value()));
         let alpn = net::record_get(state.get(), "alpnProtocol");
+        // A client that offers no ALPN list (`alpnProtocol === false`: Node's
+        // own `https.request` by default) speaks HTTP/1.1, as Node's
+        // `connectionListener` reads it.
+        let no_alpn = alpn.to_bits() == JsValue::FALSE.bits();
         let alpn = crate::server::types::jsvalue_to_owned_string(alpn);
         let choice = with_codec(&socket, |codec| {
             codec.handshaking = false;
             match alpn.as_deref() {
+                _ if no_alpn && codec.allow_http1 => {
+                    Some((codec.server_handle, std::mem::take(&mut codec.input)))
+                }
                 Some("http/1.1" | "http/1.0") if codec.allow_http1 => {
                     Some((codec.server_handle, std::mem::take(&mut codec.input)))
                 }
