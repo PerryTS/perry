@@ -59,8 +59,10 @@ impl<'a> FuncEmitCtx<'a> {
                         .iter()
                         .chain(mutable_captures.iter())
                         .map(|id| local_map.get(id).copied());
-                    let this_cap = (this == ClosureThis::Captured)
-                        .then_some(Some(self.this_local.unwrap_or(0)));
+                    // In a static method, `this` is the class it read on entry.
+                    let this_cap = (this == ClosureThis::Captured).then_some(Some(
+                        self.this_local.or(self.static_this_local).unwrap_or(0),
+                    ));
                     for (i, local) in cap_locals.chain(this_cap).enumerate() {
                         // Duplicate closure handle (it's returned by closure_new)
                         // closure_set_capture(handle, idx, value) -> handle (chaining)
