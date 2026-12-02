@@ -85,7 +85,7 @@ pub(crate) fn intrinsic_default_prototype(owner: f64, kind: u32) -> Option<f64> 
 pub(crate) fn get_prototype_from_constructor(new_target: f64, kind: u32) -> f64 {
     let scope = RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(new_target);
-    let key = crate::string::js_string_from_bytes(b"prototype".as_ptr(), 9);
+    let key = crate::string::static_key_atom(b"prototype");
     let value = crate::value::js_dyn_index_get(
         target.get_nanbox_f64(),
         f64::from_bits(JSValue::string_ptr(key).bits()),
@@ -103,7 +103,7 @@ pub(crate) fn get_prototype_from_constructor(new_target: f64, kind: u32) -> f64 
 }
 pub(crate) fn define_data(
     target: u64,
-    name: &str,
+    name: &'static str,
     value: u64,
     writable: bool,
     enumerable: bool,
@@ -119,14 +119,14 @@ pub(crate) fn define_data(
         ("enumerable", JSValue::bool(enumerable).bits()),
         ("configurable", JSValue::bool(configurable).bits()),
     ] {
-        let key = crate::string::js_string_from_bytes(field.as_ptr(), field.len() as u32);
+        let key = crate::string::static_key_atom(field.as_bytes());
         crate::object::js_object_set_field_by_name(
             descriptor.get_raw_mut_ptr(),
             key,
             f64::from_bits(bits),
         );
     }
-    let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+    let key = crate::string::static_key_atom(name.as_bytes());
     let result = crate::object::js_object_define_property(
         target.get_nanbox_f64(),
         crate::value::js_nanbox_string(key as i64),

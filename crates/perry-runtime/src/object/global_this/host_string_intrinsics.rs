@@ -321,7 +321,7 @@ pub(crate) fn is_method_info(info: &JsFunctionInfo) -> bool {
 fn install_method(
     target: u64,
     function_proto: u64,
-    spec: (&str, &'static JsFunctionInfo, u32),
+    spec: (&'static str, &'static JsFunctionInfo, u32),
 ) -> f64 {
     let scope = RuntimeHandleScope::new();
     let target = scope.root_nanbox_u64(target);
