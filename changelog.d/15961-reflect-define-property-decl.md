@@ -1,0 +1,1 @@
+A program that calls `Reflect.defineProperty(...)` compiles again in a build without the `native-frontend-host` feature. The `js_reflect_define_property` declaration had been left under that feature's `#[cfg]`, so the call had no `declare` and the LLVM parse failed with `use of undefined value '@js_reflect_define_property'`.
