@@ -63,6 +63,12 @@ unsafe extern "C" fn construct(
 ) -> HostObjectResult {
     if count == 0 {
         returned(new_target)
+    } else if count == 2 {
+        HostObjectResult {
+            status: 1,
+            reserved: 0,
+            bits: (*args).to_bits(),
+        }
     } else {
         returned((*args).to_bits())
     }
@@ -84,6 +90,11 @@ fn browser_constructor_receives_arguments_and_the_explicit_new_target() {
             crate::object::js_new_function_construct(function, &argument, 1),
             argument
         );
+        let thrown = [71.0, 0.0];
+        let result = crate::exception::js_call_catching(|| {
+            crate::object::js_new_function_construct(function, thrown.as_ptr(), thrown.len())
+        });
+        assert_eq!(result, Err(71.0));
         let target = closure();
         assert_eq!(
             crate::object::js_new_function_construct_with_new_target(
@@ -95,5 +106,27 @@ fn browser_constructor_receives_arguments_and_the_explicit_new_target() {
             .to_bits(),
             target.to_bits()
         );
+    });
+}
+
+#[test]
+fn replacing_host_error_properties_retires_the_hidden_edges() {
+    on_big_stack(|| unsafe {
+        host_object();
+        let text = crate::string::js_string_from_bytes(b"message".as_ptr(), 7);
+        let error = crate::error::js_error_new_with_message(text);
+        let address = error as usize;
+        let kind = crate::object::exotic_expando::ExoticKind::Error;
+        crate::object::exotic_expando::value_store(kind, address, "message", 2.0_f64.to_bits());
+        assert!((*error).message.is_null());
+        assert_eq!(
+            crate::object::exotic_expando::value_lookup(kind, address, "message"),
+            Some(2.0_f64.to_bits())
+        );
+        crate::error::js_error_delete_builtin_own_property(error, "stack");
+        assert!((*error).frames.is_null());
+        let keys = crate::object::exotic_expando::exotic_own_keys(kind, address, false);
+        assert!(keys.contains(&String::from("message")));
+        assert!(!keys.contains(&String::from("stack")));
     });
 }
