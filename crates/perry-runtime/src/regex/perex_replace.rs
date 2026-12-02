@@ -31,7 +31,7 @@ pub(super) fn callable(value: &RuntimeHandle<'_>) -> Result<bool, EngineError> {
     if crate::proxy_hooks::proxy_wraps_callable(value.get_nanbox_f64()) {
         return Ok(true);
     }
-    if !crate::proxy::reflect_value_is_object(value.get_nanbox_f64()) {
+    if !dispatch::semantic_object(value.get_nanbox_f64()) {
         return Ok(false);
     }
     // Function.prototype has an ordinary object representation in Perry.
@@ -109,11 +109,20 @@ fn unmatched(receiver: f64, argument: f64, replacement: f64) -> Option<f64> {
 }
 
 pub(crate) fn regexp(receiver: f64, argument: f64, replacement: f64) -> Result<f64, EngineError> {
+    regexp_owned(receiver, argument, replacement, None)
+}
+pub(crate) fn regexp_owned(
+    receiver: f64,
+    argument: f64,
+    replacement: f64,
+    owner: Option<f64>,
+) -> Result<f64, EngineError> {
     if let Some(unchanged) = unmatched(receiver, argument, replacement) {
         return Ok(unchanged);
     }
     dispatch::require_object(receiver)?;
     let scope = RuntimeHandleScope::new();
+    let owner = owner.map(|v| scope.root_nanbox_f64(v));
     let receiver = scope.root_nanbox_f64(receiver);
     let argument = scope.root_nanbox_f64(argument);
     let replacement = scope.root_nanbox_f64(replacement);
@@ -168,7 +177,7 @@ pub(crate) fn regexp(receiver: f64, argument: f64, replacement: f64) -> Result<f
     let input_length = length(&input);
     loop {
         let local = RuntimeHandleScope::new();
-        let Some(result) = dispatch::execute(
+        let Some(result) = dispatch::execute_owned(
             &receiver,
             &input,
             true,
@@ -176,6 +185,7 @@ pub(crate) fn regexp(receiver: f64, argument: f64, replacement: f64) -> Result<f
             &memory,
             &mut host::poll,
             Some(&reuse),
+            owner.as_ref(),
         )?
         else {
             break;
@@ -406,7 +416,7 @@ pub(crate) fn string(
     let replacement = scope.root_nanbox_f64(replacement);
     let memory = MemoryBudget::new(api::SCRATCH_BYTES);
     let mut budget = Budget::new(api::WORK);
-    if crate::proxy::reflect_value_is_object(search.get_nanbox_f64()) {
+    if dispatch::semantic_object(search.get_nanbox_f64()) {
         if all && dispatch::is_regexp(&search)? {
             let flags = scope.root_nanbox_f64(dispatch::get(&search, b"flags")?);
             coercible(flags.get_nanbox_f64())?;
