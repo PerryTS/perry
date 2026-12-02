@@ -135,6 +135,9 @@ pub(in crate::builtins) fn ns_method_inner(
     call: CallId,
     identified: bool,
 ) {
+    if ns == BuiltinNs::ReadlineStdinHandle {
+        return unknown_method(m, call, "registered native handle method");
+    }
     // HOSTSURF: a global a provider declares is called as the provider's
     // member (`host::effects::global_call`), not by perry's model of it.
     if let (BuiltinNs::Other | BuiltinNs::GlobalThis, Some(n)) = (ns, name) {
