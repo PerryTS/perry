@@ -298,5 +298,23 @@
     "source_sha256": {
       "crates/perry-runtime/src/node_submodules/consumers_tests.rs": "d6fb057cae1d8e3a5986e373c1492036bdb3cb19c16abedf1aa3fc7d791c8670"
     }
+  },
+  "crates/perry-runtime/src/date/host_timezone_tests.rs::QUERIES": {
+    "claim": "Reviewed 2026-12-02 (introduced by a88fea53b5): private to host_timezone_tests, a module of one test; the only incrementer is that module's offset callback, and both assertions compare against a `calls` the test loads just before (deltas). Independently, the workspace builds tests with panic-abort-tests (.cargo/config.toml), so each test runs in a process of its own.",
+    "source_sha256": {
+      "crates/perry-runtime/src/date/host_timezone_tests.rs": "42534cd839c1680be5135cd9b2291241d8cb3c97cf7b06014889eb63abdd0dd6"
+    }
+  },
+  "crates/perry-runtime/src/host_timezone.rs::NAMES": {
+    "claim": "Reviewed 2026-12-02 (introduced by a88fea53b5): private to host_timezone.rs's test module and incremented only by that module's name callback; notification_invalidates_names_but_retains_old_native_bytes stores 0 before its two assertions. A sibling test of the module that also asks its own Service for a name could move the count if both shared a process, and they do not: the workspace builds tests with panic-abort-tests (.cargo/config.toml), so each test runs in a process of its own (test_support.rs, current_test_name).",
+    "source_sha256": {
+      "crates/perry-runtime/src/host_timezone.rs": "386b4efedfce0b296f1b976c233e704eb3ed2334defb75c225bd3a9a68b48a4c"
+    }
+  },
+  "crates/perry-runtime/src/proxy/to_primitive.rs::METHOD": {
+    "claim": "Reviewed 2026-12-02: a lexical name collision, not a reader. This METHOD is a test-module AtomicU64 holding the method value a Proxy get trap returns, never asserted; the asserted METHOD is the u32 flags constant of object/global_this/host_string_intrinsics.rs (39dceae3b5), a different item.",
+    "source_sha256": {
+      "crates/perry-runtime/src/proxy/to_primitive.rs": "543238c3f5ab77ecad744c3f42e4247fa262a841501b43003c027f2de2548e5f"
+    }
   }
 }
