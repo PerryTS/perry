@@ -95,7 +95,7 @@ impl<'a> FuncEmitCtx<'a> {
                             );
                         }
                         perry_hir::ClassFreshStaticInit::Block(i) => {
-                            let block = self.static_block_slot(template, *i);
+                            let block = self.emitter.static_block_slot(template, *i);
                             self.emit_class_bridge(
                                 func,
                                 "class_eval_block",
@@ -212,14 +212,15 @@ impl<'a> FuncEmitCtx<'a> {
         .and_then(|idx| self.emitter.func_to_table_idx.get(idx))
         .map_or(-1.0, |&slot| slot as f64)
     }
+}
 
+impl WasmModuleEmitter {
     /// The table slot of `class_name`'s static block `index`, or -1.
-    fn static_block_slot(&self, class_name: &str, index: u32) -> f64 {
-        self.emitter
-            .class_static_map
+    pub(in crate::emit) fn static_block_slot(&self, class_name: &str, index: u32) -> f64 {
+        self.class_static_map
             .get(class_name)
             .and_then(|statics| statics.get(&format!("__perry_static_init_{index}")))
-            .and_then(|idx| self.emitter.func_to_table_idx.get(idx))
+            .and_then(|idx| self.func_to_table_idx.get(idx))
             .map_or(-1.0, |&slot| slot as f64)
     }
 }
@@ -227,7 +228,7 @@ impl<'a> FuncEmitCtx<'a> {
 /// A computed key slot is written on the class's static side
 /// (`StaticFieldSet { class, slot }`) and read back as
 /// `PropertyGet(ClassRef(class), slot)`; the read takes the same static storage.
-fn template_static_read(class_name: &str, key: &Expr) -> Expr {
+pub(in crate::emit) fn template_static_read(class_name: &str, key: &Expr) -> Expr {
     match key {
         Expr::PropertyGet {
             object, property, ..
