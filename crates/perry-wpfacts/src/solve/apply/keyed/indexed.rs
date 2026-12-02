@@ -186,13 +186,22 @@ impl Model {
                         }
                     }
                 }
-                let not_str = obj_key || prim & (prim::SYMBOL | prim::BIGINT) != 0;
-                // Rule KEY-SYM: a key that is a Symbol and nothing else (no
-                // String, no Number, no object, not ⊤) stays that Symbol
-                // (ECMA-262 7.1.19); OrdinarySet (10.1.9) writes the one
-                // Symbol-keyed property, which no String name spells: the
-                // store is the any-Symbol shape's (`any_symbol_shape`).
-                let sym_only = shape == 0 && !obj_key && toks.is_empty() && prim == prim::SYMBOL;
+                // Rule KEY-SYM: a key that may be a Symbol and is otherwise
+                // String constants (no any-String entry) or `true`, `false`,
+                // `null`, `undefined` (no Number, no BigInt, no object, not
+                // ⊤) stays that Symbol or is that name (ECMA-262 7.1.19);
+                // OrdinarySet (10.1.9) writes the one property: each name
+                // as above, the Symbol-keyed one, which no String name
+                // spells, under the any-Symbol shape (`any_symbol_shape`).
+                let sym_part = shape == 0
+                    && !obj_key
+                    && toks.is_empty()
+                    && prim & prim::SYMBOL != 0
+                    && prim & (prim::NUM | prim::BIGINT) == 0
+                    && (prim & prim::STR == 0 || strs != STRS_TOP)
+                    && !any_prefix;
+                let not_str =
+                    obj_key || prim & prim::BIGINT != 0 || (prim & prim::SYMBOL != 0 && !sym_part);
                 // ECMA-262 7.1.19: a key that is a Number or a BigInt and
                 // nothing else (no String, no Symbol, no object, not ⊤) is
                 // ToString of one: decimal digits, never a non-digit name.
@@ -242,7 +251,7 @@ impl Model {
                     true => (2, self.any_string_shape()),
                     false => (0, shape),
                 };
-                if sym_only {
+                if sym_part {
                     if self.index_store_done.insert((n, o, src, site, 6)) {
                         let key = Key::Any(self.any_symbol_shape());
                         self.cons(

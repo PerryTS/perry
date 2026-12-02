@@ -3446,6 +3446,17 @@ pub struct Model {
     /// GLOBK3: the defines already taken onto the global object, by
     /// `DefineAny::id`.
     pub global_def_done: crate::pts::FxHashSet<(NodeId, NodeId)>,
+    /// Rule KEY-SYM (defines): the Symbol-only-key defines already taken
+    /// onto the global object (`define_global_sym`), by `DefineAny::id`.
+    /// Direct finite-name alternatives already given their accessor constraint.
+    pub global_named_accessor_done: crate::pts::FxHashSet<((NodeId, NodeId), Atom)>,
+    /// Callable [[Get]] and [[Set]] alternatives installed on the global
+    /// object under the any-Symbol shape, shared by its two token aliases.
+    pub global_symbol_descriptor: Option<(NodeId, NodeId)>,
+    /// Accesses that can reach that shape, including accesses preceding
+    /// installation in worklist order. Replayed on the first install.
+    pub global_symbol_uses: crate::pts::FxHashSet<(Tok, ChainAct)>,
+    pub global_sym_def_done: crate::pts::FxHashSet<(NodeId, NodeId)>,
     /// E5 exact key set: per computed-key define on the global object
     /// (`DefineAny::id`), the node its `get` call returns into
     /// (`Model::define_global_keys`).

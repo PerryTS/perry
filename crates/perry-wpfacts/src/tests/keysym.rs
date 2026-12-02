@@ -152,3 +152,290 @@ use();\n"
     let id = h[0].1.functions.iter().find(|f| f.name == "gen").expect("gen").id;
     assert!(pf.body_reach.bodies.iter().any(|(_, i, _)| *i == id), "gen must run");
 }
+
+// Rule KEY-SYM (defines): `Object.defineProperty(globalThis, s, desc)` with
+// `s` a Symbol and nothing else (undici's global dispatcher,
+// next/dist/compiled/@edge-runtime/primitives/load.js:
+// `var t=Symbol.for("undici.globalDispatcher.1"); ...
+// Object.defineProperty(globalThis,t,{value:e,writable:true,enumerable:false,configurable:false})`)
+// defines one Symbol-keyed property (ECMA-262 7.1.19, 20.1.2.4 -> 10.1.6.3),
+// no global binding. Before, it took the computed-key path: E5 HARD and the
+// value under any key, a write of every global binding.
+
+const UNDICI: &str = "var t = Symbol.for(\"undici.globalDispatcher.1\");\n\
+function setGlobalDispatcher(e: any) { Object.defineProperty(globalThis, t, { value: e, writable: true, enumerable: false, configurable: false }); }\n\
+function getGlobalDispatcher(): any { const g: any = globalThis; return g[t]; }\n";
+
+#[test]
+fn keysym_define_symbol_key_keeps_global_bindings() {
+    global_reads_proven(&format!("{UNDICI}setGlobalDispatcher(new W());"));
+}
+
+/// The value call (`const dp = Object.defineProperty`) takes the same path.
+#[test]
+fn keysym_define_value_call_symbol_key_keeps_global_bindings() {
+    global_reads_proven(
+        "var t = Symbol.for(\"undici.globalDispatcher.1\");\n\
+const dp = Object.defineProperty;\n\
+function setGlobalDispatcher(e: any) { dp(globalThis, t, { value: e, writable: true, enumerable: false, configurable: false }); }\n\
+setGlobalDispatcher(new W());",
+    );
+}
+
+/// A getter under a Symbol-only key: no binding read calls it.
+#[test]
+fn keysym_define_symbol_key_getter_keeps_global_bindings() {
+    global_reads_proven(
+        "var t = Symbol.for(\"u.g.1\");\n\
+Object.defineProperty(globalThis, t, { get() { return new W(); }, configurable: true });",
+    );
+}
+
+/// KEEP: the defined value reaches the Symbol-keyed read (`globalThis[t]`).
+#[test]
+fn keysym_define_symbol_key_value_reaches_read() {
+    let src = format!(
+        "{HEAD}{UNDICI}setGlobalDispatcher(new W());\n\
+function use() {{ const w = getGlobalDispatcher(); console.log(w.y); }}\n\
+use();\n"
+    );
+    let pf = facts(&src);
+    let r = reads(&pf, &src, "y");
+    assert!(!r.is_empty() && r.iter().all(|(v, rs)| !proven(v) || rs.iter().any(|x| x.contains("a.ts:W"))), ".y: {r:?}");
+}
+
+/// KEEP: what the getter returns reaches the Symbol-keyed read.
+#[test]
+fn keysym_define_symbol_key_getter_reaches_read() {
+    let src = format!(
+        "{HEAD}var t = Symbol.for(\"u.g.1\");\n\
+Object.defineProperty(globalThis, t, {{ get() {{ return new W(); }}, configurable: true }});\n\
+function use() {{ const g: any = globalThis; const w = g[t]; console.log(w.y); }}\n\
+use();\n"
+    );
+    let pf = facts(&src);
+    let r = reads(&pf, &src, "y");
+    assert!(!r.is_empty() && r.iter().all(|(v, rs)| !proven(v) || rs.iter().any(|x| x.contains("a.ts:W"))), ".y: {r:?}");
+}
+
+/// KEEP: a key that may be a String or a Symbol still names every binding:
+/// the read of `Object` sees the defined value or stays unproven.
+#[test]
+fn keysym_define_string_or_symbol_key_still_names_bindings() {
+    let src = format!(
+        "{HEAD}function pick(n: string): any {{ return n.length > 3 ? n : Symbol.for(n); }}\n\
+function def(n: string) {{ Object.defineProperty(globalThis, pick(n), {{ value: new W(), writable: true, configurable: true }}); }}\n\
+def(\"Object\");\n\
+function use() {{ const o: any = Object; console.log(o.y); }}\n\
+use();\n"
+    );
+    let pf = facts(&src);
+    let r = reads(&pf, &src, "y");
+    assert!(!r.is_empty() && r.iter().all(|(v, rs)| !proven(v) || rs.iter().any(|x| x.contains("a.ts:W"))), ".y: {r:?}");
+}
+
+/// graceful-fs (`var gracefulQueue; ... gracefulQueue = Symbol.for('graceful-fs.queue')`
+/// or `'___graceful-fs.queue'`; `Object.defineProperty(context, gracefulQueue,
+/// { get: function () { return queue } })` on `global` and `fs`): a key that
+/// may be a Symbol, one String constant or `undefined` (the hoisted `var`
+/// read before its assignment) defines by name and under the any-Symbol
+/// shape; no global binding is written.
+const GRACEFUL: &str = "var gracefulQueue: any;\n\
+if (typeof Symbol === 'function' && typeof Symbol.for === 'function') { gracefulQueue = Symbol.for('graceful-fs.queue'); } else { gracefulQueue = '___graceful-fs.queue'; }\n\
+function publishQueue(context: any, queue: any) { Object.defineProperty(context, gracefulQueue, { get: function () { return queue; } }); }\n\
+const g: any = globalThis;\n";
+
+#[test]
+fn keysym_define_symbol_or_string_key_keeps_global_bindings() {
+    global_reads_proven(&format!("{GRACEFUL}if (!g[gracefulQueue]) {{ publishQueue(g, [new W()]); }}"));
+}
+
+/// KEEP: the getter's result reaches a read under the String spelling.
+#[test]
+fn keysym_define_symbol_or_string_key_string_read_sees_getter() {
+    let src = format!(
+        "{HEAD}{GRACEFUL}publishQueue(g, new W());\n\
+function use() {{ const w = g['___graceful-fs.queue']; console.log(w.y); }}\n\
+use();\n"
+    );
+    let pf = facts(&src);
+    let r = reads(&pf, &src, "y");
+    assert!(!r.is_empty() && r.iter().all(|(v, rs)| !proven(v) || rs.iter().any(|x| x.contains("a.ts:W"))), ".y: {r:?}");
+}
+
+// Rule KEY-SYM (stores): a key that may be a Symbol or `undefined` (a
+// hoisted `var`, or a captured binding read before its assignment:
+// next-server's `tk[t_] = new Map` with `t_ = Symbol.for("@next/cache-handlers-map")`)
+// writes the `undefined` name and the Symbol-keyed property, no other
+// global binding.
+const MAYBE_UNDEF: &str = "var k: any;\n\
+function put() { const g: any = globalThis; g[k] = new W(); }\n\
+k = Symbol.for(\"@app/map\");\n\
+put();\n";
+
+#[test]
+fn keysym_symbol_or_undefined_key_store_keeps_global_bindings() {
+    global_reads_proven(MAYBE_UNDEF);
+}
+
+/// KEEP: the stored value reaches the registry-symbol read.
+#[test]
+fn keysym_symbol_or_undefined_key_value_reaches_symbol_read() {
+    let src = format!(
+        "{HEAD}{MAYBE_UNDEF}function use() {{ const g: any = globalThis; const w = g[Symbol.for(\"@app/map\")]; console.log(w.y); }}\n\
+use();\n"
+    );
+    let pf = facts(&src);
+    let r = reads(&pf, &src, "y");
+    assert!(!r.is_empty() && r.iter().all(|(v, rs)| !proven(v) || rs.iter().any(|x| x.contains("a.ts:W"))), ".y: {r:?}");
+}
+
+#[test]
+fn keysym_symbol_setter_keeps_global_bindings() {
+    global_reads_proven(
+        "const s = Symbol.for('setter'); const dp = Object.defineProperty;
+         dp(globalThis, s, { set(v) { console.log(v); } });",
+    );
+}
+
+#[test]
+fn keysym_define_survives_global_any_disable() {
+    global_reads_proven(&format!("{UNDICI}setGlobalDispatcher(new W()); new TextEncoderStream();"));
+}
+
+const REPLACE_OBJECT: &str = "const key = Symbol.for('setter');
+const g: any = globalThis;
+const dp = Object.defineProperty;
+dp(g, key, { set(v) { g.Object = v; } });";
+
+#[test]
+fn keysym_string_store_does_not_run_symbol_setter() {
+    global_reads_proven(&format!("{REPLACE_OBJECT}\ng.unrelated = new W();"));
+}
+
+#[test]
+fn keysym_symbol_store_runs_symbol_setter() {
+    let src = format!(
+        "{HEAD}let seen: any; const g: any = globalThis;
+         const key = Symbol.for('setter'); const dp = Object.defineProperty;
+         dp(g, key, {{ set(v: any) {{ seen = v; }} }});
+         g[key] = new W();
+         function use() {{ console.log(seen.y); }}
+         use();"
+    );
+    let pf = facts(&src);
+    let r = reads(&pf, &src, "y");
+    assert!(
+        r.iter().any(|(_, receivers)| receivers.iter().any(|name| name.contains("a.ts:W"))),
+        "setter argument did not reach seen: {r:?}"
+    );
+}
+
+#[test]
+fn keysym_unrelated_read_does_not_run_symbol_getter() {
+    global_reads_proven(
+        "const g: any = globalThis;
+         const key = Symbol.for('getter');
+         const dp = Object.defineProperty;
+         dp(g, key, { get() { g.Object = new W(); return 1; } });
+         console.log(g.unrelated);",
+    );
+}
+
+/// OrdinarySetWithOwnDescriptor calls an inherited setter with the
+/// original receiver. Its argument must survive projection onto Symbol.
+#[test]
+fn keysym_inherited_setter_keeps_receiver_and_argument() {
+    let src = format!(
+        "{HEAD}const g: any = globalThis; const k = Symbol.for('inherited');
+         const dp = Object.defineProperty;
+         dp(g, k, {{ set(v: any) {{ this.seen = v; }} }});
+         const child = Object.create(g);
+         child[k] = new W();
+         function use() {{ const value = child.seen; console.log(value.y); }}
+         use();"
+    );
+    let pf = facts(&src);
+    let r = reads(&pf, &src, "y");
+    assert!(
+        r.iter().any(|(_, receivers)| receivers.iter().any(|name| name.contains("a.ts:W"))),
+        "inherited setter receiver: {r:?}"
+    );
+}
+
+/// A descriptor query exposes the installed function without invoking it.
+#[test]
+fn keysym_descriptor_query_preserves_setter() {
+    let src = format!(
+        "{HEAD}let seen: any; const g: any = globalThis;
+         const k = Symbol.for('descriptor'); const dp = Object.defineProperty;
+         dp(g, k, {{ set(v: any) {{ seen = v; }} }});
+         const desc = Object.getOwnPropertyDescriptor(g, k);
+         if (desc && desc.set) {{ desc.set(new W()); }}
+         function use() {{ console.log(seen.y); }}
+         use();"
+    );
+    let pf = facts(&src);
+    let r = reads(&pf, &src, "y");
+    assert!(
+        r.iter().any(|(_, receivers)| receivers.iter().any(|name| name.contains("a.ts:W"))),
+        "descriptor setter identity: {r:?}"
+    );
+}
+
+/// A definition installs its setter. Only a later [[Set]] can call it.
+#[test]
+fn keysym_define_does_not_run_its_setter() {
+    global_reads_proven(
+        "const g: any = globalThis; const k = Symbol.for('setter');
+         const dp = Object.defineProperty;
+         dp(g, k, { set(v: any) { this.Object = new W(); } });",
+    );
+}
+
+#[test]
+fn keysym_store_survives_global_any_disable() {
+    global_reads_proven(
+        "const g: any = globalThis; let k = Symbol.for('store-before-disable');
+         g[k] = new W(); new TextEncoderStream();",
+    );
+}
+
+fn check_seen(src: &str, w: bool) {
+    let src = format!("class V {{ x = 1 }} class W {{ x = 2 }} let seen = new V();\n{src}\nfunction use() {{ console.log(seen.x); }} use();");
+    let r = reads(&facts(&src), &src, "x");
+    assert_eq!(r.len(), 1, "{r:?}");
+    assert!(proven(&r[0].0), "{r:?}");
+    let names = &r[0].1;
+    assert!(names.iter().any(|name| name.ends_with("a.ts:V")), "{r:?}");
+    assert_eq!(names.iter().any(|name| name.ends_with("a.ts:W")), w, "{r:?}");
+}
+
+#[test]
+fn keysym_proxy_setter_forwards_value() {
+    check_seen("const k = Symbol.for('setter'); const dp = Object.defineProperty;
+        function setSeen(v) { seen = v; }
+        dp(globalThis, k, {set: new Proxy(setSeen, {})});
+        globalThis[k] = new W();", true);
+}
+
+#[test]
+fn keysym_proxy_getter_runs_apply_trap() {
+    check_seen("const k = Symbol.for('getter'); const dp = Object.defineProperty;
+        const getter = new Proxy(function() { return 1; }, {apply() { seen = new W(); }});
+        dp(globalThis, k, {get: getter}); void globalThis[k];", true);
+}
+
+#[test]
+fn keysym_proxy_getter_over_function_prototype_is_callable() {
+    check_seen("const k = Symbol.for('prototype'); const dp = Object.defineProperty;
+        const get = new Proxy(Function.prototype, {apply() { seen = new W(); return 1; }});
+        dp(globalThis, k, {get}); console.log(globalThis[k]);", true);
+}
+
+#[test]
+fn keysym_proxy_getter_over_math_is_not_callable() {
+    check_seen("const k = Symbol.for('namespace'); const dp = Object.defineProperty;
+        const get = new Proxy(Math, {apply() { seen = new W(); return 1; }});
+        try { dp(globalThis, k, {get}); console.log(globalThis[k]); } catch (e) {}", false);
+}

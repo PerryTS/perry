@@ -17,9 +17,7 @@ impl Model {
                 setter,
             } => {
                 for &t in toks {
-                    if matches!(self.toks[t as usize], TokKind::Func(..))
-                        || builtins::accessor_callable(self, t)
-                    {
+                    if builtins::accessor_callable(self, t) {
                         self.cons(
                             holder,
                             Cons::AccessorInstall {

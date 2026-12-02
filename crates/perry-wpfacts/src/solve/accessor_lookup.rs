@@ -82,6 +82,7 @@ impl Model {
     /// Return the canonical installed function tokens, including wildcard
     /// descriptors. No invocation group is created by a descriptor query.
     pub(super) fn accessor_functions(&mut self, holder: Tok, key: Key, dst: NodeId, setter: bool) {
+        self.global_symbol_access(holder, holder, key, ChainAct::Lookup { dst, setter });
         let star = self.atom(crate::STAR_KEY);
         let keys = match key {
             Key::Named(a) if a != star => vec![a, star],

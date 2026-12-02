@@ -94,6 +94,7 @@ impl Model {
             }
             Cons::AnyAccessors { origin, key, act } => {
                 for &q in toks {
+                    self.global_symbol_access(origin, q, key, act);
                     if q != TOP {
                         self.any_walk_holders
                             .entry(q)

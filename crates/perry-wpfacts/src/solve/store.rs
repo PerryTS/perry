@@ -822,6 +822,11 @@ impl Model {
             };
             self.note_shared(SharedWrite::Store(s, k));
         }
+        if builtins::global_object(self, t) && !self.own_define_site(site) {
+            let origin = self.store_recv.unwrap_or(t);
+            let region = self.store_region.unwrap_or(self.thrown);
+            self.global_symbol_access(origin, t, key, ChainAct::Store(src, region));
+        }
         // GLOBK G2: a store on the global object under a String key the
         // solver cannot name (a nonzero key shape never names a symbol;
         // `Cons::StoreIndexed`) creates or replaces one string-named own
@@ -841,8 +846,8 @@ impl Model {
             if (shape != 0 || num_only)
                 && !theirs
                 && !self.unit_mode
-                && !self.global_any_off
                 && builtins::global_object(self, t)
+                && (!self.global_any_off || self.symbol_only_shape(shape))
                 && !self.key_names_known_str(key, "__proto__")
             {
                 let (ga, replay) = if num_only {
@@ -851,7 +856,11 @@ impl Model {
                     (builtins::global_any_field(self, shape), key)
                 };
                 self.edge(src, ga);
-                self.global_any_stores.push((t, replay, src, site));
+                // G2's native global lookup reads a String name. Its replay
+                // cannot consume a property whose key is always a Symbol.
+                if !self.symbol_only_shape(shape) {
+                    self.global_any_stores.push((t, replay, src, site));
+                }
                 return;
             }
         }
