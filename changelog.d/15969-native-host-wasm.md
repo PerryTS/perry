@@ -1,0 +1,1 @@
+- perry-runtime gains the native-host-wasm feature and builds native_wasm_v2 under it.
