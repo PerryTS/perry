@@ -187,10 +187,17 @@ impl Walk {
                         // A global read by name (`unresolved_global_get_expr`)
                         // is the global's value: a constructor reached as a
                         // value reaches what `new` of it reaches (its statics,
-                        // `new C()` through the value).
+                        // `new C()` through the value). Under a native host
+                        // every bare global lowers to this read and its value
+                        // is the host realm's (`native_host::global_reference`;
+                        // `new Blob()` is `NewDynamic` of the read): no global
+                        // name selects a Perry provider there.
+                        #[cfg(not(feature = "native-frontend-host"))]
                         if name == "js_global_get_or_throw_unresolved" {
                             hand_lowered(set, Surface::Global(module));
                         }
+                        #[cfg(feature = "native-frontend-host")]
+                        let _ = name;
                     }
                 }
                 if let Expr::PropertyGet {
@@ -407,6 +414,43 @@ mod tests {
                 providers_of(vec![expr, Expr::ClassRef(name.into())]).is_empty(),
                 "{name}"
             );
+        }
+    }
+
+    /// Under a native host a bare global lowers to the global read
+    /// `js_global_get_or_throw_unresolved(name)`, and `new Blob([..])` to
+    /// `NewDynamic` of that read: the host realm's value, so no Perry provider.
+    /// (`Blob`/`File` selected perry-stdlib `http-client` and failed the
+    /// native-browser compile of a program that only builds a Blob.)
+    #[cfg(feature = "native-frontend-host")]
+    #[test]
+    fn browser_global_reads_do_not_select_node_providers() {
+        for name in [
+            "Blob",
+            "File",
+            "WebSocket",
+            "ReadableStream",
+            "BlockList",
+            "X509Certificate",
+        ] {
+            let read = || Expr::Call {
+                callee: Box::new(Expr::ExternFuncRef {
+                    name: "js_global_get_or_throw_unresolved".into(),
+                    param_types: vec![perry_hir::types::Type::Any],
+                    return_type: perry_hir::types::Type::Any,
+                }),
+                args: vec![Expr::String(name.into())],
+                type_args: vec![],
+                byte_offset: 0,
+                byte_end: 0,
+            };
+            let construct = Expr::NewDynamic {
+                callee: Box::new(read()),
+                args: vec![],
+                byte_offset: 0,
+                byte_end: 0,
+            };
+            assert!(providers_of(vec![read(), construct]).is_empty(), "{name}");
         }
     }
 
