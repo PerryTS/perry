@@ -539,8 +539,7 @@ fn native_object(receiver: *const ObjectHeader) -> Option<*const ObjectHeader> {
     }
     let object = raw as *const ObjectHeader;
     unsafe {
-        let header =
-            (raw as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
+        let header = crate::gc::header_from_trusted_user_ptr(raw as *const u8);
         if (*header).obj_type != crate::gc::GC_TYPE_OBJECT
             || ((*header).size as usize)
                 < crate::gc::GC_HEADER_SIZE + std::mem::size_of::<ObjectHeader>()
@@ -568,8 +567,7 @@ pub extern "C" fn perry_host_object_is_ordinary_v1(receiver: u64) -> bool {
         return false;
     }
     unsafe {
-        let header =
-            (raw as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
+        let header = crate::gc::header_from_trusted_user_ptr(raw as *const u8);
         if ((*header).size as usize)
             < crate::gc::GC_HEADER_SIZE + std::mem::size_of::<ObjectHeader>()
         {
@@ -683,8 +681,7 @@ unsafe fn native_function_metadata(
         return false;
     }
     unsafe {
-        let header =
-            (raw as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
+        let header = crate::gc::header_from_trusted_user_ptr(raw as *const u8);
         if (*header).obj_type != crate::gc::GC_TYPE_CLOSURE
             || ((*header).size as usize)
                 < crate::gc::GC_HEADER_SIZE + std::mem::size_of::<crate::closure::ClosureHeader>()
