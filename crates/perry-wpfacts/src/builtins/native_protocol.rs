@@ -384,11 +384,24 @@ fn written_by(
     field_carries_stores: bool,
     counts: &dyn Fn(&crate::model::NativeWrite) -> bool,
 ) -> (bool, bool) {
-    let has = |t: Tok, k: Option<Atom>| m.native_writes.get(&(t, k)).is_some_and(counts);
-    let any_on = |t: Tok, keyed: &dyn Fn(Option<Atom>) -> bool| {
+    // PROCON7: `direct` takes an `ObjectProto` entry only where the write
+    // may land on `%Object.prototype%` itself (`Model::objproto_direct`);
+    // one made only through another builtin prototype (the collapsed
+    // model's alias, `solve::native_proto_alias`) changed that prototype
+    // alone (ECMA-262 10.1.9.2 step 2.c-e, 10.1.6, 10.1.10), which a chain
+    // that reaches `%Object.prototype%` without it never passes.
+    let lands = |t: Tok, k: Option<Atom>, direct: bool| {
+        !direct
+            || !matches!(m.toks[t as usize], TokKind::ObjectProto)
+            || m.objproto_direct.contains_key(&k)
+    };
+    let has_on = |t: Tok, k: Option<Atom>, direct: bool| {
+        m.native_writes.get(&(t, k)).is_some_and(counts) && lands(t, k, direct)
+    };
+    let any_on_d = |t: Tok, keyed: &dyn Fn(Option<Atom>) -> bool, direct: bool| {
         m.native_writes
             .range((t, None)..=(t, Some(Atom::MAX)))
-            .any(|(&(_, k), x)| counts(x) && keyed(k))
+            .any(|(&(_, k), x)| counts(x) && keyed(k) && lands(t, k, direct))
     };
     // An element store's write (`NUM_KEY`) is one of every numeric key and
     // of `length` (`push` on an array-like moves it).
@@ -441,22 +454,23 @@ fn written_by(
         })
     };
     let program_key = m.atom_index.get(crate::PROGRAM_GLOBAL_KEY).copied();
-    let hit = |t: Tok| {
-        has(t, None)
+    let hit_d = |t: Tok, d: bool| {
+        has_on(t, None, d)
             || program_key.is_some_and(|p| {
-                has(t, Some(p)) && super::global_object(m, t) && program_key_reads(m, a)
+                has_on(t, Some(p), d) && super::global_object(m, t) && program_key_reads(m, a)
             })
-            || (has(t, Some(a)) && !stored(t))
+            || (has_on(t, Some(a), d) && !stored(t))
             || (stored(t) && gone(t, Some(a)))
             || (any
                 && gone_counts
                 && m.native_writes
                     .range((t, None)..=(t, Some(Atom::MAX)))
-                    .any(|(&(_, k), x)| x.absent && field_named(t, k)))
-            || num.is_some_and(|n| has(t, Some(n)))
-            || (any && any_on(t, &|k| !field_named(t, k)))
-            || (num_read && any_on(t, &|k| k.is_some_and(|k| m.numeric_atom(k))))
+                    .any(|(&(_, k), x)| x.absent && field_named(t, k) && lands(t, k, d)))
+            || num.is_some_and(|n| has_on(t, Some(n), d))
+            || (any && any_on_d(t, &|k| !field_named(t, k), d))
+            || (num_read && any_on_d(t, &|k| k.is_some_and(|k| m.numeric_atom(k)), d))
     };
+    let hit = |t: Tok| hit_d(t, false);
     // The HIR global sentinel (`Other`, what a bare global name is read
     // off) is the global object: a write through either token is a write
     // of the one object.
@@ -492,7 +506,7 @@ fn written_by(
             // the namespace's own hit above and its TOP reachability.
             || (m.tok_index
                 .get(&TokKind::ObjectProto)
-                .is_some_and(|&op| hit(op))
+                .is_some_and(|&op| hit_d(op, true))
                 && global()
                 && !locked_chain_read(m, np, a)),
     )

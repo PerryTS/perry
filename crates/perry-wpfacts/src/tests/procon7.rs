@@ -79,3 +79,17 @@ fn date_constructor_define_reads_its_value() {
     let c = field(tmpl(&pf, "H"), "c");
     assert!(c.kind.funcs > 0, "{:?}\n{}", c.kind, pf.dump_text());
 }
+
+/// The definition changes `Date.prototype` alone (ECMA-262 10.1.6.3): a
+/// read of `constructor` on the global object, whose chain reaches
+/// `%Object.prototype%` and not `Date.prototype`, sees no write (the
+/// nextjs first ⊤ after the define fix: "globalThis.constructor written by
+/// unmodeled code [rule idxkey]").
+#[test]
+fn date_constructor_define_is_no_write_of_the_global_chain() {
+    for form in ["(globalThis as any).constructor", "(globalThis as any)[[\"constructor\", \"x\"][h.a ? 0 : 1]]"] {
+        let pf = facts(&format!("{PATCH}h.c = {form};\nconsole.log(h.c);\n"));
+        let c = field(tmpl(&pf, "H"), "c");
+        assert!(!c.kind.top, "{form}: {:?}\n{}", c.kind, pf.dump_text());
+    }
+}
