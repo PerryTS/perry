@@ -49,7 +49,7 @@ pub(crate) fn invoke_callback(target: f64, receiver: f64, args: &[f64]) -> Resul
     }
     let values = RuntimeHandleScope::refreshed_nanbox_f64_slice(&arguments);
     let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
-    crate::object::host_global::invoke_function(
+    crate::object::host_global::try_call_function(
         target.get_nanbox_f64(),
         receiver.get_nanbox_f64(),
         &values,

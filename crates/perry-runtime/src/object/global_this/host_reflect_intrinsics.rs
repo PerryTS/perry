@@ -75,7 +75,7 @@ pub(crate) fn call_with_native_invocation(target: f64, receiver: f64, arguments:
         }
         let values: Vec<f64> = list.iter().map(|v| v.get_nanbox_f64()).collect();
         let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
-        crate::object::host_global::invoke_function(
+        crate::object::host_global::try_call_function(
             target.get_nanbox_f64(),
             receiver.get_nanbox_f64(),
             &values,
@@ -87,8 +87,7 @@ pub(crate) fn call_with_native_invocation(target: f64, receiver: f64, arguments:
     }
 }
 
-// Shared with compiler-emitted apply calls. The host provider authenticates
-// the actual function and enters its creation realm; a raw closure call cannot.
+// Shared with compiler-emitted apply calls and the Reflect.apply intrinsic.
 pub(crate) fn apply_with_native_invocation(target: f64, receiver: f64, arguments: f64) -> f64 {
     let result = {
         let scope = RuntimeHandleScope::new();
@@ -101,7 +100,7 @@ pub(crate) fn apply_with_native_invocation(target: f64, receiver: f64, arguments
         let list = argument_list(&scope, arguments.get_nanbox_f64());
         let values: Vec<f64> = list.iter().map(|v| v.get_nanbox_f64()).collect();
         let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
-        crate::object::host_global::invoke_function(
+        crate::object::host_global::try_call_function(
             target.get_nanbox_f64(),
             receiver.get_nanbox_f64(),
             &values,
