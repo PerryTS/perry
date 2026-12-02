@@ -883,6 +883,13 @@ impl WasmModuleEmitter {
                         .insert(user_func_idx, FnProtoKind::of_function(module, method));
                     let name_id = self.intern_string(&method.name);
                     self.fn_names.insert(user_func_idx, name_id);
+                    // The name a private method is registered under (`class_set_method`).
+                    if method.name.starts_with('#') {
+                        self.intern_string(&super::expr::private_instance_key(
+                            &method.name,
+                            &class.name,
+                        ));
+                    }
                     self.fn_lengths
                         .insert(user_func_idx, fn_length(&method.params));
                     self.record_rest_param(user_func_idx, 1, &method.params);
@@ -1792,6 +1799,13 @@ impl WasmModuleEmitter {
                         .chain(ctor)
                         .collect();
                     for (bridge, method_name, func_idx, last) in registrations {
+                        // A private method is its class's own (`private_instance_key`).
+                        let method_name =
+                            if bridge == "class_set_method" && method_name.starts_with('#') {
+                                super::expr::private_instance_key(&method_name, &class.name)
+                            } else {
+                                method_name
+                            };
                         let real_name = method_name.as_str();
                         let method_name_id = self.string_map.get(real_name).copied().unwrap_or(0);
                         let method_bits = (STRING_TAG << 48) | (method_name_id as u64);
