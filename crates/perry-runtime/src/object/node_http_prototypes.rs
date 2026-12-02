@@ -1047,12 +1047,19 @@ unsafe fn incoming_init(
             b"Cannot set properties of undefined (setting 'readingMore')".as_slice()
         });
     }
-    crate::runtime_state_key::js_runtime_state_key_set(
+    // The sealed `%ReadableStatePrototype%` setter, when the state's shape
+    // proves it is the one the [[Set]] reaches; otherwise the [[Set]].
+    if !crate::node_stream::set_reading_more_on_sealed_state(
         state.get_nanbox_f64(),
-        b"readingMore".as_ptr(),
-        11,
         bool_value(true),
-    );
+    ) {
+        crate::runtime_state_key::js_runtime_state_key_set(
+            state.get_nanbox_f64(),
+            b"readingMore".as_ptr(),
+            11,
+            bool_value(true),
+        );
+    }
     let one_pass = on_layout && parsed.is_some();
     // Every value is allocated before the first store, so the stores below
     // allocate nothing on the layout path and the object does not move.
