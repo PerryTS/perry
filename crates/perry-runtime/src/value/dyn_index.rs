@@ -176,10 +176,6 @@ fn cached_u8_index_set(addr: usize, index: f64, value: f64) -> bool {
 /// `js_array_get_f64` to chase the materialized chain.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
-    #[cfg(feature = "native-host-objects")]
-    if let Some(result) = crate::object::host_objects::get_key(value, index, value) {
-        return result;
-    }
     let bits = value.to_bits();
     // RequireObjectCoercible(base): `null[i]` / `undefined[i]` throw a
     // TypeError rather than returning undefined (test262
