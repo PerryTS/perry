@@ -703,7 +703,7 @@ function buildImports() {
         const cls = getString(classId);
         const name = getString(methodName);
         if (!classMethodTable[cls]) classMethodTable[cls] = {};
-        classMethodTable[cls][name] = new __FnInfo(name, 0, protoKind, funcIdx);
+        classMethodTable[cls][name] = new __FnInfo(__privateSourceName(name), 0, protoKind, funcIdx);
       },
       // class_call_method(handle, method_name_id, args_array_handle) -> result
       // method_name_id is a plain f64 string table index (not NaN-boxed).
@@ -1926,8 +1926,15 @@ function __privateAccessorCall(obj, name, className, isStatic, half, args) {
 function __hasPrivate(obj, name, className, kind, isStatic) {
   if (!__holdsProperties(obj)) return false;
   if (isStatic) return obj === __classRefs.get(className) || __evaluationOf(obj)?.template === className;
-  if (kind === 0) return __hasOwn(obj, name);
+  if (kind === 0) return __hasOwn(obj, `${name}@${className}`);
   return __memDispatch.class_instanceof(obj, className) === 1;
+}
+// A private instance element is stored as `#x@Class` (`private_instance_key`); its
+// `name` is `#x`.
+function __privateSourceName(key) {
+  if (typeof key !== 'string' || !key.startsWith('#')) return key;
+  const at = key.indexOf('@');
+  return at > 0 ? key.slice(0, at) : key;
 }
 function __isComputedKeySlot(key) {
   return key.startsWith('__perry_computed_field_key_');
@@ -3139,7 +3146,7 @@ const __memDispatch = {
     const cls = String(classId);
     const name = String(methodName);
     if (!classMethodTable[cls]) classMethodTable[cls] = {};
-    classMethodTable[cls][name] = new __FnInfo(name, length, protoKind, funcIdx);
+    classMethodTable[cls][name] = new __FnInfo(__privateSourceName(name), length, protoKind, funcIdx);
   },
   // A class value made before registration gets the method too.
   class_set_static_method: (classId, methodName, funcIdx, protoKind, length) => {
@@ -6953,7 +6960,7 @@ function __classMethodValue(cls, mname, evaluation) {
   let fn = byName.get(mname);
   if (!fn || fn.funcIdx !== funcIdx) {
     fn = function (...args) { return __classMemberCall(funcIdx, evaluation, this, args); };
-    Object.defineProperty(fn, 'name', { value: __methodKeyName(mname) });
+    Object.defineProperty(fn, 'name', { value: __methodKeyName(__privateSourceName(mname)) });
     Object.defineProperty(fn, 'length', { value: info.length });
     __defineHidden(fn, 'funcIdx', funcIdx);
     __defineHidden(fn, 'captures', [TAG_UNDEFINED]);

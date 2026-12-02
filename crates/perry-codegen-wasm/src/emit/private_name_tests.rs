@@ -45,3 +45,26 @@ TypeError Receiver must be an instance of class Counter\n\
 TypeError Cannot use 'in' operator to search for '#n' in 1\nasync 90 180 true"
     );
 }
+
+// A subclass that declares a private name its parent also declares has its own element:
+// the parent's methods read the parent's field and call the parent's private method, and
+// `#x in` answers for the class that names it. Expected output is Node's.
+#[test]
+fn a_subclass_private_name_is_its_own_element() {
+    assert_eq!(
+        run_web_source(
+            r#"
+class A { #x = 1; ax() { return this.#x; } setA(v: number) { this.#x = v; } static has(o: any) { return #x in o; } }
+class B extends A { #x = "b"; bx() { return this.#x; } static has(o: any) { return #x in o; } }
+const b = new B();
+b.setA(5);
+console.log(b.ax(), b.bx(), A.has(b), B.has(b), B.has(new A()), Object.keys(b).length);
+class P { #m() { return "P"; } callP() { return this.#m(); } name() { return this.#m.name; } }
+class Q extends P { #m() { return "Q"; } callQ() { return this.#m(); } }
+const q = new Q();
+console.log(q.callP(), q.callQ(), q.name());
+"#
+        ),
+        "5 b true true false 0\nP Q #m"
+    );
+}

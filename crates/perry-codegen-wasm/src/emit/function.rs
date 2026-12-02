@@ -331,12 +331,13 @@ impl WasmModuleEmitter {
                     align: 3,
                     memory_index: 0,
                 }));
-                // Store field name to slot 1
-                let field_id = self
-                    .string_map
-                    .get(field.name.as_str())
-                    .copied()
-                    .unwrap_or(0);
+                // Store field name to slot 1; a private field's is its class's own.
+                let stored = if private {
+                    super::expr::private_instance_key(&field.name, &class.name)
+                } else {
+                    field.name.clone()
+                };
+                let field_id = self.string_map.get(stored.as_str()).copied().unwrap_or(0);
                 let field_bits = (STRING_TAG << 48) | (field_id as u64);
                 func.instruction(&Instruction::LocalGet(temp_i32_idx));
                 func.instruction(&Instruction::I32Const(8));

@@ -36,7 +36,8 @@ pub(super) use iterator_records::BRIDGES as ITERATOR_RECORD_BRIDGES;
 pub(super) use iterator_records::EAGER as ITERATOR_RECORD_EAGER;
 pub(super) use objects::reflection_bridge;
 pub(super) use private_names::{
-    private_accessor_bridge, private_bridge, private_member_by_source_name,
+    private_accessor_bridge, private_bridge, private_instance_key, private_member_by_source_name,
+    private_stored_name,
 };
 
 impl<'a> FuncEmitCtx<'a> {

@@ -9,17 +9,36 @@
 
 use super::*;
 
-/// The same member access named by its source name (`#x`), when `expr` is a
-/// member access, destructuring target or method call whose receiver is a
-/// private-name guard.
+/// The name the web target keeps instance private field or method `name` (`#x`) of
+/// class `class_name` under: `#x@Class`, so a subclass that declares its own `#x` has
+/// its own element. `__hasPrivate` and `__privateSourceName` in `wasm_runtime.js` spell
+/// it the same way. A static element is a property of its class value, already one
+/// per class, and keeps its source name.
+pub(in crate::emit) fn private_instance_key(name: &str, class_name: &str) -> String {
+    format!("{name}@{class_name}")
+}
+
+/// The name a private-name guard's member is stored under: `private_instance_key`
+/// for an instance element, the source name for a static one (`op` bit 2).
+pub(in crate::emit) fn private_stored_name(guard: &Expr) -> Option<String> {
+    match guard {
+        Expr::PrivateGuard {
+            field_name,
+            class_name,
+            op,
+            ..
+        } if op & 2 == 0 => Some(private_instance_key(field_name, class_name)),
+        Expr::PrivateGuard { field_name, .. } => Some(field_name.clone()),
+        _ => None,
+    }
+}
+
+/// The same member access named by its stored name (`private_stored_name`), when
+/// `expr` is a member access, destructuring target or method call whose receiver is
+/// a private-name guard.
 pub(in crate::emit) fn private_member_by_source_name(expr: &Expr) -> Option<Expr> {
     fn source_name(object: &Expr, property: &str) -> Option<String> {
-        match object {
-            Expr::PrivateGuard { field_name, .. } if field_name != property => {
-                Some(field_name.clone())
-            }
-            _ => None,
-        }
+        private_stored_name(object).filter(|name| name != property)
     }
     let mut renamed = expr.clone();
     match &mut renamed {
