@@ -54,7 +54,7 @@ use super::collections::cb_call_spread_in;
 use super::*;
 use crate::pts::FxHashMap;
 use perry_hir::realm_manifest::{
-    RealmEffect, RealmEntry, RealmField, RealmKind, RealmOperand, RealmOwnValue, RealmPrim,
+    RealmEffect, RealmEntry, RealmField, RealmFormatArgs, RealmKind, RealmOperand, RealmOwnValue, RealmPrim,
     RealmProtocol, RealmSlot, RealmSlotRoot, RealmSlotStep,
 };
 use std::borrow::Cow;
@@ -345,6 +345,10 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
     let operand = |o: &RealmOperand| operand(o, slot, this_tok);
     match e {
         RealmEffect::Reads(ss) => ss.iter().any(slot),
+        RealmEffect::UtilFormat(RealmFormatArgs::Rest(rest)) => slot(&RealmSlot {
+            root: RealmSlotRoot::Rest(*rest),
+            steps: Cow::Borrowed(&[]),
+        }),
         RealmEffect::Coerce { slot: s, .. } => slot(s),
         RealmEffect::Calls { callee, this, args } => {
             slot(callee) || operand(this) || args.iter().any(operand)
@@ -667,7 +671,7 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
                 slot(callee) && operand(this) && args.iter().all(operand)
             }
             RealmEffect::Stores { src, dst } => slot(src) && slot(dst),
-            RealmEffect::StoresFresh => true,
+            RealmEffect::UtilFormat(_) | RealmEffect::StoresFresh => true,
             // Bytes into a byte view's backing store: no value flows.
             RealmEffect::StoresBytes(s) => slot(s),
             // An observation of the slot's values: no flow to model.
@@ -1612,6 +1616,9 @@ fn run_some(
                         _ => {}
                     }
                 }
+            }
+            RealmEffect::UtilFormat(RealmFormatArgs::Rest(rest)) => {
+                crate::host::format::util_format(m, call, entry.name, *rest);
             }
             RealmEffect::StoresFresh => {}
             // A byte copy into the slot's byte views: an element read of a

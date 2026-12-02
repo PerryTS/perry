@@ -599,6 +599,28 @@
         {
           "$ref": "#/$defs/one",
           "properties": {
+            "util_format": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "rest"
+              ],
+              "properties": {
+                "rest": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 255
+                }
+              }
+            }
+          },
+          "required": [
+            "util_format"
+          ]
+        },
+        {
+          "$ref": "#/$defs/one",
+          "properties": {
             "coerce": {
               "type": "object",
               "additionalProperties": false,
