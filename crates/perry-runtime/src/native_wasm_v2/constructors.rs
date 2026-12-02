@@ -188,7 +188,7 @@ pub(crate) unsafe fn construct_direct(function: f64, args: &[f64], new_target: f
                 _ => unreachable!(),
             };
             if native.0.is_null() {
-                crate::exception::js_throw(engine_error(function.get_nanbox_f64(), 7, reason))
+                crate::exception::throw_open(engine_error(function.get_nanbox_f64(), 7, reason))
             }
             let cell = scope.root_raw_mut_ptr(owners::new(
                 owners::Kind::External,

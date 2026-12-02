@@ -103,7 +103,7 @@ pub extern "C" fn perry_host_wasm_intrinsic_new_v2(
     function_proto: u64,
     constructor_parent: u64,
 ) -> HostObjectResult {
-    core::completion(core::protected(|| unsafe {
+    core::completion(core::protected(|| {
         assert!(crate::gc::host_active() && kind < 8);
         let scope = RuntimeHandleScope::new();
         let prototype = scope.root_nanbox_u64(prototype);
@@ -307,7 +307,7 @@ pub extern "C" fn perry_host_wasm_native_install_v2() -> bool {
             return false;
         }
     }
-    crate::gc::gc_register_named_mutable_root_scanner(
+    crate::gc::gc_register_mutable_root_scanner_named_once(
         super::custody::SCANNER,
         super::custody::scan,
     );
