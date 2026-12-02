@@ -129,6 +129,8 @@ fn supported(kind: u8) -> bool {
         GC_TYPE_ARRAY
             | GC_TYPE_OBJECT
             | GC_TYPE_STRING
+            // A symbol's description is an ordinary strong edge in both host versions.
+            | GC_TYPE_SYMBOL
             | GC_TYPE_CLOSURE
             | GC_TYPE_BIGINT
             | GC_TYPE_ERROR
@@ -170,8 +172,7 @@ fn supported(kind: u8) -> bool {
         // (offsets only) reached through the cell's one traced edge, which
         // the RegexProgram rewrite descriptor visits.
         && matches!(kind, GC_TYPE_REGEXP | GC_TYPE_REGEX_PROGRAM | crate::gc::GC_TYPE_REGEX_CACHE))
-        || (host_weak_collections_enabled()
-            && matches!(kind, GC_TYPE_SYMBOL | GC_TYPE_WEAK_STORAGE))
+        || (host_weak_collections_enabled() && kind == GC_TYPE_WEAK_STORAGE)
 }
 /// Internal runtime polls do not expose the standalone collector's progress
 /// protocol. Under the admitted atomic cppgc policy the host owns pressure and
