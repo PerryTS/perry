@@ -119,3 +119,44 @@ fn protokey_reflective_loop_key_store_writes_every_key() {
     );
     assert!(kind.contains("fn"), "h.f may hold the closure: {kind}\n{dump}");
 }
+
+#[test]
+fn generated_substring_reaches_prototype_method_result() {
+    for key in [
+        r#""prototype""#,
+        r#""éprototype".substring(1)"#,
+        r#""proto" + "type""#,
+        r#""proto".concat("type")"#,
+    ] {
+        let src = format!(
+            "class X {{ m() {{ return 1; }} }}
+             class B {{ m() {{ return 2; }} }}
+             class A {{ zqm() {{ return new B(); }} }}
+             const any_a: any = A; const k = {key};
+             let x: any = new X();
+             if (Date.now() >= 0) x = any_a[k].zqm();
+             console.log(x.m());"
+        );
+        let facts = facts_of(&src);
+        assert!(!facts.stats.widened && !facts.stats.aborted);
+        let dump = facts.dump_text();
+        let site = dump.lines().find(|line| {
+            line.starts_with("S ") && line.contains(" .m call=1 ")
+        }).expect("dispatch site");
+        assert!(
+            site.contains("B::m") && site.contains("X::m"),
+            "{key} excludes the concrete target at {site}"
+        );
+    }
+}
+
+#[test]
+fn protokey_string_arm_survives_mixed_keys() {
+    for key in [
+        r#"Date.now() ? String(Date.now()) : "pro" + "totype""#,
+        r#"Date.now() ? "pro" + "totype" : String(Date.now())"#,
+        r#"Date.now() ? 3 : "proto" + "type""#,
+    ] {
+        assert!(holds_prototype(&format!("const k = {key}; h.f = any_a[k].zqm;")), "{key}");
+    }
+}

@@ -803,7 +803,7 @@ impl Model {
         }
         let src = self.cur_src;
         let new = self.nodes[n as usize].strs;
-        if new == crate::model::STRS_TOP {
+        if crate::model::strs_unrestricted(new) {
             return self.why_note(n, WVal::AnyStr, src, false, loc);
         }
         let had: Vec<_> = if old == crate::model::STRS_NONE {
