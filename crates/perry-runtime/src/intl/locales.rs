@@ -150,6 +150,18 @@ fn supported_values_list(key: &str) -> Option<&'static [&'static str]> {
     }
 }
 
+/// The lists of Electron 44's ICU build (`cldr_data/supported_values.txt`,
+/// scripts/gen_intl_supported_values.py): 418 time zones, 159 currencies, ...
+#[cfg(feature = "intl-full-data")]
+fn full_supported_values(key: &str) -> Option<Vec<String>> {
+    perry_intl_data::full::SUPPORTED_VALUES
+        .lines()
+        .find_map(|line| {
+            let (k, values) = line.split_once('\t')?;
+            (k == key).then(|| values.split(' ').map(str::to_string).collect())
+        })
+}
+
 pub(super) extern "C" fn supported_values_of_thunk(
     _closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -158,6 +170,10 @@ pub(super) extern "C" fn supported_values_of_thunk(
     // Coerce `key` to String first (the spec's GetOption-like step), then a
     // non-key string raises RangeError.
     let key_str = value_to_string(key);
+    #[cfg(feature = "intl-full-data")]
+    if let Some(list) = full_supported_values(&key_str) {
+        return canonical_locales_array(&list);
+    }
     match supported_values_list(&key_str) {
         Some(list) => {
             canonical_locales_array(&list.iter().map(|s| (*s).to_string()).collect::<Vec<_>>())
