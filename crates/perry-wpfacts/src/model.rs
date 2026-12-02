@@ -3094,6 +3094,7 @@ pub struct Model {
     /// function value, by source: the any-key node each copies into. A
     /// native minted later that may denote the source joins them
     /// (`builtin_token_created`).
+    pub native_descriptor_uses: FxHashMap<Tok, Vec<(Key, [NodeId; 3])>>,
     pub own_copies: FxHashMap<Tok, Vec<NodeId>>,
     /// An accessor was installed on `Object.prototype` while solving: every
     /// lookup in the program may run it. Kills every fact (derive).
@@ -4151,6 +4152,7 @@ mod key_shape;
 #[path = "model/operations.rs"]
 mod operations;
 pub use key_shape::KeyShape;
+pub(crate) use key_shape::SF_PREFIX;
 pub(crate) use operations::why_act;
 
 /// A property key as one whitespace-free token for the dump and the

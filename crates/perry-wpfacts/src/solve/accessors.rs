@@ -565,13 +565,13 @@ impl Model {
                     .collect()
             })
             .unwrap_or_default();
-        for &(_, _, act) in &visits {
+        for &(_, query, act) in &visits {
             if let ChainAct::Lookup {
                 dst,
                 setter: wanted,
             } = act
             {
-                if wanted == setter {
+                if wanted == setter && (wildcard || self.key_may_name(query, key)) {
                     self.add_tok(dst, f);
                 }
             }

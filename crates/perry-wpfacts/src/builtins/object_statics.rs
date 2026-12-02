@@ -97,38 +97,21 @@ pub(crate) fn define_all(
     );
 }
 
-/// The descriptor object `t` of an own property of `o`: its value, getter
-/// or setter (`vals`, every own value), the accessors handed out.
-///
-/// SKINDESC1 (ECMA-262 20.1.2.8, 20.1.2.9, 28.1.7 -> 10.1.5
-/// [[GetOwnProperty]] -> 6.2.6.4 FromPropertyDescriptor): the descriptor is
-/// a fresh object whose `value` is the property's own data value, `get` /
-/// `set` its own accessor functions (`Cons::OwnDescAcc`, no prototype
-/// walk) or `undefined`, the rest booleans. Nothing is ⊤ and nothing of `o`
-/// escapes: a handed-out getter is a program value, a later `d.get()` an
-/// ordinary call. `value` is every OWN value of `o` (`Cons::OwnValues`: own
-/// fields, own getters run, a sound superset of the own data values; an
-/// object whose own properties are not modelled gives ⊤ there, with its
-/// reason). An unknown `o` (⊤) gives ⊤ accessors.
-/// CLOSED-WORLD PREMISE (owner 2026-11-14): no eval or dynamic code
-/// installs an accessor the model does not see.
-/// The descriptor's own properties are exactly its six named fields
-/// (6.2.6.4): `value`, `get`, `set` (each `undefined` when the property
-/// has the other kind) and the booleans `writable`, `enumerable`,
-/// `configurable`. The caller adds `undefined` to the result when the
-/// property may be absent (20.1.2.8 step 4).
-/// `key`: the key node when it decides the one property (a for-in run's
-/// key, `Cons::OwnDescValues`), else `NO_NODE`.
+/// FromPropertyDescriptor returns the own data value or the accessor
+/// functions. A singular query observes its evaluated key as it grows.
 pub(crate) fn own_descriptor(m: &mut Model, o: NodeId, key: NodeId, vals: NodeId, t: Tok) {
-    m.cons(o, Cons::OwnDescValues { dst: vals, key });
-    let value = m.atom("value");
-    let fv = m.field(t, value);
-    m.edge(vals, fv);
-    m.add_prim(fv, prim::UNDEF);
-    for (setter, name) in [(false, "get"), (true, "set")] {
+    let fields = ["value", "get", "set"].map(|name| {
         let a = m.atom(name);
         let f = m.field(t, a);
-        m.cons(o, Cons::OwnDescAcc { setter, dst: f });
+        m.add_prim(f, prim::UNDEF);
+        f
+    });
+    m.edge(vals, fields[0]);
+    let fields = [vals, fields[1], fields[2]];
+    if key == NO_NODE {
+        m.cons(o, Cons::OwnDescriptor { key: None, fields });
+    } else {
+        m.cons(key, Cons::DescriptorKey { object: o, fields });
     }
     for name in ["writable", "enumerable", "configurable"] {
         let a = m.atom(name);
@@ -383,7 +366,7 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
             define_all(m, o, pn, descs, reads, site, r);
             m.edge(o, ret);
         }
-        (BuiltinNs::Object, "getOwnPropertyDescriptor") => {
+        (BuiltinNs::Object | BuiltinNs::Reflect, "getOwnPropertyDescriptor") => {
             let Some(o) = arg(m, call, 0) else {
                 return true;
             };
@@ -399,7 +382,7 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
             );
             let t = site_tmpl(m, call, "descriptor");
             let vals = node(m, call, "b-load");
-            own_descriptor(m, o, NO_NODE, vals, t);
+            own_descriptor(m, o, k, vals, t);
             ret_tok(m, call, t);
             // 20.1.2.8 step 4: an absent property gives `undefined`.
             ret_prim(m, call, prim::UNDEF);

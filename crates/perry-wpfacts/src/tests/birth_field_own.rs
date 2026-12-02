@@ -199,3 +199,36 @@ fn proxy_symbol_descriptor_replays_when_target_becomes_callable() {
     let (_, setters) = m.global_symbol_descriptor.expect("late Symbol setter");
     assert_eq!(m.nodes[setters as usize].pts.to_sorted(), vec![px]);
 }
+
+#[test]
+fn descriptor_follows_late_receiver_key_field_and_accessor() {
+    let mut m = copy_solver_model();
+    let (_, first) = arr(&mut m);
+    let (_, later) = arr(&mut m);
+    let (_, value) = arr(&mut m);
+    let o = m.node_l("receiver");
+    let k = m.node_l("key");
+    let fields = ["value", "get", "set"].map(|name| m.node_l(name));
+    m.cons(k, Cons::DescriptorKey { object: o, fields });
+    let a = m.atom("first");
+    let b = m.atom("later");
+    let strings = m.str_set(&[a]);
+    m.add_s(k, &[], prim::STR, strings);
+    m.add_tok(o, first);
+    m.solve();
+    let v = m.field(later, b);
+    m.add_tok(v, value);
+    m.add_tok(o, later);
+    m.solve();
+    assert!(!m.nodes[fields[0] as usize].pts.contains_tok(value));
+    let more = m.str_set(&[b]);
+    m.add_s(k, &[], prim::STR, more);
+    m.solve();
+    assert!(m.nodes[fields[0] as usize].pts.contains_tok(value));
+    let f = m.node_l("setter");
+    let setter = m.tok(TokKind::Builtin(crate::model::BuiltinNs::Object));
+    m.add_tok(f, setter);
+    m.cons(f, Cons::Accessor { holder: o, key: b, setter: true });
+    m.solve();
+    assert!(m.nodes[fields[2] as usize].pts.contains_tok(setter));
+}

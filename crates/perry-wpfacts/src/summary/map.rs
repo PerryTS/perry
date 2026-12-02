@@ -35,10 +35,7 @@ pub fn map_cons(
         OwnValues { dst } => OwnValues { dst: n(dst) },
         OwnKeys { dst } => OwnKeys { dst: n(dst) },
         OwnNames { dst } => OwnNames { dst: n(dst) },
-        OwnDescValues { dst, key } => OwnDescValues {
-            dst: n(dst),
-            key: if key == NO_NODE { NO_NODE } else { n(key) },
-        },
+        OwnDescriptor { key, fields } => OwnDescriptor { key, fields: fields.map(&mut n) },
         IndexHole => IndexHole,
         IndexHoleIn { key } => IndexHoleIn { key: n(key) },
         IndexKept => IndexKept,
@@ -401,10 +398,7 @@ pub fn map_cons(
             setter,
             probe: n(probe),
         },
-        OwnDescAcc { setter, dst } => OwnDescAcc {
-            setter,
-            dst: n(dst),
-        },
+        DescriptorKey { object, fields } => DescriptorKey { object: n(object), fields: fields.map(&mut n) },
         ForInMeet { other, src, gate } => ForInMeet {
             other: if other == NO_NODE { NO_NODE } else { n(other) },
             src: n(src),
@@ -759,7 +753,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | OwnValues { .. }
             | OwnKeys { .. }
             | OwnNames { .. }
-            | OwnDescValues { .. }
+            | OwnDescriptor { .. }
             | ClassBindingGet { .. }
             | ClassBindingSet { .. }
             | CjsPublish { .. }
@@ -823,7 +817,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | EnumLoad { .. }
             | MapEntryAt { .. }
             | ForInAcc { .. }
-            | OwnDescAcc { .. }
+            | DescriptorKey { .. }
             | ForInMeet { .. }
             | IdxKey { .. }
             | IdxOwnLoad { .. }
@@ -881,7 +875,6 @@ pub(super) fn read_dst(c: &Cons) -> Option<NodeId> {
         | OwnValues { dst }
         | OwnKeys { dst }
         | OwnNames { dst }
-        | OwnDescValues { dst, .. }
         | ClassBindingGet { dst }
         | CjsPublish { dst }
         | IdxLoad { dst, .. }

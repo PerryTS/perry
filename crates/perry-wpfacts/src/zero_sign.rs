@@ -269,12 +269,12 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::ProtoKey { .. }
         | Cons::OwnValues { .. }
         | Cons::MapEntryAt { .. }
-        | Cons::OwnDescValues { .. }
+        | Cons::OwnDescriptor { .. }
         | Cons::Chain { .. }
         | Cons::EnumChain { .. }
         | Cons::EnumLoad { .. }
         | Cons::ForInAcc { .. }
-        | Cons::OwnDescAcc { .. }
+        | Cons::DescriptorKey { .. }
         | Cons::ForInMeet { .. }
         | Cons::IdxLoad { .. }
         | Cons::IdxOwnLoad { .. }

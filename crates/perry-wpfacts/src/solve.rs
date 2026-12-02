@@ -42,6 +42,7 @@ pub(crate) mod proxy;
 mod store;
 
 mod escape;
+mod descriptor;
 mod fields;
 mod has_prop;
 mod json_pos;
