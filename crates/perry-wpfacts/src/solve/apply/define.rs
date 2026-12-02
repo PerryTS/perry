@@ -163,16 +163,42 @@ impl Model {
                         // that one object and no other (rule D1): the
                         // lookups passing it see the write under its
                         // identity (`intrinsic_miss_on`); its get/set are
-                        // installed by `Cons::Accessor`.
+                        // installed by `Cons::Accessor`. A data descriptor's
+                        // value is the store `define_by_data` emits beside
+                        // this definition (`note_native_data_write` of what
+                        // it stored): no value the solver does not name.
                         _ if builtins::realm_proto_of(self, t).is_some() => {
-                            let k = Some(Key::Named(key));
-                            builtins::note_native_data_write(
-                                self,
-                                t,
-                                k,
-                                "E5 Object.defineProperty",
-                                builtins::WriteValue::Opaque,
-                            );
+                            if !data {
+                                let k = Some(Key::Named(key));
+                                builtins::note_native_data_write(
+                                    self,
+                                    t,
+                                    k,
+                                    "E5 Object.defineProperty",
+                                    builtins::WriteValue::Opaque,
+                                );
+                            }
+                            self.virt_revoke(t, Some(key));
+                            self.reshape(Some(key));
+                        }
+                        // PROCON7: a DATA descriptor under a NAMED key of a
+                        // builtin prototype taken as a value (a `NativeProto`
+                        // token the realm does not declare whole, e.g.
+                        // `Date.prototype`) creates or replaces that one own
+                        // property (ECMA-262 20.1.2.4 -> 7.3.8 -> 10.1.6.3
+                        // ValidateAndApplyPropertyDescriptor) with the
+                        // descriptor's [[Value]], or keeps the value it held
+                        // when the descriptor has none (step 5 / 10.1.6.3
+                        // 2.c.i: `undefined` for a new key). That value is
+                        // the store `define_by_data` emits beside this
+                        // definition, which records it as the key's written
+                        // value (`note_native_data_write`, through the
+                        // collapsed `ObjectProto` as well); the lookups keep
+                        // the intrinsic's own value beside it. No other key
+                        // is written and no accessor is installed (rule D1),
+                        // so no any-key write of the prototype (`mark_hard`).
+                        TokKind::NativeProto(..) if data && !crate::solve::numeric_key(&self.atoms[key as usize]) => {
+                            self.enum_lost_widen(t);
                             self.virt_revoke(t, Some(key));
                             self.reshape(Some(key));
                         }
@@ -210,8 +236,13 @@ impl Model {
                         // DECISIONS 242(1) (an accessor under any key) is a
                         // computed key: `Cons::Hard` E5 (`mark_hard`).
                         TokKind::ObjectProto => {
-                            let k = Some(Key::Named(key));
-                            builtins::note_native_write(self, t, k, "E5 Object.defineProperty");
+                            // A data descriptor's value is the store
+                            // `define_by_data` emits beside this definition
+                            // (PROCON7, as on a native prototype above).
+                            if !data {
+                                let k = Some(Key::Named(key));
+                                builtins::note_native_write(self, t, k, "E5 Object.defineProperty");
+                            }
                             self.virt_revoke(t, Some(key));
                             self.reshape(Some(key));
                             if let Some(s) = self.shared_of(t) {
