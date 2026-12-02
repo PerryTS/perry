@@ -1006,18 +1006,33 @@ fn native_lineage_definition_calls_use_actual_code_origins_and_static_function_k
         source.module = "original/lexical.ts".into();
     }
     let ir = ir_for(module);
-    let calls: Vec<_> = ir
+    assert!(
+        !ir.contains("js_register_function_definition_v1"),
+        "definitions are info tails, not startup registrations"
+    );
+    let tails: Vec<_> = ir
         .lines()
-        .filter(|line| line.contains("call i32 @js_register_function_definition_v1("))
+        .filter(|line| {
+            line.contains("$info =") && line.contains("{ i32, i32, i32, i32, i32, i32, i32 }")
+        })
         .collect();
-    assert!(calls.len() >= 5, "{calls:?}");
+    assert!(tails.len() >= 5, "{tails:?}");
+    for tail in &tails {
+        assert!(tail.contains(", i16, i16, i32 }"), "{tail}");
+        assert!(tail.contains("ptr getelementptr inbounds ({ {"), "{tail}");
+        assert!(tail.contains("@perry_definition_module_"), "{tail}");
+    }
     assert!(!ir.contains("UNEMITTED_STALE_ORIGIN"));
     let original_bytes = "original/lexical.ts"
         .bytes()
         .map(|b| format!("i8 {b}"))
         .collect::<Vec<_>>()
         .join(", ");
-    assert!(ir.contains(&original_bytes));
+    assert_eq!(
+        ir.matches(&original_bytes).count(),
+        1,
+        "one module string per module"
+    );
     let flags = |line: &str| -> u32 {
         line.split("{ ptr @")
             .nth(1)

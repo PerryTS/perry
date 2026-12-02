@@ -755,7 +755,6 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     #[cfg(feature = "native-frontend-host")]
     module.declare_function("js_native_import_meta", DOUBLE, &[PTR]);
     #[cfg(feature = "native-frontend-host")]
-    module.declare_function("js_register_function_definition_v1", I32, &[PTR,PTR,I32,PTR,I32,I32,I32,I32]);
     module.declare_function(
         "js_reflect_define_property",
         DOUBLE,

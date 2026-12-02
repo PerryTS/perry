@@ -109,6 +109,20 @@ pub(crate) struct ConstructorLayout {
     pub symbols: u32,
 }
 
+/// A body's author definition (perry-abi `FunctionDefinitionRecord`): the
+/// last tail of its info, located by the info's `definition` offset word.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DefinitionTail {
+    pub module_global: String,
+    pub module_len: u32,
+    /// None for an empty name.
+    pub name_global: Option<String>,
+    pub name_len: u32,
+    pub line: u32,
+    pub column: u32,
+    pub character_position: u32,
+}
+
 /// What the module knows about one of its bodies beyond its parameter
 /// count, which comes from the body's definition.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -135,6 +149,8 @@ pub(crate) struct FnInfoFacts {
     pub metadata: Option<(String, u32)>,
     /// A source module body has stack identity but no callable birth or startup publication.
     pub module_frame: bool,
+    /// Native-browser author definition, read in place by the runtime.
+    pub definition: Option<DefinitionTail>,
 }
 
 /// `FN_RETURNS_CAPTURE` (perry-abi): what a body that is exactly `return
@@ -479,6 +495,14 @@ fn render_definition(
     } else {
         INFO_TYPE.to_string()
     };
+    // A definition names its tail from the base info's former trailing
+    // padding (`reserved: u16, definition: i32`); without one the base type
+    // and its bytes stay exactly as before.
+    let info_type = if facts.definition.is_some() {
+        info_type.strip_suffix(" }").unwrap().to_string() + ", i16, i32 }"
+    } else {
+        info_type
+    };
     let mask_field = if compressed_in_mask {
         let (delta, _, offset) = source_encoding.as_ref().unwrap();
         format!(
@@ -491,7 +515,7 @@ fn render_definition(
     let value = format!(
         "{{ ptr @{body}, i16 {params}, i16 {rest}, i32 {flags}, i32 {length}, i32 {tcap}, \
          ptr {tcode}, i64 {tmask}, ptr {vcode}, i32 {vcap}, i16 {declared}, i16 {plain}, \
-         {mask_field}, i16 {own} }}",
+         {mask_field}, i16 {own}{definition_word} }}",
         own = own_slots_for_flags(flags),
         params = saturate_u16(def.params as u64),
         plain = plain_params(def.params, flags),
@@ -503,6 +527,11 @@ fn render_definition(
         vcode = versioned_code,
         vcap = versioned_captures_value,
         declared = facts.declared,
+        definition_word = if facts.definition.is_some() {
+            ", i16 0, i32 DEFINITION_OFFSET"
+        } else {
+            ""
+        },
     );
     // Optional immutable ranges follow the unchanged 64-byte base info.
     // Source precedes name only when it cannot use the idle clone fields.
@@ -552,6 +581,34 @@ fn render_definition(
     if let Some((owner, ordinal)) = facts.metadata {
         types.push("{ ptr, i32 }".to_string());
         fields.push(format!("{{ ptr, i32 }} {{ ptr @{owner}, i32 {ordinal} }}"));
+    }
+    if let Some(definition) = facts.definition {
+        let delta = |global: Option<&str>| match global {
+            Some(global) => format!(
+                "i32 trunc (i64 sub (i64 ptrtoint (ptr @{global} to i64), \
+                 i64 ptrtoint (ptr @{info} to i64)) to i32)"
+            ),
+            None => "i32 0".to_string(),
+        };
+        types.push("{ i32, i32, i32, i32, i32, i32, i32 }".to_string());
+        fields.push(format!(
+            "{{ i32, i32, i32, i32, i32, i32, i32 }} {{ {}, i32 {}, {}, i32 {}, i32 {}, i32 {}, i32 {} }}",
+            delta(Some(&definition.module_global)),
+            definition.module_len,
+            delta(definition.name_global.as_deref()),
+            definition.name_len,
+            definition.line,
+            definition.column,
+            definition.character_position
+        ));
+        // The tail's own offset in the info constant, folded by LLVM.
+        let whole = format!("{{ {} }}", types.join(", "));
+        let offset = format!(
+            "trunc (i64 sub (i64 ptrtoint (ptr getelementptr inbounds ({whole}, ptr @{info}, i32 0, i32 {}) to i64), \
+             i64 ptrtoint (ptr @{info} to i64)) to i32)",
+            types.len() - 1
+        );
+        fields[0] = fields[0].replacen("i32 DEFINITION_OFFSET", &format!("i32 {offset}"), 1);
     }
     if types.len() == 1 {
         format!("@{info} = {linkage}constant {info_type} {value}")
@@ -1099,7 +1156,67 @@ impl FnInfoState {
             field!(call_entry_offset_words);
             field!(metadata);
             field!(module_frame);
+            field!(definition);
         }
+    }
+}
+
+#[cfg(test)]
+mod definition_tail_tests {
+    use super::*;
+    fn render(definition: Option<DefinitionTail>) -> String {
+        let mut state = FnInfoState::default();
+        state.facts_mut("body").definition = definition;
+        state.render_globals(
+            |name| {
+                (name == "body").then(|| DefinedBody {
+                    params: 0,
+                    linkage: "internal".into(),
+                })
+            },
+            [],
+            false,
+        )[0]
+        .clone()
+    }
+    #[test]
+    fn definition_is_the_last_tail_named_by_the_former_padding() {
+        let plain = render(None);
+        assert!(
+            plain.contains(&format!("constant {INFO_TYPE} {{")),
+            "{plain}"
+        );
+        let line = render(Some(DefinitionTail {
+            module_global: "mod_text".into(),
+            module_len: 4,
+            name_global: None,
+            name_len: 0,
+            line: 3,
+            column: 9,
+            character_position: 40,
+        }));
+        let base = INFO_TYPE.strip_suffix(" }").unwrap().to_string() + ", i16, i32 }";
+        assert!(
+            line.contains(&format!(
+                "constant {{ {base}, {{ i32, i32, i32, i32, i32, i32, i32 }} }}"
+            )),
+            "{line}"
+        );
+        assert!(
+            line.contains(
+                "i16 0, i32 trunc (i64 sub (i64 ptrtoint (ptr getelementptr inbounds ({ "
+            ),
+            "{line}"
+        );
+        assert!(
+            line.contains("ptr @body$info, i32 0, i32 1) to i64)"),
+            "{line}"
+        );
+        assert!(line.contains("ptrtoint (ptr @mod_text to i64)"), "{line}");
+        assert!(
+            line.ends_with(", i32 4, i32 0, i32 0, i32 3, i32 9, i32 40 } }"),
+            "{line}"
+        );
     }
 }
 
