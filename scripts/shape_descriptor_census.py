@@ -333,6 +333,9 @@ DISPATCH_CHECKS = (
      r"scan_shape_keys_address\(visitor,\s*table,\s*inner,\s*rewrite_phase,\s*keys\)",
      "young metadata scan reaches the same carrier-gated rewrite"),
     ("crates/perry-runtime/src/object/native_call_method.rs", "native_call_method_tower",
+     r"\bnative_call_method_tower_keyed\s*\(",
+     "method tower forwards to its keyed form"),
+    ("crates/perry-runtime/src/object/native_call_method.rs", "native_call_method_tower_keyed",
      r"class_holder::try_class_holder_fast_dispatch\(object,\s*&key,\s*args_ptr,\s*args_len\)",
      "method tower delegates to the shape-based holder walk"),
     ("crates/perry-runtime/src/object/native_call_method/class_holder.rs", "chain_method",
@@ -380,10 +383,20 @@ DISPATCH_CHECKS = (
      r'cond_br\(&served,\s*&merge_label,\s*&call_label\)',
      "declined reads enter complete property semantics"),
     # The static-key store site is one out-of-line call, `perry_store_or_put`:
-    # the store probe, then complete `[[Set]]` when the probe declines.
+    # the store probe, then complete `[[Set]]` when the probe declines. The
+    # probe's two add verdicts each take their own store, and each of those
+    # falls back to the complete `[[Set]]` when it does not answer.
     ("crates/perry-runtime/src/object/layout_probe.rs", "perry_store_or_put",
-     r"if\s+perry_probe_set\(dir,\s*obj_bits,\s*key_bits,\s*hash,\s*value\)\s*!=\s*0\s*\{\s*return\s+value;",
+     r"match\s+perry_probe_set\(dir,\s*obj_bits,\s*key_bits,\s*hash,\s*value\)\s*\{\s*1\s*=>\s*value,\s*"
+     r"write::ADD_INTERCEPTED\s*=>\s*store_intercepted\(obj_bits,\s*key_bits,\s*value,\s*strict\),\s*"
+     r"write::ADD_GROW\s*=>\s*store_grown\(obj_bits,\s*key_bits,\s*value,\s*strict\),\s*_\s*=>",
      "only an admitted store probe succeeds"),
+    ("crates/perry-runtime/src/object/layout_probe.rs", "store_grown",
+     r"put_value::js_put_value_set\(\s*obj,\s*f64::from_bits\(key_bits\),\s*value,\s*obj,\s*strict,?\s*\)",
+     "a declined grown add enters complete Set semantics"),
+    ("crates/perry-runtime/src/object/layout_probe.rs", "store_intercepted",
+     r"put_value::js_put_value_set\(\s*obj,\s*f64::from_bits\(key_bits\),\s*value,\s*obj,\s*strict,?\s*\)",
+     "an intercepted store the desc does not answer enters complete Set semantics"),
     ("crates/perry-runtime/src/object/layout_probe.rs", "perry_store_or_put",
      r"put_value::js_put_value_set\(\s*obj,\s*f64::from_bits\(key_bits\),\s*value,\s*obj,\s*strict,?\s*\)",
      "declined stores enter complete Set semantics"),
@@ -859,23 +872,44 @@ def assert_authority_surfaces(sources: dict[str, str]) -> None:
         r"\bnative_call_method_tower\s*\(",
         "js_native_call_method delegates to the dispatch tower",
     )
-    for name in ("class_receiver_fast_guard",):
+    # The class guard is a chain: the fast guard forwards to its keyed form,
+    # which takes the per-receiver part from `regular_receiver` and the
+    # own-key shadowing scan from `class_receiver_after_regular`. No link may
+    # read a legacy header fact, and the scan reads the ShapeId descriptor.
+    guard_chain = (
+        ("class_receiver_fast_guard", r"\bclass_receiver_fast_guard_keyed\s*\("),
+        ("class_receiver_fast_guard_keyed", r"\bregular_receiver\s*\("),
+        ("class_receiver_fast_guard_keyed", r"\bclass_receiver_after_regular\s*\("),
+    )
+    for name, call in guard_chain:
+        require_code(
+            function_body(native_call_method, name),
+            call,
+            f"{name} reaches the class guard's ShapeId scan",
+        )
+    for name in (
+        "class_receiver_fast_guard",
+        "class_receiver_fast_guard_keyed",
+        "regular_receiver",
+        "class_receiver_after_regular",
+    ):
         body = function_body(native_call_method, name)
         if re.search(
             r"\(\s*\*\s*obj\s*\)\s*\.\s*(?:keys_array|field_count|object_type)\b|js_array_length\s*\(\s*keys\s*\)",
             body,
         ):
             raise CensusError(f"{name} reintroduced a legacy method guard fact")
-        require_code(
-            body,
-            r"object_shape_descriptor\s*\(",
-            f"{name} ShapeId descriptor authority",
-        )
-        require_code(
-            body,
-            r"logical_key_count\b",
-            f"{name} exact logical key count",
-        )
+    scan = function_body(native_call_method, "class_receiver_after_regular")
+    require_code(
+        scan,
+        r"object_shape_descriptor\s*\(",
+        "class_receiver_after_regular ShapeId descriptor authority",
+    )
+    require_code(
+        scan,
+        r"logical_key_count\b",
+        "class_receiver_after_regular exact logical key count",
+    )
 
     # S2: RegExp receivers use the ordinary shape authority. Their private
     # matcher points at a separately traced data cell, never an exotic receiver.
