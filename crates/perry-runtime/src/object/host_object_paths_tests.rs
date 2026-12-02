@@ -466,3 +466,6 @@ fn a_host_key_list_error_is_a_type_error_not_a_panic() {
         assert_eq!(thrown, Err(42.0));
     });
 }
+
+#[path = "host_function_source_tests.rs"]
+mod function_source;
