@@ -1,1 +1,1 @@
-`--target web`: async generators and `for await` run.
+`--target web`: async generators and `for await` run. `for await` in an async arrow, function expression or method is not supported yet: such a body cannot suspend, and the loop throws a `TypeError` as soon as a step gives a promise. A `yield*` that would forward `return()` or `throw()` to an async delegate throws one too, and so does a `for await` step whose result is an object literal with its own `then`.

@@ -175,3 +175,131 @@ main();
         "for await needs an async function declaration or an async generator on the web target\nyield* cannot forward return() or throw() to an async delegate on the web target"
     );
 }
+
+// `Reflect.apply` in an async body takes an array-like object, by index, and nothing else.
+// Expected output is Node's.
+#[test]
+fn reflect_apply_in_an_async_body_lists_an_array_like() {
+    assert_eq!(
+        run_web_source(
+            r#"
+function f(a: any, b: any, c: any) { return [a, b, c].join("-"); }
+const iterable: any = { length: 1, 0: 7, [Symbol.iterator]: function* () { yield 9; } };
+async function apply(args: any): Promise<string> {
+  try { return Reflect.apply(f as any, null, args); } catch (e) { return e instanceof TypeError ? "TypeError" : "other"; }
+}
+async function main() {
+  console.log(await apply([1, 2]), await apply("ab"), await apply(5), await apply(undefined), await apply(null), await apply(iterable),
+    await apply({ length: 2, 0: "x", 1: "y" }), await apply({}), await apply([1, , 3]), await apply(new Set([1])), await apply({ length: -1 }));
+}
+main();
+"#
+        ),
+        "1-2- TypeError TypeError TypeError TypeError 7-- x-y- -- 1--3 -- --"
+    );
+}
+
+// A function sent to a generator is the function it receives. Expected output is Node's.
+#[test]
+fn a_generator_receives_the_function_it_is_sent() {
+    assert_eq!(
+        run_web_source(
+            r#"
+const f = () => 1;
+function g() { return 2; }
+async function* echo() { const a: any = yield 1; const b: any = yield a; return b; }
+async function* caught() { try { yield 1; } catch (e) { yield e; } }
+async function* over() { yield* [1, 2]; }
+function* syncEcho(): any { try { const a = yield 1; yield a; } catch (e) { yield e; } }
+async function main() {
+  const it: any = echo();
+  await it.next();
+  const r1 = await it.next(f), r2 = await it.next(g);
+  const fresh: any = echo(), c: any = caught(), s: any = syncEcho(), t: any = syncEcho(), detached: any = echo();
+  const r3 = await fresh.return(f);
+  await c.next();
+  const r4 = await c.throw(f);
+  let r5: any;
+  try { await (echo() as any).throw(f); } catch (e) { r5 = e; }
+  s.next(); t.next();
+  const next = detached.next;
+  await next.call(detached);
+  const r6 = await next.call(detached, f);
+  console.log(r1.value === f, r2.value === g, r2.done, r3.value === f, r4.value === f, r5 === f, r6.value === f, r6.value());
+  console.log(s.next(f).value === f, t.throw(f).value === f);
+  let seen = 0;
+  for await (const x of over()) seen += x;
+  console.log(seen);
+}
+main();
+"#
+        ),
+        "true true true true true true true 1\ntrue true\n3"
+    );
+}
+
+// A value that rejects closes the sync iterator it came from, whose `return` may be compiled;
+// the rejection is what the loop throws. Expected output is Node's.
+#[test]
+fn a_rejected_value_closes_the_sync_iterator() {
+    assert_eq!(
+        run_web_source(
+            r#"
+const log: string[] = [];
+function source(close: any): any {
+  return { [Symbol.iterator]() { return { next() { return { value: Promise.reject(new Error("v")), done: false }; }, return: close }; } };
+}
+class Source {
+  [Symbol.iterator]() { return this; }
+  next() { return { value: Promise.reject(new Error("v")), done: false }; }
+  return() { log.push("closed " + (this instanceof Source)); return {}; }
+}
+async function* delegating(s: any) { yield* s; }
+async function run(s: any): Promise<string> {
+  log.length = 0;
+  try { for await (const x of s) log.push("got " + x); } catch (e: any) { log.push("threw " + e.message); }
+  return log.join();
+}
+async function main() {
+  console.log(await run(source(() => { log.push("closed"); return {}; })), await run(source(function () { log.push("closed"); return {}; })));
+  console.log(await run(source(() => { log.push("closing"); throw new Error("c"); })), await run(source(() => 1)), await run(source(5)), await run(source(undefined)));
+  console.log(await run(new Source()), await run(delegating(source(() => { log.push("closed"); return {}; }))));
+}
+main();
+"#
+        ),
+        "closed,threw v closed,threw v\nclosing,threw v threw v threw v threw v\nclosed true,threw v closed,threw v"
+    );
+}
+
+// A thenable the loop could not await ends it: `done` read off the thenable itself would
+// never be true. A thenable the host can call is awaited where the body can suspend.
+#[test]
+fn a_thenable_step_result_ends_the_loop() {
+    assert_eq!(
+        run_web_source(
+            r#"
+class Step { constructor(public n: number) {} then(r: any) { r({ value: this.n, done: this.n > 2 }); } }
+function source(step: (n: number) => any): any {
+  let n = 0;
+  return { [Symbol.asyncIterator]() { return { next() { if (++n > 20) throw new Error("spins"); return step(n); } }; } };
+}
+const classes = (n: number) => new Step(n);
+const literals = (n: number) => ({ then(r: any) { r({ value: n, done: n > 2 }); } });
+async function collect(s: any): Promise<string> { const o: any[] = []; for await (const x of s) o.push(x); return o.join(); }
+const arrow = async (s: any) => { const o: any[] = []; for await (const x of s) o.push(x); return o.join(); };
+async function shown(f: () => Promise<string>): Promise<void> {
+  try { console.log(await f()); } catch (e: any) { console.log(e instanceof TypeError, e.message); }
+}
+async function main() {
+  await shown(() => collect(source(classes)));
+  await shown(() => arrow(source(classes)));
+  await shown(() => collect(source(literals)));
+  await shown(() => arrow(source(literals)));
+}
+main();
+"#
+        ),
+        "1,2\ntrue for await needs an async function declaration or an async generator on the web target\ntrue for await cannot await a thenable object that is not a promise on the web target\ntrue for await cannot await a thenable object that is not a promise on the web target"
+    );
+}

@@ -1509,7 +1509,7 @@ impl WasmModuleEmitter {
                 this_arg,
                 args,
             } => format!(
-                "fromJsValue(__jsMethodInvoke({{ f: toJsValue({}), m: 'value', r: toJsValue({}) }}, Array.from(toJsValue({}))))",
+                "fromJsValue(__jsMethodInvoke({{ f: toJsValue({}), m: 'value', r: toJsValue({}) }}, __listFromArrayLike(toJsValue({}))))",
                 self.emit_js_expr(func, locals),
                 self.emit_js_expr(this_arg, locals),
                 self.emit_js_expr(args, locals)

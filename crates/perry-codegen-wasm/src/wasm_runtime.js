@@ -2349,6 +2349,9 @@ class __AsyncFromSyncIterator {
     }
   }
 }
+// The host methods that hand their arguments on to compiled code.
+const __programArgFns = new Set([__GeneratorPrototype, __AsyncGeneratorPrototype, __AsyncFromSyncIterator.prototype]
+  .flatMap((proto) => [proto.next, proto.return, proto.throw]));
 function __callIteratorMethod(method, receiver, args) {
   return __jsMethodInvoke({ r: receiver, m: __typeOf(method), f: method }, args);
 }
@@ -2379,8 +2382,8 @@ function __isObject(v) {
 function __iteratorClose(iter) {
   const ret = iter.return;
   if (ret === undefined || ret === null) return;
-  if (typeof ret !== "function") throw new TypeError(`${String(ret)} is not a function`);
-  const result = __reflectApply(ret, iter, []);
+  if (__typeOf(ret) !== "function") throw new TypeError(`${String(ret)} is not a function`);
+  const result = __callIteratorMethod(ret, iter, []);
   if (!__isObject(result)) throw new TypeError(`Iterator result ${String(result)} is not an object`);
 }
 function __iteratorStep(iter, next, read) {
@@ -2462,9 +2465,12 @@ const __memDispatch = {
     return isAsync ? iter : new __AsyncFromSyncIterator(iter);
   },
   rt_iteratorResultValidate: (v) => {
-    // An awaited result is never a promise: where the body cannot suspend, the loop
-    // would read `done` off the promise itself and never end.
-    if (v instanceof Promise) throw new TypeError("for await needs an async function declaration or an async generator on the web target");
+    // An awaited result is never a promise or another thenable: where the body cannot
+    // suspend, or the host cannot call a compiled `then`, the loop would read `done` off
+    // the thenable itself and never end.
+    const then = __isObject(v) ? v.then : undefined;
+    if (v instanceof Promise || typeof then === "function") throw new TypeError("for await needs an async function declaration or an async generator on the web target");
+    if (__isPerryClosure(then)) throw new TypeError("for await cannot await a thenable object that is not a promise on the web target");
     if (!__isObject(v)) throw new TypeError(`Iterator result ${String(v)} is not an object`);
     return v;
   },
@@ -6935,6 +6941,7 @@ const __intrinsicApply = Function.prototype.apply;
 // The arguments of a host function; a property key argument goes through `__hostKey`. Only
 // the first `callbacks` arguments are callbacks the host calls.
 function __hostArgs(fn, args, receiver, callbacks = args.length) {
+  if (__programArgFns.has(fn) || (fn === __intrinsicCall && __programArgFns.has(receiver))) return args;
   const hostArgs = args.map((a, i) => i < callbacks ? __hostCallback(a) : a);
   if (__hostKeyFns.has(fn)) hostArgs[0] = __hostKey(args[0]);
   else if (__hostKeyFns.has(receiver)) {
@@ -6980,6 +6987,10 @@ function __toLength(v) {
   const n = Math.trunc(Number(v)) || 0;
   return n <= 0 ? 0 : Math.min(n, Number.MAX_SAFE_INTEGER);
 }
+function __listFromArrayLike(list) {
+  if (!__isObject(list)) throw new TypeError('CreateListFromArrayLike called on non-object');
+  return Array.from({ length: __toLength(list.length) }, (_, i) => list[i]);
+}
 function __closureReceiverCheck(fn, method) {
   if (!__isPerryClosure(fn)) {
     throw new TypeError(`Function.prototype.${method} called on a value that is not a function`);
@@ -7001,10 +7012,7 @@ for (const [key, value] of Object.entries({
   },
   apply(thisArg, list) {
     __closureReceiverCheck(this, 'apply');
-    if (list !== null && list !== undefined && typeof list !== 'object' && typeof list !== 'function') {
-      throw new TypeError('CreateListFromArrayLike called on non-object');
-    }
-    return __callClosureMethod(this, thisArg, list == null ? [] : Array.from({ length: __toLength(list.length) }, (_, i) => list[i]));
+    return __callClosureMethod(this, thisArg, list == null ? [] : __listFromArrayLike(list));
   },
   // There is no source text to give back: a native function's form, with the name.
   toString() {
