@@ -103,3 +103,24 @@ for (const v of all("aBc" as any)) console.log(v);
         "B\n2\nabc\nABC\ntrue\ntrue\n--aBc\naBc++"
     );
 }
+
+// The position of an `indexOf`, `includes`, `startsWith` or `endsWith` reaches it, and a
+// pad's `undefined` fill is the default. Expected output is Node's.
+#[test]
+fn a_native_instance_string_call_hands_on_its_optional_arguments() {
+    assert_eq!(
+        run_web_source(
+            r#"
+function all(r: Response): any[] {
+  return [r.indexOf("a", 1), r.indexOf("a"), r.indexOf("a", undefined), r.includes("a", 3), r.includes("a", 2),
+    r.startsWith("b", 1), r.startsWith("b"), r.endsWith("b", 2), r.endsWith("b"),
+    r.padStart(5, undefined), r.padEnd(5, undefined) + "|", r.padStart(6, null)];
+}
+for (const v of all("aba" as any)) console.log(v);
+function known(s: string, fill: any): string { return s.padStart(5, fill) + s.padEnd(5, fill) + "|"; }
+console.log(known("aba", undefined), known("aba", 12));
+"#
+        ),
+        "2\n0\n0\nfalse\ntrue\ntrue\nfalse\ntrue\nfalse\n  aba\naba  |\nnulaba\n  abaaba  | 12abaaba12|"
+    );
+}
