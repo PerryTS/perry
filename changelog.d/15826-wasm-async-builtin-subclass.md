@@ -1,1 +1,1 @@
-`--target web`: in an async function body, `new` of a class extending a built-in makes that built-in, and `instanceof` a user class answers instead of throwing.
+`--target web`: in an async function body, `new` of a class extending a built-in makes that built-in, and `instanceof` a user class answers instead of throwing. In every body, `instanceof` a parameter, a property or another value asks that value (`x instanceof box.C` was always false) and throws a `TypeError` when it is not an object, and an `Error` subclass that declares fields but no constructor keeps its message.

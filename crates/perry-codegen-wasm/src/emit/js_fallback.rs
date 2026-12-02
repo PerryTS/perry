@@ -1446,17 +1446,17 @@ impl WasmModuleEmitter {
                     None => format!("__classInstance({class})"),
                 };
                 // The built-in parent's own construction, as in the WASM arm.
-                let forwarded = host_base.is_some()
+                let is_error = self.extends_builtin_error(class_name);
+                let forwarded = (host_base.is_some() || is_error)
                     && (ctor.is_none() || self.implicit_ctor_classes.contains(class_name.as_str()));
-                if forwarded {
+                if is_error {
+                    let message = if forwarded { host_args(&args_js) } else { String::new() };
+                    instance = format!("__memDispatch.error_super_init({instance}, {message})");
+                } else if forwarded {
                     instance = format!(
                         "__memDispatch.host_super_init({instance}, [{}])",
                         host_args(&args_js)
                     );
-                }
-                if self.extends_builtin_error(class_name) {
-                    let message = if ctor.is_none() { host_args(&args_js) } else { String::new() };
-                    instance = format!("__memDispatch.error_super_init({instance}, {message})");
                 }
                 let instance = format!("fromJsValue({instance})");
                 let Some(&ctor_idx) = ctor else {
@@ -1481,16 +1481,22 @@ impl WasmModuleEmitter {
                     call_args.join(", ")
                 )
             }
+            Expr::ClassRef(class_name) => format!(
+                "fromJsValue(__memDispatch.class_ref({}, {}))",
+                js_string_literal(class_name),
+                self.class_ctor_slot(class_name)
+            ),
             // A user class has no JS binding: its instances answer through the bridges
             // the WASM arms in `emit/expr/classes.rs` call.
             Expr::InstanceOf {
                 expr,
                 ty,
                 ty_expr: Some(ty_expr),
-            } if !matches!(&**ty_expr, Expr::ClassRef(_) | Expr::PropertyGet { .. }) => format!(
-                "fromJsValue(__memDispatch.class_instanceof_value({}, {}))",
+            } if !matches!(&**ty_expr, Expr::ClassRef(_)) => format!(
+                "fromJsValue(__memDispatch.class_instanceof_value({}, {}, {}))",
                 js_string_literal(ty),
-                host_args(&[self.emit_js_expr(expr, locals), self.emit_js_expr(ty_expr, locals)])
+                host_args(&[self.emit_js_expr(expr, locals), self.emit_js_expr(ty_expr, locals)]),
+                super::expr::is_external_value(ty_expr)
             ),
             Expr::InstanceOf { expr, ty, .. } if self.user_classes.contains(ty.as_str()) => format!(
                 "fromJsValue(__memDispatch.class_instanceof(toJsValue({}), {}) === 1)",

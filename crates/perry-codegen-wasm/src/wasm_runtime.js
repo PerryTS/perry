@@ -3107,14 +3107,18 @@ const __memDispatch = {
     if (preferFallback) return fallback !== undefined ? fallback : snapshot;
     return snapshot !== undefined ? snapshot : fallback;
   },
-  // `obj instanceof C` where C is a class-expression evaluation: an instance of the
-  // template answers for the evaluation that built it.
-  class_instanceof_value: (classId, obj, ctor) => {
-    const e = __evaluationOf(ctor);
-    if (e && obj && typeof obj === 'object' && __instanceClassOf(obj) === e.template) {
-      return (__instanceEvaluationOf(obj) || __classTemplate(e.template).first) === ctor;
-    }
-    return __memDispatch.class_instanceof(obj, classId) === 1;
+  // `obj instanceof C` with C a value. `classId` is how the program spells C: it stands
+  // in for a module export or a global (`external`) that has no value on this target.
+  class_instanceof_value: (classId, obj, ctor, external) => {
+    if (ctor === undefined && external) return __memDispatch.class_instanceof(obj, classId) === 1;
+    if (!__isObject(ctor)) throw new TypeError("Right-hand side of 'instanceof' is not an object");
+    // A host call cannot reach a compiled `[Symbol.hasInstance]`.
+    const own = ctor[Symbol.hasInstance];
+    if (__isPerryClosure(own)) return Boolean(__callClosureMethod(own, ctor, [obj]));
+    if (obj instanceof ctor) return true;
+    // The class table, where an instance of a user class has its built-in parent.
+    return typeof ctor === 'function' && globalThis[ctor.name] === ctor
+      && __memDispatch.class_instanceof(obj, ctor.name) === 1;
   },
   class_set_method: (classId, methodName, funcIdx, protoKind, length) => {
     const cls = String(classId);
