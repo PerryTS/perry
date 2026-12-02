@@ -649,6 +649,16 @@ fn detect_optional_feature_usage_with_capabilities(
     // false-negative class for every gate at once (the rule is zero false
     // negatives; including more HIR can only over-include a feature).
     let hir_debug = module_hir_debug(hir_module);
+    // A native-browser program runs in the host's realm: every bare global
+    // (fetch, Headers, Request, Response, Blob, File, FormData,
+    // BroadcastChannel, crypto, the Web Streams constructors) is the window's
+    // own member, which native-host lowering reads and constructs through the
+    // realm (`native_host::global_reference`), and the embedder links
+    // perry-runtime only. A global's name selects no perry-stdlib feature
+    // there; Perry's implementations exist only in Perry's realm. A
+    // perry-stdlib symbol codegen would still emit is named by the provider
+    // check (`perry_codegen::providers`), which rejects the compile.
+    let globals_are_perrys = ctx.native_browser_code_type.is_none();
     let unicode_producer = regex_unicode::needed(hir_module);
     log::debug!(
         "regex Unicode selection in {}: producer={unicode_producer}, opaque_members={}",
@@ -782,7 +792,7 @@ fn detect_optional_feature_usage_with_capabilities(
     // through the stdlib's channel registry (`worker_threads::broadcast_channel`,
     // registered by the stdlib's init): without the stdlib its runtime object
     // has no transport, and `postMessage` delivered nothing.
-    ctx.needs_stdlib |= hir_debug.contains(r#""BroadcastChannel""#);
+    ctx.needs_stdlib |= globals_are_perrys && hir_debug.contains(r#""BroadcastChannel""#);
     ctx.uses_os |= global_object::may_escape(hir_module)
         || hir_debug
             .as_bytes()
@@ -935,30 +945,24 @@ fn detect_optional_feature_usage_with_capabilities(
     // stdlib factories. Select them when an API is named, including extracted
     // methods and uses in class/function bodies, rather than for every
     // fs/promises import. The FileHandle reaches the factory through its slot.
-    if [
-        "CompressionStream",
-        "DecompressionStream",
-        "TextEncoderStream",
-        "TextDecoderStream",
-        "readableWebStream",
-    ]
-    .iter()
-    .any(|name| hir_debug.contains(name))
-        || (ctx.uses_file_handle_capability && ctx.uses_computed_member_keys)
+    if globals_are_perrys
+        && ([
+            "CompressionStream",
+            "DecompressionStream",
+            "TextEncoderStream",
+            "TextDecoderStream",
+            "readableWebStream",
+        ]
+        .iter()
+        .any(|name| hir_debug.contains(name))
+            || (ctx.uses_file_handle_capability && ctx.uses_computed_member_keys))
     {
         ctx.needs_stdlib = true;
         ctx.native_module_imports.insert("stream/web".to_string());
     }
 
-    // A native-browser program runs in the host's realm: fetch, Headers,
-    // Request, Response, Blob, File and FormData are the window's own members
-    // (native-host lowering reads and constructs them through the realm), and
-    // the embedder links perry-runtime only. Their use there selects no
-    // perry-stdlib `web-fetch`; Perry's fetch exists only in Perry's realm.
-    let fetch_is_perrys = ctx.native_browser_code_type.is_none();
-
     // Detect fetch() usage — js_fetch_with_options lives in perry-stdlib
-    if hir_module.uses_fetch && fetch_is_perrys {
+    if hir_module.uses_fetch && globals_are_perrys {
         ctx.needs_stdlib = true;
         ctx.uses_fetch = true;
     }
@@ -975,7 +979,7 @@ fn detect_optional_feature_usage_with_capabilities(
     // fetch web-platform constructors + the dedicated fetch call variants. Over-
     // matching only over-links `web-fetch` (a size cost); the rule is zero false
     // negatives.
-    if !ctx.uses_fetch && fetch_is_perrys {
+    if !ctx.uses_fetch && globals_are_perrys {
         if hir_debug.contains("class_name: \"Headers\"")
             || hir_debug.contains("class_name: \"Request\"")
             || hir_debug.contains("class_name: \"Response\"")
@@ -1023,7 +1027,8 @@ fn detect_optional_feature_usage_with_capabilities(
     // a structured walk because it is an ordinary `PropertyGet`.
     {
         let uses_global_crypto_namespace = module_uses_global_crypto_namespace(hir_module);
-        if hir_debug.contains("CryptoRandomBytes")
+        if globals_are_perrys
+            && (hir_debug.contains("CryptoRandomBytes")
             || hir_debug.contains("CryptoRandomUUID")
             || hir_debug.contains("CryptoSha256")
             || hir_debug.contains("CryptoMd5")
@@ -1046,7 +1051,7 @@ fn detect_optional_feature_usage_with_capabilities(
             // WebCrypto singleton. Its `randomUUID` property dispatches
             // through perry-stdlib's crypto bridge when called via a
             // runtime property read rather than the direct HIR variant.
-            || uses_global_crypto_namespace
+            || uses_global_crypto_namespace)
         {
             ctx.needs_stdlib = true;
             ctx.uses_crypto_builtins = true;
@@ -1361,14 +1366,18 @@ fn detect_optional_feature_usage_with_capabilities(
         if hir_debug.contains("rypto") || hir_debug.contains("\"subtle\"") {
             ctx.uses_global_webcrypto = true;
         }
-        if ctx.uses_fetch
-            || hir_debug.contains("\"Headers\"")
-            || hir_debug.contains("\"Request\"")
-            || hir_debug.contains("\"Response\"")
-            || hir_debug.contains("\"Blob\"")
-            || hir_debug.contains("\"File\"")
-            || hir_debug.contains("\"FormData\"")
-            || hir_debug.contains("\"fetch\"")
+        // A native-browser program reads these globals from the host realm
+        // (`globals_are_perrys` above): Perry installs no global fetch surface
+        // there, so a `new Blob()` or `x instanceof File` selects nothing.
+        if globals_are_perrys
+            && (ctx.uses_fetch
+                || hir_debug.contains("\"Headers\"")
+                || hir_debug.contains("\"Request\"")
+                || hir_debug.contains("\"Response\"")
+                || hir_debug.contains("\"Blob\"")
+                || hir_debug.contains("\"File\"")
+                || hir_debug.contains("\"FormData\"")
+                || hir_debug.contains("\"fetch\""))
         {
             ctx.uses_global_webfetch = true;
             // Installing the global surface also installs what the runtime
@@ -1674,6 +1683,32 @@ mod tests {
             ctx.native_browser_code_type = Some(perry_hir::BrowserCodeType::Module);
             super::detect_optional_feature_usage(&mut ctx, &hir);
             assert!(!ctx.uses_fetch && !ctx.needs_stdlib, "{source}");
+        }
+    }
+
+    /// A native-browser program reads every global from the host realm:
+    /// `new Blob()`, `x instanceof File`, `BroadcastChannel`, `crypto` and the
+    /// Web Streams constructors select no perry-stdlib feature.
+    #[test]
+    fn native_browser_globals_select_no_stdlib() {
+        for source in [
+            "export function b(d: string) { return new Blob([d]); }",
+            "export function f(x: unknown) { return x instanceof Blob || x instanceof File; }",
+            "export const c = new BroadcastChannel(\"x\");",
+            "export function u() { return crypto.randomUUID(); }",
+            "export function z() { return new CompressionStream(\"gzip\"); }",
+        ] {
+            let ast = perry_parser::parse_typescript(source, "entry.ts").expect("parse");
+            let hir = perry_hir::lower_module(&ast, "entry", "/tmp/feature-detect/entry.ts")
+                .expect("lower");
+            let mut ctx =
+                crate::commands::compile::CompilationContext::new(std::path::PathBuf::from("/tmp"));
+            ctx.native_browser_code_type = Some(perry_hir::BrowserCodeType::Module);
+            super::detect_optional_feature_usage(&mut ctx, &hir);
+            assert!(
+                !ctx.uses_fetch && !ctx.uses_global_webfetch && !ctx.needs_stdlib,
+                "{source}"
+            );
         }
     }
 
