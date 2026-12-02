@@ -1613,7 +1613,12 @@ pub(crate) unsafe fn canonicalize_owned(
     if let Some(hit) = find_canonical(proof, keys, len) {
         return hit;
     }
-    debug_assert!(crate::arena::pointer_in_old_gen(keys as usize));
+    debug_assert!({
+        let stationary = crate::arena::pointer_in_old_gen(keys as usize);
+        #[cfg(feature = "external-gc")]
+        let stationary = stationary || crate::gc::host_owns_payload(keys as usize);
+        stationary
+    });
     let (slots, available) = crate::object::keys_array_dense_slots(keys);
     assert!(available >= len as usize);
     let all_ptr =
