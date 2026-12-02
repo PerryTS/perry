@@ -1756,6 +1756,9 @@ const classMethodTable = {};
 // { get, set } function table indices, -1 for none (`class_set_accessor`).
 const classAccessorTable = Object.create(null);
 const classStaticAccessorTable = Object.create(null);
+// A class's private accessors, by class and then source name (`#x`).
+const classPrivateAccessorTable = Object.create(null);
+const classStaticPrivateAccessorTable = Object.create(null);
 // The resolved keys of a class's computed fields (`__perry_computed_field_key_*`, see
 // `lower_class_prop`); its static fields are properties of its class value.
 const classStaticTable = {};
@@ -1909,6 +1912,22 @@ function __classParentRef(parent) {
   return parent && __hasOwn(classCtorSlotTable, parent)
     ? __classRef(parent, classCtorSlotTable[parent])
     : undefined;
+}
+function __privateAccessorCall(obj, name, className, isStatic, half, args) {
+  const table = isStatic ? classStaticPrivateAccessorTable : classPrivateAccessorTable;
+  const funcIdx = table[className]?.[name]?.[half] ?? -1;
+  if (funcIdx < 0) return undefined;
+  const evaluation = isStatic ? (__evaluationOf(obj) ? obj : undefined) : __instanceEvaluationOf(obj);
+  return __classMemberCall(funcIdx, evaluation, obj, args);
+}
+// Whether `obj` holds private element `name` of class `className`: a static one is held
+// by that class's value, an instance field by an instance that defined it, and an
+// instance method or accessor by an instance of the class.
+function __hasPrivate(obj, name, className, kind, isStatic) {
+  if (!__holdsProperties(obj)) return false;
+  if (isStatic) return obj === __classRefs.get(className) || __evaluationOf(obj)?.template === className;
+  if (kind === 0) return __hasOwn(obj, name);
+  return __memDispatch.class_instanceof(obj, className) === 1;
 }
 function __isComputedKeySlot(key) {
   return key.startsWith('__perry_computed_field_key_');
@@ -3131,11 +3150,13 @@ const __memDispatch = {
     const ref = __classRefs.get(cls);
     if (ref) __defineHidden(ref, name, __classStaticMethodValue(cls, name));
   },
-  // A private accessor (`#x`) is not a property.
+  // A private accessor (`#x`) is not a property: `private_get` / `private_set` run it.
   class_set_accessor: (classId, name, funcIdx, code) => {
     const key = String(name);
-    if (key.startsWith('#')) return;
-    const pair = __classAccessorPair(code & 2 ? classStaticAccessorTable : classAccessorTable, String(classId), key, false);
+    const tables = key.startsWith('#')
+      ? [classPrivateAccessorTable, classStaticPrivateAccessorTable]
+      : [classAccessorTable, classStaticAccessorTable];
+    const pair = __classAccessorPair(tables[code & 2 ? 1 : 0], String(classId), key, false);
     pair[code & 1 ? 'set' : 'get'] = funcIdx | 0;
   },
   class_call_method: (obj, methodNameId, argsArr) => {
@@ -3233,6 +3254,38 @@ const __memDispatch = {
     const key = String(name);
     if (key in obj) Object.defineProperty(obj, key, { value, writable: true, configurable: true, enumerable: true });
     else obj[key] = value;
+  },
+  // A private field (`#x`) is stored under its source name, where the program's own
+  // enumeration (keys, JSON, spread, for...in) does not list it.
+  class_init_private: (obj, name, value) => {
+    if (__holdsProperties(obj)) Object.defineProperty(obj, String(name), { value, writable: true, configurable: true });
+  },
+  // `obj.#name` (`expr::private_bridge`): the receiver, when it holds that private element
+  // and the access is one its kind allows; otherwise Node's TypeError.
+  private_guard: (obj, name, className, code) => {
+    const kind = code >> 2, write = (code & 1) === 1;
+    if (obj === null || obj === undefined) __throwNullReceiver(obj, name);
+    if (!__hasPrivate(obj, name, className, kind, (code & 2) === 2)) {
+      if (kind !== 0) throw new TypeError(`Receiver must be ${code & 2 ? '' : 'an instance of '}class ${className}`);
+      throw new TypeError(write
+        ? `Cannot write private member ${name} to an object whose class did not declare it`
+        : `Cannot read private member ${name} from an object whose class did not declare it`);
+    }
+    if (write && kind === 1) throw new TypeError(`Private method '${name}' is not writable`);
+    if (write && kind === 2) throw new TypeError(`'${name}' was defined without a setter`);
+    if (!write && kind === 3) throw new TypeError(`'${name}' was defined without a getter`);
+    return obj;
+  },
+  // `obj.#name` and `obj.#name = value` on a private accessor, after its guard.
+  private_get: (obj, name, className, isStatic) => __privateAccessorCall(obj, name, className, isStatic, 'get', []),
+  private_set: (obj, name, className, isStatic, value) => {
+    __privateAccessorCall(obj, name, className, isStatic, 'set', [value]);
+    return value;
+  },
+  // `#name in obj`.
+  private_brand_check: (obj, name, className, code) => {
+    if (!__holdsProperties(obj)) throw new TypeError(`Cannot use 'in' operator to search for '${name}' in ${String(obj)}`);
+    return __hasPrivate(obj, name, className, code >> 2, (code & 2) === 2);
   },
   // The first store is the initializer, which defines the field over an intrinsic
   // property or static method of that name; a later one is an assignment.
