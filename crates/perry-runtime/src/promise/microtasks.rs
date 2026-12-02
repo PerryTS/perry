@@ -763,6 +763,11 @@ fn run_microtasks(mode: MicrotaskDrainMode) -> i32 {
     ran
 }
 
+#[cfg(feature = "native-host-jobs")]
+mod termination;
+#[cfg(feature = "native-host-jobs")]
+pub use termination::abandon_drains_after_termination;
+
 mod empty;
 
 #[cfg(test)]

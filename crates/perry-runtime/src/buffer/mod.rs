@@ -105,8 +105,10 @@ pub use own_props::{
 // ---- Re-exports: resizable ArrayBuffer (#10873) ----
 pub use header::resizable_max_byte_length;
 pub(crate) use header::{resizable_info, set_resizable, ResizableInfo};
-#[cfg(any(test, feature = "native-host-objects"))]
+#[cfg(all(test, not(feature = "native-host-objects")))]
 pub(crate) use resizable::alloc_resizable_array_buffer;
+#[cfg(feature = "native-host-objects")]
+pub use resizable::alloc_resizable_array_buffer;
 pub(crate) use resizable::{
     array_buffer_resize, buffer_new_with_options, shared_array_buffer_grow,
 };
@@ -114,6 +116,8 @@ pub use resizable::{
     is_out_of_bounds_data_view, is_resizable_buffer, js_array_buffer_new_with_options,
     js_shared_array_buffer_new_with_options,
 };
+#[cfg(feature = "native-host-objects")]
+pub use view::host::is_length_tracking;
 
 // ---- Re-exports: #8149 integer-indexed-exotic discrimination ----
 // `ArrayBuffer` / `SharedArrayBuffer` / `DataView` share `BufferHeader` and the

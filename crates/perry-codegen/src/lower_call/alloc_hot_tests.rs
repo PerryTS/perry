@@ -345,7 +345,8 @@ fn indirect_closure_module(site_count: u32, call_in_loop: bool) -> Module {
     m.classes = vec![cell_class()];
 
     for i in 0..site_count {
-        m.init.push(Stmt::Let { lexical: false,
+        m.init.push(Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: STAGE_LOCAL_BASE + i,
             name: format!("stage_{i}"),
@@ -1016,6 +1017,10 @@ fn native_lineage_definition_calls_use_actual_code_origins_and_static_function_k
             line.contains("$info =") && line.contains("{ i32, i32, i32, i32, i32, i32, i32 }")
         })
         .collect();
+    assert!(
+        tails.iter().any(|tail| tail.contains("__eclo$info =")),
+        "{tails:?}"
+    );
     assert!(tails.len() >= 5, "{tails:?}");
     for tail in &tails {
         assert!(tail.contains(", i16, i16, i32 }"), "{tail}");

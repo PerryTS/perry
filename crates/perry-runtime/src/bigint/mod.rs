@@ -2,6 +2,9 @@
 //! The payload has no pointers or separately owned allocations: moving and
 //! sweeping it use the arena allocation's size, just like other leaf objects.
 
+#[cfg(feature = "native-host-objects")]
+pub use crate::bigint_coerce::to_bigint as js_to_bigint;
+
 mod arith;
 mod bitwise;
 mod compare;
