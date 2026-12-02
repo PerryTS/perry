@@ -84,7 +84,7 @@ impl<'a> UnwindInfo<'a> {
     /// `image_base`). `None` when any range the lookups read is out of the
     /// section, the version is not 1, or no page holds an entry.
     // Only Mach-O images carry the section; ELF reads `.eh_frame_hdr`.
-    #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(not(any(test, target_vendor = "apple")), allow(dead_code))]
     pub(crate) fn new(bytes: &'a [u8], image_base: u64) -> Option<Self> {
         if bytes.len() < 28 || read_u32(bytes, 0)? != 1 {
             return None;

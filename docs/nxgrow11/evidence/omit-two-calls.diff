@@ -1,0 +1,14 @@
+diff --git a/crates/perry-wpfacts/src/solve/fields.rs b/crates/perry-wpfacts/src/solve/fields.rs
+index b3af214f..c0322dc7 100644
+--- a/crates/perry-wpfacts/src/solve/fields.rs
++++ b/crates/perry-wpfacts/src/solve/fields.rs
+@@ -164,3 +164,3 @@ impl Model {
+             for (d, site) in v {
+-                self.store_into(d, Key::Named(a), n, site);
++                // NXGROW11 diagnostic only: omit the named contribution.
+             }
+@@ -505,3 +505,3 @@ impl Model {
+             }
+-            self.store_into(d, Key::Named(a), f, site);
++            // NXGROW11 diagnostic only: omit the named contribution.
+         }

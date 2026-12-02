@@ -946,12 +946,20 @@ pub enum Key {
 }
 
 /// The string constants a node holds (`Node::strs`): `STRS_NONE`,
-/// `STRS_TOP` or `STRS_SET0 + i` for the interned atom set
+/// `STRS_TOP`, `STRS_ALL` or `STRS_SET0 + i` for the interned atom set
 /// `Model::str_sets[i]` (sorted, at most `STRS_K` atoms).
 pub type StrSet = u32;
 pub const STRS_NONE: StrSet = 0;
 pub const STRS_TOP: StrSet = 1;
-pub const STRS_SET0: StrSet = 2;
+/// An unrestricted string result that may name a class's own prototype.
+/// Its scalar transfers have the same input language as an unknown birth.
+pub const STRS_ALL: StrSet = 2;
+pub const STRS_SET0: StrSet = 3;
+
+pub fn strs_unrestricted(s: StrSet) -> bool {
+    matches!(s, STRS_TOP | STRS_ALL)
+}
+
 /// Provenance beside the atoms (rule LITSTR-RUN): a finite set with this
 /// bit may hold a String a solver rule made (a concatenation, a case
 /// mapping, a replace, a substring, a for-in key, a summary constant):
@@ -1581,7 +1589,7 @@ pub struct Node {
     pub delta: crate::delta::Pending,
     pub dprim: u16,
     /// The string constants the node may hold (`StrSet`): `STRS_NONE`
-    /// without a string, `STRS_TOP` for any string, else an interned set of
+    /// without a string, `STRS_TOP` or `STRS_ALL` for any string, else an interned set of
     /// at most `STRS_K` atoms (`Model::str_sets`). Nonzero exactly when
     /// `prim` has `prim::STR`. It only grows. `STRS_RUN` marks a set that
     /// may hold a String a rule made (no literal's own value).

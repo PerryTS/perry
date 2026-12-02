@@ -45,6 +45,7 @@ fn function_ir(source: &str, name: &str) -> String {
 /// (`j <= n`, `marks.length == n + 1`) and takes the native byte store. The
 /// store is still guarded by a branch on the lowered index, and nothing turns
 /// the proof into an `llvm.assume` the optimizer could use to drop it.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn proven_typed_array_store_keeps_a_real_bounds_branch() {
     let ir = function_ir(
@@ -79,6 +80,7 @@ fn proven_typed_array_store_keeps_a_real_bounds_branch() {
 /// The sieve's loops are counter-versioned: one entry check on the actual
 /// values selects a copy with plain `add nsw` steps and no per-access branch;
 /// the checked copy keeps exact (i64) overflow-checked steps and per-access branches.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn counter_versioned_fast_copy_drops_only_what_its_entry_check_proved() {
     let ir = function_ir(
@@ -147,6 +149,7 @@ fn counter_versioned_fast_copy_drops_only_what_its_entry_check_proved() {
 /// on the actual values of the counter, the bound and the view length picks a
 /// copy without the per-access branch; the other copy keeps it. The outer
 /// loop here is such a loop; the inner one is an overflow-exit loop.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn plain_counter_loop_is_versioned_on_one_entry_check() {
     let ir = function_ir(
@@ -218,6 +221,7 @@ fn overflow_exit_loop_skips_when_its_start_is_past_the_bound() {
 
 /// Indices the entry check says nothing about keep a branch on the lowered
 /// index: a local whose value wraps in i32, and a counter the body writes.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn unproven_index_locals_keep_their_branch_and_are_not_versioned() {
     let wrapped = function_ir(

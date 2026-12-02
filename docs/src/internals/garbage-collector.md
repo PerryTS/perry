@@ -331,13 +331,22 @@ the same bookkeeping for their own exact stores. A minor traces remembered old
 parents instead of retracing all of old-gen.
 
 WeakRef, WeakMap, WeakSet, and FinalizationRegistry targets are excluded from
-the strong trace. Weak processing is **registry-scoped on every path**: the
-copying minor visits registered weak holders and repairs forwarded addresses,
-and full/fallback collection snapshots the holder registry and consumes a
-bounded number of holders per step (`FullWeakProcessingState` in
-`crates/perry-runtime/src/weakref.rs`), so the work is O(registered weak
-holders) rather than O(arena) and a budgeted cycle can return to the mutator
-between holders.
+the strong trace. The standalone collector registers weak holders. The copying
+minor repairs forwarded addresses, and full/fallback collection snapshots the
+holder registry and consumes a bounded number of holders per step
+(`FullWeakProcessingState` in `crates/perry-runtime/src/weakref.rs`).
+
+With `external-gc` and a version-3 host, the host follows a collection's
+ordinary object edges to its weak storage. Each occupied entry keeps its
+value alive while its key is live. After reaching the ephemeron fixed point,
+the host clears dead entries in place. A registered symbol is an invalid
+weak key. A fresh symbol can be collected, and an immortal unregistered
+symbol keeps its entry alive. Arrays carry their identity token across
+growth, and weak storage keeps the corresponding hash in the entry's slot.
+
+The same host pass visits WeakRef and finalization holders through their
+object fields. It clears dead targets and unregister tokens, and a live
+registry queues a collected record's cleanup for the microtask pump.
 <!-- gc-symbol: full_atomic_finalize_slices_weak_holders_with_tiny_budget in crates/perry-runtime/src/gc/tests/cycle_state.rs -->
 
 ## Budgets, memory pressure, and released blocks

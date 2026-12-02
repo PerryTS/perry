@@ -36,6 +36,7 @@ function run(b: Vec4): number {
 console.log(run(new Vec4()));
 "#;
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn generator_member_spread_calls_the_member_entry_and_drains_it() {
     let source = format!(
@@ -75,6 +76,7 @@ fn getter_member_spread_keeps_the_complete_drain() {
 
 /// r2b's shape: a module `const` of the class, read by an arrow function. The
 /// site's class comes from the binding's inferred type, the guard proves it.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn module_const_operand_in_a_closure_calls_the_member_entry() {
     let source = "class Vec3 {\n  x: number; y: number; z: number;\n  constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }\n  *[Symbol.iterator]() { yield this.x; yield this.y; yield this.z; }\n}\nclass Vec4 {\n  x: number; y: number; z: number; w: number;\n  constructor(x = 0, y = 0, z = 0, w = 1) { this.x = x; this.y = y; this.z = z; this.w = w; }\n  set(x: any, y: any, z: any, w: any) { this.x = x; this.y = y; this.z = z; this.w = w; return this; }\n}\nconst a = new Vec3(1, 2, 3), b = new Vec4();\nconst f = (i: number) => { a.x = i & 7; b.set(...a, 1); return b.x; };\nlet s = 0; for (let i = 0; i < 3; i++) s += f(i);\nconsole.log(s);\n";

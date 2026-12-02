@@ -307,7 +307,7 @@ pub(crate) const USP_ITER_ENTRIES: i32 = crate::url::search_params_iter::KIND_EN
 
 static URL_SEARCH_PARAMS_ITERATOR: Hook<fn(*mut ObjectHeader, i32) -> f64> = Hook::empty();
 /// A URLSearchParams Iterator of `kind` over the live list of `params` (a
-/// native params object or a subclass instance carrying one).
+/// native params object, resolved by the caller for a subclass).
 #[inline]
 pub(crate) fn url_search_params_iterator(params: *mut ObjectHeader, kind: i32) -> f64 {
     URL_SEARCH_PARAMS_ITERATOR.get().map_or_else(

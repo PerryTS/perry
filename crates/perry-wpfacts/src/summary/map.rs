@@ -57,6 +57,8 @@ pub fn map_cons(
         Meta { op, reason } => Meta { op, reason },
         LenIndex { lo, hi } => LenIndex { lo, hi },
         LenPermuted { t } => LenPermuted { t },
+        ClassBindingGet { dst } => ClassBindingGet { dst: n(dst) },
+        ClassBindingSet { src } => ClassBindingSet { src: n(src) },
         CjsPublish { dst } => CjsPublish { dst: n(dst) },
         Store {
             key,
@@ -758,6 +760,8 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | OwnKeys { .. }
             | OwnNames { .. }
             | OwnDescValues { .. }
+            | ClassBindingGet { .. }
+            | ClassBindingSet { .. }
             | CjsPublish { .. }
             | Spread { .. }
             | JsonCopy { .. }
@@ -878,6 +882,7 @@ pub(super) fn read_dst(c: &Cons) -> Option<NodeId> {
         | OwnKeys { dst }
         | OwnNames { dst }
         | OwnDescValues { dst, .. }
+        | ClassBindingGet { dst }
         | CjsPublish { dst }
         | IdxLoad { dst, .. }
         | EnumChain { dst, .. }

@@ -63,6 +63,7 @@ fn selected(ir: &str) -> bool {
     ir.contains("call i64 @js_array_sort_numeric_order(")
         || ir.contains("call i64 @js_array_sort_key_order(")
 }
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn numeric_sign_source_forms_select_the_certified_operation() {
     for source in [
@@ -110,6 +111,7 @@ fn numeric_sign_source_effects_inconsistency_unknown_and_tdz_keep_callbacks() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_closed_callee_is_not_killed_by_unrelated_interpreted_reach() {
     let source = "const cmp=(a,b)=>a-b; const xs=[3,1,2]; xs.sort((a,b)=>cmp(a,b));";

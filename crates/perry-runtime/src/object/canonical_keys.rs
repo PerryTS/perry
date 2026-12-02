@@ -1613,7 +1613,12 @@ pub(crate) unsafe fn canonicalize_owned(
     if let Some(hit) = find_canonical(proof, keys, len) {
         return hit;
     }
-    debug_assert!(crate::arena::pointer_in_old_gen(keys as usize));
+    debug_assert!({
+        let stationary = crate::arena::pointer_in_old_gen(keys as usize);
+        #[cfg(feature = "external-gc")]
+        let stationary = stationary || crate::gc::host_owns_payload(keys as usize);
+        stationary
+    });
     let (slots, available) = crate::object::keys_array_dense_slots(keys);
     assert!(available >= len as usize);
     let all_ptr =
@@ -1780,6 +1785,58 @@ pub(crate) unsafe fn rebuild_removing(
                 crate::object::key_attrs::token_of_word(crate::object::key_attrs::key_word(
                     arr, pos,
                 )),
+            )
+        });
+        // `extend_slot` roots its operands across its own allocation.
+        let next = list.with_mut_ptr(|arr: *mut ArrayHeader| {
+            extend_token(proof, cur.rooted_at(arr), Appended::Slot(slot), entry)
+        });
+        list.set_raw_mut_ptr(next.as_ptr());
+        cur = next;
+    }
+    list.with_mut_ptr(|arr: *mut ArrayHeader| cur.rooted_at(arr))
+}
+
+/// The canonical list for `keys` with position `moved` taken out and
+/// re-appended LAST, every key keeping its trie token (its attribute entry and
+/// its own storage slot): the sibling list an out-of-order fill of an optional
+/// key steps to (`shapes_fill_last`). The prefix below `moved` is shared as
+/// is; the rest is re-appended one edge at a time.
+///
+/// # Safety
+/// As [`rebuild_with_entries`]; `moved < keys.count()`.
+pub(crate) unsafe fn rebuild_moving_last(
+    proof: &SharedLayout,
+    keys: crate::object::ObjectKeys,
+    moved: u32,
+) -> CanonicalKeys {
+    let count = keys.count();
+    debug_assert!(moved < count);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let src = scope.root_raw_mut_ptr(keys.arr());
+    let prefix = canonical_prefix(proof, keys, moved);
+    let list = scope.root_raw_mut_ptr(prefix.as_ptr());
+    let mut cur = prefix;
+    for (to, pos) in (moved..count).zip((moved + 1..count).chain(std::iter::once(moved))) {
+        let (slot, entry) = src.with_const_ptr(|arr: *const ArrayHeader| {
+            let (slots, available) = crate::object::keys_array_dense_slots(arr);
+            assert!(
+                (pos as usize) < available,
+                "a shape's count outruns its keys"
+            );
+            // The key keeps its storage slot at its new position `to`: a key
+            // whose slot was its old position now names that slot explicitly,
+            // one whose slot equals `to` names none (the canonical form).
+            let word = crate::object::key_attrs::key_word(arr, pos);
+            let storage = crate::object::key_attrs::slot_of_word(word, pos);
+            let entry = crate::object::key_attrs::token_of_word(word) & 0xff;
+            (
+                JSValue::from_bits((*slots.add(pos as usize)).to_bits()),
+                if storage == to {
+                    entry
+                } else {
+                    entry | (storage as u64 + 1) << 8
+                },
             )
         });
         // `extend_slot` roots its operands across its own allocation.

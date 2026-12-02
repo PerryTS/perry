@@ -626,7 +626,7 @@ unsafe fn object_assign_enumerated_source(
             }
             Some(OwnProperty::Public(desc)) => {
                 let desc_h = iter_scope.root_nanbox_f64(desc);
-                let ek = crate::string::js_string_from_bytes(b"enumerable".as_ptr(), 10);
+                let ek = crate::string::static_key_atom(b"enumerable");
                 let desc_ptr = (desc_h.get_nanbox_f64().to_bits() & crate::value::POINTER_MASK)
                     as *const ObjectHeader;
                 !desc_ptr.is_null()

@@ -50,6 +50,11 @@ pub(in crate::object) struct ShapeSteps {
     /// one entry per key. Never identity, a GC carrier or image state: a use
     /// checks the id is present (ids are never reused) and re-mints if not.
     pub(in crate::object) delete: Box<[std::sync::atomic::AtomicU32]>,
+    /// Weak fill-last edges: entry `p` is the ShapeId of this shape's key
+    /// list with optional key position `p` moved last, every key at its own
+    /// storage slot (`shapes_fill_last`), written by the first out-of-order
+    /// fill of that key from this shape. Same rules as `delete`.
+    pub(in crate::object) fill_last: Box<[std::sync::atomic::AtomicU32]>,
     /// The key-add edges S --key--> T (`key_add_edge`): structure, no heap
     /// pointer, released with the record.
     pub(in crate::object) key_adds: super::key_add_edge::KeyAddEdges,
@@ -72,6 +77,7 @@ impl ShapeRecord {
             + extras.steps.as_ref().map_or(0, |t| {
                 std::mem::size_of::<ShapeSteps>()
                     + std::mem::size_of_val(t.delete.as_ref())
+                    + std::mem::size_of_val(t.fill_last.as_ref())
                     + t.key_adds.bytes()
             });
         (1, bytes, 0, 0)

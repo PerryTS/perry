@@ -729,11 +729,13 @@ pub(crate) unsafe fn try_plain_buffer_method(
     args_len: usize,
 ) -> Option<f64> {
     let receiver = JSValue::from_bits(object.to_bits());
-    if !receiver.is_pointer()
-        || !crate::object::native_module::callable_exports::is_buffer_prototype_member(name)
-    {
+    if !receiver.is_pointer() {
         return None;
     }
+    // The receiver's kind first: every pointer receiver of the by-name tower
+    // passes here, and the name test below is a scan of the Buffer
+    // prototype's member list. Both tests only read, so their order does not
+    // change which receiver this claims.
     let addr = receiver.as_pointer::<u8>() as usize;
     let header = crate::value::addr_class::try_read_gc_header(addr)?;
     if header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0 {
@@ -741,6 +743,7 @@ pub(crate) unsafe fn try_plain_buffer_method(
     }
     let obj_type = crate::buffer::header::byte_cell_type(addr)?;
     if obj_type & !crate::codegen_abi::BYTES_TYPE_VIEW != crate::gc::GC_TYPE_BUFFER
+        || !crate::object::native_module::callable_exports::is_buffer_prototype_member(name)
         || !crate::buffer::store::bag(addr).is_null()
         || !crate::buffer::is_node_buffer(addr)
     {

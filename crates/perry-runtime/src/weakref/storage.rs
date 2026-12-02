@@ -279,7 +279,7 @@ impl WeakStorage {
 
 /// Per capacity unit: one 16-byte entry, two u32 buckets, the entry's bucket
 /// offset and its stable hash.
-const BYTES_PER_SLOT: usize = 32;
+pub(crate) const BYTES_PER_SLOT: usize = 32;
 
 unsafe fn allocate(capacity: u32) -> *mut WeakStorage {
     let size = std::mem::size_of::<WeakStorage>() + capacity as usize * BYTES_PER_SLOT;
@@ -314,6 +314,8 @@ pub(crate) unsafe fn owned_storage(obj: *const ObjectHeader) -> *mut WeakStorage
 }
 
 pub(super) fn initialize(this: f64, class: u32) -> f64 {
+    #[cfg(feature = "external-gc")]
+    super::require_host_weak_collections();
     let scope = crate::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(this);
     unsafe {

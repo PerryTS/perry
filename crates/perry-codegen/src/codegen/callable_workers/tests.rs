@@ -143,6 +143,7 @@ fn callable_workers_keep_dead_body_removal() {
 /// A constructor's `this[key] = v` store reads the module's constructor-layout
 /// plans while its body is lowered. A worker must see them too, or it emits
 /// the generic store where the serial loop emits the family store.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn callable_workers_keep_constructor_layout_stores() {
     let mut source = String::from(

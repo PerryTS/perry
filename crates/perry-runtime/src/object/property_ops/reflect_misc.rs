@@ -122,6 +122,55 @@ pub extern "C" fn js_reflect_apply(f: f64, this_arg: f64, args_array: f64) -> f6
     call_with_this_and_args(callee.get_nanbox_f64(), receiver.get_nanbox_f64(), &args)
 }
 
+/// `Call(f, thisArg, argv[0..argc])` for a compiled host-realm call rooted at
+/// a global name (`Math.min(a, b)`, `document.createElement(t)`): exactly
+/// `js_reflect_apply(f, this_arg, [argv...])` over a fresh dense array, whose
+/// `CreateListFromArrayLike` yields the same values, but without building the
+/// array. The callee was read before the arguments were evaluated, so the
+/// not-callable check still follows them. A Proxy's `apply` trap receives an
+/// argument array, so only that path builds one.
+///
+/// # Safety
+/// `argv` must point at `argc` readable values (or be null when `argc` is 0).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_native_language_call(
+    f: f64,
+    this_arg: f64,
+    argv: *const f64,
+    argc: usize,
+) -> f64 {
+    let args = if argv.is_null() || argc == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(argv, argc) }
+    };
+    if lookup(f).is_some() {
+        // The trap's argument array allocates: root the callee, the receiver
+        // and the arguments across it.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let callee = scope.root_nanbox_f64(f);
+        let receiver = scope.root_nanbox_f64(this_arg);
+        let values = scope.root_nanbox_f64_slice(args);
+        let array = crate::array::js_array_alloc(values.len() as u32);
+        let mut array = array;
+        for value in &values {
+            array = crate::array::js_array_push_f64(array, value.get_nanbox_f64());
+        }
+        let array = f64::from_bits(POINTER_TAG | ((array as u64) & POINTER_MASK));
+        return proxy_apply(callee.get_nanbox_f64(), receiver.get_nanbox_f64(), array);
+    }
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return crate::object::global_this::host_reflect_intrinsics::call_with_native_invocation(
+            f, this_arg, args,
+        );
+    }
+    if !is_callable(f) {
+        return throw_type_error("Reflect.apply target is not a function");
+    }
+    call_with_this_and_args(f, this_arg, args)
+}
+
 /// `Reflect.defineProperty(obj, key, descriptor)` — returns `false` when the
 /// definition cannot be applied (#2758): defining a *new* property on a
 /// non-extensible object, or redefining an existing *non-configurable*

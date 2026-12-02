@@ -967,7 +967,11 @@ impl Parser<'_> {
         scheme_type: SchemeType,
     ) -> ParseResult<(u32, HostInternal, Option<u16>, Input<'i>)> {
         let (host, remaining) = Parser::parse_host(input, scheme_type)?;
-        write!(&mut self.serialization, "{host}").unwrap();
+        // Perry: a parsed domain already holds its serialization.
+        match &host {
+            Host::Domain(domain) => self.serialization.push_str(domain),
+            _ => write!(&mut self.serialization, "{host}").unwrap(),
+        }
         let host_end = to_u32(self.serialization.len())?;
         if let Host::Domain(h) = &host {
             if h.is_empty() {
@@ -1031,16 +1035,14 @@ impl Parser<'_> {
             }
             bytes += c.len_utf8();
         }
-        let host_str;
-        {
-            let host_input = input.by_ref().take(non_ignored_chars);
-            if has_ignored_chars {
-                host_str = Cow::Owned(host_input.collect());
-            } else {
-                for _ in host_input {}
-                host_str = Cow::Borrowed(&input_str[..bytes]);
-            }
-        }
+        let host_str = if has_ignored_chars {
+            Cow::Owned(input.by_ref().take(non_ignored_chars).collect())
+        } else {
+            // Perry: the scan found this UTF-8 boundary. Resume there directly.
+            let (host, rest) = input_str.split_at(bytes);
+            input = Input::new_no_trim(rest);
+            Cow::Borrowed(host)
+        };
         if scheme_type == SchemeType::SpecialNotFile && host_str.is_empty() {
             return Err(ParseError::EmptyHost);
         }

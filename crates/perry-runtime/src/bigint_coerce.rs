@@ -18,7 +18,7 @@
 use crate::value::JSValue;
 
 /// `ToBigInt(value)`, returning a NaN-boxed BigInt (or throwing).
-pub(crate) fn to_bigint(value: f64) -> f64 {
+pub fn to_bigint(value: f64) -> f64 {
     let jsval = JSValue::from_bits(value.to_bits());
     if jsval.is_pointer() && !jsval.is_bigint() {
         let addr = (value.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;

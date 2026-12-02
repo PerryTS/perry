@@ -46,5 +46,8 @@ setter edges (`/.` prefix with the pathname and hostname setters, the port
 setter with only tabs and newlines) and an href setter case where node agrees
 with url.
 
+Perry also resumes the host parser at its scanned byte boundary and copies a
+parsed domain directly into the serialization. Both changes only affect cost.
+
 Remove the vendor once an upstream release carries these steps and passes
 Perry's normal dependency soak and compatibility checks.

@@ -38,6 +38,16 @@ impl<'a> List<'a> {
             count: 0,
         })
     }
+    /// A list whose array is allocated by its first `push`: an operation that
+    /// may collect nothing (a replace without a match) allocates nothing. The
+    /// root holds null until then, which the collector skips. Only `push`,
+    /// `len` and `get` below `len` may be used on it.
+    pub(super) fn deferred(scope: &'a RuntimeHandleScope) -> Self {
+        Self {
+            root: scope.root_raw_mut_ptr(std::ptr::null_mut::<crate::array::ArrayHeader>()),
+            count: 0,
+        }
+    }
     pub(super) fn len(&self) -> usize {
         self.count
     }
@@ -60,6 +70,14 @@ impl<'a> List<'a> {
         host::charge(budget, 1)?;
         let scope = RuntimeHandleScope::new();
         let value = scope.root_nanbox_f64(value);
+        if self
+            .root
+            .get_raw_const_ptr::<crate::array::ArrayHeader>()
+            .is_null()
+        {
+            let array = api::caught(|| crate::array::js_array_alloc(0))?;
+            self.root.set_raw_mut_ptr(array);
+        }
         let array = api::caught(|| {
             self.root.with_mut_ptr(|array| {
                 crate::array::js_array_push_f64(array, value.get_nanbox_f64())
@@ -104,50 +122,94 @@ impl<'a> List<'a> {
     }
 }
 
-pub(super) fn call(
+/// Call `method` with `values` as its arguments.
+///
+/// The values are copied into native cells and the cells are rooted before
+/// anything can allocate, so a caller passes values it read from its handles
+/// immediately before this call. No JS array is built, except the one a Proxy
+/// method's `apply` trap receives (`invoke`).
+pub(super) fn call_values(
     method: &RuntimeHandle<'_>,
     receiver: &RuntimeHandle<'_>,
-    args: &List<'_>,
+    values: &[f64],
     memory: &MemoryBudget,
 ) -> Result<f64, EngineError> {
-    if crate::proxy_hooks::proxy_is_proxy(method.get_nanbox_f64()) == 1 {
-        #[cfg(feature = "native-host-objects")]
-        if crate::gc::host_active() {
-            let mut arguments = Vec::new();
-            arguments.try_reserve_exact(args.len()).map_err(|_| StorageError::Allocation)?;
-            for index in 0..args.len() { arguments.push(args.get(index)); }
-            return dispatch::call_host(method, receiver, &arguments);
-        }
-        return api::caught(|| {
-            crate::proxy_hooks::proxy_apply(
-                method.get_nanbox_f64(),
-                receiver.get_nanbox_f64(),
-                args.value(),
-            )
-        });
-    }
     let mut slots = Vec::<std::cell::UnsafeCell<f64>>::new();
     slots
-        .try_reserve_exact(args.len())
+        .try_reserve_exact(values.len())
         .map_err(|_| StorageError::Allocation)?;
-    for i in 0..args.len() {
-        slots.push(std::cell::UnsafeCell::new(args.get(i)));
-    }
-    let scope = crate::gc::RuntimeHandleScope::new();
+    slots.extend(values.iter().copied().map(std::cell::UnsafeCell::new));
+    let scope = RuntimeHandleScope::new();
     for cell in &slots {
+        // SAFETY: `slots` is neither moved nor dropped before `scope`.
         unsafe {
             scope.root_nanbox_cell(cell);
         }
     }
+    let result = invoke(method, receiver, &slots, memory);
+    drop(scope);
+    result
+}
+
+/// Call `method` with the arguments held in `cells`, which the caller has
+/// rooted. A Proxy's `apply` trap observes its arguments as an array, so only
+/// that call builds one, from the cells at the moment of the call; every
+/// other callee receives the cells themselves as its argument vector.
+pub(super) fn invoke(
+    method: &RuntimeHandle<'_>,
+    receiver: &RuntimeHandle<'_>,
+    cells: &[std::cell::UnsafeCell<f64>],
+    memory: &MemoryBudget,
+) -> Result<f64, EngineError> {
     let reservation = Reservation::new(
         memory,
-        slots.capacity().checked_mul(8).ok_or(StorageError::Limit)?,
+        cells.len().checked_mul(8).ok_or(StorageError::Limit)?,
     )?;
-    let result = call_slots(method, receiver, &slots);
+    let result = if crate::proxy_hooks::proxy_is_proxy(method.get_nanbox_f64()) == 1 {
+        proxy_call(method, receiver, cells)
+    } else {
+        call_slots(method, receiver, cells)
+    };
     drop(reservation);
-    drop(scope);
-    drop(slots);
     result
+}
+
+fn proxy_call(
+    method: &RuntimeHandle<'_>,
+    receiver: &RuntimeHandle<'_>,
+    cells: &[std::cell::UnsafeCell<f64>],
+) -> Result<f64, EngineError> {
+    // SAFETY (all cell reads): the caller roots the cells for this call.
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        let mut arguments = Vec::new();
+        arguments
+            .try_reserve_exact(cells.len())
+            .map_err(|_| StorageError::Allocation)?;
+        arguments.extend(cells.iter().map(|cell| unsafe { *cell.get() }));
+        return dispatch::call_host(method, receiver, &arguments);
+    }
+    let count = u32::try_from(cells.len()).map_err(|_| StorageError::Limit)?;
+    let scope = RuntimeHandleScope::new();
+    let array = scope.root_raw_mut_ptr(api::caught(|| crate::array::js_array_alloc(count))?);
+    for cell in cells {
+        let next = api::caught(|| {
+            array.with_mut_ptr(|array| {
+                crate::array::js_array_push_f64(array, unsafe { *cell.get() })
+            })
+        })?;
+        array.set_raw_mut_ptr(next);
+    }
+    let arguments = array.with_const_ptr::<crate::array::ArrayHeader, _>(|array| {
+        crate::value::js_nanbox_pointer(array as i64)
+    });
+    api::caught(|| {
+        crate::proxy_hooks::proxy_apply(
+            method.get_nanbox_f64(),
+            receiver.get_nanbox_f64(),
+            arguments,
+        )
+    })
 }
 
 /// A snapshot of the already registered mutable slots crosses the native
@@ -167,38 +229,66 @@ fn call_slots(
     })
 }
 
-/// Arguments for a replacer call, produced straight into shadow-stack slots.
+/// Arguments for a replacer call, produced straight into native cells.
 ///
-/// `call` builds its slots by copying a JS array the caller filled one push at
-/// a time. For a replacer invoked once per match that array is pure overhead:
-/// it is allocated, grown as each argument is pushed, read back out, and
-/// dropped, and no user code can observe it. Here the slots are bound to the
-/// shadow stack *before* any argument is produced, so a value is a traced root
-/// from the moment it is written and producing the next one may allocate and
-/// collect freely. The buffer is sized once and outlives the match loop.
-///
-/// Not usable for a proxy replacer: `js_proxy_apply` takes the arguments as a
-/// JS array, which the `apply` trap observes, so that path keeps `List`.
+/// The cells are rooted *before* any argument is produced, so a value is a
+/// traced root from the moment it is written and producing the next one may
+/// allocate, run user code (an exec result's getters, ToString) and collect
+/// freely. The buffer is reused for every match of one operation; it is
+/// resized only between matches, while none of its cells is rooted. A Proxy
+/// replacer still receives an array, built at the call (`invoke`).
 pub(super) struct NativeArgs {
     slots: Vec<std::cell::UnsafeCell<f64>>,
 }
 
 impl NativeArgs {
     pub(super) fn new(count: usize) -> Result<Self, EngineError> {
-        let mut slots = Vec::new();
-        slots
+        let mut args = Self { slots: Vec::new() };
+        args.reset(count)?;
+        Ok(args)
+    }
+
+    /// Make the buffer `count` cells of `undefined`. Must not run while a
+    /// scope still roots the cells: the buffer may move.
+    pub(super) fn reset(&mut self, count: usize) -> Result<(), EngineError> {
+        self.slots.clear();
+        self.slots
             .try_reserve_exact(count)
             .map_err(|_| StorageError::Allocation)?;
-        for _ in 0..count {
-            slots.push(std::cell::UnsafeCell::new(f64::from_bits(
-                crate::value::TAG_UNDEFINED,
-            )));
+        self.slots.resize_with(count, || {
+            std::cell::UnsafeCell::new(f64::from_bits(crate::value::TAG_UNDEFINED))
+        });
+        Ok(())
+    }
+
+    /// Root every cell in `scope`.
+    ///
+    /// # Safety
+    /// The buffer is not reset, moved or dropped before `scope` is dropped,
+    /// and every cell holds a value the collector may trace (`reset` leaves
+    /// `undefined`; `set` writes the rest).
+    pub(super) unsafe fn root(&self, scope: &RuntimeHandleScope) {
+        for cell in &self.slots {
+            unsafe {
+                scope.root_nanbox_cell(cell);
+            }
         }
-        Ok(Self { slots })
+    }
+
+    /// Store an argument into a rooted cell.
+    pub(super) fn set(&self, index: usize, value: f64) {
+        unsafe {
+            *self.slots[index].get() = value;
+        }
+        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
+    }
+
+    pub(super) fn cells(&self) -> &[std::cell::UnsafeCell<f64>] {
+        &self.slots
     }
 }
 
-/// `call` for an ordinary replacer, with the arguments produced by `fill`
+/// Call an ordinary or Proxy replacer with the arguments produced by `fill`
 /// directly into `args`.
 ///
 /// Every slot is reset to `undefined` and bound before `fill` runs, so an
@@ -212,29 +302,14 @@ pub(super) fn call_native(
     memory: &MemoryBudget,
     fill: impl FnOnce(&mut dyn FnMut(usize, f64)) -> Result<(), EngineError>,
 ) -> Result<f64, EngineError> {
-    let slots = &args.slots;
-    for slot in slots {
-        unsafe { *slot.get() = f64::from_bits(crate::value::TAG_UNDEFINED) };
-    }
-    let scope = crate::gc::RuntimeHandleScope::new();
-    for cell in slots {
-        unsafe {
-            scope.root_nanbox_cell(cell);
-        }
-    }
-    let mut set = |i: usize, value: f64| {
-        unsafe {
-            *slots[i].get() = value;
-        }
-        crate::gc::runtime_write_barrier_root_nanbox(value.to_bits());
-    };
-    fill(&mut set)?;
-    let reservation = Reservation::new(
-        memory,
-        slots.len().checked_mul(8).ok_or(StorageError::Limit)?,
-    )?;
-    let result = call_slots(method, receiver, slots);
-    drop(reservation);
+    let count = args.slots.len();
+    args.reset(count)?;
+    let scope = RuntimeHandleScope::new();
+    // SAFETY: `args` is borrowed until `scope` is dropped below.
+    unsafe { args.root(&scope) };
+    let args = &*args;
+    fill(&mut |i, value| args.set(i, value))?;
+    let result = invoke(method, receiver, args.cells(), memory);
     drop(scope);
     result
 }
