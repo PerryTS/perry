@@ -50,7 +50,7 @@ pub(super) fn prototype(owner: f64, family: u32) -> f64 {
     crate::object::global_this::host_core_intrinsics::intrinsic_default_prototype(owner, family)
         .unwrap_or_else(|| fail(b"WebAssembly intrinsic lacks its live creation realm"))
 }
-pub(super) fn define(target: f64, name: &str, value: f64, w: bool, e: bool, c: bool) {
+pub(super) fn define(target: f64, name: &'static str, value: f64, w: bool, e: bool, c: bool) {
     crate::object::global_this::host_core_intrinsics::define_data(
         target.to_bits(),
         name,
