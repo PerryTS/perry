@@ -19,6 +19,10 @@ use super::*;
 ///    `ToString(substitutions[i])` for as many substitutions as exist.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_raw(call_site: f64, substitutions: f64) -> *mut StringHeader {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return native_string_raw(call_site, substitutions);
+    }
     let call_jsval = crate::value::JSValue::from_bits(call_site.to_bits());
     if call_jsval.is_undefined() || call_jsval.is_null() {
         throw_raw_type_error();
@@ -75,6 +79,73 @@ pub extern "C" fn js_string_raw(call_site: f64, substitutions: f64) -> *mut Stri
     let ret = js_string_from_bytes(result.as_ptr(), result.len() as u32);
     std::hint::black_box(&result);
     ret
+}
+
+/// The current raw algorithm with owned roots at every observable Get and
+/// ToString. Byte accumulation preserves WTF-8, including lone surrogates.
+#[cfg(feature = "native-host-objects")]
+fn native_string_raw(call_site: f64, substitutions: f64) -> *mut StringHeader {
+    use crate::gc::RuntimeHandleScope;
+    use crate::object::global_this::host_string_intrinsics;
+    use crate::value::{JSValue, TAG_UNDEFINED};
+    fn to_object(value: f64) -> f64 {
+        let value_kind = JSValue::from_bits(value.to_bits());
+        if value_kind.is_null() || value_kind.is_undefined() {
+            throw_raw_type_error();
+        }
+        crate::object::js_object_coerce(value)
+    }
+    fn get(owner: f64, name: &str) -> f64 {
+        let scope = RuntimeHandleScope::new();
+        let owner = scope.root_nanbox_f64(owner);
+        let key = scope.root_string_ptr(crate::string::js_string_from_bytes(
+            name.as_ptr(), name.len() as u32,
+        ));
+        crate::proxy::js_reflect_get_with_explicit_receiver(
+            owner.get_nanbox_f64(),
+            crate::value::js_nanbox_string(key.get_raw_const_ptr::<StringHeader>() as i64),
+            owner.get_nanbox_f64(),
+        )
+    }
+    fn append(bytes: &mut Vec<u8>, value: f64) {
+        let scope = RuntimeHandleScope::new();
+        let string = scope.root_nanbox_f64(host_string_intrinsics::to_string(value));
+        let header = (string.get_nanbox_u64() & crate::value::POINTER_MASK) as *const StringHeader;
+        // No collection point while this exact rooted payload is borrowed.
+        unsafe {
+            bytes.extend_from_slice(std::slice::from_raw_parts(string_data(header), (*header).byte_len as usize));
+        }
+    }
+    let scope = RuntimeHandleScope::new();
+    let call_site = scope.root_nanbox_f64(call_site);
+    let substitutions = scope.root_nanbox_f64(substitutions);
+    let cooked = scope.root_nanbox_f64(to_object(call_site.get_nanbox_f64()));
+    let raw_value = scope.root_nanbox_f64(get(cooked.get_nanbox_f64(), "raw"));
+    let raw = scope.root_nanbox_f64(to_object(raw_value.get_nanbox_f64()));
+    let literal_count = to_length_u64(get(raw.get_nanbox_f64(), "length"));
+    if literal_count == 0 {
+        return js_string_from_bytes(std::ptr::null(), 0);
+    }
+    // The immutable static's rest argument is the actual argument list. Its
+    // length distinguishes a present undefined substitution from an omitted one.
+    let substitution_count = if substitutions.get_nanbox_u64() == TAG_UNDEFINED {
+        0
+    } else {
+        to_length_u64(get(substitutions.get_nanbox_f64(), "length"))
+    };
+    let mut bytes = Vec::new();
+    let mut index = 0;
+    loop {
+        append(&mut bytes, get(raw.get_nanbox_f64(), &index.to_string()));
+        if index + 1 == literal_count {
+            break;
+        }
+        if index < substitution_count {
+            append(&mut bytes, get(substitutions.get_nanbox_f64(), &index.to_string()));
+        }
+        index += 1;
+    }
+    js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32)
 }
 
 /// Read a named property as an `f64` JSValue from a NaN-boxed receiver,

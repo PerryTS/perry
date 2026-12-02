@@ -121,6 +121,8 @@ mod html;
 mod intern;
 mod io;
 mod iter_object;
+#[cfg(feature = "native-host-objects")]
+pub(crate) use iter_object::string_values_iter_with_prototype;
 mod locale;
 pub(crate) mod normalize_hooked;
 mod pad;
