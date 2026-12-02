@@ -1,0 +1,13 @@
+body_reach.complete=true
+aborted=false widened=false
+field t.ts:Target.obj definite=false post=1 top=true
+field t.ts:Target.cb definite=false post=1 top=true
+body sink active=true
+body picked active=false
+body getterHit active=true
+site witness top=true receivers=["TOP"]
+site chainWitness top=true receivers=["TOP"]
+site callableWitness top=true receivers=["TOP"]
+site descriptorWitness top=true receivers=["TOP"]
+site enumWitness top=true receivers=["TOP"]
+site setterWitness top=true receivers=["TOP"]
