@@ -760,7 +760,6 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     );
     #[cfg(feature = "native-frontend-host")]
     module.declare_function("js_native_import_meta", DOUBLE, &[PTR]);
-    #[cfg(feature = "native-frontend-host")]
     module.declare_function(
         "js_reflect_define_property",
         DOUBLE,
@@ -851,5 +850,25 @@ mod tests {
                 .0;
             assert_eq!(actual, parameters, "runtime ABI for {name}");
         }
+    }
+
+    /// `Reflect.defineProperty` lowers to `js_reflect_define_property` in every
+    /// build (`expr/proxy_reflect.rs`), so its declaration is not behind the
+    /// `native-frontend-host` feature: without it the module fails the LLVM
+    /// parse with `use of undefined value '@js_reflect_define_property'`.
+    #[test]
+    fn reflect_define_property_is_declared_in_every_build() {
+        let mut module = crate::module::LlModule::new("x86_64-unknown-linux-gnu");
+        super::declare_phase_b_objects(&mut module);
+        let declaration = module
+            .declaration_lines()
+            .find(|(n, _)| *n == "js_reflect_define_property")
+            .map(|(_, line)| line.to_string())
+            .expect("js_reflect_define_property is declared");
+        assert!(
+            declaration
+                .starts_with("declare double @js_reflect_define_property(double, double, double)"),
+            "got: {declaration}"
+        );
     }
 }
