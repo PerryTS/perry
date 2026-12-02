@@ -5,6 +5,8 @@ use crate::r#gen::{Fx, Gen, ReadSite};
 use crate::model::*;
 use perry_hir::{Expr, Stmt};
 
+mod class_binding;
+
 impl<'a> Gen<'a> {
     pub(crate) fn fn_by_id(&mut self, mi: u32, id: u32) -> FnIdx {
         if let Some(&f) = self.mods[mi as usize].funcs.get(&id) {
@@ -1042,6 +1044,10 @@ impl<'a> Gen<'a> {
         // Is the first argument the parameter of an object-literal IIFE?
         let birth_tm = self.iife_param_template(fx, &args);
         match name {
+            "js_class_lexical_binding_get" if args.len() == 1 => self.class_binding_get(args[0]),
+            "js_class_lexical_binding_set" if args.len() == 2 => {
+                self.class_binding_set(args[0], args[1])
+            }
             "js_object_literal_define"
             | "js_object_set_method_by_name"
             | "js_object_set_symbol_method"
