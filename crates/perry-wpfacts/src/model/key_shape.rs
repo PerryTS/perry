@@ -612,7 +612,7 @@ impl Model {
                 crate::model::INSPECT_CUSTOM_METHOD => self.key_shapes[s as usize]
                     .globs
                     .iter()
-                    .any(|g| g.len() == 1 && g[0] == INSPECT_CUSTOM_SF),
+                    .any(|g| g.len() == 1 && (g[0] == INSPECT_CUSTOM_SF || g[0] == SYM_ANY)),
                 n => self.key_shapes[s as usize].admits(n),
             },
         }
