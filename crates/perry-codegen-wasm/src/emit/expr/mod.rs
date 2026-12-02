@@ -24,6 +24,7 @@ mod math;
 mod native_method;
 mod net_fetch_crypto;
 mod objects;
+mod private_names;
 mod regex_globals;
 mod strings_json;
 mod url_process_path;
@@ -34,9 +35,15 @@ pub(super) use buffers::{typed_array_new, TYPED_ARRAY_CTORS};
 pub(super) use iterator_records::BRIDGES as ITERATOR_RECORD_BRIDGES;
 pub(super) use iterator_records::EAGER as ITERATOR_RECORD_EAGER;
 pub(super) use objects::reflection_bridge;
+pub(super) use private_names::{
+    private_accessor_bridge, private_bridge, private_member_by_source_name,
+};
 
 impl<'a> FuncEmitCtx<'a> {
     pub(super) fn emit_expr(&mut self, func: &mut Function, expr: &Expr) {
+        if self.try_emit_expr_private_names(func, expr) {
+            return;
+        }
         if self.try_emit_expr_literals_vars(func, expr) {
             return;
         }
