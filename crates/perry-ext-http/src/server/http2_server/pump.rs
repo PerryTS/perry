@@ -32,10 +32,11 @@ pub(crate) fn try_recv_pending_h2_nonblocking(server_handle: i64) -> Option<Http
 /// architectural change, we no longer block on the handler-returned
 /// Promise.
 pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
-    let req_f64 = pending.request;
-    // The response is rooted for the dispatch: every callback below can run
-    // a moving collection. The fresh word goes back before parking.
+    // The request and response are rooted for the dispatch: every callback
+    // below can run a moving collection. The fresh words go back before
+    // parking.
     let exchange_roots = perry_ffi::TransientRootScope::enter();
+    let req_root = exchange_roots.root_nanbox(pending.request);
     let res_root = exchange_roots.root_nanbox(pending.response);
     // #6710 — clear a possibly-recycled handle id's per-handle JS side tables
     // before the handler observes req/res (see process_pending in server.rs).
@@ -69,7 +70,7 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
             if !closure.is_null() {
                 let _ = closure.call2(
                     perry_ffi::JsThis::from_f64(server_this),
-                    req_f64,
+                    req_root.get(),
                     res_root.get(),
                 );
             }
@@ -87,13 +88,16 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
             if !closure.is_null() {
                 let _ = closure.call2(
                     perry_ffi::JsThis::from_f64(server_this),
-                    req_f64,
+                    req_root.get(),
                     res_root.get(),
                 );
             }
             js_promise_run_microtasks();
         }
     }
+    // An HTTP/1.1 (`allowHTTP1`) request's body reaches its stream after the
+    // `'request'` listeners run, as on the HTTP path (`server::process_pending`).
+    crate::server::server::deliver_heap_body(req_root.get());
     if pending.h2_stream_handle != 0 {
         let stream_f64 = handle_to_pointer_f64(pending.h2_stream_handle);
         let headers_f64 = pairs_to_js_object(&pending.h2_stream_headers);
@@ -128,6 +132,7 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
         // A compat handler may resume after `drain`, a timer, or an await.
         // Keep its handles alive and let the shared pump deliver drain events.
         pending.response = res_root.get();
+        pending.request = req_root.get();
         finalize_or_park_request(&pending);
     }
 }
