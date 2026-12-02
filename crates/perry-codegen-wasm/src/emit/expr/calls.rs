@@ -143,6 +143,20 @@ impl<'a> FuncEmitCtx<'a> {
                     }
                 }
 
+                // `obj[key](args)`: the method takes `obj` as its receiver, as in the
+                // spread form, which reads it with `method_call_spread`.
+                if let Expr::IndexGet { .. } = callee.as_ref() {
+                    let call = Expr::CallSpread {
+                        callee: callee.clone(),
+                        args: args.iter().cloned().map(CallArg::Expr).collect(),
+                        type_args: Vec::new(),
+                        byte_offset: *byte_offset,
+                        byte_end: 0,
+                    };
+                    self.emit_expr(func, &call);
+                    return true;
+                }
+
                 // Built-in timer globals (setTimeout/setInterval/clearTimeout/
                 // clearInterval). These resolve to `Expr::ExternFuncRef` with no
                 // entry in `func_name_map`, so without this intercept they fall

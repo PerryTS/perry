@@ -1480,6 +1480,9 @@ mod collection_for_of;
 #[path = "static_method_tests.rs"]
 mod static_method;
 
+#[path = "computed_call_tests.rs"]
+mod computed_call;
+
 #[path = "date_setter_tests.rs"]
 mod date_setter;
 
