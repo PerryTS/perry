@@ -3282,6 +3282,16 @@ const __memDispatch = {
     __privateAccessorCall(obj, name, className, isStatic, 'set', [value]);
     return value;
   },
+  // `obj.#name++` and the other updates on a private accessor: one read, then a write of
+  // the stepped number (or BigInt); a prefix update yields the new value, a postfix one
+  // the old value as a number.
+  private_update: (obj, name, className, isStatic, step, prefix) => {
+    const read = __privateAccessorCall(obj, name, className, isStatic, 'get', []);
+    const old = typeof read === 'bigint' ? read : Number(read);
+    const next = typeof old === 'bigint' ? old + BigInt(step) : old + step;
+    __privateAccessorCall(obj, name, className, isStatic, 'set', [next]);
+    return prefix ? next : old;
+  },
   // `#name in obj`.
   private_brand_check: (obj, name, className, code) => {
     if (!__holdsProperties(obj)) throw new TypeError(`Cannot use 'in' operator to search for '${name}' in ${String(obj)}`);

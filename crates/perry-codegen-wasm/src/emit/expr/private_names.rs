@@ -48,19 +48,31 @@ pub(in crate::emit) fn private_member_by_source_name(expr: &Expr) -> Option<Expr
     Some(renamed)
 }
 
-/// A read or write of a private accessor (`get #x()`, `set #x(v)`), which the web target
-/// keeps out of the prototype's properties: the bridge that runs it, with the guarded
-/// receiver, the source name, the declaring class, 2 for a static accessor or 0, and a
-/// written value.
+/// A read, write or update (`++`, `--`) of a private accessor (`get #x()`, `set #x(v)`),
+/// which the web target keeps out of the prototype's properties: the bridge that runs it,
+/// with the guarded receiver, the source name, the declaring class, 2 for a static
+/// accessor or 0, and a written value, or an update's step (1 or -1) and whether it is
+/// a prefix update.
 pub(in crate::emit) fn private_accessor_bridge(expr: &Expr) -> Option<(&'static str, Vec<Expr>)> {
-    let (bridge, object, value) = match expr {
-        Expr::PropertyGet { object, .. } => ("private_get", object, None),
+    let (bridge, object, operands) = match expr {
+        Expr::PropertyGet { object, .. } => ("private_get", object, vec![]),
         Expr::PropertySet { object, value, .. }
         | Expr::PutValueSet {
             target: object,
             value,
             ..
-        } => ("private_set", object, Some(value)),
+        } => ("private_set", object, vec![value.as_ref().clone()]),
+        Expr::PropertyUpdate {
+            object, op, prefix, ..
+        } => {
+            let step = if matches!(op, BinaryOp::Sub) {
+                -1.0
+            } else {
+                1.0
+            };
+            let operands = vec![Expr::Number(step), Expr::Bool(*prefix)];
+            ("private_update", object, operands)
+        }
         _ => return None,
     };
     let Expr::PrivateGuard {
@@ -79,7 +91,7 @@ pub(in crate::emit) fn private_accessor_bridge(expr: &Expr) -> Option<(&'static 
         Expr::String(class_name.clone()),
         Expr::Number(f64::from(op & 2)),
     ];
-    args.extend(value.map(|v| v.as_ref().clone()));
+    args.extend(operands);
     Some((bridge, args))
 }
 

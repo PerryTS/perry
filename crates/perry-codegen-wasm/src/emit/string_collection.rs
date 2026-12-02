@@ -231,6 +231,7 @@ impl WasmModuleEmitter {
             "private_brand_check",
             "private_get",
             "private_set",
+            "private_update",
             "to_property_key",
             "reflect_apply",
             "class_set_method",

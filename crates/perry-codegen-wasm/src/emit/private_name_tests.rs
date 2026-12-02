@@ -45,3 +45,34 @@ TypeError Receiver must be an instance of class Counter\n\
 TypeError Cannot use 'in' operator to search for '#n' in 1\nasync 90 180 true"
     );
 }
+
+// `++`, `--` and `+=` on a private accessor read it once through its getter and write
+// the stepped value through its setter, for an instance and a static accessor; a
+// getter-only accessor throws Node's TypeError. Expected output is Node's.
+#[test]
+fn private_accessor_updates_run_the_getter_and_setter() {
+    assert_eq!(
+        run_web_source(
+            r#"
+class C {
+  #v = 1;
+  static #s = 10;
+  get #g() { return this.#v; }
+  set #g(v: number) { this.#v = v; }
+  static get #sg() { return C.#s; }
+  static set #sg(v: number) { C.#s = v; }
+  get #ro() { return 0; }
+  post() { const r = this.#g++; return [r, this.#v].join(","); }
+  pre() { const r = ++this.#g; return [r, this.#v].join(","); }
+  down() { const a = this.#g--; const b = --this.#g; return [a, b, this.#v].join(","); }
+  add() { const r = (this.#g += 5); return [r, this.#v].join(","); }
+  stat() { const a = C.#sg++; const b = --C.#sg; return [a, b, C.#s].join(","); }
+  ro() { try { this.#ro++; } catch (e: any) { return e.constructor.name + " " + e.message; } }
+}
+const c = new C();
+console.log(c.post(), c.pre(), c.down(), c.add(), c.stat(), c.ro());
+"#
+        ),
+        "1,2 3,3 3,1,1 6,6 10,10,10 TypeError '#ro' was defined without a setter"
+    );
+}
