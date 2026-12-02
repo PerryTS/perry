@@ -133,21 +133,6 @@ impl<'a> Gen<'a> {
                 Some(n) => n,
                 None => self.m.top_val(&format!("native module ref {m}")),
             },
-            // Rule NL-APPLY: the native-browser lowering's member call.
-            Expr::NativeMethodCall {
-                module,
-                object,
-                method,
-                args,
-                ..
-            } if Self::native_language_apply_operands(module, method, object.as_deref(), args)
-                .is_some() =>
-            {
-                let (recv, key, elems) =
-                    Self::native_language_apply_operands(module, method, object.as_deref(), args)
-                        .expect("guard");
-                self.native_language_apply(fx, recv, key, elems)
-            }
             Expr::NativeMethodCall {
                 module,
                 object,
@@ -155,6 +140,11 @@ impl<'a> Gen<'a> {
                 args,
                 ..
             } => {
+                if let Some(result) =
+                    self.native_language_member_call(fx, module, method, object.as_deref(), args)
+                {
+                    return result;
+                }
                 let o = object.as_ref().map(|o| self.expr(fx, o));
                 // A native step writes its own value binding (the
                 // `LocalSet(value, iteratorStepOutput())` among its
