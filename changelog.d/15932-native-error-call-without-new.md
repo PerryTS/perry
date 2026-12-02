@@ -1,0 +1,1 @@
+`AggregateError(errors, message, options)` called without `new` constructs the error instead of returning `undefined`, and `Error` / `TypeError` / `RangeError` / `SyntaxError` / `ReferenceError` / `EvalError` / `URIError` called without `new` keep `options.cause`, as with `new` (ECMA-262 20.5.6.1.1, 20.5.7.1.1).
