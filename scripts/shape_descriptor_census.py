@@ -948,7 +948,14 @@ def assert_authority_surfaces(sources: dict[str, str]) -> None:
     instance_path = "crates/perry-runtime/src/regex/instance.rs"
     instance = function_body(clean[instance_path], "new")
     instance_slow = function_body(clean[instance_path], "new_slow")
-    prepare = function_body(clean[instance_path], "prepare_shape")
+    # `prepare_shape` is the intrinsic-prototype form of `prepare_shape_for`,
+    # which a native-host birth also takes with its own prototype.
+    require_code(
+        function_body(clean[instance_path], "prepare_shape"),
+        r"\bprepare_shape_for\s*\(\s*receiver\s*,\s*intrinsic_prototype\(\)\s*,",
+        "RegExp real RegExp prototype",
+    )
+    prepare = function_body(clean[instance_path], "prepare_shape_for")
     for body, pattern, label in (
         (instance_slow, r"object_alloc_plain_born\s*\(\s*2\s*,\s*shape\s*\)", "slow ordinary birth"),
         (instance, r"arena_alloc_gc_no_collect\(size,\s*8,\s*crate::gc::GC_TYPE_OBJECT\)", "noncollecting ordinary birth"),
@@ -958,11 +965,10 @@ def assert_authority_surfaces(sources: dict[str, str]) -> None:
         (prepare, r"MATCHER_READ\.birth_key\(\)", "qualified intrinsic matcher key"),
         (prepare, r"extend_key_with_entry\s*\(\s*&proof,\s*CanonicalKeys::EMPTY,\s*private_key,\s*PRIVATE_FIELD_ENTRY", "intrinsic private matcher entry"),
         (prepare, r"stamp_linked_final_shape\s*\([\s\S]*?proto_id", "ordinary prototype link"),
-        (prepare, r"intrinsic_prototype\s*\(", "real RegExp prototype"),
     ):
         require_code(body, pattern, "RegExp " + label)
     require_code(
-        function_body(sources[instance_path], "prepare_shape"),
+        function_body(sources[instance_path], "prepare_shape_for"),
         r'intern_ascii_literal\(b"lastIndex"\)[\s\S]*?index_key,\s*attr_bits_to_entry\(1\)',
         "RegExp own writable-only lastIndex descriptor",
     )
