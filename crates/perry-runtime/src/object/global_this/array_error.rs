@@ -20,7 +20,7 @@ pub(crate) fn global_this_rest_array_values(rest: f64) -> Vec<f64> {
 /// # Safety
 /// `args` holds `len` values, or is null when `len` is 0.
 #[inline]
-unsafe fn native_args<'a>(args: *const f64, len: usize) -> &'a [f64] {
+pub(super) unsafe fn native_args<'a>(args: *const f64, len: usize) -> &'a [f64] {
     if args.is_null() || len == 0 {
         &[]
     } else {

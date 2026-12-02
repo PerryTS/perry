@@ -244,21 +244,39 @@ pub(crate) extern "C" fn math_pow_thunk(
     crate::math::js_math_pow(math_number_arg(base), math_number_arg(exp))
 }
 
-pub(crate) extern "C" fn math_min_thunk(
-    _closure: *const crate::closure::ClosureHeader,
-    _this: crate::closure::JsThis,
-    rest: f64,
-) -> f64 {
-    let values = global_this_rest_array_values(rest);
-    if values.is_empty() {
-        return f64::INFINITY;
+/// `Math.min` / `Math.max` over a native-arguments call: ToNumber of every
+/// argument in order (a NaN does not stop the coercions), then the extremum,
+/// `-0` below `+0`. Number arguments convert without running code, so a call
+/// of numbers only reads the caller's values in place; any other argument may
+/// run `valueOf` and collect, so the values are rooted first and read from
+/// their handles.
+fn math_extremum(args: &[f64], max: bool) -> f64 {
+    if args
+        .iter()
+        .all(|value| crate::value::JSValue::from_bits(value.to_bits()).is_number())
+    {
+        return math_extremum_of(args.len(), |index| args[index], max);
     }
-    let mut result = f64::INFINITY;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let roots = scope.root_nanbox_f64_slice(args);
+    math_extremum_of(roots.len(), |index| roots[index].get_nanbox_f64(), max)
+}
+
+fn math_extremum_of(len: usize, value: impl Fn(usize) -> f64, max: bool) -> f64 {
+    let mut result = if max {
+        f64::NEG_INFINITY
+    } else {
+        f64::INFINITY
+    };
     let mut saw_nan = false;
-    for value in values {
-        let n = math_number_arg(value);
+    for index in 0..len {
+        let n = math_number_arg(value(index));
         if n.is_nan() {
             saw_nan = true;
+        } else if max {
+            if n > result || (n == 0.0 && result == 0.0 && n.is_sign_positive()) {
+                result = n;
+            }
         } else if n < result || (n == 0.0 && result == 0.0 && n.is_sign_negative()) {
             result = n;
         }
@@ -270,30 +288,24 @@ pub(crate) extern "C" fn math_min_thunk(
     }
 }
 
-pub(crate) extern "C" fn math_max_thunk(
+/// `Math.min`: takes its arguments in place (`FN_REST_NATIVE_ARGS`).
+pub(crate) unsafe extern "C" fn math_min_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
-    rest: f64,
+    args: *const f64,
+    len: usize,
 ) -> f64 {
-    let values = global_this_rest_array_values(rest);
-    if values.is_empty() {
-        return f64::NEG_INFINITY;
-    }
-    let mut result = f64::NEG_INFINITY;
-    let mut saw_nan = false;
-    for value in values {
-        let n = math_number_arg(value);
-        if n.is_nan() {
-            saw_nan = true;
-        } else if n > result || (n == 0.0 && result == 0.0 && n.is_sign_positive()) {
-            result = n;
-        }
-    }
-    if saw_nan {
-        f64::NAN
-    } else {
-        result
-    }
+    math_extremum(unsafe { super::array_error::native_args(args, len) }, false)
+}
+
+/// `Math.max`: takes its arguments in place (`FN_REST_NATIVE_ARGS`).
+pub(crate) unsafe extern "C" fn math_max_thunk(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    args: *const f64,
+    len: usize,
+) -> f64 {
+    math_extremum(unsafe { super::array_error::native_args(args, len) }, true)
 }
 
 pub(crate) extern "C" fn math_hypot_thunk(
@@ -821,3 +833,6 @@ mod tests {
         assert_eq!(crate::builtins::js_number_coerce(result), 5.0);
     }
 }
+
+#[cfg(test)]
+mod native_args_tests;
