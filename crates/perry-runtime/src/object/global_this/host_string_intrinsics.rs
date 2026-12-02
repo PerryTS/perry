@@ -286,14 +286,14 @@ fn static_specs() -> [(&'static str, &'static JsFunctionInfo, u32); 3] {
         (
             "fromCharCode",
             unsafe {
-                &*crate::fn_info!(super::bigint_promise::string_from_char_code_static, 1; with_rest(0), with_flags(METHOD))
+                &*crate::fn_info!(export native_args super::bigint_promise::string_from_char_code_static, 0; with_flags(METHOD))
             },
             1,
         ),
         (
             "fromCodePoint",
             unsafe {
-                &*crate::fn_info!(super::bigint_promise::string_from_code_point_static, 1; with_rest(0), with_flags(METHOD))
+                &*crate::fn_info!(export native_args super::bigint_promise::string_from_code_point_static, 0; with_flags(METHOD))
             },
             1,
         ),
