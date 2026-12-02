@@ -706,12 +706,12 @@ fn math_specs() -> [Spec; 36] {
         ),
         (
             "max",
-            unsafe { &*crate::fn_info!(math_max_thunk, 1; with_rest(0), with_flags(METHOD)) },
+            unsafe { &*crate::fn_info!(export native_args math_max_thunk, 0; with_flags(METHOD)) },
             2,
         ),
         (
             "min",
-            unsafe { &*crate::fn_info!(math_min_thunk, 1; with_rest(0), with_flags(METHOD)) },
+            unsafe { &*crate::fn_info!(export native_args math_min_thunk, 0; with_flags(METHOD)) },
             2,
         ),
         (
