@@ -592,7 +592,7 @@ pub(crate) fn install_builtin_constructor_statics(
             );
             s.method(
                 "assign",
-                crate::fn_info!(#[realm(Object.assign, spec = {length = 2}, emit = metadata(realm_object_assign_metadata))] export crate::object::global_this::bigint_promise::object_assign_thunk, 2; with_rest(1)),
+                crate::fn_info!(#[realm(Object.assign, spec = {length = 2}, emit = metadata(realm_object_assign_metadata))] export native_args crate::object::global_this::bigint_promise::object_assign_thunk, 1),
                 realm_object_assign_metadata!(length),
             );
             s.method(
@@ -738,12 +738,12 @@ pub(crate) fn install_builtin_constructor_statics(
             // function) is left on its intrinsic path for now.
             s.method(
                 "fromCharCode",
-                crate::fn_info!(#[realm(String.fromCharCode, spec = {length = 1}, emit = metadata(realm_string_fromcharcode_metadata))] export crate::object::global_this::bigint_promise::string_from_char_code_static, 1; with_rest(0)),
+                crate::fn_info!(#[realm(String.fromCharCode, spec = {length = 1}, emit = metadata(realm_string_fromcharcode_metadata))] export native_args crate::object::global_this::bigint_promise::string_from_char_code_static, 0),
                 realm_string_fromcharcode_metadata!(length),
             );
             s.method(
                 "fromCodePoint",
-                crate::fn_info!(#[realm(String.fromCodePoint, spec = {length = 1}, emit = metadata(realm_string_fromcodepoint_metadata))] export crate::object::global_this::bigint_promise::string_from_code_point_static, 1; with_rest(0)),
+                crate::fn_info!(#[realm(String.fromCodePoint, spec = {length = 1}, emit = metadata(realm_string_fromcodepoint_metadata))] export native_args crate::object::global_this::bigint_promise::string_from_code_point_static, 0),
                 realm_string_fromcodepoint_metadata!(length),
             );
             // #4627: `String.raw` (tag function) — 1 fixed param (template

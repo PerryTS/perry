@@ -1271,13 +1271,43 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
                 )
             })
     };
+    // A run of stores with no program code between them, in the layout's
+    // key order, on an object still on the layout whose every key from the
+    // run's first slot on (and the late `_eventsCount`) is the hole: each
+    // store creates its key at the end of node's order or overwrites a key
+    // the constructor created, so it is its slot's alone (`incoming_init`'s
+    // `in_order`). Decided once per run ([`decide`]); a read that may run
+    // program code ends the run.
+    let in_order = std::cell::Cell::new(false);
+    let decide = |from: u32| {
+        let fresh = on_layout()
+            && crate::object::field_get_set::runtime_read_site::object_receiver(
+                this.get_nanbox_f64(),
+            )
+            .is_some_and(|obj| {
+                let fields =
+                    (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
+                *fields.add(emitter_slot::EVENTS_COUNT as usize) == crate::value::TAG_HOLE
+                    && (from..=s::STATUS_CODE)
+                        .all(|slot| *fields.add(slot as usize) == crate::value::TAG_HOLE)
+            });
+        in_order.set(fresh);
+    };
     let put = |slot: u32, name: &'static [u8], value: f64| {
         let obj =
             crate::object::field_get_set::runtime_read_site::object_receiver(this.get_nanbox_f64())
                 .expect("a live response");
         let fields = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
-        if on_layout() && *fields.add(slot as usize) == crate::value::TAG_HOLE {
-            crate::node_stream::instance_birth::birth_store(obj, slot, value);
+        if in_order.get() {
+            crate::object::store_object_field_slot(obj, slot as usize, value.to_bits());
+        } else if on_layout() {
+            if *fields.add(slot as usize) == crate::value::TAG_HOLE {
+                crate::node_stream::instance_birth::birth_store(obj, slot, value);
+            } else {
+                // A key the constructor created on the layout: an own,
+                // writable data property, so `[[Set]]` writes its slot.
+                crate::object::store_object_field_slot(obj, slot as usize, value.to_bits());
+            }
         } else {
             crate::runtime_state_key::js_runtime_state_key_set(
                 this.get_nanbox_f64(),
@@ -1296,6 +1326,7 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
         let events = crate::node_stream::new_stream_events_object(
             crate::node_stream::StreamEvents::Outgoing,
         );
+        decide(emitter_slot::EVENTS);
         put(emitter_slot::EVENTS, b"_events", events);
         put(emitter_slot::MAX_LISTENERS, b"_maxListeners", undefined());
     } else {
@@ -1377,8 +1408,11 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
             undefined()
         }
     };
+    // A read of `req` may run program code: it ends the run.
+    in_order.set(false);
     let method = field_of(req.get_nanbox_f64(), b"method");
     let head = string_text(method).is_some_and(|m| m == "HEAD");
+    decide(s::REQ);
     if head {
         put(s::HAS_BODY, b"_hasBody", f);
     }
@@ -1386,6 +1420,7 @@ unsafe fn message_init(this: f64, req: Option<f64>) {
     put(s::SEND_DATE, b"sendDate", t);
     put(s::SENT100, b"_sent100", f);
     put(s::EXPECT_CONTINUE, b"_expect_continue", f);
+    in_order.set(false);
     let major = field_of(req.get_nanbox_f64(), b"httpVersionMajor");
     let minor = field_of(req.get_nanbox_f64(), b"httpVersionMinor");
     let below_one = |v: f64| {

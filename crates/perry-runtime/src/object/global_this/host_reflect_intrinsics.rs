@@ -19,17 +19,11 @@ fn require_object(value: f64) {
         crate::object::throw_object_type_error(b"Reflect target must be an object");
     }
 }
-fn count(arguments: f64) -> u32 {
-    crate::array::js_array_length((arguments.to_bits() & crate::value::POINTER_MASK) as _)
-}
-fn argument(arguments: f64, index: u32) -> f64 {
-    if index >= count(arguments) {
-        return f64::from_bits(crate::value::TAG_UNDEFINED);
-    }
-    crate::array::js_array_get_f64(
-        (arguments.to_bits() & crate::value::POINTER_MASK) as _,
-        index,
-    )
+fn argument(arguments: &[f64], index: usize) -> f64 {
+    arguments
+        .get(index)
+        .copied()
+        .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 fn get(target: f64, key: f64) -> f64 {
     crate::proxy::js_reflect_get_with_explicit_receiver(target, key, target)
@@ -96,12 +90,15 @@ pub(crate) fn apply_with_native_invocation(target: f64, receiver: f64, arguments
     }
 }
 
-fn execute(kind: u32, arguments: f64) -> f64 {
+// The call's own arguments (a native-arguments body): the four any method
+// reads are rooted before anything can collect; the count is kept as a number.
+fn execute(kind: u32, arguments: &[f64]) -> f64 {
     let scope = RuntimeHandleScope::new();
-    let arguments = scope.root_nanbox_f64(arguments);
-    let target = scope.root_nanbox_f64(argument(arguments.get_nanbox_f64(), 0));
-    let key = scope.root_nanbox_f64(argument(arguments.get_nanbox_f64(), 1));
-    let value = scope.root_nanbox_f64(argument(arguments.get_nanbox_f64(), 2));
+    let count = arguments.len();
+    let target = scope.root_nanbox_f64(argument(arguments, 0));
+    let key = scope.root_nanbox_f64(argument(arguments, 1));
+    let value = scope.root_nanbox_f64(argument(arguments, 2));
+    let receiver = scope.root_nanbox_f64(argument(arguments, 3));
     if kind == 0 || kind == 1 {
         if kind == 0 {
             return apply_with_native_invocation(
@@ -110,7 +107,7 @@ fn execute(kind: u32, arguments: f64) -> f64 {
                 value.get_nanbox_f64(),
             );
         }
-        let new_target = scope.root_nanbox_f64(if count(arguments.get_nanbox_f64()) < 3 {
+        let new_target = scope.root_nanbox_f64(if count < 3 {
             target.get_nanbox_f64()
         } else {
             value.get_nanbox_f64()
@@ -155,7 +152,7 @@ fn execute(kind: u32, arguments: f64) -> f64 {
         4 => crate::proxy::js_reflect_get_with_explicit_receiver(
             target.get_nanbox_f64(),
             key.get_nanbox_f64(),
-            if count(arguments.get_nanbox_f64()) < 3 {
+            if count < 3 {
                 target.get_nanbox_f64()
             } else {
                 value.get_nanbox_f64()
@@ -174,10 +171,10 @@ fn execute(kind: u32, arguments: f64) -> f64 {
             target.get_nanbox_f64(),
             key.get_nanbox_f64(),
             value.get_nanbox_f64(),
-            if count(arguments.get_nanbox_f64()) < 4 {
+            if count < 4 {
                 target.get_nanbox_f64()
             } else {
-                argument(arguments.get_nanbox_f64(), 3)
+                receiver.get_nanbox_f64()
             },
         ),
         12 => {
@@ -191,8 +188,10 @@ fn execute(kind: u32, arguments: f64) -> f64 {
 }
 macro_rules! methods {
     ($($entry:ident,$kind:literal,$name:literal,$length:literal;)*)=> {
-        $(extern "C" fn $entry(_closure:*const ClosureHeader,_this:JsThis,args:f64)->f64 {execute($kind,args)})*
-        fn methods()->[Method;13] {[$(($name,unsafe {&*crate::fn_info!($entry,1;with_rest(0),with_length($length),with_declared($length),with_flags(FLAGS))},$length)),*]}
+        $(unsafe extern "C" fn $entry(_closure:*const ClosureHeader,_this:JsThis,args:*const f64,len:usize)->f64 {
+            execute($kind,if len==0||args.is_null() {&[]} else {unsafe {std::slice::from_raw_parts(args,len)}})
+        })*
+        fn methods()->[Method;13] {[$(($name,unsafe {&*crate::fn_info!(native_args $entry,0;with_length($length),with_declared($length),with_flags(FLAGS))},$length)),*]}
     }
 }
 methods! {
