@@ -105,6 +105,10 @@ pub(crate) struct Conn {
     /// pipelined request is not dispatched before the current one finishes.
     paused: bool,
     read_eof: bool,
+    /// The peer's EOF arrived while this connection's request still waited in
+    /// its server's queue; `settle_deferred_eofs` handles it once the pump has
+    /// dispatched the request.
+    eof_deferred: bool,
     closing: bool,
     /// The shutdown `finish_and_close` submitted has completed: our FIN is out.
     write_shut: bool,
@@ -365,6 +369,7 @@ fn initialize_connection(owner: f64, server_handle: i64, announce: bool) {
                 keep_alive_timeout_ms,
                 paused: false,
                 read_eof: false,
+                eof_deferred: false,
                 closing: false,
                 write_shut: false,
                 destroyed: false,
@@ -1295,6 +1300,61 @@ fn on_eof(id: &RootedSocket) {
     if already {
         return;
     }
+    if answering && defer_eof(id) {
+        return;
+    }
+    settle_eof(id, answering, partial);
+}
+
+/// Node parses a request and runs its `'request'` listeners as the bytes
+/// arrive, before it reads the EOF behind them. Here a decoded request waits
+/// in its server's queue for the pump, and TLS hands over the last record and
+/// the peer's `close_notify` in one read, so the EOF can land first. It waits
+/// for the queue to drain: answering it now would abort a request whose
+/// handler has not run yet and shut the write side before the response.
+fn defer_eof(id: &RootedSocket) -> bool {
+    let Some(server_handle) = with_conn(id, |c| c.server_handle) else {
+        return false;
+    };
+    let queued = crate::server::server::with_base_server_mut(server_handle, |s| {
+        let queued = !s.pending.is_empty();
+        s.deferred_eofs |= queued;
+        queued
+    })
+    .unwrap_or(false);
+    if queued {
+        with_conn(id, |c| c.eof_deferred = true);
+    }
+    queued
+}
+
+/// The EOFs `defer_eof` held for `server_handle`, once its queue is empty:
+/// each request has run its handler, so an answered one has already closed
+/// its connection and an unanswered one is aborted now.
+pub(crate) fn settle_deferred_eofs(server_handle: i64) {
+    let due = crate::server::server::with_base_server_mut(server_handle, |s| {
+        s.pending.is_empty() && std::mem::take(&mut s.deferred_eofs)
+    })
+    .unwrap_or(false);
+    if !due {
+        return;
+    }
+    with_connections(server_handle, |id| {
+        let state = with_conn(id, |c| {
+            if !std::mem::take(&mut c.eof_deferred) || c.closing || c.destroyed {
+                return None;
+            }
+            let partial = c.building.is_some() || c.input.iter().any(|b| !b"\r\n".contains(b));
+            Some((c.active.is_some(), partial))
+        })
+        .flatten();
+        if let Some((answering, partial)) = state {
+            settle_eof(id, answering, partial);
+        }
+    });
+}
+
+fn settle_eof(id: &RootedSocket, answering: bool, partial: bool) {
     if answering {
         // The peer stopped sending before its response was written. Node's
         // server is not `httpAllowHalfOpen`, so `socketOnEnd` raises
