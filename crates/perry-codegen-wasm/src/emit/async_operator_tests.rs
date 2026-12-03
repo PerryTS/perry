@@ -313,3 +313,88 @@ main().then((v) => console.log(v), (e) => console.log("threw " + e.message));
         .expect("compiling 40 nested calls took over a minute");
     assert_eq!(out, "40 40");
 }
+
+// Property and index `++`/`--` inside an async body update class instances, plain objects,
+// arrays, typed arrays and accessors, evaluate receiver and key once (preserving `await`),
+// coerce non-numbers with ToNumeric, and enforce strict-mode write errors. Expected output
+// is Node's.
+#[test]
+fn async_body_property_and_index_updates_match_node() {
+    assert_eq!(
+        run_web_source(
+            r#"
+class Counter {
+  x = 0;
+  _g = 10;
+  get g() { accLog.push("get"); return this._g; }
+  set g(v: number) { accLog.push("set:" + v); this._g = v; }
+}
+const accLog: string[] = [];
+const c = new Counter();
+const o: any = { x: 0, s: "5", u: undefined, n: null, t: true, f: false, bad: "abc" };
+const a = [5, 10];
+const ta = new Uint8Array([5]);
+const events: string[] = [];
+
+async function getObj(tag: string, target: any) {
+  events.push("obj:" + tag);
+  await null;
+  return target;
+}
+async function getKey(tag: string, key: any) {
+  events.push("key:" + tag);
+  await null;
+  return key;
+}
+async function strictBump(obj: any, key: string) {
+  "use strict";
+  return [obj.x++, obj[key]--];
+}
+async function run() {
+  const r1 = c.x++;
+  const r2 = ++c.x;
+  await null;
+  const r3 = o.x++;
+  const r4 = --o.x;
+  const k = "x";
+  const r5 = o[k]++;
+  const r6 = ++o[k];
+  const r7 = a[0]--;
+  const r8 = --a[1];
+  const r9 = ta[0]++;
+  const r10 = --ta[0];
+
+  const r11 = (await getObj("p", o)).x++;
+  const keyObj = { toString() { events.push("toStr"); return "x"; } };
+  const r12 = (await getObj("i", o))[await getKey("i", keyObj)]--;
+
+  const g1 = c.g++;
+  const g2 = ++c.g;
+
+  const co = [o.s++, o.s, o.u++, o.u, o.n++, o.n, o.t++, o.t, o.f--, o.f, o.bad++, o.bad];
+
+  const objs = [{ x: 1 }, { x: 20 }];
+  const idx = { i: 0 };
+  const nested = objs[idx.i++].x++;
+
+  const ro: any = Object.defineProperty({}, "x", { value: 1, writable: false });
+  const sloppyRo = "ok:" + ro.x++ + ":" + ro.x;
+  let strictErr = "none";
+  try { await strictBump(ro, "x"); } catch (e: any) { strictErr = e.name; }
+
+  let nullErr = "none";
+  try { const z: any = null; z.x++; } catch (e: any) { nullErr = e.name; }
+
+  console.log([r1, r2, c.x, r3, r4, r5, r6, o.x, r7, a[0], r8, a[1], r9, r10, ta[0]].join(","));
+  console.log([r11, r12, o.x, events.join("|")].join(" "));
+  console.log([g1, g2, c._g, accLog.join("|")].join(" "));
+  console.log(co.join(","));
+  console.log([nested, idx.i, objs[0].x, objs[1].x].join(","));
+  console.log([sloppyRo, strictErr, nullErr].join(" "));
+}
+run().then(null, (e) => console.log("threw " + e.message));
+"#
+        ),
+        "0,2,2,0,0,0,2,2,5,4,9,9,5,5,5\n2 3 2 obj:p|obj:i|key:i|toStr|toStr\n10 12 12 get|set:11|get|set:12\n5,6,NaN,NaN,0,1,1,2,0,-1,NaN,NaN\n1,1,2,20\nok:1:1 TypeError TypeError"
+    );
+}

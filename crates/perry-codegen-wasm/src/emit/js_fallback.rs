@@ -773,6 +773,18 @@ impl WasmModuleEmitter {
                     val
                 )
             }
+            Expr::PropertyUpdate {
+                object,
+                property,
+                op,
+                prefix,
+                strict,
+                ..
+            } => {
+                let obj = self.emit_js_expr(object, locals);
+                let target = format!("toJsValue(__o)[{}]", js_string_literal(property));
+                emit_js_member_update("__o", &target, &obj, op, *prefix, *strict)
+            }
             Expr::Object(fields) => {
                 let mut parts = Vec::new();
                 for (key, val) in fields {
@@ -1133,6 +1145,25 @@ impl WasmModuleEmitter {
                 format!(
                     "(toJsValue({})[__hostKey(toJsValue({}))] = toJsValue({}), {})",
                     obj, idx, val, val
+                )
+            }
+            Expr::IndexUpdate {
+                object,
+                index,
+                op,
+                prefix,
+                strict,
+                ..
+            } => {
+                let obj = self.emit_js_expr(object, locals);
+                let idx = self.emit_js_expr(index, locals);
+                emit_js_member_update(
+                    "__o, __k",
+                    "toJsValue(__o)[__hostKey(toJsValue(__k))]",
+                    &format!("{obj}, {idx}"),
+                    op,
+                    *prefix,
+                    *strict,
                 )
             }
             // #5016: `obj.prop = v` / `obj[i] = v` lower to PutValueSet. In the
@@ -1955,6 +1986,35 @@ impl WasmModuleEmitter {
                 None => format!("(__l{} = {})", id, value),
             },
         }
+    }
+}
+
+/// JS for a member `++`/`--` update (`o.p++`, `++o[k]`, ...).
+/// The receiver (and key) pass as arguments to a synchronous arrow so each evaluates
+/// once in source order and any `await` inside them stays in the enclosing async body.
+/// Running JS's own `++`/`--` on `target` keeps prefix/postfix results, ToNumeric,
+/// accessors, key conversion, and strict-mode write errors aligned with JS.
+fn emit_js_member_update(
+    params: &str,
+    target: &str,
+    args: &str,
+    op: &BinaryOp,
+    prefix: bool,
+    strict: bool,
+) -> String {
+    let op_str = match op {
+        BinaryOp::Sub => "--",
+        _ => "++",
+    };
+    let update = if prefix {
+        format!("{op_str}{target}")
+    } else {
+        format!("{target}{op_str}")
+    };
+    if strict {
+        format!("(({params}) => {{ \"use strict\"; return fromJsValue({update}); }})({args})")
+    } else {
+        format!("(({params}) => fromJsValue({update}))({args})")
     }
 }
 
