@@ -1,0 +1,1 @@
+- A --no-link staticlib compile now emits __perry_embedded_assets.o, defining perry_embedded_assets_link_anchor, so the module links on its own.
