@@ -380,16 +380,29 @@ impl<'a> Gen<'a> {
         if pre.is_empty() {
             return;
         }
-        let sabotage = self.leaving_write_sabotage;
-        if !sabotage && !(always_exits(branch) && jumps_leave(branch)) {
+        if self.branch_writes_reach_after(branch) {
             return;
         }
+        let sabotage = self.leaving_write_sabotage;
         let (f, jumps, tries) = (self.m.cur_fn, self.jumps, self.tries);
         for (n, w) in self.narrow.iter_mut().zip(pre) {
             if n.f == f && (sabotage || (n.jumps == jumps && n.tries == tries)) {
                 n.written = w;
             }
         }
+    }
+
+    /// The leaving-write rule's verdict on `branch` of an `if`: whether its
+    /// writes reach the reads after the `if` (module docs, "Writes on a
+    /// leaving path"). They do not when it always leaves and every way out
+    /// lands outside the narrowings' code (`jumps_leave`); under the
+    /// `leavingwrite` sabotage no branch's writes do. `narrow_leave` and
+    /// rule DA-G (`da_half`) both take this verdict.
+    pub(crate) fn branch_writes_reach_after(&self, branch: &[Stmt]) -> bool {
+        if !self.leaving_writes {
+            return true;
+        }
+        !self.leaving_write_sabotage && !(always_exits(branch) && jumps_leave(branch))
     }
 
     /// Before walking a nested loop: a narrowed counter it writes is read
@@ -2172,7 +2185,7 @@ fn da_switch(cases: &[perry_hir::SwitchCase], x: u32) -> Da {
 /// on that path `x` after the `if` holds what the test leaves it (the
 /// guard's narrowing, `narrow_guard`) or a write in that arm. `Some(p)`:
 /// the outcome `p` of the test that selects the arm that may not write.
-fn da_half(s: &Stmt, x: u32) -> Option<bool> {
+fn da_half(s: &Stmt, x: u32, writes_reach: impl Fn(&[Stmt]) -> bool) -> Option<bool> {
     let Stmt::If {
         condition,
         then_branch,
@@ -2195,7 +2208,11 @@ fn da_half(s: &Stmt, x: u32) -> Option<bool> {
     // `may_complete` counts a `break` or `continue` as reaching the end (a
     // function body's view); an arm that ends in one still leaves the `if`
     // (`always_exits`).
-    let reaches = |ss: &[Stmt]| may_complete(ss) && !always_exits(ss);
+    // Its writes must also reach those reads by the leaving-write rule
+    // (`Gen::branch_writes_reach_after`, `writes_reach`): the collector
+    // stands for the reads after the `if`, so it takes the arm's writes
+    // only where that rule lets them reach those reads.
+    let reaches = |ss: &[Stmt]| may_complete(ss) && !always_exits(ss) && writes_reach(ss);
     match (a, b) {
         (Da::Assigns, Da::Through) if reaches(then_branch) => Some(false),
         (Da::Through, Da::Assigns) if else_branch.as_deref().is_some_and(reaches) => Some(true),
@@ -2238,7 +2255,10 @@ impl<'a> Gen<'a> {
         });
         // Rule DA-G (`da_half`): an `if` that writes `x` on one arm only,
         // its other arm narrowed by the test's outcome.
-        ids.retain(|&x| da_stmt(s, x, false) == Da::Assigns || da_half(s, x).is_some());
+        ids.retain(|&x| {
+            da_stmt(s, x, false) == Da::Assigns
+                || da_half(s, x, |b| self.branch_writes_reach_after(b)).is_some()
+        });
         let prev = std::mem::replace(&mut self.m.cur_fn, fx.f);
         for &x in &ids {
             let c = self.tmp("defassign");
@@ -2267,7 +2287,7 @@ impl<'a> Gen<'a> {
                 if da_stmt(s, id, false) == Da::Assigns {
                     continue;
                 }
-                let Some(positive) = da_half(s, id) else {
+                let Some(positive) = da_half(s, id, |b| self.branch_writes_reach_after(b)) else {
                     continue;
                 };
                 let g = self.narrow_guard(fx, condition, positive);
