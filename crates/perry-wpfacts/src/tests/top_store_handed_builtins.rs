@@ -222,3 +222,69 @@ fn a_sloppy_this_handed_on_puts_no_builtin_in_reach() {
         true,
     );
 }
+
+/// Replacing many global constructors hands each intrinsic to unknown code;
+/// past `PRECISE_HANDED_INTRINSICS` they join the escaped top, so the solve
+/// still finishes (it never did with every one kept precise).
+#[test]
+fn many_intrinsics_handed_to_unknown_code_still_solve() {
+    let src = r#"
+export {};
+const g: any = globalThis;
+const families: [string, (C: any) => any][] = [
+  ["EventTarget", (C) => new C()],
+  ["Event", (C) => new C("e")],
+  ["CustomEvent", (C) => new C("c", { detail: 1 })],
+  ["AbortController", (C) => new C()],
+  ["AbortSignal", (_C) => new g.AbortController().signal],
+  ["DOMException", (C) => new C("d")],
+  ["ReadableStream", (C) => new C()],
+  ["WritableStream", (C) => new C()],
+  ["TransformStream", (C) => new C()],
+  ["Buffer", (C) => C.from("a")],
+  ["Map", (C) => new C()],
+  ["Set", (C) => new C()],
+  ["Date", (C) => new C(0)],
+  ["RegExp", (C) => new C("a")],
+  ["ArrayBuffer", (C) => new C(4)],
+  ["Uint8Array", (C) => new C(1)],
+  ["Error", (C) => new C("e")],
+  ["TypeError", (C) => new C("t")],
+];
+const rows: string[] = [];
+for (const [name, make] of families) {
+  const C = g[name];
+  const before = make(C);
+  g[name] = class Replacement {};
+  const later = make(C);
+  const row = [
+    name,
+    before instanceof C,
+    later instanceof C,
+    before instanceof g[name],
+    later instanceof g[name],
+    new g[name]() instanceof C,
+  ].join(" ");
+  g[name] = C;
+  rows.push(row);
+}
+// A subclass of the original keeps answering against the original.
+{
+  const E = g.EventTarget;
+  class Sub extends E {}
+  g.EventTarget = class Replacement {};
+  const s = new Sub();
+  rows.push("subclass " + (s instanceof E) + " " + (s instanceof Sub) + " " + (s instanceof g.EventTarget));
+  g.EventTarget = E;
+}
+for (const row of rows) console.log(row);
+"#;
+    let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
+    let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+    let cfg = FactsConfig {
+        budget_secs: Some(60),
+        ..Default::default()
+    };
+    let pf = compute(&[("t.ts".to_string(), &hir)], &cfg);
+    assert!(!pf.stats.aborted, "the solve ran past its time budget");
+}

@@ -39,3 +39,7 @@
   called on an instance of a later evaluation.** `super.who()` from a
   `Mixin(Mixin(Base, "a"), "b")` chain read the derived evaluation's captured
   `tag` instead of the parent's.
+- **Programs that hand many built-ins to unknown code compile again.** Past 64
+  intrinsics handed to unknown code, the whole-program analysis treats the
+  rest coarsely instead of tracking each one, so replacing many global
+  constructors no longer stalls the compiler.
