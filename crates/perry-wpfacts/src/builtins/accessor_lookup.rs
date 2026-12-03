@@ -254,7 +254,7 @@ pub(crate) fn lookup_native_descriptor(
 ) {
     let holder = super::chain_link(m, origin, holder);
     let Key::Named(a) = key else {
-        native_accessor_any(m, origin, holder, dst, setter);
+        native_accessor_any(m, origin, holder, key, dst, setter);
         return;
     };
     let name = m.atoms[a as usize].clone();
@@ -329,11 +329,20 @@ fn realm_accessor_into(m: &mut Model, dst: NodeId) {
 /// write the model does not place on the holder (through ⊤, or onto it under
 /// any key) may have installed a program function: that write answers ⊤,
 /// now or when it arrives (`NativeMiss::Lookup`).
-fn native_accessor_any(m: &mut Model, origin: Tok, holder: Tok, dst: NodeId, setter: bool) {
+fn native_accessor_any(
+    m: &mut Model,
+    origin: Tok,
+    holder: Tok,
+    key: Key,
+    dst: NodeId,
+    setter: bool,
+) {
     // The realm's own accessors on this holder: those its declaration may
-    // hold under a key of unknown string. Such a key may name `__proto__`,
-    // the own accessor of `Object.prototype` (20.1.3.8, B.2.2.1): its get and
-    // set are realm accessors; a
+    // hold under a key of unknown string. `__proto__`, the own accessor of
+    // `Object.prototype` (20.1.3.8, B.2.2.1), whose get and set are realm
+    // accessors, is named only by a key that spells it as one of its known
+    // strings: a computed key of unknown string never names the `__proto__`
+    // accessor (DECISIONS 217, `Model::proto_link`); a
     // primitive member may be an accessor (`Map.prototype.size`); a family
     // without a member table or a namespace may hold any.
     // The shared field object of the builtin functions (`Shared::BuiltinFn`)
@@ -367,7 +376,10 @@ fn native_accessor_any(m: &mut Model, origin: Tok, holder: Tok, dst: NodeId, set
     };
     let realm = match declared {
         Some(own) => own,
-        None => object_proto || family.is_none_or(|f| members::any_member(f).1 != 0),
+        None => {
+            (object_proto && m.key_names_known_str(key, "__proto__"))
+                || family.is_none_or(|f| members::any_member(f).1 != 0)
+        }
     };
     if realm {
         realm_accessor_into(m, dst);
