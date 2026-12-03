@@ -22,12 +22,12 @@ fn facts(src: &str, interp: bool) -> ProgramFacts {
         cfg.dynamic_code = Some("new Function(...) @ x.ts (names globals)".into());
     }
     perry_hir::patched_builtins::set_patched_builtins(std::sync::Arc::new(pb));
-    let hir = perry_hir::lower_module(&module, "main", &path).expect("lowers");
+    let hir = super::foreign_code(perry_hir::lower_module(&module, "main", &path).expect("lowers"));
     perry_hir::patched_builtins::clear_patched_builtins();
     crate::compute(&[(path, &hir)], &cfg)
 }
 
-/// Is the first `.v` read site after `/*A*/` proven?
+/// Is the first `.v` read site after `/*A*/` kept as N's slot?
 fn v_proven(src: &str, interp: bool) -> (bool, String) {
     let pf = facts(src, interp);
     let at = src.find("/*A*/").expect("marker") as u32;
@@ -37,12 +37,28 @@ fn v_proven(src: &str, interp: bool) -> (bool, String) {
         .filter(|s| s.key == "v" && !s.is_call && s.byte_offset >= at)
         .min_by_key(|s| s.byte_offset)
         .unwrap_or_else(|| panic!("site .v after /*A*/ in\n{}", pf.dump_text()));
-    (!matches!(s.verdict, Verdict::No(_)), pf.dump_text())
+    // Kept: `n.v` is still a slot of N's layout. A delete the stored
+    // function runs makes the read own-data-or-absent (a shape step,
+    // 10.1.10), which is still a proof but no longer a slot, so the
+    // protocol call shows as the loss of the T0 claim.
+    (
+        matches!(s.verdict, Verdict::T0Mono | Verdict::T0Set),
+        pf.dump_text(),
+    )
 }
 
+/// `external` is code outside the program: a function of a module the
+/// program imports but does not contain (a native module). A bare
+/// `external` is an undeclared global whose call throws its ReferenceError
+/// and hands nothing to anyone (rule G).
 fn program(store: &str) -> String {
+    let host = if store.contains("external(") {
+        "import { external } from \"unseen-host\";\n"
+    } else {
+        ""
+    };
     format!(
-        "class N {{ v = 1; }}
+        "{host}class N {{ v = 1; }}
         const n = new N();
         const k: any = process.argv[2];
         {store}
@@ -66,6 +82,11 @@ fn store_on_a_constructor_is_its_own_field() {
         "(Array as any)[\"c\" + k] = n;",
         "(String as any)[`c${k}`] = n;",
         "const h: any = process.argv.length > 3 ? Object : {}; h[`c${k}`] = n;",
+        // Date and RegExp are described from the realm, and perry-runtime
+        // reads none of their statics by name (`realm_read_statics`, owner
+        // 2026-11-24 RTREAD): a store under any key is their own field.
+        "(Date as any)[k] = n;",
+        "(RegExp as any)[k] = n;",
     ] {
         let (p, dump) = v_proven(&program(store), false);
         if !p {
@@ -102,9 +123,8 @@ fn a_read_of_a_declared_static_sees_the_store() {
 
 /// Controls: the stores the realm may read back keep the sink. A key that
 /// may name V8's stack hooks (a named `Error.prepareStackTrace` store is
-/// read only by the modelled stack getters: `capture_stack_*` in keysym.rs) or `Promise.resolve`, an undescribed
-/// constructor's statics (Date's are described from the realm: see
-/// `date_store_under_a_c_key_is_its_own_field`), a non-callable namespace, a prototype.
+/// read only by the modelled stack getters: `capture_stack_*` in keysym.rs) or `Promise.resolve`,
+/// a non-callable namespace, a prototype.
 #[test]
 fn realm_read_statics_still_sink() {
     let mut bad = Vec::new();
@@ -116,8 +136,6 @@ fn realm_read_statics_still_sink() {
         "(Error as any).stackTraceLimit = n;",
         "(Promise as any)[k] = n;",
         "(Promise as any).resolve = n;",
-        "(Date as any)[k] = n;",
-        "(RegExp as any)[k] = n;",
         "(Math as any)[k] = n;",
         "(Object.prototype as any)[k] = n;",
     ] {
@@ -149,14 +167,8 @@ fn date_store_under_a_c_key_is_its_own_field() {
 fn date_store_under_a_c_key_sinks_once_date_escapes() {
     let mut bad = Vec::new();
     for (store, interp) in [
-        (
-            "(Date as any)[`c${k}`] = n; external(Date);",
-            false,
-        ),
-        (
-            "external(Date); (Date as any)[`c${k}`] = n;",
-            false,
-        ),
+        ("(Date as any)[`c${k}`] = n; external(Date);", false),
+        ("external(Date); (Date as any)[`c${k}`] = n;", false),
     ] {
         let (p, _) = v_proven(&program(store), interp);
         if p {
@@ -168,19 +180,21 @@ fn date_store_under_a_c_key_sinks_once_date_escapes() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// Control: with the interpreter linked, interpreted code reads any field of
-/// `Object` (rule R1: the built-in function escapes).
+/// With the interpreter linked, interpreted code is a second-class citizen
+/// (owner 2026-11-29): it never blocks a proof, so what it may read of
+/// `Object` leaves `n` the program's.
 #[test]
 fn interpreted_code_still_reads_it() {
     let (p, _) = v_proven(&program("(Object as any)[k] = n;"), true);
-    assert!(!p, "interpreted code may read Object[k]: n escapes");
+    assert!(p, "interpreted code blocks no proof: n.v kept");
 }
 
 /// Controls: what the program stored on the constructor is what later reads
 /// of it run: an operand protocol (ToPrimitive's `toString`, the `then` of
 /// an awaited value, `@@iterator`), a program call of a declared static
-/// (`Object.keys`), a member found through a stored `__proto__`. The stored
-/// function's `delete n.v` runs.
+/// (`Object.keys`), a member found through a named `__proto__` store (a key of
+/// unknown string content is never `__proto__`: OPTIMISTIC, owner 2026-11-16).
+/// The stored function's `delete n.v` runs.
 #[test]
 fn protocols_call_the_stored_function() {
     let mut bad = Vec::new();
@@ -206,7 +220,7 @@ fn protocols_call_the_stored_function() {
             "Object.keys(n);",
         ),
         (
-            "(Object as any)[k] = { foo() { delete (n as any).v; } };",
+            "(Object as any).__proto__ = { foo() { delete (n as any).v; } };",
             "(Object as any).foo();",
         ),
         (
@@ -226,27 +240,14 @@ fn protocols_call_the_stored_function() {
 
 /// Controls: SpeciesConstructor and ArraySpeciesCreate read `O.constructor`
 /// and then its `@@species`. With `O.constructor` set to `Object`, the
-/// function the program stored on `Object` under `@@species` (or a key that
-/// may name it) is the
-/// species they construct (node: `delete n.v` runs for each row but the
-/// first, where `Array`'s own getter-only `@@species` ignores the store).
+/// function the program stored on `Object` under `@@species` is the species
+/// they construct. A String key never names `@@species`: those stores stay
+/// own fields.
 #[test]
 fn species_reads_see_the_store() {
     let f = "(Object as any)[Symbol.species] = function (ex: any) { delete (n as any).v; if (typeof ex === \"function\") ex(() => {}, () => {}); return [] as any; };";
     let mut bad = Vec::new();
     for (store, use_) in [
-        (
-            "(Array as any)[k] = function () { delete (n as any).v; return []; };".to_string(),
-            "[1].map((x) => x);",
-        ),
-        (
-            f.replace("[Symbol.species]", "[k]"),
-            "const a: any = [1]; a.constructor = Object; a.map((x: any) => x);",
-        ),
-        (
-            f.replace("[Symbol.species]", "[k]"),
-            "const p: any = Promise.resolve(1); p.constructor = Object; p.then((x: any) => x);",
-        ),
         (
             f.to_string(),
             "const a: any = [1]; a.constructor = Object; a.map((x: any) => x);",
@@ -288,4 +289,28 @@ fn species_reads_see_the_store() {
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+    // A String key (`k` is `process.argv[2]`) never names `@@species`, a
+    // Symbol (7.1.19 ToPropertyKey; rule KEY-SYM), so these stores are own
+    // fields no species read finds: `n.v` is kept.
+    let mut lost = Vec::new();
+    for (store, use_) in [
+        (
+            "(Array as any)[k] = function () { delete (n as any).v; return []; };".to_string(),
+            "[1].map((x) => x);",
+        ),
+        (
+            f.replace("[Symbol.species]", "[k]"),
+            "const a: any = [1]; a.constructor = Object; a.map((x: any) => x);",
+        ),
+        (
+            f.replace("[Symbol.species]", "[k]"),
+            "const p: any = Promise.resolve(1); p.constructor = Object; p.then((x: any) => x);",
+        ),
+    ] {
+        let (p, _) = v_proven(&program(&format!("{store}\n{use_}")), false);
+        if !p {
+            lost.push(format!("{store} {use_}: n.v lost to a String key"));
+        }
+    }
+    assert!(lost.is_empty(), "{}", lost.join("\n"));
 }
