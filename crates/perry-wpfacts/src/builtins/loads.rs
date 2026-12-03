@@ -1267,6 +1267,20 @@ fn realm_global_object(m: &Model, n: &str) -> bool {
     n == "navigator" && !m.unit_mode
 }
 
+/// The realm's own value of global `n` when it is a builtin namespace
+/// object (`process`, `Math`, `Reflect`, ...): the one token every read of
+/// `n` / `globalThis.n` births (`tok_read`'s `ns_by_name` arms), unless the
+/// key is program-owned or a host provider declares it.
+pub(crate) fn global_namespace_birth(m: &Model, n: &str) -> Option<BuiltinNs> {
+    if global_user_key(m, n)
+        || (!m.unit_mode && !global_own_declared(n))
+        || crate::host::current().is_some_and(|h| h.global_key(n))
+    {
+        return None;
+    }
+    ns_by_name(n)
+}
+
 /// REALMVAL: `n` is an own member of the global object's realm declaration
 /// (`%Global%`, the generated table: fetch_globals.rs `realm_decl!`); any
 /// other name is a program key or inherited from `Object.prototype`.
@@ -1480,8 +1494,8 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                     let op = m.tok(TokKind::ObjectProto);
                     tok_load(m, op, key, dst);
                 }
-                Some(n) if ns_by_name(n).is_some() => {
-                    let birth = m.tok(TokKind::Builtin(ns_by_name(n).unwrap()));
+                Some(n) if global_namespace_birth(m, n).is_some() => {
+                    let birth = m.tok(TokKind::Builtin(global_namespace_birth(m, n).unwrap()));
                     declared_global_load(m, t, birth, n, dst);
                 }
                 Some(n) if realm_global_object(m, n) => {
