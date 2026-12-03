@@ -1244,11 +1244,16 @@ pub(crate) extern "C" fn diag_channel_unbind_store(
 }
 
 pub(crate) fn call_store_run(store: f64, context: f64, next: f64) -> f64 {
+    // The store is left on return and on a throw (`AsyncLocalStorage#run`).
     fn run_als(handle: i64, context: f64, next: f64) -> f64 {
         crate::async_context::push_store(handle, context);
-        let result = js_closure_call0(closure_ptr(next), crate::closure::plain_call_receiver());
+        let result =
+            catch_js(|| js_closure_call0(closure_ptr(next), crate::closure::plain_call_receiver()));
         crate::async_context::pop_store(handle);
-        result
+        match result {
+            Ok(v) => v,
+            Err(err) => crate::exception::rethrow_caught(err),
+        }
     }
     if let Some(token) = crate::async_context::token_from_storage_value(store) {
         return run_als(token, context, next);
@@ -1369,6 +1374,19 @@ pub(crate) extern "C" fn diag_channel_run_stores(
     } else {
         Vec::new()
     };
+    run_stores(id, data, fn_value, this_arg, &cb_args)
+}
+
+/// Whether channel `id` has a bound store (`bindStore`).
+pub(crate) fn channel_has_stores(id: i64) -> bool {
+    DIAG_CHANNELS.with(|m| m.borrow().get(&id).is_some_and(|c| !c.stores.is_empty()))
+}
+
+/// `channel.runStores(data, fn, thisArg, ...args)` of channel `id`: enter
+/// every bound store with its (transformed) context, then publish `data`
+/// and call `fn` with `thisArg` and `args` inside them (Node's
+/// `Channel#runStores`).
+pub(crate) fn run_stores(id: i64, data: f64, fn_value: f64, this_arg: f64, cb_args: &[f64]) -> f64 {
     let stores = DIAG_CHANNELS.with(|m| {
         m.borrow()
             .get(&id)
@@ -1376,13 +1394,13 @@ pub(crate) extern "C" fn diag_channel_run_stores(
             .unwrap_or_default()
     });
     if stores.is_empty() {
-        return run_store_wrapped(id, data, fn_value, this_arg, &cb_args);
+        return run_store_wrapped(id, data, fn_value, this_arg, cb_args);
     }
     // Re-bundle the trailing callback arguments into a JS array so the chained
     // store-`run` thunk can forward the full list (closure captures are
     // fixed-width scalar slots, so the variadic tail rides in a single array
     // handle).
-    let cb_args_arr = unsafe { build_arg_array(&cb_args) };
+    let cb_args_arr = unsafe { build_arg_array(cb_args) };
     let next = js_closure_alloc(crate::fn_info!(store_next_thunk, 0; with_declared(0)), 5);
     crate::closure::closure_set_capture_word(next, 0, id);
     js_closure_set_capture_ptr(next, 1, data.to_bits() as i64);
