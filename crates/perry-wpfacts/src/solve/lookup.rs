@@ -389,9 +389,15 @@ impl Model {
             self.accessor_hit(origin, t, Key::any(), act);
             // An ordinary object a builtin made finds `Object.prototype`'s
             // members in `tok_load`; a prototype the program gave it
-            // (`Object.setPrototypeOf`) is on its chain: its values.
+            // (`Object.setPrototypeOf`) is on its chain: its values and,
+            // where it is a builtin object (a builtin function, a builtin
+            // prototype), that object's members and its own chain's
+            // (ECMA-262 10.1.8.1 OrdinaryGet walks every link): with
+            // `Object.prototype.valueOf` the prototype of a `JSON.parse`
+            // record, `rec[k]` may be `Function.prototype.call`. The birth
+            // chain's builtin links add what `tok_load` read already.
             if crate::builtins::ordinary_box(self, t) || crate::builtins::array_chain(self, t) {
-                let cv = self.cv_recv(origin, t, key, false);
+                let cv = self.cv_recv(origin, t, key, true);
                 self.edge(cv, dst);
             }
             return;
