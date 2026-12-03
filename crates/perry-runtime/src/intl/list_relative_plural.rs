@@ -863,7 +863,7 @@ pub(super) fn configure_plural_rules(
         install_bound_instance_function(
             obj,
             "select",
-            crate::fn_info!(plural_rules_bound_select_thunk, 1; with_declared(1)),
+            crate::fn_info!(export crate::intl::list_relative_plural::plural_rules_bound_select_thunk, 1; with_declared(1)),
             1,
         )
     });
@@ -871,7 +871,7 @@ pub(super) fn configure_plural_rules(
         install_function(
             obj,
             "selectRange",
-            crate::fn_info!(#[realm(Intl.PluralRules.prototype.selectRange)] plural_rules_select_range_thunk, 2; with_declared(2)),
+            instance_select_range_info(),
             2,
         )
     });
@@ -880,7 +880,7 @@ pub(super) fn configure_plural_rules(
             install_bound_instance_function(
                 obj,
                 "resolvedOptions",
-                crate::fn_info!(plural_rules_bound_resolved_options_thunk, 0; with_declared(0)),
+                crate::fn_info!(export crate::intl::list_relative_plural::plural_rules_bound_resolved_options_thunk, 0; with_declared(0)),
                 0,
             )
         })
@@ -1011,6 +1011,12 @@ pub(crate) fn plural_rules_select(obj: *const ObjectHeader, value: f64) -> f64 {
     }
     let language = intl_language(&locale);
     string_value(plural_category(&language, is_ordinal, &notation, n))
+}
+
+/// The own `selectRange` of a PluralRules instance: the exact record a native
+/// host authenticates (`intl::host_auth`).
+pub(crate) fn instance_select_range_info() -> *const crate::closure::JsFunctionInfo {
+    crate::fn_info!(#[realm(Intl.PluralRules.prototype.selectRange)] plural_rules_select_range_thunk, 2; with_declared(2))
 }
 
 /// ECMA-402 ResolvePlural's `FormatNumericToString` for the operands: `abs`

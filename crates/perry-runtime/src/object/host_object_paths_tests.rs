@@ -476,5 +476,8 @@ fn a_host_key_list_error_is_a_type_error_not_a_panic() {
 
 #[path = "host_function_source_tests.rs"]
 mod function_source;
+#[cfg(feature = "intl-namespace")]
+#[path = "host_intl_auth_tests.rs"]
+mod intl_auth;
 #[path = "host_leaf_tests.rs"]
 mod host_leaf_tests;
