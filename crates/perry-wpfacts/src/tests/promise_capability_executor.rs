@@ -142,11 +142,16 @@ fn an_escaped_executor_hands_out_the_settled_value() {
     assert!(!proven(&v), "{v:?}");
 }
 
-/// Control: `finally` resolves the capability with the result of `then`
-/// invoked on PromiseResolve(C, onFinally()) (27.2.5.3), the species' own
-/// method: any value.
+/// node: prints `res undefined`, then `rej TypeError`. `finally` invokes
+/// the receiver's `then` with thenFinally (27.2.5.3): its capability is
+/// resolved with Invoke(PromiseResolve(C, onFinally()), "then", [valueThunk])
+/// (`then_finally`). PromiseResolve constructs `C` with an executor whose
+/// capability is resolved with `undefined`; a `C` has no `then`, so the
+/// derived promise is rejected. The resolve gets no unknown value: only the
+/// receiver's value `s` (a handler that is no function passes it on) and
+/// `undefined`.
 #[test]
-fn a_finally_capability_is_resolved_with_any_value() {
+fn a_finally_capability_is_resolved_with_the_species_then_result() {
     let v = sv(r#"
         class C { constructor(ex: any) { ex((x: any) => { console.log(g(x)); }, (e: any) => {}); } }
         (C as any)[Symbol.species] = C;
@@ -154,5 +159,43 @@ fn a_finally_capability_is_resolved_with_any_value() {
         p.constructor = C;
         p.finally(() => {});
     "#);
-    assert!(!proven(&v), "{v:?}");
+    assert!(proven(&v), "{v:?}");
+}
+
+/// node: prints `1`. A subclass of Promise is its own species: `finally`
+/// constructs it, PromiseResolve(C, 5) constructs it again, and `then` on
+/// that calls valueThunk, which returns the receiver's value `s`: the
+/// derived promise's value is `s`.
+#[test]
+fn a_finally_on_a_promise_subclass_passes_the_value_through() {
+    let v = sv(r#"
+        class C extends Promise<any> {}
+        const p: any = C.resolve(s);
+        p.finally(() => 5).then((x: any) => console.log(g(x)));
+    "#);
+    assert!(proven(&v), "{v:?}");
+}
+
+/// node: prints `2`. thenFinally (27.2.5.3.1) returns what `then` of
+/// PromiseResolve(C, onFinally()) returns: `C`'s own `then`, called on the
+/// promise `new C(executor)` made, returns `other`, and the derived
+/// promise's capability is resolved with it. The resolve sees `s` (the
+/// value passed through) and `other`, and no unknown value.
+#[test]
+fn a_finally_capability_gets_what_the_species_then_returns() {
+    let pf = facts(&program(
+        r#"
+        const other = { sv: 2 };
+        class C {
+            constructor(ex: any) { ex((x: any) => { if (x) console.log(g(x)); }, (e: any) => {}); }
+            then(a: any, b: any) { return other; }
+        }
+        (C as any)[Symbol.species] = C;
+        const p: any = Promise.resolve(s);
+        p.constructor = C;
+        p.finally(() => {});
+    "#,
+    ));
+    let st = site(&pf, "sv");
+    assert!(!st.top && st.receivers.len() == 2, "{:?}\n{}", st.receivers, pf.dump_text());
 }
