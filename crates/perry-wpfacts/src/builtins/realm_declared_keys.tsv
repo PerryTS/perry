@@ -550,6 +550,12 @@ accessor	TextEncoderStream	caller	Function.prototype.caller.<get>	Function.proto
 accessor	TransformStream	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	TransformStream	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	TransformStream	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	TransformStream.prototype	readable	TransformStream.prototype.readable.<get>
+accessor	TransformStream.prototype	writable	TransformStream.prototype.writable.<get>
+accessor	TransformStreamDefaultController	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	TransformStreamDefaultController	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
+accessor	TransformStreamDefaultController	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	TransformStreamDefaultController.prototype	desiredSize	TransformStreamDefaultController.prototype.desiredSize.<get>
 accessor	TypeError	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	TypeError	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	TypeError	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
@@ -618,6 +624,17 @@ accessor	WebSocket.prototype	url	WebSocket.prototype.url.<get>
 accessor	WritableStream	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	WritableStream	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	WritableStream	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	WritableStream.prototype	locked	WritableStream.prototype.locked.<get>
+accessor	WritableStreamDefaultController	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	WritableStreamDefaultController	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
+accessor	WritableStreamDefaultController	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	WritableStreamDefaultController.prototype	signal	WritableStreamDefaultController.prototype.signal.<get>
+accessor	WritableStreamDefaultWriter	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	WritableStreamDefaultWriter	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
+accessor	WritableStreamDefaultWriter	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	WritableStreamDefaultWriter.prototype	closed	WritableStreamDefaultWriter.prototype.closed.<get>
+accessor	WritableStreamDefaultWriter.prototype	desiredSize	WritableStreamDefaultWriter.prototype.desiredSize.<get>
+accessor	WritableStreamDefaultWriter.prototype	ready	WritableStreamDefaultWriter.prototype.ready.<get>
 accessor	console	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	navigator	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	navigator	hardwareConcurrency	Navigator.prototype.hardwareConcurrency.<get>
@@ -1026,6 +1043,7 @@ global	%Global%	TextDecoderStream
 global	%Global%	TextEncoder
 global	%Global%	TextEncoderStream
 global	%Global%	TransformStream
+global	%Global%	TransformStreamDefaultController
 global	%Global%	TypeError
 global	%Global%	URIError
 global	%Global%	URL
@@ -1041,6 +1059,8 @@ global	%Global%	WeakSet
 global	%Global%	WebAssembly
 global	%Global%	WebSocket
 global	%Global%	WritableStream
+global	%Global%	WritableStreamDefaultController
+global	%Global%	WritableStreamDefaultWriter
 global	%Global%	atob
 global	%Global%	btoa
 global	%Global%	clearImmediate
@@ -1236,6 +1256,7 @@ native	%Global%	TextDecoderStream	TextDecoderStream
 native	%Global%	TextEncoder	TextEncoder
 native	%Global%	TextEncoderStream	TextEncoderStream
 native	%Global%	TransformStream	TransformStream
+native	%Global%	TransformStreamDefaultController	TransformStreamDefaultController
 native	%Global%	TypeError	TypeError
 native	%Global%	URIError	URIError
 native	%Global%	URL	URL
@@ -1250,6 +1271,8 @@ native	%Global%	WeakRef	WeakRef
 native	%Global%	WeakSet	WeakSet
 native	%Global%	WebSocket	WebSocket
 native	%Global%	WritableStream	WritableStream
+native	%Global%	WritableStreamDefaultController	WritableStreamDefaultController
+native	%Global%	WritableStreamDefaultWriter	WritableStreamDefaultWriter
 native	%Global%	__defineGetter__	Object.prototype.__defineGetter__
 native	%Global%	__defineSetter__	Object.prototype.__defineSetter__
 native	%Global%	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -3511,6 +3534,25 @@ native	TransformStream	toLocaleString	Object.prototype.toLocaleString
 native	TransformStream	toString	Function.prototype.toString
 native	TransformStream	valueOf	Object.prototype.valueOf
 native	TransformStream.prototype	constructor	TransformStream
+native	TransformStreamDefaultController	@@hasInstance	Function.prototype["@@hasInstance"]
+native	TransformStreamDefaultController	__defineGetter__	Object.prototype.__defineGetter__
+native	TransformStreamDefaultController	__defineSetter__	Object.prototype.__defineSetter__
+native	TransformStreamDefaultController	__lookupGetter__	Object.prototype.__lookupGetter__
+native	TransformStreamDefaultController	__lookupSetter__	Object.prototype.__lookupSetter__
+native	TransformStreamDefaultController	apply	Function.prototype.apply
+native	TransformStreamDefaultController	bind	Function.prototype.bind
+native	TransformStreamDefaultController	call	Function.prototype.call
+native	TransformStreamDefaultController	constructor	Function
+native	TransformStreamDefaultController	hasOwnProperty	Object.prototype.hasOwnProperty
+native	TransformStreamDefaultController	isPrototypeOf	Object.prototype.isPrototypeOf
+native	TransformStreamDefaultController	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	TransformStreamDefaultController	toLocaleString	Object.prototype.toLocaleString
+native	TransformStreamDefaultController	toString	Function.prototype.toString
+native	TransformStreamDefaultController	valueOf	Object.prototype.valueOf
+native	TransformStreamDefaultController.prototype	constructor	TransformStreamDefaultController
+native	TransformStreamDefaultController.prototype	enqueue	TransformStreamDefaultController.prototype.enqueue
+native	TransformStreamDefaultController.prototype	error	TransformStreamDefaultController.prototype.error
+native	TransformStreamDefaultController.prototype	terminate	TransformStreamDefaultController.prototype.terminate
 native	TypeError	@@hasInstance	Function.prototype["@@hasInstance"]
 native	TypeError	__defineGetter__	Object.prototype.__defineGetter__
 native	TypeError	__defineSetter__	Object.prototype.__defineSetter__
@@ -3837,7 +3879,47 @@ native	WritableStream	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
 native	WritableStream	toLocaleString	Object.prototype.toLocaleString
 native	WritableStream	toString	Function.prototype.toString
 native	WritableStream	valueOf	Object.prototype.valueOf
+native	WritableStream.prototype	abort	WritableStream.prototype.abort
+native	WritableStream.prototype	close	WritableStream.prototype.close
 native	WritableStream.prototype	constructor	WritableStream
+native	WritableStream.prototype	getWriter	WritableStream.prototype.getWriter
+native	WritableStreamDefaultController	@@hasInstance	Function.prototype["@@hasInstance"]
+native	WritableStreamDefaultController	__defineGetter__	Object.prototype.__defineGetter__
+native	WritableStreamDefaultController	__defineSetter__	Object.prototype.__defineSetter__
+native	WritableStreamDefaultController	__lookupGetter__	Object.prototype.__lookupGetter__
+native	WritableStreamDefaultController	__lookupSetter__	Object.prototype.__lookupSetter__
+native	WritableStreamDefaultController	apply	Function.prototype.apply
+native	WritableStreamDefaultController	bind	Function.prototype.bind
+native	WritableStreamDefaultController	call	Function.prototype.call
+native	WritableStreamDefaultController	constructor	Function
+native	WritableStreamDefaultController	hasOwnProperty	Object.prototype.hasOwnProperty
+native	WritableStreamDefaultController	isPrototypeOf	Object.prototype.isPrototypeOf
+native	WritableStreamDefaultController	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	WritableStreamDefaultController	toLocaleString	Object.prototype.toLocaleString
+native	WritableStreamDefaultController	toString	Function.prototype.toString
+native	WritableStreamDefaultController	valueOf	Object.prototype.valueOf
+native	WritableStreamDefaultController.prototype	constructor	WritableStreamDefaultController
+native	WritableStreamDefaultController.prototype	error	WritableStreamDefaultController.prototype.error
+native	WritableStreamDefaultWriter	@@hasInstance	Function.prototype["@@hasInstance"]
+native	WritableStreamDefaultWriter	__defineGetter__	Object.prototype.__defineGetter__
+native	WritableStreamDefaultWriter	__defineSetter__	Object.prototype.__defineSetter__
+native	WritableStreamDefaultWriter	__lookupGetter__	Object.prototype.__lookupGetter__
+native	WritableStreamDefaultWriter	__lookupSetter__	Object.prototype.__lookupSetter__
+native	WritableStreamDefaultWriter	apply	Function.prototype.apply
+native	WritableStreamDefaultWriter	bind	Function.prototype.bind
+native	WritableStreamDefaultWriter	call	Function.prototype.call
+native	WritableStreamDefaultWriter	constructor	Function
+native	WritableStreamDefaultWriter	hasOwnProperty	Object.prototype.hasOwnProperty
+native	WritableStreamDefaultWriter	isPrototypeOf	Object.prototype.isPrototypeOf
+native	WritableStreamDefaultWriter	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	WritableStreamDefaultWriter	toLocaleString	Object.prototype.toLocaleString
+native	WritableStreamDefaultWriter	toString	Function.prototype.toString
+native	WritableStreamDefaultWriter	valueOf	Object.prototype.valueOf
+native	WritableStreamDefaultWriter.prototype	abort	WritableStreamDefaultWriter.prototype.abort
+native	WritableStreamDefaultWriter.prototype	close	WritableStreamDefaultWriter.prototype.close
+native	WritableStreamDefaultWriter.prototype	constructor	WritableStreamDefaultWriter
+native	WritableStreamDefaultWriter.prototype	releaseLock	WritableStreamDefaultWriter.prototype.releaseLock
+native	WritableStreamDefaultWriter.prototype	write	WritableStreamDefaultWriter.prototype.write
 native	console	Console	console.Console
 native	console	__defineGetter__	Object.prototype.__defineGetter__
 native	console	__defineSetter__	Object.prototype.__defineSetter__
@@ -10847,6 +10929,9 @@ ns	TextEncoderStream	prototype
 ns	TransformStream	length
 ns	TransformStream	name
 ns	TransformStream	prototype
+ns	TransformStreamDefaultController	length
+ns	TransformStreamDefaultController	name
+ns	TransformStreamDefaultController	prototype
 ns	TypeError	length
 ns	TypeError	name
 ns	TypeError	prototype
@@ -10919,6 +11004,12 @@ ns	WebSocket	prototype
 ns	WritableStream	length
 ns	WritableStream	name
 ns	WritableStream	prototype
+ns	WritableStreamDefaultController	length
+ns	WritableStreamDefaultController	name
+ns	WritableStreamDefaultController	prototype
+ns	WritableStreamDefaultWriter	length
+ns	WritableStreamDefaultWriter	name
+ns	WritableStreamDefaultWriter	prototype
 ns	console	Console
 ns	console	assert
 ns	console	clear
