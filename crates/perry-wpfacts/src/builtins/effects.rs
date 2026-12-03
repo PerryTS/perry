@@ -928,6 +928,37 @@ impl Run {
 
     /// Internal slot `k` of the called value: the field the declaration
     /// stores into (`stores(result -> islot(callee, watchers))`) and reads.
+    /// Rule CHAN: internal slot `s` (`islot(x, k)`, `x` not the callee)
+    /// handed to a callback the declaration calls. Such a slot is the
+    /// channel of the operation that runs the callback: the runtime calls
+    /// it only from that operation, after its store (a ReadableStream's
+    /// source `cancel` gets the reason `cancel(reason)` stored, perry-stdlib
+    /// streams/readable.rs `js_readable_stream_cancel_inner`; a
+    /// FinalizationRegistry's cleanup the held value `register` stored; a
+    /// stream's `size` the queue its birth made). So the callback gets what
+    /// the declarations store there, never an absent slot's `undefined`.
+    /// `None`: no internal slot of that form.
+    fn channel(&mut self, m: &mut Model, s: &RealmSlot) -> Option<NodeId> {
+        let [inner @ .., RealmSlotStep::Internal(k)] = &*s.steps else {
+            return None;
+        };
+        if s.root == RealmSlotRoot::Callee && inner.is_empty() {
+            return None;
+        }
+        let of = RealmSlot {
+            root: s.root,
+            steps: Cow::Owned(inner.to_vec()),
+        };
+        let base = self.node(m, &of)?;
+        let key = Key::Named(internal_atom(m, k));
+        let dst = m.node_l("native-channel");
+        if !m.chan_sabotage {
+            m.channel_reads.insert(dst);
+        }
+        m.cons(base, Cons::Load { key, dst });
+        Some(dst)
+    }
+
     fn callee_slot(&mut self, m: &mut Model, k: &str) -> NodeId {
         let f = self
             .callee
@@ -1713,8 +1744,15 @@ fn run_some(
                             Some((RealmOperand::Spread(s), init)) => (init, Some(s)),
                             _ => (&args[..], None),
                         };
-                        let mut args: Vec<NodeId> =
-                            args.iter().map(|a| run.operand(m, a)).collect();
+                        let mut args: Vec<NodeId> = args
+                            .iter()
+                            .map(|a| match a {
+                                RealmOperand::Slot(s) => run
+                                    .channel(m, s)
+                                    .unwrap_or_else(|| run.operand(m, a)),
+                                _ => run.operand(m, a),
+                            })
+                            .collect();
                         let mut spread = Vec::new();
                         if let Some(s) = last {
                             run.spread_into(m, s, &mut args, &mut spread);
@@ -1746,8 +1784,16 @@ fn run_some(
                 let [inner @ .., st] = &*dst.steps else {
                     unreachable!("the guard matched a key step")
                 };
-                let Some(value) = run.node(m, src) else {
-                    continue;
+                // A built-in given fewer arguments than it reads behaves as
+                // if each missing one were `undefined` (ECMA-262 18,
+                // ECMAScript Standard Built-in Objects): `s.cancel()` stores
+                // `undefined` as the cancel reason.
+                let value = match run.node(m, src) {
+                    Some(v) => v,
+                    None if src.steps.is_empty() && matches!(src.root, RealmSlotRoot::Arg(_)) => {
+                        run.operand(m, &RealmOperand::Slot(src.clone()))
+                    }
+                    None => continue,
                 };
                 if let (RealmSlotRoot::Callee, [], RealmSlotStep::Internal(k)) =
                     (dst.root, inner, st)
