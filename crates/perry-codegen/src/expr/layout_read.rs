@@ -1086,7 +1086,7 @@ pub(crate) fn begin_store(
 fn family_stores_enabled(ctx: &FnCtx<'_>) -> bool {
     !(crate::target_layout::target_is_ilp32(ctx.target_triple)
         || ctx.target_triple.contains("wasm")
-        || !crate::layout_desc::layouts_enabled("executable", ctx.target_triple))
+        || !crate::layout_desc::layouts_enabled(true, ctx.target_triple))
 }
 
 /// One store of a family constructor's run (object model step 2c): `ok` (an
