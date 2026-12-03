@@ -106,14 +106,26 @@ pub(crate) fn call_fn_value(fn_value: f64, this_arg: f64, args: &[f64]) -> f64 {
     }
 }
 
+/// `traceSync(fn, context, thisArg, ...args)` and `tracePromise(fn, context,
+/// thisArg, ...args)` take a synthetic-arguments rest array: `fn`, `context`,
+/// `thisArg`, then every argument `fn` is called with (Node's
+/// `ReflectApply(fn, thisArg, args)`).
+fn trace_operands(all_args: f64) -> (f64, f64, f64, Vec<f64>) {
+    let all = unbox_arg_array(all_args);
+    let undef = undefined();
+    let fn_value = all.first().copied().unwrap_or(undef);
+    let context = all.get(1).copied().unwrap_or(undef);
+    let this_arg = all.get(2).copied().unwrap_or(undef);
+    let args = all.get(3..).map(<[f64]>::to_vec).unwrap_or_default();
+    (fn_value, context, this_arg, args)
+}
+
 pub(crate) extern "C" fn diag_trace_sync(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
-    fn_value: f64,
-    context: f64,
-    this_arg: f64,
-    arg: f64,
+    all_args: f64,
 ) -> f64 {
+    let (fn_value, context, this_arg, args) = trace_operands(all_args);
     let events = DIAG_TRACES.with(|m| {
         m.borrow()
             .get(&method_id(closure))
@@ -127,10 +139,10 @@ pub(crate) extern "C" fn diag_trace_sync(
             .unwrap_or(false)
     });
     if !active {
-        return call_fn_value(fn_value, this_arg, &[arg]);
+        return call_fn_value(fn_value, this_arg, &args);
     }
     publish_channel(events[0], context);
-    match catch_js(|| call_fn_value(fn_value, this_arg, &[arg])) {
+    match catch_js(|| call_fn_value(fn_value, this_arg, &args)) {
         Ok(result) => {
             set_field_value(
                 crate::value::js_nanbox_get_pointer(context) as *mut ObjectHeader,
@@ -156,18 +168,28 @@ pub(crate) extern "C" fn diag_trace_sync(
 pub(crate) extern "C" fn diag_trace_promise(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
-    fn_value: f64,
-    context: f64,
-    this_arg: f64,
+    all_args: f64,
 ) -> f64 {
+    let (fn_value, context, this_arg, args) = trace_operands(all_args);
     let events = DIAG_TRACES.with(|m| {
         m.borrow()
             .get(&method_id(closure))
             .map(|t| t.events)
             .unwrap_or([0; 5])
     });
+    let active = DIAG_TRACES.with(|m| {
+        m.borrow()
+            .get(&method_id(closure))
+            .map(|t| get_field_value(t.obj, "hasSubscribers").to_bits() == TAG_TRUE)
+            .unwrap_or(false)
+    });
+    if !active {
+        // Node: `if (!this.hasSubscribers) return ReflectApply(fn, thisArg,
+        // args)`: no event, the context untouched.
+        return call_fn_value(fn_value, this_arg, &args);
+    }
     publish_channel(events[0], context);
-    let result = call_fn_value(fn_value, this_arg, &[]);
+    let result = call_fn_value(fn_value, this_arg, &args);
     let result_ptr = crate::value::js_nanbox_get_pointer(result) as *mut crate::promise::Promise;
     if !result_ptr.is_null()
         && (result.to_bits() & crate::value::TAG_MASK) == crate::value::POINTER_TAG
