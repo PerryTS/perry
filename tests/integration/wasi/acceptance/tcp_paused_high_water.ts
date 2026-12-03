@@ -11,23 +11,27 @@ const server = net.createServer(peer => {
 server.listen(0, "127.0.0.1", () => {
   const receiver = net.createServer(peer => {
     peer.pause();
-    peer.on("readable", () => {});
-    setTimeout(() => {
-      console.log("held", peer.readableLength > 0, peer.readableLength < SIZE);
-      peer.removeAllListeners("readable");
-      let total = 0;
-      let wrong = 0;
-      peer.on("data", data => {
-        for (let i = 0; i < data.length; i++) if (data[i] !== (total + i) % 251) wrong++;
-        total += data.length;
-      });
-      peer.on("end", () => {
-        console.log("received", total, wrong);
-        receiver.close();
-        server.close();
-      });
-      peer.resume();
-    }, 100);
+    let observing = false;
+    peer.on("readable", () => {
+      if (observing) return;
+      observing = true;
+      setTimeout(() => {
+        console.log("held", peer.readableLength > 0, peer.readableLength < SIZE);
+        peer.removeAllListeners("readable");
+        let total = 0;
+        let wrong = 0;
+        peer.on("data", data => {
+          for (let i = 0; i < data.length; i++) if (data[i] !== (total + i) % 251) wrong++;
+          total += data.length;
+        });
+        peer.on("end", () => {
+          console.log("received", total, wrong);
+          receiver.close();
+          server.close();
+        });
+        peer.resume();
+      }, 100);
+    });
   });
   receiver.listen(0, "127.0.0.1", () => {
     const client = net.connect((receiver.address() as net.AddressInfo).port, "127.0.0.1");

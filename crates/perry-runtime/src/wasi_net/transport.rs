@@ -279,6 +279,9 @@ unsafe fn attempt_next_address(link: OwnerLink) {
         // not reach (Node's `kReinitializeHandle`).
         let reinitialize = multi && plan.attempt.is_some();
         plan.attempt = Some(addr);
+        if reinitialize {
+            core.referenced = true;
+        }
         if multi {
             emit_attempt(route, link, sink::NET_ATTEMPT_START, addr, None);
             if !plan_is(link, incarnation) {
@@ -288,9 +291,6 @@ unsafe fn attempt_next_address(link: OwnerLink) {
         let Some(core) = current(link) else {
             return;
         };
-        if reinitialize {
-            core.referenced = true;
-        }
         let submitted = connect_addr(core, link, addr, nodelay);
         let (Some(plan), id) = (core.plan.as_deref_mut(), core.id) else {
             return;
