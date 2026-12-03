@@ -266,6 +266,37 @@ impl Model {
                         _ if builtins::global_object(self, t) && !self.unit_mode => {
                             self.virt_revoke(t, Some(key));
                         }
+                        // A NAMED key on a builtin namespace object
+                        // (`console`, `Math`: an ordinary object of the
+                        // realm) creates or replaces that one own property
+                        // (20.1.2.4 -> 7.3.8 -> 10.1.6.3) and writes no other
+                        // key (rule D1; React's `disableLogs`:
+                        // `Object.defineProperties(console, { log: props })`).
+                        // A data descriptor's value is the named store
+                        // `define_by_data` emits beside this definition,
+                        // which records it as the key's written value
+                        // (`note_native_data_write`); an accessor's get / set
+                        // are installed under the key by `Cons::Accessor`,
+                        // recorded here as that one key written by a value
+                        // the solver does not name. A define the realm
+                        // refuses (a non-configurable key: TypeError) writes
+                        // nothing: the recorded write is a superset.
+                        TokKind::Builtin(_)
+                            if !self.unit_mode
+                                && !crate::solve::numeric_key(&self.atoms[key as usize]) =>
+                        {
+                            if !data {
+                                builtins::note_native_write(
+                                    self,
+                                    t,
+                                    Some(Key::Named(key)),
+                                    "E5 Object.defineProperty",
+                                );
+                            }
+                            self.enum_lost_widen(t);
+                            self.virt_revoke(t, Some(key));
+                            self.reshape(Some(key));
+                        }
                         // A descriptor under this NAMED key writes that key
                         // alone (rules D1, D3): HARD, no unknown write of any
                         // field (`mark_hard_as`).

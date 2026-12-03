@@ -513,6 +513,22 @@ impl Model {
                 return;
             }
         }
+        // A `Function.prototype` method on a primitive `this` (never
+        // callable) calls nothing and hands nothing on: `apply` / `bind` /
+        // `call` / `toString` throw a TypeError before they read an argument
+        // (ECMA-262 20.2.3.1-3, 20.2.3.5; perry-runtime native_call_method/
+        // common_methods.rs `dispatch_function_proto_method` ->
+        // `throw_fn_proto_not_callable`, array_error.rs
+        // `function_prototype_to_string_thunk` -> `throw_object_type_error`);
+        // `@@hasInstance` is OrdinaryHasInstance, `false` for a non-callable
+        // C (7.3.21 step 1; instanceof.rs `ordinary_has_instance`).
+        if fam == Family::Function {
+            if &*name == "@@hasInstance" {
+                let ret = self.calls[call as usize].ret;
+                self.add_prim(ret, prim::FALSE);
+            }
+            return;
+        }
         if builtins::native_prims(fam) == 0 {
             // A generic `Array.prototype` method ToObject's its `this`
             // (ECMA-262 23.1.3, 7.1.18): a string, number, boolean, symbol
