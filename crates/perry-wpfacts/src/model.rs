@@ -1311,13 +1311,28 @@ pub enum Protocol {
     /// [[Get]] of every own value (own getters run), each serialized in
     /// turn; it calls nothing else (a function or a Proxy throws).
     Clone,
-    /// A runtime helper that reflects over the value or mixes protocols:
-    /// any key, and a function may be called back with anything.
+    /// A runtime helper that reflects over the value or mixes protocols
+    /// (a builtin method's argument, a typed-array source, a native
+    /// parent constructor's argument): runtime code, which looks up by name
+    /// only the keys some runtime protocol names (`runtime_keys`: the
+    /// runtime spells every name it looks up, 11-24 decision), and a
+    /// function handed to it may be called back with anything.
     Any,
+    /// The value is handed to PROGRAM code the model does not run at this
+    /// touch (the receiver of an accessor found on an unknown holder): that
+    /// code may look up and call any key on it, and a function may be
+    /// called back with anything. Where the model runs the code it is
+    /// handed to, the touch is `Any`: a `Reflect.get` receiver (the getters
+    /// and the Proxy get trap run with it as `this`/Receiver:
+    /// `Cons::SuperFrom`), a `JSON.stringify` replacer or space (the runtime
+    /// calls the replacer, which the touch itself models: a function is
+    /// called back with anything, `json_replacer_calls`; a replacer list is
+    /// read, its items ToString-ed).
+    Callback,
 }
 
 impl Protocol {
-    pub const ALL: [Protocol; 17] = [
+    pub const ALL: [Protocol; 18] = [
         Protocol::ToPrimitive,
         Protocol::Iterate,
         Protocol::IterNext,
@@ -1335,6 +1350,7 @@ impl Protocol {
         Protocol::ShallowInspect,
         Protocol::Clone,
         Protocol::Any,
+        Protocol::Callback,
     ];
 
     /// Every key a protocol the runtime runs on a value looks up and calls,
@@ -1379,7 +1395,7 @@ impl Protocol {
             | Protocol::OwnKeys
             | Protocol::InspectTarget(_)
             | Protocol::Clone => &[],
-            Protocol::Any => return None,
+            Protocol::Any | Protocol::Callback => return None,
         })
     }
 
@@ -1464,7 +1480,8 @@ impl Protocol {
             | Protocol::AsyncIterNext
             | Protocol::AsyncIterResult
             | Protocol::BufferFrom
-            | Protocol::Any => MARK_TOUCH,
+            | Protocol::Any
+            | Protocol::Callback => MARK_TOUCH,
         }
     }
 
@@ -1495,6 +1512,7 @@ impl Protocol {
             Protocol::InspectShown(at) => Some(Protocol::InspectShown(at)),
             Protocol::ShallowInspect => Some(Protocol::ShallowInspect),
             Protocol::Any => Some(Protocol::Any),
+            Protocol::Callback => Some(Protocol::Callback),
             Protocol::ToPrimitive
             | Protocol::IterResult
             | Protocol::AsyncIterResult
@@ -1540,6 +1558,7 @@ impl Protocol {
             Protocol::ShallowInspect => "shallowinspect",
             Protocol::Clone => "clone",
             Protocol::Any => "any",
+            Protocol::Callback => "callback",
         }
     }
 }
