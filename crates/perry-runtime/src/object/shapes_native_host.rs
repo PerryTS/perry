@@ -32,8 +32,9 @@ pub(crate) unsafe fn transition_object_shape_to_native_host(
         current.proto_id,
         receiver_facts_of_current(obj, &current),
     ));
-    let obj = root.get_raw_mut_ptr::<crate::object::ObjectHeader>();
-    stamp_object_shape_id_with_carrier_note(obj, id);
-    debug_assert_object_shape_parity(obj);
+    root.with_mut_ptr(|obj| {
+        stamp_object_shape_id_with_carrier_note(obj, id);
+        debug_assert_object_shape_parity(obj);
+    });
     id
 }

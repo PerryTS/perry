@@ -91,8 +91,7 @@ pub(crate) fn family(value: f64) -> Option<u32> {
     let raw = (value.to_bits() & POINTER_MASK) as usize;
     let header = crate::gc::host_header(raw)?;
     let header = unsafe { header.as_ref() };
-    if (header.size as usize)
-        < crate::gc::GC_HEADER_SIZE + std::mem::size_of::<crate::buffer::BufferHeader>()
+    if !crate::buffer::header::byte_cell_is_owned(raw, header.obj_type)
         || header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
     {
         return None;
@@ -464,20 +463,22 @@ pub extern "C" fn perry_host_binary_constructor_new_v1(
             _ => Identity::TypedArray,
         };
         let raw = scope.root_raw_mut_ptr(global_this_tables::alloc_builtin_constructor(identity));
-        crate::closure::closure_set_static_prototype(
-            raw.get_raw_mut_ptr::<ClosureHeader>() as usize,
-            parent.get_nanbox_u64(),
-        );
-        let ctor = scope.root_nanbox_f64(boxed(raw.get_raw_mut_ptr::<ClosureHeader>() as usize));
-        crate::object::native_module::set_bound_native_closure_metadata(
-            raw.get_raw_mut_ptr(),
-            identity.name(),
-            match kind {
-                2 => 0,
-                1 => 3,
-                _ => 1,
-            },
-        );
+        raw.with_mut_ptr::<ClosureHeader, _>(|p| {
+            crate::closure::closure_set_static_prototype(p as usize, parent.get_nanbox_u64())
+        });
+        let ctor =
+            scope.root_nanbox_f64(raw.with_mut_ptr::<ClosureHeader, _>(|p| boxed(p as usize)));
+        raw.with_mut_ptr(|p| {
+            crate::object::native_module::set_bound_native_closure_metadata(
+                p,
+                identity.name(),
+                match kind {
+                    2 => 0,
+                    1 => 3,
+                    _ => 1,
+                },
+            )
+        });
         define_data(
             ctor.get_nanbox_u64(),
             "name",

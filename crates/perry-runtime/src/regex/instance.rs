@@ -132,7 +132,7 @@ fn initialize_native(
     data: &crate::gc::RuntimeHandle<'_>,
     prototype: f64,
 ) -> *mut RegExpHeader {
-    let receiver = prepare_shape_for(receiver.get_raw_mut_ptr(), prototype, false);
+    let receiver = receiver.with_mut_ptr(|receiver| prepare_shape_for(receiver, prototype, false));
     unsafe {
         crate::object::store_object_field_slot_layout_deferred(
             receiver,
