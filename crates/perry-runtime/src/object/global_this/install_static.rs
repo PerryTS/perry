@@ -475,7 +475,7 @@ pub(crate) fn install_builtin_constructor_statics(
             );
             s.method(
                 "prepareStackTrace",
-                crate::fn_info!(#[realm(Error.prepareStackTrace, constructible = true)] export crate::object::global_this::builtin_thunks::global_this_error_prepare_stack_trace_thunk, 2; with_declared(2)),
+                crate::fn_info!(#[realm(Error.prepareStackTrace, constructible = true, effects = { returns(prim(str)) })] export crate::object::global_this::builtin_thunks::global_this_error_prepare_stack_trace_thunk, 2; with_declared(2)),
                 2,
             );
             s.data(

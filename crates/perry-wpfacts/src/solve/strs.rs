@@ -165,9 +165,6 @@ impl Model {
         if atoms.is_empty() {
             return STRS_NONE;
         }
-        if self.finite_fallback && atoms.len() > 1 {
-            return STRS_ALL;
-        }
         if atoms.len() > STRS_K {
             return STRS_TOP;
         }
@@ -250,11 +247,18 @@ impl Model {
         if a == STRS_NONE {
             return b;
         }
-        // Singleton source spellings survive copying between slots. Joining
-        // distinct entries loses the spelling. The unrestricted element
-        // covers every name any represented string can supply.
+        // Finite fallback: two finite sets join to their union (below), a set
+        // of atoms the solve already holds, so the sets are subsets of that
+        // finite atom universe (DESIGN 2, key 7). Any other join is the
+        // unrestricted element, which covers every name any entry supplies.
         if self.finite_fallback {
-            return if a & !STRS_RUN == b & !STRS_RUN { a | b } else { STRS_ALL };
+            let (x, y) = (a & !STRS_RUN, b & !STRS_RUN);
+            if x == y {
+                return a | b;
+            }
+            if x < STRS_SET0 || y < STRS_SET0 {
+                return STRS_ALL;
+            }
         }
         if strs_unrestricted(a) || strs_unrestricted(b) {
             let other = if strs_unrestricted(a) { b } else { a };

@@ -1159,15 +1159,34 @@ impl Model {
             // A realm constructor whose declaration says what `new` does
             // (declared at the body its dispatch arm calls): the declaration
             // runs, as for a global constructor by name. Any value of it
-            // (`const S = inspector.Session; new S()`) is that constructor.
+            // (`const S = inspector.Session; new S()`, `const FR =
+            // global.FinalizationRegistry; new FR(cb)`) is that constructor:
+            // perry-runtime constructs a global constructor's value with the
+            // factory its by-name form calls (class_registry/construct/
+            // builtin.rs, builtin_alias_construct.rs).
             TokKind::BuiltinFn(Native::Member { identity, .. })
-                if !self.unit_mode && builtins::declared_construct(identity).is_some() =>
+                if !self.unit_mode && builtins::declared_super_construct(identity).is_some() =>
             {
-                let e = builtins::declared_construct(identity).expect("guarded");
+                let e = builtins::declared_super_construct(identity).expect("guarded");
                 self.diagnostic_callee(call, t);
                 self.with_native(call, |m, call| builtins::run_construct(m, e, call));
             }
             TokKind::Top | TokKind::BuiltinFn(_) => {
+                // The realm's own global constructor as a value
+                // (`new util.TextEncoder()`: node:util's export is the
+                // global's value): its [[Construct]] is the intrinsic's, the
+                // one `new TextEncoder()` runs (`construct_realm`).
+                if let TokKind::BuiltinFn(Native::Member { identity, holder: None }) =
+                    self.toks[t as usize]
+                {
+                    if !self.unit_mode && builtins::realm_global_constructor(identity) {
+                        self.diagnostic_callee(call, t);
+                        self.with_native(call, |m, call| {
+                            builtins::construct_realm(m, identity, call, false)
+                        });
+                        return;
+                    }
+                }
                 if t == TOP {
                     self.top_calls += 1;
                 }

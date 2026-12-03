@@ -1319,6 +1319,14 @@ fn namespace_any_read(m: &mut Model, t: Tok, key: Key) -> Option<NodeId> {
 
 /// `tok_load`'s rule for one destination.
 fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
+    // An internal slot (`effects::internal_atom`) is no property of a realm
+    // object: no declaration has it, so its realm read is nothing; the slot is
+    // an own field, read by `load_from` (as `family_load`).
+    if let Key::Named(a) = key {
+        if super::effects::is_internal_key(&m.atoms[a as usize]) {
+            return;
+        }
+    }
     if let TokKind::Builtin(BuiltinNs::Module(module)) = m.toks[t as usize] {
         let module = module.strip_prefix("node:").unwrap_or(module);
         for &(from, property, ctor_module, ctor_member, slot) in perry_realm_table::NAMESPACE_FORWARDS {
@@ -1350,13 +1358,13 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
         Key::Named(a) => Some(m.atoms[a as usize].clone()),
         Key::Any(_) => None,
     };
-    // PN150 what-if (env PERRY_PN150_INSPECT=1): the `[util.inspect.custom]`
-    // hook key on a node module object or `process` reads as INSPECT-REALM
-    // reads it on an undescribed namespace: absent (perry-runtime
-    // formatting.rs inspect_custom_hook: an own Symbol entry or a program
-    // class vtable slot; no realm object has either), opaque once written.
-    if pn150_inspect()
-        && !m.unit_mode
+    // PN150: the `[util.inspect.custom]` hook key on a node module object
+    // or `process` reads as INSPECT-REALM reads it on an undescribed
+    // namespace: absent (perry-runtime formatting.rs inspect_custom_hook: an
+    // own Symbol entry, which only a program store makes, or the vtable slot
+    // of a program class, which HIR lowering alone registers; no realm object
+    // has either), what the program stored once written.
+    if !m.unit_mode
         && name.as_deref() == Some(crate::model::INSPECT_CUSTOM_METHOD)
         && matches!(
             m.toks[t as usize],
@@ -1569,6 +1577,7 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             _ if pn151_ruleb_load(m, t, key, name.as_deref(), dst) => {}
             // REALMVAL: every member the `require` declaration gives has a
             // value side (RealmManifest::validate) that an arm above reads.
+            _ if require_function_member(m, t, key, name.as_deref(), dst) => {}
             _ if !m.unit_mode => unreachable!(
                 "REALMVAL: require member `{}` has no modelled value",
                 name.as_deref().unwrap_or("[computed]")
@@ -2317,11 +2326,6 @@ pub fn declared_setter_store(m: &mut Model, t: Tok, key: Key, src: NodeId) {
     }
 }
 
-fn pn150_inspect() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("PERRY_PN150_INSPECT").is_some_and(|v| v == "1"))
-}
-
 pub(crate) fn pn151_diag() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("PERRY_PN151_DIAG").is_some_and(|v| v == "1"))
@@ -2394,6 +2398,31 @@ fn pn151_ruleb_load(m: &mut Model, t: Tok, key: Key, name: Option<&str>, dst: No
 /// own String properties do not shadow the coercion and object-tag lookups. Resolve the
 /// protocol against that closure's declared prototype chain, and keep both
 /// own writes and prototype writes subscribed as the solve grows.
+/// Any other member of the `require` function (no realm entry, no native
+/// shape): the loader's require is a function object (perry-runtime
+/// `js_require` closure), so [[Get]] (ECMA-262 10.1.8.1) of a key it does
+/// not own reads its prototype %Function.prototype%: that chain's member,
+/// `undefined` where none has the key, the opaque member once written. A
+/// computed key reads the own members above it may spell and that chain.
+fn require_function_member(m: &mut Model, t: Tok, key: Key, name: Option<&str>, dst: NodeId) -> bool {
+    if m.unit_mode {
+        return false;
+    }
+    let Some(proto) = members::realm_entry("Function.prototype") else { return false };
+    match key {
+        Key::Named(a) => hostval_member(m, t, proto, a, name.expect("named"), true, dst),
+        Key::Any(_) => {
+            for n in ["cache", "extensions", "main", "resolve"] {
+                if m.key_may_name_str(key, n) {
+                    let a = m.atom(n);
+                    tok_read(m, t, Key::Named(a), dst);
+                }
+            }
+            hostval_load(m, t, "Function.prototype", key, None, dst)
+        }
+    }
+}
+
 fn require_coercion_member(m: &mut Model, t: Tok, key: Key, dst: NodeId) -> bool {
     let Key::Named(a) = key else { return false };
     if m.unit_mode {

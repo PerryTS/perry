@@ -364,6 +364,20 @@ unsafe fn uint8_alloc_like(source_addr: usize, len: usize) -> *mut crate::buffer
         .cast_mut()
 }
 
+/// `TypedArraySpeciesCreate` for a `Uint8Array`-branded buffer: `Some(C)` when
+/// the instance's `constructor[@@species]` names something other than the
+/// intrinsic `Uint8Array` (a subclass or a species override). Node `Buffer`s keep
+/// their same-brand allocation.
+unsafe fn uint8_custom_species(addr: usize) -> Option<f64> {
+    if !crate::buffer::is_uint8array_buffer(addr) {
+        return None;
+    }
+    match crate::typedarray::species::species_constructor(addr, crate::typedarray::KIND_UINT8) {
+        crate::typedarray::species::SpeciesChoice::Custom(c) => Some(c),
+        crate::typedarray::species::SpeciesChoice::Default => None,
+    }
+}
+
 unsafe fn uint8_copy_to_new(source_addr: usize) -> *mut crate::buffer::BufferHeader {
     let len = uint8_len(source_addr);
     let out = uint8_alloc_like(source_addr, len);
@@ -823,6 +837,23 @@ pub(crate) unsafe fn dispatch_uint8_buffer_method(
                 validate_callback(args),
                 arg_or_undefined(args, 1),
             );
+            if let Some(c) = uint8_custom_species(recv.live().0) {
+                let made = crate::typedarray::species::species_create_length(
+                    &crate::typedarray::species::SpeciesChoice::Custom(c),
+                    crate::typedarray::KIND_UINT8,
+                    len,
+                );
+                let made = scope.root_nanbox_f64(made);
+                for i in 0..len {
+                    let (addr, receiver) = recv.live();
+                    let mapped = cb.call(uint8_get(addr, i) as f64, i as f64, receiver);
+                    let out =
+                        crate::typedarray_props::typed_array_addr_from_value(made.get_nanbox_f64())
+                            .unwrap_or(0);
+                    crate::typedarray_props::species_result_store(out, i, mapped);
+                }
+                return Some(made.get_nanbox_f64());
+            }
             // `uint8_alloc_like` allocates, so the receiver read is
             // sequenced AFTER it.
             // Keep the fresh output live while the callback can run a full
@@ -852,6 +883,21 @@ pub(crate) unsafe fn dispatch_uint8_buffer_method(
                 if crate::value::js_is_truthy(keep) != 0 {
                     kept.push(value as u8);
                 }
+            }
+            if let Some(c) = uint8_custom_species(recv.live().0) {
+                let made = crate::typedarray::species::species_create_length(
+                    &crate::typedarray::species::SpeciesChoice::Custom(c),
+                    crate::typedarray::KIND_UINT8,
+                    kept.len(),
+                );
+                let made = scope.root_nanbox_f64(made);
+                for (i, value) in kept.into_iter().enumerate() {
+                    let out =
+                        crate::typedarray_props::typed_array_addr_from_value(made.get_nanbox_f64())
+                            .unwrap_or(0);
+                    crate::typedarray_props::species_result_store(out, i, value as f64);
+                }
+                return Some(made.get_nanbox_f64());
             }
             let out = uint8_alloc_like(recv.live().0, kept.len());
             for (i, value) in kept.into_iter().enumerate() {

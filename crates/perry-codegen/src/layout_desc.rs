@@ -317,14 +317,10 @@ pub(crate) fn atom(
     Some(name)
 }
 
-/// The colour record of a coloured key the realm declares as a global name.
-/// The runtime defines that spelling's atom itself (strong and outside the
-/// atom section: the global object's own key, `global_atoms`), so the link
-/// keeps the runtime's record and drops this program's coloured one, and the
-/// colour (mask bit, slot) would never reach the agent. This record has its
-/// own name and carries only the colour: it names the same image string, so
-/// the static seed adds no second atom for the text, and `@llvm.used` keeps
-/// it through the link.
+/// A separate record keeps the program's colour when the linker chooses
+/// the runtime's atom definition for a declared global or prototype key.
+/// Both records refer to the same spelling. The seed colours its canonical
+/// atom, and `@llvm.used` keeps the record through section collection.
 fn colour_record(llmod: &mut LlModule, strings: &mut StringPool, key: &str) {
     let Some((bit, slot)) = COLOURS.with(|c| c.borrow().get(key).copied()) else {
         return;
@@ -921,7 +917,9 @@ pub(crate) fn emit_module_layouts(
     if is_entry_module {
         for key in layouts.colored.keys() {
             let _ = atom(llmod, strings, &mut atoms, key);
-            if perry_abi::realm_global_position(key).is_some() {
+            if perry_abi::realm_global_position(key).is_some()
+                || perry_abi::realm_own_member_slot(key).is_some()
+            {
                 colour_record(llmod, strings, key);
             }
         }
