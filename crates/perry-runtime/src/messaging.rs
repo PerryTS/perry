@@ -359,6 +359,9 @@ extern "C" fn runtime_ports_active() -> i32 {
     })
 }
 extern "C" fn pump_runtime_ports() -> i32 {
+    if !crate::timer::timers_phase_has_run() {
+        return 0;
+    }
     let addresses = with_port_states(|map| {
         map.iter()
             .filter_map(|(&address, state)| {

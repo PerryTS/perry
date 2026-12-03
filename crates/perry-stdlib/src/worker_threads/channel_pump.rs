@@ -182,6 +182,12 @@ fn process_message_ports(active: &mut Option<(u64, super::port_transport::Dispat
 /// Returns the number of messages/events dispatched (#3157).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_channels_process_pending() -> i32 {
+    // Node delivers port and broadcast messages in a loop iteration's poll
+    // phase and close events after it, so after that iteration's due timers:
+    // nothing before the loop's first timers phase.
+    if !perry_runtime::timer::timers_phase_has_run() {
+        return 0;
+    }
     super::message_port::observe_closed_ports();
     // Keep the lease outside the JS trap so a thrown callback also ends its drain.
     let mut active = None;
