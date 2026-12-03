@@ -9,8 +9,15 @@ fn string(text: &str) -> u64 {
     .bits()
 }
 
+fn short(text: &str) -> u64 {
+    JSValue::try_short_string(text.as_bytes()).expect("fits inline").bits()
+}
+
 fn text(bits: u64) -> String {
-    String::from_utf8(unsafe { string_bytes(bits) }.expect("a string")).unwrap()
+    crate::string::with_string_value_bytes(f64::from_bits(bits), |b| {
+        String::from_utf8(b.to_vec()).unwrap()
+    })
+    .expect("a string")
 }
 
 #[test]
@@ -80,6 +87,21 @@ fn error_parts_keep_kind_message_and_stack() {
     ));
     assert_eq!(text(name), "Error");
     assert_eq!(message, TAG_UNDEFINED);
+}
+
+#[test]
+fn error_parts_keep_an_inline_short_message_and_stack() {
+    let error = perry_host_structured_error_new_v1(short("Error"), short("hi"), short("x"));
+    let (mut name, mut message, mut stack) = (0, 0, 0);
+    assert!(perry_host_structured_error_parts_v1(
+        error,
+        &mut name,
+        &mut message,
+        &mut stack
+    ));
+    assert_eq!(text(name), "Error");
+    assert_eq!(text(message), "hi");
+    assert_eq!(text(stack), "x");
 }
 
 #[test]

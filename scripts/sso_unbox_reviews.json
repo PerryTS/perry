@@ -452,6 +452,22 @@
       "claim": "Re-audited 2026-12-03: append casts the result of host_string_intrinsics::to_string, which returns js_nanbox_string of the js_string_coerce heap header, so an inline string is already materialized before the cast. Re-audited: the key argument now nanboxes the key pointer inside key.with_const_ptr; append's cast is unchanged.",
       "rule": "mask-cast",
       "support_files": []
+    },
+    {
+      "path": "crates/perry-runtime/src/object/host_structured_clone.rs",
+      "function": "host_owned",
+      "body_sha256": "0dac29c010c23ddae7821fc7c39c41202bc234869902f493ecc4db46d72f1d55",
+      "claim": "Reviewed 2026-12-03: only a heap string can lack a RuntimeHeap owner and need a managed copy. An inline short string is an immediate with no payload to own, so it returns unchanged with every other value; the cast runs only on bits tagged exactly STRING_TAG.",
+      "rule": "heap-tag-only",
+      "support_files": []
+    },
+    {
+      "path": "crates/perry-runtime/src/object/host_structured_clone.rs",
+      "function": "host_owned",
+      "body_sha256": "0dac29c010c23ddae7821fc7c39c41202bc234869902f493ecc4db46d72f1d55",
+      "claim": "Reviewed 2026-12-03: only a heap string can lack a RuntimeHeap owner and need a managed copy. An inline short string is an immediate with no payload to own, so it returns unchanged with every other value; the cast runs only on bits tagged exactly STRING_TAG.",
+      "rule": "mask-cast",
+      "support_files": []
     }
   ],
   "support_files": {
