@@ -1055,12 +1055,7 @@ impl Model {
                 }
             }
         }
-        for k in [
-            crate::model::WK_TO_PRIMITIVE,
-            "toString",
-            "valueOf",
-            crate::model::WK_TO_STRING_TAG,
-        ] {
+        for k in OBJECT_TAG_KEYS {
             let a = self.atom(k);
             if crate::builtins::native_written(self, op, a) {
                 return None;
@@ -1076,12 +1071,7 @@ impl Model {
             return;
         }
         let recv = self.node_l("objtag-recv");
-        for (i, k) in [
-            crate::model::WK_TO_PRIMITIVE,
-            "toString",
-            "valueOf",
-            crate::model::WK_TO_STRING_TAG,
-        ]
+        for (i, k) in OBJECT_TAG_KEYS
         .into_iter()
         .enumerate()
         {

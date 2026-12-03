@@ -86,7 +86,7 @@ fn proxy(m: &mut Model, handler: Tok) -> (u32, Tok, Tok) {
         handler: h,
         ops: Default::default(),
         callable: false,
-        calls: Vec::new(),
+        on_callable: Vec::new(),
     });
     (p, m.tok(TokKind::Proxy(p)), tt)
 }
@@ -144,4 +144,110 @@ fn proxy_at_a_top_sink_still_escapes() {
         .ops
         .contains_key(&crate::solve::proxy::ProxyOp::Escape));
     assert!(m.is_escaped(tt), "the Proxy target escapes");
+}
+
+#[test]
+fn proxy_accessor_waits_for_callable_target_and_preserves_identity() {
+    let mut m = copy_solver_model();
+    let handler = m.tok(TokKind::ObjectProto);
+    let (p, px, holder_tok) = proxy(&mut m, handler);
+    let holder = m.node_l("accessor holder");
+    m.add_tok(holder, holder_tok);
+    let f = m.node_l("accessor function");
+    let key = m.atom("prop");
+    m.add_tok(f, px);
+    m.cons(f, Cons::Accessor { holder, key, setter: true });
+    m.solve();
+    assert!(m.accessors.get(&(holder_tok, key)).is_none(), "non-callable setter installed");
+    let callable = m.tok(TokKind::Builtin(crate::model::BuiltinNs::Object));
+    let target = m.proxies[p as usize].target;
+    m.add_tok(target, callable);
+    m.solve();
+    let (_, setters) = &m.accessors[&(holder_tok, key)];
+    assert!(setters.contains(&px), "late callable Proxy setter missing");
+    assert!(!setters.contains(&callable), "setter lost Proxy identity");
+}
+
+#[test]
+fn proxy_symbol_descriptor_replays_when_target_becomes_callable() {
+    use crate::model::{BuiltinNs, NO_NODE};
+    let mut m = copy_solver_model();
+    let handler = m.tok(TokKind::ObjectProto);
+    let (p, px, _) = proxy(&mut m, handler);
+    let g = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
+    let o = m.node_l("global holder");
+    m.add_tok(o, g);
+    let key = m.node_l("symbol key");
+    m.add_prim(key, prim::SYMBOL);
+    let get = m.node_l("get");
+    let set = m.node_l("set");
+    let value = m.node_l("value");
+    m.add_tok(set, px);
+    let reason = m.reason("define property");
+    let c = Cons::DefineAnyKey {
+        o, key, get, set, value, reason, site: u32::MAX, accessor: true, desc: NO_NODE,
+    };
+    for n in [o, key, get, set] {
+        m.cons(n, c);
+    }
+    m.solve();
+    assert!(m.symbol_descriptors.is_empty(), "non-callable setter installed");
+    let target = m.proxies[p as usize].target;
+    let callable = m.tok(TokKind::Builtin(BuiltinNs::Object));
+    m.add_tok(target, callable);
+    m.solve();
+    let global = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
+    let &(_, setters) = m.symbol_descriptors.get(&global).expect("late Symbol setter");
+    assert_eq!(m.nodes[setters as usize].pts.to_sorted(), vec![px]);
+}
+
+#[test]
+fn descriptor_follows_late_receiver_key_field_and_accessor() {
+    let mut m = copy_solver_model();
+    let (_, first) = arr(&mut m);
+    let (_, later) = arr(&mut m);
+    let (_, value) = arr(&mut m);
+    let o = m.node_l("receiver");
+    let k = m.node_l("key");
+    let fields = ["value", "get", "set"].map(|name| m.node_l(name));
+    m.cons(k, Cons::DescriptorKey { object: o, fields });
+    let a = m.atom("first");
+    let b = m.atom("later");
+    let strings = m.str_set(&[a]);
+    m.add_s(k, &[], prim::STR, strings);
+    m.add_tok(o, first);
+    m.solve();
+    let v = m.field(later, b);
+    m.add_tok(v, value);
+    m.add_tok(o, later);
+    m.solve();
+    assert!(!m.nodes[fields[0] as usize].pts.contains_tok(value));
+    let more = m.str_set(&[b]);
+    m.add_s(k, &[], prim::STR, more);
+    m.solve();
+    assert!(m.nodes[fields[0] as usize].pts.contains_tok(value));
+    let f = m.node_l("setter");
+    let setter = m.tok(TokKind::Builtin(crate::model::BuiltinNs::Object));
+    m.add_tok(f, setter);
+    m.cons(f, Cons::Accessor { holder: o, key: b, setter: true });
+    m.solve();
+    assert!(m.nodes[fields[2] as usize].pts.contains_tok(setter));
+}
+
+#[test]
+fn worker_descriptor_projects_only_matching_worker_births() {
+    use crate::model::{BuiltinNs, WK_TO_STRING_TAG};
+    for side in [false, true] {
+        let mut m = copy_solver_model();
+        m.worker_side = vec![false, side];
+        let global = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
+        let own = Key::Named(m.atom("self"));
+        let symbol = Key::Named(m.atom(WK_TO_STRING_TAG));
+        for (key, expected) in [(own, side), (symbol, false)] {
+            let dst = m.node_l("descriptor value");
+            crate::builtins::descriptor_birth_values(&mut m, global, key, dst);
+            m.solve();
+            assert_eq!(m.nodes[dst as usize].pts.contains_tok(global), expected);
+        }
+    }
 }

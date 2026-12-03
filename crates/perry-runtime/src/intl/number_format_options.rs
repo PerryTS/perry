@@ -100,8 +100,11 @@ pub(crate) fn configure_number_format(obj: *mut ObjectHeader, locale: &str, opti
     let unit = get_option_string(current_options.get_nanbox_f64(), "unit");
     if let Some(u) = &unit {
         if !is_well_formed_unit_identifier(u) {
+            #[cfg(not(feature = "intl-full-data"))]
+            throw_range_error(&format!("Value {u} out of range for Intl.NumberFormat options property unit"));
+            #[cfg(feature = "intl-full-data")]
             throw_range_error(&format!(
-                "Value {u} out of range for Intl.NumberFormat options property unit"
+                "Invalid unit argument for Intl.NumberFormat() '{u}'"
             ));
         }
         set_internal_field_from_raw_handle(&obj_handle, KEY_NF_UNIT, string_value(u));
@@ -119,7 +122,10 @@ pub(crate) fn configure_number_format(obj: *mut ObjectHeader, locale: &str, opti
     );
 
     if style == "unit" && unit.is_none() {
+        #[cfg(not(feature = "intl-full-data"))]
         throw_type_error("unit is required with unit style.");
+        #[cfg(feature = "intl-full-data")]
+        throw_type_error("Invalid unit argument for Intl.NumberFormat() ''");
     }
 
     // notation (read before the digit options per the spec order).

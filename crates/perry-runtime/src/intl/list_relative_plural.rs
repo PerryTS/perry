@@ -166,6 +166,10 @@ pub(crate) fn list_format_parts(
     list_type: &str,
     style: &str,
 ) -> Vec<(&'static str, String)> {
+    #[cfg(feature = "intl-full-data")]
+    if let Some(parts) = super::list_data::list_parts(locale, items, list_type, style) {
+        return parts;
+    }
     let (pair, middle, last) = list_separators(locale, list_type, style);
     let mut parts: Vec<(&'static str, String)> = Vec::new();
     let n = items.len();
@@ -460,6 +464,12 @@ pub(crate) fn rtf_parts(
     locale: &str,
     numbering_system: &str,
 ) -> Vec<(&'static str, String)> {
+    #[cfg(feature = "intl-full-data")]
+    if let Some(parts) =
+        super::relative_data::relative_parts(value, unit, numeric, style, locale, numbering_system)
+    {
+        return parts;
+    }
     let language = intl_language(locale);
     if language == "en" && numeric == "auto" {
         if let Some(word) = rtf_auto_word(value, unit, style) {
@@ -473,10 +483,20 @@ pub(crate) fn rtf_parts(
         resolved.use_grouping = "min2".to_string();
     }
     let number_parts = number_parts_from_resolved(&resolved, abs);
+    // The unit form follows the plural category of the number as rendered
+    // (CLDR rules on the formatted operands, as ICU's relative-time formatter
+    // selects it), not of the raw value.
+    let category = rendered_plural_category(locale, &number_parts).unwrap_or_else(|| {
+        if language == "pl" {
+            polish_plural(abs)
+        } else {
+            plural_select_en(abs, false)
+        }
+    });
     let unit_display = if language == "pl" {
-        polish_unit(unit, style, polish_plural(abs)).to_string()
+        polish_unit(unit, style, category).to_string()
     } else {
-        english_unit(unit, style, abs == 1.0)
+        english_unit(unit, style, category == "one")
     };
     let past = value.is_sign_negative();
     let mut parts: Vec<(&'static str, String)> = Vec::new();
@@ -508,6 +528,39 @@ pub(crate) fn rtf_parts(
         ));
     }
     parts
+}
+
+/// Cardinal plural category of a rendered number (`formatToParts` segments):
+/// the integer and fraction digits are reassembled into the decimal string the
+/// CLDR operands are read from. `None` without plural data.
+fn rendered_plural_category(locale: &str, parts: &[(&'static str, String)]) -> Option<&'static str> {
+    #[cfg(feature = "intl-full-data")]
+    {
+        let mut digits = String::new();
+        let mut fraction = String::new();
+        for (kind, value) in parts {
+            match *kind {
+                "integer" => digits.push_str(value),
+                "fraction" => fraction.push_str(value),
+                _ => {}
+            }
+        }
+        if !digits.chars().all(|c| c.is_ascii_digit())
+            || !fraction.chars().all(|c| c.is_ascii_digit())
+        {
+            return None;
+        }
+        if !fraction.is_empty() {
+            digits.push('.');
+            digits.push_str(&fraction);
+        }
+        super::plural_data::select(locale, false, &digits, 0)
+    }
+    #[cfg(not(feature = "intl-full-data"))]
+    {
+        let _ = (locale, parts);
+        None
+    }
 }
 
 /// Shared steps of `format`/`formatToParts`: `value = ? ToNumber(value)` (a
@@ -542,11 +595,19 @@ pub(crate) fn rtf_instance_parts_and_unit(
     }
     let unit_str = value_to_string(unit_arg);
     if !number.is_finite() {
+        #[cfg(not(feature = "intl-full-data"))]
         throw_range_error("Value need to be finite number for Intl.RelativeTimeFormat.format()");
+        #[cfg(feature = "intl-full-data")]
+        throw_range_error(
+            "Value need to be finite number for Intl.RelativeTimeFormat.prototype.format()",
+        );
     }
     let Some(unit) = rtf_singular_unit(&unit_str) else {
+        #[cfg(not(feature = "intl-full-data"))]
+        throw_range_error(&format!("Value {unit_str} out of range for Intl.RelativeTimeFormat.format() unit"));
+        #[cfg(feature = "intl-full-data")]
         throw_range_error(&format!(
-            "Value {unit_str} out of range for Intl.RelativeTimeFormat.format() unit"
+            "Invalid unit argument for Intl.RelativeTimeFormat.prototype.format() '{unit_str}'"
         ));
     };
     (
@@ -854,7 +915,17 @@ pub(crate) fn plural_select_en(n: f64, is_ordinal: bool) -> &'static str {
     }
 }
 
-pub(crate) fn plural_categories(locale: &str, is_ordinal: bool) -> &'static [&'static str] {
+/// `resolvedOptions().pluralCategories`: CLDR data when linked, else the
+/// built-in tables below.
+pub(crate) fn plural_categories(locale: &str, is_ordinal: bool) -> Vec<&'static str> {
+    #[cfg(feature = "intl-full-data")]
+    if let Some(categories) = super::plural_data::categories(locale, is_ordinal) {
+        return categories;
+    }
+    builtin_plural_categories(locale, is_ordinal).to_vec()
+}
+
+fn builtin_plural_categories(locale: &str, is_ordinal: bool) -> &'static [&'static str] {
     if is_ordinal {
         return if intl_language(locale) == "en" {
             &["one", "two", "few", "other"]
@@ -931,8 +1002,81 @@ pub(crate) fn plural_rules_select(obj: *const ObjectHeader, value: f64) -> f64 {
     let notation = get_string_field_from_raw_handle(&obj, KEY_PR_NOTATION)
         .unwrap_or_else(|| "standard".to_string());
     let n = crate::builtins::js_number_coerce(value.get_nanbox_f64());
+    #[cfg(feature = "intl-full-data")]
+    if n.is_finite() {
+        let (digits, exponent) = plural_operand_digits(&obj, n.abs(), &notation);
+        if let Some(category) = super::plural_data::select(&locale, is_ordinal, &digits, exponent) {
+            return string_value(category);
+        }
+    }
     let language = intl_language(&locale);
     string_value(plural_category(&language, is_ordinal, &notation, n))
+}
+
+/// ECMA-402 ResolvePlural's `FormatNumericToString` for the operands: `abs`
+/// rendered with the instance's digit options, plus the compact/scientific
+/// exponent (CLDR `c`/`e`) when the notation scales the value.
+#[cfg(feature = "intl-full-data")]
+use super::number_format::{
+    decimal_msd_exponent, round_to_fraction, round_to_significant, set_round_ctx, trim_fraction,
+};
+
+#[cfg(feature = "intl-full-data")]
+fn plural_operand_digits(
+    obj: &crate::gc::RuntimeHandle<'_>,
+    abs: f64,
+    notation: &str,
+) -> (String, u8) {
+    let num = |key: &str, default: f64| {
+        let raw = get_field_from_raw_handle(obj, key);
+        if JSValue::from_bits(raw.to_bits()).is_number() {
+            raw
+        } else {
+            default
+        }
+    };
+    let use_sig =
+        get_field_from_raw_handle(obj, KEY_PR_USE_SIG).to_bits() == crate::value::TAG_TRUE;
+    let (min_sig, max_sig) = (num(KEY_PR_MIN_SIG, 1.0) as u32, num(KEY_PR_MAX_SIG, 21.0) as u32);
+    let (min_frac, max_frac) = (
+        num(KEY_PR_MIN_FRAC, 0.0) as usize,
+        num(KEY_PR_MAX_FRAC, 3.0) as usize,
+    );
+    set_round_ctx("halfExpand", false);
+    let shortest = format!("{abs}");
+    let (int_part, frac_part) = shortest.split_once('.').unwrap_or((&shortest, ""));
+    let mut exponent = 0usize;
+    if notation != "standard" && abs >= 1.0 && !(notation == "compact" && abs < 1000.0) {
+        let msd = decimal_msd_exponent(int_part, frac_part).max(0) as usize;
+        exponent = match notation {
+            "scientific" => msd,
+            // Compact patterns step by thousands up to trillions.
+            "compact" => (msd / 3 * 3).min(12),
+            _ => msd / 3 * 3,
+        };
+    }
+    let split = int_part.len() - exponent.min(int_part.len());
+    let int_s = &int_part[..split];
+    let frac_s = format!("{}{}", &int_part[split..], frac_part);
+    let (i, f) = if notation == "compact" && !use_sig {
+        // Compact's default rounding: the more precise of zero fraction
+        // digits and two significant digits (roundingPriority morePrecision).
+        let (fi, _) = round_to_fraction(int_s, &frac_s, 0);
+        let (si, sf) = round_to_significant(int_s, &frac_s, 1, 2);
+        if sf.is_empty() {
+            (fi, String::new())
+        } else {
+            (si, sf)
+        }
+    } else if use_sig {
+        round_to_significant(int_s, &frac_s, min_sig, max_sig)
+    } else {
+        let (i, f) = round_to_fraction(int_s, &frac_s, max_frac);
+        (i, trim_fraction(&f, min_frac))
+    };
+    let i = if i.is_empty() { "0".to_string() } else { i };
+    let digits = if f.is_empty() { i } else { format!("{i}.{f}") };
+    (digits, exponent as u8)
 }
 
 #[cfg(test)]
@@ -970,7 +1114,7 @@ mod plural_category_tests {
                 for value in samples {
                     let category = plural_category(locale, is_ordinal, "standard", value);
                     assert!(
-                        plural_categories(locale, is_ordinal).contains(&category),
+                        builtin_plural_categories(locale, is_ordinal).contains(&category),
                         "{locale} ordinal={is_ordinal} value={value} returned {category}"
                     );
                 }
@@ -1014,11 +1158,11 @@ pub(crate) extern "C" fn plural_rules_select_range_thunk(
     start: f64,
     end: f64,
 ) -> f64 {
-    let _obj = this_intl_object(this, "selectRange", KIND_PLURAL_RULES);
-    plural_select_range(start, end)
+    let obj = this_intl_object(this, "selectRange", KIND_PLURAL_RULES);
+    plural_select_range(obj, start, end)
 }
 
-pub(crate) fn plural_select_range(start: f64, end: f64) -> f64 {
+pub(crate) fn plural_select_range(obj: *const ObjectHeader, start: f64, end: f64) -> f64 {
     // PluralRules.prototype.selectRange(start, end): a `undefined` endpoint is a
     // TypeError (step 3), evaluated *before* the `? ToNumber` coercions — and
     // ToNumber itself throws TypeError for a Symbol (selectRange/
@@ -1028,22 +1172,46 @@ pub(crate) fn plural_select_range(start: f64, end: f64) -> f64 {
     {
         throw_type_error("Intl.PluralRules.prototype.selectRange: start and end must be defined");
     }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    #[cfg(feature = "intl-full-data")]
+    let obj = scope.root_raw_const_ptr(obj);
+    let end = scope.root_nanbox_f64(end);
     let s = crate::builtins::js_number_coerce(start);
-    let e = crate::builtins::js_number_coerce(end);
+    let e = crate::builtins::js_number_coerce(end.get_nanbox_f64());
     if s.is_nan() || e.is_nan() {
         throw_range_error("Invalid values for Intl.PluralRules.selectRange()");
     }
-    // en range plural is "other" for all but trivial cases; report "other".
+    #[cfg(feature = "intl-full-data")]
+    if s.is_finite() && e.is_finite() {
+        let is_ordinal =
+            get_string_field_from_raw_handle(&obj, KEY_TYPE).as_deref() == Some("ordinal");
+        let locale = get_string_field_from_raw_handle(&obj, KEY_LOCALE)
+            .unwrap_or_else(|| "en-US".to_string());
+        let notation = get_string_field_from_raw_handle(&obj, KEY_PR_NOTATION)
+            .unwrap_or_else(|| "standard".to_string());
+        let (start_digits, _) = plural_operand_digits(&obj, s.abs(), &notation);
+        let (end_digits, _) = plural_operand_digits(&obj, e.abs(), &notation);
+        if let Some(category) =
+            super::plural_data::select_range(&locale, is_ordinal, &start_digits, &end_digits)
+        {
+            return string_value(category);
+        }
+    }
+    let _ = obj;
+    // Without plural range data: "other" (the English range rule).
     string_value("other")
 }
 
 pub(crate) fn plural_rules_resolved_options_object(obj: *const ObjectHeader) -> f64 {
     let out = js_object_alloc(0, 11);
-    set_field(
-        out,
-        "locale",
-        string_value(&get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string())),
-    );
+    let requested = get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
+    // Plural rules are CLDR data per language (with a few regional
+    // exceptions); report the locale the rules come from, as V8 does.
+    #[cfg(feature = "intl-full-data")]
+    let resolved = super::plural_data::resolved_locale(&requested);
+    #[cfg(not(feature = "intl-full-data"))]
+    let resolved = requested;
+    set_field(out, "locale", string_value(&resolved));
     let is_ordinal = get_string_field(obj, KEY_TYPE).as_deref() == Some("ordinal");
     set_field(
         out,

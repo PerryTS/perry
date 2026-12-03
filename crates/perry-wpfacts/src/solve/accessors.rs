@@ -535,6 +535,7 @@ impl Model {
     /// results leave through their contracts. An accessor installed on `t`
     /// later joins (`accessor_installed`).
     pub(crate) fn leave_walk(&mut self, t: Tok, dst: NodeId) {
+        self.symbol_access(t, t, Key::any(), ChainAct::Load(dst, self.thrown));
         let seen = self.leave_loads.insert(t, dst).is_some();
         if !self.needs_accessor_walk(Key::any()) {
             return;
@@ -611,13 +612,13 @@ impl Model {
                     .collect()
             })
             .unwrap_or_default();
-        for &(_, _, act) in &visits {
+        for &(_, query, act) in &visits {
             if let ChainAct::Lookup {
                 dst,
                 setter: wanted,
             } = act
             {
-                if wanted == setter {
+                if wanted == setter && (wildcard || self.key_may_name(query, key)) {
                     self.add_tok(dst, f);
                 }
             }

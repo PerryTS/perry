@@ -171,6 +171,7 @@ fn fresh(o: &RealmOperand) -> bool {
 fn runs_code(e: &RealmEffect) -> bool {
     match e {
         RealmEffect::Calls { .. }
+        | RealmEffect::UtilFormat(_)
         | RealmEffect::Coerce { .. }
         | RealmEffect::Reads(_)
         | RealmEffect::Stores { .. }
@@ -194,6 +195,7 @@ fn keeps(e: &RealmEffect) -> bool {
         RealmEffect::Returns(o) => fresh(o) || species(o),
         RealmEffect::Calls { args, this, .. } => species(this) || args.iter().any(species),
         RealmEffect::Reads(_)
+        | RealmEffect::UtilFormat(_)
         | RealmEffect::Coerce { .. }
         | RealmEffect::Identity(_)
         | RealmEffect::StoresBytes(_) => false,

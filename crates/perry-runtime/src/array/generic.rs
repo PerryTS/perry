@@ -475,8 +475,13 @@ fn object_get_property_chain(obj_ptr: usize, k: i64) -> f64 {
 /// dedicated trap path is not invoked twice.
 #[inline]
 fn real_array_uses_recorded_spec_path(arr: *const ArrayHeader) -> bool {
-    crate::object::prototype_chain::array_static_proto_recorded()
-        && unsafe { crate::array::array_custom_prototype(arr).is_some() }
+    #[cfg(feature = "native-host-objects")]
+    let recorded = unsafe { crate::array::array_object_flags_resolved(arr) }
+        & crate::gc::GC_ARRAY_CUSTOM_PROTO
+        != 0;
+    #[cfg(not(feature = "native-host-objects"))]
+    let recorded = crate::object::prototype_chain::array_static_proto_recorded();
+    recorded && unsafe { crate::array::array_custom_prototype(arr).is_some() }
 }
 
 /// `HasProperty(ToObject(recv), k)`.

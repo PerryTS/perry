@@ -5,6 +5,11 @@ use super::*;
 /// may defer it because the large-allocation counter must retain its meaning.
 #[inline(always)]
 pub fn arena_alloc(size: usize, align: usize) -> *mut u8 {
+    #[cfg(feature = "external-gc")]
+    assert!(
+        !crate::gc::host_active(),
+        "standalone arena operation under external GC"
+    );
     let raw = try_inline_bump(size, align);
     if !raw.is_null() {
         return raw;
@@ -312,6 +317,11 @@ pub(crate) fn arena_alloc_gc_promoted(
     obj_type: u8,
     pinned: bool,
 ) -> *mut u8 {
+    #[cfg(feature = "external-gc")]
+    assert!(
+        !crate::gc::host_active(),
+        "standalone arena operation under external GC"
+    );
     arena_alloc_gc_old_registered(size, align, obj_type, |header, total| {
         defer_promoted_old_object_page_registration(header, total, pinned)
     })
@@ -431,6 +441,11 @@ pub(crate) fn arena_alloc_gc_old_excluding_pages(
     obj_type: u8,
     excluded_pages: &crate::fast_hash::PtrHashSet<usize>,
 ) -> *mut u8 {
+    #[cfg(feature = "external-gc")]
+    assert!(
+        !crate::gc::host_active(),
+        "standalone arena operation under external GC"
+    );
     use crate::gc::{GcHeader, GC_FLAG_ARENA, GC_FLAG_TENURED, GC_HEADER_SIZE};
 
     let pad = align.max(8);
@@ -528,6 +543,11 @@ pub(crate) fn with_survivor_arena<R>(idx: usize, f: impl FnOnce(&Arena) -> R) ->
 /// Allocate into the inactive survivor semispace. The copying minor GC
 /// resets this space before use and flips it active after from-space reset.
 pub(crate) fn arena_alloc_gc_survivor(size: usize, align: usize, obj_type: u8) -> *mut u8 {
+    #[cfg(feature = "external-gc")]
+    assert!(
+        !crate::gc::host_active(),
+        "standalone arena operation under external GC"
+    );
     use crate::gc::{GcHeader, GC_FLAG_ARENA, GC_HEADER_SIZE};
 
     let total = gc_padded_total_size(size, align);

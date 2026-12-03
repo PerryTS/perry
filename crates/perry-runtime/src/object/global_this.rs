@@ -45,6 +45,8 @@ mod math_namespace;
 
 mod object_intrinsic;
 #[cfg(feature = "native-host-objects")]
+pub(crate) mod browser_constructor;
+#[cfg(feature = "native-host-objects")]
 pub(crate) mod host_array_intrinsics;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_binary_intrinsics;
@@ -54,6 +56,8 @@ pub(crate) mod host_collection_intrinsics;
 pub(crate) mod host_core_intrinsics;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_error_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_function_source;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_language_intrinsics;
 #[cfg(feature = "native-host-objects")]

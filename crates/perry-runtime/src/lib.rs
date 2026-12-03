@@ -205,6 +205,10 @@ pub mod module_require;
 pub mod native_abi;
 pub mod native_arena;
 pub mod native_handle;
+#[cfg(feature = "native-host-wasm")]
+pub(crate) mod native_wasm_v2;
+#[cfg(all(test, feature = "native-host-wasm"))]
+extern crate perry_wasm_host_native;
 pub mod native_payload;
 pub mod native_payload_abi;
 pub mod native_payload_buffer;
@@ -249,6 +253,8 @@ pub mod dyn_eval;
 pub use node_submodules::{
     js_zlib_resolve_level, js_zlib_validate_buffer_arg, js_zlib_validate_options,
 };
+#[cfg(feature = "external-gc")]
+pub mod frontend_module;
 pub mod object;
 pub mod os;
 pub mod path;
@@ -581,8 +587,7 @@ pub(crate) mod stdlib_pump {
         fn drop(&mut self) {
             // A landing pad may already have popped this level (its frame was
             // abandoned and a later system-unwinder cleanup runs this drop):
-            // then it must not pop an enclosing level a second time. This
-            // mirrors CallMethodDepthGuard.
+            // then it must not pop an enclosing level a second time.
             let popped = PUMP_DEPTH.with(|depth| {
                 let mut depth = depth.borrow_mut();
                 let popped = depth.len() > self.depth_before;

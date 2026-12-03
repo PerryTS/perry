@@ -1121,7 +1121,7 @@ pub(crate) unsafe fn js_error_has_builtin_own_property(error: *mut ErrorHeader, 
 
 /// A deleted builtin slot's payload is no longer a strong GC edge.
 #[cfg(feature = "native-host-objects")]
-unsafe fn forget_builtin_payload(error: *mut ErrorHeader, key: &str) {
+pub(crate) unsafe fn forget_builtin_payload(error: *mut ErrorHeader, key: &str) {
     let pointer_slot = match key {
         "message" => std::ptr::addr_of_mut!((*error).message) as usize,
         "errors" => std::ptr::addr_of_mut!((*error).errors) as usize,
@@ -1137,6 +1137,11 @@ unsafe fn forget_builtin_payload(error: *mut ErrorHeader, key: &str) {
         _ => return,
     };
     crate::gc::runtime_store_gc_heap_word_slot(error as usize, pointer_slot, 0);
+    if key == "stack" {
+        crate::gc::runtime_store_gc_heap_word_slot(
+            error as usize, std::ptr::addr_of_mut!((*error).frames) as usize, 0,
+        );
+    }
 }
 
 /// Clear an Error instance's spec-visible own-slot presence after a

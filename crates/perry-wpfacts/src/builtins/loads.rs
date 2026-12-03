@@ -73,6 +73,9 @@ pub(super) fn family_load(
     if super::effects::is_internal_key(&name) {
         return;
     }
+    if fam == Family::Iterator && super::collections::async_from_sync_member(m, t, &name, dst) {
+        return;
+    }
     if fam == Family::Opaque && member_native(m, fam, what, &name).is_none() {
         if buffer_member_absent(m, what, &name)
             || inherited_member_absent(what, &name)
@@ -796,6 +799,56 @@ pub(crate) fn declared_own_values(m: &mut Model, t: Tok, dst: NodeId) {
     }
 }
 
+/// Data properties present at birth, including non-enumerable properties.
+/// A declared accessor has no [[Value]]. Writes are joined by the field
+/// graph and the native-write subscriptions used for declared data.
+pub(crate) fn descriptor_birth_values(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
+    use perry_hir::realm_manifest::RealmOwnValue as V;
+    let global = super::global_object(m, t);
+    if global && !m.unit_mode {
+        super::native_protocol::global_descriptor_data(m, t, key, dst);
+        // The global token represents the global of every reachable realm.
+        // A Worker installs additional own data properties on that object.
+        if m.worker_side.iter().any(|&side| side) {
+            worker_descriptor_data(m, key, dst);
+        }
+    } else if global {
+        super::native_protocol::global_any_read_key(m, key, dst);
+    }
+    let entry = match &m.toks[t as usize] {
+        _ if global => members::realm_entry("%Global%"),
+        TokKind::ObjectProto => members::realm_entry("Object.prototype"),
+        TokKind::NativeProto(n, _) => members::realm_entry(&format!("{n}.prototype")),
+        TokKind::BuiltinFn(Native::Member { identity, .. }) => members::realm_entry(identity),
+        TokKind::Builtin(BuiltinNs::Module(name)) => members::realm_entry(name),
+        TokKind::Builtin(_) => m.native_shape(t).and_then(|s| members::realm_entry(s.name)),
+        _ => None,
+    };
+    if let Some(entry) = entry {
+        for p in entry.own {
+            let name = match (p.symbol, p.key.strip_prefix("@@")) {
+                (true, Some(symbol)) => format!("{WK_PREFIX}{symbol}"),
+                _ => p.key.to_owned(),
+            };
+            if !m.key_may_name_str(key, &name) || matches!(p.value, V::Accessor { .. }) {
+                continue;
+            }
+            let a = m.atom(&name);
+            if let Some(bits) = realm_prim(p) {
+                m.add_prim(dst, bits);
+                if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+                    opaque_member(m, dst);
+                }
+            } else {
+                tok_load(m, t, Key::Named(a), dst);
+                if matches!(m.toks[t as usize], TokKind::ObjectProto) {
+                    super::intrinsic_proto_own(m, Key::Named(a), dst);
+                }
+            }
+        }
+    }
+}
+
 /// The own members of `t`'s declaration (`declared_entry`) that reference a
 /// node module object: key, that object, and whether the key is enumerable.
 pub(crate) fn declared_own_module_members(
@@ -1498,6 +1551,7 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 m.add_tok(dst, bf);
             }
             _ if hostval_load(m, t, "require", key, name.as_deref(), dst) => {}
+            _ if require_coercion_member(m, t, key, dst) => {}
             _ if pn151_ruleb_load(m, t, key, name.as_deref(), dst) => {}
             // REALMVAL: every member the `require` declaration gives has a
             // value side (RealmManifest::validate) that an arm above reads.
@@ -2322,6 +2376,29 @@ fn pn151_ruleb_load(m: &mut Model, t: Tok, key: Key, name: Option<&str>, dst: No
     }
 }
 
+/// make_require returns the named_closure allocated for require_thunk. Its
+/// own String properties do not shadow the coercion and object-tag lookups. Resolve the
+/// protocol against that closure's declared prototype chain, and keep both
+/// own writes and prototype writes subscribed as the solve grows.
+fn require_coercion_member(m: &mut Model, t: Tok, key: Key, dst: NodeId) -> bool {
+    let Key::Named(a) = key else { return false };
+    if m.unit_mode {
+        return false;
+    }
+    let name = m.atoms[a as usize].clone();
+    if !crate::model::OBJECT_TAG_KEYS.contains(&name.as_str()) {
+        return false;
+    }
+    let Some(proto) = members::realm_entry("Function.prototype") else { return false };
+    if !hostval_member(m, t, proto, a, &name, true, dst) {
+        return false;
+    }
+    if !intrinsic_miss_on(m, Some(proto.name), a, NativeMiss::Load(dst)) {
+        opaque_member(m, dst);
+    }
+    true
+}
+
 /// HOSTVAL what-if (env PERRY_HOSTVAL=1): a member of a host object the
 /// runtime makes reads the value the runtime's realm declaration gives it
 /// (realm-v1.json, generated from the `realm_decl!` sites of the runtime
@@ -2467,6 +2544,25 @@ fn hostval_member(
 /// realm's global members (`%WorkerGlobal%.<name>`, perry-stdlib
 /// worker_threads/worker_surface.rs `install_web_worker_globals`).
 pub const WORKER_GLOBAL_PREFIX: &str = "%WorkerGlobal%.";
+
+/// The Worker surface is emitted as individual realm entries at the
+/// install_web_worker_globals birth. Reflecting an own key reads its
+/// declared value, including the alias back to the Worker global.
+fn worker_descriptor_data(m: &mut Model, key: Key, dst: NodeId) {
+    if let Key::Named(a) = key {
+        let name = m.atoms[a as usize].clone();
+        worker_global_member(m, &name, dst);
+        return;
+    }
+    let realm = crate::native_effects::realm();
+    let first = realm.partition_point(|entry| entry.name < WORKER_GLOBAL_PREFIX);
+    for entry in &realm[first..] {
+        let Some(name) = entry.name.strip_prefix(WORKER_GLOBAL_PREFIX) else { break };
+        if m.key_may_name_str(key, name) {
+            worker_global_member(m, name, dst);
+        }
+    }
+}
 
 /// S8 in a module a Worker may run: what the Worker global's own member
 /// `n` holds, beside [[Get]] on the main realm's global object (the caller's

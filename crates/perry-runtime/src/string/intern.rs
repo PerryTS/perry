@@ -41,6 +41,10 @@ crate::perry_thread_local! {
         std::cell::UnsafeCell::new(crate::zeroed_cache::new_zeroed_cache(INTERN_TABLE_SIZE));
 }
 
+#[path = "atom_entry.rs"]
+mod atom_entry;
+use atom_entry::AtomEntry;
+
 /// Residual canonical index for runtime-created static keys and unloadable
 /// output. Executable literals are linker-coalesced image objects and do not
 /// enter this index. Runtime atoms are pinned Longlived leaves, bounded by
@@ -52,13 +56,13 @@ crate::perry_thread_local! {
 pub(crate) struct AtomTable {
     /// Open addressing, linear probe, power-of-two capacity; `string_ptr == 0`
     /// is an empty slot. Entries are never removed.
-    slots: Vec<InternEntry>,
+    slots: Vec<AtomEntry>,
     len: usize,
     /// `slots`' buffer and `slots.len() - 1`, as the keyed probe reads them
     /// through the agent's directory (`shapes::agent_atoms`): null and 0
     /// until the first atom. Rewritten whenever `slots` is replaced
     /// ([`AtomTable::sync_probe`]).
-    probe_slots: *const InternEntry,
+    probe_slots: *const AtomEntry,
     probe_mask: usize,
 }
 
@@ -200,10 +204,7 @@ impl AtomTable {
             self.insert(hash, atom);
         } else {
             // GC_STORE_AUDIT(ROOT): Same weak metadata custody as static seeding's ordinary insert: the caller supplies an immutable non-moving agent atom; no GC allocation occurs between probing and installing it.
-            self.slots[vacant] = InternEntry {
-                hash,
-                string_ptr: atom as usize,
-            };
+            self.slots[vacant] = AtomEntry::new(hash, atom);
             self.len += 1;
         }
     }
@@ -214,11 +215,19 @@ impl AtomTable {
         if (self.len + 1) * 2 > self.slots.len() {
             self.resize((self.slots.len() * 2).max(256));
         }
-        self.place(InternEntry {
-            hash,
-            string_ptr: atom as usize,
-        });
+        self.place(AtomEntry::new(hash, atom));
         self.len += 1;
+    }
+
+    #[cfg(feature = "external-gc")]
+    fn root_promoted_program_atom(&mut self, atom: *const StringHeader) {
+        if let Some(entry) = self
+            .slots
+            .iter_mut()
+            .find(|e| e.string_ptr == atom as usize)
+        {
+            entry.native_program_root = true;
+        }
     }
 
     /// Room for `additional` more atoms without growing on the way.
@@ -236,10 +245,7 @@ impl AtomTable {
         let old = std::mem::replace(
             &mut self.slots,
             vec![
-                InternEntry {
-                    hash: 0,
-                    string_ptr: 0,
-                };
+                AtomEntry::default();
                 cap
             ],
         );
@@ -248,7 +254,7 @@ impl AtomTable {
 
     /// Re-place the live entries of `old` (the previous `slots`) into the
     /// fresh `slots`.
-    fn replace_from(&mut self, old: Vec<InternEntry>) {
+    fn replace_from(&mut self, old: Vec<AtomEntry>) {
         // A string's key word is `key_word_of_hash` of its text, and the
         // keyed probe takes an entry's home from that word alone.
         assert!(self.slots.len() as u64 <= 1 << 32);
@@ -258,7 +264,7 @@ impl AtomTable {
         self.sync_probe();
     }
 
-    fn place(&mut self, entry: InternEntry) {
+    fn place(&mut self, entry: AtomEntry) {
         let mask = self.slots.len() - 1;
         let mut i = Self::home(entry.hash, mask);
         while self.slots[i].string_ptr != 0 {
@@ -306,7 +312,7 @@ pub(crate) fn key_word_of_hash(hash: u64) -> u32 {
 /// its mask, from the agent's directory (one thread-pointer-relative load,
 /// no lazy thread-local). Null before the agent's first atom.
 #[inline(always)]
-unsafe fn agent_index(atoms: *const u8) -> (*const InternEntry, usize) {
+unsafe fn agent_index(atoms: *const u8) -> (*const AtomEntry, usize) {
     let t = atoms as *const AtomTable;
     if t.is_null() {
         return (std::ptr::null(), 0);
@@ -582,6 +588,14 @@ pub extern "C" fn js_string_pool_atom(
     let existing = atom_lookup(input, hash);
     if let Some(atom) = existing {
         if unsafe { (*atom).flags } & PROPERTY_ATOM != 0 {
+            #[cfg(feature = "external-gc")]
+            if crate::gc::host_owns_payload(atom as usize) && !unsafe { is_program_atom(atom) } {
+                unsafe { (*(atom as *mut StringHeader)).flags |= PROGRAM_ATOM };
+                ATOMS.with(|t| unsafe {
+                    let table = &mut *t.get();
+                    table.root_promoted_program_atom(atom);
+                });
+            }
             return atom as *mut StringHeader;
         }
     }
@@ -597,7 +611,7 @@ pub extern "C" fn js_string_pool_atom(
                 .find(|entry| entry.string_ptr == old as usize)
         }) {
             // GC_STORE_AUDIT(ROOT): Weak metadata custody, not a strong root: ATOMS is agent TLS. program_atom_image creates pinned long-lived image string, then replaces only weak metadata address. scan_property_atoms registered gc/mod.rs1028 repairs addresses ONLY in metadata rewrite phase; dead_owner.rs249/274 prunes before sweep.
-            Some(entry) => entry.string_ptr = atom as usize,
+            Some(entry) => entry.set_atom(atom),
             None => table.insert(hash, atom),
         }
     });
@@ -1108,7 +1122,7 @@ pub(crate) unsafe fn property_atom(key: *const StringHeader) -> *const StringHea
                     .find(|e| e.string_ptr == existing as usize)
                 {
                     // GC_STORE_AUDIT(ROOT): Weak metadata custody, not a strong root: ATOMS stores canonical PROPERTY_ATOM key as weak metadata, not a retention edge. gc/mod.rs1028 registers metadata-only address repair; dead_owner.rs249/274 prunes dead owners. Agent TLS bounds lifetime.
-                    entry.string_ptr = key as usize;
+                    entry.set_atom(key);
                     return key;
                 }
             }
@@ -1199,7 +1213,7 @@ unsafe fn mint_property_atom(
                 .find(|entry| entry.string_ptr == existing as usize)
             {
                 // GC_STORE_AUDIT(ROOT): Weak metadata custody, not a strong root: Fresh atom replaces equivalent plain-string entry in agent-local weak ATOMS. Repair occurs only after trace and dead entries are pruned before sweep (intern.rs893-920, gc/mod.rs1028, dead_owner.rs249/274).
-                entry.string_ptr = atom as usize;
+                entry.set_atom(atom);
                 return;
             }
         }
@@ -1259,6 +1273,12 @@ pub unsafe extern "C" fn js_string_register_property_atom(key: *const StringHead
                     return;
                 }
                 if (*existing).flags & PROPERTY_ATOM != 0 {
+                    #[cfg(feature = "external-gc")]
+                    if crate::gc::host_owns_payload(existing as usize) {
+                        (*(existing as *mut StringHeader)).flags |= PROGRAM_ATOM;
+                        table.root_promoted_program_atom(existing);
+                        return;
+                    }
                     debug_assert!(
                         !is_program_atom(existing),
                         "a program atom already owns {:?} at a different address",
@@ -1279,7 +1299,7 @@ pub unsafe extern "C" fn js_string_register_property_atom(key: *const StringHead
                     .find(|entry| entry.string_ptr == existing as usize)
                 {
                     // GC_STORE_AUDIT(ROOT): Weak metadata custody, not a strong root: Program-name seeding adopts immutable image atom only when existing canonical entry is not already a live data atom. Agent-local weak ATOMS participates in metadata repair and pre-sweep pruning, not marking.
-                    entry.string_ptr = key as usize;
+                    entry.set_atom(key);
                     return;
                 }
                 usize::MAX
@@ -1290,10 +1310,7 @@ pub unsafe extern "C" fn js_string_register_property_atom(key: *const StringHead
         // Growth invalidates the slot and uses the ordinary insertion path.
         if vacant != usize::MAX && (table.len + 1) * 2 <= table.slots.len() {
             // GC_STORE_AUDIT(ROOT): Same weak metadata custody as the ordinary insert: key is an immutable image atom; no GC allocation occurs between the probe and installing it.
-            table.slots[vacant] = InternEntry {
-                hash,
-                string_ptr: key as usize,
-            };
+            table.slots[vacant] = AtomEntry::new(hash, key);
             table.len += 1;
             return;
         }
@@ -1301,9 +1318,20 @@ pub unsafe extern "C" fn js_string_register_property_atom(key: *const StringHead
     });
 }
 
-/// This weak registry never emits roots in the mark or copy phase. Live atom
-/// addresses are repaired after tracing; dead entries are pruned before sweep.
+/// Dynamic names are weak metadata. Host program names keep their canonical
+/// address alive for aliases in the agent's immutable layout probes.
 pub(crate) fn scan_property_atoms(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
+    #[cfg(feature = "external-gc")]
+    if crate::gc::host_active() && !visitor.is_metadata_rewrite_phase() {
+        let _ = ATOMS.try_with(|t| unsafe {
+            for entry in &mut (*t.get()).slots {
+                if entry.native_program_root {
+                    visitor.visit_usize_slot(&mut entry.string_ptr);
+                }
+            }
+        });
+        return;
+    }
     if !visitor.is_metadata_rewrite_phase() {
         return;
     }
@@ -1330,9 +1358,10 @@ pub(crate) fn native_program_atom_directory_is_empty() -> bool {
 pub(crate) fn reset_native_program_atom_directory() {
     let _ = ATOMS.try_with(|t| unsafe {
         let table = &mut *t.get();
-        table.slots.fill(InternEntry { hash: 0, string_ptr: 0 });
+        table.slots.fill(AtomEntry::default());
         table.len = 0;
     });
+    crate::object::layout_probe::reset_native_atom_colours();
 }
 
 pub(crate) fn prune_property_atoms(is_dead: &dyn Fn(usize) -> bool) {
@@ -1343,6 +1372,8 @@ pub(crate) fn prune_property_atoms(is_dead: &dyn Fn(usize) -> bool) {
             if entry.string_ptr != 0 && is_dead(entry.string_ptr) {
                 // GC_STORE_AUDIT(POINTER_FREE): Weak atom pruning writes string_ptr=0 after is_dead; removes pointer rather than installing an edge.
                 entry.string_ptr = 0;
+                #[cfg(feature = "external-gc")]
+                { entry.native_program_root = false; }
                 table.len -= 1;
                 removed = true;
             }
@@ -1352,10 +1383,7 @@ pub(crate) fn prune_property_atoms(is_dead: &dyn Fn(usize) -> bool) {
             let old = std::mem::replace(
                 &mut table.slots,
                 vec![
-                    InternEntry {
-                        hash: 0,
-                        string_ptr: 0
-                    };
+                    AtomEntry::default();
                     capacity
                 ],
             );

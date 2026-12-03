@@ -12,6 +12,10 @@ mod birth;
 mod capture;
 #[path = "realm_capture_call.rs"]
 mod capture_call;
+#[path = "realm_stack.rs"]
+mod stack;
+pub use stack::compiler_table as stack_frame_table;
+
 #[path = "realm_colors.rs"]
 mod colors;
 #[path = "realm_derive.rs"]

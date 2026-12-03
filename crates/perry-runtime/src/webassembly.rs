@@ -672,6 +672,14 @@ static ENGINE: crate::object::WasmEngine = crate::object::WasmEngine {
 /// there is no engine to install, and the namespace keeps its graceful
 /// failures.
 pub(crate) fn install() {
+    #[cfg(feature = "native-host-wasm")]
+    if crate::gc::host_active() {
+        assert!(
+            crate::native_wasm_v2::factories::perry_host_wasm_native_install_v2(),
+            "native Wasm installation failed"
+        );
+        return;
+    }
     if !host::host_linked() {
         return;
     }

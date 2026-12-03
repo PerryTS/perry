@@ -272,7 +272,7 @@ extern "C" fn response(closure: *const ClosureHeader, _this: JsThis, response: f
         assert_eq!(result.reserved, 0);
         let result_value = scope.root_nanbox_u64(result.bits);
         if result.status == 1 {
-            crate::exception::js_throw(result_value.get_nanbox_f64())
+            crate::exception::throw_open(result_value.get_nanbox_f64())
         }
         assert_eq!(result.status, 0);
         let constructor = scope.root_nanbox_f64(prototype(values[0].get_nanbox_f64(), 113));

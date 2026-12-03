@@ -28,6 +28,8 @@ mod namespace_lookup;
 mod namespace_members;
 mod native_protocol;
 pub(crate) mod object_statics;
+mod stack;
+pub(crate) use stack::{capture_stack_on, stack_frame_result, stack_get, stack_hook_escape};
 mod promise_settle;
 mod proto_chain;
 mod realm_declared;
@@ -42,7 +44,7 @@ pub(crate) mod effects_for_tests {
 }
 
 pub(crate) use accessor_lookup::{
-    annexb_lookup, annexb_lookup_prim, is_realm_accessor, lookup_native_descriptor,
+    annexb_lookup, annexb_lookup_prim, is_realm_accessor, lookup_native_descriptor, lookup_own_native_descriptor,
     realm_accessor_call,
 };
 pub(crate) use call_effects::dynamic_code::function_ctor_runs_code;
@@ -194,3 +196,30 @@ pub use undeclared::{
 
 /// The template kind of an array iterator (`%ArrayIteratorPrototype%`).
 pub(crate) const ARRAY_ITERATOR_KIND: &str = members::ARRAY_ITERATOR;
+pub(crate) use gen_members::{is_protocol_identity, protocol_call, protocol_call_undefined_this};
+
+/// Is `identity` the realm member of a generator's protocol or a
+/// CreateAsyncFromSyncIterator wrapper's own closure, read as a value
+/// (`gen_members::load`, `collections::async_from_sync_member`)?
+pub(crate) fn is_protocol_native(identity: &str) -> bool {
+    is_protocol_identity(identity) || collections::ASYNC_FROM_SYNC_MEMBERS.contains(&identity)
+}
+
+/// A call of protocol native `identity` (`is_protocol_native`): a wrapper's
+/// closure steps its `holder`; a generator member runs per receiver `r`.
+pub(crate) fn protocol_native_call(
+    m: &mut Model,
+    identity: &str,
+    holder: Option<Tok>,
+    r: Option<Tok>,
+    call: CallId,
+) {
+    match (holder, r) {
+        (Some(h), _) => collections::async_from_sync_call(m, identity, h, call),
+        (None, Some(r)) => protocol_call(m, identity, r, call),
+        (None, None) => protocol_call_undefined_this(m, identity, call),
+    }
+}
+/// The template kind of a CreateAsyncFromSyncIterator wrapper
+/// (`%AsyncFromSyncIteratorPrototype%`).
+pub(crate) const ASYNC_FROM_SYNC_ITERATOR_KIND: &str = members::ASYNC_FROM_SYNC_ITERATOR;

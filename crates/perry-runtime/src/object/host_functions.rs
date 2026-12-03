@@ -128,12 +128,17 @@ pub extern "C" fn perry_host_function_is_native_intrinsic_v1(value: u64) -> bool
     {
         return true;
     }
+    #[cfg(feature = "native-host-wasm")]
+    if unsafe { crate::native_wasm_v2::authenticates(closure) } {
+        return true;
+    }
     if unsafe { (*closure).capture_count } != 0 {
         return false;
     }
-    if crate::closure::closure_info(closure)
-        .is_some_and(super::global_this::host_string_intrinsics::is_method_info)
-    {
+    if crate::closure::closure_info(closure).is_some_and(|info| {
+        std::ptr::eq(info, super::global_this::host_function_source::TO_STRING)
+            || super::global_this::host_string_intrinsics::is_method_info(info)
+    }) {
         return true;
     }
     #[cfg(feature = "regex-engine")]

@@ -3,6 +3,20 @@ use crate::{gc::RuntimeHandleScope, value::JSValue};
 pub(super) fn undefined() -> f64 {
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
+/// Private dense bags have no inherited entries. A missing slot represents
+/// undefined even when an Array prototype has a property at the same index.
+pub(super) unsafe fn private_slot(bag: *const crate::array::ArrayHeader, index: u32) -> f64 {
+    if bag.is_null() || index >= (*bag).length || index >= (*bag).capacity {
+        return undefined();
+    }
+    let bits = *crate::array::array_elements_ptr(bag).add(index as usize);
+    if bits == crate::value::TAG_HOLE {
+        undefined()
+    } else {
+        f64::from_bits(bits)
+    }
+}
+
 pub(super) fn text(value: &str) -> f64 {
     crate::value::js_nanbox_string(crate::string::js_string_from_bytes(
         value.as_ptr(),
@@ -29,14 +43,14 @@ pub(super) fn invoke(function: f64, receiver: f64, args: &[f64]) -> f64 {
     let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
     match crate::object::host_global::invoke_function(function, receiver, args) {
         Ok(v) => v,
-        Err(e) => crate::exception::js_throw(e),
+        Err(e) => crate::exception::throw_open(e),
     }
 }
 pub(super) fn prototype(owner: f64, family: u32) -> f64 {
     crate::object::global_this::host_core_intrinsics::intrinsic_default_prototype(owner, family)
         .unwrap_or_else(|| fail(b"WebAssembly intrinsic lacks its live creation realm"))
 }
-pub(super) fn define(target: f64, name: &str, value: f64, w: bool, e: bool, c: bool) {
+pub(super) fn define(target: f64, name: &'static str, value: f64, w: bool, e: bool, c: bool) {
     crate::object::global_this::host_core_intrinsics::define_data(
         target.to_bits(),
         name,
@@ -166,7 +180,7 @@ pub(super) unsafe fn snapshot_words(
 
 pub(super) fn range(message: &[u8]) -> ! {
     let text = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
-    crate::exception::js_throw(boxed(crate::error::js_error_new_with_name_message(
+    crate::exception::throw_open(boxed(crate::error::js_error_new_with_name_message(
         b"RangeError",
         text,
     )))

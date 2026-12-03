@@ -231,6 +231,14 @@ pub struct RealmField {
     pub value: RealmOperand,
 }
 
+/// The position at which a host begins formatting. The tagged argument
+/// requires the JSON object `{"rest": N}`.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum RealmFormatArgs {
+    Rest(u8),
+}
+
 /// The verbs.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -239,6 +247,8 @@ pub enum RealmEffect {
     /// which may run the program's getters and Proxy traps on them; retains
     /// nothing and calls no function-valued slot as a callback.
     Reads(Cow<'static, [RealmSlot]>),
+    /// A host member formats its arguments from this position with `js_util_format`.
+    UtilFormat(RealmFormatArgs),
     /// Runs exactly this protocol on the slot.
     Coerce {
         slot: RealmSlot,
@@ -517,6 +527,10 @@ fn host_forms(
         _ => operand(o),
     };
     effects.iter().try_for_each(|e| match e {
+        RealmEffect::UtilFormat(_) if host.is_none() => {
+            Err(format!("{at}: util_format is a host-surface form"))
+        }
+        RealmEffect::UtilFormat(_) => Ok(()),
         RealmEffect::Reads(slots) => slots.iter().try_for_each(slot),
         RealmEffect::Coerce { slot: s, .. } => slot(s),
         RealmEffect::Calls { callee, this, args } => {
@@ -709,7 +723,7 @@ fn effect_shapes(
             RealmEffect::Identity(slot) => not_result(slot)?,
             // The runtime hands over the object it made and returns.
             RealmEffect::AsyncResource(slot) => slot.validate(at)?,
-            RealmEffect::StoresFresh | RealmEffect::Open => {}
+            RealmEffect::UtilFormat(_) | RealmEffect::StoresFresh | RealmEffect::Open => {}
         }
     }
     Ok(())
@@ -847,6 +861,8 @@ pub mod emit {
                     RealmEffect::AsyncResource(s) => {
                         format!("{p}RealmEffect::AsyncResource({})", slot(p, s))
                     }
+                    RealmEffect::UtilFormat(RealmFormatArgs::Rest(rest)) =>
+                        format!("{p}RealmEffect::UtilFormat({p}RealmFormatArgs::Rest({rest}))"),
                     RealmEffect::StoresFresh => format!("{p}RealmEffect::StoresFresh"),
                     RealmEffect::StoresBytes(s) => {
                         format!("{p}RealmEffect::StoresBytes({})", slot(p, s))

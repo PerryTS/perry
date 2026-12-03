@@ -134,6 +134,32 @@ impl Model {
         self.accessor_walk(origin, holder, key, act);
     }
 
+    pub(super) fn descriptor_holder(&mut self, t: Tok, key: Key, fields: [NodeId; 3]) {
+        if builtins::builtin_function(self, t) {
+            let uses = self.native_descriptor_uses.entry(t).or_default();
+            if uses.contains(&(key, fields)) {
+                return;
+            }
+            uses.push((key, fields));
+            for h in self.native_holders(t) {
+                self.descriptor_at(h, key, fields);
+            }
+        } else {
+            self.descriptor_at(t, key, fields);
+        }
+    }
+
+    fn descriptor_at(&mut self, t: Tok, key: Key, [value, get, set]: [NodeId; 3]) {
+        self.descriptor_data(t, key, value);
+        if t == TOP {
+            self.add_tok(get, TOP);
+            self.add_tok(set, TOP);
+        } else {
+            self.own_accessor_lookup(t, key, get, false);
+            self.own_accessor_lookup(t, key, set, true);
+        }
+    }
+
     /// A newly minted native joins the reads already registered on tokens
     /// whose denotations overlap it. Reuse the ordinary holder visits rather
     /// than recording a separate native-field registry.
@@ -159,6 +185,15 @@ impl Model {
         }
         for (origin, key, act) in uses {
             self.native_field_at(origin, t, key, act);
+        }
+        let mut descriptors = Vec::new();
+        for h in self.native_holders(t) {
+            if let Some(uses) = self.native_descriptor_uses.get(&h) {
+                descriptors.extend_from_slice(uses);
+            }
+        }
+        for (key, fields) in descriptors {
+            self.descriptor_at(t, key, fields);
         }
         let mut copies = Vec::new();
         for holder in self.native_holders(t) {

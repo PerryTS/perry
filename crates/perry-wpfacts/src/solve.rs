@@ -42,6 +42,7 @@ pub(crate) mod proxy;
 mod store;
 
 mod escape;
+mod descriptor;
 mod fields;
 mod has_prop;
 mod json_pos;
@@ -382,6 +383,7 @@ impl Model {
                 | Cons::Fulfil { .. }
                 | Cons::Falsy { .. }
                 | Cons::NotBuffer { .. }
+                | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
                 | Cons::NotError { .. }
                 | Cons::NotRegExp { .. }

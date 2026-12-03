@@ -74,7 +74,7 @@ impl Model {
             let any = self.any_key_node(t);
             let reason = self.reason("accessor descriptor of a changed holder");
             self.cons(any, Cons::TopIfTop { dst, reason });
-            self.with_b(|m| builtins::lookup_native_descriptor(m, t, t, key, dst, setter));
+            self.with_b(|m| builtins::lookup_own_native_descriptor(m, t, key, dst, setter));
         }
         self.accessor_hit(t, t, key, act);
     }
@@ -82,6 +82,7 @@ impl Model {
     /// Return the canonical installed function tokens, including wildcard
     /// descriptors. No invocation group is created by a descriptor query.
     pub(super) fn accessor_functions(&mut self, holder: Tok, key: Key, dst: NodeId, setter: bool) {
+        self.symbol_access(holder, holder, key, ChainAct::Lookup { dst, setter });
         let star = self.atom(crate::STAR_KEY);
         let keys = match key {
             Key::Named(a) if a != star => vec![a, star],
@@ -89,6 +90,9 @@ impl Model {
             Key::Any(_) => self.accessor_keys.get(&holder).cloned().unwrap_or_default(),
         };
         for a in keys {
+            if a != star && !self.key_may_name(key, a) {
+                continue;
+            }
             if let Some((getters, setters)) = self.accessors.get(&(holder, a)) {
                 let functions = if setter { setters } else { getters }.clone();
                 for f in functions {

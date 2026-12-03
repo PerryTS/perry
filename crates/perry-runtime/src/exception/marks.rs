@@ -409,9 +409,6 @@ catch_stacks! {
     // runtime pushes).
     temp_roots: unwind: crate::gc::temp_roots_unwind_to,
     check: crate::gc::temp_roots_check_marks;
-    // #5591: skipped method guards must not wedge the recursion counter.
-    call_method: record: call_method, unwind: crate::object::call_method_depth_unwind_to,
-    check: crate::object::call_method_depth_check_marks;
     // Includes removal of the process-wide outer-pump contribution.
     pump: record: pump, unwind: crate::stdlib_pump::pump_depth_unwind_to,
     check: crate::stdlib_pump::pump_depth_check_marks;
@@ -445,7 +442,6 @@ use std::cell::RefCell;
 /// [`CatchStackKey`] and uses it as it used its own thread-local.
 pub(crate) struct CatchStacks {
     pub(crate) context_guards: RefCell<CatchStack<crate::async_context::ContextGuardAction>>,
-    pub(crate) call_method: RefCell<CatchStack<()>>,
     pub(crate) pump: RefCell<CatchStack<()>>,
     pub(crate) set_foreach: RefCell<CatchStack<usize>>,
     pub(crate) map_foreach: RefCell<CatchStack<usize>>,
@@ -463,7 +459,6 @@ impl CatchStacks {
     const fn new() -> Self {
         Self {
             context_guards: RefCell::new(CatchStack::new()),
-            call_method: RefCell::new(CatchStack::new()),
             pump: RefCell::new(CatchStack::new()),
             set_foreach: RefCell::new(CatchStack::new()),
             map_foreach: RefCell::new(CatchStack::new()),
@@ -502,7 +497,6 @@ impl<T: 'static> CatchStackKey<T> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CatchStackDepths {
     pub(crate) context_guards: usize,
-    pub(crate) call_method: usize,
     pub(crate) pump: usize,
     pub(crate) set_foreach: usize,
     pub(crate) map_foreach: usize,
@@ -519,7 +513,6 @@ pub(crate) struct CatchStackDepths {
 pub(crate) fn catch_stack_depths() -> CatchStackDepths {
     CATCH_STACKS.with(|s| CatchStackDepths {
         context_guards: s.context_guards.borrow().len(),
-        call_method: s.call_method.borrow().len(),
         pump: s.pump.borrow().len(),
         set_foreach: s.set_foreach.borrow().len(),
         map_foreach: s.map_foreach.borrow().len(),

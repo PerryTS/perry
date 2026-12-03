@@ -52,10 +52,7 @@ fn write(array: &RuntimeHandle<'_>, index: i64, value: f64) {
     );
 }
 fn invoke(target: f64, receiver: f64, args: &[f64]) -> f64 {
-    match crate::object::host_global::invoke_function(target, receiver, args) {
-        Ok(value) => value,
-        Err(reason) => crate::exception::throw_open(reason),
-    }
+    crate::object::host_global::call_function(target, receiver, args)
 }
 
 extern "C" fn to_reversed(_closure: *const ClosureHeader, this: JsThis) -> f64 {
@@ -152,9 +149,7 @@ extern "C" fn to_sorted(_closure: *const ClosureHeader, this: JsThis, comparator
             result.get_nanbox_f64(),
         ) as *mut ArrayHeader)
     } else {
-        // Main's stable sorter retains undefined ordering and ToNumber/NaN
-        // comparison semantics. Only its callback entry is adapted to the real
-        // native invocation boundary; no sorting algorithm is duplicated.
+        // The stable sorter invokes the comparator through the bridge.
         let bridge = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
             crate::fn_info!(compare_bridge, 2; with_flags(FN_BUILTIN | FN_NON_CONSTRUCTOR)),
             1,
