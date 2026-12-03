@@ -250,4 +250,9 @@ pub(super) struct RuntimeImports {
     // so we write f64 args to memory (preserves NaN bits) and pass only plain numbers.
     pub(super) mem_call: u32, // (func_name_id, arg_count) -> result; args at mem[ARG_BASE..]
     pub(super) mem_call_i32: u32, // (func_name_id, arg_count) -> i32; for is_truthy, string_eq, etc.
+    // Pure-i32 helpers for inline NaN-box predicates (no memory frame, never throw)
+    pub(super) str_nonempty: u32,
+    pub(super) handle_is_truthy: u32,
+    pub(super) str_eq_id: u32,
+    pub(super) handle_strict_eq: u32,
 }
