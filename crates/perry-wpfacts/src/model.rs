@@ -2408,6 +2408,8 @@ pub struct Model {
     /// a hole (`hole`, `mark_hole`): its iteration never yields the
     /// `undefined` of one, a wrong claim the read's witness must catch.
     pub no_hole_sabotage: bool,
+    /// Negative control `PERRY_FACTS_SABOTAGE=nochan`: no rule CHAN.
+    pub chan_sabotage: bool,
     /// `(site, holder, lo, hi)` index intervals already judged.
     pub len_index_done: crate::pts::FxHashSet<(SiteId, NodeId, i64, i64)>,
     /// `(call, specifier value)` a computed `require` already resolved
@@ -2740,6 +2742,11 @@ pub struct Model {
     /// Gen: (class, key) of each rule 3 store statement.
     pub proto_first_keys: crate::pts::FxHashSet<(TmplId, Atom)>,
     pub present_seen: crate::pts::FxHashSet<(TmplId, Atom, NodeId)>,
+    /// Rule CHAN: the destinations of internal-slot reads a declared
+    /// callback is handed (`calls(.., args = [islot(..)])`,
+    /// `effects::Run::channel`): such a read never reads an absent slot's
+    /// `undefined` (`load_from`).
+    pub channel_reads: crate::pts::FxHashSet<NodeId>,
     /// The `Cons::Defined` node a present read's chain flows through, by
     /// the read's destination.
     pub defined_via: FxHashMap<NodeId, NodeId>,
