@@ -850,7 +850,12 @@ impl WasmModuleEmitter {
                         .constructor
                         .as_ref()
                         .map_or(0, |c| fn_length(&c.params));
-                    let name_id = self.intern_string(&class.name);
+                    let display_name = module
+                        .class_display_names
+                        .get(&class.id)
+                        .map(String::as_str)
+                        .unwrap_or(&class.name);
+                    let name_id = self.intern_string(display_name);
                     self.fn_names.insert(user_func_idx, name_id);
                     self.fn_lengths.insert(user_func_idx, length);
                     self.func_param_counts.insert(user_func_idx, param_count);
@@ -1772,11 +1777,16 @@ impl WasmModuleEmitter {
                         .get(&class.name)
                         .into_iter()
                         .flatten();
+                    let display_name = module
+                        .class_display_names
+                        .get(&class.id)
+                        .map(String::as_str)
+                        .unwrap_or(&class.name);
                     // The constructor registers its `__FnInfo` for the class value.
                     let ctor = self
                         .class_ctor_map
                         .get(&class.name)
-                        .map(|&idx| ("class_set_ctor", class.name.clone(), idx, 0.0));
+                        .map(|&idx| ("class_set_ctor", display_name.to_string(), idx, 0.0));
                     // The fourth argument is a member's `fn_proto_code` or an `accessor_code`,
                     // the fifth its `length`: a method's and the constructor's make its
                     // `__FnInfo` (`class_set_method`).
@@ -1844,6 +1854,34 @@ impl WasmModuleEmitter {
                         let csm_id = self.string_map.get(bridge).copied().unwrap_or(0);
                         func.instruction(&f64_const(csm_id as f64));
                         func.instruction(&f64_const(5.0));
+                        func.instruction(&Instruction::I32Const(0xFF00));
+                        func.instruction(&Instruction::Call(rt.mem_call));
+                        func.instruction(&Instruction::Drop);
+                    }
+
+                    // Register a class's JS `.name` when it differs from its internal
+                    // registration key (named class expressions, anonymous class
+                    // expressions, and scope-disambiguated declarations).
+                    if display_name != class.name.as_str() {
+                        let display_id = self.string_map.get(display_name).copied().unwrap_or(0);
+                        let display_bits = (STRING_TAG << 48) | (display_id as u64);
+                        func.instruction(&Instruction::I32Const(0xFF00));
+                        func.instruction(&Instruction::I64Const(class_bits as i64));
+                        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
+                            offset: 0,
+                            align: 3,
+                            memory_index: 0,
+                        }));
+                        func.instruction(&Instruction::I32Const(0xFF08));
+                        func.instruction(&Instruction::I64Const(display_bits as i64));
+                        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
+                            offset: 0,
+                            align: 3,
+                            memory_index: 0,
+                        }));
+                        let csn_id = self.string_map.get("class_set_name").copied().unwrap_or(0);
+                        func.instruction(&f64_const(csn_id as f64));
+                        func.instruction(&f64_const(2.0));
                         func.instruction(&Instruction::I32Const(0xFF00));
                         func.instruction(&Instruction::Call(rt.mem_call));
                         func.instruction(&Instruction::Drop);
