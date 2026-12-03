@@ -49,6 +49,44 @@ impl Model {
             }
             return true;
         }
+        // A generator's protocol member or a CreateAsyncFromSyncIterator
+        // wrapper's own closure, read as a value and called (the `for
+        // await` close: GetMethod(iterator, "return"), then
+        // Call(return, iterator)): the wrapper's closure steps the wrapper
+        // that holds it, whatever `this`; a generator member runs on each
+        // receiver (`builtins::protocol_native_call`). A ⊤ receiver is
+        // unknown code's object: the unknown callee's arm.
+        if builtins::is_protocol_native(identity) {
+            let TokKind::BuiltinFn(Native::Member { holder, .. }) = self.toks[t as usize] else {
+                unreachable!("a protocol native is a member native")
+            };
+            let r = match (holder, this_tok, &self.calls[call as usize].this) {
+                (Some(_), _, _) => None,
+                (None, Some(r), _) | (None, None, &ThisArg::Tok(r)) => Some(r),
+                (None, None, &ThisArg::Node(n)) => {
+                    if self.bind_done.insert((call, t, u32::MAX - 5)) {
+                        self.cons(n, Cons::NativeThis { call, f: t });
+                    }
+                    return true;
+                }
+                (None, None, ThisArg::Undef) => None,
+            };
+            if r == Some(TOP) {
+                return false;
+            }
+            let key = match (holder, r) {
+                (Some(_), _) => u32::MAX - 7,
+                (None, Some(r)) => r,
+                (None, None) => u32::MAX - 8,
+            };
+            if self.bind_done.insert((call, t, key)) {
+                self.diagnostic_callee(call, t);
+                self.with_native(call, |m, call| {
+                    builtins::protocol_native_call(m, identity, holder, r, call)
+                });
+            }
+            return true;
+        }
         // `module.registerHooks(hooks)`: from then on each dynamic
         // `import()` hands its specifier to the hooks' `resolve`, and the
         // URL it returns, any string, is the specifier the no-match
