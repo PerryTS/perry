@@ -70,6 +70,21 @@ pub fn generate(runtime_src: &Path, out: &Path) -> Result<RealmManifest, String>
     for f in &ns_reads.handed {
         writeln!(sites, "namespace-handed\t{f}").unwrap();
     }
+    // RTOBJ25 S3: the realm-born objects the runtime reads no member of on
+    // its own, with the containers whose `prototype` static they are
+    // (`realm_source::global_reads::birth_holds`); every other birth's first
+    // unclassified hold is listed in the sites file.
+    let births = perry_runtime_manifest::realm_source::global_reads::birth_holds::read(runtime_src)?;
+    rust.push_str("pub static RUNTIME_UNREAD_BIRTHS: &[(&str, &[&str])] = &[\n");
+    for (name, h) in &births {
+        if h.reads.is_empty() {
+            let containers: Vec<&str> = h.containers.iter().map(String::as_str).collect();
+            writeln!(rust, "    ({name:?}, &{containers:?}),").unwrap();
+        } else {
+            writeln!(sites, "birth-read\t{name}\t{}", h.reads[0]).unwrap();
+        }
+    }
+    rust.push_str("];\n");
     std::fs::write(out.join("runtime-global-reads.tsv"), sites).map_err(|e| e.to_string())?;
     std::fs::write(out.join("realm_table.rs"), rust).map_err(|e| e.to_string())?;
     std::fs::write(

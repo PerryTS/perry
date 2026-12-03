@@ -7,7 +7,7 @@
 //! `js_module_instance_require`, which reads no member of the prototype.
 //! So the store is the program's write of that object; program reads see
 //! the stored function (ECMA-262 10.1.8.1 OrdinaryGet). (The store's own
-//! E20 sink is the next step, S3: not asserted here.)
+//! E20 sink: S3, below.)
 
 use super::*;
 
@@ -69,5 +69,35 @@ fn module_prototype_descriptor_value_is_declared() {
         let pf = facts(&src);
         let v = &field(tmpl(&pf, "H"), "v").kind;
         assert!(!v.top && (v.funcs > 0 || v.builtin_objs > 0), "{head}: {v:?}");
+    }
+}
+
+/// The replacement escapes nowhere: no ⊤.
+#[test]
+fn module_prototype_require_store_creates_no_top() {
+    for head in HEADS {
+        let stops = stop_blocks(&format!("{head}{HOOK}console.log(h.v);\n"));
+        assert!(stops.is_empty(), "{head}: {stops:#?}");
+    }
+}
+
+
+/// S4: the realm's own `Module.prototype.require` called with a receiver
+/// (the hook's `originalRequire.call(this, request)`): perry-runtime
+/// `js_module_instance_require` reads the receiver's `filename` / `id` and
+/// calls the program's require with the specifier, so a literal builtin
+/// specifier gives that module's object, no ⊤.
+#[test]
+fn module_prototype_require_call_is_the_program_require() {
+    for head in HEADS {
+        let src = format!(
+            "{head}{HOOK}const r: any = originalRequire.call({{ filename: \"/a.js\" }}, \"node:path\");\n\
+             h.v = r.join;\nconsole.log(h.v);\n"
+        );
+        let stops = stop_blocks(&src);
+        assert!(stops.is_empty(), "{head}: {stops:#?}");
+        let pf = facts(&src);
+        let v = &field(tmpl(&pf, "H"), "v").kind;
+        assert!(!v.top, "{head}: {v:?}");
     }
 }

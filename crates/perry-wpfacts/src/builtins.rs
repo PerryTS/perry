@@ -113,7 +113,7 @@ pub use members::Family;
 use members::Mem;
 pub use methods::*;
 pub(crate) use methods::{accessor_callable, accessor_receiver, annexb_define, proto_native};
-pub use namespace_calls::dispatch::call_builtin_ns;
+pub use namespace_calls::dispatch::{call_builtin_ns, module_instance_require, MODULE_INSTANCE_REQUIRE};
 use namespace_calls::dispatch::error_tok;
 pub(crate) use namespace_calls::dispatch::is_extensible_ops;
 pub(crate) use namespace_calls::host_calls::ns_is_ordinary;
