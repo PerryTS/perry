@@ -1336,21 +1336,33 @@ pub(crate) fn scan_property_atoms(visitor: &mut crate::gc::RuntimeRootVisitor<'_
 }
 
 /// Installing a host heap on an agent that already owns atoms could import
-/// standalone addresses into the host heap.
+/// standalone addresses into the host heap. The table is born holding the
+/// program's immutable image names (`intern_birth`): those are no such address.
 #[cfg(feature = "external-gc")]
 pub(crate) fn native_program_atom_directory_is_empty() -> bool {
-    ATOMS.try_with(|t| unsafe { (*t.get()).len == 0 }).unwrap_or(true)
+    ATOMS
+        .try_with(|t| unsafe {
+            (*t.get()).slots.iter().all(|e| {
+                e.string_ptr == 0
+                    || crate::value::addr_class::is_static_string_address(e.string_ptr)
+            })
+        })
+        .unwrap_or(true)
 }
 
 /// Called only after the host heap finished and swept: no payload may be
 /// dereferenced, including atoms the table still names. The slot buffer is
-/// kept, so the published probe view stays valid.
+/// kept, so the published probe view stays valid. The table goes back to its
+/// birth, holding the program's names: an image key stays THE atom of its
+/// spelling, so a host that names a property again meets the image and not a
+/// second, heap atom of the same text.
 #[cfg(feature = "external-gc")]
 pub(crate) fn reset_native_program_atom_directory() {
     let _ = ATOMS.try_with(|t| unsafe {
         let table = &mut *t.get();
         table.slots.fill(AtomEntry::default());
         table.len = 0;
+        table.seed_program_names();
     });
     crate::object::layout_probe::reset_native_atom_colours();
 }
