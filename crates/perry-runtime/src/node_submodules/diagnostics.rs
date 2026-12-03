@@ -885,7 +885,7 @@ pub(crate) fn ensure_channel(name: f64) -> i64 {
         obj,
         "subscribe",
         method_closure(
-            crate::fn_info!(diag_channel_subscribe, 1; with_declared(1)),
+            crate::fn_info!(#[realm(realm_decl! { "%DiagChannelSubscribe%", provider = closure, effects = { stores(arg(0) -> pool("node:diagnostics_channel:subscribers")); returns(prim(undefined)) } })] export crate::node_submodules::diagnostics::diag_channel_subscribe, 1; with_declared(1)),
             id,
         ),
     );
@@ -893,7 +893,7 @@ pub(crate) fn ensure_channel(name: f64) -> i64 {
         obj,
         "unsubscribe",
         method_closure(
-            crate::fn_info!(diag_channel_unsubscribe, 1; with_declared(1)),
+            crate::fn_info!(#[realm(realm_decl! { "%DiagChannelUnsubscribe%", provider = closure, effects = { identity(arg(0)); returns(prim(bool)) } })] export crate::node_submodules::diagnostics::diag_channel_unsubscribe, 1; with_declared(1)),
             id,
         ),
     );
@@ -901,7 +901,7 @@ pub(crate) fn ensure_channel(name: f64) -> i64 {
         obj,
         "publish",
         method_closure(
-            crate::fn_info!(diag_channel_publish, 1; with_declared(1)),
+            crate::fn_info!(#[realm(realm_decl! { "%DiagChannelPublish%", provider = closure, effects = { calls(pool("node:diagnostics_channel:subscribers"), this = prim(undefined), args = [arg(0), prim(str | symbol)]); returns(prim(undefined)) } })] export crate::node_submodules::diagnostics::diag_channel_publish, 1; with_declared(1)),
             id,
         ),
     );
@@ -909,7 +909,7 @@ pub(crate) fn ensure_channel(name: f64) -> i64 {
         obj,
         "bindStore",
         method_closure(
-            crate::fn_info!(diag_channel_bind_store, 2; with_declared(2)),
+            crate::fn_info!(#[realm(realm_decl! { "%DiagChannelBindStore%", provider = closure, effects = { open } })] export crate::node_submodules::diagnostics::diag_channel_bind_store, 2; with_declared(2)),
             id,
         ),
     );
@@ -917,7 +917,7 @@ pub(crate) fn ensure_channel(name: f64) -> i64 {
         obj,
         "unbindStore",
         method_closure(
-            crate::fn_info!(diag_channel_unbind_store, 1; with_declared(1)),
+            crate::fn_info!(#[realm(realm_decl! { "%DiagChannelUnbindStore%", provider = closure, effects = { open } })] export crate::node_submodules::diagnostics::diag_channel_unbind_store, 1; with_declared(1)),
             id,
         ),
     );
@@ -926,7 +926,7 @@ pub(crate) fn ensure_channel(name: f64) -> i64 {
         obj,
         "withStoreScope",
         method_closure(
-            crate::fn_info!(super::diagnostics_tail::diag_channel_with_store_scope, 1; with_declared(1)),
+            crate::fn_info!(#[realm(realm_decl! { "%DiagChannelWithStoreScope%", provider = closure, effects = { open } })] export crate::node_submodules::diagnostics_tail::diag_channel_with_store_scope, 1; with_declared(1)),
             id,
         ),
     );
@@ -1300,7 +1300,7 @@ pub(crate) extern "C" fn store_chain_thunk(
 /// the forwarded callback arguments at two.
 pub(crate) fn run_stores_method_closure(id: i64) -> f64 {
     let c = js_closure_alloc(
-        crate::fn_info!(diag_channel_run_stores, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS)),
+        crate::fn_info!(#[realm(realm_decl! { "%DiagChannelRunStores%", provider = closure, effects = { open } })] export crate::node_submodules::diagnostics::diag_channel_run_stores, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS)),
         1,
     );
     crate::closure::closure_set_capture_word(c, 0, id);
@@ -1315,7 +1315,7 @@ pub(crate) fn run_stores_method_closure(id: i64) -> f64 {
 /// previously ignored `position` and dropped extra arguments.
 pub(crate) fn trace_callback_method_closure(id: i64) -> f64 {
     let c = js_closure_alloc(
-        crate::fn_info!(diag_trace_callback, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS)),
+        diagnostics_trace::diag_trace_callback_info(),
         1,
     );
     crate::closure::closure_set_capture_word(c, 0, id);
@@ -1529,7 +1529,7 @@ pub(crate) extern "C" fn thunk_diag_tracing_channel(
         obj,
         "subscribe",
         method_closure(
-            crate::fn_info!(diag_trace_subscribe, 1; with_declared(1)),
+            diagnostics_trace::diag_trace_subscribe_info(),
             id,
         ),
     );
@@ -1537,7 +1537,7 @@ pub(crate) extern "C" fn thunk_diag_tracing_channel(
         obj,
         "unsubscribe",
         method_closure(
-            crate::fn_info!(diag_trace_unsubscribe, 1; with_declared(1)),
+            diagnostics_trace::diag_trace_unsubscribe_info(),
             id,
         ),
     );
@@ -1545,7 +1545,7 @@ pub(crate) extern "C" fn thunk_diag_tracing_channel(
         obj,
         "traceSync",
         method_closure(
-            crate::fn_info!(diag_trace_sync, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS)),
+            diagnostics_trace::diag_trace_sync_info(),
             id,
         ),
     );
@@ -1553,7 +1553,7 @@ pub(crate) extern "C" fn thunk_diag_tracing_channel(
         obj,
         "tracePromise",
         method_closure(
-            crate::fn_info!(diag_trace_promise, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS)),
+            diagnostics_trace::diag_trace_promise_info(),
             id,
         ),
     );
@@ -1580,6 +1580,5 @@ mod diagnostics_tests;
 #[path = "diagnostics_trace.rs"]
 mod diagnostics_trace;
 pub(crate) use diagnostics_trace::{
-    call_fn_value, channel_from_object_property, diag_trace_callback, diag_trace_promise,
-    diag_trace_subscribe, diag_trace_sync, diag_trace_unsubscribe, tracing_event_name,
+    call_fn_value, channel_from_object_property, tracing_event_name,
 };
