@@ -414,13 +414,11 @@ pub fn global_value_written(m: &Model, np: Tok, a: Atom) -> bool {
 /// included, it can only make the binding absent. True: a writer that may
 /// have stored a value (a store, a define, an accessor, a prototype) may
 /// have written the key: the read takes ⊤ as before.
+/// The program's own known accessor (DEFGLOBAL) stores no value: the read
+/// runs its getter (ECMA-262 10.1.8.1 OrdinaryGet), so it does not count.
 pub fn global_value_stored(m: &Model, np: Tok, a: Atom) -> bool {
     let (top, own) = written_by(m, np, a, true, &|w| {
-        w.opaque
-            || !w.stored.is_empty()
-            || w.accessor
-            || !w.getters.is_empty()
-            || !w.setters.is_empty()
+        w.opaque || !w.stored.is_empty() || w.accessor
     });
     top || own
 }

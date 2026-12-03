@@ -412,6 +412,19 @@ impl Model {
         // realm global (`realm`, REALM-PRESENT): the global object's own
         // property, which `tok_load` read with every write that can reach it.
         if let Key::Named(a) = key {
+            if realm && builtins::global_object(self, t) {
+                // DEFGLOBAL: the program's own accessor under the declared
+                // key (`Object.defineProperty(globalThis, "navigator",
+                // { get })`, 10.1.6.3) replaced that own property: the read
+                // runs its getter with the global object as `this`
+                // (10.1.8.1 step 7), now or once it is installed later in
+                // the solve (`accessor_installed` replays `visits`).
+                // `tok_load` no longer counts it as an unmodeled write
+                // (`global_value_stored`).
+                let act = ChainAct::Load(dst, self.thrown);
+                self.visits.entry(t).or_default().insert((origin, key, act));
+                self.accessor_hit(origin, t, key, act);
+            }
             if builtins::namespace_owns(self, t, a) || realm {
                 return;
             }

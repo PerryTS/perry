@@ -1804,6 +1804,7 @@ mod realm_ctor_value_new;
 mod deferred_class_parent;
 mod given_proto_census;
 mod given_proto_members;
+mod global_define_accessor;
 mod global_define_navigator;
 mod global_define_value_call;
 mod global_self_store;
