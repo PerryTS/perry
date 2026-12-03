@@ -2188,9 +2188,15 @@ fn da_half(s: &Stmt, x: u32) -> Option<bool> {
     let b = else_branch
         .as_deref()
         .map_or(Da::Through, |e| da_list(e, x, false));
+    // The writing arm must reach the statement after the `if`: an arm that
+    // always leaves (`x = e; continue;`) is rule DA's vacuous case, and its
+    // writes do not reach the reads after the `if` ("Writes on a leaving
+    // path"; the early-exit guard after the `if` narrows those reads).
     match (a, b) {
-        (Da::Assigns, Da::Through) => Some(false),
-        (Da::Through, Da::Assigns) => Some(true),
+        (Da::Assigns, Da::Through) if may_complete(then_branch) => Some(false),
+        (Da::Through, Da::Assigns) if else_branch.as_deref().is_some_and(may_complete) => {
+            Some(true)
+        }
         _ => None,
     }
 }

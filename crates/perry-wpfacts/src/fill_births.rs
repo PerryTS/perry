@@ -61,7 +61,9 @@ pub(crate) fn births(m: &Model) -> Vec<(u32, u32, u32)> {
         .filter_map(|f| {
             let birth = m.arr_len_at_site.get(&f.site)?;
             let k = birth.len.filter(|k| (0..=dense).contains(k))?;
-            birth.hole_free.then_some((f.module, f.offset, k as u32))
+            // A `new Array(x)` of one element (`SiteBirth::one_elem`) is
+            // no fill birth: its length is not the argument.
+            (birth.hole_free && !birth.one_elem).then_some((f.module, f.offset, k as u32))
         })
         .collect();
     out.sort_unstable();
