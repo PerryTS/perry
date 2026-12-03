@@ -11,6 +11,15 @@ pub(in crate::builtins) fn site_tmpl(m: &mut Model, call: CallId, what: &'static
 /// `site_tmpl` for the object `call` returns, and nothing else holds
 /// first, whose contents come from the call operands `need`: born in
 /// `Model::birth_ctx_result`'s context (rule SINKBIRTH).
+/// Rule NEWNATIVE: the object `new F(..)` of a constructible native
+/// function `F` allocates before its body runs (ECMA-262 10.2.2
+/// [[Construct]] step 3: OrdinaryCreateFromConstructor, an ordinary
+/// object; perry-runtime's generic construct of a native closure), born at
+/// `call`. Its prototype is given apart (`Get(newTarget, "prototype")`).
+pub(crate) fn native_new_instance(m: &mut Model, call: CallId) -> Tok {
+    site_tmpl(m, call, "hostrecord")
+}
+
 pub(crate) fn site_tmpl_result(m: &mut Model, call: CallId, what: &'static str, need: u32) -> Tok {
     site_tmpl_in(m, call, what, Some(need))
 }

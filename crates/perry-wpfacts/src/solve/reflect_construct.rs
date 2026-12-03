@@ -27,6 +27,25 @@ impl Model {
     /// target's `prototype` holds is then on the chain of a ⊤ value: it
     /// goes to ⊤ with it, so the members a call on that value finds there
     /// can run.
+    /// The objects `Get(new_target, "prototype")` reads at `call`
+    /// (GetPrototypeFromConstructor, ECMA-262 10.1.14 steps 3-4): a
+    /// primitive there selects the target's default prototype, which its
+    /// own construct already gives.
+    pub(crate) fn new_target_proto(&mut self, call: CallId, new_target: Tok) -> NodeId {
+        let run = self.call_run(call);
+        let nt = self.node_l("reflect-new-target");
+        self.nodes[nt as usize].frame = run;
+        self.add_tok(nt, new_target);
+        let pr = self.node_l("reflect-new-target-prototype");
+        self.nodes[pr as usize].frame = run;
+        let key = Key::Named(self.atom("prototype"));
+        self.cons(nt, Cons::Load { key, dst: pr });
+        let out = self.node_l("reflect-new-target-proto-objects");
+        self.nodes[out as usize].frame = run;
+        self.cons(pr, Cons::Objects { dst: out });
+        out
+    }
+
     fn new_target_unknown(&mut self, call: CallId, new_target: Tok) {
         if !self.reach_new_target || new_target == TOP {
             return;
@@ -138,6 +157,24 @@ impl Model {
             if let TokKind::Proxy(np) = self.toks[new_target as usize] {
                 self.construct(call, target);
                 let pr = self.proxy_nt_proto(np);
+                self.cons(c.ret, Cons::ProtoFrom { src: pr });
+                return;
+            }
+            // Rule NEWTB: a builtin target with a program function or class
+            // as newTarget (React's `Reflect.construct(fn, [], Fake)`):
+            // the target's own [[Construct]] (ECMA-262 28.1.2 step 5,
+            // Construct(target, args, newTarget)) makes its object, given the
+            // prototype OrdinaryCreateFromConstructor reads
+            // (GetPrototypeFromConstructor, 10.1.14: Get(newTarget,
+            // "prototype"), the target's default when that is no object;
+            // a superset: the default stays). A target that is no
+            // constructor throws (step 1) before anything is made.
+            if matches!(
+                self.toks[new_target as usize],
+                TokKind::ClassObj(_) | TokKind::Func(_, _)
+            ) {
+                self.construct(call, target);
+                let pr = self.new_target_proto(call, new_target);
                 self.cons(c.ret, Cons::ProtoFrom { src: pr });
                 return;
             }
