@@ -121,6 +121,14 @@ ALLOWLIST: list[tuple[str, str, str]] = [
         "binary image, never in Eden, and cannot constrain the copying minor.",
     ),
     (
+        "crates/perry-runtime/src/string/intern_birth.rs",
+        "obj_type: crate::gc::GC_TYPE_STRING,",
+        "`LITERAL` is a `static` string image in the `perry_strings` link "
+        "section: its header has an address in the binary image, never in "
+        "Eden, and cannot constrain the copying minor. Same image-address "
+        "argument as runtime_layouts.rs.",
+    ),
+    (
         "crates/perry-runtime/src/object/spread_tests.rs",
         "obj_type: crate::gc::GC_TYPE_STRING,",
         "a `static` string image planted for the spread tests; the initializer "
