@@ -5,6 +5,7 @@ use super::super::*;
 #[allow(clippy::too_many_arguments)]
 pub(super) fn link(
     args: &CompileArgs,
+    compiled_features: &[String],
     native_class_receipt: &Option<serde_json::Value>,
     ctx: &CompilationContext,
     exe_path: PathBuf,
@@ -129,6 +130,7 @@ pub(super) fn link(
             &ctx,
             target.as_deref(),
             &optimized_libs.well_known_libs,
+            compiled_features,
         ),
     });
     if let Err(e) = fs::write(

@@ -1,0 +1,24 @@
+diff --git a/crates/perry-wpfacts/src/solve/fields.rs b/crates/perry-wpfacts/src/solve/fields.rs
+index b3af214f..782f46e5 100644
+--- a/crates/perry-wpfacts/src/solve/fields.rs
++++ b/crates/perry-wpfacts/src/solve/fields.rs
+@@ -164,3 +164,8 @@ impl Model {
+             for (d, site) in v {
+-                self.store_into(d, Key::Named(a), n, site);
++                if self.spread_done.contains(&(TOP, d))
++                    && self.field_any.get(&d).is_some_and(|&n| self.nodes[n as usize].pts.contains_tok(TOP)) {
++                    eprintln!("NXOPEN target={} source={} key={}", self.tok_name(d), self.tok_name(t), self.atoms[a as usize]);
++                } else {
++                    self.store_into(d, Key::Named(a), n, site);
++                }
+             }
+@@ -505,3 +510,8 @@ impl Model {
+             }
+-            self.store_into(d, Key::Named(a), f, site);
++            if self.spread_done.contains(&(TOP, d))
++                    && self.field_any.get(&d).is_some_and(|&n| self.nodes[n as usize].pts.contains_tok(TOP)) {
++                    eprintln!("NXOPEN target={} source={} key={}", self.tok_name(d), self.tok_name(s), self.atoms[a as usize]);
++                } else {
++                    self.store_into(d, Key::Named(a), f, site);
++                }
+         }

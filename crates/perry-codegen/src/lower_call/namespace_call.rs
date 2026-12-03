@@ -395,6 +395,12 @@ pub fn try_lower_namespace_member_call(
     } else {
         ctx.imported_func_has_rest.contains(property)
     };
+    let rest_and_arguments = if scoped_declared_count.is_some() {
+        ctx.imported_func_rest_and_arguments
+            .contains(&scoped_func_key)
+    } else {
+        ctx.imported_func_rest_and_arguments.contains(property)
+    };
     if has_rest {
         // #7154's accumulator shape, verbatim: `current` was a raw
         // `*mut ArrayHeader` in a bare SSA register holding the only reference
@@ -409,16 +415,9 @@ pub fn try_lower_namespace_member_call(
         // the declared arity, which the hand-rolled loop did not — a call with
         // fewer arguments than the callee declares used to emit a call of the
         // wrong arity.
-        let fixed_count = declared_count.saturating_sub(1);
-        let (lowered, guard) = super::lower_rest_call_args_rooted(
-            ctx,
-            args,
-            fixed_count,
-            &[super::RestBundle {
-                from: fixed_count,
-                mark_arguments_object: false,
-            }],
-        )?;
+        let (fixed_count, bundles) = super::rest_param_bundles(declared_count, rest_and_arguments);
+        let (lowered, guard) =
+            super::lower_rest_call_args_rooted(ctx, args, fixed_count, &bundles)?;
         let arg_types: Vec<crate::types::LlvmType> =
             std::iter::repeat_n(DOUBLE, lowered.len()).collect();
         ctx.pending_declares

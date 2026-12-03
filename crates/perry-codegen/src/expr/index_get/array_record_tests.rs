@@ -468,6 +468,13 @@ fn ordinary_indexed_length_keeps_main_hot_guard() {
 }
 
 fn stack_record_ir(fused: bool) -> String {
+    stack_record_ir_from(fused, false)
+}
+
+/// `param_source`: the loop's source is the function's parameter (a region
+/// whose parent declared the source) instead of a `Let` of the same list.
+fn stack_record_ir_from(fused: bool, param_source: bool) -> String {
+    let src = if param_source { 1 } else { 3 };
     let mode = || Expr::Compare {
         byte_offset: 0,
         op: perry_hir::CompareOp::Eq,
@@ -482,14 +489,14 @@ fn stack_record_ir(fused: bool) -> String {
         mutable: true,
         init: Some(init),
     };
-    let ll = ir_body(vec![
+    let mut body = vec![
         local(3, Type::Any, Expr::LocalGet(1)),
         local(
             4,
             Type::Boolean,
             runtime(
                 "arrayRecordNeedsIterator",
-                vec![Expr::LocalSet(3, Box::new(Expr::LocalGet(3)))],
+                vec![Expr::LocalSet(src, Box::new(Expr::LocalGet(src)))],
             ),
         ),
         local(
@@ -503,17 +510,17 @@ fn stack_record_ir(fused: bool) -> String {
             runtime(
                 "arrayRecordPayload",
                 vec![
-                    Expr::LocalGet(3),
+                    Expr::LocalGet(src),
                     Expr::LocalSet(
                         6,
                         Box::new(Expr::Conditional {
                             byte_offset: 0,
                             condition: Box::new(mode()),
-                            then_expr: Box::new(Expr::GetIterator(Box::new(Expr::LocalGet(3)))),
-                            else_expr: Box::new(Expr::LocalGet(3)),
+                            then_expr: Box::new(Expr::GetIterator(Box::new(Expr::LocalGet(src)))),
+                            else_expr: Box::new(Expr::LocalGet(src)),
                         }),
                     ),
-                    Expr::LocalSet(3, Box::new(Expr::Undefined)),
+                    Expr::LocalSet(src, Box::new(Expr::Undefined)),
                 ],
             ),
         ),
@@ -646,8 +653,32 @@ fn stack_record_ir(fused: bool) -> String {
         Stmt::Expr(Expr::LocalSet(7, Box::new(Expr::Undefined))),
         Stmt::Expr(Expr::LocalSet(8, Box::new(Expr::Undefined))),
         Stmt::Return(Some(Expr::LocalGet(5)), 0),
-    ]);
-    ll
+    ];
+    if param_source {
+        body.remove(0);
+    }
+    ir_body(body)
+}
+
+#[test]
+fn array_stack_record_declines_a_source_it_does_not_declare() {
+    // A region's parameter is bound by the call, never by `bind_field`: the
+    // record's payload word would be read before anything published it
+    // (`for (const [n, f] of mk())` cut from `mk()` by the splitter threw
+    // "value is not iterable"). The loop takes the generic entry instead.
+    for fused in [false, true] {
+        let ll = stack_record_ir_from(fused, true);
+        assert!(
+            !ll.contains("call i32 @js_array_record_stack_enter("),
+            "fused={fused}: {ll}"
+        );
+        assert!(
+            ll.contains("call i32 @js_array_record_enter("),
+            "fused={fused}: {ll}"
+        );
+        crate::testing::verify_ir(&ll, "array_record_param_source").unwrap();
+    }
+    assert!(stack_record_ir_from(true, false).contains("call i32 @js_array_record_stack_enter("));
 }
 
 #[test]

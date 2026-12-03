@@ -28,7 +28,7 @@ use super::perex_match_search::advance;
 use super::perex_memory::{MemoryBudget, StorageError};
 use super::perex_output::{Offsets, Output, Text};
 use super::perex_owner::HeapSubject;
-use super::perex_replace_storage::{boxed, call, call_native, length, List, NativeArgs};
+use super::perex_replace_storage::{boxed, call_native, length, NativeArgs};
 use super::perex_runtime::{self as host, CaptureMode, EngineError};
 use super::perex_strings::SpanCopies;
 use super::perex_substitution::{emit, parse, Parts, Token};
@@ -306,57 +306,34 @@ pub(super) fn replace(
         }
     } else {
         let mut copies = SpanCopies::new(bound)?;
-        // An ordinary replacer's arguments never reach user code as an array, so
-        // they are produced straight into shadow-stack slots. A proxy replacer's do
-        // reach it, through the `apply` trap, and keep the JS array. Sized once:
-        // the program's capture count fixes the argument count for every match.
-        let mut native_args =
-            if crate::proxy_hooks::proxy_is_proxy(replacement.get_nanbox_f64()) == 1 {
-                None
-            } else {
-                Some(NativeArgs::new(width / 2 + 2)?)
-            };
+        // A replacer's arguments are produced straight into rooted native cells;
+        // a proxy replacer's `apply` trap receives them as an array built at the
+        // call. Sized once: the program's capture count fixes the argument count
+        // for every match.
+        let mut native_args = NativeArgs::new(width / 2 + 2)?;
         let this = scope.root_nanbox_f64(f64::from_bits(TAG_UNDEFINED));
         for record in spans.values.chunks_exact(width) {
             let local = RuntimeHandleScope::new();
             let (start, end) = (record[0] as usize, record[1] as usize);
             let position = start.min(input_length);
-            let value = if let Some(args) = native_args.as_mut() {
-                let copies = &mut copies;
-                call_native(replacement, &this, args, memory, |set| {
-                    let matched = copies.copy_value(start, end, budget)?;
-                    set(0, matched);
-                    let mut slot = 1;
-                    for pair in record[2..].as_chunks::<2>().0 {
-                        // An unset capture is the `undefined` the slot already holds.
-                        if pair[0] != u32::MAX {
-                            let capture =
-                                copies.copy_value(pair[0] as usize, pair[1] as usize, budget)?;
-                            set(slot, capture);
-                        }
-                        slot += 1;
-                    }
-                    set(slot, position as f64);
-                    set(slot + 1, boxed(input));
-                    Ok(())
-                })?
-            } else {
-                let mut args = List::new(&local)?;
+            let copies = &mut copies;
+            let value = call_native(replacement, &this, &mut native_args, memory, |set| {
                 let matched = copies.copy_value(start, end, budget)?;
-                args.push(matched, budget)?;
+                set(0, matched);
+                let mut slot = 1;
                 for pair in record[2..].as_chunks::<2>().0 {
-                    if pair[0] == u32::MAX {
-                        args.push(f64::from_bits(TAG_UNDEFINED), budget)?;
-                    } else {
+                    // An unset capture is the `undefined` the slot already holds.
+                    if pair[0] != u32::MAX {
                         let capture =
                             copies.copy_value(pair[0] as usize, pair[1] as usize, budget)?;
-                        args.push(capture, budget)?;
+                        set(slot, capture);
                     }
+                    slot += 1;
                 }
-                args.push(position as f64, budget)?;
-                args.push(boxed(input), budget)?;
-                call(replacement, &this, &args, memory)?
-            };
+                set(slot, position as f64);
+                set(slot + 1, boxed(input));
+                Ok(())
+            })?;
             let value = local.root_nanbox_f64(value);
             // ToString runs for every result, replaced or not.
             if position >= next_source {

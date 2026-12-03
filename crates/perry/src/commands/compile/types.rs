@@ -193,12 +193,27 @@ pub struct CompileArgs {
     #[arg(long, default_value = "executable")]
     pub output_type: String,
 
+    /// A staticlib that its host may unload while the process runs (for
+    /// example, linked into a plugin the host `dlclose`s). Function names and
+    /// sources are then copied out of the image at startup. Without it a
+    /// staticlib is a permanent image, read in place like an executable. A
+    /// dylib is always unloadable.
+    #[arg(long)]
+    pub unloadable_image: bool,
+
     /// First class identity owned by this native image (paired with exclusive limit).
     #[arg(long)]
     pub native_class_id_start: Option<u32>,
     /// Explicit browser goal; emits typed eval/facts ABI V2 (native host libraries only).
     #[arg(long, value_enum)]
     pub native_browser_code_type: Option<NativeBrowserCodeType>,
+    /// A host-surface-v1 manifest of a provider the link includes outside
+    /// any native library (the target runtime's own, such as a browser
+    /// renderer's DOM); repeatable. Whole-program facts read it (HOSTSURF
+    /// 2.1) beside the `hostSurface` manifests of the linked native
+    /// libraries.
+    #[arg(long = "host-surface", value_name = "PATH")]
+    pub host_surface: Vec<PathBuf>,
     /// Exclusive upper bound, below runtime-reserved identity bands.
     #[arg(long)]
     pub native_class_id_limit: Option<u32>,
@@ -1828,4 +1843,8 @@ pub struct TargetNativeConfig {
     /// `ShaderLibrary.default` / Metal's dynamic loader — not linked. iOS /
     /// tvOS / watchOS only.
     pub metal_sources: Vec<PathBuf>,
+    /// `hostSurface`: the provider's host-surface-v1 manifest for this
+    /// target (HOSTSURF §6), the declaration of the globals and DOM objects
+    /// its host code gives the program. Whole-program facts read it.
+    pub host_surface: Option<PathBuf>,
 }

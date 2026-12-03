@@ -146,6 +146,10 @@ pub(crate) fn value_store(_kind: ExoticKind, addr: usize, key: &str, bits: u64) 
     // gauntlet was chosen to approximate.
     crate::object::own_override::note_exotic_named_prop_install(addr);
     expando_store(addr, key, bits);
+    #[cfg(feature = "native-host-objects")]
+    if _kind == ExoticKind::Error && crate::gc::host_active() {
+        unsafe { crate::error::forget_builtin_payload(addr as *mut _, key); }
+    }
 }
 
 pub(crate) fn value_lookup(_kind: ExoticKind, addr: usize, key: &str) -> Option<u64> {
@@ -343,6 +347,10 @@ pub(crate) fn exotic_own_keys(kind: ExoticKind, addr: usize, enumerable_only: bo
             }
         }
     }
+    #[cfg(feature = "native-host-objects")]
+    if kind == ExoticKind::Error && crate::gc::host_active() {
+        return host_error_keys::collect(addr, keys, enumerable_only);
+    }
     if enumerable_only {
         keys.retain(|k| {
             super::get_property_attrs(addr, k)
@@ -368,9 +376,35 @@ pub(crate) unsafe fn exotic_define_own_property(
 ) -> bool {
     // Error instances expose `message`/`stack` as builtin own properties
     // (writable, non-enumerable, configurable) even before any user write.
-    let is_error_builtin = kind == ExoticKind::Error && matches!(name, "message" | "stack");
+    let is_error_builtin = kind == ExoticKind::Error && {
+        #[cfg(feature = "native-host-objects")]
+        if crate::gc::host_active() {
+            crate::error::js_error_has_builtin_own_property(
+                addr as *mut crate::error::ErrorHeader,
+                name,
+            )
+        } else {
+            matches!(name, "message" | "stack")
+        }
+        #[cfg(not(feature = "native-host-objects"))]
+        {
+            matches!(name, "message" | "stack")
+        }
+    };
     let existing_accessor = { super::get_accessor_descriptor(addr, name) };
     let existing_value = value_lookup(kind, addr, name);
+    #[cfg(feature = "native-host-objects")]
+    let existing_value = existing_value.or_else(|| {
+        if crate::gc::host_active() && kind == ExoticKind::Error {
+            super::global_this::host_error_intrinsics::builtin_own(
+                addr as *mut crate::error::ErrorHeader,
+                name,
+            )
+            .map(f64::to_bits)
+        } else {
+            None
+        }
+    });
     let exists = is_error_builtin || existing_accessor.is_some() || existing_value.is_some();
 
     let cur_attrs = if exists {
@@ -459,6 +493,10 @@ pub(crate) unsafe fn exotic_define_own_property(
             },
         };
         super::set_accessor_descriptor(addr, name.to_string(), merged);
+        #[cfg(feature = "native-host-objects")]
+        if kind == ExoticKind::Error && crate::gc::host_active() {
+            crate::error::forget_builtin_payload(addr as *mut _, name);
+        }
         // The accessor pair has replaced the data in the same holder slot.
         super::set_property_attrs(
             addr,
@@ -630,3 +668,7 @@ pub(crate) unsafe fn property_bag_ensure(addr: usize) -> *mut super::ObjectHeade
     assert!(crate::value::addr_class::try_read_tracked_gc_header(addr).is_some());
     super::cell_expando_ensure(addr).expect("exotic cell must own a metadata edge")
 }
+
+#[cfg(feature = "native-host-objects")]
+#[path = "host_error_keys.rs"]
+mod host_error_keys;

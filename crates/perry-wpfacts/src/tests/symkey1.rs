@@ -103,7 +103,8 @@ fn symkey1_symbol_for_let_in_a_closure_keeps_global_reads() {
     assert!(!k.0 && k.1 > 0, "{}", k.3);
 }
 
-/// KEEP: the same closure `let`, reassigned in the closure, stays any key.
+/// KEEP: the same closure `let`, reassigned to a String, may spell `Map`:
+/// the read of `Map` takes the stored `true` (G2), and no unknown value.
 #[test]
 fn symkey1_reassigned_let_in_a_closure_stays_any_key() {
     let k = xv(
@@ -111,7 +112,7 @@ fn symkey1_reassigned_let_in_a_closure_stays_any_key() {
          if (process.argv[2] === \"a\") k = process.argv[3];\n\
          (() => { (globalThis as any)[k] = true; })(); })(); const x: any = Map;",
     );
-    assert!(k.0, "{}", k.3);
+    assert!(!k.0 && k.3.contains("true"), "{}", k.3);
 }
 
 /// RED: the key written in place, and through a `const`.
@@ -126,17 +127,23 @@ fn symkey1_symbol_for_literal_and_const_keep_global_reads() {
     }
 }
 
-/// KEEP: a reassigned `let` key, a `var` key (read before its initializer
-/// it is `undefined`) and `Symbol.for` of an unknown String stay any key.
+/// KEEP: a reassigned `let` key stays a String key that may spell `Map`.
+/// A `var` key (read before its initializer it is `undefined`, a
+/// non-writable global) and `Symbol.for` of an unknown String (a Symbol,
+/// EXPTOP1 rules SYMKEY-VAL, KEY-SYM) write no String binding: `Map` is the
+/// realm's.
 #[test]
 fn symkey1_controls_stay_any_key() {
+    let k = xv(&format!(
+        "let k: any = Symbol.for(\"p\"); if (process.argv[2] === \"a\") k = process.argv[3]; {STORE} const x: any = Map;"
+    ));
+    assert!(k.0, "reassigned let: {}", k.3);
     for decl in [
-        "let k: any = Symbol.for(\"p\"); if (process.argv[2] === \"a\") k = process.argv[3];",
         "var k: any = Symbol.for(\"p\");",
         "let k = Symbol.for(String(process.argv[2]));",
     ] {
         let k = xv(&format!("{decl} {STORE} const x: any = Map;"));
-        assert!(k.0, "{decl}: {}", k.3);
+        assert!(!k.0 && k.1 > 0, "{decl}: {}", k.3);
     }
 }
 

@@ -186,7 +186,22 @@ impl Model {
                         }
                     }
                 }
-                let not_str = obj_key || prim & (prim::SYMBOL | prim::BIGINT) != 0;
+                // Rule KEY-SYM: a key that may be a Symbol and is otherwise
+                // String constants (no any-String entry) or `true`, `false`,
+                // `null`, `undefined` (no Number, no BigInt, no object, not
+                // ⊤) stays that Symbol or is that name (ECMA-262 7.1.19);
+                // OrdinarySet (10.1.9) writes the one property: each name
+                // as above, the Symbol-keyed one, which no String name
+                // spells, under the any-Symbol shape (`any_symbol_shape`).
+                let sym_part = shape == 0
+                    && !obj_key
+                    && toks.is_empty()
+                    && prim & prim::SYMBOL != 0
+                    && prim & (prim::NUM | prim::BIGINT) == 0
+                    && (prim & prim::STR == 0 || strs != STRS_TOP)
+                    && !any_prefix;
+                let not_str =
+                    obj_key || prim & prim::BIGINT != 0 || (prim & prim::SYMBOL != 0 && !sym_part);
                 // ECMA-262 7.1.19: a key that is a Number or a BigInt and
                 // nothing else (no String, no Symbol, no object, not ⊤) is
                 // ToString of one: decimal digits, never a non-digit name.
@@ -195,7 +210,7 @@ impl Model {
                 let digits = (toks.is_empty() || ret_node)
                     && prim & prim::BIGINT != 0
                     && prim & !(prim::NUM | prim::BIGINT) == 0;
-                let any = not_str || (prim & prim::STR != 0 && strs == STRS_TOP) || any_prefix;
+                let any = not_str || (prim & prim::STR != 0 && strs_unrestricted(strs)) || any_prefix;
                 // An Any store under no shape or the any-String shape (this
                 // pop's or an earlier one's) is every name's.
                 if shape == 0
@@ -236,7 +251,20 @@ impl Model {
                     true => (2, self.any_string_shape()),
                     false => (0, shape),
                 };
-                if digits {
+                if sym_part {
+                    if self.index_store_done.insert((n, o, src, site, 6)) {
+                        let key = Key::Any(self.any_symbol_shape());
+                        self.cons(
+                            o,
+                            Cons::Store {
+                                key,
+                                src,
+                                site,
+                                region,
+                            },
+                        );
+                    }
+                } else if digits {
                     if self.index_store_done.insert((n, o, src, site, 5)) {
                         let key = self.digits_key();
                         self.cons(
@@ -260,7 +288,7 @@ impl Model {
                         let nd = &self.nodes[n as usize];
                         eprintln!(
                             "WHY_ANYKEY {f} site={site} key={n} prim={:#x} strs_top={} dropped={} toks={:?}",
-                            prim, strs == STRS_TOP, nd.dropped,
+                            prim, strs_unrestricted(strs), nd.dropped,
                             toks.iter().take(4).map(|&t| self.tok_name(t)).collect::<Vec<_>>()
                         );
                     }
@@ -276,7 +304,7 @@ impl Model {
                 }
             }
             Cons::AccessorKeyed { holder, f, setter } => {
-                if let Some(k) = self.keyed_once(n, f, 2 + setter as u8) {
+                for k in self.keyed_names(n, f, 2 + setter as u8) {
                     let key = k.unwrap_or_else(|| self.atom(crate::STAR_KEY));
                     self.cons(
                         f,

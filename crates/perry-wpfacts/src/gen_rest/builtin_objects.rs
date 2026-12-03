@@ -211,7 +211,7 @@ impl<'a> Gen<'a> {
                 let kn = self.expr(fx, k);
                 self.to_property_key(kn);
                 // A for-in run's key is the one property described.
-                let key = self.for_in_key_of(mi, k).unwrap_or(NO_NODE);
+                let key = self.for_in_key_of(mi, k).unwrap_or(kn);
                 let d = self.descriptor_of(mi, on, key);
                 // 20.1.2.8 / 28.1.7: an absent property gives `undefined`.
                 self.m.add_prim(d, prim::UNDEF);

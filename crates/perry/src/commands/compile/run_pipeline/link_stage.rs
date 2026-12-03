@@ -442,6 +442,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     if is_staticlib {
         return staticlib::link(
             &args,
+            &compiled_features,
             &native_class_receipt,
             &ctx,
             exe_path,

@@ -1,0 +1,6 @@
+body_reach.complete=true
+aborted=false widened=false
+body getterHit active=true
+site getterWitness top=true receivers=["TOP", "t.ts:Ret"]
+site setterWitness top=false receivers=[]
+site thisWitness top=false receivers=["t.ts:Target"]

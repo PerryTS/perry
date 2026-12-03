@@ -196,16 +196,50 @@ impl Model {
         }
     }
 
+    /// A string produced by a modeled string operation can name any property
+    /// when its transfer loses precision. Scalar operations can still
+    /// refine that result, e.g. by concatenating a known suffix.
+    pub(crate) fn generated_strs(&self, set: StrSet) -> StrSet {
+        if set == STRS_TOP {
+            STRS_ALL
+        } else {
+            self.run_born(set)
+        }
+    }
+
+    /// Does a represented string entry admit this name? An unknown birth
+    /// has no entries. A prefix-and-free entry requires both boundaries
+    /// and applies its exclusion mask only to the intervening characters.
+    pub(crate) fn strs_can_spell(&self, set: StrSet, name: &str) -> bool {
+        set == STRS_ALL || self.str_atoms(set).iter().any(|&a| {
+            if !self.atom_is_mark(a) {
+                return self.atoms[a as usize] == name;
+            }
+            if let Some((p, e, s)) = self.atom_pfx_excl(a) {
+                return name.strip_prefix(p).and_then(|n| n.strip_suffix(s))
+                    .is_some_and(|mid| ascii_mask(mid) & e == 0);
+            }
+            if let Some((e, s)) = self.atom_excl(a) {
+                return name.strip_suffix(s).is_some_and(|head| ascii_mask(head) & e == 0);
+            }
+            if let Some(p) = self.atom_prefix(a) {
+                return name.starts_with(p);
+            }
+            if let Some(s) = self.atom_suffix(a) {
+                return name.ends_with(s);
+            }
+            self.atom_infix(a).is_none_or(|c| name.contains(c))
+        })
+    }
+
     /// The join (union) of two sets.
     // See `str_set`: the `STRS_K` comparison is always false while the cap is off.
     #[allow(clippy::absurd_extreme_comparisons)]
     /// The result carries `STRS_RUN` when either side does.
     ///
-    /// P-PROTOKEY: an unknown String (`STRS_TOP`) is narrower than the
-    /// any-String entry of a reflective key (`reflective_key_strs`): both
-    /// may be every String, but by the premise only the reflective one
-    /// names a class constructor's `prototype` (`class_any_read`). So the
-    /// join of the two is the set holding that entry.
+    /// P-PROTOKEY excludes a class's own prototype for an unknown birth.
+    /// Joining one with a represented string that admits "prototype"
+    /// therefore requires the unrestricted string entry.
     pub(crate) fn strs_join(&mut self, a: StrSet, b: StrSet) -> StrSet {
         if a == b || b == STRS_NONE {
             return a;
@@ -213,11 +247,27 @@ impl Model {
         if a == STRS_NONE {
             return b;
         }
-        if a == STRS_TOP || b == STRS_TOP {
-            let other = if a == STRS_TOP { b } else { a };
-            return match self.strs_reflective(other) {
-                true => other,
-                false => STRS_TOP,
+        // Finite fallback: two finite sets join to their union (below), a set
+        // of atoms the solve already holds, so the sets are subsets of that
+        // finite atom universe (DESIGN 2, key 7). Any other join is the
+        // unrestricted element, which covers every name any entry supplies.
+        if self.finite_fallback {
+            let (x, y) = (a & !STRS_RUN, b & !STRS_RUN);
+            if x == y {
+                return a | b;
+            }
+            if x < STRS_SET0 || y < STRS_SET0 {
+                return STRS_ALL;
+            }
+        }
+        if strs_unrestricted(a) || strs_unrestricted(b) {
+            let other = if strs_unrestricted(a) { b } else { a };
+            return if self.strs_reflective(other) {
+                other
+            } else if a == STRS_ALL || b == STRS_ALL || self.strs_can_spell(other, "prototype") {
+                STRS_ALL
+            } else {
+                STRS_TOP
             };
         }
         let run = (a | b) & STRS_RUN;
@@ -256,9 +306,12 @@ impl Model {
             v.push(next);
             if v.len() > STRS_K {
                 // Past the bound: any String, a reflective key's entry kept.
-                return match self.strs_reflective(a) || self.strs_reflective(b) {
-                    true => self.reflective_key_strs(),
-                    false => STRS_TOP,
+                return if self.strs_reflective(a) || self.strs_reflective(b) {
+                    self.reflective_key_strs()
+                } else if self.strs_can_spell(a, "prototype") || self.strs_can_spell(b, "prototype") {
+                    STRS_ALL
+                } else {
+                    STRS_TOP
                 };
             }
         }
@@ -525,6 +578,9 @@ impl Model {
     /// keeps its infix entries (`infix_strs`); any other receiver gives any
     /// string.
     pub(crate) fn case_map_strs(&mut self, n: NodeId, upper: bool) -> StrSet {
+        if self.finite_fallback {
+            return STRS_ALL;
+        }
         let node = &self.nodes[n as usize];
         let (p, bare, s) = (node.prim, node.pts.is_empty(), node.strs);
         if p == prim::STR && bare && s >= STRS_SET0 {
@@ -701,7 +757,7 @@ impl Model {
     }
 
     pub(crate) fn strs_any(&self, s: StrSet) -> bool {
-        s == STRS_TOP || self.str_atoms(s).iter().any(|&a| self.atom_is_mark(a))
+        strs_unrestricted(s) || self.str_atoms(s).iter().any(|&a| self.atom_is_mark(a))
     }
 
     /// The key shape of one entry: its exact name, or the glob `p*` of a
@@ -820,6 +876,13 @@ impl Model {
     /// `.1`: the result used a text that holds only while no unknown code
     /// exists (rule M8's builtin-function form, `excl_parts`).
     pub(crate) fn plus_strs(&mut self, l: NodeId, r: NodeId) -> (StrSet, bool) {
+        if self.finite_fallback {
+            let empty = [l, r].into_iter().any(|n| {
+                let v = &self.nodes[n as usize];
+                v.prim == 0 && v.pts.is_empty()
+            });
+            return (if empty { STRS_NONE } else { STRS_ALL }, false);
+        }
         if let Some(s) = self.plus_const(l, r) {
             return (s, false);
         }
@@ -996,12 +1059,7 @@ impl Model {
                 }
             }
         }
-        for k in [
-            crate::model::WK_TO_PRIMITIVE,
-            "toString",
-            "valueOf",
-            crate::model::WK_TO_STRING_TAG,
-        ] {
+        for k in OBJECT_TAG_KEYS {
             let a = self.atom(k);
             if crate::builtins::native_written(self, op, a) {
                 return None;
@@ -1017,12 +1075,7 @@ impl Model {
             return;
         }
         let recv = self.node_l("objtag-recv");
-        for (i, k) in [
-            crate::model::WK_TO_PRIMITIVE,
-            "toString",
-            "valueOf",
-            crate::model::WK_TO_STRING_TAG,
-        ]
+        for (i, k) in OBJECT_TAG_KEYS
         .into_iter()
         .enumerate()
         {
@@ -1051,7 +1104,7 @@ impl Model {
             return;
         }
         for d in self.objtag_watch.remove(&t).unwrap_or_default() {
-            self.add_s(d, &[], prim::STR, STRS_TOP);
+            self.add_s(d, &[], prim::STR, STRS_ALL);
         }
     }
 
@@ -1272,7 +1325,7 @@ impl Model {
         if empty(self, repl) {
             return None;
         }
-        if self.unseen_builtin_writer() {
+        if self.finite_fallback || self.unseen_builtin_writer() {
             return Some(STRS_TOP);
         }
         let lit = match self.toks[t as usize] {
@@ -1489,6 +1542,9 @@ impl Model {
         {
             return None;
         }
+        if self.finite_fallback {
+            return Some(STRS_ALL);
+        }
         // Step 1 RequireObjectCoercible: an undefined or null receiver
         // throws, it gives no result.
         let one = |m: &Self, n: NodeId, but: u16| {
@@ -1663,7 +1719,8 @@ impl Model {
     /// `undefined` end is the length), clamped to `[0, len]`, the smaller
     /// one first; the result for every receiver constant and every pair of
     /// clamped operands (each operand's interval enumerated after the
-    /// clamp, so at most len + 1 values: finite with no bound of its own).
+    /// clamp, so at most len + 1 values: finite with no bound of its own;
+    /// the interned bytes are charged as work).
     /// RequireObjectCoercible: a nullish receiver gives no result. Any
     /// String when an operand is not constants / a bounded integer.
     pub(crate) fn str_substring(&mut self, dst: NodeId, recv: NodeId, start: NodeId, end: NodeId) {
@@ -1674,6 +1731,10 @@ impl Model {
         let (Some(a), Some(b)) = (self.int_operand(start), self.int_operand(end)) else {
             return;
         };
+        if self.finite_fallback {
+            self.add_s(dst, &[], prim::STR, STRS_ALL);
+            return;
+        }
         let cands = |(iv, undef): (crate::model::Iv, bool), dflt: i64, len: i64| {
             let mut v = Vec::new();
             if undef {
@@ -1692,8 +1753,17 @@ impl Model {
                 let mut top = false;
                 for s in &r {
                     let len = s.len() as i64;
+                    let ys = cands(b, len, len);
                     for &x in &cands(a, 0, len) {
-                        for &y in &cands(b, len, len) {
+                        // The enumeration interns one string per pair: its
+                        // bytes are solve work, so a receiver too long for
+                        // the precise solve meets the work bound here (the
+                        // switch to the finite fallback, DESIGN WIDEN24 §2).
+                        self.charge_work(ys.iter().map(|&y| (x - y).unsigned_abs() + 1).sum());
+                        if self.past_work_bound() {
+                            return;
+                        }
+                        for &y in &ys {
                             let (f, t) = (x.min(y) as usize, x.max(y) as usize);
                             match self.str_const_atom(&s[f..t]) {
                                 Some(c) => out.push(c),
@@ -1714,7 +1784,7 @@ impl Model {
             }
             _ => STRS_TOP,
         };
-        let set = self.run_born(set);
+        let set = self.generated_strs(set);
         self.add_s(dst, &[], prim::STR, set);
     }
 

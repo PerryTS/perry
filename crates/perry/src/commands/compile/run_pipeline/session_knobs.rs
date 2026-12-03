@@ -90,6 +90,12 @@ pub(super) fn configure(args: &mut CompileArgs, format: OutputFormat) -> Result<
         }
         None => None,
     };
+    if args.unloadable_image && args.output_type != "staticlib" {
+        bail!(
+            "--unloadable-image applies to --output-type staticlib (a dylib is always \
+             unloadable, an executable never is)"
+        );
+    }
 
     // Long native builds must never look hung. The codegen crate owns the
     // detailed phase/unit reporter; enable it for human-readable CLI output

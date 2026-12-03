@@ -102,6 +102,9 @@ pub(super) struct ImportRoutes {
     /// `arguments` rest — the cross-module call must bundle ALL args into
     /// it, not just trailing. Built alongside `imported_has_rest`.
     pub(super) imported_synthetic_arguments: HashSet<String>,
+    /// Imported functions with a real `...rest` AND a synthesized `arguments`
+    /// slot: the cross-module call bundles both arrays.
+    pub(super) imported_rest_and_arguments: HashSet<String>,
     pub(super) imported_vars: HashSet<String>,
 }
 

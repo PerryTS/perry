@@ -1,0 +1,1 @@
+Native-host builds call ordinary Perry closures directly from JavaScript and runtime builtins. The exact-arity host-call benchmark used 22.7% fewer instructions per call. Feather measured 45–50 ms less startup time per PerryCode launch on its runtime fork. Native bindings and bound functions keep their host invocation semantics.

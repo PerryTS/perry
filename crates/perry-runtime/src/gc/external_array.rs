@@ -18,7 +18,9 @@ const _: () = {
 };
 thread_local! {static ARRAY_GROWTH:Cell<Option<HostArrayGrowthV1>>=const{Cell::new(None)};}
 fn mutator() -> bool {
-    !TRACING.with(Cell::get) && PHASE.with(Cell::get) != 1 && STATE.with(|s| s.query.get()).is_none()
+    !TRACING.with(Cell::get)
+        && PHASE.with(Cell::get) != 1
+        && STATE.with(|s| s.query.get()).is_none()
 }
 pub(super) fn reset() {
     ARRAY_GROWTH.with(|slot| slot.set(None));
@@ -101,26 +103,4 @@ pub(crate) unsafe fn host_array_growth_transfer(source: usize, target: usize) {
         1,
         "host refused Array alias/creation-metadata transfer"
     );
-}
-/// Only POINTER_TAG values are candidates. IEEE numbers, including address
-/// bit patterns, retain their original bits. No payload is read without exact
-/// ownership, and no callback is made for a non-Array cell.
-pub(crate) fn host_array_identity_bits(bits: u64) -> u64 {
-    if !host_active() || bits & crate::value::TAG_MASK != crate::value::POINTER_TAG {
-        return bits;
-    }
-    let Some(table) = ARRAY_GROWTH.with(Cell::get) else {
-        return bits;
-    };
-    let address = (bits & crate::value::POINTER_MASK) as usize;
-    let Some(_) = (unsafe { array_header(address) }) else {
-        return bits;
-    };
-    assert!(mutator(), "Array identity queried during host trace");
-    let anchor = unsafe { table.identity.unwrap()(address) };
-    assert!(
-        unsafe { array_header(anchor) }.is_some(),
-        "host Array identity is not an exact owned Array source"
-    );
-    crate::value::POINTER_TAG | anchor as u64
 }

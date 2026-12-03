@@ -869,9 +869,7 @@ pub(crate) fn write_mode_option_valid(options_value: f64) -> bool {
         return n.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&n);
     }
     let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-    match unsafe {
-        crate::string::str_bytes_from_jsvalue(f64::from_bits(mode.bits()), &mut scratch)
-    } {
+    match crate::string::str_bytes_from_jsvalue(f64::from_bits(mode.bits()), &mut scratch) {
         Some((ptr, len)) if !ptr.is_null() && len > 0 => {
             let bytes = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
             std::str::from_utf8(bytes).is_ok_and(|s| u32::from_str_radix(s, 8).is_ok())

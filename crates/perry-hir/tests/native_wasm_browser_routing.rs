@@ -27,7 +27,7 @@ fn returned(module: &Module) -> &Expr {
         .body
         .iter()
         .find_map(|s| {
-            if let Stmt::Return(Some(value)) = s {
+            if let Stmt::Return(Some(value), _) = s {
                 Some(value)
             } else {
                 None

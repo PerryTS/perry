@@ -72,10 +72,19 @@ unsafe fn read_constructor(owner: usize, kind: u8) -> f64 {
     {
         return v;
     }
-    if let Some(v) = prototype_constructor_patch(kind, owner) {
-        return v;
-    }
-    intrinsic_constructor(kind)
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let owner = scope.root_raw_const_ptr(owner as *const u8);
+    let key = scope.root_raw_const_ptr(crate::string::static_key_atom(b"constructor"));
+    let proto = crate::object::prototype_chain::object_static_prototype(
+        owner.get_raw_const_ptr::<u8>() as usize,
+    )
+    .unwrap_or_else(|| crate::object::builtin_prototype_value(name_for_kind(kind)).to_bits());
+    let inherited = crate::object::prototype_chain::resolve_inherited_field_from_prototype(
+        owner.get_raw_const_ptr::<u8>() as usize,
+        proto,
+        key.get_raw_const_ptr(),
+    );
+    f64::from_bits(inherited.unwrap_or_else(JSValue::undefined).bits())
 }
 
 /// A user-patched `constructor` on this kind's prototype object
@@ -111,7 +120,7 @@ pub(crate) unsafe fn prototype_constructor_patch(kind: u8, owner: usize) -> Opti
         ));
     }
     // Plain data overwrite (`TA.prototype.constructor = X`).
-    let key = crate::string::js_string_from_bytes(b"constructor".as_ptr(), 11);
+    let key = crate::string::static_key_atom(b"constructor");
     let v = crate::object::js_object_get_field_by_name(proto_ptr, key);
     if v.is_undefined() {
         return None;

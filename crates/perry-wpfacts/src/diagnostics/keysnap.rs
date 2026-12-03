@@ -178,6 +178,7 @@ impl Model {
             let strs = match nd.strs {
                 0 => "-".to_string(),
                 STRS_TOP => "ANY".to_string(),
+                crate::model::STRS_ALL => "ANY (including prototype)".to_string(),
                 s => self
                     .str_atoms(s)
                     .iter()
@@ -248,6 +249,7 @@ impl Model {
         match self.nodes[n as usize].strs {
             0 => "-".to_string(),
             STRS_TOP => "ANY".to_string(),
+            crate::model::STRS_ALL => "ANY (including prototype)".to_string(),
             s => self
                 .str_atoms(s)
                 .iter()
@@ -263,7 +265,7 @@ impl Model {
     fn ks2_verdict(&self, n: NodeId) -> &'static str {
         match self.nodes[n as usize].strs {
             0 => "-",
-            STRS_TOP => "OPEN",
+            STRS_TOP | crate::model::STRS_ALL => "OPEN",
             s => {
                 let ok = self.str_atoms(s).iter().all(|&a| {
                     let t = &self.atoms[a as usize];

@@ -42,6 +42,7 @@
 //! rather than derived: see `with_operands_rooted_across_call`.
 
 pub(crate) mod for_in_live;
+pub(crate) mod for_in_slot;
 
 use anyhow::{bail, Result};
 use perry_hir::types::Type as HirType;

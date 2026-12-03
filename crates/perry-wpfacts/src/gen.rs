@@ -367,6 +367,7 @@ pub struct Gen<'a> {
     /// argument no spread precedes (`CallSite::first_arg_fixed`): a call
     /// made with exactly these is fixed when it is made, before a builtin
     /// model (the console formatter, `builtin_args_view`) reads it.
+    pub(crate) spread_operand: std::collections::HashMap<NodeId, crate::model::SpreadOperand>,
     pub(crate) fixed_spreads: Option<Vec<NodeId>>,
     /// Rule SPREAD-POS: the positional reads of a last spread, by its
     /// spread node (`call_args`); `new_call` puts them on the call.
@@ -698,7 +699,7 @@ impl<'a> Gen<'a> {
     }
 
     pub fn new(modules: Vec<(&'a str, &'a Module)>, relations: bool, explain: bool) -> Self {
-        Self::new_observed(modules, relations, explain, false)
+        Self::new_observed(modules, relations, explain, false, false)
     }
 
     pub(crate) fn new_observed(
@@ -706,8 +707,11 @@ impl<'a> Gen<'a> {
         relations: bool,
         explain: bool,
         birth_census: bool,
+        finite_fallback: bool,
     ) -> Self {
         let mut m = Model::default();
+        m.finite_fallback = finite_fallback;
+        m.widened = finite_fallback;
         m.cur_fn = NO_FN;
         m.explain = explain;
         if crate::hold_ledger::on() {
@@ -888,6 +892,7 @@ impl<'a> Gen<'a> {
             call_args_at: Vec::new(),
             call_results_at: Vec::new(),
             call_kinds_at: Vec::new(),
+            spread_operand: Default::default(),
             fixed_spreads: None,
             spread_pos_of: Default::default(),
             list_births: Vec::new(),

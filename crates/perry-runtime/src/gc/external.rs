@@ -13,7 +13,7 @@ pub(crate) use weak_collections::host_weak_key_is_valid;
 mod root_attribution;
 #[path="external_array.rs"]
 mod array_growth;
-pub(crate) use array_growth::{host_array_growth_prepare,host_array_growth_transfer,host_array_identity_bits};
+pub(crate) use array_growth::{host_array_growth_prepare,host_array_growth_transfer};
 #[path = "external_bytes.rs"]
 mod external_bytes;
 pub(crate) use external_bytes::host_note_external_bytes;
@@ -129,6 +129,8 @@ fn supported(kind: u8) -> bool {
         GC_TYPE_ARRAY
             | GC_TYPE_OBJECT
             | GC_TYPE_STRING
+            // A symbol's description is an ordinary strong edge in both host versions.
+            | GC_TYPE_SYMBOL
             | GC_TYPE_CLOSURE
             | GC_TYPE_BIGINT
             | GC_TYPE_ERROR
@@ -144,7 +146,8 @@ fn supported(kind: u8) -> bool {
             | GC_TYPE_I32_BOX
             | GC_TYPE_BOOL_BOX
             | GC_TYPE_SCOPE
-    ) || (cfg!(feature = "native-host-objects")
+    ) || (cfg!(feature = "native-host-wasm") && kind == GC_TYPE_NATIVE_HANDLE)
+        || (cfg!(feature = "native-host-objects")
         // Current collection headers own GC stores and ObjectMeta edges. Store
         // growth publishes a fresh allocation under the existing suppression
         // callback; no relocation or general host realloc is enabled here.
@@ -170,8 +173,7 @@ fn supported(kind: u8) -> bool {
         // (offsets only) reached through the cell's one traced edge, which
         // the RegexProgram rewrite descriptor visits.
         && matches!(kind, GC_TYPE_REGEXP | GC_TYPE_REGEX_PROGRAM | crate::gc::GC_TYPE_REGEX_CACHE))
-        || (host_weak_collections_enabled()
-            && matches!(kind, GC_TYPE_SYMBOL | GC_TYPE_WEAK_STORAGE))
+        || (host_weak_collections_enabled() && kind == GC_TYPE_WEAK_STORAGE)
 }
 /// Internal runtime polls do not expose the standalone collector's progress
 /// protocol. Under the admitted atomic cppgc policy the host owns pressure and
@@ -285,6 +287,12 @@ pub(crate) fn host_allocate(size: usize, align: usize, kind: u8) -> Option<*mut 
         (*header).obj_type = kind;
         (*header).gc_flags = 0;
         (*header)._reserved = 0;
+        // A host Array inherits its creation realm's prototype. The existing
+        // per-array indexed-access guards must follow that chain for holes.
+        #[cfg(feature = "native-host-objects")]
+        if kind == GC_TYPE_ARRAY {
+            (*header)._reserved |= GC_ARRAY_CUSTOM_PROTO;
+        }
         (*header).size = size_word;
     }
     Some(payload)
@@ -357,6 +365,12 @@ pub unsafe extern "C" fn perry_gc_visit_object_edges(
     assert_eq!((host().owns_payload)(payload as usize), 1);
     let header = header_from_user_ptr(payload);
     require_supported((*header).obj_type);
+    #[cfg(feature = "native-host-wasm")]
+    if (*header).obj_type == GC_TYPE_NATIVE_HANDLE {
+        assert!(
+            crate::native_wasm_v2::owned_resource::current_generation(payload.cast()).is_some()
+        );
+    }
     if (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
         visit(ctx, forwarding_address(header) as usize);
         return;
@@ -367,10 +381,16 @@ pub unsafe extern "C" fn perry_gc_visit_object_edges(
     if (*header).obj_type == GC_TYPE_WEAK_STORAGE {
         return;
     }
+    // A WeakRef / finalization record's weak slots are the adapter's too
+    // (`perry_gc_visit_weak_collection_v2`); a v2 host traces them strongly.
+    let weak_holder = host_weak_collections_enabled() && crate::weakref::is_weak_holder_header(header);
     // Main's descriptor includes ArrayHeader.named, ClosureHeader.props/info
     // metadata, ObjectMeta.arguments, shape children, and raw pointer widths.
     // No old owner-keyed arguments/symbol pruning is copied into this module.
     visit_gc_rewrite_slots::<{ cfg!(test) }>(header, |slot| {
+        if weak_holder && crate::weakref::is_weak_target_trace_slot(header, slot.slot) {
+            return;
+        }
         let bits = slot.read();
         reject_handle(bits);
         // Heap descriptors still admit raw pointer fields. This mixed decoder
@@ -488,6 +508,12 @@ pub unsafe extern "C" fn perry_gc_finalize_object(payload: *mut u8) {
         supported(kind),
         "external-GC foundation: unsupported finalize kind {kind}"
     );
+    #[cfg(feature = "native-host-wasm")]
+    if kind == GC_TYPE_NATIVE_HANDLE {
+        assert!(
+            crate::native_wasm_v2::owned_resource::current_generation(payload.cast()).is_some()
+        );
+    }
     layout_clear_for_ptr(payload as usize);
     // Same sequence as the old-generation sweep: the finalize hook also
     // clears the payload's dead-owner side tables (ErrorSideTables).

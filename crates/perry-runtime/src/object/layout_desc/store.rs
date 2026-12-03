@@ -585,10 +585,14 @@ pub(super) unsafe fn fill_in_order(
 
 /// Add the key `key_bits` to family object `obj` with `value` (see the
 /// section comment): a late key in order fills its slot in place; out of
-/// order, or with the overflow installed, it is appended to the overflow
-/// with a reference to its slot; a key the layout does not name is an
-/// overflow value.
-pub(super) unsafe fn family_add(obj: *mut ObjectHeader, key_bits: u64, add: FamilyAdd, value: u64) {
+/// order, an eligible plain fill moves the key last on a sibling shape.
+/// The overflow orders other out-of-order fills and holds unmodeled keys.
+pub(super) unsafe fn family_add(
+    mut obj: *mut ObjectHeader,
+    mut key_bits: u64,
+    add: FamilyAdd,
+    mut value: u64,
+) {
     use std::sync::atomic::Ordering::Relaxed;
     let shadowed = super::super::overflow::has_overflow(obj);
     let mut out_of_order = false;
@@ -601,6 +605,23 @@ pub(super) unsafe fn family_add(obj: *mut ObjectHeader, key_bits: u64, add: Fami
                 return;
             }
             Err(later) => out_of_order = later,
+        }
+        // Out of order: the sibling key list with the key last, every key
+        // at its slot (`shapes::fill_last`), when the step admits the object.
+        if out_of_order && attrs == LAYOUT_KEY_LATE && !shadowed {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let key = scope.root_nanbox_u64(key_bits);
+            match super::super::shapes::fill_last(obj, pos, slot, value) {
+                Ok(()) => {
+                    FAMILY_DIAG.fills.fetch_add(1, Relaxed);
+                    return;
+                }
+                Err((moved, moved_value)) => {
+                    obj = moved;
+                    value = moved_value;
+                    key_bits = key.get_nanbox_u64();
+                }
+            }
         }
     }
     if family_diag_on() {

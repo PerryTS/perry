@@ -44,6 +44,30 @@ mod json_reflect_namespaces;
 mod math_namespace;
 
 mod object_intrinsic;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod browser_constructor;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_array_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_binary_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_collection_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_core_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_error_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_function_source;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_language_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_promise_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_reflect_intrinsics;
+#[cfg(all(feature = "native-host-objects", feature = "regex-engine"))]
+pub(crate) mod host_regexp_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_string_intrinsics;
 pub(super) mod phase_rows;
 mod populate;
 pub(crate) use populate::learn_prototype_lanes;
@@ -215,3 +239,5 @@ pub(crate) fn global_name_key(name: impl AsRef<[u8]>) -> *mut crate::StringHeade
     }
     crate::string::js_string_pool_atom(name.as_ptr(), name.len() as u32, hash, 0)
 }
+#[cfg(feature = "native-host-objects")]
+pub(crate) use array_error::native_function_proto_intrinsic;

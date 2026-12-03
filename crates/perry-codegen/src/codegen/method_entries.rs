@@ -377,7 +377,8 @@ mod tests {
 
     #[test]
     fn declaration_super_home_shares_the_direct_body_but_fresh_home_needs_owner() {
-        let body = vec![perry_hir::Stmt::Let { lexical: false,
+        let body = vec![perry_hir::Stmt::Let {
+            lexical: false,
             byte_offset: 0,
             id: 1,
             name: "home".into(),
@@ -449,7 +450,9 @@ pub(crate) fn computed_method_has_entry(
 ) -> bool {
     !m.is_static
         && m.kind == perry_hir::ClassComputedMemberKind::Method
-        && (crate::codegen::class_declarations::declared_symbol_member(m, cid, fresh).is_some()
+        && (cfg!(feature = "native-frontend-host")
+            && module.native_function_sources.contains_key(&m.function.id)
+            || crate::codegen::class_declarations::declared_symbol_member(m, cid, fresh).is_some()
             || perry_hir::fn_proto::FnProtoKind::of_function(module, &m.function)
                 != perry_hir::fn_proto::FnProtoKind::Function
             || crate::codegen::helpers::body_has_fixed_generator_state(&m.function.body))

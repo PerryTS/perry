@@ -137,6 +137,9 @@ pub(super) fn compile_module_entry(
     closure_rest_params: &HashMap<u32, usize>,
     cross_module: &CrossModuleCtx,
     output_type: &str,
+    // [`super::CompileOptions::permanent_image`]: whether the namespace has a
+    // layout (`layout_desc::namespace_layout`).
+    permanent_image: bool,
     // Issue #100: parallel-to-`cross_module.namespace_entries` list of
     // `(string_constant_global_name, byte_len)` for each export-key.
     // The populator emits one `getelementptr` per key into the stack
@@ -213,6 +216,7 @@ pub(super) fn compile_module_entry(
             closure_rest_params,
             cross_module,
             output_type,
+            permanent_image,
             namespace_key_globals,
         )?;
     }
@@ -1188,6 +1192,7 @@ pub(super) fn compile_module_entry(
             imported_func_param_counts: &cross_module.imported_func_param_counts,
             imported_func_has_rest: &cross_module.imported_func_has_rest,
             imported_func_synthetic_arguments: &cross_module.imported_func_synthetic_arguments,
+            imported_func_rest_and_arguments: &cross_module.imported_func_rest_and_arguments,
             method_param_counts: &cross_module.method_param_counts,
             method_has_rest: &cross_module.method_has_rest,
             method_has_synthetic_arguments: &cross_module.method_has_synthetic_arguments,
@@ -1489,7 +1494,7 @@ pub(super) fn compile_module_entry(
                     &cross_module.namespace_entries,
                     namespace_key_globals,
                     module_prefix,
-                    output_type,
+                    permanent_image,
                     cross_module.namespace_adopts_cjs_exports,
                 );
             }
@@ -1522,7 +1527,7 @@ pub(super) fn compile_module_entry(
                     &cross_module.namespace_entries,
                     namespace_key_globals,
                     module_prefix,
-                    output_type,
+                    permanent_image,
                     cross_module.namespace_adopts_cjs_exports,
                 );
             }

@@ -16,7 +16,11 @@ pub(in crate::builtins) use calls::{
     cb_call, cb_call_in, cb_call_spread_in, getter_call, setter_call,
 };
 pub(in crate::builtins) use function_proto::{bound_into_result, function_method};
-pub(in crate::builtins) use iteration::{entry_pairs, iter_over, iterate, iterator_method};
+pub(in crate::builtins) use iteration::{
+    async_from_sync_call, async_from_sync_member, entry_pairs, iter_over, iterate,
+    iterator_method,
+};
+pub(crate) use iteration::ASYNC_FROM_SYNC_MEMBERS;
 pub(crate) use iteration::{WK_ASYNC_ITERATOR, WK_ITERATOR, WK_PREFIX};
 pub(crate) use species::construct_into;
 pub(in crate::builtins) use species::{regexp_species, species_from};

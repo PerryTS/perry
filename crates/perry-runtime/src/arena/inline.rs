@@ -52,6 +52,11 @@ const _: () =
 /// The address is stable for the lifetime of the thread, across refills and GC.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_inline_arena_state() -> *mut InlineArenaState {
+    #[cfg(feature = "external-gc")]
+    assert!(
+        !crate::gc::host_active(),
+        "standalone arena operation under external GC"
+    );
     // SAFETY: `hot_inline_state`/`hot_arena` return this thread's own
     // `INLINE_STATE`/`ARENA` storage — the same addresses `.with()` would hand
     // out, resolved once per thread instead of once per call.
@@ -145,6 +150,11 @@ fn js_inline_arena_slow_alloc_body(
     size: usize,
     align: usize,
 ) -> *mut u8 {
+    #[cfg(feature = "external-gc")]
+    assert!(
+        !crate::gc::host_active(),
+        "standalone arena operation under external GC"
+    );
     // The nursery arena through the hot cache (`hot_arena`), not
     // `ARENA.with`: std's `LocalKey::with` reads the arena through the key's
     // accessor *pointer*, and wherever rustc leaves that instantiation out of
