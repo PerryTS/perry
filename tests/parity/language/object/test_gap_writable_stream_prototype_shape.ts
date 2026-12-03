@@ -116,4 +116,38 @@ err("locked reader", () => new ReadableStreamDefaultReader(rs));
   sig.addEventListener("abort", () => console.log("signal abort event", sig.reason));
   await s4.abort("why");
   console.log("signal", sig.aborted, sig.reason, ctl4.signal === sig);
+  // controller.error(e) during a write: erroring starts at once (ready and
+  // later writes reject with e); the write's own rejection keeps e stored.
+  let ctl5: any = null;
+  let fail5: any = null;
+  const s5 = new WritableStream({
+    start(c: any) { ctl5 = c; },
+    write() { return new Promise((_, reject) => { fail5 = reject; }); },
+  });
+  const w5 = s5.getWriter();
+  const first5 = w5.write("x").then(() => "ok", (e: any) => "rejected " + e);
+  await Promise.resolve();
+  ctl5.error("controller");
+  await w5.ready.then(() => console.log("ready ok"), (e: any) => console.log("ready rejected", e));
+  await w5.write("y").then(() => console.log("later write ok"), (e: any) => console.log("later write rejected", e));
+  fail5("sink");
+  console.log("first write", await first5);
+  await w5.closed.then(() => console.log("closed ok"), (e: any) => console.log("closed rejected", e));
+  // abort(reason) during a write whose sink then rejects: the stored error and
+  // a signal first read afterwards keep the abort reason.
+  let ctl6: any = null;
+  let fail6: any = null;
+  const s6 = new WritableStream({
+    start(c: any) { ctl6 = c; },
+    write() { return new Promise((_, reject) => { fail6 = reject; }); },
+  });
+  const w6 = s6.getWriter();
+  const first6 = w6.write("x").then(() => "ok", (e: any) => "rejected " + e);
+  await Promise.resolve();
+  const aborted6 = w6.abort("why");
+  fail6("sink");
+  console.log("aborted write", await first6);
+  await aborted6;
+  console.log("abort signal", ctl6.signal.aborted, ctl6.signal.reason);
+  await w6.closed.then(() => console.log("closed ok"), (e: any) => console.log("closed rejected", e));
 })();

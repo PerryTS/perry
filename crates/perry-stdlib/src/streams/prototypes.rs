@@ -555,6 +555,9 @@ extern "C" fn install(family: u8, proto: *mut ObjectHeader) {
 /// and is the result; otherwise the handle is.
 extern "C" fn construct_family(family: u8, stream: f64, receiver: f64) -> f64 {
     unsafe {
+        // Acquisition allocates: the subclass instance is read back from its root.
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let receiver = scope.root_nanbox_f64(receiver);
         let stream = super::subclass::js_stream_unwrap_handle(stream);
         let handle = if family == WRITER {
             if kind_of(stream) != KIND_WRITABLE {
@@ -575,11 +578,11 @@ extern "C" fn construct_family(family: u8, stream: f64, receiver: f64) -> f64 {
                 js_readable_stream_get_reader(stream)
             }
         };
-        if receiver.to_bits() == TAG_UNDEFINED {
+        if receiver.get_nanbox_u64() == TAG_UNDEFINED {
             return handle;
         }
-        super::subclass::attach_handle_to_this(receiver, stream_id(handle));
-        receiver
+        super::subclass::attach_handle_to_this(receiver.get_nanbox_f64(), stream_id(handle));
+        receiver.get_nanbox_f64()
     }
 }
 
