@@ -283,3 +283,33 @@ str().then(console.log)
         "x\nx 1.5 NaN true null a,1 undefined undefined p x t x,x,true,, f\nstring:x number:1.5 boolean:true object:null undefined:undefined string:x string:p\na 2"
     );
 }
+
+// An async body nests direct calls 40 deep, to a sync and to an async function. Each
+// level emits its arguments once, so this compiles at once; emitting them twice per level
+// is 2^40 emissions. Expected output is Node's.
+#[test]
+fn async_body_nested_direct_calls_emit_each_argument_once() {
+    let f = format!("{}0{}", "f(".repeat(40), ")".repeat(40));
+    let g = format!("{}0{}", "await g(".repeat(40), ")".repeat(40));
+    let source = format!(
+        r#"
+function f(x: number): number {{ return x + 1; }}
+async function g(x: number): Promise<number> {{ return x + 1; }}
+async function main(): Promise<string> {{
+  await 0;
+  return {f} + " " + {g};
+}}
+main().then((v) => console.log(v), (e) => console.log("threw " + e.message));
+"#
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    // Parsing and lowering 80 nested calls recurse deeper than a default thread's stack.
+    std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(move || tx.send(run_web_source(&source)).unwrap())
+        .unwrap();
+    let out = rx
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("compiling 40 nested calls took over a minute");
+    assert_eq!(out, "40 40");
+}
