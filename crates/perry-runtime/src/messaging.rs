@@ -471,7 +471,10 @@ fn runtime_node_operation(
     type_value: f64,
     _value: f64,
 ) -> f64 {
-    if matches!(operation, port_operations::MessagePortOperation::ListenersChanged) {
+    if matches!(
+        operation,
+        port_operations::MessagePortOperation::ListenersChanged
+    ) {
         with_port_states(|map| {
             if let Some(state) = map.get_mut(&port) {
                 update_listener_refs(state, type_value as usize);
@@ -575,7 +578,7 @@ pub fn init_port_object(object: *mut ObjectHeader) {
     let proto = constructor_prototype("MessagePort");
     object.with_mut_ptr(|object| set_object_prototype(object, proto));
     object.with_mut_ptr(|object| crate::event_target_hook_slots::initialize_target(object, false));
-    node_event_target::setup_port_referencing(object.get_raw_mut_ptr());
+    object.with_mut_ptr(node_event_target::setup_port_referencing);
 }
 
 fn message_port_object() -> *mut ObjectHeader {

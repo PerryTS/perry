@@ -80,8 +80,18 @@ extern "C" fn port_new_listener(_: *const ClosureHeader, this: JsThis, name: f64
     if is_message_type(name) && message_port_id(this.as_f64()).is_some() {
         let target = crate::value::js_nanbox_get_pointer(this.as_f64()) as *mut ObjectHeader;
         if et::listener_count(target, name) == 1 {
-            super::port_operations::dispatch(super::port_operations::MessagePortOperation::Ref, this, js_undefined(), js_undefined());
-            super::port_operations::dispatch(super::port_operations::MessagePortOperation::Start, this, js_undefined(), js_undefined());
+            super::port_operations::dispatch(
+                super::port_operations::MessagePortOperation::Ref,
+                this,
+                js_undefined(),
+                js_undefined(),
+            );
+            super::port_operations::dispatch(
+                super::port_operations::MessagePortOperation::Start,
+                this,
+                js_undefined(),
+                js_undefined(),
+            );
         }
     }
     js_undefined()
@@ -90,7 +100,12 @@ extern "C" fn port_remove_listener(_: *const ClosureHeader, this: JsThis, name: 
     if is_message_type(name) && message_port_id(this.as_f64()).is_some() {
         let target = crate::value::js_nanbox_get_pointer(this.as_f64()) as *mut ObjectHeader;
         if et::listener_count(target, name) == 0 {
-            super::port_operations::dispatch(super::port_operations::MessagePortOperation::Unref, this, js_undefined(), js_undefined());
+            super::port_operations::dispatch(
+                super::port_operations::MessagePortOperation::Unref,
+                this,
+                js_undefined(),
+                js_undefined(),
+            );
         }
     }
     js_undefined()
@@ -101,19 +116,27 @@ pub(super) fn setup_port_referencing(port: *mut ObjectHeader) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let port = scope.root_raw_mut_ptr(port);
     for (name, info) in [
-        ("newListener", crate::fn_info!(port_new_listener, 1; with_declared(1))),
-        ("removeListener", crate::fn_info!(port_remove_listener, 1; with_declared(1))),
+        (
+            "newListener",
+            crate::fn_info!(port_new_listener, 1; with_declared(1)),
+        ),
+        (
+            "removeListener",
+            crate::fn_info!(port_remove_listener, 1; with_declared(1)),
+        ),
     ] {
         let listener = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
             crate::closure::js_closure_alloc(info, 0) as i64,
         ));
         let name = scope.root_nanbox_f64(crate::value::js_nanbox_string(key(name) as i64));
-        et::add_node_style_listener(
-            port.get_raw_mut_ptr(),
-            name.get_nanbox_f64(),
-            listener.get_nanbox_f64(),
-            false,
-        );
+        port.with_mut_ptr(|port| {
+            et::add_node_style_listener(
+                port,
+                name.get_nanbox_f64(),
+                listener.get_nanbox_f64(),
+                false,
+            )
+        });
     }
 }
 
