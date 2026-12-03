@@ -35,7 +35,8 @@ fn inactive_is_the_complement_of_reach_for_classified_bodies() {
 
 #[test]
 fn an_incomplete_reach_marks_nothing_inactive() {
-    // Enough work to exercise the hard stop (as the export's own test).
+    // A zero wall-clock budget interrupts this graph before it can classify bodies.
+    // (The points-to bound switches to the finite fallback instead.)
     let big = format!(
         "{SRC}function f(x: any) {{ return x.k; }} {}",
         "console.log(f({k: 1}));".repeat(256)
@@ -43,7 +44,7 @@ fn an_incomplete_reach_marks_nothing_inactive() {
     let pf = facts_with(
         &big,
         FactsConfig {
-            max_work: Some(1),
+            budget_secs: Some(0),
             ..Default::default()
         },
     );

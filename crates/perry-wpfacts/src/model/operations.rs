@@ -524,7 +524,8 @@ impl Model {
         }
         let id = self.nodes.len() as NodeId;
         if self.max_nodes != 0 && self.nodes.len() > self.max_nodes {
-            // Work bound: the program gets no facts (checked by the solver).
+            // Size bound of the precise solve: its owner switches to the
+            // finite fallback (`work_exceeded`).
             self.aborted = true;
         }
         self.nodes.push(Node::default());

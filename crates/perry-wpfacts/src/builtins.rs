@@ -60,10 +60,10 @@ use call_effects::results::{all_arg_values, arg, ret_prim, ret_tok};
 pub(crate) use call_effects::site_births::json_value;
 pub(crate) use call_effects::site_births::{
     buffer_pool, site_tmpl_result, slice_births_enabled, to_object, to_object_into,
-    trap_args_array, trap_descriptor, viewed_buffer,
+    site_tmpl_born, trap_args_array, trap_descriptor, viewed_buffer,
 };
 use call_effects::site_births::{
-    site_dense_arr, site_new_array, site_slice_arr, site_tmpl, site_tmpl_born, site_view,
+    site_dense_arr, site_new_array, site_slice_arr, site_tmpl, site_view,
 };
 pub use call_effects::unknown::other_unit_accessor;
 use call_effects::unknown::{

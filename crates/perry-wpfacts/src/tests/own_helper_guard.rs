@@ -89,6 +89,7 @@ fn helper_summary_body_site_proven() {
         None,
         None,
         crate::Hold::Midway,
+        false,
         std::time::Instant::now(),
     );
     let get =

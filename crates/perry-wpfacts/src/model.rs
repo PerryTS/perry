@@ -2585,6 +2585,10 @@ pub struct Model {
     /// Accessor groups: (holder, key or Any) → the shared nodes every
     /// lookup that reaches the holder's accessors uses (`AccGroup`).
     pub acc_groups: FxHashMap<(Tok, Key), AccGroup>,
+    /// Finite fallback: the one call of a non-function accessor value per
+    /// (value, setter), joined by every group it hangs off
+    /// (`group_call`): receiver, stored value, result and throw region.
+    pub fallback_group_calls: FxHashMap<(Tok, bool), (NodeId, NodeId, NodeId, NodeId)>,
     /// Reused token buffers (no allocation per rule application).
     pub bufs: Vec<Vec<Tok>>,
     /// The solve's interned points-to sets (`crate::pts::SetTable`).
@@ -3625,11 +3629,13 @@ pub struct Model {
     /// make a new calling context runs the function's shared instance
     /// (`Model::bind_layout`), so the solve reaches a coarser fixpoint.
     pub widened: bool,
-    /// The bound widens instead of aborting (whole program only: a unit
-    /// past its bound publishes nothing, `compute_act`).
-    pub widen: bool,
-    /// The widened solve passed `WIDENED_WORK` times the bound: it
-    /// stopped and claims nothing (`Model::past_work_bound`).
+    /// Selected before generation on a fresh fallback solve. A generated
+    /// string uses an unrestricted key, including a class's own prototype.
+    pub finite_fallback: bool,
+    /// Finite fallback: the longest explicit argument list of a program
+    /// call (`Model::finite_call_list`), computed at the first made call.
+    pub finite_arity: Option<usize>,
+    /// Legacy report field. A fallback fixed point has no second work bound.
     pub widened_stop: bool,
     pub pops: u64,
     /// Calls/`new` of a ⊤ callee: with the interpreter linked, one could be

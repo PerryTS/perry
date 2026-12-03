@@ -787,6 +787,18 @@ impl Model {
         if node.prim == 0 && node.pts.is_empty() {
             return Vec::new();
         }
+        if self.finite_fallback {
+            // An unrestricted input may have been a known string in the
+            // precise model. Forgetting its spelling before the regex runs
+            // must still admit its capture of "prototype". Opaque births
+            // keep their P-PROTOKEY premise.
+            if node.strs == STRS_NONE || node.strs == STRS_TOP {
+                return any(&tail);
+            }
+            return tail.derived().into_iter()
+                .map(|g| (g, prim::STR | prim::UNDEF, crate::model::STRS_ALL))
+                .collect();
+        }
         if node.prim != prim::STR || !node.pts.is_empty() || node.strs < STRS_SET0 {
             return any(&tail);
         }
