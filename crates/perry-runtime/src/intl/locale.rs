@@ -557,61 +557,61 @@ fn make_locale_instance(proto_bits: u64, p: &ParsedLocale) -> f64 {
     install_bound_instance_function(
         obj,
         "toString",
-        crate::fn_info!(locale_bound_to_string, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::locale::locale_bound_to_string, 0; with_declared(0)),
         0,
     );
     install_bound_instance_function(
         obj,
         "maximize",
-        crate::fn_info!(locale_bound_maximize, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::locale::locale_bound_maximize, 0; with_declared(0)),
         0,
     );
     install_bound_instance_function(
         obj,
         "minimize",
-        crate::fn_info!(locale_bound_minimize, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::locale::locale_bound_minimize, 0; with_declared(0)),
         0,
     );
     install_bound_instance_function(
         obj,
         "getCalendars",
-        crate::fn_info!(locale_bound_get_calendars, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::locale::locale_bound_get_calendars, 0; with_declared(0)),
         0,
     );
     install_bound_instance_function(
         obj,
         "getCollations",
-        crate::fn_info!(locale_bound_get_collations, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::locale::locale_bound_get_collations, 0; with_declared(0)),
         0,
     );
     install_bound_instance_function(
         obj,
         "getHourCycles",
-        crate::fn_info!(locale_bound_get_hour_cycles, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::locale::locale_bound_get_hour_cycles, 0; with_declared(0)),
         0,
     );
     install_bound_instance_function(
         obj,
         "getNumberingSystems",
-        crate::fn_info!(locale_bound_get_numbering_systems, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::locale::locale_bound_get_numbering_systems, 0; with_declared(0)),
         0,
     );
     install_bound_instance_function(
         obj,
         "getTimeZones",
-        crate::fn_info!(locale_bound_get_time_zones, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::locale::locale_bound_get_time_zones, 0; with_declared(0)),
         0,
     );
     install_bound_instance_function(
         obj,
         "getTextInfo",
-        crate::fn_info!(locale_bound_get_text_info, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::locale::locale_bound_get_text_info, 0; with_declared(0)),
         0,
     );
     install_bound_instance_function(
         obj,
         "getWeekInfo",
-        crate::fn_info!(locale_bound_get_week_info, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::locale::locale_bound_get_week_info, 0; with_declared(0)),
         0,
     );
 
