@@ -943,6 +943,61 @@ fn number_statics() -> [Spec; 6] {
     ]
 }
 
+/// The standard global function properties other than parseInt/parseFloat
+/// (those are the same objects as Number.parseInt/Number.parseFloat).
+fn global_function_specs() -> [Spec; 8] {
+    use super::builtin_thunks::*;
+    [
+        ("isNaN", unsafe { &*crate::fn_info!(global_this_is_nan_thunk, 1; with_flags(METHOD)) }, 1),
+        ("isFinite", unsafe { &*crate::fn_info!(global_this_is_finite_thunk, 1; with_flags(METHOD)) }, 1),
+        ("encodeURI", unsafe { &*crate::fn_info!(global_this_encode_uri_thunk, 1; with_flags(METHOD)) }, 1),
+        ("decodeURI", unsafe { &*crate::fn_info!(global_this_decode_uri_thunk, 1; with_flags(METHOD)) }, 1),
+        (
+            "encodeURIComponent",
+            unsafe { &*crate::fn_info!(global_this_encode_uri_component_thunk, 1; with_flags(METHOD)) },
+            1,
+        ),
+        (
+            "decodeURIComponent",
+            unsafe { &*crate::fn_info!(global_this_decode_uri_component_thunk, 1; with_flags(METHOD)) },
+            1,
+        ),
+        // Annex B.
+        ("escape", unsafe { &*crate::fn_info!(global_this_escape_thunk, 1; with_flags(METHOD)) }, 1),
+        ("unescape", unsafe { &*crate::fn_info!(global_this_unescape_thunk, 1; with_flags(METHOD)) }, 1),
+    ]
+}
+
+/// Install the realm's global function properties on the Window inner global
+/// (writable, non-enumerable, configurable). `parseInt`/`parseFloat` are the
+/// exact Number.parseInt/Number.parseFloat objects of the same realm.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_host_global_functions_install_v1(
+    global: u64,
+    function_proto: u64,
+    number_constructor: u64,
+) -> HostObjectResult {
+    completion(protected(|| {
+        assert!(crate::gc::host_active());
+        let scope = RuntimeHandleScope::new();
+        let global = scope.root_nanbox_u64(global);
+        let function_proto = scope.root_nanbox_u64(function_proto);
+        let number = scope.root_nanbox_u64(number_constructor);
+        for spec in global_function_specs() {
+            method(global.get_nanbox_u64(), function_proto.get_nanbox_u64(), spec);
+        }
+        for name in ["parseFloat", "parseInt"] {
+            let value = scope.root_nanbox_f64(get(number.get_nanbox_f64(), name));
+            assert!(
+                crate::builtins::arithmetic::js_value_is_object(value.get_nanbox_f64()),
+                "Number.{name} is missing"
+            );
+            define_data(global.get_nanbox_u64(), name, value.get_nanbox_u64(), true, false, true);
+        }
+        undefined()
+    }))
+}
+
 fn number_methods() -> [Spec; 6] {
     use crate::object::primitive_proto_thunks::*;
     [
@@ -1041,6 +1096,7 @@ pub(crate) fn is_intrinsic_code(code: *const u8) -> bool {
         .into_iter()
         .chain(number_statics())
         .chain(number_methods())
+        .chain(global_function_specs())
         .chain(symbol_specs())
         .chain(date_specs())
         .chain(date_statics())

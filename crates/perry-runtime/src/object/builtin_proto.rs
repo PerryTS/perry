@@ -1322,6 +1322,14 @@ fn withdraw_family(family: usize, site: &'static str) {
     }
 }
 
+/// [`trace_seal`] by family index (`builtin_proto_host`).
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn trace_seal_family(family: usize, word: u32) {
+    if let Some((family, _)) = BuiltinProto::ALL.get(family) {
+        trace_seal(*family, word);
+    }
+}
+
 /// `PERRY_BUILTIN_PROTO_TRACE=1`: the layout word each sealed intrinsic
 /// starts with (it must be an ordinary layout, or its family is never
 /// pristine).

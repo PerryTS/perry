@@ -61,6 +61,12 @@ pub(crate) mod host_function_source;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_language_intrinsics;
 #[cfg(feature = "native-host-objects")]
+pub(crate) mod host_atomics_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_iterator_intrinsics;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_finalization_registry;
+#[cfg(feature = "native-host-objects")]
 pub(crate) mod host_promise_intrinsics;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_reflect_intrinsics;
@@ -69,6 +75,10 @@ pub(crate) mod host_regexp_intrinsics;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_string_intrinsics;
 pub(super) mod phase_rows;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_function_kind_intrinsics;
+#[cfg(all(feature = "native-host-objects", feature = "intl-namespace"))]
+pub(crate) mod host_intl_intrinsics;
 mod populate;
 pub(crate) use populate::learn_prototype_lanes;
 mod proto_methods;
@@ -151,7 +161,7 @@ pub(crate) use fetch_globals::{
     realm_is_complete,
 };
 pub use fetch_globals::{
-    js_fetch_or_value_super, js_get_global_core, js_get_global_this,
+    js_fetch_or_value_super, js_get_global_binding_object, js_get_global_core, js_get_global_this,
     js_global_or_console_property_by_name, js_module_top_this, js_realm_complete,
     js_realm_family_phase, js_request_subclass_init, js_response_subclass_init,
     perry_realm_complete, perry_realm_core_entry, perry_realm_family_phase,
@@ -241,3 +251,4 @@ pub(crate) fn global_name_key(name: impl AsRef<[u8]>) -> *mut crate::StringHeade
 }
 #[cfg(feature = "native-host-objects")]
 pub(crate) use array_error::native_function_proto_intrinsic;
+
