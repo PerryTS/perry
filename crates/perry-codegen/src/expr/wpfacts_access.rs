@@ -1186,24 +1186,59 @@ pub(crate) fn emit_slot_ptr(
 /// `i32` `arm(slot)` of the receiver's class (§3.7 case 2): the header's
 /// class id against the proof's class ids, constants of the compile. The
 /// last class is the default arm: the proof says the receiver is one of
-/// them.
+/// them. A literal family's objects name class 0 and carry the family's
+/// layout word instead, so that class is also told by the word, as the
+/// guard admits it.
 fn select_by_class(
     ctx: &mut FnCtx<'_>,
     biased: &str,
     p: &FieldProof,
     arm: impl Fn(u32) -> String,
 ) -> String {
-    let blk = ctx.block();
+    let n = p.class_ids.len();
+    let words: Vec<Option<String>> = (0..n)
+        .map(|i| {
+            let c = p.class_ids[i];
+            if i + 1 < n
+                && p.slots[i] != p.slots[n - 1]
+                && ctx.program_layouts.literal_families.contains(&c)
+            {
+                crate::lower_call::direct_method_guard::family_layout_id(ctx, c)
+            } else {
+                None
+            }
+        })
+        .collect();
+    select_arms(ctx.block(), biased, &p.class_ids, &p.slots, &words, arm)
+}
+
+fn select_arms(
+    blk: &mut crate::block::LlBlock,
+    biased: &str,
+    class_ids: &[u32],
+    slots: &[u32],
+    family_words: &[Option<String>],
+    arm: impl Fn(u32) -> String,
+) -> String {
     let hdr = super::receiver_range::emit_field_ptr(blk, biased, 0);
     let cid = blk.load(I32, &hdr);
-    let n = p.class_ids.len();
-    let mut v = arm(p.slots[n - 1]);
+    let n = class_ids.len();
+    let mut v = arm(slots[n - 1]);
     for i in (0..n - 1).rev() {
-        if p.slots[i] == p.slots[n - 1] {
+        if slots[i] == slots[n - 1] {
             continue;
         }
-        let eq = blk.icmp_eq(I32, &cid, &p.class_ids[i].to_string());
-        v = blk.select(crate::types::I1, &eq, I32, &arm(p.slots[i]), &v);
+        let mut eq = blk.icmp_eq(I32, &cid, &class_ids[i].to_string());
+        if let Some(id) = &family_words[i] {
+            let word_ptr = super::receiver_range::emit_field_ptr(blk, biased, 4);
+            let word = blk.load(I32, &word_ptr);
+            let by_word = blk.icmp_eq(I32, &word, id);
+            // 0: the runtime could not register the layout.
+            let registered = blk.icmp_ne(I32, id, "0");
+            let by_word = blk.and(crate::types::I1, &by_word, &registered);
+            eq = blk.or(crate::types::I1, &eq, &by_word);
+        }
+        v = blk.select(crate::types::I1, &eq, I32, &arm(slots[i]), &v);
     }
     v
 }

@@ -118,3 +118,36 @@ fn every_guarded_verdict_is_not_bare() {
         assert_eq!(facts_read(&g, &recv(&[1]), "x"), Ok(true));
     }
 }
+
+/// A literal family's object names class 0 and carries the family layout
+/// word at byte 4: the slot arm must test that word, or the object falls to
+/// the default arm and reads the wrong slot.
+#[test]
+fn a_literal_family_class_is_selected_by_its_layout_word() {
+    use crate::block::{LlBlock, RegCounter};
+    use std::rc::Rc;
+    let mut blk = LlBlock::new("entry", Rc::new(RegCounter::new()));
+    let slot = super::select_arms(
+        &mut blk,
+        "%biased",
+        &[10, 11],
+        &[1, 0],
+        &[Some("%fam".to_string()), None],
+        |s| s.to_string(),
+    );
+    let ir = blk.to_ir();
+    assert!(ir.contains("icmp eq i32") && ir.contains("%fam"), "{ir}");
+    assert!(ir.contains("select i1"), "{ir}");
+    assert!(!slot.is_empty());
+
+    let mut plain = LlBlock::new("entry", Rc::new(RegCounter::new()));
+    super::select_arms(
+        &mut plain,
+        "%biased",
+        &[10, 11],
+        &[1, 0],
+        &[None, None],
+        |s| s.to_string(),
+    );
+    assert!(!plain.to_ir().contains("%fam"));
+}
