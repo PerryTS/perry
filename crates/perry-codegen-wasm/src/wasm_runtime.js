@@ -2506,20 +2506,9 @@ const __memDispatch = {
     if (obj === null || obj === undefined) __throwNullReceiver(obj, key);
     return obj[__hostKey(key)];
   },
-  object_set_dynamic: (obj, key, value, strict = 1) => {
-    if (obj === null || obj === undefined) __throwNullReceiver(obj, key);
-    const k = __hostKey(key);
-    if (strict) obj[k] = value;
-    else if (__holdsProperties(obj)) Reflect.set(obj, k, value);
-  },
-  object_delete: (obj, key) => {
-    if (obj === null || obj === undefined) __throwNullReceiver(obj, key);
-    delete obj[String(key)];
-  },
-  object_delete_dynamic: (obj, key) => {
-    if (obj === null || obj === undefined) __throwNullReceiver(obj, key);
-    delete obj[__hostKey(key)];
-  },
+  object_set_dynamic: (obj, key, value, strict = 1) => __setProp(obj, key, value, strict, true),
+  object_delete: (obj, key, strict = 1) => __deleteProp(obj, key, strict, false),
+  object_delete_dynamic: (obj, key, strict = 1) => __deleteProp(obj, key, strict, true),
   // `for (k in o)`: the enumerable string keys of o and its prototype chain, in the
   // order a `for...in` visits them. A primitive is boxed, so a string yields its indices.
   for_in_keys: (obj) => {
@@ -2686,7 +2675,7 @@ const __memDispatch = {
     if (!Array.isArray(arr)) return undefined;
     return arr[typeof index === 'number' ? index : index];
   },
-  array_set: (arr, index, value) => { if (Array.isArray(arr)) arr[typeof index === 'number' ? index : index] = value; },
+  array_set: (arr, index, value, strict = 1) => { if (Array.isArray(arr)) __setProp(arr, index, value, strict, true); },
   array_length: (arr) => Array.isArray(arr) ? arr.length : 0,
   array_slice: (arr, start, end) => (__arrayOrTyped(arr) ? arr.slice(start, end) : []),
   array_splice: (arr, start, deleteCount, ...items) => {
@@ -3222,12 +3211,7 @@ const __memDispatch = {
     if (!__holdsProperties(obj) && typeof obj !== 'symbol') return undefined;
     return obj[String(name)];
   },
-  class_set_field: (obj, name, value, strict = 1) => {
-    if (obj === null || obj === undefined) __throwNullReceiver(obj, name);
-    const k = String(name);
-    if (strict) obj[k] = value;
-    else if (__holdsProperties(obj)) Reflect.set(obj, k, value);
-  },
+  class_set_field: (obj, name, value, strict = 1) => __setProp(obj, name, value, strict, false),
   // A named field is defined: an inherited accessor or read-only property does not see it.
   class_init_field: (obj, name, value) => {
     if (!__holdsProperties(obj)) return;
@@ -3588,10 +3572,7 @@ const __memDispatch = {
     if (buf === null || buf === undefined) __throwNullReceiver(buf, idx);
     return buf[__hostKey(idx)];
   },
-  uint8array_set: (buf, idx, val) => {
-    if (buf === null || buf === undefined) __throwNullReceiver(buf, idx);
-    buf[__hostKey(idx)] = val;
-  },
+  uint8array_set: (buf, idx, val, strict = 1) => __setProp(buf, idx, val, strict, true),
 
   // Timers — closure arg is the closure object itself (decoded from POINTER_TAG)
   // Captures are already BigInt from closure_set_capture.
@@ -3930,7 +3911,7 @@ self.onmessage = async function(e) {
     for (let i = 0; i < array.length; i++) {
       const resultBits = fn(...captures, ...__padBigintArgs(fn, captures.length, [__jsValueToBits(array[i])]));
       const jsResult = __bitsToJsValue(resultBits);
-      if (jsResult !== undefined && jsResult !== null && jsResult !== false && jsResult !== 0 && jsResult !== "") {
+      if (jsResult) {
         results.push(array[i]);
       }
     }
@@ -6977,6 +6958,24 @@ function __throwNullReceiver(obj, name) {
   // The host converts no object key here, and leaves it out of the message.
   const reading = __holdsProperties(name) ? '' : ` (reading '${String(name)}')`;
   throw new TypeError(`Cannot read properties of ${obj}${reading}`);
+}
+
+function __setProp(obj, key, value, strict = 1, dynamic = false) {
+  if (obj === null || obj === undefined) __throwNullReceiver(obj, key);
+  const k = dynamic ? __hostKey(key) : String(key);
+  if (!Reflect.set(Object(obj), k, value, obj) && strict) {
+    throw new TypeError(`Cannot assign to read only property '${String(k)}' of object`);
+  }
+}
+
+function __deleteProp(obj, key, strict = 1, dynamic = false) {
+  if (obj === null || obj === undefined) __throwNullReceiver(obj, key);
+  const k = dynamic ? __hostKey(key) : String(key);
+  const ok = Reflect.deleteProperty(Object(obj), k);
+  if (!ok && strict) {
+    throw new TypeError(`Cannot delete property '${String(k)}' of object`);
+  }
+  return ok;
 }
 
 // A zero-argument native member in an async (JS) body: a method is called, a member

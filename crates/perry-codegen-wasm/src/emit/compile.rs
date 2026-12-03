@@ -577,6 +577,8 @@ impl WasmModuleEmitter {
         // (an object literal's method) has its own home object.
         let mut closure_class: std::collections::HashMap<(usize, FuncId), String> =
             Default::default();
+        let mut closure_strict: std::collections::HashMap<(usize, FuncId), bool> =
+            Default::default();
         let mut proto_kinds = Vec::new();
         // (mod_idx, FuncId, name, length, constructible) of every closure.
         let mut closure_names: Vec<(usize, FuncId, String, u32, bool)> = Vec::new();
@@ -666,8 +668,16 @@ impl WasmModuleEmitter {
             // One function per FuncId: a closure the HIR reaches by two paths (a static
             // field initializer is also in `init`) is emitted once.
             let mut seen = std::collections::HashSet::new();
-            for (fid, params, body, caps, mut_caps, this, is_arrow, (is_async, is_generator)) in
-                module_closures
+            for (
+                fid,
+                params,
+                body,
+                caps,
+                mut_caps,
+                this,
+                is_arrow,
+                (is_async, is_generator, is_strict),
+            ) in module_closures
             {
                 if seen.insert(fid) {
                     let kind = FnProtoKind::of_closure(module, fid, is_async, is_generator, &body);
@@ -680,6 +690,7 @@ impl WasmModuleEmitter {
                         fn_length(&params),
                         !is_arrow && kind == FnProtoKind::Function,
                     ));
+                    closure_strict.insert((mod_idx, fid), is_strict);
                     closure_funcs.push((fid, params, body, caps, mut_caps, this, mod_idx));
                 }
             }
@@ -1649,12 +1660,16 @@ impl WasmModuleEmitter {
                 self.func_map = self.module_func_maps[*mod_idx].clone();
                 self.current_mod_idx = *mod_idx;
                 let home_class = closure_class.get(&(*mod_idx, *func_id)).map(String::as_str);
+                let is_strict = closure_strict
+                    .get(&(*mod_idx, *func_id))
+                    .copied()
+                    .unwrap_or(false);
                 let func = self.compile_closure(
                     params,
                     body,
                     captures,
                     mutable_captures,
-                    *this,
+                    (*this, is_strict),
                     home_class,
                 );
                 code_section.function(&func);
@@ -1695,7 +1710,8 @@ impl WasmModuleEmitter {
                 let no_locals = BTreeMap::new();
                 let infos: Vec<(u32, u32)> =
                     self.fn_info_globals.iter().map(|(&f, &g)| (f, g)).collect();
-                let mut ctx = FuncEmitCtx::new(self, &no_locals, start_temp_local, start_temp_i32);
+                let mut ctx =
+                    FuncEmitCtx::new(self, &no_locals, start_temp_local, start_temp_i32, false);
                 for (func_idx, gidx) in infos {
                     let name = ctx.emitter.fn_names.get(&func_idx).copied().unwrap_or(0);
                     let length = ctx.emitter.fn_lengths.get(&func_idx).copied().unwrap_or(0);
@@ -1732,6 +1748,7 @@ impl WasmModuleEmitter {
                             &per_module_init_locals[mod_idx],
                             start_temp_local,
                             start_temp_i32,
+                            module.init_is_strict,
                         );
                         ctx.returns_value = false;
                         ctx.emit_expr(&mut func, init);
@@ -1909,7 +1926,13 @@ impl WasmModuleEmitter {
                 self.func_map = self.module_func_maps[mod_idx].clone();
                 self.current_mod_idx = mod_idx;
                 let mod_locals = &per_module_init_locals[mod_idx];
-                let mut ctx = FuncEmitCtx::new(self, mod_locals, start_temp_local, start_temp_i32);
+                let mut ctx = FuncEmitCtx::new(
+                    self,
+                    mod_locals,
+                    start_temp_local,
+                    start_temp_i32,
+                    module.init_is_strict,
+                );
                 ctx.returns_value = false;
                 for stmt in &module.init {
                     ctx.emit_stmt(&mut func, stmt, false);

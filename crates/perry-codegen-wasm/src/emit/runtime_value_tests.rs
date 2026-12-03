@@ -2,6 +2,8 @@
 
 use super::{run_web_source, run_web_source_then, run_web_source_with_dom, STUB_DOM};
 use crate::compile_modules_to_wasm_html;
+use std::io::Write;
+use std::process::{Command, Stdio};
 
 // Non-canonical NaNs whose upper 16 bits match Perry NaN-box tags (0x7FFC..0x7FFF)
 // canonicalize to quiet NaN 0x7FF8_0000_0000_0000 instead of impersonating undefined,
@@ -445,4 +447,303 @@ fn minified_wasm_runtime_preserves_strict_mode() {
         "minified runtime should start with 'use strict'; got: {:?}",
         &runtime[..runtime.len().min(40)]
     );
+}
+
+// `parallelFilter` sequential fallback (small arrays or no Worker) uses native JS
+// truthiness, rejecting `NaN` and `0n` consistently with the worker path.
+#[test]
+fn parallel_filter_sequential_fallback_uses_js_truthiness() {
+    let dom = format!("{STUB_DOM}\nglobalThis.Worker = undefined;\n");
+    assert_eq!(
+        run_web_source_with_dom(
+            r#"
+import { parallelFilter } from "perry/thread";
+const g: any = globalThis;
+const xs: any[] = [0, -0, NaN, g.BigInt(0), "", false, null, undefined, 1, 2, "ok", g.BigInt(1), true];
+Promise.resolve(parallelFilter(xs, (v: any) => v)).then((out: any) => {
+  console.log("seq", out.map((x: any) => typeof x === "bigint" ? `${x}n` : String(x)).join(","));
+});
+"#,
+            &dom,
+            "await new Promise(resolve => setTimeout(resolve, 100));"
+        ),
+        "seq 1,2,ok,1n,true"
+    );
+}
+
+// Sloppy vs strict semantics for `delete`, `++`/`--`, compound writes, closures,
+// Proxies, primitive setters, and async functions share the same runtime bridges.
+#[test]
+fn sloppy_and_strict_delete_update_proxy_primitive_and_async() {
+    let dom = format!(
+        r#"{STUB_DOM}
+globalThis.makeFrozen = () => Object.freeze({{ a: 1, b: 2 }});
+globalThis.makeReadOnly = () => Object.defineProperty({{}}, 'r', {{ value: 10, writable: false, configurable: false }});
+globalThis.makeRejectProxy = () => new Proxy({{ a: 5 }}, {{
+  set() {{ return false; }},
+  deleteProperty() {{ return false; }},
+}});
+globalThis.makeThrowProxy = () => new Proxy({{ a: 5 }}, {{
+  set() {{ throw new RangeError('trap-set'); }},
+  deleteProperty() {{ throw new RangeError('trap-del'); }},
+}});
+globalThis.primSetterLog = [];
+Object.defineProperty(Number.prototype, 'pSet', {{
+  set(v) {{ 'use strict'; globalThis.primSetterLog.push(typeof this + ':' + this + ':' + v); }},
+  configurable: true,
+}});
+"#
+    );
+    assert_eq!(
+        run_web_source_with_dom(
+            r#"
+const g: any = globalThis;
+function catchName(f: () => any): string {
+  try { return "ok:" + String(f()); } catch (e: any) { return e.name; }
+}
+
+// Sloppy top-level script: delete returns false, ++/-- returns old/new without throwing.
+const sloppyFrozen: any = g.makeFrozen();
+const sloppyRo: any = g.makeReadOnly();
+const sloppyProxy: any = g.makeRejectProxy();
+const throwProxy: any = g.makeThrowProxy();
+const dynA = "a";
+const dynR = "r";
+let side = 0;
+const delNonMember = delete (side = 7);
+(42 as any).pSet = 9;
+const sloppyClosure = () => [
+  delete sloppyFrozen.a,
+  delete sloppyFrozen[dynA],
+  sloppyFrozen.a++,
+  ++sloppyFrozen.a,
+  sloppyFrozen[dynA]++,
+  ++sloppyFrozen[dynA],
+].join(",");
+
+console.log("sloppy-del", [
+  delete sloppyFrozen.a,
+  delete sloppyFrozen[dynA],
+  delete ("ab" as any)[0],
+  delete (1 as any).x,
+  delNonMember,
+  side,
+  delete sloppyProxy.a,
+  catchName(() => delete throwProxy.a),
+].join(","));
+console.log("sloppy-upd", [
+  sloppyFrozen.a++,
+  ++sloppyFrozen.a,
+  sloppyFrozen[dynA]++,
+  ++sloppyFrozen[dynA],
+  sloppyFrozen.a,
+  (sloppyRo.r += 5),
+  (sloppyRo[dynR] += 5),
+  sloppyRo.r,
+  (sloppyProxy.a = 99),
+  catchName(() => { throwProxy.a = 99; }),
+  g.primSetterLog.join("|"),
+].join(","));
+console.log("sloppy-closure", sloppyClosure());
+
+function strictSuite(): string {
+  "use strict";
+  const frozen: any = g.makeFrozen();
+  const rej: any = g.makeRejectProxy();
+  const thr: any = g.makeThrowProxy();
+  const k = "a";
+  const strictClosure = () => [
+    catchName(() => delete frozen.a),
+    catchName(() => frozen.a++),
+  ].join(",");
+  return [
+    catchName(() => delete frozen.a),
+    catchName(() => delete frozen[k]),
+    catchName(() => delete ("ab" as any)[0]),
+    catchName(() => delete (1 as any).x),
+    catchName(() => frozen.a++),
+    catchName(() => ++frozen.a),
+    catchName(() => frozen[k]++),
+    catchName(() => ++frozen[k]),
+    catchName(() => { rej.a = 1; }),
+    catchName(() => delete rej.a),
+    catchName(() => { thr.a = 1; }),
+    catchName(() => delete thr.a),
+    strictClosure(),
+  ].join("|");
+}
+console.log("strict", strictSuite());
+
+async function asyncSloppy(): Promise<string> {
+  const frozen: any = g.makeFrozen();
+  const k = "a";
+  let evals = 0;
+  const box: any = { x: 0 };
+  const assignRes = (box["x"] = (++evals, 55));
+  return [
+    delete frozen.a,
+    delete frozen[k],
+    delete ("ab" as any)[0],
+    frozen.a++,
+    ++frozen.a,
+    frozen[k]++,
+    ++frozen[k],
+    (frozen.a = 9),
+    (frozen[k] = 9),
+    frozen.a,
+    assignRes,
+    evals,
+  ].join(",");
+}
+async function asyncStrict(): Promise<string> {
+  "use strict";
+  const frozen: any = g.makeFrozen();
+  const k = "a";
+  return [
+    catchName(() => delete frozen.a),
+    catchName(() => delete frozen[k]),
+    catchName(() => delete ("ab" as any)[0]),
+    catchName(() => frozen.a++),
+    catchName(() => ++frozen[k]),
+    catchName(() => { frozen.a = 9; }),
+    catchName(() => { frozen[k] = 9; }),
+  ].join(",");
+}
+Promise.all([asyncSloppy(), asyncStrict()]).then((res: any) => {
+  console.log("async-sloppy", res[0]);
+  console.log("async-strict", res[1]);
+});
+"#,
+            &dom,
+            "await new Promise(resolve => setTimeout(resolve, 100));"
+        ),
+        "sloppy-del false,false,false,true,true,7,false,RangeError\n\
+sloppy-upd 1,2,1,2,1,15,15,10,99,RangeError,number:42:9\n\
+sloppy-closure false,false,1,2,1,2\n\
+strict TypeError|TypeError|TypeError|ok:true|TypeError|TypeError|TypeError|TypeError|TypeError|TypeError|RangeError|RangeError|TypeError,TypeError\n\
+async-sloppy false,false,false,1,2,1,2,9,9,1,55,1\n\
+async-strict TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError"
+    );
+}
+
+// Direct HIR `PropertySet` and `IndexSet` nodes obey `module.init_is_strict`,
+// evaluate receiver and RHS once, and return the assigned value.
+#[test]
+fn hir_property_set_and_index_set_respect_strictness_and_eval_once() {
+    use perry_hir::ir::{Expr, Module, Stmt};
+
+    fn run_hir_case(init_is_strict: bool) -> String {
+        let mut module = Module::new("hir_set");
+        module.init_is_strict = init_is_strict;
+        let call_global = |name: &str| Expr::Call {
+            callee: Box::new(Expr::PropertyGet {
+                object: Box::new(Expr::GlobalThisExpr),
+                property: name.to_string(),
+                byte_offset: 0,
+                byte_end: 0,
+            }),
+            args: vec![],
+            type_args: vec![],
+            byte_offset: 0,
+            byte_end: 0,
+        };
+        let record = |tag: &str, expr: Expr| {
+            Stmt::Expr(Expr::Call {
+                callee: Box::new(Expr::PropertyGet {
+                    object: Box::new(Expr::GlobalThisExpr),
+                    property: "rec".to_string(),
+                    byte_offset: 0,
+                    byte_end: 0,
+                }),
+                args: vec![Expr::String(tag.to_string()), expr],
+                type_args: vec![],
+                byte_offset: 0,
+                byte_end: 0,
+            })
+        };
+        module.init = vec![
+            record(
+                "prop",
+                Expr::PropertySet {
+                    object: Box::new(call_global("getObj")),
+                    property: "x".to_string(),
+                    value: Box::new(call_global("getVal")),
+                    byte_offset: 0,
+                    byte_end: 0,
+                },
+            ),
+            record(
+                "idx",
+                Expr::IndexSet {
+                    object: Box::new(call_global("getObj")),
+                    index: Box::new(Expr::String("y".to_string())),
+                    value: Box::new(call_global("getVal")),
+                    byte_offset: 0,
+                    byte_end: 0,
+                    element_offset: 0,
+                },
+            ),
+        ];
+        let html = compile_modules_to_wasm_html(&[("hir_set.ts".into(), module)], "hir_set", false)
+            .unwrap();
+        let runtime = html
+            .split("<script>")
+            .nth(1)
+            .unwrap()
+            .split("</script>")
+            .next()
+            .unwrap();
+        let b64 = html
+            .split("window.__perryWasmB64 = \"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap();
+        let script = format!(
+            r#"
+globalThis.window = globalThis;
+{STUB_DOM}
+const frozen = Object.freeze({{ x: 1, y: 2 }});
+let objCalls = 0;
+let valCalls = 0;
+const log = [];
+globalThis.getObj = () => {{ objCalls++; return frozen; }};
+globalThis.getVal = () => {{ valCalls++; return 77; }};
+globalThis.rec = (tag, v) => log.push(tag + ':' + v);
+(async () => {{
+{runtime}
+try {{
+  await bootPerryWasm("{b64}");
+  console.log("ok", log.join(","), objCalls, valCalls, frozen.x, frozen.y);
+}} catch (e) {{
+  console.log("err", e.name, objCalls, valCalls);
+}}
+}})();
+"#
+        );
+        let mut child = Command::new("node")
+            .arg("-")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("Node is required");
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(script.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "node failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    assert_eq!(run_hir_case(false), "ok prop:77,idx:77 2 2 1 2");
+    assert_eq!(run_hir_case(true), "err TypeError 1 1");
 }
