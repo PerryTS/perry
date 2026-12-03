@@ -11,7 +11,7 @@
 //! triple header.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -73,7 +73,7 @@ pub struct LlModule {
     comdat_globals: HashSet<String>,
     /// Globals no code references that the link must keep (`@llvm.used`):
     /// records the runtime finds only by walking their section.
-    used_globals: Vec<String>,
+    used_globals: BTreeSet<String>,
     /// The definition of every coalesced global in this module, by name. A
     /// coalesced name is content-derived (an atom or image string spelled by
     /// its bytes), so independent emitters of one module (its own literals,
@@ -202,7 +202,7 @@ impl LlModule {
             defined_names: HashSet::new(),
             globals: Vec::new(),
             comdat_globals: HashSet::new(),
-            used_globals: Vec::new(),
+            used_globals: BTreeSet::new(),
             coalesced_definitions: HashMap::new(),
             string_constants: Vec::new(),
             string_counter: 0,
@@ -974,35 +974,28 @@ impl LlModule {
         }
     }
 
-    /// Fold the entire same-named weak data definition, including its section
-    /// bytes. Mach-O already coalesces weak symbols at subsection boundaries;
-    /// ELF, COFF and Wasm need a COMDAT: resolving weak symbol references
-    /// alone leaves duplicate bytes in a mixed live section.
     /// Keep global `name` through the link (`@llvm.used`; on ELF its section
     /// is retained under `-z start-stop-gc`, which keeps no section only for
     /// the `__start_` bounds the runtime walks).
     pub(crate) fn add_used_global(&mut self, name: &str) {
-        if !self.used_globals.iter().any(|n| n == name) {
-            self.used_globals.push(name.to_string());
+        self.used_globals.insert(format!("@{name}"));
+    }
+
+    fn push_used<'a>(ir: &mut String, names: impl Iterator<Item = &'a String>) {
+        let list: Vec<_> = names.map(|name| format!("ptr {name}")).collect();
+        if !list.is_empty() {
+            ir.push_str(&format!(
+                "@llvm.used = appending global [{} x ptr] [{}], section \"llvm.metadata\"\n",
+                list.len(),
+                list.join(", ")
+            ));
         }
     }
 
-    fn push_used(&self, ir: &mut String) {
-        if self.used_globals.is_empty() {
-            return;
-        }
-        let list: Vec<String> = self
-            .used_globals
-            .iter()
-            .map(|n| format!("ptr @{n}"))
-            .collect();
-        ir.push_str(&format!(
-            "@llvm.used = appending global [{} x ptr] [{}], section \"llvm.metadata\"\n",
-            list.len(),
-            list.join(", ")
-        ));
-    }
-
+    /// Fold the entire same-named weak data definition, including its section
+    /// bytes. Mach-O already coalesces weak symbols at subsection boundaries;
+    /// ELF, COFF and Wasm need a COMDAT: resolving weak symbol references
+    /// alone leaves duplicate bytes in a mixed live section.
     pub(crate) fn add_coalesced_global(&mut self, name: &str, mut line: String) {
         if let Some(defined) = self.coalesced_definitions.get(name) {
             assert_eq!(
@@ -1213,7 +1206,7 @@ impl LlModule {
             ir.push('\n');
         }
         crate::fn_record::push_compiler_used(&mut ir, self.globals.iter().map(String::as_str));
-        self.push_used(&mut ir);
+        Self::push_used(&mut ir, self.used_globals.iter());
         ir.push('\n');
         let funcs = self.deduped_function_refs();
         let defined: HashSet<&str> = funcs.iter().map(|f| f.name.as_str()).collect();
@@ -1264,7 +1257,7 @@ impl LlModule {
             ir.push('\n');
         }
         crate::fn_record::push_compiler_used(&mut ir, self.globals.iter().map(String::as_str));
-        self.push_used(&mut ir);
+        Self::push_used(&mut ir, self.used_globals.iter());
         ir.push('\n');
 
         let funcs = self.deduped_function_refs();
@@ -1842,6 +1835,13 @@ impl LlModule {
                 }
             }
             crate::fn_record::push_compiler_used(&mut pre, unit_records.into_iter());
+            // Section iteration retains each global in its owning object.
+            Self::push_used(
+                &mut pre,
+                self.used_globals
+                    .iter()
+                    .filter(|name| global_owners[global_index[name.as_str()]] == bi),
+            );
             pre.push('\n');
 
             // Declares for everything this unit REFERENCES but does not

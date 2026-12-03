@@ -137,6 +137,9 @@ pub(super) fn compile_module_entry(
     closure_rest_params: &HashMap<u32, usize>,
     cross_module: &CrossModuleCtx,
     output_type: &str,
+    // [`super::CompileOptions::permanent_image`]: whether the namespace has a
+    // layout (`layout_desc::namespace_layout`).
+    permanent_image: bool,
     // Issue #100: parallel-to-`cross_module.namespace_entries` list of
     // `(string_constant_global_name, byte_len)` for each export-key.
     // The populator emits one `getelementptr` per key into the stack
@@ -213,6 +216,7 @@ pub(super) fn compile_module_entry(
             closure_rest_params,
             cross_module,
             output_type,
+            permanent_image,
             namespace_key_globals,
         )?;
     }
@@ -1490,7 +1494,7 @@ pub(super) fn compile_module_entry(
                     &cross_module.namespace_entries,
                     namespace_key_globals,
                     module_prefix,
-                    output_type,
+                    permanent_image,
                     cross_module.namespace_adopts_cjs_exports,
                 );
             }
@@ -1523,7 +1527,7 @@ pub(super) fn compile_module_entry(
                     &cross_module.namespace_entries,
                     namespace_key_globals,
                     module_prefix,
-                    output_type,
+                    permanent_image,
                     cross_module.namespace_adopts_cjs_exports,
                 );
             }

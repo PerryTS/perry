@@ -92,7 +92,49 @@ pub(super) fn emit(llmod: &mut LlModule, entry: &StringEntry) -> String {
         "@{name} = weak_odr constant {ty} {{ i8 {GC_TYPE_STRING}, i8 {gc_flags}, i16 {STRING_IMAGE_MARKER}, i32 {}, i32 {units}, i32 {}, i32 {}, i32 0, i32 {flags}, [{n} x i8] {}, i64 {} }}, section \"{section}\", align 8",
         (28 + n + 7) / 8 * 8 + 8, entry.byte_len, entry.byte_len, entry.escaped_ir, crate::nanbox::i64_literal(entry.dispatch_hash)
     ));
+    if (1..=KEY_MAX_BYTE_LEN).contains(&entry.byte_len) && flags & HAS_LONE_SURROGATES == 0 {
+        key_record(llmod, &name, entry);
+    }
     pointer(entry)
+}
+
+/// The longest spelling the runtime keeps in its atom table
+/// (perry-runtime `string::INTERN_MAX_BYTE_LEN`).
+const KEY_MAX_BYTE_LEN: usize = 64;
+/// perry-runtime `string::STRING_FLAG_HAS_LONE_SURROGATES`.
+const HAS_LONE_SURROGATES: u32 = 1;
+
+/// An image string's flags name it THE atom of its spelling, so the agent's
+/// atom table holds it from birth, before a host that runs first can create
+/// the spelling's heap atom (perry-runtime `string::intern_birth`). The key
+/// record says so: one pointer per spelling in the `perry_keys` section,
+/// coalesced program-wide like the string itself. The birth reads these
+/// records, never the strings section.
+fn key_record(llmod: &mut LlModule, image_name: &str, entry: &StringEntry) {
+    let name = format!(
+        "perry_key_{}",
+        image_name.trim_start_matches("perry_image_literal_")
+    );
+    let section = crate::layout_desc::section(
+        &llmod.target_triple,
+        "perry_keys",
+        "__DATA,__perry_keys",
+        ".perrykey$m",
+    );
+    let storage = crate::layout_desc::atom_storage(&llmod.target_triple);
+    let align = if llmod.target_triple.starts_with("wasm32") {
+        4
+    } else {
+        8
+    };
+    llmod.add_coalesced_global(
+        &name,
+        format!(
+            "@{name} = weak_odr {storage} ptr {}, section \"{section}\", align {align}",
+            pointer(entry)
+        ),
+    );
+    llmod.add_used_global(&name);
 }
 
 #[cfg(test)]
@@ -174,6 +216,38 @@ mod tests {
                     .count(),
                 1
             );
+        }
+    }
+
+    /// A key record names every image string the atom table can hold (1 to
+    /// 64 bytes), once per spelling, in the key section.
+    #[test]
+    fn key_records_name_the_short_literals_only() {
+        for (target, section) in [
+            ("x86_64-unknown-linux-gnu", "perry_keys"),
+            (
+                "aarch64-apple-darwin",
+                "__DATA,__perry_keys,regular,no_dead_strip",
+            ),
+            ("x86_64-pc-windows-msvc", ".perrykey$m"),
+            ("wasm32-wasip2", "perry_keys"),
+        ] {
+            let mut pool = StringPool::with_prefix("keys".into());
+            let short = pool.intern(&"k".repeat(64));
+            let long = pool.intern(&"k".repeat(65));
+            let mut module = LlModule::new(target);
+            let empty = pool.intern("");
+            let surrogate = pool.intern_wtf8(&[0xed, 0xa0, 0x80]);
+            for id in [short, short, long, empty, surrogate] {
+                emit(&mut module, pool.entry(id));
+            }
+            let ir = module.to_ir();
+            let key = |id| format!("@perry_key_{} = weak_odr", &name(pool.entry(id))[20..]);
+            assert_eq!(ir.matches(&key(short)).count(), 1, "{target}: {ir}");
+            assert!(ir.contains(&format!("section \"{section}\"")), "{target}");
+            for excluded in [long, empty, surrogate] {
+                assert!(!ir.contains(&key(excluded)), "{target}");
+            }
         }
     }
 
@@ -266,6 +340,14 @@ mod tests {
                 block.ret(crate::types::PTR, &value);
             }
             let units = m.render_codegen_units(2);
+            let key = image_name.replacen("perry_image_literal_", "perry_key_", 1);
+            let owner = units
+                .iter()
+                .find(|ir| ir.contains(&format!("@{key} = weak_odr")))
+                .unwrap();
+            assert!(owner.contains(&format!(
+                "@llvm.used = appending global [1 x ptr] [ptr @{key}]"
+            )));
             assert_eq!(
                 units
                     .iter()
