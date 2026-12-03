@@ -270,12 +270,14 @@ fn literal_lut_num_prog(lut: &str, key: &str) -> String {
 
 #[test]
 fn hex_prefix_key_reads_no_numeric_key() {
-    // `0a*`, `ff*`, `00*`, `09*` begin no ToString of a Number.
+    // `0a*`, `ff*`, `00*`, `09*` begin no ToString of a Number. The
+    // `undefined (TypeError)` arm is allowed: the memoize read after the
+    // `if` may read an absent key (10.1.8.1; flow-insensitive model).
     let v = recv(&facts(&literal_lut_num_prog(
         "'0a', 'ff', '00', '09'",
         "root.uuid",
     )));
-    assert_eq!(v, vec!["A"], "{v:?}");
+    assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
 }
 
 #[test]
