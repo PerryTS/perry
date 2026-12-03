@@ -162,6 +162,18 @@ pub extern "C" fn perry_host_function_is_native_intrinsic_v1(value: u64) -> bool
     {
         return true;
     }
+    if crate::closure::closure_info(closure)
+        .is_some_and(super::global_this::host_function_kind_intrinsics::is_method_info)
+    {
+        return true;
+    }
+    if crate::closure::closure_info(closure).is_some_and(|info| {
+        super::global_this::host_atomics_intrinsics::is_method_info(info)
+            || super::global_this::host_iterator_intrinsics::is_method_info(info)
+            || super::global_this::host_finalization_registry::is_method_info(info)
+    }) {
+        return true;
+    }
     let code = crate::closure::get_valid_func_ptr(closure);
     super::global_this::host_core_intrinsics::is_intrinsic_code(code)
         || super::global_this::host_promise_intrinsics::is_intrinsic_code(code)

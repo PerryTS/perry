@@ -4,6 +4,9 @@ pub(crate) use call::{call_function, initialize_native_binding, try_call_functio
 #[cfg(test)]
 #[path = "host_global_hostcall_tests.rs"]
 mod hostcall_tests;
+#[cfg(test)]
+#[path = "host_global_binding_tests.rs"]
+mod binding_tests;
 
 use super::host_objects::HostObjectResult;
 use crate::gc::RuntimeHandleScope;
@@ -12,6 +15,7 @@ type Invocation = extern "C" fn(u64, u64, *const u64, u32) -> HostObjectResult;
 type CodeGeneration = extern "C" fn(u32, u64) -> HostObjectResult;
 thread_local! {
     static GLOBAL: std::cell::Cell<Option<Provider>> = const { std::cell::Cell::new(None) };
+    static GLOBAL_OBJECT: std::cell::Cell<Option<Provider>> = const { std::cell::Cell::new(None) };
     static INVOCATION: std::cell::Cell<Option<Invocation>> = const { std::cell::Cell::new(None) };
     static CODE_GENERATION: std::cell::Cell<Option<CodeGeneration>> = const { std::cell::Cell::new(None) };
 }
@@ -33,6 +37,7 @@ macro_rules! install {
     };
 }
 install!(perry_host_global_install_v1, Provider, GLOBAL);
+install!(perry_host_global_object_install_v1, Provider, GLOBAL_OBJECT);
 install!(
     perry_host_function_invocation_install_v1,
     Invocation,
@@ -57,6 +62,21 @@ pub(crate) fn current() -> Option<f64> {
         "entered global must be a live native outer"
     );
     Some(f64::from_bits(result.bits))
+}
+
+/// The entered realm's [[GlobalObject]]: the global Environment Record's
+/// object record [[BindingObject]] (ES GlobalEnv; HTML: the inner Window, or
+/// a worker's WorkerGlobalScope). Identifier resolution through the global
+/// environment reads it, receiver included; `globalThis` stays [[GlobalThisValue]]
+/// (`current`). The provider is asked on every call: the slot holds code only.
+/// `None` when no provider is installed or no realm is entered (status 1): the
+/// caller then resolves on `current`, exactly as without the provider.
+pub(crate) fn binding_object() -> Option<f64> {
+    let provider = GLOBAL_OBJECT.with(|slot| slot.get())?;
+    let result = provider();
+    debug_assert_eq!(result.reserved, 0);
+    debug_assert!(result.status <= 1);
+    (result.status == 0).then(|| f64::from_bits(result.bits))
 }
 
 pub(crate) fn invoke_function(target: f64, receiver: f64, arguments: &[f64]) -> Result<f64, f64> {
@@ -86,7 +106,7 @@ pub(crate) fn invoke_function(target: f64, receiver: f64, arguments: &[f64]) -> 
     }
 }
 
-fn reject_codegen(kind: u32, function: u64) -> ! {
+pub(crate) fn reject_codegen(kind: u32, function: u64) -> ! {
     let callback = CODE_GENERATION.with(|slot| slot.get());
     let Some(callback) = callback else {
         super::throw_object_type_error(b"Native AOT renderer cannot generate code from strings");

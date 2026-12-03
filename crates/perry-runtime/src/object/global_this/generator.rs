@@ -91,6 +91,32 @@ fn intrinsic_pointer_value(slot: i64) -> Option<f64> {
 /// `None` for non-generator closures so the caller keeps its existing
 /// `closure_static_prototype` / null resolution. (#3664)
 pub(crate) fn generator_function_proto_of(closure_ptr: usize) -> Option<f64> {
+    #[cfg(feature = "native-host-objects")]
+    {
+        // A native-host realm owns its own %AsyncFunction.prototype% /
+        // %GeneratorFunction.prototype% / %AsyncGeneratorFunction.prototype%
+        // (families 39..41), parented to that realm's %Function.prototype%.
+        // The per-agent stock towers are never wired to a host realm.
+        let family = if is_plain_async_function(closure_ptr) {
+            Some(super::host_function_kind_intrinsics::ASYNC_FUNCTION_PROTOTYPE_FAMILY)
+        } else {
+            closure_generator_kind(closure_ptr).map(|kind| match kind {
+                GeneratorKind::Sync => {
+                    super::host_function_kind_intrinsics::GENERATOR_FUNCTION_PROTOTYPE_FAMILY
+                }
+                GeneratorKind::Async => {
+                    super::host_function_kind_intrinsics::ASYNC_GENERATOR_FUNCTION_PROTOTYPE_FAMILY
+                }
+            })
+        };
+        if let Some(family) = family {
+            if let Some(proto) =
+                super::host_function_kind_intrinsics::realm_intrinsic(closure_ptr, family)
+            {
+                return Some(proto);
+            }
+        }
+    }
     if is_plain_async_function(closure_ptr) {
         ensure_function_kind_tower(crate::closure::shape::FunctionProtoKind::AsyncFunction);
         // Bootstrap also wires the Function parents. A lazy tower alone has
@@ -385,7 +411,26 @@ pub(crate) fn generator_original_prototype(closure_ptr: usize) -> f64 {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
     let obj_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj as i64));
-    let gen_proto = generator_prototype_ptr(matches!(kind, GeneratorKind::Async));
+    // A native-host closure's creation realm owns %GeneratorPrototype% /
+    // %AsyncGeneratorPrototype% (families 42/43); the per-agent stock towers
+    // are never wired to a host realm.
+    #[cfg(feature = "native-host-objects")]
+    let host_gen_proto = super::host_function_kind_intrinsics::realm_intrinsic(
+        closure_ptr,
+        match kind {
+            GeneratorKind::Sync => super::host_function_kind_intrinsics::GENERATOR_PROTOTYPE_FAMILY,
+            GeneratorKind::Async => {
+                super::host_function_kind_intrinsics::ASYNC_GENERATOR_PROTOTYPE_FAMILY
+            }
+        },
+    );
+    #[cfg(not(feature = "native-host-objects"))]
+    let host_gen_proto: Option<f64> = None;
+    let gen_proto = if let Some(host) = host_gen_proto {
+        crate::value::js_nanbox_get_pointer(host) as *mut ObjectHeader
+    } else {
+        generator_prototype_ptr(matches!(kind, GeneratorKind::Async))
+    };
     if !gen_proto.is_null() {
         let proto_bits = crate::value::js_nanbox_pointer(gen_proto as i64).to_bits();
         super::super::prototype_chain::object_set_static_prototype(
@@ -1130,3 +1175,38 @@ fn build_function_kind_tower(kind: crate::closure::shape::FunctionProtoKind) {
 #[cfg(test)]
 #[path = "generator_shape_tests.rs"]
 mod generator_shape_tests;
+
+/// `next` / `return` / `throw` method infos of `%Generator.prototype%`
+/// (`is_async == false`) or `%AsyncGenerator.prototype%`, shared by the
+/// native-host realm factory so both graphs run the same thunks.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn generator_method_infos(
+    is_async: bool,
+) -> [&'static crate::closure::JsFunctionInfo; 3] {
+    if is_async {
+        [
+            // SAFETY: fn_info! yields a pointer to a static.
+            unsafe { &*crate::fn_info!(async_generator_proto_next_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)) },
+            // SAFETY: fn_info! yields a pointer to a static.
+            unsafe { &*crate::fn_info!(async_generator_proto_return_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)) },
+            // SAFETY: fn_info! yields a pointer to a static.
+            unsafe { &*crate::fn_info!(async_generator_proto_throw_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)) },
+        ]
+    } else {
+        [
+            // SAFETY: fn_info! yields a pointer to a static.
+            unsafe { &*crate::fn_info!(generator_proto_next_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)) },
+            // SAFETY: fn_info! yields a pointer to a static.
+            unsafe { &*crate::fn_info!(generator_proto_return_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)) },
+            // SAFETY: fn_info! yields a pointer to a static.
+            unsafe { &*crate::fn_info!(generator_proto_throw_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)) },
+        ]
+    }
+}
+
+/// `%AsyncIteratorPrototype%[Symbol.asyncIterator]` (returns `this`).
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn async_iterator_self_info() -> &'static crate::closure::JsFunctionInfo {
+    // SAFETY: fn_info! yields a pointer to a static.
+    unsafe { &*crate::fn_info!(async_generator_proto_async_iterator_thunk, 1; with_declared(0)) }
+}

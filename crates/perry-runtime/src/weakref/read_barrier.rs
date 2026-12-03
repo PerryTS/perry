@@ -53,7 +53,7 @@
 /// Returns `true` when this call actually marked a previously-white object,
 /// which is what the tests assert to prove the barrier's subject was live.
 #[inline]
-pub(super) fn weak_read_barrier(value_bits: u64) -> bool {
+pub(crate) fn weak_read_barrier(value_bits: u64) -> bool {
     let shaded = crate::gc::gc_weak_read_shade(value_bits);
     #[cfg(test)]
     if shaded {

@@ -326,7 +326,7 @@ pub(super) fn initialize(this: f64, class: u32) -> f64 {
 }
 
 /// Rooted slow path only. Allocation may move the owner and its old cell.
-pub(super) unsafe fn grow(map: crate::gc::RuntimeHandle<'_>) -> *mut WeakStorage {
+pub(crate) unsafe fn grow(map: crate::gc::RuntimeHandle<'_>) -> *mut WeakStorage {
     let owner = js_nanbox_get_pointer(map.get_nanbox_f64()) as *mut ObjectHeader;
     crate::object::object_meta_ensure(
         crate::meta_obj_runtime_born!(owner),
