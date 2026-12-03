@@ -1,6 +1,7 @@
 // Perry WASM Runtime Bridge
 // Provides JavaScript runtime functions imported by the WASM module.
 // Handles NaN-boxing, string management, handle store, and browser API access.
+'use strict';
 
 // NaN-boxing constants (matching perry-runtime/src/value.rs)
 const __hostGlobal = globalThis;
@@ -16,6 +17,7 @@ const __JSON = { parse: JSON.parse, stringify: JSON.stringify };
 const __reflectApply = Reflect.apply;
 const __hasOwn = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
 
+const CANONICAL_NAN = 0x7FF8_0000_0000_0000n;
 const TAG_UNDEFINED = 0x7FFC_0000_0000_0001n;
 const TAG_NULL      = 0x7FFC_0000_0000_0002n;
 const TAG_FALSE     = 0x7FFC_0000_0000_0003n;
@@ -94,9 +96,14 @@ const objectHandles = new WeakMap();
 const symbolHandles = new Map();
 
 function allocHandle(obj) {
-  const reference = obj !== null && (typeof obj === 'object' || typeof obj === 'function');
-  if (reference && objectHandles.has(obj)) return objectHandles.get(obj);
-  if (typeof obj === 'symbol' && symbolHandles.has(obj)) return symbolHandles.get(obj);
+  const reference = __holdsProperties(obj);
+  if (reference) {
+    const existing = objectHandles.get(obj);
+    if (existing !== undefined) return existing;
+  } else if (typeof obj === 'symbol') {
+    const existing = symbolHandles.get(obj);
+    if (existing !== undefined) return existing;
+  }
   const id = nextHandleId++;
   if (reference) objectHandles.set(obj, id);
   else if (typeof obj === 'symbol') symbolHandles.set(obj, id);
@@ -133,7 +140,7 @@ function fromJsValue(v) {
   if (v === null) return u64ToF64(TAG_NULL);
   if (v === true) return u64ToF64(TAG_TRUE);
   if (v === false) return u64ToF64(TAG_FALSE);
-  if (typeof v === 'number') return v;
+  if (typeof v === 'number') return v !== v ? u64ToF64(CANONICAL_NAN) : v;
   if (typeof v === 'string') {
     const id = stringTable.length;
     stringTable.push(v);
@@ -214,15 +221,7 @@ function buildImports() {
         stringTable.push(`${toJsValue(val)}`);
         return nanboxString(stringTable.length - 1);
       },
-      is_truthy: (val) => {
-        const bits = f64ToU64(val);
-        if (bits === TAG_FALSE || bits === TAG_NULL || bits === TAG_UNDEFINED) return 0;
-        if (bits === TAG_TRUE) return 1;
-        const tag = bits >> 48n;
-        if (tag === STRING_TAG) return stringTable[Number(bits & 0xFFFFFFFFn)].length > 0 ? 1 : 0;
-        if (tag === POINTER_TAG) return 1; // objects are truthy
-        return (val === 0 || Number.isNaN(val)) ? 0 : 1;
-      },
+      is_truthy: (val) => (toJsValue(val) ? 1 : 0),
       js_strict_eq: (a, b) => toJsValue(a) === toJsValue(b) ? 1 : 0,
 
       // Math
@@ -1862,10 +1861,13 @@ function __classInstance(className, proto) {
   return Object.create(proto || __classProto(className));
 }
 
-// An object or a function: a class value (see __classRef) is a host function, and
-// its static side (`(K as any).key = 1`) is its own properties.
+// An object, function, or IsHTMLDDA host object (e.g. `document.all`, where
+// `typeof v === 'undefined' && v !== undefined`): a class value (see __classRef) is a
+// host function, and its static side (`(K as any).key = 1`) is its own properties.
 function __holdsProperties(v) {
-  return v !== null && (typeof v === 'object' || typeof v === 'function');
+  return (typeof v === 'object' && v !== null)
+    || typeof v === 'function'
+    || (typeof v === 'undefined' && v !== undefined);
 }
 
 // The Set/Map `for...of` cursors (see `collection_cursor_next`), by collection and
@@ -2385,21 +2387,10 @@ const __memDispatch = {
   string_concat: (a, b) => String(a) + String(b),
   js_add: (a, b) => a + b,
   string_eq: (a, b) => a === b ? 1 : 0,
-  string_len: (val) => {
-    if (typeof val === 'string') return val.length;
-    // A typed array's own `length` (a DataView has none, so it reads undefined).
-    if (ArrayBuffer.isView(val)) return val.length;
-    if (Array.isArray(val)) return val.length;
-    if (typeof val === 'function' || __isPerryClosure(val)) return val.length;
-    return 0;
-  },
+  string_len: (val) => val.length,
   jsvalue_to_string: (val) => String(val),
   jsvalue_to_template_string: (val) => `${val}`,
-  is_truthy: (val) => {
-    if (val === false || val === null || val === undefined || val === 0 || val === '') return 0;
-    if (Number.isNaN(val)) return 0;
-    return 1;
-  },
+  is_truthy: (val) => (val ? 1 : 0),
   js_strict_eq: (a, b) => a === b ? 1 : 0,
   // `==` / `!=`: the emitter calls this for CompareOp::LooseEq / LooseNe.
   js_loose_eq: (a, b) => a == b ? 1 : 0,
@@ -2513,15 +2504,22 @@ const __memDispatch = {
   object_super_get: (home, receiver, key) => __superGet(home, key, receiver),
   object_get_dynamic: (obj, key) => {
     if (obj === null || obj === undefined) __throwNullReceiver(obj, key);
-    if (typeof obj === 'symbol') return obj[__hostKey(key)];
-    if (!__holdsProperties(obj)) return undefined;
     return obj[__hostKey(key)];
   },
-  object_set_dynamic: (obj, key, value) => {
-    if (__holdsProperties(obj)) obj[__hostKey(key)] = value;
+  object_set_dynamic: (obj, key, value, strict = 1) => {
+    if (obj === null || obj === undefined) __throwNullReceiver(obj, key);
+    const k = __hostKey(key);
+    if (strict) obj[k] = value;
+    else if (__holdsProperties(obj)) Reflect.set(obj, k, value);
   },
-  object_delete: (obj, key) => { if (__holdsProperties(obj)) delete obj[String(key)]; },
-  object_delete_dynamic: (obj, key) => { if (__holdsProperties(obj)) delete obj[__hostKey(key)]; },
+  object_delete: (obj, key) => {
+    if (obj === null || obj === undefined) __throwNullReceiver(obj, key);
+    delete obj[String(key)];
+  },
+  object_delete_dynamic: (obj, key) => {
+    if (obj === null || obj === undefined) __throwNullReceiver(obj, key);
+    delete obj[__hostKey(key)];
+  },
   // `for (k in o)`: the enumerable string keys of o and its prototype chain, in the
   // order a `for...in` visits them. A primitive is boxed, so a string yields its indices.
   for_in_keys: (obj) => {
@@ -2750,12 +2748,12 @@ const __memDispatch = {
   // String methods — args are plain JS strings
   string_charAt: (str, idx) => String(str).charAt(idx),
   string_substring: (str, start, end) => String(str).substring(start, end),
-  // Codegen picks these five bridges by method name alone and passes every argument.
+  // Codegen picks these bridges by method name alone and passes every argument.
   string_indexOf: (str, ...args) => __jsMethodInvoke(__jsMethodGet(str, 'indexOf'), args),
   string_slice: (str, ...args) => __jsMethodInvoke(__jsMethodGet(str, 'slice'), args),
-  string_toLowerCase: (str) => String(str).toLowerCase(),
-  string_toUpperCase: (str) => String(str).toUpperCase(),
-  string_trim: (str) => String(str).trim(),
+  string_toLowerCase: (str, ...args) => __jsMethodInvoke(__jsMethodGet(str, 'toLowerCase'), args),
+  string_toUpperCase: (str, ...args) => __jsMethodInvoke(__jsMethodGet(str, 'toUpperCase'), args),
+  string_trim: (str, ...args) => __jsMethodInvoke(__jsMethodGet(str, 'trim'), args),
   string_includes: (str, ...args) => __jsMethodInvoke(__jsMethodGet(str, 'includes'), args),
   string_startsWith: (str, ...args) => __jsMethodInvoke(__jsMethodGet(str, 'startsWith'), args),
   string_endsWith: (str, ...args) => __jsMethodInvoke(__jsMethodGet(str, 'endsWith'), args),
@@ -3224,8 +3222,11 @@ const __memDispatch = {
     if (!__holdsProperties(obj) && typeof obj !== 'symbol') return undefined;
     return obj[String(name)];
   },
-  class_set_field: (obj, name, value) => {
-    if (__holdsProperties(obj)) obj[String(name)] = value;
+  class_set_field: (obj, name, value, strict = 1) => {
+    if (obj === null || obj === undefined) __throwNullReceiver(obj, name);
+    const k = String(name);
+    if (strict) obj[k] = value;
+    else if (__holdsProperties(obj)) Reflect.set(obj, k, value);
   },
   // A named field is defined: an inherited accessor or read-only property does not see it.
   class_init_field: (obj, name, value) => {
@@ -3245,7 +3246,7 @@ const __memDispatch = {
     }
     const ref = __classRef(cls, ctorIdx | 0);
     const { fields } = __classTemplate(cls);
-    if (fields.has(key)) ref[key] = value;
+    if (fields.has(key)) Reflect.set(ref, key, value);
     else Object.defineProperty(ref, key, { value, writable: true, configurable: true, enumerable: true });
     fields.add(key);
     return value;
@@ -3582,9 +3583,15 @@ const __memDispatch = {
   },
   uint8array_new: (size) => new Uint8Array(size),
   uint8array_from: (val) => Uint8Array.from(val),
-  uint8array_length: (buf) => (buf instanceof Uint8Array) ? buf.length : 0,
-  uint8array_get: (buf, idx) => (buf instanceof Uint8Array) ? buf[idx] : 0,
-  uint8array_set: (buf, idx, val) => { if (buf instanceof Uint8Array) buf[idx] = val; },
+  uint8array_length: (buf) => buf.length,
+  uint8array_get: (buf, idx) => {
+    if (buf === null || buf === undefined) __throwNullReceiver(buf, idx);
+    return buf[__hostKey(idx)];
+  },
+  uint8array_set: (buf, idx, val) => {
+    if (buf === null || buf === undefined) __throwNullReceiver(buf, idx);
+    buf[__hostKey(idx)] = val;
+  },
 
   // Timers — closure arg is the closure object itself (decoded from POINTER_TAG)
   // Captures are already BigInt from closure_set_capture.
@@ -3685,6 +3692,7 @@ const __threadPool = (() => {
   // Minimal runtime bridge for workers — they need NaN-boxing, string table, handle store
   const WORKER_BOOTSTRAP = `
 "use strict";
+const CANONICAL_NAN = 0x7FF8_0000_0000_0000n;
 const TAG_UNDEFINED = 0x7FFC0000_00000001n;
 const TAG_NULL      = 0x7FFC0000_00000002n;
 const TAG_FALSE     = 0x7FFC0000_00000003n;
@@ -3703,8 +3711,13 @@ const handleStore = new Map();
 let nextHandleId = 1;
 const objectHandles = new WeakMap();
 function allocHandle(obj) {
-  const reference = obj !== null && (typeof obj === 'object' || typeof obj === 'function');
-  if (reference && objectHandles.has(obj)) return objectHandles.get(obj);
+  const reference = (typeof obj === 'object' && obj !== null)
+    || typeof obj === 'function'
+    || (typeof obj === 'undefined' && obj !== undefined);
+  if (reference) {
+    const existing = objectHandles.get(obj);
+    if (existing !== undefined) return existing;
+  }
   const id = nextHandleId++;
   if (reference) objectHandles.set(obj, id);
   handleStore.set(id, obj);
@@ -3727,7 +3740,7 @@ function __jsValueToBits(v) {
   if (v === null) return TAG_NULL;
   if (v === true) return TAG_TRUE;
   if (v === false) return TAG_FALSE;
-  if (typeof v === "number") { _f64[0] = v; return _u64[0]; }
+  if (typeof v === "number") { if (v !== v) return CANONICAL_NAN; _f64[0] = v; return _u64[0]; }
   if (typeof v === "string") {
     const id = stringTable.length; stringTable.push(v);
     return (STRING_TAG << 48n) | BigInt(id);
@@ -3740,7 +3753,9 @@ function __jsValueToBits(v) {
     const id = allocHandle(v);
     return (POINTER_TAG << 48n) | BigInt(id);
   }
-  _f64[0] = Number(v); return _u64[0];
+  const n = Number(v);
+  if (n !== n) return CANONICAL_NAN;
+  _f64[0] = n; return _u64[0];
 }
 
 let wasmInst = null;
@@ -3810,8 +3825,7 @@ self.onmessage = async function(e) {
         const argBits = __jsValueToBits(msg.chunk[i]);
         const resultBits = call(...captures, argBits);
         const jsResult = __bitsToJsValue(resultBits);
-        // Truthy check matching Perry semantics
-        if (jsResult !== undefined && jsResult !== null && jsResult !== false && jsResult !== 0 && jsResult !== "") {
+        if (jsResult) {
           filtered.push(msg.chunk[i]);
         }
       }
@@ -7124,7 +7138,11 @@ function __jsValueToBits(v) {
   if (v === null) return TAG_NULL;
   if (v === true) return TAG_TRUE;
   if (v === false) return TAG_FALSE;
-  if (typeof v === 'number') { _f64[0] = v; return _u64[0]; }
+  if (typeof v === 'number') {
+    if (v !== v) return CANONICAL_NAN;
+    _f64[0] = v;
+    return _u64[0];
+  }
   if (typeof v === 'string') {
     const id = stringTable.length;
     stringTable.push(v);
