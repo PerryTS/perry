@@ -678,6 +678,7 @@ pub(super) fn emit_module_artifacts(
         closure_rest_params,
         cross_module,
         opts.output_type,
+        permanent_image,
         &namespace_key_globals,
         realm_reach,
     )
@@ -733,7 +734,7 @@ pub(super) fn emit_module_artifacts(
         strings,
         hir,
         module_prefix,
-        output_type,
+        permanent_image,
         &cross_module.program_layouts,
         is_entry_module,
         &cross_module.namespace_entries,
@@ -741,7 +742,7 @@ pub(super) fn emit_module_artifacts(
     );
     // Object model step 3 (§3.6): publish the program's shadow names.
     if opts.is_entry_module {
-        crate::layout_desc::emit_shadow_names(llmod, strings, output_type);
+        crate::layout_desc::emit_shadow_names(llmod, strings, permanent_image);
     }
 
     // After all user code is lowered, the string pool's contents are final.
@@ -1138,7 +1139,6 @@ pub(super) fn emit_module_artifacts(
         strings,
         module_prefix,
         agent_strings_tls,
-        output_type,
         permanent_image,
         class_keys_init_data,
         class_header_image_inits,

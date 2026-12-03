@@ -67,7 +67,6 @@ pub(super) fn emit_string_pool(
     strings: &StringPool,
     module_prefix: &str,
     agent_strings_tls: bool,
-    output_type: &str,
     // #9188 follow-up: which registration spelling the name/source loops below
     // may use. `_static` hands the registry the `@.str.N` constant itself
     // instead of a slice to copy, which is sound only while this image stays
@@ -186,12 +185,12 @@ pub(super) fn emit_string_pool(
     fresh_class_templates: &std::collections::HashSet<String>,
 ) {
     let empty_layouts = crate::layout_families::ProgramLayouts::default();
-    let layouts = if crate::layout_desc::layouts_enabled(output_type, &llmod.target_triple) {
+    let layouts = if crate::layout_desc::layouts_enabled(permanent_image, &llmod.target_triple) {
         layouts
     } else {
         &empty_layouts
     };
-    let image_literals = output_type != "dylib" && output_type != "staticlib";
+    let image_literals = permanent_image;
     // Mach-O chained fixups can rewrite the high bytes of an absolute
     // relocation, corrupting a NaN-boxed STRING_TAG. Keep the image-resident
     // string objects, but form their boxed handles through the runtime ABI.
@@ -354,26 +353,8 @@ pub(super) fn emit_string_pool(
         ops_per_chunk,
     );
 
-    if image_literals && strings.iter().next().is_some() {
-        let atoms: Vec<String> = strings
-            .iter()
-            .map(|entry| format!("ptr {}", image::pointer(entry)))
-            .collect();
-        let name = format!("perry_property_atoms_{module_prefix}");
-        let count = atoms.len();
-        chunker.module().add_raw_global(format!(
-            "@{name} = private constant [{count} x ptr] [{}]",
-            atoms.join(", ")
-        ));
-        chunker
-            .module()
-            .declare_function("js_string_register_property_atoms", VOID, &[PTR, I32]);
-        chunker.roll_if_full();
-        chunker.current_block().call_void(
-            "js_string_register_property_atoms",
-            &[(PTR, &format!("@{name}")), (I32, &count.to_string())],
-        );
-    }
+    // Image literals register nothing: the agent's atom table is born holding
+    // every image string of the section (perry-runtime `string::intern`).
     for entry in strings
         .iter()
         .filter(|_| !image_literals || runtime_boxed_images)

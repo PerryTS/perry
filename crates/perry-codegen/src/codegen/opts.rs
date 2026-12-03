@@ -578,8 +578,19 @@ impl CompileOptions {
     /// host's own image, unless that image can be unloaded
     /// (`--unloadable-image`). A dylib plugin can be `dlclose`d
     /// (`perry_plugin_unload`), so its metadata is copied at registration.
+    ///
+    /// Image literals, layout descriptors and the shadow-name descriptor are
+    /// emitted exactly for a permanent image: each names image strings as the
+    /// atoms of their spellings, which the runtime's atom table holds from
+    /// its birth (`string::intern` birth).
     pub fn permanent_image(&self) -> bool {
-        self.output_type != "dylib" && !self.unloadable_image
+        Self::image_is_permanent(&self.output_type, self.unloadable_image)
+    }
+
+    /// [`Self::permanent_image`] from the two options it reads, for a caller
+    /// (the driver's static seed unit) that holds no `CompileOptions`.
+    pub fn image_is_permanent(output_type: &str, unloadable_image: bool) -> bool {
+        output_type != "dylib" && !unloadable_image
     }
 }
 

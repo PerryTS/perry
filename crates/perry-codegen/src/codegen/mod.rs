@@ -498,7 +498,7 @@ fn lower_module(
         .unwrap_or(&module_prefix);
     let mut strings = StringPool::with_prefix(module_prefix.clone());
     strings.set_thread_literal_callback_prefix(thread_literal_callback_prefix.clone());
-    strings.set_image_literals(opts.output_type != "dylib" && opts.output_type != "staticlib");
+    strings.set_image_literals(permanent_image);
     strings.tdz_binding_names = tdz_names::collect(hir);
     // #5247: install per-module source-location context for the dynamic
     // call-dispatch throw path, but only under `--debug-symbols` (which sets
@@ -1583,7 +1583,7 @@ fn lower_module(
         &closures,
         &module_boxed_vars,
         &cross_module.scope_map,
-        crate::layout_desc::layouts_enabled(&opts.output_type, &triple)
+        crate::layout_desc::layouts_enabled(permanent_image, &triple)
             && crate::target_layout::inline_births_admitted(&triple),
     );
     if collect_births {
@@ -1592,7 +1592,7 @@ fn lower_module(
             &mut strings,
             hir,
             &module_prefix,
-            &opts.output_type,
+            permanent_image,
             &opts.program_layouts,
             opts.is_entry_module,
             &opts.namespace_entries,
