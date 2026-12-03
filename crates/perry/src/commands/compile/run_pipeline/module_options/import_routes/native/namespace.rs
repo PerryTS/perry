@@ -278,26 +278,37 @@ pub(super) fn register(
                 .insert((local.clone(), export_name.clone()), origin_prefix.clone());
 
             let key = (origin_path.clone(), export_name.clone());
+            // A renamed re-export keeps the callee signature under its origin name.
+            let func_key = (
+                origin_path.clone(),
+                resolved_origin_name
+                    .clone()
+                    .unwrap_or_else(|| export_name.clone()),
+            );
             let scoped_func_key = perry_codegen::namespace_member_func_key(local, export_name);
-            if let Some(&param_count) = exported_func_param_counts.get(&key) {
+            if let Some(&param_count) = exported_func_param_counts.get(&func_key) {
                 if flat {
                     imported_param_counts.insert(export_name.clone(), param_count);
                 }
                 imported_param_counts.insert(scoped_func_key.clone(), param_count);
             }
-            if exported_func_has_rest.get(&key).copied().unwrap_or(false) {
+            if exported_func_has_rest
+                .get(&func_key)
+                .copied()
+                .unwrap_or(false)
+            {
                 if flat {
                     imported_has_rest.insert(export_name.clone());
                 }
                 imported_has_rest.insert(scoped_func_key.clone());
             }
-            if exported_func_synthetic_arguments.contains(&key) {
+            if exported_func_synthetic_arguments.contains(&func_key) {
                 if flat {
                     imported_synthetic_arguments.insert(export_name.clone());
                 }
                 imported_synthetic_arguments.insert(scoped_func_key.clone());
             }
-            if exported_func_rest_and_arguments.contains(&key) {
+            if exported_func_rest_and_arguments.contains(&func_key) {
                 if flat {
                     imported_rest_and_arguments.insert(export_name.clone());
                 }

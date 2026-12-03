@@ -126,9 +126,17 @@ pub(super) fn propagate_signatures<'a>(
     // small-handle Database the user passed), and every downstream
     // `this.client.prepare(...)` failed with `prepare is not a function`.
     // Refs #645 deeper followup, #488.
+    //
+    // An explicit `ReExport`/`Named` binding shadows a same-named `export *`,
+    // whatever the iteration or entry order, and every flag of a key comes
+    // from the one source it resolves to.
+    let mut star_keys: BTreeSet<(String, String)> = BTreeSet::new();
     loop {
-        let mut new_func_entries: Vec<((String, String), usize, bool, (String, String))> =
-            Vec::new();
+        // key -> (param count, has_rest, source key, explicit binding)
+        let mut new_func_entries: BTreeMap<
+            (String, String),
+            (usize, bool, (String, String), bool),
+        > = BTreeMap::new();
         for (path, hir_module) in native_modules {
             let path_str = path.to_string_lossy().to_string();
             for export in &hir_module.exports {
@@ -148,11 +156,11 @@ pub(super) fn propagate_signatures<'a>(
                                             .get(&(src_path.clone(), func_name.clone()))
                                             .copied()
                                             .unwrap_or(false);
-                                        new_func_entries.push((
-                                            key,
+                                        new_func_entries.entry(key).or_insert((
                                             param_count,
                                             has_rest,
                                             (src_path.clone(), func_name.clone()),
+                                            false,
                                         ));
                                     }
                                 }
@@ -173,17 +181,22 @@ pub(super) fn propagate_signatures<'a>(
                             {
                                 if src_path == &source_path_str && func_name == imported {
                                     let key = (path_str.clone(), exported.clone());
-                                    if !exported_func_param_counts.contains_key(&key) {
+                                    if !exported_func_param_counts.contains_key(&key)
+                                        || star_keys.contains(&key)
+                                    {
                                         let has_rest = exported_func_has_rest
                                             .get(&(src_path.clone(), func_name.clone()))
                                             .copied()
                                             .unwrap_or(false);
-                                        new_func_entries.push((
+                                        new_func_entries.insert(
                                             key,
-                                            param_count,
-                                            has_rest,
-                                            (src_path.clone(), func_name.clone()),
-                                        ));
+                                            (
+                                                param_count,
+                                                has_rest,
+                                                (src_path.clone(), func_name.clone()),
+                                                true,
+                                            ),
+                                        );
                                     }
                                 }
                             }
@@ -212,17 +225,17 @@ pub(super) fn propagate_signatures<'a>(
                                             exported_func_param_counts.get(&key_src)
                                         {
                                             let key = (path_str.clone(), exported.clone());
-                                            if !exported_func_param_counts.contains_key(&key) {
+                                            if !exported_func_param_counts.contains_key(&key)
+                                                || star_keys.contains(&key)
+                                            {
                                                 let has_rest = exported_func_has_rest
                                                     .get(&key_src)
                                                     .copied()
                                                     .unwrap_or(false);
-                                                new_func_entries.push((
+                                                new_func_entries.insert(
                                                     key,
-                                                    param_count,
-                                                    has_rest,
-                                                    key_src.clone(),
-                                                ));
+                                                    (param_count, has_rest, key_src.clone(), true),
+                                                );
                                             }
                                         }
                                     }
@@ -237,16 +250,27 @@ pub(super) fn propagate_signatures<'a>(
         if new_func_entries.is_empty() {
             break;
         }
-        for (key, param_count, has_rest, src) in new_func_entries {
+        for (key, (param_count, has_rest, src, explicit)) in new_func_entries {
             exported_func_param_counts.insert(key.clone(), param_count);
             if has_rest {
                 exported_func_has_rest.insert(key.clone(), true);
+            } else {
+                exported_func_has_rest.remove(&key);
             }
-            if exported_func_synthetic_arguments.contains(&src) {
-                exported_func_synthetic_arguments.insert(key.clone());
+            for flags in [
+                &mut *exported_func_synthetic_arguments,
+                &mut *exported_func_rest_and_arguments,
+            ] {
+                if flags.contains(&src) {
+                    flags.insert(key.clone());
+                } else {
+                    flags.remove(&key);
+                }
             }
-            if exported_func_rest_and_arguments.contains(&src) {
-                exported_func_rest_and_arguments.insert(key);
+            if explicit {
+                star_keys.remove(&key);
+            } else {
+                star_keys.insert(key);
             }
         }
     }
