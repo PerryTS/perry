@@ -1,1 +1,1 @@
-`PERRY_GC_LOG=1` prints a `[gc-log]` line for full collections (including `gc()`) without `PERRY_GC_DIAG`.
+`PERRY_GC_LOG=1` prints a `[gc-log]` line for full collections (including `gc()`) without requiring `PERRY_GC_DIAG` or the diagnostic collector body, provided the program was compiled with `PERRY_GC_LOG=1` (or another option or API that installs diagnostics).
