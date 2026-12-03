@@ -26,7 +26,10 @@ pub(super) fn write_object(
             &program_static_seeds,
             &program_layout_ordinals,
             target.as_deref(),
-            &args.output_type,
+            perry_codegen::CompileOptions::image_is_permanent(
+                &args.output_type,
+                args.unloadable_image,
+            ),
             &program_layouts,
         )?;
         let seed_path = object_output_dir.join("_perry_static_shape_seeds.o");

@@ -60,6 +60,7 @@ pub(super) fn regexp_species_constructor(m: &mut Model, t: Tok, call: CallId) {
     let mc = m.solver_call(
         call,
         CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
             this: ThisArg::Undef,
@@ -117,6 +118,7 @@ pub(super) fn promise_species(m: &mut Model, t: Tok, call: CallId, executor: Tok
     let mc = m.solver_call(
         call,
         CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
             this: ThisArg::Undef,
@@ -265,6 +267,7 @@ fn species_construct(m: &mut Model, out: Tok, sc: NodeId, call: CallId, args: Op
     let mc = m.solver_call(
         call,
         CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
             this: ThisArg::Undef,

@@ -35,10 +35,7 @@ pub fn map_cons(
         OwnValues { dst } => OwnValues { dst: n(dst) },
         OwnKeys { dst } => OwnKeys { dst: n(dst) },
         OwnNames { dst } => OwnNames { dst: n(dst) },
-        OwnDescValues { dst, key } => OwnDescValues {
-            dst: n(dst),
-            key: if key == NO_NODE { NO_NODE } else { n(key) },
-        },
+        OwnDescriptor { key, fields } => OwnDescriptor { key, fields: fields.map(&mut n) },
         IndexHole => IndexHole,
         IndexHoleIn { key } => IndexHoleIn { key: n(key) },
         IndexKept => IndexKept,
@@ -57,6 +54,8 @@ pub fn map_cons(
         Meta { op, reason } => Meta { op, reason },
         LenIndex { lo, hi } => LenIndex { lo, hi },
         LenPermuted { t } => LenPermuted { t },
+        ClassBindingGet { dst } => ClassBindingGet { dst: n(dst) },
+        ClassBindingSet { src } => ClassBindingSet { src: n(src) },
         CjsPublish { dst } => CjsPublish { dst: n(dst) },
         Store {
             key,
@@ -165,6 +164,7 @@ pub fn map_cons(
             shared,
             dst: n(dst),
         },
+        StackOverride { dst } => StackOverride { dst: n(dst) },
         NotObjectProto { dst } => NotObjectProto { dst: n(dst) },
         NotError { hook, dst } => NotError {
             hook: n(hook),
@@ -351,6 +351,7 @@ pub fn map_cons(
             setter,
             from: if from == NO_NODE { NO_NODE } else { n(from) },
         },
+        CaptureStack { call } => CaptureStack { call: k(call) },
         AnnexBDefine { call, setter } => AnnexBDefine {
             call: k(call),
             setter,
@@ -399,10 +400,7 @@ pub fn map_cons(
             setter,
             probe: n(probe),
         },
-        OwnDescAcc { setter, dst } => OwnDescAcc {
-            setter,
-            dst: n(dst),
-        },
+        DescriptorKey { object, fields } => DescriptorKey { object: n(object), fields: fields.map(&mut n) },
         ForInMeet { other, src, gate } => ForInMeet {
             other: if other == NO_NODE { NO_NODE } else { n(other) },
             src: n(src),
@@ -702,6 +700,11 @@ pub fn map_cons(
 
 pub fn map_call(c: &CallSite, mut n: impl FnMut(NodeId) -> NodeId) -> CallSite {
     CallSite {
+        ordered_spreads: c.ordered_spreads.iter().map(|operand| crate::model::SpreadOperand {
+            before: operand.before,
+            source: n(operand.source),
+            literal: operand.literal.as_ref().map(|values| values.iter().map(|&v| n(v)).collect()),
+        }).collect(),
         first_arg_fixed: c.first_arg_fixed,
         spread_pos: c.spread_pos.map(|sp| crate::model::SpreadPosArgs { src: n(sp.src), joined: n(sp.joined), ..sp }),
         this: match c.this {
@@ -757,7 +760,9 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | OwnValues { .. }
             | OwnKeys { .. }
             | OwnNames { .. }
-            | OwnDescValues { .. }
+            | OwnDescriptor { .. }
+            | ClassBindingGet { .. }
+            | ClassBindingSet { .. }
             | CjsPublish { .. }
             | Spread { .. }
             | JsonCopy { .. }
@@ -786,6 +791,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | Fulfil { .. }
             | Falsy { .. }
             | NotBuffer { .. }
+            | StackOverride { .. }
             | NotObjectProto { .. }
             | NotError { .. }
             | NotRegExp { .. }
@@ -819,7 +825,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | EnumLoad { .. }
             | MapEntryAt { .. }
             | ForInAcc { .. }
-            | OwnDescAcc { .. }
+            | DescriptorKey { .. }
             | ForInMeet { .. }
             | IdxKey { .. }
             | IdxOwnLoad { .. }
@@ -859,6 +865,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | RegExpPattern { .. }
             | ViewedBuffer { .. }
             | BoundCall { .. }
+            | CaptureStack { .. }
             | AnnexBDefine { .. }
             | AnnexBLookup { .. }
             | Accessor { .. }
@@ -877,7 +884,7 @@ pub(super) fn read_dst(c: &Cons) -> Option<NodeId> {
         | OwnValues { dst }
         | OwnKeys { dst }
         | OwnNames { dst }
-        | OwnDescValues { dst, .. }
+        | ClassBindingGet { dst }
         | CjsPublish { dst }
         | IdxLoad { dst, .. }
         | EnumChain { dst, .. }

@@ -440,3 +440,11 @@ mod fill_descriptor_tests;
 
 mod refresh_head;
 pub use refresh_head::js_array_refresh_local_head;
+// Precise generic primitives shared by the native realm-owned Array adapters.
+#[cfg(feature = "native-host-objects")]
+pub(crate) use generic::{
+    al_get as native_arraylike_get, al_has as native_arraylike_has,
+    al_length as native_arraylike_length, to_object as native_arraylike_to_object,
+};
+#[cfg(feature = "native-host-objects")]
+pub(crate) use species::array_species_create_in_realm as native_array_species_create_in_realm;

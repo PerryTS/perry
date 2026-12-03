@@ -34,6 +34,30 @@ pub(crate) fn fetch_subclass_handle_element<R>(f: impl FnOnce(&RuntimePrivateEle
     FETCH_SUBCLASS_HANDLE_ELEMENT.with(f)
 }
 
+crate::perry_thread_local! {
+    static STREAM_SUBCLASS_HANDLE_ELEMENT: RuntimePrivateElement =
+        RuntimePrivateElement::new("__perry_stream_handle__");
+}
+
+/// Hold the Web Streams handle `handle` on `owner`, a subclass instance
+/// (`class X extends ReadableStream`, `… extends WritableStreamDefaultWriter`):
+/// a private element, like the Fetch subclass handle, so no key listing,
+/// descriptor or `in` sees it. Called by the streams provider (C ABI: the
+/// stdlib archive's own copy of this crate would hold its own element).
+#[unsafe(no_mangle)]
+pub extern "C" fn js_stream_subclass_handle_set(owner: f64, handle: f64) -> bool {
+    STREAM_SUBCLASS_HANDLE_ELEMENT.with(|e| e.set(owner, handle))
+}
+
+/// The Web Streams handle subclass instance `owner` holds; `undefined` when
+/// it holds none.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_stream_subclass_handle_get(owner: f64) -> f64 {
+    STREAM_SUBCLASS_HANDLE_ELEMENT
+        .with(|e| e.get(owner))
+        .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
+}
+
 /// Has any fetch-subclass instance EVER stashed a native handle in this
 /// process? `fetch_subclass_handle_id` costs a key-string alloc + a full
 /// property read per call; the `in`-operator fast path (#6748) gates on this
@@ -237,6 +261,8 @@ pub(crate) use primitive_canonical_read::primitive_canonical_get;
 mod array_canonical_read;
 pub(crate) use get_slow::call_getter;
 pub(crate) use get_slow::get_field_by_name_of_value;
+#[cfg(test)]
+pub(crate) use get_field_by_name::get_field_by_name_after_site_miss;
 pub use get_slow::{
     js_object_get_field_nonptr, js_object_get_field_site_slow, js_object_get_field_slow,
     js_object_get_field_value, js_object_get_field_value_site, js_object_get_keyed_slow,

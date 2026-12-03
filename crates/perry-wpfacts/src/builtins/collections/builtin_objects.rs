@@ -296,6 +296,7 @@ pub(in crate::builtins) fn bobj_method(
                 0,
                 recv,
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this: ThisArg::Node(recv),

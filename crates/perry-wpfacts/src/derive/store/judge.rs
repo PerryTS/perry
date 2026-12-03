@@ -30,6 +30,12 @@ pub(in crate::derive) fn judge_store(
     // data property with no user code (`instance_sets`).
     let mut sets = 0usize;
     let private = m.is_private_atom(s.key);
+    // HOSTSURF §2.3: a provider setter on host receivers.
+    if let Some((v, receivers)) =
+        crate::host::verdict::site(m, s.key, crate::host::verdict::Op::Store, toks, prim)
+    {
+        return (receivers, false, v, true, FxHashMap::default());
+    }
     // R9BIRTH4: one known object (a class's prototype or constructor) as
     // the whole receiver set.
     if let ([t], 0) = (toks, prim) {

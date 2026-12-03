@@ -121,6 +121,8 @@ mod html;
 mod intern;
 mod io;
 mod iter_object;
+#[cfg(feature = "native-host-objects")]
+pub(crate) use iter_object::string_values_iter_with_prototype;
 mod locale;
 pub(crate) mod normalize_hooked;
 mod pad;
@@ -190,8 +192,8 @@ pub use char_ops::{
 #[cfg(test)]
 pub(crate) use char_ops::test_utf16_index_entries;
 pub(crate) use char_ops::{
-    prune_dead_utf16_indexes, scan_utf16_index_roots_mut, string_from_code_unit,
-    string_property_get_canonical,
+    js_string_from_char_code_values, js_string_from_code_point_values, prune_dead_utf16_indexes,
+    scan_utf16_index_roots_mut, string_from_code_unit, string_property_get_canonical,
 };
 pub use compare::{
     js_string_compare, js_string_ends_with, js_string_ends_with_at, js_string_equals,
@@ -266,12 +268,13 @@ pub(crate) use intern::existing_property_atom_of_value;
 pub use intern::js_string_intern;
 pub use intern::js_string_pool_atom;
 pub(crate) use intern::property_atom_from_bytes;
+pub(crate) use intern::static_key_atom;
 #[cfg(test)]
 pub(crate) use intern::test_evict_interned;
 pub(crate) use intern::IMAGE_ATOM_FLAGS;
 pub(crate) use intern::INTERN_MAX_BYTE_LEN;
 pub(crate) use intern::{
-    atom_colour, atom_for_key, atom_lookup, reserve_static_atoms, seed_static_atom, set_atom_colour,
+    agent_atoms_born, atom_colour, atom_for_key, atom_lookup, set_atom_colour,
 };
 #[cfg(test)]
 pub(crate) use intern::{test_clear_intern_table, test_init_string_bytes, test_intern_slot_ptr};

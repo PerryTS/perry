@@ -364,6 +364,20 @@ unsafe fn uint8_alloc_like(source_addr: usize, len: usize) -> *mut crate::buffer
         .cast_mut()
 }
 
+/// `TypedArraySpeciesCreate` for a `Uint8Array`-branded buffer: `Some(C)` when
+/// the instance's `constructor[@@species]` names something other than the
+/// intrinsic `Uint8Array` (a subclass or a species override). Node `Buffer`s keep
+/// their same-brand allocation.
+unsafe fn uint8_custom_species(addr: usize) -> Option<f64> {
+    if !crate::buffer::is_uint8array_buffer(addr) {
+        return None;
+    }
+    match crate::typedarray::species::species_constructor(addr, crate::typedarray::KIND_UINT8) {
+        crate::typedarray::species::SpeciesChoice::Custom(c) => Some(c),
+        crate::typedarray::species::SpeciesChoice::Default => None,
+    }
+}
+
 unsafe fn uint8_copy_to_new(source_addr: usize) -> *mut crate::buffer::BufferHeader {
     let len = uint8_len(source_addr);
     let out = uint8_alloc_like(source_addr, len);
@@ -823,6 +837,23 @@ pub(crate) unsafe fn dispatch_uint8_buffer_method(
                 validate_callback(args),
                 arg_or_undefined(args, 1),
             );
+            if let Some(c) = uint8_custom_species(recv.live().0) {
+                let made = crate::typedarray::species::species_create_length(
+                    &crate::typedarray::species::SpeciesChoice::Custom(c),
+                    crate::typedarray::KIND_UINT8,
+                    len,
+                );
+                let made = scope.root_nanbox_f64(made);
+                for i in 0..len {
+                    let (addr, receiver) = recv.live();
+                    let mapped = cb.call(uint8_get(addr, i) as f64, i as f64, receiver);
+                    let out =
+                        crate::typedarray_props::typed_array_addr_from_value(made.get_nanbox_f64())
+                            .unwrap_or(0);
+                    crate::typedarray_props::species_result_store(out, i, mapped);
+                }
+                return Some(made.get_nanbox_f64());
+            }
             // `uint8_alloc_like` allocates, so the receiver read is
             // sequenced AFTER it.
             // Keep the fresh output live while the callback can run a full
@@ -852,6 +883,21 @@ pub(crate) unsafe fn dispatch_uint8_buffer_method(
                 if crate::value::js_is_truthy(keep) != 0 {
                     kept.push(value as u8);
                 }
+            }
+            if let Some(c) = uint8_custom_species(recv.live().0) {
+                let made = crate::typedarray::species::species_create_length(
+                    &crate::typedarray::species::SpeciesChoice::Custom(c),
+                    crate::typedarray::KIND_UINT8,
+                    kept.len(),
+                );
+                let made = scope.root_nanbox_f64(made);
+                for (i, value) in kept.into_iter().enumerate() {
+                    let out =
+                        crate::typedarray_props::typed_array_addr_from_value(made.get_nanbox_f64())
+                            .unwrap_or(0);
+                    crate::typedarray_props::species_result_store(out, i, value as f64);
+                }
+                return Some(made.get_nanbox_f64());
             }
             let out = uint8_alloc_like(recv.live().0, kept.len());
             for (i, value) in kept.into_iter().enumerate() {
@@ -1136,6 +1182,16 @@ macro_rules! ta_thunk {
             d: f64,
         ) -> f64 {
             let all = [a, b, d];
+            #[cfg(feature = "native-host-objects")]
+            if crate::gc::host_active() {
+                if let Some(value) =
+                    super::global_this::host_binary_intrinsics::dispatch_typed_method(
+                        _c, this, $method, &all,
+                    )
+                {
+                    return value;
+                }
+            }
             unsafe { brand_then_dispatch(this, $method, &all[..$argc]) }
         }
     };
@@ -1177,6 +1233,17 @@ pub(super) extern "C" fn ta_last_index_of_thunk(
 ) -> f64 {
     unsafe {
         let args = first_arg_with_rest(search_element, rest);
+        #[cfg(feature = "native-host-objects")]
+        if crate::gc::host_active() {
+            if let Some(value) = super::global_this::host_binary_intrinsics::dispatch_typed_method(
+                _c,
+                this,
+                "lastIndexOf",
+                &args,
+            ) {
+                return value;
+            }
+        }
         brand_then_dispatch(this, "lastIndexOf", &args)
     }
 }
@@ -1189,6 +1256,14 @@ pub(super) extern "C" fn ta_reduce_thunk(
 ) -> f64 {
     unsafe {
         let args = first_arg_with_rest(callback, rest);
+        #[cfg(feature = "native-host-objects")]
+        if crate::gc::host_active() {
+            if let Some(value) = super::global_this::host_binary_intrinsics::dispatch_typed_method(
+                _c, this, "reduce", &args,
+            ) {
+                return value;
+            }
+        }
         brand_then_dispatch(this, "reduce", &args)
     }
 }
@@ -1201,6 +1276,17 @@ pub(super) extern "C" fn ta_reduce_right_thunk(
 ) -> f64 {
     unsafe {
         let args = first_arg_with_rest(callback, rest);
+        #[cfg(feature = "native-host-objects")]
+        if crate::gc::host_active() {
+            if let Some(value) = super::global_this::host_binary_intrinsics::dispatch_typed_method(
+                _c,
+                this,
+                "reduceRight",
+                &args,
+            ) {
+                return value;
+            }
+        }
         brand_then_dispatch(this, "reduceRight", &args)
     }
 }
@@ -1279,6 +1365,15 @@ pub(super) extern "C" fn u8_to_base64_thunk(
     _b: f64,
     _d: f64,
 ) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return super::global_this::host_binary_intrinsics::dispatch_uint8_codec(
+            this,
+            "toBase64",
+            &[opts],
+        );
+    }
+
     unsafe {
         let addr = uint8_receiver_or_throw(this, "toBase64");
         let args = [opts];
@@ -1293,6 +1388,15 @@ pub(super) extern "C" fn u8_to_hex_thunk(
     _b: f64,
     _d: f64,
 ) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return super::global_this::host_binary_intrinsics::dispatch_uint8_codec(
+            this,
+            "toHex",
+            &[],
+        );
+    }
+
     unsafe {
         let addr = uint8_receiver_or_throw(this, "toHex");
         super::dispatch_buffer_method(addr, "toHex", std::ptr::null(), 0)
@@ -1306,6 +1410,15 @@ pub(super) extern "C" fn u8_set_from_base64_thunk(
     opts: f64,
     _d: f64,
 ) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return super::global_this::host_binary_intrinsics::dispatch_uint8_codec(
+            this,
+            "setFromBase64",
+            &[str_arg, opts],
+        );
+    }
+
     unsafe {
         let addr = uint8_receiver_or_throw(this, "setFromBase64");
         let args = [str_arg, opts];
@@ -1320,6 +1433,15 @@ pub(super) extern "C" fn u8_set_from_hex_thunk(
     _b: f64,
     _d: f64,
 ) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return super::global_this::host_binary_intrinsics::dispatch_uint8_codec(
+            this,
+            "setFromHex",
+            &[str_arg],
+        );
+    }
+
     unsafe {
         let addr = uint8_receiver_or_throw(this, "setFromHex");
         let args = [str_arg];
@@ -1362,4 +1484,124 @@ pub(super) fn install_uint8array_base64_hex_proto_methods(proto_obj: *mut Object
     for &(name, info, spec_length) in methods {
         ipm(proto_obj, name, info, spec_length);
     }
+}
+
+/// Exact immutable native records reuse the current branded bodies and rest ABI.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn native_typed_array_methods(
+) -> [(&'static str, u32, &'static crate::closure::JsFunctionInfo); 30] {
+    const FLAGS: u32 =
+        crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_STRICT;
+    [
+        ("at", 1, unsafe {
+            &*crate::fn_info!(ta_at_thunk,3; with_declared(1),with_flags(FLAGS))
+        }),
+        ("copyWithin", 2, unsafe {
+            &*crate::fn_info!(ta_copy_within_thunk,3; with_declared(2),with_flags(FLAGS))
+        }),
+        ("entries", 0, unsafe {
+            &*crate::fn_info!(ta_entries_thunk,3; with_declared(0),with_flags(FLAGS))
+        }),
+        ("every", 1, unsafe {
+            &*crate::fn_info!(ta_every_thunk,3; with_declared(1),with_flags(FLAGS))
+        }),
+        ("fill", 1, unsafe {
+            &*crate::fn_info!(ta_fill_thunk,3; with_declared(1),with_flags(FLAGS))
+        }),
+        ("filter", 1, unsafe {
+            &*crate::fn_info!(ta_filter_thunk,3; with_declared(1),with_flags(FLAGS))
+        }),
+        ("find", 1, unsafe {
+            &*crate::fn_info!(ta_find_thunk,3; with_declared(1),with_flags(FLAGS))
+        }),
+        ("findIndex", 1, unsafe {
+            &*crate::fn_info!(ta_find_index_thunk,3; with_declared(1),with_flags(FLAGS))
+        }),
+        ("findLast", 1, unsafe {
+            &*crate::fn_info!(ta_find_last_thunk,3; with_declared(1),with_flags(FLAGS))
+        }),
+        ("findLastIndex", 1, unsafe {
+            &*crate::fn_info!(ta_find_last_index_thunk,3; with_declared(1),with_flags(FLAGS))
+        }),
+        ("forEach", 1, unsafe {
+            &*crate::fn_info!(ta_for_each_thunk,3; with_declared(1),with_flags(FLAGS))
+        }),
+        ("includes", 1, unsafe {
+            &*crate::fn_info!(ta_includes_thunk,3; with_declared(1),with_flags(FLAGS))
+        }),
+        ("indexOf", 1, unsafe {
+            &*crate::fn_info!(ta_index_of_thunk,3; with_declared(1),with_flags(FLAGS))
+        }),
+        ("join", 1, unsafe {
+            &*crate::fn_info!(ta_join_thunk,3; with_declared(1),with_flags(FLAGS))
+        }),
+        ("keys", 0, unsafe {
+            &*crate::fn_info!(ta_keys_thunk,3; with_declared(0),with_flags(FLAGS))
+        }),
+        ("lastIndexOf", 1, unsafe {
+            &*crate::fn_info!(ta_last_index_of_thunk,2; with_rest(1),with_flags(FLAGS))
+        }),
+        ("map", 1, unsafe {
+            &*crate::fn_info!(ta_map_thunk,3; with_declared(1),with_flags(FLAGS))
+        }),
+        ("reduce", 1, unsafe {
+            &*crate::fn_info!(ta_reduce_thunk,2; with_rest(1),with_flags(FLAGS))
+        }),
+        ("reduceRight", 1, unsafe {
+            &*crate::fn_info!(ta_reduce_right_thunk,2; with_rest(1),with_flags(FLAGS))
+        }),
+        ("reverse", 0, unsafe {
+            &*crate::fn_info!(ta_reverse_thunk,3; with_declared(0),with_flags(FLAGS))
+        }),
+        ("set", 1, unsafe {
+            &*crate::fn_info!(ta_set_thunk,3; with_declared(1),with_flags(FLAGS))
+        }),
+        ("slice", 2, unsafe {
+            &*crate::fn_info!(ta_slice_thunk,3; with_declared(2),with_flags(FLAGS))
+        }),
+        ("some", 1, unsafe {
+            &*crate::fn_info!(ta_some_thunk,3; with_declared(1),with_flags(FLAGS))
+        }),
+        ("sort", 1, unsafe {
+            &*crate::fn_info!(ta_sort_thunk,3; with_declared(1),with_flags(FLAGS))
+        }),
+        ("subarray", 2, unsafe {
+            &*crate::fn_info!(ta_subarray_thunk,3; with_declared(2),with_flags(FLAGS))
+        }),
+        ("toLocaleString", 0, unsafe {
+            &*crate::fn_info!(ta_to_locale_string_thunk,3; with_declared(0),with_flags(FLAGS))
+        }),
+        ("toReversed", 0, unsafe {
+            &*crate::fn_info!(ta_to_reversed_thunk,3; with_declared(0),with_flags(FLAGS))
+        }),
+        ("toSorted", 1, unsafe {
+            &*crate::fn_info!(ta_to_sorted_thunk,3; with_declared(1),with_flags(FLAGS))
+        }),
+        ("values", 0, unsafe {
+            &*crate::fn_info!(ta_values_thunk,3; with_declared(0),with_flags(FLAGS))
+        }),
+        ("with", 2, unsafe {
+            &*crate::fn_info!(ta_with_thunk,3; with_declared(2),with_flags(FLAGS))
+        }),
+    ]
+}
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn native_uint8_codec_methods(
+) -> [(&'static str, u32, &'static crate::closure::JsFunctionInfo); 4] {
+    const FLAGS: u32 =
+        crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_STRICT;
+    [
+        ("toBase64", 0, unsafe {
+            &*crate::fn_info!(u8_to_base64_thunk,3;with_declared(0),with_flags(FLAGS))
+        }),
+        ("toHex", 0, unsafe {
+            &*crate::fn_info!(u8_to_hex_thunk,3;with_declared(0),with_flags(FLAGS))
+        }),
+        ("setFromBase64", 1, unsafe {
+            &*crate::fn_info!(u8_set_from_base64_thunk,3;with_declared(1),with_flags(FLAGS))
+        }),
+        ("setFromHex", 1, unsafe {
+            &*crate::fn_info!(u8_set_from_hex_thunk,3;with_declared(1),with_flags(FLAGS))
+        }),
+    ]
 }

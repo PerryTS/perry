@@ -65,6 +65,7 @@ impl Model {
         )) {
             return;
         }
+        self.symbol_access(origin, t, key, ChainAct::Load(dst, self.thrown));
         self.mark_use(t, crate::model::MARK_READ);
         // A class private field on an object this unit does not own: what
         // the class's code stored (`private_field`).
@@ -188,6 +189,15 @@ impl Model {
             if self.is_constructor_key(key) {
                 let f = self.tok(TokKind::Builtin(BuiltinNs::Function));
                 self.add_tok(dst, f);
+                // ⊤ may be a native small handle (a registered native's
+                // result: `readline.createInterface`, a server). Its
+                // `constructor` read is the handle readers' (perry-runtime
+                // ic_miss.rs, get_field_by_name_tail.rs,
+                // http_handle_prototype.rs `constructor_or_stub`): the
+                // registered constructor or dispatcher value, else the
+                // realm's one empty stub object (`null_stub_value`).
+                let stub = builtins::unresolved_namespace(self);
+                self.add_tok(dst, stub);
             }
             return;
         }
@@ -574,6 +584,14 @@ impl Model {
     /// may be defined under walk the chain per receiver; computed keys
     /// visit, through the prototype closure, only holders with accessors.
     pub(crate) fn accessor_walk(&mut self, origin: Tok, t: Tok, key: Key, act: ChainAct) {
+        self.symbol_access(origin, t, key, act);
+        if !self.symbol_descriptors.is_empty() {
+            if let Key::Named(a) = key {
+                if !self.accessor_atoms.contains(&a) && self.overlaps_global_symbol(key) {
+                    self.add_accessor_atom(a);
+                }
+            }
+        }
         // A computed key keeps its shape: a [[Get]]/[[Set]] of key P runs
         // only an accessor defined under P (ECMA-262 10.1.8.1 OrdinaryGet,
         // 10.1.9.2 OrdinarySetWithOwnDescriptor), so on a holder the shape

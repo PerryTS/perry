@@ -291,24 +291,12 @@ fn offset_value(offset: Option<u32>) -> f64 {
     offset.map_or(-1.0, f64::from)
 }
 
-/// Store `value` into slot `slot` of the URL object `url`. The slot is the
-/// inline storage of a private `URL_COMPONENTS` key (see [`url_slot`]): REP_ANY,
-/// default attributes, never redefined, no overflow. So the write is the
-/// plain object-inline store (string alias demotion + generational barrier),
-/// without the general Set's key, attribute and representation re-derivation.
-fn set_url_slot(url: *mut ObjectHeader, slot: u32, value: f64) {
+/// The private URL layout slots are inline REP_ANY words throughout the
+/// object's life. Only href and searchParams can contain heap references.
+#[inline]
+fn url_slots(url: *mut ObjectHeader) -> *mut f64 {
     debug_assert!(crate::object::url_layout::is_url_object_shape(url));
-    debug_assert!(slot <= URL_PASSWORD);
-    // SAFETY: a live URL object; its layout's slots are its inline storage.
-    let addr = unsafe {
-        ((url as *mut u8).add(std::mem::size_of::<ObjectHeader>()) as *mut f64).add(slot as usize)
-    };
-    crate::gc::runtime_store_object_jsvalue_slot(
-        url as usize,
-        addr as usize,
-        slot as usize,
-        value.to_bits(),
-    );
+    unsafe { crate::meta_slots_of!(crate::meta_obj_runtime_born!(url)).cast() }
 }
 
 /// Write `parsed` into the URL held by `url_h`: a new href string and its
@@ -317,14 +305,23 @@ fn store(url_h: &crate::gc::RuntimeHandle<'_>, parsed: &Parsed) {
     let href = create_string_f64(&parsed.href);
     let url = crate::value::js_nanbox_get_pointer(url_h.get_nanbox_f64()) as *mut ObjectHeader;
     let o = &parsed.offsets;
-    set_url_slot(url, URL_HREF, href);
-    set_url_slot(url, SCHEME_END, f64::from(o.scheme_end));
-    set_url_slot(url, USERNAME_END, f64::from(o.username_end));
-    set_url_slot(url, HOST_START, f64::from(o.host_start));
-    set_url_slot(url, HOST_END, f64::from(o.host_end));
-    set_url_slot(url, PATH_START, f64::from(o.path_start));
-    set_url_slot(url, QUERY_START, offset_value(o.query_start));
-    set_url_slot(url, FRAGMENT_START, offset_value(o.fragment_start));
+    let slots = url_slots(url);
+    crate::gc::runtime_store_object_jsvalue_slot(
+        url as usize,
+        unsafe { slots.add(URL_HREF as usize) } as usize,
+        URL_HREF as usize,
+        href.to_bits(),
+    );
+    unsafe {
+        // GC_STORE_AUDIT(POINTER_FREE): parsed byte offsets, including -1 for absence.
+        *slots.add(SCHEME_END as usize) = f64::from(o.scheme_end);
+        *slots.add(USERNAME_END as usize) = f64::from(o.username_end);
+        *slots.add(HOST_START as usize) = f64::from(o.host_start);
+        *slots.add(HOST_END as usize) = f64::from(o.host_end);
+        *slots.add(PATH_START as usize) = f64::from(o.path_start);
+        *slots.add(QUERY_START as usize) = offset_value(o.query_start);
+        *slots.add(FRAGMENT_START as usize) = offset_value(o.fragment_start);
+    }
 }
 
 /// A new URL object (layout `URL_COMPONENTS`, born final) holding `parsed`.
@@ -344,7 +341,8 @@ pub(crate) fn new_url_object(parsed: &Parsed) -> *mut ObjectHeader {
     };
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
     for slot in [URL_PORT, URL_ORIGIN, URL_SEARCH_PARAMS, URL_PASSWORD] {
-        set_url_slot(obj, slot, undefined);
+        // GC_STORE_AUDIT(POINTER_FREE): each unpublished private slot starts undefined.
+        unsafe { *url_slots(obj).add(slot as usize) = undefined };
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let obj_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj as i64));
@@ -362,13 +360,8 @@ pub(crate) fn new_url_object(parsed: &Parsed) -> *mut ObjectHeader {
 /// one (the URL.prototype accessors check their receiver's brand).
 #[inline(always)]
 pub(crate) fn url_slot(url: *mut ObjectHeader, slot: u32) -> f64 {
-    debug_assert!(crate::object::url_layout::is_url_object_shape(url));
     debug_assert!(slot <= URL_PASSWORD);
-    // SAFETY: a live URL object; its layout's slots are its inline storage.
-    unsafe {
-        *((url as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const f64)
-            .add(slot as usize)
-    }
+    unsafe { *url_slots(url).add(slot as usize) }
 }
 
 /// The href string of a URL object (its href slot).

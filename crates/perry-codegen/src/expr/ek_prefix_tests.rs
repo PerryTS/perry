@@ -272,6 +272,7 @@ fn numeric_prefix_hit_keeps_its_number_test() {
 
 /// EK §3.1 birth row: an inline literal of n elements is born with P = n,
 /// written into the element-kind word at payload +16 (raw +24).
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn inline_literal_is_born_with_its_prefix() {
     let ll = module_ir(

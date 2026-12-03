@@ -317,14 +317,10 @@ pub(crate) fn atom(
     Some(name)
 }
 
-/// The colour record of a coloured key the realm declares as a global name.
-/// The runtime defines that spelling's atom itself (strong and outside the
-/// atom section: the global object's own key, `global_atoms`), so the link
-/// keeps the runtime's record and drops this program's coloured one, and the
-/// colour (mask bit, slot) would never reach the agent. This record has its
-/// own name and carries only the colour: it names the same image string, so
-/// the static seed adds no second atom for the text, and `@llvm.used` keeps
-/// it through the link.
+/// A separate record keeps the program's colour when the linker chooses
+/// the runtime's atom definition for a declared global or prototype key.
+/// Both records refer to the same spelling. The seed colours its canonical
+/// atom, and `@llvm.used` keeps the record through section collection.
 fn colour_record(llmod: &mut LlModule, strings: &mut StringPool, key: &str) {
     let Some((bit, slot)) = COLOURS.with(|c| c.borrow().get(key).copied()) else {
         return;
@@ -540,8 +536,16 @@ fn shadow_name_bucket(key: u64, mask: usize) -> usize {
 /// Bit 0 of each fingerprint marks receiver names. Every target emits it: the
 /// runtime's empty default is weak everywhere (wasm32 included), and without
 /// this table no prototype slot store sets the shadow bit.
-pub(crate) fn emit_shadow_names(llmod: &mut LlModule, strings: &mut StringPool, output_type: &str) {
-    if output_type == "dylib" || output_type == "staticlib" {
+///
+/// Exactly a permanent image has one ([`layouts_enabled`]): its bound
+/// prototype-constant sites need the shadow bit once layout words exist, and
+/// a staticlib entry defines the program's one strong descriptor.
+pub(crate) fn emit_shadow_names(
+    llmod: &mut LlModule,
+    strings: &mut StringPool,
+    permanent_image: bool,
+) {
+    if !permanent_image {
         return;
     }
     let mut names = crate::proto_constants::shadow_names();
@@ -767,13 +771,13 @@ pub(crate) fn set_colours(layouts: &ProgramLayouts) {
     COLOURS.with(|c| *c.borrow_mut() = layouts.colored.clone());
 }
 
-/// Whether this compile emits layout descriptors at all (executables only:
-/// atoms point at image strings, which only executables carry).
+/// Whether this compile emits layout descriptors at all: exactly a permanent
+/// image ([`crate::CompileOptions::permanent_image`]), whose image strings
+/// are the atoms its descriptors name. A caller that asks for a site's
+/// lowering, not for emission, passes `true`.
 /// `PERRY_LAYOUT_DESCS=0` disables emission and with it every family.
-pub(crate) fn layouts_enabled(output_type: &str, _target_triple: &str) -> bool {
-    output_type != "dylib"
-        && output_type != "staticlib"
-        && std::env::var("PERRY_LAYOUT_DESCS").as_deref() != Ok("0")
+pub(crate) fn layouts_enabled(permanent_image: bool, _target_triple: &str) -> bool {
+    permanent_image && std::env::var("PERRY_LAYOUT_DESCS").as_deref() != Ok("0")
 }
 
 /// The descriptor prototype tag of a class family: 0 (the class's own
@@ -898,20 +902,20 @@ fn emit_desc(
     ));
 }
 
-/// Emit the module's layout descriptors (executables only: atoms point at
-/// image strings, which only executables carry). Returns how many.
+/// Emit the module's layout descriptors (a permanent image only: atoms point
+/// at image strings). Returns how many.
 pub(crate) fn emit_module_layouts(
     llmod: &mut LlModule,
     strings: &mut StringPool,
     hir: &HirModule,
     module_prefix: &str,
-    output_type: &str,
+    permanent_image: bool,
     layouts: &ProgramLayouts,
     is_entry_module: bool,
     namespace: &[crate::NamespaceEntry],
     adopts_cjs_exports: bool,
 ) -> usize {
-    if !layouts_enabled(output_type, &llmod.target_triple) {
+    if !layouts_enabled(permanent_image, &llmod.target_triple) {
         return 0;
     }
     COLOURS.with(|c| *c.borrow_mut() = layouts.colored.clone());
@@ -921,7 +925,9 @@ pub(crate) fn emit_module_layouts(
     if is_entry_module {
         for key in layouts.colored.keys() {
             let _ = atom(llmod, strings, &mut atoms, key);
-            if perry_abi::realm_global_position(key).is_some() {
+            if perry_abi::realm_global_position(key).is_some()
+                || perry_abi::realm_own_member_slot(key).is_some()
+            {
                 colour_record(llmod, strings, key);
             }
         }
@@ -1303,7 +1309,8 @@ pub(crate) fn emit_module_layouts(
     // The module's namespace object (ECMA-262 10.4.6): one carried layout,
     // born complete (`js_create_namespace_layout`).
     let triple = llmod.target_triple.clone();
-    if let Some(ns_keys) = namespace_layout(namespace, output_type, &triple, adopts_cjs_exports) {
+    if let Some(ns_keys) = namespace_layout(namespace, permanent_image, &triple, adopts_cjs_exports)
+    {
         let mut keys: Vec<(String, u64, u8)> = ns_keys
             .iter()
             .map(|(k, attrs)| {
@@ -1391,7 +1398,7 @@ pub(crate) fn namespace_entry_is_live(entry: &crate::NamespaceEntry) -> bool {
 /// descriptor emitter both ask this one function.
 pub(crate) fn namespace_layout(
     entries: &[crate::NamespaceEntry],
-    output_type: &str,
+    permanent_image: bool,
     target_triple: &str,
     adopts_cjs_exports: bool,
 ) -> Option<Vec<(String, u8)>> {
@@ -1402,7 +1409,7 @@ pub(crate) fn namespace_layout(
     // A CommonJS namespace under Bun interop takes its run-time
     // `module.exports` keys after birth (`js_create_cjs_namespace`): its key
     // set is not fixed, so it has no layout.
-    if adopts_cjs_exports || !layouts_enabled(output_type, target_triple) {
+    if adopts_cjs_exports || !layouts_enabled(permanent_image, target_triple) {
         return None;
     }
     let mut seen = std::collections::HashSet::with_capacity(entries.len());

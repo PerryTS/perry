@@ -1,0 +1,1 @@
+Runtime: native realms get host intrinsics for Object, Function, Error, Reflect, Promise and Array (constructors, prototype methods, host global), behind the off-by-default `native-host-objects` feature. For-in key collection declines host receivers so the host key hooks run. Default builds are unchanged.

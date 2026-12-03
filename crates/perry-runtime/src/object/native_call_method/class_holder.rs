@@ -719,7 +719,6 @@ pub(super) unsafe fn try_class_holder_fast_dispatch(
         return None;
     };
     let (closure, info) = compiled_user_method(value, body)?;
-    let _depth_guard = CallMethodDepthGuard::enter("")?;
     Some(crate::closure::call_compiled_body_this(
         closure,
         info,

@@ -140,6 +140,11 @@ impl<'a> Gen<'a> {
                 args,
                 ..
             } => {
+                if let Some(result) =
+                    self.native_language_member_call(fx, module, method, object.as_deref(), args)
+                {
+                    return result;
+                }
                 let o = object.as_ref().map(|o| self.expr(fx, o));
                 // A native step writes its own value binding (the
                 // `LocalSet(value, iteratorStepOutput())` among its
@@ -161,16 +166,39 @@ impl<'a> Gen<'a> {
                 // HIR's receiver-less `NativeMethodCall` on module `process`).
                 // The runtime calls the listener with what it reports as
                 // uncaught and with the process events
-                // (`process_listener_registered`).
-                if object.is_none()
-                    && m0 == "process"
-                    && matches!(
+                // (`process_listener_registered`). C5: an emitter method of
+                // the process object runs the EventEmitter contract with the
+                // process object as the emitter, as the call of the member's
+                // value does (`process_emitter_call`).
+                let mut process_ret = None;
+                if object.is_none() && m0 == "process" {
+                    let on = matches!(
                         method.as_str(),
                         "on" | "once" | "addListener" | "prependListener" | "prependOnceListener"
-                    )
-                {
-                    let (call, _) = self.new_call(ThisArg::Undef, a.clone(), vec![]);
-                    crate::builtins::process_listener_registered(&mut self.m, call);
+                    );
+                    let (call, ret) = self.new_call(ThisArg::Undef, a.clone(), vec![]);
+                    if method == "getBuiltinModule" {
+                        if let Some(Expr::String(specifier)) = args.first() {
+                            if crate::builtins::builtin_resolver_result(&mut self.m, specifier, ret) {
+                                process_ret = Some(ret);
+                            }
+                        }
+                    }
+                    if on {
+                        crate::builtins::process_listener_registered(&mut self.m, call);
+                    }
+                    if crate::builtins::process_emitter_call(&mut self.m, method, call) {
+                        process_ret = Some(ret);
+                    } else if method == "emit" && !self.m.unit_mode {
+                        // `process.emit(e, ..args)`: perry-runtime
+                        // `js_process_emit` (`builtins::process_emit`).
+                        let may_be_error = !matches!(
+                            args.first(),
+                            Some(Expr::String(e)) if e != "error"
+                        );
+                        crate::builtins::process_emit(&mut self.m, call, may_be_error);
+                        process_ret = Some(ret);
+                    }
                 }
                 let key = if m0 == "array"
                     && matches!(method.as_str(), "push_single" | "push_field_single")
@@ -194,6 +222,8 @@ impl<'a> Gen<'a> {
                 }
                 if module == "__perry_borrowed_proof" {
                     self.prim_node(prim::BOOL)
+                } else if let Some(r) = process_ret {
+                    r
                 } else if module == "__perry_runtime" {
                     let r = self.runtime_glue(fx, method, o, a, args);
                     if let Some(p) = outer {
@@ -631,16 +661,14 @@ impl<'a> Gen<'a> {
                         self.m.add_prim(n, prim::UNDEF);
                         n
                     }
-                    // perry-stdlib readline `js_readline_stdin_remove_listener`
-                    // returns the stdin readline interface handle
-                    // (`js_nanbox_handle(STDIN_READLINE_HANDLE)`, the value
-                    // `readline.createInterface` gives for stdin); the stub
-                    // returns `undefined`. The model has no native-handle
-                    // value yet (OPAQUE-BUILTIN lane).
-                    _ => self
-                        .m
-                        .top_val("process.stdin.removeListener result: readline handle"),
+                    _ => self.stdin_readline_handle(),
                 }
+            }
+            Expr::ProcessStdinLifecycle(_) => self.stdin_readline_handle(),
+            Expr::ProcessStdinSetRawMode(enabled) => {
+                // The native consumes ToBoolean(enabled).
+                self.expr(fx, enabled);
+                self.stdin_readline_handle()
             }
             Expr::ProcessUptime
             | Expr::ProcessCwd
@@ -658,8 +686,6 @@ impl<'a> Gen<'a> {
             | Expr::ProcessPosixCredential(..)
             | Expr::ProcessTitle
             | Expr::ProcessSetTitle(..)
-            | Expr::ProcessStdinSetRawMode(..)
-            | Expr::ProcessStdinLifecycle(..)
             | Expr::ProcessStdinIsTTY
             | Expr::ProcessStdoutIsTTY
             | Expr::ProcessStderrIsTTY
@@ -681,8 +707,6 @@ impl<'a> Gen<'a> {
             | Expr::PathMatchesGlob(..)
             | Expr::PathResolveJoin(..)
             | Expr::PathWin32Join(..)
-            | Expr::SymbolFor(..)
-            | Expr::WellKnownSymbol(..)
             | Expr::SymbolKeyFor(..)
             | Expr::SymbolDescription(..)
             | Expr::RegExpEscape(..)
@@ -734,6 +758,17 @@ impl<'a> Gen<'a> {
                     Protocol::ToPrimitive,
                 )
             }
+            // Rule SYMKEY-VAL: `Symbol.for(key)` is a Symbol (ECMA-262
+            // 20.4.2.2: ToString(key), then the registry's Symbol for that
+            // String, made if absent), and a well-known symbol is one; the
+            // operand is converted as above, and the result is no String.
+            Expr::SymbolFor(..) | Expr::WellKnownSymbol(..) => self.prim_kids(
+                fx,
+                e,
+                prim::SYMBOL,
+                "primitive builtin operand",
+                Protocol::ToPrimitive,
+            ),
             // `Symbol(d)` is a Symbol (ECMA-262 20.4.1.1: ToString of `d`
             // unless undefined).
             // Rule PXINV: [[IsExtensible]] of the operand (20.1.2.16,

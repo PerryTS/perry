@@ -1099,7 +1099,25 @@ pub(crate) fn emit_method_site_lookup(
             ],
         )
     };
-    let value = if families != 0 {
+    let member = match property {
+        "apply" | "call" => super::layout_read::admitted(ctx, property),
+        _ => None,
+    };
+    let value = if let Some((colour, slot)) = member {
+        ctx.block().call(
+            DOUBLE,
+            "js_function_member_lookup",
+            &[
+                (PTR, &dir),
+                (DOUBLE, recv_box),
+                (I64, &key_bits),
+                (I64, &hash),
+                (I64, method_id),
+                (I32, &colour.to_string()),
+                (I32, &slot.to_string()),
+            ],
+        )
+    } else if families != 0 {
         use crate::expr::receiver_range::{emit_field_ptr, emit_fused_receiver_test};
         let kind_idx = ctx.new_block("msite.lookup_kind");
         let builtin_idx = ctx.new_block("msite.lookup_builtin");

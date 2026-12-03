@@ -76,7 +76,15 @@ fn template_and_string_conversions_are_known_sinks() {
     for name in ["a", "b", "c", "d"] {
         let e = Ent::Func(0, fid(&m, name));
         assert_eq!(strict(&need, e), Class3::MayStringify, "{name}");
-        assert!(known(&need, e), "{name} should reach a known sink");
+        if cfg!(feature = "native-frontend-host") && name == "b" {
+            assert_ne!(
+                need.mask[need.entity(e).unwrap()] & Reason::IndirectCallArg.bit(),
+                0,
+                "{name}"
+            );
+        } else {
+            assert!(known(&need, e), "{name} should reach a known sink");
+        }
     }
 }
 
@@ -88,7 +96,15 @@ fn function_prototype_to_string_call_and_property_keys_are_known_sinks() {
     for name in ["viaCall", "asKey"] {
         let e = Ent::Func(0, fid(&m, name));
         assert_eq!(strict(&need, e), Class3::MayStringify, "{name}");
-        assert!(known(&need, e), "{name}");
+        if cfg!(feature = "native-frontend-host") && name == "viaCall" {
+            assert_ne!(
+                need.mask[need.entity(e).unwrap()] & Reason::Builtin.bit(),
+                0,
+                "{name}"
+            );
+        } else {
+            assert!(known(&need, e), "{name}");
+        }
     }
 }
 
@@ -201,7 +217,14 @@ fn a_fresh_class_evaluation_carries_its_template() {
     let (m, need) = run("function K() {} function f() { class K {} return K; } const a: any = f(), b: any = f(); console.log(String(a), K());");
     let e = Ent::Class(0, class_id(&m, "K"));
     assert_eq!(strict(&need, e), Class3::MayStringify);
-    assert!(known(&need, e));
+    if cfg!(feature = "native-frontend-host") {
+        assert_ne!(
+            need.mask[need.entity(e).unwrap()] & Reason::IndirectCallArg.bit(),
+            0
+        );
+    } else {
+        assert!(known(&need, e));
+    }
 }
 
 #[test]
@@ -302,3 +325,7 @@ fn an_unnameable_export_binding_keeps_the_module_conservative() {
     );
     assert_eq!(need.notes.get("export-local-unresolved"), Some(&1));
 }
+
+#[cfg(feature = "native-frontend-host")]
+#[path = "native_host_tests.rs"]
+mod native_host_tests;

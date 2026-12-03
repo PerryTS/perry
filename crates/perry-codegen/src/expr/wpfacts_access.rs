@@ -590,7 +590,7 @@ pub(crate) fn family_slot(
     let Some(fam) = ctx.program_layouts.families.get(&cid) else {
         return Ok(None);
     };
-    if !crate::layout_desc::layouts_enabled("executable", ctx.target_triple) {
+    if !crate::layout_desc::layouts_enabled(true, ctx.target_triple) {
         return Ok(None);
     }
     let at = |keys: &[(crate::layout_families::FamilyKey, u32)]| {

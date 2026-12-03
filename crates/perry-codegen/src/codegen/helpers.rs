@@ -1280,7 +1280,7 @@ pub(super) fn emit_namespace_populator(
     entries: &[NamespaceEntry],
     key_globals: &[(String, usize)],
     module_prefix: &str,
-    output_type: &str,
+    permanent_image: bool,
     adopt_cjs_exports: bool,
 ) {
     let reach_before = super::reach_report::namespace_begin(ctx.func);
@@ -1298,7 +1298,7 @@ pub(super) fn emit_namespace_populator(
     // born in its final shape and only the values are passed.
     let layout = crate::layout_desc::namespace_layout(
         entries,
-        output_type,
+        permanent_image,
         ctx.target_triple,
         adopt_cjs_exports,
     )

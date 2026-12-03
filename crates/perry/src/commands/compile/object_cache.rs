@@ -472,6 +472,7 @@ fn compute_object_cache_key_with_env(
     // Target + top-level shape.
     h.field("tgt", opts.target.as_deref().unwrap_or("host"));
     h.field("out", &opts.output_type);
+    h.field("unloadable", if opts.unloadable_image { "1" } else { "0" });
     h.field(
         "constfn_off",
         if opts.disable_constfn_shapes {
@@ -1081,6 +1082,14 @@ fn compute_object_cache_key_with_env(
         v.sort();
         h.field(
             "imported_synthetic_arguments",
+            &v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(","),
+        );
+    }
+    {
+        let mut v: Vec<&String> = opts.imported_func_rest_and_arguments.iter().collect();
+        v.sort();
+        h.field(
+            "imported_rest_and_arguments",
             &v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(","),
         );
     }

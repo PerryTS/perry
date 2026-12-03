@@ -273,6 +273,7 @@ fn compile_ir(module: &Module) -> String {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         program_has_worker: false,
         program_has_thread_agents: false,
         ..crate::CompileOptions::default()

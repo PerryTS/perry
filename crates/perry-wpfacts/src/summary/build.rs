@@ -473,6 +473,10 @@ fn key_birth_roots(
     for k in under {
         let cs = &m.calls[k as usize];
         work.extend(cs.args.iter().chain(&cs.spread).copied());
+        for operand in &cs.ordered_spreads {
+            work.push(operand.source);
+            work.extend(operand.literal.iter().flatten().copied());
+        }
         if let ThisArg::Node(x) = cs.this {
             work.push(x);
         }

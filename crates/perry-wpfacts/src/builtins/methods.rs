@@ -46,6 +46,13 @@ pub fn prim_plain_key(m: &mut Model, prim: u16, call: CallId) {
 
 pub fn tok_store(m: &mut Model, t: Tok, _key: Key, src: NodeId) {
     crate::family_reach::tok(m, t, _key);
+    // This exact slot is read by the two runtime stack getters. Other
+    // units or unseen modules may call them outside the current solve.
+    if !m.foreign_code() && matches!(m.toks[t as usize], TokKind::Builtin(BuiltinNs::Error))
+        && matches!(_key, Key::Named(a) if m.atoms[a as usize] == "prepareStackTrace")
+    {
+        return;
+    }
     // R-GLOBAL-NAME: a named global the runtime never reads by name is the
     // program's own property of the global object (its field, written by
     // the store); no E20 sink. The self keys (`globalThis`, `global`) are
@@ -55,6 +62,47 @@ pub fn tok_store(m: &mut Model, t: Tok, _key: Key, src: NodeId) {
     // field (`declared_global_value`).
     if !m.unit_mode && super::global_object(m, t) && !super::global_store_escapes(m, t, _key) {
         return;
+    }
+    // PROCON4: a host object whose own properties the realm declares
+    // (`realm_declares_own_props`: `console`) and whose members the runtime
+    // reads by name at run time only under the derived keys
+    // (`host_runtime_reads`; none for `console`: compiled code reads its
+    // members at program sites, `console.log`, `console[k]`, and its
+    // methods are native and read no member of it). A store there under
+    // another key is a write of that object whose value the solver names
+    // (`note_native_data_write`, read back by the named and any-key loads of
+    // the object), no E20 sink.
+    if !m.unit_mode {
+        if let TokKind::Builtin(ns) = m.toks[t as usize] {
+            let key = match _key {
+                Key::Named(a) => Some(m.atoms[a as usize].clone()),
+                Key::Any(_) => None,
+            };
+            if super::realm_declares_own_props(ns)
+                && !super::members::host_runtime_reads(ns, key.as_deref())
+            {
+                return;
+            }
+        }
+    }
+    // RTOBJ25 S3: a realm-born object the runtime reads no member of on its
+    // own (`members::runtime_unread_birth`, derived from the runtime's holds
+    // of it: `node:module.Module.prototype`, whose `require` next.js's
+    // require-hook.js replaces). A named store there is the program's write
+    // of that object (the field above, which program reads see, ECMA-262
+    // 10.1.8.1), no E20 sink. Not `__proto__` (its [[SetPrototypeOf]]), not
+    // a computed key, not where code the analysis does not see runs.
+    if !m.foreign_code() {
+        // `NativeProto(X)` is `X.prototype` (`members::realm_born`).
+        if let (TokKind::NativeProto(name, _), Key::Named(a)) = (&m.toks[t as usize], _key) {
+            let proto = format!("{name}.prototype");
+            if m.atoms[a as usize] != "__proto__"
+                && super::members::realm_born(&proto).is_some()
+                && super::members::runtime_unread_birth(&proto)
+            {
+                return;
+            }
+        }
     }
     match m.toks[t as usize] {
         // Object.prototype members are reachable from every object the
@@ -1015,14 +1063,13 @@ pub(crate) fn surely_callable(m: &Model, t: Tok) -> bool {
     }
 }
 
-/// Callable values other than a program function that an accessor may
-/// hold: ⊤, a builtin function, a bound function, a class. Only ⊤ is an
-/// opaque accessor (`Cons::AccessorInstall`); the others run as an ordinary
-/// call of that value (`Model::group_call`).
+/// Values that can supply a getter or setter. ProxyCreate (10.5.14)
+/// preserves its target's [[Call]]. Keep the Proxy as the function value
+/// so invocation uses its handler and descriptor queries return the Proxy.
 pub(crate) fn accessor_callable(m: &Model, t: Tok) -> bool {
     match m.toks[t as usize] {
-        TokKind::Top | TokKind::BuiltinFn(_) | TokKind::Bound(_) | TokKind::ClassObj(_) => true,
-        TokKind::Builtin(ns) => members::ns_chain(ns) == Family::Function,
-        _ => false,
+        TokKind::Top | TokKind::NativeProto(_, Some(BuiltinNs::Function)) => true,
+        TokKind::Proxy(p) => m.proxies[p as usize].callable,
+        _ => surely_callable(m, t),
     }
 }
