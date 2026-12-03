@@ -1340,7 +1340,12 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
         | "ReadableStreamDefaultReader"
         | "ReadableByteStreamController"
         | "ReadableStreamBYOBReader"
-        | "ReadableStreamBYOBRequest" => {
+        | "ReadableStreamBYOBRequest"
+        | "WritableStream"
+        | "WritableStreamDefaultController"
+        | "WritableStreamDefaultWriter"
+        | "TransformStream"
+        | "TransformStreamDefaultController" => {
             unsafe { install_web_builtin_to_string_tag(proto_obj, builtin_name) };
         }
         "AbortController" | "AbortSignal" | "EventTarget" | "Event" | "CustomEvent"
