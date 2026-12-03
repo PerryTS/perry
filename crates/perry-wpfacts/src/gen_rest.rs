@@ -389,6 +389,23 @@ impl<'a> Gen<'a> {
                     let (call, ret) = self.new_call(ThisArg::Undef, vec![], vec![]);
                     self.m.cons(callee, Cons::Call { call });
                     ret
+                } else if let Some((recv, t)) = o.zip(
+                    object
+                        .is_some()
+                        .then(|| self.native_method_callee(module, method))
+                        .flatten(),
+                ) {
+                    // The HIR's fold of the call `recv.k(..)` of a realm body
+                    // method (`res.arrayBuffer()` on a Response): codegen
+                    // calls the method's runtime body on the receiver,
+                    // whatever the program stored under the key (it lowers
+                    // no argument: the arguments' own effects are a
+                    // superset). The call runs the method's declaration with
+                    // the receiver as `this`.
+                    let callee = self.tok_node(t);
+                    let (call, ret) = self.new_call(ThisArg::Node(recv), a, vec![]);
+                    self.m.cons(callee, Cons::Call { call });
+                    ret
                 } else {
                     if module == "vm" || module == "node:vm" {
                         self.interp_site("E14 node:vm");
