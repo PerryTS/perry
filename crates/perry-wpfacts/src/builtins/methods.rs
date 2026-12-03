@@ -165,6 +165,16 @@ pub fn tok_store(m: &mut Model, t: Tok, _key: Key, src: NodeId) {
                         _ => Some(value),
                     }
                 })
+                // A global key whose value is a builtin namespace object
+                // (next.js enhanceGlobals: `global.process = process`): the
+                // namespace token its reads birth (`global_namespace_birth`).
+                .or_else(|| match _key {
+                    Key::Named(a) => {
+                        let n = m.atoms[a as usize].clone();
+                        super::global_namespace_birth(m, &n).map(|ns| m.tok(TokKind::Builtin(ns)))
+                    }
+                    _ => None,
+                })
             } else {
                 None
             };

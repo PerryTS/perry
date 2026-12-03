@@ -4,7 +4,9 @@
 //! key (perry-runtime's `process.env` object, `js_process_env`), which the
 //! runtime already holds there: the store hands the runtime nothing new, so
 //! it escapes nothing (`tok_store`'s `retained`, as for the global object's
-//! keys). Any other value stored on `process` keeps the E20 rule.
+//! keys). Its `global.process = process` stores the realm's own `process`
+//! object back on the global object (`global_namespace_birth`). Any other
+//! value stored on `process`, or as the global `process`, keeps the E20 rule.
 
 use super::*;
 
@@ -27,6 +29,7 @@ fn process_env_store_back_creates_no_top() {
         "{H}function enhanceGlobals() {{\n\
            if ((process as any) !== (globalThis as any).process) {{\n\
              (process as any).env = (globalThis as any).process.env;\n\
+             (globalThis as any).process = process;\n\
            }}\n\
          }}\nenhanceGlobals();\nh.v = process.env.HOME;\nconsole.log(h.v);\n"
     );
@@ -47,4 +50,16 @@ fn process_store_of_another_value_escapes() {
         let v = &field(tmpl(&pf, "H"), "v").kind;
         assert!(v.top, "{key}: {v:?}");
     }
+}
+
+/// Another value stored as the global `process` escapes (E20).
+#[test]
+fn global_process_store_of_another_value_escapes() {
+    let src = format!(
+        "{H}const o: any = {{ a: 1 }};\n(globalThis as any).process = o;\n\
+         h.v = o.a;\nconsole.log(h.v);\n"
+    );
+    let pf = facts(&src);
+    let v = &field(tmpl(&pf, "H"), "v").kind;
+    assert!(v.top, "{v:?}");
 }
