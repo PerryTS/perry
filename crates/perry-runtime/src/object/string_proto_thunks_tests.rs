@@ -166,7 +166,8 @@ fn from_char_code_and_from_code_point_arrays_read_elements_after_value_of_moved_
     let _gc = moving_gc();
     let expected = b"A\x03BCD";
     assert_eq!(
-        from_array_moving_it(crate::string::js_string_from_char_code_array),
+        // An `extern "C"` fn item is no `Fn` on the pinned toolchain.
+        from_array_moving_it(|v| crate::string::js_string_from_char_code_array(v)),
         expected
     );
     assert_eq!(

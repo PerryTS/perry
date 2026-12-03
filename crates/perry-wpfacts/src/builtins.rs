@@ -81,7 +81,7 @@ pub(crate) use constructors::{construct_realm, realm_global_constructor};
 pub(crate) use effects::is_internal_key;
 pub(crate) use effects::strkey_set;
 pub(crate) use effects::{
-    construct_layout, declared_construct, declared_member, declared_proto_getter,
+    construct_layout, declared_member, declared_proto_getter,
     declared_proto_method,
     declared_receiver_method, declared_static, declared_super_construct, run_construct,
     run_function, run_member, run_native, run_super_construct,
