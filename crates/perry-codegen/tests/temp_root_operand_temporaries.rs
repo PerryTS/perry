@@ -103,6 +103,7 @@ fn entry_opts() -> CompileOptions {
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         program_has_worker: false,
         program_has_thread_agents: false,
         needs_stdlib: false,
@@ -136,6 +137,12 @@ fn entry_opts() -> CompileOptions {
 
 fn module_with_init(name: &str, init: Vec<Stmt>) -> Module {
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: name.to_string(),
         imports: Vec::new(),
@@ -1811,7 +1818,7 @@ fn a_put_value_set_key_is_re_derived_below_the_value() {
     let module = module_with_init(
         "put_value_set_key.ts",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 0,
                 name: "o".to_string(),

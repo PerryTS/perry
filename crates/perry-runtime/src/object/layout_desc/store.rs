@@ -39,6 +39,20 @@ pub(crate) unsafe fn later_late_key_present(
         return false;
     }
     let base = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
+    if super::super::key_attrs::keys_plain_slots(keys, count) {
+        // No private entry and no own storage slot (the list's cumulative
+        // attribute word): position p is slot p, so the test is a plain scan
+        // of the slots after the hole; a present slot asks its key's
+        // category only then ([`orders_with`]).
+        let inline = count.min(cap).max(first);
+        return (first..inline)
+            .any(|p| *base.add(p as usize) != crate::value::TAG_HOLE && orders_with(keys, pos, p))
+            || (inline..count).any(|p| {
+                super::super::spill::spill_get_present(obj as usize, p as usize).unwrap_or(0)
+                    != crate::value::TAG_HOLE
+                    && orders_with(keys, pos, p)
+            });
+    }
     let (words, len) = super::super::key_attrs::storage_slot_words(keys);
     let (names, named) = super::super::keys_lookup::keys_array_dense_slots(keys);
     let category = |p: u32| {
@@ -68,6 +82,24 @@ pub(crate) unsafe fn later_late_key_present(
         };
         word != crate::value::TAG_HOLE
     })
+}
+
+/// Does the present key at position `later` of `keys` refuse a fill of
+/// position `pos` in place: is it of the filled key's OrdinaryOwnPropertyKeys
+/// category (a string after a string hole, a symbol after a symbol hole), or
+/// is either word of no known category? The plain scan of
+/// [`later_late_key_present`] asks it of a written slot only.
+#[inline]
+unsafe fn orders_with(keys: *const crate::array::ArrayHeader, pos: u32, later: u32) -> bool {
+    let (names, named) = super::super::keys_lookup::keys_array_dense_slots(keys);
+    let category = |p: u32| {
+        if p as usize >= named {
+            return KeyCategory::Unknown;
+        }
+        key_category((*names.add(p as usize)).to_bits())
+    };
+    let (filled, present) = (category(pos), category(later));
+    filled == KeyCategory::Unknown || present == KeyCategory::Unknown || filled == present
 }
 
 /// The OrdinaryOwnPropertyKeys category of a layout key word: a string
@@ -553,10 +585,14 @@ pub(super) unsafe fn fill_in_order(
 
 /// Add the key `key_bits` to family object `obj` with `value` (see the
 /// section comment): a late key in order fills its slot in place; out of
-/// order, or with the overflow installed, it is appended to the overflow
-/// with a reference to its slot; a key the layout does not name is an
-/// overflow value.
-pub(super) unsafe fn family_add(obj: *mut ObjectHeader, key_bits: u64, add: FamilyAdd, value: u64) {
+/// order, an eligible plain fill moves the key last on a sibling shape.
+/// The overflow orders other out-of-order fills and holds unmodeled keys.
+pub(super) unsafe fn family_add(
+    mut obj: *mut ObjectHeader,
+    mut key_bits: u64,
+    add: FamilyAdd,
+    mut value: u64,
+) {
     use std::sync::atomic::Ordering::Relaxed;
     let shadowed = super::super::overflow::has_overflow(obj);
     let mut out_of_order = false;
@@ -569,6 +605,23 @@ pub(super) unsafe fn family_add(obj: *mut ObjectHeader, key_bits: u64, add: Fami
                 return;
             }
             Err(later) => out_of_order = later,
+        }
+        // Out of order: the sibling key list with the key last, every key
+        // at its slot (`shapes::fill_last`), when the step admits the object.
+        if out_of_order && attrs == LAYOUT_KEY_LATE && !shadowed {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let key = scope.root_nanbox_u64(key_bits);
+            match super::super::shapes::fill_last(obj, pos, slot, value) {
+                Ok(()) => {
+                    FAMILY_DIAG.fills.fetch_add(1, Relaxed);
+                    return;
+                }
+                Err((moved, moved_value)) => {
+                    obj = moved;
+                    value = moved_value;
+                    key_bits = key.get_nanbox_u64();
+                }
+            }
         }
     }
     if family_diag_on() {

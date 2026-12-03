@@ -88,7 +88,7 @@ impl Model {
     pub(super) fn this_to(&mut self, t: Tok, origin: Tok, calls: &[CallId]) {
         match self.toks[t as usize] {
             // It runs per (call, receiver) (`BuiltinCallee`).
-            TokKind::BuiltinFn(Native::Member { .. }) => {}
+            TokKind::BuiltinFn(n) if n != Native::Any => {}
             TokKind::Top | TokKind::BuiltinFn(_) => {
                 if let Some(d) = self.diagnostic.as_mut() {
                     let n = d.cause_node;
@@ -163,7 +163,7 @@ impl Model {
     pub(super) fn call_args(&mut self, call: CallId, t: Tok) {
         self.diagnostic_callee(call, t);
         match self.toks[t as usize] {
-            TokKind::BuiltinFn(Native::Member { .. }) => {}
+            TokKind::BuiltinFn(n) if n != Native::Any => {}
             TokKind::Top | TokKind::BuiltinFn(_) => {
                 if self.bind_done.insert((call, t, u32::MAX - 2)) {
                     self.unknown_callee_args(call, t, false);

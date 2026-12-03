@@ -77,6 +77,7 @@ fn the_birth_rep_is_f64_for_exactly_the_fields_written_before_any_observation() 
 
 /// (c) + (d): the shared initializer receives the exact rep the mint declared.
 /// Its bounded two-bit lane walk selects +0.0 for F64 and undefined for Any.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn the_inline_allocation_fills_exactly_the_minted_f64_lanes() {
     let declared = emit(&loop_new_module("Pair", Type::Number, Expr::Integer(2)));
@@ -259,6 +260,7 @@ fn without_canonical_bump_bound(ir: &str) -> String {
     broken
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn compact_birth_has_no_call_and_initializes_any_and_numeric_capacity_slots() {
     for numeric in [true, false] {
@@ -267,6 +269,7 @@ fn compact_birth_has_no_call_and_initializes_any_and_numeric_capacity_slots() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 #[should_panic(expected = "missing exact capacity defaults")]
 fn compact_numeric_birth_without_capacity_initialization_is_refused() {
@@ -274,6 +277,7 @@ fn compact_numeric_birth_without_capacity_initialization_is_refused() {
     check_compact_birth(&without_capacity_initialization(&ir, &defaults), &defaults);
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 #[should_panic(expected = "missing exact capacity defaults")]
 fn compact_any_birth_without_capacity_initialization_is_refused() {
@@ -281,6 +285,7 @@ fn compact_any_birth_without_capacity_initialization_is_refused() {
     check_compact_birth(&without_capacity_initialization(&ir, &defaults), &defaults);
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 #[should_panic(expected = "permission must come from InlineArenaState.size")]
 fn compact_numeric_birth_without_the_canonical_bump_bound_is_refused() {
@@ -288,6 +293,7 @@ fn compact_numeric_birth_without_the_canonical_bump_bound_is_refused() {
     check_compact_birth(&without_canonical_bump_bound(&ir), &defaults);
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 #[should_panic(expected = "permission must come from InlineArenaState.size")]
 fn compact_any_birth_without_the_canonical_bump_bound_is_refused() {

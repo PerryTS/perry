@@ -227,6 +227,12 @@ pub(crate) fn core_realm_for_test() -> f64 {
     realm_setup(RealmPhases::Core, true)
 }
 
+/// Tests: this thread is a one-pass program again.
+#[cfg(test)]
+pub(crate) fn end_two_phase_for_test() {
+    TEST_TWO_PHASE.with(|c| c.set(false));
+}
+
 /// Is THIS thread's realm complete: every declared slot of its global bound,
 /// or being bound by the phase B that is running? The predicate of the cold
 /// by-name readers; never materializes anything. In a realm populated in one
@@ -368,6 +374,15 @@ fn complete_realm() {
         crate::value::js_nanbox_get_pointer(f64::from_bits(global)) as *mut ObjectHeader
     );
     drop(window);
+    // Every declared slot is bound: the whole global binding slot (DYNP2
+    // step 5 rule 1). No collection ran inside the window: the word is the
+    // global's address.
+    crate::agent_ptrs::publish_global_binding(
+        true,
+        crate::value::js_nanbox_get_pointer(f64::from_bits(
+            THREAD_GLOBAL_THIS.with(|c| c.whole.get()),
+        )) as *const ObjectHeader,
+    );
 }
 
 /// The full entry asked for a two-phase realm whose core exists: run phase B,
@@ -399,6 +414,11 @@ pub extern "C" fn js_realm_complete() -> f64 {
 #[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn js_get_global_this() -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(global) = crate::object::host_global::current() {
+        return global;
+    }
+
     let mine = THREAD_GLOBAL_THIS.with(|c| c.whole.get());
     if mine != 0 {
         return f64::from_bits(mine);
@@ -437,6 +457,11 @@ fn global_this_first_touch() -> f64 {
 /// other program, it is the full entry.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_get_global_core() -> f64 {
+    // The core entry answers the same object as the full entry.
+    #[cfg(feature = "native-host-objects")]
+    if let Some(global) = crate::object::host_global::current() {
+        return global;
+    }
     let mine = THREAD_GLOBAL_THIS.with(|c| c.core.get());
     if mine > CORE_ONE_PASS {
         return f64::from_bits(mine);
@@ -619,6 +644,17 @@ fn realm_setup(phases: RealmPhases, poison: bool) -> f64 {
     // likewise rewritten by `scan_object_cache_roots_mut`.) Falling back to
     // `new_ptr` keeps the pre-existing behaviour if the cache was cleared.
     let current = cell.get();
+    // The global binding object (DYNP2 step 5 rule 1): phase A's slots are
+    // bound, and a realm populated in one pass is complete.
+    let bound = if current != 0 {
+        crate::value::js_nanbox_get_pointer(f64::from_bits(current)) as *const ObjectHeader
+    } else {
+        new_ptr as *const ObjectHeader
+    };
+    crate::agent_ptrs::publish_global_binding(false, bound);
+    if phases == RealmPhases::Both {
+        crate::agent_ptrs::publish_global_binding(true, bound);
+    }
     if current != 0 {
         f64::from_bits(current)
     } else {

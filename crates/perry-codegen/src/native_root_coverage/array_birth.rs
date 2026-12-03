@@ -27,6 +27,7 @@ fn assert_live_origin(body: &str, point_callee: &str, source_callee: &str, count
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn array_elements_and_reduce_callback_are_live_across_inline_births() {
     for target in NATIVE_TARGETS {

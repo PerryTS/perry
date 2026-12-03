@@ -466,6 +466,22 @@ pub const fn intrinsic_function_layout_word(index: u32) -> u32 {
     }
 }
 
+/// Inline slots shared by the realm's prototype declarations and named reads.
+pub const OBJECT_PROTO_HAS_OWN_SLOT: u32 = 3;
+pub const FUNCTION_PROTO_APPLY_SLOT: u32 = 5;
+pub const FUNCTION_PROTO_BIND_SLOT: u32 = 6;
+pub const FUNCTION_PROTO_CALL_SLOT: u32 = 7;
+
+pub fn realm_own_member_slot(key: &str) -> Option<u32> {
+    match key {
+        "hasOwnProperty" => Some(OBJECT_PROTO_HAS_OWN_SLOT),
+        "apply" => Some(FUNCTION_PROTO_APPLY_SLOT),
+        "bind" => Some(FUNCTION_PROTO_BIND_SLOT),
+        "call" => Some(FUNCTION_PROTO_CALL_SLOT),
+        _ => None,
+    }
+}
+
 /// Rows of [`NATIVE_LAYOUT_DESCRIPTORS`] that no runtime layout declares:
 /// kept so that no other runtime word moves (DESIGN §3.2 item 3).
 pub const NATIVE_LAYOUT_RESERVED: &[&str] = &["CJS_MODULE_RECORD"];
@@ -583,6 +599,11 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "SERVER_RESPONSE_PROTOTYPE",
     "SPAWN_SYNC_RESULT",
     "SQLITE_COLUMN_METADATA",
+    "STREAM_EVENTS_DUPLEX",
+    "STREAM_EVENTS_OUTGOING",
+    "STREAM_EVENTS_READABLE",
+    "STREAM_EVENTS_WRITABLE",
+    "STREAM_ONCE_WRAPPER",
     "STREAM_PROTOTYPE",
     "TIMEOUT",
     "TRANSFORM",
@@ -748,7 +769,7 @@ mod tests {
     #[test]
     fn catalog_is_sorted_and_image_is_bounded() {
         assert!(NATIVE_LAYOUT_DESCRIPTORS.windows(2).all(|w| w[0] < w[1]));
-        assert_eq!(NATIVE_LAYOUT_ROWS, 131);
+        assert_eq!(NATIVE_LAYOUT_ROWS, 136);
         assert!(unsafe { PerryLayoutImageV1::RUNTIME.valid() });
         for (i, name) in NATIVE_LAYOUT_DESCRIPTORS.iter().enumerate() {
             assert_eq!(

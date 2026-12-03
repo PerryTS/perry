@@ -540,6 +540,61 @@ fn is_rust_codegen_unit(member: &str) -> bool {
     member.ends_with(".rcgu.o")
 }
 
+/// A bundled Rust CGU (`<crate>-<disambiguator>.<crate>.<hash>-cgu.N.rcgu.o`)
+/// that an evidence archive carries under its own member name, e.g. the
+/// stdlib's `perry_stdlib-….perry_runtime-<same disambiguator>….rcgu.o.rcgu.o`.
+/// The disambiguator pins the exact crate build, so both are one compiled crate.
+fn is_same_crate_cgu_as_evidence(
+    member: &str,
+    evidence_members: &std::collections::HashSet<String>,
+) -> bool {
+    let Some((krate, rest)) = member.split_once('-') else {
+        return false;
+    };
+    // Only the runtime: its duplicated statics (section-bounded atom and
+    // layout tables, runtime state) are what makes a second copy fatal. Other
+    // perry crates (perry_ffi, ...) stay: the evidence archives internalize
+    // symbols of theirs that the UI crate calls.
+    if krate != "perry_runtime" || !is_rust_codegen_unit(member) || !rest.contains("-cgu.") {
+        return false;
+    }
+    evidence_members
+        .iter()
+        .any(|e| e.as_str() != member && e.contains(member))
+}
+
+#[cfg(test)]
+mod same_crate_cgu_tests {
+    use super::is_same_crate_cgu_as_evidence;
+
+    #[test]
+    fn matches_the_stdlib_copy_of_the_same_runtime_build_only() {
+        let evidence: std::collections::HashSet<String> = [
+            "perry_stdlib-d1281d295419b8da.perry_runtime-9d5e6f16b447e02e.perry_runtime.60af34fc42dbaba-cgu.0.rcgu.o.rcgu.o",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert!(is_same_crate_cgu_as_evidence(
+            "perry_runtime-9d5e6f16b447e02e.perry_runtime.60af34fc42dbaba-cgu.0.rcgu.o",
+            &evidence
+        ));
+        // Another build of the runtime (different disambiguator) is not the same code.
+        assert!(!is_same_crate_cgu_as_evidence(
+            "perry_runtime-d3df56b08535a97a.perry_runtime.e7738562c8a2e7ff-cgu.0.rcgu.o",
+            &evidence
+        ));
+        // Other crates keep the symbol-subset rule.
+        assert!(!is_same_crate_cgu_as_evidence("static_4.obj", &evidence));
+        let ffi: std::collections::HashSet<String> =
+            ["perry_stdlib-d1281d295419b8da.perry_ffi-0123456789abcdef.perry_ffi.1a2b3c-cgu.0.rcgu.o.rcgu.o"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+        assert!(!is_same_crate_cgu_as_evidence("perry_ffi-0123456789abcdef.perry_ffi.1a2b3c-cgu.0.rcgu.o", &ffi));
+    }
+}
+
 /// On Windows, build a trimmed UI lib using the rlib (not staticlib).
 ///
 /// perry-ui-windows builds as both rlib and staticlib. The staticlib bundles
@@ -899,6 +954,29 @@ pub(super) fn strip_duplicate_objects_from_lib_with_evidence(
                         excluded_by_subset += 1;
                         return false;
                     }
+                }
+                // COFF: the UI staticlib's bundled perry-runtime CGU is never a
+                // symbol subset of the stdlib/runtime archives (their thin-LTO
+                // build internalizes the runtime's own generic instances), so
+                // it survives the test above. /WHOLEARCHIVE then links a second
+                // copy of the runtime, and its `.perryatm$a` / `.perrylay$a`
+                // bound markers land next to the first copy's: the atom and
+                // layout tables start 8 bytes early and every perry/ui program
+                // crashes in `js_shape_run_static_seed`. A member whose exact
+                // CGU name (crate name + disambiguator hash + CGU) is part of an
+                // evidence member's name is the same compiled crate, so the
+                // evidence copy is authoritative.
+                if is_win_lib && is_same_crate_cgu_as_evidence(m, &exclude_members) {
+                    excluded_by_pattern += 1;
+                    return false;
+                }
+                if is_win_lib && m.starts_with("perry_runtime-") && is_rust_codegen_unit(m) {
+                    eprintln!(
+                        "[strip-dedup] warning: {lib_name} bundles a perry-runtime build ({m}) that \
+                         {stdlib_name} does not contain; the program links two runtimes and will \
+                         likely crash at startup. Build them in one cargo invocation: \
+                         cargo build --release -p perry-runtime-static -p perry-stdlib-static -p perry-ui-windows"
+                    );
                 }
                 // Member not found in nm output → keep (defensive — could be
                 // a Mach-O archive nm version skew).

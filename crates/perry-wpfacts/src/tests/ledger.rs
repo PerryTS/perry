@@ -361,7 +361,7 @@ cause_test!(
     "external-input",
     "property",
     "x",
-    r#"new FinalizationRegistry(function (h: any) { return h.x; });"#
+    r#"process.stdin.on("data", function (h: any) { return h.x; });"#
 );
 cause_test!(
     unmodeled_construct,

@@ -6,6 +6,7 @@ use super::super::*;
 #[allow(clippy::too_many_arguments)]
 pub(super) fn link(
     args: &CompileArgs,
+    native_class_receipt: &Option<serde_json::Value>,
     ctx: &CompilationContext,
     exe_path: PathBuf,
     format: OutputFormat,
@@ -210,6 +211,11 @@ pub(super) fn link(
     } else {
         None
     };
+    super::super::super::native_class_ids::write_receipt(
+        &args.native_class_id_receipt,
+        native_class_receipt,
+        std::slice::from_ref(&exe_path),
+    )?;
     return Ok(CompileResult {
         output_path: exe_path,
         target: target.clone().unwrap_or_else(|| "native".to_string()),

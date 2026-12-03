@@ -7,7 +7,39 @@ use crate::builtins::*;
 /// BoundFunctionCreate(target `t`, `arg(0)`, `rest(1)`) for `call`, into
 /// its result (the declared `bound` operand of `Function.prototype.bind`).
 pub(in crate::builtins) fn bound_into_result(m: &mut Model, t: Tok, call: CallId) {
-    let c = m.calls[call as usize].clone();
+    let raw = m.spread_view_source.get(&call).copied().unwrap_or(call);
+    let mut c = m.calls[call as usize].clone();
+    if !m.calls[raw as usize].ordered_spreads.is_empty() {
+        let shape = m.bound_spread_shape(raw);
+        if shape != SpreadShape::Variable {
+            let lengths = match shape {
+                SpreadShape::Pending => {
+                    m.bound_literal_guards.insert((call, t), None);
+                    return;
+                }
+                SpreadShape::Fixed(lengths) => lengths,
+                SpreadShape::Variable => unreachable!(),
+            };
+            c.args = m.expanded_arguments(raw, &lengths);
+            m.bound_literal_guards.insert((call, t), Some(lengths));
+            c.spread.clear();
+        }
+    }
+    // A variable-length list has a fixed prefix, followed by the
+    // remaining iterator yields and any displaced explicit arguments.
+    let mut tail = None;
+    if !c.spread.is_empty() {
+        let source = &m.calls[raw as usize];
+        let first = source.ordered_spreads.first().map_or_else(
+            || source.spread_pos.map_or(source.first_arg_fixed as usize, |p| p.fixed as usize),
+            |op| op.before,
+        );
+        c.args = source.args[..first].to_vec();
+        if first == 0 {
+            c.args.push(m.argument_projection(raw, 0, false));
+        }
+        tail = Some(m.argument_projection(raw, first.max(1), true));
+    }
     // One bound value per (birth site, target): a bound value is a
     // birth, so every instance's copy of the bind call makes the
     // same one. Every bound target of a site with one root target
@@ -23,7 +55,14 @@ pub(in crate::builtins) fn bound_into_result(m: &mut Model, t: Tok, call: CallId
     // carries its caller's values.
     let rebind = matches!(m.toks[t as usize], TokKind::Bound(_));
     let root = crate::builtins::bound_root(m, t);
-    let key = (m.birth_ctx(call), root, rebind);
+    // In the finite fallback one bound value per root target joins every
+    // bind site's (DESIGN WIDEN24 section 2, key 5): bound tokens are at
+    // most |Func| x 2 x (A + 1) x 2, not the origins times the roots
+    // reaching them. Its parts are nodes every maker copies into, so the
+    // join is the union of the per-site values (sound); a bind site with
+    // one root still calls that one target.
+    let ctx = if m.finite_fallback { crate::model::NO_CTX } else { m.birth_ctx(call) };
+    let key = (ctx, root, rebind, c.args.len().saturating_sub(1), !c.spread.is_empty());
     let b = match m.bound_index.get(&key) {
         Some(&b) => b,
         None => {
@@ -52,12 +91,22 @@ pub(in crate::builtins) fn bound_into_result(m: &mut Model, t: Tok, call: CallId
         Some(&n) => m.edge(n, bthis),
         None => m.add_prim(bthis, prim::UNDEF),
     }
-    let mut extra = Vec::new();
-    for (i, &a) in c.args_from(1).iter().enumerate() {
-        match bargs.get(i) {
-            Some(&p) => m.edge(a, p),
-            None => extra.push(a),
-        }
+    for (&a, &p) in c.args_from(1).iter().zip(&bargs) {
+        m.edge(a, p);
+    }
+    if let Some(tail) = tail {
+        let list = site_tmpl_born(m, raw, "bound argument list", true, false);
+        let elements = m.field_any(list);
+        m.edge(tail, elements);
+        let captured = match m.bound_list_spread.get(&b) {
+            Some(&n) => n,
+            None => {
+                let n = m.node_l("bound-spread-list");
+                m.bound_list_spread.insert(b, n);
+                n
+            }
+        };
+        m.add_tok(captured, list);
     }
     let bt = m.tok(TokKind::Bound(b));
     // A Proxy target's [[GetPrototypeOf]] runs its `getPrototypeOf` trap
@@ -67,12 +116,165 @@ pub(in crate::builtins) fn bound_into_result(m: &mut Model, t: Tok, call: CallId
         m.proto_node(bt);
     }
     m.add_tok(c.ret, bt);
-    // bind(...spread), or more bound args than the bound value's
-    // first maker had (a call the solver made for the site): the
-    // extra bound args land anywhere.
-    for s in c.spread.iter().copied().chain(extra) {
-        let r = m.reason("bind with spread arguments");
-        m.sink_node(s, r);
+
+}
+
+#[derive(PartialEq)]
+enum SpreadShape {
+    Pending,
+    Fixed(Vec<usize>),
+    Variable,
+}
+
+impl Model {
+    fn bound_spread_read(&mut self, source: NodeId, index: u32) -> NodeId {
+        if let Some(&read) = self.bound_spread_reads.get(&(source, index)) {
+            return read;
+        }
+        let dst = self.node_l("bound-spread-arg");
+        let idx = self.index_literal(index);
+        self.cons(source, Cons::IdxLoad { idx, dst, shape: 0, enumerable: false, kept: false });
+        self.bound_spread_reads.insert((source, index), dst);
+        dst
+    }
+
+    fn expanded_arguments(&mut self, call: CallId, lengths: &[usize]) -> Vec<NodeId> {
+        let c = self.calls[call as usize].clone();
+        let mut args = Vec::new();
+        let mut plain = 0;
+        for (op, &len) in c.ordered_spreads.iter().zip(lengths) {
+            args.extend_from_slice(&c.args[plain..op.before]);
+            if let Some(values) = &op.literal {
+                args.extend_from_slice(values);
+            } else {
+                for k in 0..len {
+                    args.push(self.bound_spread_read(op.source, k as u32));
+                }
+            }
+            plain = op.before;
+        }
+        args.extend_from_slice(&c.args[plain..]);
+        args
+    }
+
+    /// The value at an argument position, or all values in the suffix
+    /// starting there (rest). The relay survives loss of a width proof.
+    pub(crate) fn argument_projection(&mut self, call: CallId, pos: usize, rest: bool) -> NodeId {
+        let key = (call, pos, rest);
+        if let Some(&node) = self.argument_projections.get(&key) {
+            return node;
+        }
+        let node = self.node_l("ordered-argument");
+        self.argument_projections.insert(key, node);
+        let shape = self.bound_spread_shape(call);
+        self.wire_projection(key, shape);
+        node
+    }
+
+    fn wire_projection(&mut self, key: (CallId, usize, bool), shape: SpreadShape) {
+        let (call, pos, rest) = key;
+        let dst = self.argument_projections[&key];
+        match shape {
+            SpreadShape::Pending => { self.argument_guards.insert(key, None); }
+            SpreadShape::Fixed(widths) => {
+                let args = self.expanded_arguments(call, &widths);
+                if rest {
+                    for &arg in args.iter().skip(pos) { self.edge(arg, dst); }
+                } else if let Some(&arg) = args.get(pos) {
+                    self.edge(arg, dst);
+                } else {
+                    self.add_prim(dst, prim::UNDEF);
+                }
+                self.argument_guards.insert(key, Some(widths));
+            }
+            SpreadShape::Variable => {
+                let c = self.calls[call as usize].clone();
+                let first = c.ordered_spreads.first().map_or(c.first_arg_fixed as usize, |op| op.before);
+                for (i, &arg) in c.args.iter().enumerate() {
+                    let may_reach = if rest { i >= pos || i >= first }
+                        else { i == pos || (first <= i && i < pos) };
+                    if may_reach { self.edge(arg, dst); }
+                }
+                for (j, &s) in c.spread.iter().enumerate() {
+                    let before = c.ordered_spreads.get(j).map_or(first, |op| op.before);
+                    if rest || before <= pos {
+                        let elems = self.spread_elems_of(s);
+                        self.edge(elems, dst);
+                    }
+                }
+                if !rest && pos >= c.args.len() { self.add_prim(dst, prim::UNDEF); }
+            }
+        }
+    }
+
+    pub(crate) fn settle_argument_projections(&mut self) -> bool {
+        for (key, previous) in std::mem::take(&mut self.argument_guards) {
+            let shape = self.bound_spread_shape(key.0);
+            let unchanged = match (&shape, &previous) {
+                (SpreadShape::Fixed(new), Some(old)) => new == old,
+                (SpreadShape::Pending, None) => true,
+                _ => false,
+            };
+            if unchanged { self.argument_guards.insert(key, previous); }
+            else { self.wire_projection(key, shape); }
+        }
+        !self.wl.is_empty()
+    }
+
+    fn bound_spread_shape(&mut self, raw: CallId) -> SpreadShape {
+        let ops = self.calls[raw as usize].ordered_spreads.clone();
+        if ops.is_empty() { return SpreadShape::Variable; }
+        let mut lengths = Vec::with_capacity(ops.len());
+        for op in ops {
+            let node = &self.nodes[op.source as usize];
+            if node.prim != 0 { return SpreadShape::Variable; }
+            let tokens = node.pts.to_sorted();
+            if tokens.is_empty() { return SpreadShape::Pending; }
+            let mut length = None;
+            for t in tokens {
+                if !self.spread_positional(t) { return SpreadShape::Variable; }
+                let TokKind::Obj(tm, _) = self.toks[t as usize] else {
+                    return SpreadShape::Variable;
+                };
+                // Materialize positions only for a length witnessed by an actual
+                // list of source initializers. A numeric allocation length can be
+                // arbitrarily larger than the program that constructs the array.
+                let Some(&birth) = self.literal_width.get(&tm) else {
+                    return SpreadShape::Variable;
+                };
+                let n = self.arr_len(t);
+                let iv = self.rg(n).num;
+                if iv.lo != birth || iv.hi != birth || length.is_some_and(|k| k != birth) {
+                    return SpreadShape::Variable;
+                }
+                length = Some(birth);
+            }
+            let count = length.unwrap() as usize;
+            if op.literal.as_ref().is_some_and(|els| els.len() != count) {
+                return SpreadShape::Variable;
+            }
+            lengths.push(count);
+        }
+        SpreadShape::Fixed(lengths)
+    }
+
+    pub(crate) fn settle_bound_literals(&mut self) -> bool {
+        let guards = std::mem::take(&mut self.bound_literal_guards);
+        for ((call, t), previous) in guards {
+            let raw = self.spread_view_source.get(&call).copied().unwrap_or(call);
+            let shape = self.bound_spread_shape(raw);
+            let same = match (&shape, &previous) {
+                (SpreadShape::Fixed(new), Some(old)) => new == old,
+                (SpreadShape::Pending, None) => true,
+                _ => false,
+            };
+            if same {
+                self.bound_literal_guards.insert((call, t), previous);
+            } else {
+                bound_into_result(self, t, call);
+            }
+        }
+        !self.wl.is_empty()
     }
 }
 
@@ -95,6 +297,43 @@ fn apply_positional(m: &Model, t: Tok, c: &CallSite) -> Option<(NodeId, u32)> {
         return None;
     }
     Some((a, (fi.params.len() - fi.captures.len()) as u32))
+}
+
+/// F5: the call `Function.prototype.call`/`apply` makes for the program or
+/// made call `call` on its receiver function `t` (20.2.3.3, 20.2.3.1 step
+/// 5: Call(func, thisArg, argList)). The made call is one per (call, maker
+/// `mk`, argument-list form `form`), not one per receiver: every receiver
+/// function of `call` is a callee of the same call, held on its target node
+/// (`Model::fp_targets`), whose `Call` constraint binds each one with its
+/// own `this`, parameters and result, as a program call with several
+/// callees does (`bind_via`'s per-call relay). The arguments, `this` and
+/// result nodes are the same for every receiver (they are `call`'s), so
+/// the targets see what one made call per receiver gave them. `form`: 0
+/// for `call` and the spread `apply`, 1 + the parameter count for a
+/// positional `apply` (`apply_positional`: its argument nodes are that
+/// many index reads of argArray).
+fn fp_made_call(
+    m: &mut Model,
+    call: CallId,
+    t: Tok,
+    mk: u8,
+    form: u32,
+    site: impl FnOnce(&mut Model) -> CallSite,
+) {
+    let target = match m.fp_targets.get(&(call, mk, form)) {
+        Some(&n) => n,
+        None => {
+            let n = m.node_l("fp-target");
+            m.set_native_frame(n, m.call_run(call));
+            m.fp_targets.insert((call, mk, form), n);
+            let cs = site(m);
+            if let Some(call2) = m.solver_call_keyed(call, (mk, 0, form), Some(n), cs) {
+                m.cons(n, Cons::Call { call: call2 });
+            }
+            n
+        }
+    };
+    m.add_tok(target, t);
 }
 
 pub(in crate::builtins) fn function_method(
@@ -138,15 +377,13 @@ pub(in crate::builtins) fn function_method(
             }
         }
         Some("call") => {
-            let this = match c.arg(0) {
-                Some(&n) => ThisArg::Node(n),
-                None => ThisArg::Undef,
-            };
-            if let Some(call2) = m.solver_call_keyed(
-                call,
-                (crate::summary::MK_FN_CALL, t, 0),
-                None,
+            fp_made_call(m, call, t, crate::summary::MK_FN_CALL, 0, |_| {
+                let this = match c.arg(0) {
+                    Some(&n) => ThisArg::Node(n),
+                    None => ThisArg::Undef,
+                };
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this,
@@ -154,44 +391,37 @@ pub(in crate::builtins) fn function_method(
                     spread: c.spread.clone(),
                     ret: c.ret,
                     site: c.site,
-                    region: m.calls[call as usize].region,
+                    region: c.region,
                     fwd_of: None,
-                },
-            ) {
-                m.call_tok(call2, t, None);
-            }
+                }
+            });
         }
         Some("apply") if apply_positional(m, t, &c).is_some() => {
-            let this = match c.arg(0) {
-                Some(&n) => ThisArg::Node(n),
-                None => ThisArg::Undef,
-            };
             let (a, n) = apply_positional(m, t, &c).expect("guard");
-            if !m.idx_done.insert((a, t, call, IDX_APPLY_POS)) {
-                return;
-            }
-            let args: Vec<NodeId> = (0..n)
-                .map(|i| {
-                    let k = m.index_literal(i);
-                    let p = m.node_l("apply-arg");
-                    m.cons(
-                        a,
-                        Cons::IdxLoad {
-                            idx: k,
-                            dst: p,
-                            shape: 0,
-                            enumerable: false,
-                            kept: false,
-                        },
-                    );
-                    p
-                })
-                .collect();
-            if let Some(call2) = m.solver_call_keyed(
-                call,
-                (crate::summary::MK_FN_APPLY, t, 0),
-                None,
+            fp_made_call(m, call, t, crate::summary::MK_FN_APPLY, n + 1, |m| {
+                let this = match c.arg(0) {
+                    Some(&n) => ThisArg::Node(n),
+                    None => ThisArg::Undef,
+                };
+                let args: Vec<NodeId> = (0..n)
+                    .map(|i| {
+                        let k = m.index_literal(i);
+                        let p = m.node_l("apply-arg");
+                        m.cons(
+                            a,
+                            Cons::IdxLoad {
+                                idx: k,
+                                dst: p,
+                                shape: 0,
+                                enumerable: false,
+                                kept: false,
+                            },
+                        );
+                        p
+                    })
+                    .collect();
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: true,
                     spread_pos: None,
                     this,
@@ -199,45 +429,41 @@ pub(in crate::builtins) fn function_method(
                     spread: vec![],
                     ret: c.ret,
                     site: c.site,
-                    region: m.calls[call as usize].region,
+                    region: c.region,
                     fwd_of: None,
-                },
-            ) {
-                m.call_tok(call2, t, None);
-            }
+                }
+            });
         }
         Some("apply") => {
-            let this = match c.arg(0) {
-                Some(&n) => ThisArg::Node(n),
-                None => ThisArg::Undef,
-            };
-            // CreateListFromArrayLike(argArray) (20.2.3.1 step 4): the
-            // target's arguments are argArray's elements, at positions no
-            // one knows, as the caller's own spreads' are. Every reader of a
-            // call's spreads reads each spread node as a set of arrays whose
-            // elements land anywhere, so one node holding all of them is the
-            // same list: the made call has one spread, whatever the caller
-            // had. Pushing argArray onto the caller's spreads made the
-            // `apply` a made `apply` makes one spread longer than its maker,
-            // a new arity under the same root and key (`solver_call_keyed`),
-            // without end (`Function.prototype.apply.bind(forEach)`).
-            let spread = match (&c.spread[..], c.arg(1)) {
-                ([], None) => vec![],
-                ([], Some(&a)) => vec![a],
-                ([s], None) => vec![*s],
-                (ss, a) => {
-                    let u = m.node_l("apply-spread");
-                    for &s in ss.iter().chain(a) {
-                        m.edge(s, u);
+            fp_made_call(m, call, t, crate::summary::MK_FN_APPLY, 0, |m| {
+                let this = match c.arg(0) {
+                    Some(&n) => ThisArg::Node(n),
+                    None => ThisArg::Undef,
+                };
+                // CreateListFromArrayLike(argArray) (20.2.3.1 step 4): the
+                // target's arguments are argArray's elements, at positions no
+                // one knows, as the caller's own spreads' are. Every reader of a
+                // call's spreads reads each spread node as a set of arrays whose
+                // elements land anywhere, so one node holding all of them is the
+                // same list: the made call has one spread, whatever the caller
+                // had. Pushing argArray onto the caller's spreads made the
+                // `apply` a made `apply` makes one spread longer than its maker,
+                // a new arity under the same root and key (`solver_call_keyed`),
+                // without end (`Function.prototype.apply.bind(forEach)`).
+                let spread = match (&c.spread[..], c.arg(1)) {
+                    ([], None) => vec![],
+                    ([], Some(&a)) => vec![a],
+                    ([s], None) => vec![*s],
+                    (ss, a) => {
+                        let u = m.node_l("apply-spread");
+                        for &s in ss.iter().chain(a) {
+                            m.edge(s, u);
+                        }
+                        vec![u]
                     }
-                    vec![u]
-                }
-            };
-            if let Some(call2) = m.solver_call_keyed(
-                call,
-                (crate::summary::MK_FN_APPLY, t, 0),
-                None,
+                };
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this,
@@ -245,12 +471,10 @@ pub(in crate::builtins) fn function_method(
                     spread,
                     ret: c.ret,
                     site: c.site,
-                    region: m.calls[call as usize].region,
+                    region: c.region,
                     fwd_of: None,
-                },
-            ) {
-                m.call_tok(call2, t, None);
-            }
+                }
+            });
         }
         // A `Function.prototype` method the runtime declares (`bind`): its
         // declaration runs.
@@ -321,7 +545,7 @@ pub(in crate::builtins) fn function_method(
             // passes that value alone to a one-parameter step, otherwise
             // (numeric operation, value); public extra arguments are ignored.
             let arg = m.node_l("gen-resume-arg");
-            m.nodes[arg as usize].frame = m.call_run(call);
+            m.set_native_frame(arg, m.call_run(call));
             match c.arg(0) {
                 Some(&value) => m.edge(value, arg),
                 None => m.add_prim(arg, prim::UNDEF),
@@ -337,15 +561,16 @@ pub(in crate::builtins) fn function_method(
                 vec![arg]
             } else {
                 let op = m.node_l("gen-resume-op");
-                m.nodes[op as usize].frame = m.call_run(call);
+                m.set_native_frame(op, m.call_run(call));
                 m.add_prim(op, prim::NUM);
                 vec![op, arg]
             };
             let raw = m.node_l("gen-step-raw");
-            m.nodes[raw as usize].frame = m.call_run(call);
+            m.set_native_frame(raw, m.call_run(call));
             let call2 = m.solver_call(
                 call,
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this: c.this.clone(),

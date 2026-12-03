@@ -887,7 +887,9 @@ fn collations_of(obj: *const ObjectHeader) -> f64 {
     string_array_value(&list)
 }
 
-/// `HourCyclesOfLocale`: the `hc` keyword if it names a valid cycle, else `h12`.
+/// `HourCyclesOfLocale`: the `hc` keyword if it names a valid cycle, else the
+/// locale's preferred cycle from CLDR (`en-US` h12, `en-GB`/`de`/`ja` h23),
+/// else `h12` without that data.
 fn hour_cycles_of(obj: *const ObjectHeader) -> f64 {
     let p = parsed_from_instance(obj);
     let list = match p
@@ -896,7 +898,13 @@ fn hour_cycles_of(obj: *const ObjectHeader) -> f64 {
         .filter(|v| matches!(v.as_str(), "h11" | "h12" | "h23" | "h24"))
     {
         Some(hc) => vec![hc.clone()],
-        None => vec!["h12".to_string()],
+        None => {
+            #[cfg(feature = "intl-full-data")]
+            let preferred = super::icu_dtf::default_hour_cycle(&base_name(&p));
+            #[cfg(not(feature = "intl-full-data"))]
+            let preferred: Option<&str> = None;
+            vec![preferred.unwrap_or("h12").to_string()]
+        }
     };
     string_array_value(&list)
 }

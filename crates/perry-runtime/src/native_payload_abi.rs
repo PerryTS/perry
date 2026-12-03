@@ -291,6 +291,9 @@ pub unsafe extern "C" fn js_perry_bytes_borrow(value: f64, out: *mut PerryBytes)
 }
 /// # Safety
 /// out is writable. Release its ticket exactly once, on this thread.
+/// On a host heap (feature `external-gc`) Perry roots nothing for the lease:
+/// the caller keeps `value` alive, e.g. with a persistent handle, from this
+/// call until `js_perry_bytes_unpin` (see `buffer::bytes::Pinned`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_perry_bytes_pin(value: f64, out: *mut PerryBytes) -> i32 {
     if out.is_null() {

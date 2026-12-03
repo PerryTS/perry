@@ -3,25 +3,33 @@
 use super::*;
 
 impl Task {
-    fn job_context(&self) -> &AsyncContextSnapshot {
+    /// A host job carries no Perry async context or guest domain: it is always
+    /// eligible and is cancelled only by `perry_discard_pending_promise_jobs_v1`.
+    fn job_context(&self) -> Option<&AsyncContextSnapshot> {
         match self {
+            #[cfg(feature = "native-host-jobs")]
+            Task::Host(_) => None,
             Task::Promise(_, _, _, context)
             | Task::PromiseAll(_, _, _, context)
             | Task::Inline(_, _, _, _, context)
             | Task::AsyncStep(_, _, _, _, context, _, _, _)
             | Task::Microtask { context, .. }
-            | Task::Adopt { context, .. } => context,
+            | Task::Adopt { context, .. } => Some(context),
         }
     }
 
-    fn job_context_mut(&mut self) -> &mut AsyncContextSnapshot {
+    /// A host job carries no Perry async context or guest domain: it is always
+    /// eligible and is cancelled only by `perry_discard_pending_promise_jobs_v1`.
+    fn job_context_mut(&mut self) -> Option<&mut AsyncContextSnapshot> {
         match self {
+            #[cfg(feature = "native-host-jobs")]
+            Task::Host(_) => None,
             Task::Promise(_, _, _, context)
             | Task::PromiseAll(_, _, _, context)
             | Task::Inline(_, _, _, _, context)
             | Task::AsyncStep(_, _, _, _, context, _, _, _)
             | Task::Microtask { context, .. }
-            | Task::Adopt { context, .. } => context,
+            | Task::Adopt { context, .. } => Some(context),
         }
     }
 }
@@ -32,7 +40,10 @@ pub(super) trait EnqueuePromiseJob {
 
 impl EnqueuePromiseJob for std::collections::VecDeque<Task> {
     fn enqueue_promise_job(&mut self, mut task: Task) {
-        if task.job_context_mut().prepare_job_enqueue() {
+        if task
+            .job_context_mut()
+            .is_none_or(|context| context.prepare_job_enqueue())
+        {
             self.push_back(task);
         }
     }
@@ -42,8 +53,10 @@ impl EnqueuePromiseJob for std::collections::VecDeque<Task> {
 /// the same tokens at enqueue, so dropping the task cannot resurrect its jobs.
 pub(crate) fn discard_cancelled_guest_jobs() {
     TASK_QUEUE.with(|q| {
-        q.borrow_mut()
-            .retain(|job| !job.job_context().job_is_cancelled())
+        q.borrow_mut().retain(|job| {
+            !job.job_context()
+                .is_some_and(|context| context.job_is_cancelled())
+        })
     });
     crate::builtins::discard_cancelled_microtasks();
     crate::async_hooks::discard_cancelled_destroy_notifications();
@@ -58,7 +71,11 @@ pub(super) fn pop_task(queue: &RefCell<std::collections::VecDeque<Task>>) -> Opt
     let mut queue = queue.borrow_mut();
     // FIFO: the oldest eligible job. The front one is that job unless a
     // guest task's domain makes it ineligible.
-    if queue.front()?.job_context().job_is_eligible() {
+    if queue
+        .front()?
+        .job_context()
+        .is_none_or(|context| context.job_is_eligible())
+    {
         return queue.pop_front();
     }
     pop_later_eligible(&mut queue)
@@ -67,18 +84,19 @@ pub(super) fn pop_task(queue: &RefCell<std::collections::VecDeque<Task>>) -> Opt
 #[cold]
 #[inline(never)]
 fn pop_later_eligible(queue: &mut std::collections::VecDeque<Task>) -> Option<Task> {
-    let index = queue
-        .iter()
-        .position(|task| task.job_context().job_is_eligible())?;
+    let index = queue.iter().position(|task| {
+        task.job_context()
+            .is_none_or(|context| context.job_is_eligible())
+    })?;
     queue.remove(index)
 }
 
 pub(super) fn eligible_task_pending() -> bool {
     TASK_QUEUE.with(|queue| {
-        queue
-            .borrow()
-            .iter()
-            .any(|task| task.job_context().job_is_eligible())
+        queue.borrow().iter().any(|task| {
+            task.job_context()
+                .is_none_or(|context| context.job_is_eligible())
+        })
     })
 }
 

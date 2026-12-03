@@ -1,0 +1,1 @@
+- Intl/CLDR data ships as the perry-intl-data crate behind the intl-collation and intl-full-data features; native-host-wasm compiles again on main.

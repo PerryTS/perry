@@ -15,18 +15,12 @@
 #   * After registering a wake callback, `js_notify_main_thread()` from the
 #     same thread fires it.
 #
-# macOS-only for now — Linux works in principle (just swap the framework
-# args) but the parity / compile-smoke CI lanes are tag-gated and the
-# host-embedding lane isn't wired up yet (#1088 explicitly asked for the
-# surface first; CI plumbing is the follow-up). The script bails cleanly
-# on other platforms so it doesn't fail the suite there.
-
 set -euo pipefail
 
-if [[ "$(uname -s)" != "Darwin" ]]; then
-    echo "[1088] SKIP — host-embedding smoke is macOS-only for now"
-    exit 0
-fi
+case "$(uname -s)" in
+    Darwin|Linux) ;;
+    *) echo "[1088] SKIP — requires a Linux or macOS C host"; exit 0 ;;
+esac
 
 PERRY_BIN="${PERRY_BIN:-./target/release/perry}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -96,11 +90,12 @@ if [[ ! -f "$STATIC_LIB" ]]; then
 fi
 
 echo "[1088] checking archive contents..."
-if nm "$STATIC_LIB" 2>&1 | grep -qE '^[0-9a-f]+ T _?main$'; then
+nm "$STATIC_LIB" > "$WORK_DIR/symbols"
+if grep -qE '^[0-9a-f]+ T _?main$' "$WORK_DIR/symbols"; then
     echo "[1088] FAIL — archive exports 'main', will collide with host" >&2
     exit 1
 fi
-if ! nm "$STATIC_LIB" 2>&1 | grep -qE '^[0-9a-f]+ T _?perry_module_init$'; then
+if ! grep -qE '^[0-9a-f]+ T _?perry_module_init$' "$WORK_DIR/symbols"; then
     echo "[1088] FAIL — archive missing 'perry_module_init' entry point" >&2
     exit 1
 fi

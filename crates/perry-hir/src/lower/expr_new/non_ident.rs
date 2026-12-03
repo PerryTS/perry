@@ -32,6 +32,45 @@ pub(crate) fn lower_new_non_ident(
         _ => None,
     };
     if let Some(class_expr) = class_expr_opt {
+        // Static fields and blocks are part of ClassDefinitionEvaluation: they
+        // run when the class expression is evaluated, before its constructor
+        // is called. This fast path used to lower `new class { ... }()` straight
+        // to `New { class_name }`, bypassing `lower_class_expr` and therefore
+        // dropping its inline static-initializer plan. In a lazy `__esm` chunk,
+        // the late module-init fallback then ran the block before the chunk had
+        // assigned helper bindings it captured (T3 Code's TerminalRegExpVisitor
+        // is one instance). Route classes with static initializers through the
+        // ordinary class-expression lowering, then construct the resulting
+        // evaluated class value.
+        let has_static_initializers = class_expr.class.body.iter().any(|member| {
+            matches!(
+                member,
+                ast::ClassMember::StaticBlock(_)
+                    | ast::ClassMember::ClassProp(ast::ClassProp { is_static: true, .. })
+                    | ast::ClassMember::PrivateProp(ast::PrivateProp { is_static: true, .. })
+                    | ast::ClassMember::AutoAccessor(ast::AutoAccessor { is_static: true, .. })
+            )
+        });
+        if has_static_initializers {
+            let class_value = lower_expr(ctx, callee_expr)?;
+            let args = new_expr
+                .args
+                .as_ref()
+                .map(|args| {
+                    args.iter()
+                        .map(|a| lower_expr(ctx, &a.expr))
+                        .collect::<Result<Vec<_>>>()
+                })
+                .transpose()?
+                .unwrap_or_default();
+            return Ok(Expr::NewDynamic {
+                callee: Box::new(class_value),
+                args,
+                byte_offset: new_byte_offset,
+                byte_end: 0,
+            });
+        }
+
         let synthetic_name = format!("__anon_class_{}", ctx.fresh_class());
         let source_class_name = class_expr.ident.as_ref().map(|i| i.sym.to_string());
         ctx.pending_class_inner_name = source_class_name.clone();

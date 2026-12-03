@@ -217,13 +217,12 @@ fn native_unknown_key_stores_are_called() {
         "const f: any = Object.prototype.hasOwnProperty; unknown()[process.argv[2]] = g; f.zap(o);",
         true,
     );
-    // TODO(imprecise, sound): the `[1].map` arm still escapes `o` ("passed to
-    // foreign code"): the opaque-member replay of a native function's missing
-    // key (`replay_native_missing`) does not take the `written_by` rule the
-    // `hasOwnProperty` arm takes. Kept unproven until it does.
+    // `[1].map` alike: a store into ⊤ writes no built-in function, also with
+    // interpreted code that may run (owner rule 2026-11-29: it never weakens
+    // a fact).
     check(
         "const f: any = [1].map; unknown()[process.argv[2]] = g; f.zap(o);",
-        false,
+        true,
     );
 }
 

@@ -6,9 +6,13 @@ use crate::object::{js_object_alloc, ObjectHeader};
 use crate::value::{js_nanbox_pointer, JSValue};
 
 mod compare;
-use compare::{collator_compare_order, CollatorCompareOptions};
+#[cfg(feature = "intl-collation")]
+mod search_collation;
+use compare::collator_compare_order;
+pub(crate) use compare::CollatorCompareOptions;
 mod icu;
 use icu::{icu_component_parts, icu_components, icu_style};
+mod icu_full;
 
 /// ECMA-402 FormatDateTime / HandleDateTimeValue step 1: coerce the
 /// `format`/`formatToParts` argument to a TimeClip'd integer-millisecond value.
@@ -100,6 +104,12 @@ pub(crate) extern "C" fn date_time_format_to_parts_thunk(
 fn date_time_format_to_parts_value(obj: *const ObjectHeader, value: f64) -> f64 {
     let temporal_kind = crate::temporal::temporal_kind(value);
     let ms = date_arg_to_clipped_ms(value);
+    // A Date on the locale's CLDR patterns already carries its
+    // `timeZoneName` part in the locale's position.
+    #[cfg(feature = "intl-full-data")]
+    if let Some(parts) = icu_full::dtf_icu_parts(obj, ms, temporal_kind) {
+        return parts_to_js_array(&parts);
+    }
     let mut parts = format_parts_with_dtf_obj(obj, ms, temporal_kind);
     append_time_zone_name_part(&mut parts, obj, value);
     parts_to_js_array(&parts)
@@ -130,6 +140,10 @@ fn format_parts_with_dtf_obj(
     temporal_kind: Option<crate::temporal::TemporalKind>,
 ) -> Vec<(&'static str, String)> {
     use crate::temporal::TemporalKind::*;
+    #[cfg(feature = "intl-full-data")]
+    if let Some(parts) = icu_full::dtf_icu_parts(obj, ms, temporal_kind) {
+        return parts;
+    }
     let secs = dtf_zone_local_secs(obj, (ms as i64).div_euclid(1000), temporal_kind);
     let (year, month, day, hour, minute, second) = crate::date::timestamp_to_components(secs);
     let mi = month.saturating_sub(1).min(11) as usize;
@@ -1168,6 +1182,10 @@ fn format_ms_with_dtf_obj(
     temporal_kind: Option<crate::temporal::TemporalKind>,
 ) -> String {
     use crate::temporal::TemporalKind::*;
+    #[cfg(feature = "intl-full-data")]
+    if let Some(parts) = icu_full::dtf_icu_parts(obj, ms, temporal_kind) {
+        return icu_full::join_parts(parts);
+    }
     let secs = dtf_zone_local_secs(obj, (ms as i64).div_euclid(1000), temporal_kind);
     let (year, month, day, hour, minute, second) = crate::date::timestamp_to_components(secs);
 
@@ -1367,7 +1385,7 @@ fn opt_string(raw: f64) -> Option<String> {
 }
 
 mod temporal;
-pub(crate) use temporal::{temporal_locale_string, TemporalLocaleCtx};
+pub(crate) use temporal::{temporal_locale_string, temporal_locale_string_at, TemporalLocaleCtx};
 pub(super) mod range;
 pub(crate) use range::*;
 
@@ -1411,11 +1429,11 @@ pub(crate) fn date_time_format_resolved_options_object(obj: *const ObjectHeader)
                 .unwrap_or_else(|| crate::date::host_time_zone_name().to_string()),
         ),
     );
-    // hourCycle / hour12 surface only when an hour field is present. With no tz
-    // /CLDR data, the default cycle is the 12-hour clock (`h11` for `ja`, else
-    // `h12`); an explicit hour12 overrides hourCycle, and `hour12: false` is the
-    // 24-hour `h23`.
-    if get_string_field(obj, KEY_HOUR).is_some() {
+    // hourCycle / hour12 surface only when the format has an hour field (an
+    // `hour` option or a `timeStyle`). With CLDR data the cycle is the locale's
+    // own (`en-US` h12, `en-DE`/`de`/`ja` h23) adjusted by hour12/hourCycle;
+    // without it the default is the 12-hour clock (`h11` for `ja`, else `h12`).
+    if get_string_field(obj, KEY_HOUR).is_some() || (cfg!(feature = "intl-full-data") && get_string_field(obj, KEY_TIME_STYLE).is_some()) {
         let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_default();
         let is_ja = locale == "ja" || locale.starts_with("ja-");
         let raw_h12 = {
@@ -1428,7 +1446,10 @@ pub(crate) fn date_time_format_resolved_options_object(obj: *const ObjectHeader)
         };
         let raw_hc = get_string_field(obj, KEY_HOUR_CYCLE);
         let default_12h = if is_ja { "h11" } else { "h12" };
-        let (hc, h12): (&str, bool) = if let Some(h12) = raw_h12 {
+        let cldr = icu_full::resolved_hour_cycle(&locale, raw_h12, raw_hc.as_deref());
+        let (hc, h12): (&str, bool) = if let Some(hc) = cldr {
+            (hc, matches!(hc, "h11" | "h12"))
+        } else if let Some(h12) = raw_h12 {
             if h12 {
                 (default_12h, true)
             } else {
@@ -1504,7 +1525,11 @@ fn locale_base_name(locale: &str) -> String {
 }
 
 fn supports_collation(locale: &str, collation: &str) -> bool {
-    collation == "eor" || (collation == "phonebk" && (locale == "de" || locale.starts_with("de-")))
+    #[cfg(feature = "intl-collation")]
+    return super::collator_locale::supports(locale, collation);
+    #[cfg(not(feature = "intl-collation"))]
+    return collation == "eor"
+        || (collation == "phonebk" && (locale == "de" || locale.starts_with("de-")));
 }
 
 /// Resolve Collator's relevant Unicode extension keys. Unsupported/irrelevant
@@ -1516,14 +1541,18 @@ pub(crate) fn resolve_collator_locale(
     collation_option: Option<String>,
     numeric_option: Option<bool>,
     case_first_option: Option<String>,
+    usage: &str,
 ) -> (String, String, bool, String) {
     let base = locale_base_name(requested);
+    // ICU's collation data locale (`en-GB` → `en`), as V8 reports it.
+    #[cfg(feature = "intl-collation")]
+    let base = super::collator_locale::data_locale(&base);
     let ext_collation =
         unicode_extension_keyword(requested, "co").filter(|value| supports_collation(&base, value));
     let effective_collation = collation_option
         .filter(|value| supports_collation(&base, value))
         .or_else(|| ext_collation.clone())
-        .unwrap_or_else(|| "default".to_string());
+        .unwrap_or_else(|| default_collation(&base).to_string());
 
     let ext_numeric =
         unicode_extension_keyword(requested, "kn").and_then(|value| match value.as_str() {
@@ -1537,10 +1566,15 @@ pub(crate) fn resolve_collator_locale(
     let effective_case_first = case_first_option
         .clone()
         .or_else(|| ext_case_first.clone())
-        .unwrap_or_else(|| "false".to_string());
+        .unwrap_or_else(|| default_case_first(&base, usage).to_string());
 
     let mut keywords: Vec<(&str, String)> = Vec::new();
-    if ext_collation.as_deref() == Some(effective_collation.as_str()) {
+    // V8 (ICU data) also reports a supported `collation` *option* as a `co`
+    // keyword (`{collation: "phonebk"}` → `de-u-co-phonebk`).
+    let option_collation = cfg!(feature = "intl-collation")
+        && effective_collation != default_collation(&base)
+        && effective_collation != "default";
+    if ext_collation.as_deref() == Some(effective_collation.as_str()) || option_collation {
         keywords.push(("co", effective_collation.clone()));
     }
     if ext_case_first.as_deref() == Some(effective_case_first.as_str()) {
@@ -1572,6 +1606,45 @@ pub(crate) fn resolve_collator_locale(
         effective_numeric,
         effective_case_first,
     )
+}
+
+/// The tailoring's default collation type (`zh` → `pinyin`) with ICU data.
+fn default_collation(base: &str) -> &'static str {
+    #[cfg(feature = "intl-collation")]
+    return super::collator_locale::default_type(base);
+    #[cfg(not(feature = "intl-collation"))]
+    {
+        let _ = base;
+        "default"
+    }
+}
+
+/// The collator's own `caseFirst` default: the standard tailoring's for
+/// `usage: "sort"`, the search tailoring's for `usage: "search"`.
+fn default_case_first(base: &str, usage: &str) -> &'static str {
+    #[cfg(feature = "intl-collation")]
+    return if usage == "search" {
+        compare::search_tailoring_defaults(base).0
+    } else {
+        super::collator_locale::default_case_first(base)
+    };
+    #[cfg(not(feature = "intl-collation"))]
+    {
+        let _ = (base, usage);
+        "false"
+    }
+}
+
+/// The collator's own `ignorePunctuation` default (alternate = shifted): only
+/// the Thai standard tailoring sets it; no search tailoring does.
+pub(crate) fn default_ignore_punctuation(locale: &str, usage: &str) -> bool {
+    if usage == "search" {
+        #[cfg(feature = "intl-collation")]
+        return compare::search_tailoring_defaults(&locale_base_name(locale)).1;
+        #[cfg(not(feature = "intl-collation"))]
+        return false;
+    }
+    locale == "th" || locale.starts_with("th-")
 }
 
 fn german_phonebook_key(s: &str) -> String {
@@ -1698,6 +1771,11 @@ fn is_punctuation(c: char) -> bool {
             | '\u{3000}'..='\u{303F}')
 }
 
+#[cfg(feature = "intl-collation")]
+mod config;
+#[cfg(feature = "intl-collation")]
+pub(crate) use config::{pack_locale_compare_config, locale_compare_with_config};
+
 pub(crate) fn collator_compare_object(obj: *const ObjectHeader, left: f64, right: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let obj = scope.root_raw_const_ptr(obj);
@@ -1722,11 +1800,26 @@ pub(crate) fn collator_compare_object(obj: *const ObjectHeader, left: f64, right
         ignore_punctuation: get_field_from_raw_handle(&obj, KEY_COL_IGNORE_PUNCT).to_bits()
             == crate::value::TAG_TRUE,
     };
+    // ICU compares the UTF-16 strings, lone surrogates included, so the
+    // WTF-8 payloads go to the collator as they are (a lossy `String` would
+    // turn every lone surrogate into U+FFFD).
+    #[cfg(feature = "intl-collation")]
+    {
+        let l = value_to_wtf8(left.get_nanbox_f64());
+        let r = value_to_wtf8(right.get_nanbox_f64());
+        return match compare::locale_compare_order(&options, &l, &r) {
+            std::cmp::Ordering::Less => -1.0,
+            std::cmp::Ordering::Equal => 0.0,
+            std::cmp::Ordering::Greater => 1.0,
+        };
+    }
+    #[allow(unreachable_code)]
     let (mut l, mut r) = (
         value_to_string(left.get_nanbox_f64()),
         value_to_string(right.get_nanbox_f64()),
     );
-    if options.ignore_punctuation {
+    // ICU collation handles ignorePunctuation itself (alternate = shifted).
+    if options.ignore_punctuation && !cfg!(feature = "intl-collation") {
         l = strip_ignorable_punctuation(&l);
         r = strip_ignorable_punctuation(&r);
     }
@@ -1796,6 +1889,90 @@ pub(crate) fn collator_resolved_options_object(obj: *const ObjectHeader) -> f64 
 #[cfg(test)]
 mod collator_compare_tests {
     use super::*;
+
+    /// UTF-16 code units -> the WTF-8 payload Perry stores for them.
+    #[cfg(feature = "intl-collation")]
+    fn wtf8(units: &[u16]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for unit in char::decode_utf16(units.iter().copied()) {
+            let cp = match unit {
+                Ok(c) => u32::from(c),
+                Err(e) => u32::from(e.unpaired_surrogate()),
+            };
+            if cp < 0x80 {
+                out.push(cp as u8);
+            } else if cp < 0x800 {
+                out.extend([0xC0 | (cp >> 6) as u8, 0x80 | (cp & 0x3F) as u8]);
+            } else if cp < 0x1_0000 {
+                out.extend([
+                    0xE0 | (cp >> 12) as u8,
+                    0x80 | ((cp >> 6) & 0x3F) as u8,
+                    0x80 | (cp & 0x3F) as u8,
+                ]);
+            } else {
+                out.extend([
+                    0xF0 | (cp >> 18) as u8,
+                    0x80 | ((cp >> 12) & 0x3F) as u8,
+                    0x80 | ((cp >> 6) & 0x3F) as u8,
+                    0x80 | (cp & 0x3F) as u8,
+                ]);
+            }
+        }
+        out
+    }
+
+    /// ICU4C (V8) collates an unpaired surrogate as the unassigned-implicit
+    /// CE of its own code point; ICU4X would see U+FFFD. Expected signs are
+    /// Node v26.8.1 (ICU 78.3): `[default, {sensitivity:"base"},
+    /// new Intl.Collator("de", {usage:"search"})]`.
+    #[cfg(feature = "intl-collation")]
+    #[test]
+    fn lone_surrogates_collate_as_implicit_code_points_like_icu4c() {
+        use std::cmp::Ordering::{Equal as E, Greater as G, Less as L};
+        let cases: &[(&[u16], &[u16], [std::cmp::Ordering; 3])] = &[
+            (&[0xD800], &[0xDC00], [L, L, L]),
+            (&[0xD800], &[0xE000], [L, L, L]),
+            (&[0xD800], &[0xFFFD], [L, L, L]),
+            (&[0xDFFF], &[0xE000], [L, L, L]),
+            (&[0x0378], &[0xD800], [L, L, L]),
+            (&[0xD800], &[0xFFF0], [L, L, L]),
+            (&[0xD800], &[0xDB80, 0xDC00], [L, L, L]), // U+F0000
+            (&[0xDC00], &[0xD900, 0xDC00], [L, L, L]), // U+50000
+            (&[0x61, 0xD800, 0x62], &[0x61, 0xDC00, 0x61], [L, L, L]),
+            (&[0xD800, 0xE9], &[0xD800, 0x65], [G, E, G]),
+            (&[0xD800, 0x41], &[0xD800, 0x61], [G, E, G]),
+            (&[0xD800], &[0xD840, 0xDC00], [G, G, G]), // U+20000
+            (&[0xD800], &[0x4E00], [G, G, G]),
+            (&[0xE000, 0xD800], &[0xE000, 0xDBFF], [L, L, L]),
+            (&[0xDBFF, 0xDFFD], &[0xDC00], [G, G, G]), // U+10FFFD
+            (&[0xD800], &[0xFFFF], [L, L, L]),
+            (&[0x78, 0xD800], &[0x78], [G, G, G]),
+            (&[0xD800], &[0xD800], [E, E, E]),
+        ];
+        let mut base = options(false, "false");
+        base.sensitivity = "base".to_string();
+        let mut search = options(false, "false");
+        search.locale = "de".to_string();
+        search.usage = "search".to_string();
+        let configs = [options(false, "false"), base, search];
+        for (a, b, expected) in cases {
+            for (config, want) in configs.iter().zip(expected) {
+                assert_eq!(
+                    compare::locale_compare_order(config, &wtf8(a), &wtf8(b)),
+                    *want,
+                    "{a:x?} vs {b:x?} ({} {} {})",
+                    config.locale,
+                    config.usage,
+                    config.sensitivity
+                );
+                assert_eq!(
+                    compare::locale_compare_order(config, &wtf8(b), &wtf8(a)),
+                    want.reverse(),
+                    "{b:x?} vs {a:x?}"
+                );
+            }
+        }
+    }
 
     fn options(numeric: bool, case_first: &str) -> CollatorCompareOptions {
         CollatorCompareOptions {

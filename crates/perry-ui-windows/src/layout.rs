@@ -173,6 +173,16 @@ fn layout_stack(handle: i64, width: i32, height: i32, vertical: bool) {
             }
         }
     }
+    // Distribution 1 (fillEqually, as NSStackView/UIStackView): every visible
+    // child gets the same share of the main axis, whatever its own size.
+    if distribution == 1 {
+        let n = visible_children.len() as i32;
+        let share = ((available_main - total_spacing).max(0)) / n.max(1);
+        for size in child_sizes.iter_mut() {
+            *size = share;
+        }
+    }
+    let alignment = info.alignment;
 
     // Position children
     let mut pos = if vertical { inset_top } else { inset_left };
@@ -196,10 +206,28 @@ fn layout_stack(handle: i64, width: i32, height: i32, vertical: bool) {
                 } else {
                     available_cross
                 };
-                let (x, y, w, h) = if vertical {
-                    (inset_left, pos, cross, size)
+                // Cross-axis alignment for a child narrower than the stack
+                // (NSLayoutAttribute values, as stackSetAlignment takes them):
+                // VStack 6/2 trailing/right, 9 centerX; HStack 4 bottom,
+                // 10 centerY. Everything else keeps the leading/top edge.
+                let slack = (available_cross - cross).max(0);
+                let offset = if vertical {
+                    match alignment {
+                        2 | 6 => slack,
+                        9 => slack / 2,
+                        _ => 0,
+                    }
                 } else {
-                    (pos, inset_top, size, cross)
+                    match alignment {
+                        4 => slack,
+                        10 => slack / 2,
+                        _ => 0,
+                    }
+                };
+                let (x, y, w, h) = if vertical {
+                    (inset_left + offset, pos, cross, size)
+                } else {
+                    (pos, inset_top + offset, size, cross)
                 };
                 // Win32 COMBOBOX quirk (issue #1061): the height passed to
                 // MoveWindow bounds the *drop-down list*, not just the closed
@@ -255,12 +283,27 @@ fn layout_scrollview(handle: i64, width: i32, height: i32) {
         #[cfg(target_os = "windows")]
         {
             if let Some(child_hwnd) = widgets::get_hwnd_safe(child) {
-                // Content gets full width, but its own natural height
+                // Content gets the viewport's width, but its own natural height.
+                // When it overflows, the vertical scroll bar takes its width out
+                // of the viewport (it is non-client area): lay the content out
+                // that much narrower, or its right edge (padding, the end of
+                // every wrapped line) sits under the scroll bar.
                 let child_info = widgets::get_widget_info(child);
-                let content_height = if let Some(ci) = &child_info {
-                    measure_intrinsic(child, &ci.kind, true, width).max(height)
+                let measure = |w: i32| match &child_info {
+                    Some(ci) => measure_intrinsic(child, &ci.kind, true, w),
+                    None => height,
+                };
+                let bar = unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                        windows::Win32::UI::WindowsAndMessaging::SM_CXVSCROLL,
+                    )
+                };
+                let narrow = (width - bar).max(0);
+                let narrow_height = measure(narrow);
+                let (width, content_height) = if narrow_height > height {
+                    (narrow, narrow_height)
                 } else {
-                    height
+                    (width, measure(width).max(height))
                 };
                 unsafe {
                     let _ = MoveWindow(child_hwnd, 0, 0, width, content_height, true);

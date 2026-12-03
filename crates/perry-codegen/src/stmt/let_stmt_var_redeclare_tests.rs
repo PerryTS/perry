@@ -31,7 +31,7 @@ fn var_redeclared_numeric_array_compare_against_void_stays_boxed() {
         vec![
             // Body-entry predefine: `var arr;` before the real declaration
             // runs — declared `Any`, matching what hoisting emits.
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: ARR,
                 name: "arr".to_string(),
@@ -41,7 +41,7 @@ fn var_redeclared_numeric_array_compare_against_void_stays_boxed() {
             },
             // The real declaration: same id, now a proven `Array(Number)`.
             // This is the REDECLARATION path in `lower_let` (#1803).
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: ARR,
                 name: "arr".to_string(),
@@ -49,7 +49,7 @@ fn var_redeclared_numeric_array_compare_against_void_stays_boxed() {
                 mutable: true,
                 init: Some(Expr::Array(vec![Expr::Integer(0)], None)),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: R,
                 name: "r".to_string(),
@@ -95,7 +95,7 @@ fn let_numeric_array_compare_against_void_stays_boxed() {
     let ir = ir_for(
         "let_void_compare",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: ARR,
                 name: "arr".to_string(),
@@ -103,7 +103,7 @@ fn let_numeric_array_compare_against_void_stays_boxed() {
                 mutable: false,
                 init: Some(Expr::Array(vec![Expr::Integer(0)], None)),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: R,
                 name: "r".to_string(),

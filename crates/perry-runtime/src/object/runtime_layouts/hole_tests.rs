@@ -136,7 +136,7 @@ runtime_layout!(
     0x7f000018,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
-    [H_A, H_B => DEFINED]
+    [H_A, H_B => DEFINED, H_C => OPT]
 );
 
 runtime_layout!(
@@ -1308,3 +1308,57 @@ fn a_defined_hole_fill_keeps_the_field_guard_bit_clear() {
         );
     });
 }
+
+/// An out-of-order fill of an optional key (a later key present) steps the
+/// object to the sibling key list that lists the filled key last, every key
+/// at its slot (`shapes::fill_last`): no overflow, node's order, and the
+/// next object in the same order follows the same edge.
+#[test]
+fn an_out_of_order_optional_fill_steps_to_the_fill_last_sibling() {
+    crate::gc::initialize_runtime_fixture();
+    for desc in [HOLEY::desc(), HOLEY_PERMUTED::desc()] {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let first = unsafe { born(desc, &scope) };
+        let second = unsafe { born(desc, &scope) };
+        unsafe {
+            ctx(&format!("fill-last {:#x}", (*desc).family));
+            let layout = first.with_mut_ptr(|obj: *mut ObjectHeader| (*obj).parent_class_id);
+            let words = [&first, &second].map(|object| {
+                object.with_mut_ptr(|obj: *mut ObjectHeader| {
+                    js_object_set_field_by_name(obj, H_C.string, 3.0);
+                    soft!(!crate::object::overflow::has_overflow(obj), "c: no overflow");
+                    assert_order(obj, &["holes_b", "holes_d", "holes_c"]);
+                    js_object_set_field_by_name(obj, H_A.string, 1.0);
+                    soft!(!crate::object::overflow::has_overflow(obj), "a: no overflow");
+                    assert_order(obj, &["holes_b", "holes_d", "holes_c", "holes_a"]);
+                    soft_eq!(get(obj, &H_A), 1.0f64.to_bits());
+                    soft_eq!(get(obj, &H_B), 2.0f64.to_bits());
+                    soft_eq!(get(obj, &H_C), 3.0f64.to_bits());
+                    soft_eq!(get(obj, &H_D), 4.0f64.to_bits());
+                    (*obj).parent_class_id
+                })
+            });
+            soft_ne!(words[0], layout, "the fill leaves the layout word");
+            soft_eq!(words[0], words[1], "the same order follows the same edge");
+            first.with_mut_ptr(|obj: *mut ObjectHeader| {
+                let value = crate::js_nanbox_pointer(obj as i64);
+                soft_eq!(
+                    json(value),
+                    "{\"holes_b\":2,\"holes_d\":4,\"holes_c\":3,\"holes_a\":1}"
+                );
+                // A write to a moved key stays its slot's.
+                js_object_set_field_by_name(obj, H_C.string, 30.0);
+                soft_eq!((*obj).parent_class_id, words[0]);
+                soft_eq!(get(obj, &H_C), 30.0f64.to_bits());
+            });
+            crate::gc::js_gc_collect();
+            first.with_mut_ptr(|obj: *mut ObjectHeader| {
+                assert_order(obj, &["holes_b", "holes_d", "holes_c", "holes_a"]);
+                soft_eq!(get(obj, &H_C), 30.0f64.to_bits());
+            });
+        }
+    }
+    finish();
+}
+
+mod define_fill_last_tests;

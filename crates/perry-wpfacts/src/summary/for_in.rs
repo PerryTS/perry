@@ -164,7 +164,9 @@ impl Model {
     fn for_in_keys(&self, f: FnIdx, t: Tok, list: KeyList) -> Option<Vec<Atom>> {
         let keys = match list {
             KeyList::ForIn => self.enum_keys(t)?,
-            KeyList::OwnKeys if t != TOP && self.own_props_modelled(t) => self.enum_keys(t)?,
+            KeyList::OwnKeys if t != TOP && self.own_props_modelled(t) => {
+                self.own_enum_keys(t, true)?
+            }
             KeyList::OwnKeys => return None,
             KeyList::OwnNames if t != TOP => self.proto_names(t)?,
             KeyList::OwnNames => return None,
@@ -181,6 +183,25 @@ impl Model {
     /// as the solve knows them now (`for_in_keys` without its body's
     /// defines): `None` when they are not known.
     pub(crate) fn enum_keys(&self, t: Tok) -> Option<Vec<Atom>> {
+        self.literal_enum_keys(t, false, true)
+    }
+
+    /// The enumerable String keys of literal `t`: its own ones
+    /// only (`own_only`, rule EK-OWN, `Object.keys`), else those of its chain too
+    /// (for-in). ECMA-262 20.1.2.18 `Object.keys` runs
+    /// EnumerableOwnProperties (7.3.23), which reads [[OwnPropertyKeys]]
+    /// of `t` alone: a key on `Object.prototype` or on a prototype the
+    /// literal's chain holds is no own key, so neither a write onto
+    /// `Object.prototype` (`object_proto_written`), nor a chain that may
+    /// hold another object, nor a program write onto its class's
+    /// prototype (`proto_writers`) changes them. Only a for-in
+    /// (14.7.5.9 EnumerateObjectProperties) visits the chain's keys.
+    ///
+    /// `strict`: `None` also when it was written under a key no name lists
+    /// (`enum_any_written`); else only under a key of unknown String
+    /// (`unknown_key_written`), the entries of its shaped and numeric
+    /// stores then being listed by `own_keys_of` (rule EK-ENTRY).
+    fn literal_enum_keys(&self, t: Tok, own_only: bool, strict: bool) -> Option<Vec<Atom>> {
         let TokKind::Obj(tm, _) = self.toks[t as usize] else {
             return None;
         };
@@ -198,8 +219,8 @@ impl Model {
             || !self.enum_subject(t)
             || self.is_escaped(t)
             || self.hard.contains_key(&t)
-            || self.enum_any_written(t)
-            || self.object_proto_written()
+            || self.written_unlisted(t, strict)
+            || (!own_only && self.object_proto_written())
         {
             return None;
         }
@@ -222,7 +243,7 @@ impl Model {
                         _ => false,
                     })
         });
-        if !born_chain {
+        if !own_only && !born_chain {
             return None;
         }
         let star = |a: Atom| self.atoms[a as usize] == crate::STAR_KEY;
@@ -268,12 +289,74 @@ impl Model {
                 keys.push(a);
             }
         }
-        if self
-            .proto_writers
-            .keys()
-            .any(|&(w, a)| w == tm && !keys.contains(&a))
+        if !own_only
+            && self
+                .proto_writers
+                .keys()
+                .any(|&(w, a)| w == tm && !keys.contains(&a))
         {
             return None;
+        }
+        Some(keys)
+    }
+
+    /// The own enumerable String keys of `t` as far as the solve knows
+    /// them now: a literal's (`enum_keys`) or an intrinsic's
+    /// (`intrinsic_enum_keys`).
+    fn own_enum_keys(&self, t: Tok, strict: bool) -> Option<Vec<Atom>> {
+        match self.toks[t as usize] {
+            TokKind::ObjectProto | TokKind::Builtin(_) | TokKind::BuiltinFn(_) => {
+                self.intrinsic_enum_keys(t, strict)
+            }
+            _ => self.literal_enum_keys(t, true, strict),
+        }
+    }
+
+    /// Rule EK-INTRINSIC: the own enumerable String keys of an intrinsic
+    /// whose realm properties are all non-enumerable (`own_props_modelled`:
+    /// ECMA-262 18, every property the specification gives a built-in
+    /// object is `[[Enumerable]]: false`, and a [[Set]] of such a key keeps
+    /// it so) are the keys the program put on it: the fields it wrote
+    /// (`Node::enum_key`), the keys of its accessors and the keys a write
+    /// reached it under (`native_writes`), a superset of its enumerable
+    /// ones. `Object.prototype` (with every builtin prototype collapsed
+    /// into it, `TokKind::ObjectProto`), a global namespace or constructor,
+    /// a builtin function. `None` when it is HARD, was written under a key
+    /// no name lists (`enum_any_written`, a `native_writes` entry of every
+    /// key), or holds a key a solver rule made (`spelled_atoms`, as
+    /// `enum_keys`).
+    fn intrinsic_enum_keys(&self, t: Tok, strict: bool) -> Option<Vec<Atom>> {
+        if self.hard.contains_key(&t) || self.written_unlisted(t, strict) {
+            return None;
+        }
+        let writes: Vec<Atom> = self
+            .native_writes
+            .range((t, None)..=(t, Some(Atom::MAX)))
+            .map(|(&(_, a), _)| a)
+            .collect::<Option<Vec<Atom>>>()?;
+        let written = self.field_keys.get(&t).into_iter().flatten().filter(|&&a| {
+            self.fields
+                .get(&(t, a))
+                .is_some_and(|&n| self.nodes[n as usize].enum_key)
+        });
+        let acc = self.accessor_keys.get(&t).into_iter().flatten();
+        let mut keys: Vec<Atom> = Vec::new();
+        for &a in written.chain(acc).chain(writes.iter()) {
+            let name = self.atoms[a as usize].as_str();
+            // A symbol or an internal key (the inspect hook) is no String
+            // key, whoever made its atom.
+            if name.starts_with(crate::builtins::WK_PREFIX) || !self.enum_string_key(a) {
+                continue;
+            }
+            if name == "__proto__"
+                || name == crate::STAR_KEY
+                || self.spelled_atoms.is_some_and(|n| a as usize >= n)
+            {
+                return None;
+            }
+            if !keys.contains(&a) {
+                keys.push(a);
+            }
         }
         Some(keys)
     }
@@ -286,11 +369,20 @@ impl Model {
     /// its own ones; it is looked at again in `settle_for_in`. Any other
     /// value (⊤ among them) gives any String.
     pub(crate) fn own_keys_of(&mut self, t: Tok, dst: NodeId) -> bool {
+        let array = t != TOP && self.array_literal(t);
         let keys = if t == TOP || !self.own_props_modelled(t) {
             None
+        } else if array {
+            self.array_enum_names(t)
         } else {
-            self.enum_keys(t)
+            self.own_enum_keys(t, false)
         };
+        // Rule EK-ENTRY: the entries its shaped and numeric stores wrote.
+        let entries = match keys {
+            Some(_) => self.unlisted_entries(t),
+            None => Some(Vec::new()),
+        };
+        let keys = keys.filter(|_| entries.is_some());
         let before = (self.nodes[dst as usize].prim, self.nodes[dst as usize].strs);
         match keys {
             // P-PROTOKEY: the keys of a descriptors object are its source's
@@ -304,6 +396,15 @@ impl Model {
                 if self.own_keys_seen.insert((t, dst)) {
                     self.own_keys_on.push((t, dst));
                 }
+                // Rule EK-ARRAY: an Array's element keys, born at run time.
+                if array {
+                    let mut e = self.number_key_atoms();
+                    e.sort_unstable();
+                    let set = self.str_set(&e);
+                    let set = self.run_born(set);
+                    self.add_s(dst, &[], prim::STR, set);
+                }
+                v.extend(entries.into_iter().flatten());
                 if !v.is_empty() {
                     v.sort_unstable();
                     v.dedup();
@@ -314,6 +415,109 @@ impl Model {
             }
         }
         before != (self.nodes[dst as usize].prim, self.nodes[dst as usize].strs)
+    }
+
+    /// Was `t` written under a key its key list cannot name: with `strict`
+    /// any key no name lists (`enum_any_written`), else a key of unknown
+    /// String only (`unknown_key_written`).
+    fn written_unlisted(&self, t: Tok, strict: bool) -> bool {
+        match strict {
+            true => self.enum_any_written(t),
+            false => self.unknown_key_written(t),
+        }
+    }
+
+    /// Was `t` written under a key of unknown String: its any-key field
+    /// (`named_any` of an Array) holds a value. A shaped store (a key of
+    /// known entries, `key_store_node`) and a Number-key store
+    /// (`numeric_field`) write keys their entries spell (EK-ENTRY).
+    fn unknown_key_written(&self, t: Tok) -> bool {
+        let any = match self.is_elem_array(t) {
+            true => self.named_any.get(&t),
+            false => self.field_any.get(&t),
+        };
+        any.is_some_and(|&n| self.node_held(n))
+    }
+
+    /// Rule EK-ENTRY: the keys `t` was written under beside the names its
+    /// fields list, as String entries: each held shaped store's shape
+    /// (`shape_entry_atoms`; ECMA-262 10.1.9 OrdinarySet creates the own
+    /// property under exactly the key the store names, so its own keys
+    /// gain only names the store's key may spell) and, when its numeric
+    /// field holds a value, the Number-key names (`number_key_atoms`).
+    /// `None` when a shape has no entry form.
+    fn unlisted_entries(&mut self, t: Tok) -> Option<Vec<Atom>> {
+        let mut out = Vec::new();
+        let shaped: Vec<KeyShapeId> = self
+            .shaped_of
+            .get(&t)
+            .into_iter()
+            .flatten()
+            .filter(|&&(_, n, store)| store && self.node_held(n))
+            .map(|&(s, _, _)| s)
+            .collect();
+        for s in shaped {
+            out.extend(self.shape_entry_atoms(s)?);
+        }
+        let numeric = self
+            .atom_index
+            .get(crate::model::NUM_KEY)
+            .and_then(|&a| self.fields.get(&(t, a)))
+            .is_some_and(|&n| self.node_held(n));
+        if numeric {
+            out.extend(self.number_key_atoms());
+        }
+        Some(out)
+    }
+
+    /// Is `t` an Array the program made (`TmplKind::Arr`, not a marker)?
+    fn array_literal(&self, t: Tok) -> bool {
+        matches!(self.toks[t as usize], TokKind::Obj(tm, _)
+            if matches!(self.tmpls[tm as usize].kind, TmplKind::Arr { .. }))
+            && self.is_elem_array(t)
+    }
+
+    /// Rule EK-ARRAY: the own enumerable String keys of an Array are its
+    /// element keys and the names the program wrote on it (ECMA-262 10.4.2
+    /// Array exotic objects, 10.1.11.1 OrdinaryOwnPropertyKeys; 10.4.2.4
+    /// `length` is not enumerable, 7.3.23 EnumerableOwnProperties). An
+    /// element is stored under an integer index or, through a Number key
+    /// the model keeps among the elements (`field_any`), under ToString of
+    /// that Number (7.1.19, 6.1.6.1.20): the Number-key names
+    /// (`number_key_atoms`, added by `own_keys_of`), none a member name of
+    /// `Array.prototype`. This gives the written names (`Node::enum_key`
+    /// fields, accessor keys); `None` (any String) when
+    /// it is escaped or HARD, was written under a key of unknown String
+    /// (`unknown_key_written`; a shaped store's entries are listed by
+    /// `own_keys_of`, rule EK-ENTRY) or holds a key a solver rule made
+    /// (`spelled_atoms`, as `enum_keys`) or `__proto__`.
+    fn array_enum_names(&self, t: Tok) -> Option<Vec<Atom>> {
+        if self.is_escaped(t) || self.hard.contains_key(&t) || self.unknown_key_written(t) {
+            return None;
+        }
+        let written = self.field_keys.get(&t).into_iter().flatten().filter(|&&a| {
+            self.fields
+                .get(&(t, a))
+                .is_some_and(|&n| self.nodes[n as usize].enum_key)
+        });
+        let acc = self.accessor_keys.get(&t).into_iter().flatten();
+        let mut keys: Vec<Atom> = Vec::new();
+        for &a in written.chain(acc) {
+            let name = self.atoms[a as usize].as_str();
+            if name.starts_with(crate::builtins::WK_PREFIX) || !self.enum_string_key(a) {
+                continue;
+            }
+            if name == "__proto__"
+                || name == crate::STAR_KEY
+                || self.spelled_atoms.is_some_and(|n| a as usize >= n)
+            {
+                return None;
+            }
+            if !keys.contains(&a) {
+                keys.push(a);
+            }
+        }
+        Some(keys)
     }
 
     /// Rule PK: the own String keys of `t` when `t` is the prototype of a

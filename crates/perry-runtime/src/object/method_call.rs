@@ -225,7 +225,7 @@ unsafe fn prepare(recv: f64, method_id: i64) -> f64 {
     let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     let Some(name_ref) = crate::string::perry_string_ref_from_dispatch_id(method_id, &mut scratch)
     else {
-        return direct;
+        return prepare_value_key(recv, f64::from_bits(method_id as u64));
     };
     let name = std::slice::from_raw_parts(name_ref.ptr, name_ref.len);
     if !is_pointer {
@@ -265,6 +265,139 @@ unsafe fn prepare(recv: f64, method_id: i64) -> f64 {
                 direct
             }
         }
+    }
+}
+
+/// The key half of a computed-key method call whose method is read before
+/// its arguments (`recv[key](args)`, #11910). GetValue (ECMA-262 6.2.5.5)
+/// throws for a nullish receiver BEFORE it performs ToPropertyKey, and both
+/// come before the [[Get]] and the arguments (13.3.6.1). A string, a Symbol
+/// and a Number are answered as they are (converting a Number runs no code,
+/// and the dispatcher keeps its element read for it); any other key is
+/// converted here, once: [`js_method_prepare`] and the by-name dispatch after
+/// the arguments both take this answer, so a key's `Symbol.toPrimitive` or
+/// `toString` never runs a second time.
+///
+/// # Safety
+/// `recv` and `key` are JS values.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_method_key(recv: f64, key: f64) -> f64 {
+    let bits = recv.to_bits();
+    if bits == crate::value::TAG_UNDEFINED || bits == crate::value::TAG_NULL {
+        throw_nullish_key(bits == crate::value::TAG_NULL, key);
+    }
+    let k = crate::value::JSValue::from_bits(key.to_bits());
+    if k.is_any_string() || k.is_number() || crate::symbol::js_is_symbol(key) != 0 {
+        return key;
+    }
+    crate::object::js_to_property_key(key)
+}
+
+/// A nullish receiver's TypeError for a key that is not converted first
+/// (V8's wording: `#<Object>` for an object key, no conversion runs).
+unsafe fn throw_nullish_key(is_null: bool, key: f64) -> ! {
+    let k = crate::value::JSValue::from_bits(key.to_bits());
+    let text: *const crate::StringHeader = if crate::symbol::js_is_symbol(key) != 0 {
+        crate::symbol::js_symbol_to_string(key) as *const crate::StringHeader
+    } else if k.is_any_string() || !k.is_pointer() {
+        crate::value::js_jsvalue_to_string(key)
+    } else {
+        std::ptr::null()
+    };
+    let (ptr, len) = if text.is_null() {
+        (b"#<Object>".as_ptr(), 9)
+    } else {
+        (crate::string::string_data(text), (*text).byte_len as usize)
+    };
+    crate::error::js_throw_type_error_property_access(is_null as u32, ptr, len)
+}
+
+/// [`prepare`] for a key that is a JS value but not a string: a Symbol or a
+/// Number ([`js_method_key`] converted any other key). Its [[Get]] runs here,
+/// before the arguments, and the value it answers is called after them, so
+/// an argument that reassigns `recv[key]` cannot change which function runs.
+/// The by-name dispatch after the arguments keeps only what it reaches with
+/// no [[Get]] and no program code: a primitive receiver's methods,
+/// `arguments[Symbol.iterator]` and a numerically named class method (by the
+/// string path, as for `recv["3"](...)`).
+unsafe fn prepare_value_key(recv: f64, key: f64) -> f64 {
+    let direct = f64::from_bits(METHOD_SITE_BY_NAME_DIRECT);
+    let bits = recv.to_bits();
+    if bits == crate::value::TAG_UNDEFINED || bits == crate::value::TAG_NULL {
+        throw_nullish_key(bits == crate::value::TAG_NULL, key);
+    }
+    let proxy = crate::proxy_hooks::proxy_is_proxy(recv) != 0;
+    let object = proxy
+        || bits & !crate::value::POINTER_MASK == crate::value::POINTER_TAG
+        || bits & crate::value::TAG_MASK == crate::value::HANDLE_TAG;
+    if !object {
+        return direct;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let recv_h = scope.root_nanbox_f64(recv);
+    let key_h = scope.root_nanbox_f64(key);
+    let not_a_value = |v: f64| {
+        let b = v.to_bits();
+        if b == METHOD_SITE_BY_NAME || b == METHOD_SITE_BY_NAME_DIRECT {
+            f64::from_bits(crate::value::TAG_UNDEFINED)
+        } else {
+            v
+        }
+    };
+    if crate::symbol::js_is_symbol(key) != 0 {
+        // A Proxy's get trap, an accessor's getter: the full [[Get]].
+        let value = not_a_value(crate::symbol::js_object_get_symbol_property(recv, key));
+        if value.to_bits() == crate::value::TAG_UNDEFINED && !proxy {
+            let recv = recv_h.get_nanbox_f64();
+            let obj = (recv.to_bits() & crate::value::POINTER_MASK) as *const ObjectHeader;
+            if recv.to_bits() & !crate::value::POINTER_MASK == crate::value::POINTER_TAG
+                && !obj.is_null()
+                && crate::object::is_arguments_object(obj)
+                && is_iterator_symbol(key_h.get_nanbox_f64())
+            {
+                return direct;
+            }
+        }
+        return value;
+    }
+    let raw = key;
+    if !proxy && !raw.is_nan() {
+        let receiver = crate::value::addr_class::number_receiver_for_dispatch(recv);
+        let field = not_a_value(crate::object::js_object_get_index_polymorphic(
+            receiver.to_bits() as i64,
+            raw,
+        ));
+        let fb = field.to_bits();
+        if fb != crate::value::TAG_UNDEFINED && fb != crate::value::TAG_NULL {
+            return field;
+        }
+        // An array's element read is its whole [[Get]]: calling the missing
+        // element throws after the arguments.
+        let recv = recv_h.get_nanbox_f64();
+        let rb = recv.to_bits();
+        if rb & !crate::value::POINTER_MASK == crate::value::POINTER_TAG
+            && crate::value::addr_class::try_read_gc_header(
+                (rb & crate::value::POINTER_MASK) as usize,
+            )
+            .is_some_and(|h| crate::gc_type_is_array!(h.obj_type))
+        {
+            return field;
+        }
+    }
+    // A Proxy (its trap gets the key's string) or a key the element read did
+    // not answer: the string path, as for `recv["1.5"](...)`.
+    let property_key = scope.root_nanbox_f64(crate::object::js_to_property_key(
+        key_h.get_nanbox_f64(),
+    ));
+    prepare(recv_h.get_nanbox_f64(), property_key.get_nanbox_f64().to_bits() as i64)
+}
+
+/// Is `key` the well-known `Symbol.iterator`?
+unsafe fn is_iterator_symbol(key: f64) -> bool {
+    let wk = crate::symbol::well_known_symbol("iterator");
+    !wk.is_null() && {
+        let wk_f64 = f64::from_bits(crate::value::JSValue::pointer(wk as *const u8).bits());
+        crate::symbol::sym_key_from_f64(key) == crate::symbol::sym_key_from_f64(wk_f64)
     }
 }
 

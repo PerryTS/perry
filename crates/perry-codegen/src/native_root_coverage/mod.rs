@@ -161,6 +161,7 @@ pub(crate) fn ir_opts(target: &str, is_entry: bool) -> CompileOptions {
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         program_has_worker: false,
         program_has_thread_agents: false,
         needs_stdlib: false,
@@ -195,6 +196,12 @@ pub(crate) fn ir_opts(target: &str, is_entry: bool) -> CompileOptions {
 
 fn bare_module(name: &str) -> Module {
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         script_global_functions: Vec::new(),
         references_global_this: false,
@@ -321,7 +328,7 @@ pub(crate) fn probe_body_symbol(ir: &str, module_name: &str) -> String {
 }
 
 pub(crate) fn let_stmt(id: u32, name: &str, init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),

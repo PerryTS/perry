@@ -382,6 +382,13 @@ pub(crate) unsafe fn dispatch_function_proto_method(
     args_ptr: *const f64,
     args_len: usize,
 ) -> Option<f64> {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(result) = crate::object::global_this::native_function_proto_intrinsic(
+        object, method_name, args_ptr, args_len,
+    ) {
+        return Some(result);
+    }
+
     let jsval = JSValue::from_bits(object.to_bits());
     let _ = jsval;
     match method_name {
@@ -603,6 +610,14 @@ pub(crate) unsafe fn call_function_with_explicit_this(
     this_arg: f64,
     args: &[f64],
 ) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        // Both extracted Function.prototype methods and the proven intrinsic
+        // method path reach this forwarder after argument-list construction.
+
+        let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
+        return crate::object::host_global::call_function(object, this_arg, args);
+    }
     let raw_ptr = (object.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
     // Constructor-export alias shims recognize native export metadata in both
     // the legacy bound-method and export-specific body representations.

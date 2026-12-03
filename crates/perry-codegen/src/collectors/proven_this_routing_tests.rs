@@ -80,6 +80,7 @@ fn ir_opts(is_entry: bool) -> CompileOptions {
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         program_has_worker: false,
         program_has_thread_agents: false,
         needs_stdlib: false,
@@ -415,7 +416,7 @@ fn ptr_shape_local_module() -> Module {
         Vec::new(),
         Type::Number,
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "total".to_string(),
@@ -423,7 +424,7 @@ fn ptr_shape_local_module() -> Module {
                 mutable: true,
                 init: Some(Expr::Number(0.0)),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "p".to_string(),
@@ -489,7 +490,7 @@ fn array_registry_class() -> Class {
         Vec::new(),
         Type::Number,
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 111,
                 name: "sum".to_string(),
@@ -498,7 +499,7 @@ fn array_registry_class() -> Class {
                 init: Some(Expr::Number(0.0)),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let {
+                init: Some(Box::new(Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 112,
                     name: "i".to_string(),
@@ -561,7 +562,7 @@ fn ptr_array_cache_module() -> Module {
             Vec::new(),
             Type::Number,
             vec![
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 121,
                     name: "result".to_string(),
@@ -569,7 +570,7 @@ fn ptr_array_cache_module() -> Module {
                     mutable: true,
                     init: Some(Expr::Number(0.0)),
                 },
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 122,
                     name: "registry".to_string(),
@@ -806,9 +807,12 @@ fn guarded_boolean_method_truthiness_is_native_only_on_the_proven_arm() {
         !fast.1.iter().any(|line| line.contains("@js_is_truthy(")),
         "the proven Boolean arm still calls js_is_truthy:\n{probe}"
     );
-    let fallback = bs
-        .iter()
-        .find(|(_, body)| body.iter().any(|line| is_dynamic_method_fallback(line)))
+    // This module's guard has no compiled arm the receiver can take (the
+    // holder test is the constant `false`), so its miss is the unproven
+    // method site (`perry_probe_get`, then `js_method_call_slow`), not the
+    // by-id dispatcher. The site's join is where the override's arbitrary
+    // value gets full JS truthiness.
+    let fallback = unproven_method_site_join(&bs)
         .unwrap_or_else(|| panic!("no dynamic override fallback in:\n{probe}"));
     assert!(
         fallback
@@ -860,9 +864,10 @@ fn guarded_bitset_method_truthiness_uses_raw_number_only_on_the_proven_arm() {
         !fast.1.iter().any(|line| line.contains("@js_is_truthy(")),
         "the proven Number arm still calls js_is_truthy:\n{probe}"
     );
-    let fallback = bs
-        .iter()
-        .find(|(_, body)| body.iter().any(|line| is_dynamic_method_fallback(line)))
+    // No compiled arm is reachable from this module's guard (constant-false
+    // holder test): the miss is the unproven method site, whose join applies
+    // full JS truthiness to the override's value.
+    let fallback = unproven_method_site_join(&bs)
         .unwrap_or_else(|| panic!("no dynamic bitset override fallback in:\n{probe}"));
     assert!(
         fallback
@@ -950,8 +955,15 @@ fn noncanonical_bitwise_method_does_not_gain_raw_number_truthiness() {
 fn erased_boolean_return_annotation_does_not_license_a_native_result() {
     let ir = emit(&guarded_boolean_site_module(false), false);
     let probe = function_body(&ir, "__probeBoolean(");
+    // The guard has no compiled arm the receiver can take (constant-false
+    // holder test), so the miss is the unproven method site's by-name call,
+    // not the by-id dispatcher; its result must still reach js_is_truthy.
+    assert!(
+        !probe.contains("@js_native_call_method_by_id"),
+        "a guard with no compiled arm kept the by-id dispatcher as its miss:\n{probe}"
+    );
     let dynamic_call = probe
-        .find("@js_native_call_method_by_id")
+        .find("@js_method_call_slow(")
         .unwrap_or_else(|| panic!("no guarded method fallback in:\n{probe}"));
     let truthy = probe
         .rfind("@js_is_truthy(")
@@ -1834,6 +1846,22 @@ fn tower_route_refused_when_clone_deletes_one_field_site() {
 fn is_dynamic_method_fallback(line: &str) -> bool {
     line.contains("@js_native_call_method_by_id(")
         || line.contains("@js_native_call_method_by_id_learn(")
+}
+
+/// The join block of the unproven method site a guard with no compiled arm
+/// falls back to: `msite.merge` merges the probe's closure call and the
+/// by-name miss (`js_method_call_slow`). `None` when the function has no
+/// such miss or still calls the by-id dispatcher.
+fn unproven_method_site_join<'a>(
+    bs: &'a [(String, Vec<&'a str>)],
+) -> Option<&'a (String, Vec<&'a str>)> {
+    let lines = || bs.iter().flat_map(|(_, body)| body.iter());
+    if lines().any(|line| is_dynamic_method_fallback(line))
+        || !lines().any(|line| line.contains("@js_method_call_slow("))
+    {
+        return None;
+    }
+    bs.iter().find(|(label, _)| label.starts_with("msite.merge"))
 }
 
 fn polymorphic_array_site_module() -> Module {

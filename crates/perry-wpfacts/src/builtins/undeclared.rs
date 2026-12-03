@@ -70,9 +70,6 @@ pub fn realm_reads_store(m: &Model, t: Tok, key: Key) -> bool {
 /// stdio streams: node's console calls a replaced `process.stdout.write`).
 /// A computed key may name any member.
 pub fn plain_namespace_own_store(m: &Model, t: Tok, key: Key) -> bool {
-    let Key::Named(a) = key else {
-        return false;
-    };
     let TokKind::Builtin(ns) = m.toks[t as usize] else {
         return false;
     };
@@ -91,8 +88,23 @@ pub fn plain_namespace_own_store(m: &Model, t: Tok, key: Key) -> bool {
     {
         return false;
     }
-    let name = &m.atoms[a as usize];
-    !members::realm_read_statics(ns).iter().any(|n| n == name)
+    // A computed key may spell `__proto__` ([[SetPrototypeOf]], not an own
+    // property), or a member the runtime reads by name.
+    if matches!(key, Key::Any(_)) && m.key_may_name_str(key, "__proto__") {
+        return false;
+    }
+    // A builtin module's namespace object: the members perry-runtime reads
+    // by name at run time (`RUNTIME_NAMESPACE_READS`, derived from its code,
+    // `*` for a key the extraction cannot name). A symbol, or any other key
+    // that can spell none of them, is read only by program code.
+    let module_reads = match ns {
+        BuiltinNs::Module(module) => members::namespace_runtime_reads(module),
+        _ => Vec::new(),
+    };
+    !members::realm_read_statics(ns)
+        .iter()
+        .chain(module_reads.iter())
+        .any(|n| *n == "*" || m.key_may_name_str(key, n))
 }
 
 /// R-GLOBAL-NAME: may a store under `key` on the global object `t` write a
@@ -136,6 +148,25 @@ pub fn global_store_escapes(m: &mut Model, t: Tok, key: Key) -> bool {
     // `process` and the host objects (`console`) keep E20, as their own
     // stores do (`plain_namespace_own_store`).
     ns_by_name(&name).is_some_and(|ns| ns == BuiltinNs::Process || members::is_host(ns))
+}
+
+/// PROCON3: is named key `a` of the global object `t` one only program code
+/// reads, so that an accessor the program installs there
+/// (`Object.defineProperty(globalThis, "WebSocket", { get, set })`) is the
+/// program's own accessor, run by the program's lookups of the holder
+/// (ECMA-262 10.1.8.1, 10.1.9.2; `Model::accessor_installed`)? Not a name
+/// perry-runtime reads at run time (`members::global_runtime_reads`), nor
+/// `process` or a host object (E20, `global_store_escapes`): the runtime's
+/// [[Get]] of those may run the getter. Not per unit: another unit's reads
+/// are not seen there.
+pub fn program_global_key(m: &Model, t: Tok, a: Atom) -> bool {
+    if m.unit_mode || !global_object(m, t) {
+        return false;
+    }
+    let name = m.atoms[a as usize].as_str();
+    name != crate::STAR_KEY
+        && !members::global_runtime_reads(name)
+        && !ns_by_name(name).is_some_and(|ns| ns == BuiltinNs::Process || members::is_host(ns))
 }
 
 /// Owner decision 2026-11-19: a key the realm declares on the global

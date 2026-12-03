@@ -32,6 +32,10 @@ pub(crate) const INTL_SLOTS: u32 = 29;
 /// A marked prototype's ChainDesc node (`layout_probe/chain_glue.rs`): the
 /// malloc address as a plain number word, so the tracer skips it.
 pub(crate) const CHAIN_NODE: u32 = 30;
+#[cfg(feature = "native-host-wasm")]
+pub(crate) const NATIVE_WASM_WRAPPER: u32 = 31;
+#[cfg(feature = "native-host-wasm")]
+pub(crate) const NATIVE_WASM_BUFFER_OWNER: u32 = 32;
 
 /// Words from a bag to its element zero. A bag is exact: this function is the
 /// only place that allocates or regrows one; the allocation records exactly

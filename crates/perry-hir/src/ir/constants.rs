@@ -265,7 +265,7 @@ thread_local! {
     /// the dynamic-dispatch check to look up `// @perry-allow-dynamic`
     /// line annotations adjacent to violation sites. Set once per
     /// `lower_module_full` invocation by the compiler driver.
-    static CURRENT_MODULE_SOURCE: std::cell::RefCell<Option<std::sync::Arc<String>>> =
+    static CURRENT_MODULE_SOURCE: std::cell::RefCell<Option<super::indexed_module_source::IndexedModuleSource>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -349,7 +349,9 @@ pub fn dynamic_stdlib_allowed_for_package(pkg: &str) -> bool {
 /// The dynamic-dispatch check reads this to look up site annotations
 /// without re-reading the file from disk.
 pub fn set_current_module_source(src: String) {
-    CURRENT_MODULE_SOURCE.with(|c| *c.borrow_mut() = Some(std::sync::Arc::new(src)));
+    CURRENT_MODULE_SOURCE.with(|c| {
+        *c.borrow_mut() = Some(super::indexed_module_source::IndexedModuleSource::new(src))
+    });
 }
 
 /// #503: clear the source-text thread-local.
@@ -413,7 +415,7 @@ pub fn current_module_source_range(lo: u32, hi: u32) -> Option<super::SourceText
         let start = lo.saturating_sub(1) as usize;
         let end = hi.saturating_sub(1) as usize;
         if start <= end && end <= src.len() {
-            super::SourceText::shared(std::sync::Arc::clone(src), start..end)
+            super::SourceText::shared(std::sync::Arc::clone(src.shared_source()), start..end)
         } else {
             None
         }
@@ -733,3 +735,11 @@ pub type InterfaceId = u32;
 
 /// Unique identifier for a type alias
 pub type TypeAliasId = u32;
+
+/// Exact original-source coordinates; absent source never fabricates an origin.
+pub fn current_module_function_location(
+    start: u32,
+    end: u32,
+) -> Option<super::FunctionSourceLocation> {
+    CURRENT_MODULE_SOURCE.with(|slot| slot.borrow().as_ref()?.location(start, end))
+}

@@ -64,6 +64,7 @@ fn ir_opts(debug_locations: bool, module_source: Option<&str>) -> CompileOptions
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         program_has_worker: false,
         program_has_thread_agents: false,
         needs_stdlib: false,
@@ -106,7 +107,7 @@ const SRC: &str = "let o;\no.foo;\n";
 fn module_with_nullish_read() -> Module {
     let mut m = Module::new("read.ts");
     m.init = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1,
             name: "o".to_string(),
@@ -190,7 +191,7 @@ fn imported_variable_read_preserves_class_tags_and_calls_the_live_getter_once() 
 fn emit_guarded_length_read() -> String {
     let mut module = Module::new("guarded_length_read.ts");
     module.init = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 11,
             name: "values".to_string(),
@@ -315,7 +316,7 @@ fn guarded_length_read_emits_array_subclass_scalar_ic() {
 fn typed_array_length_uses_property_semantics_after_define_property() {
     let mut module = Module::new("typed_array_length_descriptor.ts");
     module.init = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 20,
             name: "view".to_string(),
@@ -350,7 +351,7 @@ fn typed_array_length_uses_property_semantics_after_define_property() {
 fn typed_array_length_keeps_native_load_without_shape_barrier() {
     let mut module = Module::new("typed_array_length_fast.ts");
     module.init = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 21,
             name: "view".to_string(),
@@ -748,7 +749,7 @@ mod nested_namespace_members {
 fn module_reading(property: &str) -> Module {
     let mut m = Module::new("read.ts");
     m.init = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1,
             name: "o".to_string(),

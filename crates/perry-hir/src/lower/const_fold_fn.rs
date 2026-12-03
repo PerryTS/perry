@@ -195,6 +195,9 @@ pub(crate) fn try_const_fold_function_construct_kind(
     span: swc_common::Span,
     kind: super::fn_ctor_env::DynFnCtorKind,
 ) -> Result<Option<Expr>> {
+    if crate::eval_classifier::native_aot_only() {
+        return Ok(None);
+    }
     // A spread argument can't be expanded into a static param/body list.
     if args.iter().any(|a| a.spread.is_some()) {
         return Ok(None);
@@ -1145,6 +1148,9 @@ pub(crate) fn try_eval_function_call_fold(
     ctx: &mut LoweringContext,
     call: &ast::CallExpr,
 ) -> Result<Option<Expr>> {
+    if crate::eval_classifier::native_aot_only() {
+        return Ok(None);
+    }
     if let Some(expr) = try_indirect_eval_factory_call(ctx, call)? {
         return Ok(Some(expr));
     }
@@ -1282,6 +1288,9 @@ pub(crate) fn try_eval_function_member_call_fold(
     ctx: &mut LoweringContext,
     call: &ast::CallExpr,
 ) -> Result<Option<Expr>> {
+    if crate::eval_classifier::native_aot_only() {
+        return Ok(None);
+    }
     let ast::Callee::Expr(callee) = &call.callee else {
         return Ok(None);
     };

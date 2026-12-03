@@ -56,6 +56,7 @@ mod link_cache;
 mod linux_dylib_libs;
 mod linux_ui_libs;
 mod macos_libs;
+mod mobile_system_libs;
 mod native_features;
 mod pkg_config;
 mod platform_cmd;
@@ -367,6 +368,7 @@ mod native_package_selection_tests {
             backends: Vec::new(),
             swift_sources: Vec::new(),
             metal_sources: vec![PathBuf::from("shaders/default.metal")],
+            host_surface: None,
         }
     }
 

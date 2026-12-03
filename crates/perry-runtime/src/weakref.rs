@@ -28,6 +28,9 @@ mod read_barrier;
 pub(crate) mod storage;
 pub use operations::{js_weakmap_delete, js_weakmap_get, js_weakmap_has, js_weakmap_set};
 pub(crate) mod sliced;
+/// Weak holders (WeakRef, finalization record and registry) on a host heap.
+#[cfg(feature = "external-gc")]
+pub(crate) mod host_holders;
 #[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(test)]
@@ -98,6 +101,10 @@ pub(crate) fn weak_target_holders_allocated() -> bool {
 /// Register a freshly-allocated weak-target holder by its `ObjectHeader` user
 /// address (called at WeakRef / FinalizationRegistry allocation sites).
 fn weak_holder_register(holder: *const ObjectHeader) {
+    #[cfg(feature = "external-gc")]
+    if crate::gc::host_active() {
+        return;
+    }
     WEAK_HOLDERS.with(|holders| {
         holders.borrow_mut().insert(holder as usize);
     });
@@ -171,6 +178,12 @@ fn weakref_type_error(message: &str) -> ! {
 
 #[inline]
 pub(crate) fn is_valid_weak_target(value: f64) -> bool {
+    // A host that clears weak entries admits only keys its weak pass can
+    // classify: a host-owned cell or an immortal non-Symbol.for symbol.
+    #[cfg(feature = "external-gc")]
+    if crate::gc::host_weak_collections_enabled() {
+        return crate::gc::host_weak_key_is_valid(value.to_bits());
+    }
     // Every pointer identity is weakly holdable except a registered Symbol.
     // Class references need their registry proof only in the immediate lane.
     let bits = value.to_bits();
@@ -1418,11 +1431,23 @@ fn remove_finalization_record_from_registry(registry: f64, record: f64) -> bool 
 // `globalValue(() => new WeakMap())`) and dispatch .has/.get/.set/.delete/
 // .add through to these helpers. 0x27/0x28 are the next free slots after
 // CLASS_ID_BLOB (0x26). Issue #1757/#1758.
+/// Weak storage cells exist on a host heap only when the host clears them
+/// (version 3); refuse at construction rather than at the first entry.
+#[cfg(feature = "external-gc")]
+pub(crate) fn require_host_weak_collections() {
+    assert!(
+        !crate::gc::host_active() || crate::gc::host_weak_collections_enabled(),
+        "external-GC foundation: weak semantics require a host weak/ephemeron adapter"
+    );
+}
+
 pub const CLASS_ID_WEAKMAP: u32 = 0xFFFF_0027;
 pub const CLASS_ID_WEAKSET: u32 = 0xFFFF_0028;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_weakmap_new() -> *mut ObjectHeader {
+    #[cfg(feature = "external-gc")]
+    require_host_weak_collections();
     crate::object::object_alloc_branded(CLASS_ID_WEAKMAP)
 }
 
@@ -1539,6 +1564,8 @@ fn throw_invalid_weakset_value() -> ! {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_weakset_new() -> *mut ObjectHeader {
+    #[cfg(feature = "external-gc")]
+    require_host_weak_collections();
     crate::object::object_alloc_branded(CLASS_ID_WEAKSET)
 }
 

@@ -573,7 +573,7 @@ mod by_name_method_closure_tests {
             params: Vec::new(),
             return_type: Type::Any,
             body: vec![
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 5,
                     name: "base".to_string(),

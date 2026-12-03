@@ -21,9 +21,40 @@ impl Model {
     /// method call `call` on object `t` under `key`: it calls what [[Get]]
     /// of the key on `t` reads, with `t` as `this`.
     pub(crate) fn call_read_member(&mut self, t: Tok, key: Key, call: CallId) {
-        let callee = self.node_l("builtin-function-read");
-        self.load_from(t, t, key, callee);
+        let callee = self.member_value(t, key);
         self.bind_via(callee, call, t);
+    }
+
+    /// GETV1: the node of what [[Get]] of `key` on `t` reads with `t` as
+    /// the receiver (7.3.2 GetV, 10.1.8 OrdinaryGet): one per (token,
+    /// key), shared by every call that reads it (the value depends on
+    /// neither the call nor its run; `bind_via` binds each call's own
+    /// `this` and result to it). A node per call held the same set once
+    /// per method call site and receiver.
+    /// F3: the receiver node `label` of a native body for `call`, one per
+    /// (call, body), and whether this run made it. A body that only loads
+    /// from its receiver (`Object.prototype.toString`'s `@@toStringTag`
+    /// read, 20.1.3.6 step 15) makes its loads once on that node; each
+    /// receiver token the call runs with is added to it (the split
+    /// `bind_via` makes for program functions: one body per call, the
+    /// receivers flowing in), instead of fresh nodes per receiver.
+    pub(crate) fn native_recv(&mut self, call: CallId, label: &'static str) -> (NodeId, bool) {
+        if let Some(&n) = self.native_recvs.get(&(call, label)) {
+            return (n, false);
+        }
+        let n = self.node_l(label);
+        self.native_recvs.insert((call, label), n);
+        (n, true)
+    }
+
+    pub(crate) fn member_value(&mut self, t: Tok, key: Key) -> NodeId {
+        if let Some(&n) = self.member_values.get(&(t, key)) {
+            return n;
+        }
+        let n = self.node_l("builtin-function-read");
+        self.member_values.insert((t, key), n);
+        self.load_from(t, t, key, n);
+        n
     }
 
     /// dst ⊇ value of `key` read on object `t` (receiver `origin`).
@@ -34,6 +65,7 @@ impl Model {
         )) {
             return;
         }
+        self.symbol_access(origin, t, key, ChainAct::Load(dst, self.thrown));
         self.mark_use(t, crate::model::MARK_READ);
         // A class private field on an object this unit does not own: what
         // the class's code stored (`private_field`).
@@ -157,6 +189,15 @@ impl Model {
             if self.is_constructor_key(key) {
                 let f = self.tok(TokKind::Builtin(BuiltinNs::Function));
                 self.add_tok(dst, f);
+                // ⊤ may be a native small handle (a registered native's
+                // result: `readline.createInterface`, a server). Its
+                // `constructor` read is the handle readers' (perry-runtime
+                // ic_miss.rs, get_field_by_name_tail.rs,
+                // http_handle_prototype.rs `constructor_or_stub`): the
+                // registered constructor or dispatcher value, else the
+                // realm's one empty stub object (`null_stub_value`).
+                let stub = builtins::unresolved_namespace(self);
+                self.add_tok(dst, stub);
             }
             return;
         }
@@ -543,6 +584,14 @@ impl Model {
     /// may be defined under walk the chain per receiver; computed keys
     /// visit, through the prototype closure, only holders with accessors.
     pub(crate) fn accessor_walk(&mut self, origin: Tok, t: Tok, key: Key, act: ChainAct) {
+        self.symbol_access(origin, t, key, act);
+        if !self.symbol_descriptors.is_empty() {
+            if let Key::Named(a) = key {
+                if !self.accessor_atoms.contains(&a) && self.overlaps_global_symbol(key) {
+                    self.add_accessor_atom(a);
+                }
+            }
+        }
         // A computed key keeps its shape: a [[Get]]/[[Set]] of key P runs
         // only an accessor defined under P (ECMA-262 10.1.8.1 OrdinaryGet,
         // 10.1.9.2 OrdinarySetWithOwnDescriptor), so on a holder the shape

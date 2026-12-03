@@ -548,3 +548,129 @@ fn collect_inline_invoked_static_blocks(
     }
     out
 }
+
+#[cfg(test)]
+mod static_block_scheduling_tests {
+    use super::collect_inline_invoked_static_blocks;
+
+    #[test]
+    fn lazy_initializer_class_expression_static_block_is_inline() {
+        let source = r#"
+            var o82, ba7;
+            var init_chunk = __esm({
+              "chunk.js"() {
+                o82 = (value, name) => value;
+                ba7 = class {
+                    static { o82(this, "BaseRegExpVisitor"); }
+                };
+                return ba7;
+              }
+            });
+        "#;
+        let parsed = perry_parser::parse_typescript(source, "lazy-chunk.ts")
+            .expect("lazy chunk parses");
+        let hir = perry_hir::lower_module(&parsed, "lazy-chunk", "lazy-chunk.ts")
+            .expect("lazy chunk lowers");
+        let class = hir
+            .classes
+            .iter()
+            .find(|class| {
+                class
+                    .static_methods
+                    .iter()
+                    .any(|method| method.name.starts_with("__perry_static_init_"))
+            })
+            .expect("assigned anonymous class has a static-block method");
+        let method = class
+            .static_methods
+            .iter()
+            .find(|method| method.name.starts_with("__perry_static_init_"))
+            .expect("static block has a synthetic method");
+        let inline = collect_inline_invoked_static_blocks(&hir);
+        assert!(
+            inline.contains(&(class.name.clone(), method.name.clone())),
+            "a class-expression block must be scheduled at the class's lazy evaluation point, not the package-init fallback; found {inline:?}"
+        );
+    }
+
+    #[test]
+    fn lazy_initializer_direct_new_class_static_block_is_inline() {
+        let source = r#"
+            var o82, ba7, Ca7;
+            var init_chunk = __esm({
+              "chunk.js"() {
+                o82 = (value, name) => value;
+                ba7 = class {};
+                Ca7 = new class extends ba7 {
+                    static { o82(this, "TerminalRegExpVisitor"); }
+                };
+                return Ca7;
+              }
+            });
+        "#;
+        let parsed = perry_parser::parse_typescript(source, "lazy-new-class.ts")
+            .expect("lazy class parses");
+        let hir = perry_hir::lower_module(&parsed, "lazy-new-class", "lazy-new-class.ts")
+            .expect("lazy class lowers");
+        let class = hir
+            .classes
+            .iter()
+            .find(|class| {
+                class.static_methods.iter().any(|method| {
+                    method.name == "__perry_static_init_0"
+                        && format!("{:?}", method.body).contains("TerminalRegExpVisitor")
+                })
+            })
+            .expect("directly constructed class has a static-block method");
+        let inline = collect_inline_invoked_static_blocks(&hir);
+        assert!(
+            inline.contains(&(class.name.clone(), "__perry_static_init_0".to_string())),
+            "the static block must run during lazy class evaluation, not the package-init fallback"
+        );
+    }
+
+    #[test]
+    fn lazy_initializer_new_base_class_with_constructor_static_block_is_inline() {
+        // Same lazy-chunk shape without heritage and with an explicit
+        // constructor plus a static field: every in-place `new class { ... }`
+        // with static initializers must keep its blocks at the evaluation site.
+        let source = r#"
+            var o82, Sa7;
+            var init_chunk = __esm({
+              "chunk.js"() {
+                o82 = (value, name) => value;
+                Sa7 = new class {
+                    static tag = o82(this, "Tagged");
+                    static { o82(this, "PlainRegExpVisitor"); }
+                    constructor(seed) { this.seed = seed; }
+                }(1);
+                return Sa7;
+              }
+            });
+        "#;
+        let parsed = perry_parser::parse_typescript(source, "lazy-new-base.ts")
+            .expect("lazy class parses");
+        let hir = perry_hir::lower_module(&parsed, "lazy-new-base", "lazy-new-base.ts")
+            .expect("lazy class lowers");
+        let class = hir
+            .classes
+            .iter()
+            .find(|class| {
+                class.static_methods.iter().any(|method| {
+                    method.name.starts_with("__perry_static_init_")
+                        && format!("{:?}", method.body).contains("PlainRegExpVisitor")
+                })
+            })
+            .expect("constructed class has a static-block method");
+        let method = class
+            .static_methods
+            .iter()
+            .find(|method| method.name.starts_with("__perry_static_init_"))
+            .expect("static block has a synthetic method");
+        let inline = collect_inline_invoked_static_blocks(&hir);
+        assert!(
+            inline.contains(&(class.name.clone(), method.name.clone())),
+            "a constructed base class's static block must not fall back to package init; found {inline:?}"
+        );
+    }
+}

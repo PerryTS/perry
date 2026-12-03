@@ -317,6 +317,40 @@ pub(crate) fn atom(
     Some(name)
 }
 
+/// A separate record keeps the program's colour when the linker chooses
+/// the runtime's atom definition for a declared global or prototype key.
+/// Both records refer to the same spelling. The seed colours its canonical
+/// atom, and `@llvm.used` keeps the record through section collection.
+fn colour_record(llmod: &mut LlModule, strings: &mut StringPool, key: &str) {
+    let Some((bit, slot)) = COLOURS.with(|c| c.borrow().get(key).copied()) else {
+        return;
+    };
+    let idx = strings.intern(key);
+    let entry = strings.entry(idx);
+    if entry.is_wtf8 || entry.byte_len == 0 {
+        return;
+    }
+    let image = crate::codegen::string_pool_image_pointer(entry);
+    let spelling: String = key.bytes().map(|b| format!("{b:02x}")).collect();
+    let name = format!("perry_colour_atom_{spelling}");
+    let sect = section(
+        &llmod.target_triple,
+        "perry_atoms",
+        "__DATA,__perry_atoms",
+        ".perryatm$m",
+    );
+    let atom_storage = atom_storage(&llmod.target_triple);
+    llmod.add_coalesced_global(&name, format!(
+        "@{name} = weak_odr {atom_storage} {ATOM_TY} {{ i64 {}, ptr {image}, i8 {}, [3 x i8] [i8 1, i8 0, i8 0], i32 {} }}, section \"{sect}\", align 8",
+        fnv1a(key.as_bytes()) as i64,
+        crate::runtime_abi::ATOM_KIND_STRING,
+        bit | (slot << 8)
+    ));
+    // No code names the record: without a use the link collects it with
+    // its section (ELF `-z start-stop-gc`).
+    llmod.add_used_global(&name);
+}
+
 /// The static atom global of a symbol key of a carried prototype layout
 /// (emitting it once per module) and its index hash: a well-known symbol
 /// (`ATOM_KIND_WELL_KNOWN_SYMBOL`, its number) or a registered one
@@ -883,6 +917,11 @@ pub(crate) fn emit_module_layouts(
     if is_entry_module {
         for key in layouts.colored.keys() {
             let _ = atom(llmod, strings, &mut atoms, key);
+            if perry_abi::realm_global_position(key).is_some()
+                || perry_abi::realm_own_member_slot(key).is_some()
+            {
+                colour_record(llmod, strings, key);
+            }
         }
     }
     let sect = section(

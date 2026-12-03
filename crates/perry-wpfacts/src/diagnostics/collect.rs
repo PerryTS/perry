@@ -463,6 +463,7 @@ pub(crate) fn collect(g: &Gen) -> Vec<String> {
                             | BuiltinNs::Stdout
                             | BuiltinNs::Stderr
                             | BuiltinNs::Stdin
+                            | BuiltinNs::ReadlineStdinHandle
                             | BuiltinNs::GlobalThis
                             | BuiltinNs::Process
                             | BuiltinNs::Other

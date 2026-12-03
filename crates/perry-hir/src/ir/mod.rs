@@ -9,6 +9,13 @@
 //! re-exported here with explicit names — `use perry_hir::ir::*;` and
 //! `use perry_hir::ir::Foo;` continue to work unchanged.
 
+mod function_source_location;
+mod indexed_module_source;
+pub use function_source_location::FunctionSourceLocation;
+mod native_function_source;
+pub use native_function_source::{
+    NativeFunctionDerivation, NativeFunctionSource, NativeFunctionTransform,
+};
 mod constants;
 mod decl;
 mod expr;
@@ -23,19 +30,20 @@ mod widget;
 pub use constants::{
     clear_allow_dynamic_stdlib_packages, clear_compile_packages_override,
     clear_current_module_source, clear_env_defines, clear_precompile_state,
-    current_module_has_allow_dynamic_at, current_module_line_at,
+    current_module_function_location, current_module_has_allow_dynamic_at, current_module_line_at,
     current_module_source_mentions_global_this, current_module_source_range,
-    current_module_source_slice, determine_module_kind, dynamic_stdlib_allowed_for_package,
-    env_define_lookup, is_compile_package_override, is_native_module,
-    is_native_module_with_externals, is_node_builtin_module, package_name_for_source_path,
-    precompile_capture_enabled, precompile_result_at, refuse_dynamic_stdlib_dispatch_enabled,
-    requires_stdlib, set_allow_dynamic_stdlib_packages, set_compile_packages_override,
-    set_current_module_source, set_env_defines, set_precompile_capture, set_precompile_results,
-    set_refuse_dynamic_stdlib_dispatch, typed_array_kind_for_name, ClassId, EnumId, EnvDefine,
-    InterfaceId, ModuleInitKind, ModuleKind, PosixCredentialKind, TypeAliasId, NATIVE_MODULES,
-    NODE_BUILTIN_MODULES, TYPED_ARRAY_KIND_BIGINT64, TYPED_ARRAY_KIND_BIGUINT64,
-    TYPED_ARRAY_KIND_FLOAT16, TYPED_ARRAY_KIND_FLOAT32, TYPED_ARRAY_KIND_FLOAT64,
-    TYPED_ARRAY_KIND_INT16, TYPED_ARRAY_KIND_INT32, TYPED_ARRAY_KIND_INT8, TYPED_ARRAY_KIND_UINT16,
+    current_module_source_slice, determine_module_kind,
+    dynamic_stdlib_allowed_for_package, env_define_lookup, is_compile_package_override,
+    is_native_module, is_native_module_with_externals, is_node_builtin_module,
+    package_name_for_source_path, precompile_capture_enabled, precompile_result_at,
+    refuse_dynamic_stdlib_dispatch_enabled, requires_stdlib, set_allow_dynamic_stdlib_packages,
+    set_compile_packages_override, set_current_module_source, set_env_defines,
+    set_precompile_capture, set_precompile_results, set_refuse_dynamic_stdlib_dispatch,
+    typed_array_kind_for_name, ClassId, EnumId, EnvDefine, InterfaceId, ModuleInitKind, ModuleKind,
+    PosixCredentialKind, TypeAliasId, NATIVE_MODULES, NODE_BUILTIN_MODULES,
+    TYPED_ARRAY_KIND_BIGINT64, TYPED_ARRAY_KIND_BIGUINT64, TYPED_ARRAY_KIND_FLOAT16,
+    TYPED_ARRAY_KIND_FLOAT32, TYPED_ARRAY_KIND_FLOAT64, TYPED_ARRAY_KIND_INT16,
+    TYPED_ARRAY_KIND_INT32, TYPED_ARRAY_KIND_INT8, TYPED_ARRAY_KIND_UINT16,
     TYPED_ARRAY_KIND_UINT32, TYPED_ARRAY_KIND_UINT8, TYPED_ARRAY_KIND_UINT8_CLAMPED,
 };
 pub use constants::{is_bare_prefix_only_builtin, is_native_module_specifier};
@@ -47,7 +55,8 @@ pub use constants::{
 
 // ---- module.rs ----
 pub use module::{
-    program_is_cjs_closed, ClassFamilySyntax, FunctionSourceMetadata, LocalSourceSpan, Module,
+    program_is_cjs_closed, BrowserCodeType, ClassFamilySyntax, FunctionSourceMetadata,
+    LocalSourceSpan, Module, NativeModuleFacts,
 };
 pub use source_text::SourceText;
 

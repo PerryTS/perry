@@ -164,6 +164,12 @@ const CLASSIFIED: &[(&str, &str, usize, &str)] = &[
         1,
         "BufferHeader",
     ),
+    (
+        "buffer/store/layout.rs",
+        "cell.header.capacity = capacity;",
+        1,
+        "BufferHeader",
+    ),
 ];
 
 /// Does `code` (a line without its `//` comment) assign a `capacity` field?

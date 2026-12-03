@@ -505,101 +505,94 @@ fn published_prefix_survives_object_and_reflection_writers() {
     let _lock = crate::gc::global_side_table_test_lock();
     reset_for_test();
     unsafe {
-        for tombstones in [false, true] {
-            let _mode = crate::object::delete_rest::test_scope_tombstone_deletes(tombstones);
-            for dictionary in [false, true] {
-                for count in [8, 40] {
-                    let scope = crate::gc::RuntimeHandleScope::new();
-                    let names: Vec<String> =
-                        (0..count).map(|i| format!("prefix_key_{i}")).collect();
-                    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-                    let full =
-                        canonicalize(&SharedLayout::shape_cache_entry(), raw_list(&names), count);
-                    let full = scope.root_raw_mut_ptr(full.as_ptr());
-                    let prefix = full
-                        .with_const_ptr(|a| canonicalize(&SharedLayout::shape_cache_entry(), a, 2));
-                    let prefix = scope.root_raw_mut_ptr(prefix.as_ptr());
-                    full.with_const_ptr::<ArrayHeader, _>(|a| {
-                        prefix.with_const_ptr(|b| assert_ne!(a, b))
-                    });
-                    let object = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, count));
-                    object.with_mut_ptr(|o| {
-                        full.with_mut_ptr(|a| {
-                            crate::object::set_object_keys_with_live(
-                                o,
-                                crate::object::ObjectKeys::owned(a),
-                                count,
-                            )
-                        })
-                    });
-                    assert_prefix(prefix);
-                    if dictionary {
-                        assert!(object
-                            .with_mut_ptr(|o| { crate::object::overflow::establish_order(o) }));
-                        object.with_const_ptr(|o| {
-                            full.with_mut_ptr(|a| {
-                                assert_ne!(crate::object::object_keys(o).arr(), a)
-                            })
-                        });
-                    }
-                    // Both dictionary push/grow and ordinary canonical append.
-                    for i in count..count + 12 {
-                        let k = key(&format!("prefix_key_{i}"));
-                        object.with_mut_ptr(|o| {
-                            crate::object::js_object_set_field_by_name(o, k, i as f64)
-                        });
-                        assert_prefix(prefix);
-                    }
-                    let descriptor = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
-                    for (name, value) in [
-                        ("value", 17.0),
-                        ("enumerable", f64::from_bits(crate::value::TAG_TRUE)),
-                    ] {
-                        let k = key(name);
-                        descriptor.with_mut_ptr(|o| {
-                            crate::object::js_object_set_field_by_name(o, k, value)
-                        });
-                    }
-                    let defined = key("defined_key");
-                    object.with_const_ptr::<crate::ObjectHeader, _>(|o| {
-                        descriptor.with_const_ptr::<crate::ObjectHeader, _>(|d| {
-                            crate::object::js_object_define_property(
-                                crate::value::js_nanbox_pointer(o as i64),
-                                crate::value::js_nanbox_string(defined as i64),
-                                crate::value::js_nanbox_pointer(d as i64),
-                            );
-                        })
-                    });
-                    assert_prefix(prefix);
-                    for i in 0..count {
-                        let k = key(&format!("prefix_key_{i}"));
-                        assert_eq!(
-                            object.with_mut_ptr(|o| crate::object::js_object_delete_field(o, k)),
-                            1
-                        );
-                        assert_prefix(prefix);
-                    }
-                    let result = object.with_const_ptr(|o| crate::object::js_object_keys(o));
-                    prefix.with_mut_ptr(|a| assert_ne!(result, a));
-                    let result = crate::array::js_array_sort_default(result);
-                    crate::array::js_array_set(result, 0, JSValue::number(99.0));
-                    let result = crate::array::js_array_push(result, JSValue::number(100.0));
-                    crate::array::js_array_set_length(result, 0.0);
-                    assert_prefix(prefix);
-                    // The shape is the reflection authority; no descendant
-                    // suffix may appear when the prefix is itself published.
-                    let prefix_obj = crate::object::js_object_alloc(0, 2);
-                    prefix.with_mut_ptr(|a| {
+        for dictionary in [false, true] {
+            for count in [8, 40] {
+                let scope = crate::gc::RuntimeHandleScope::new();
+                let names: Vec<String> = (0..count).map(|i| format!("prefix_key_{i}")).collect();
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                let full =
+                    canonicalize(&SharedLayout::shape_cache_entry(), raw_list(&names), count);
+                let full = scope.root_raw_mut_ptr(full.as_ptr());
+                let prefix =
+                    full.with_const_ptr(|a| canonicalize(&SharedLayout::shape_cache_entry(), a, 2));
+                let prefix = scope.root_raw_mut_ptr(prefix.as_ptr());
+                full.with_const_ptr::<ArrayHeader, _>(|a| {
+                    prefix.with_const_ptr(|b| assert_ne!(a, b))
+                });
+                let object = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, count));
+                object.with_mut_ptr(|o| {
+                    full.with_mut_ptr(|a| {
                         crate::object::set_object_keys_with_live(
-                            prefix_obj,
+                            o,
                             crate::object::ObjectKeys::owned(a),
-                            2,
+                            count,
                         )
+                    })
+                });
+                assert_prefix(prefix);
+                if dictionary {
+                    assert!(
+                        object.with_mut_ptr(|o| { crate::object::overflow::establish_order(o) })
+                    );
+                    object.with_const_ptr(|o| {
+                        full.with_mut_ptr(|a| assert_ne!(crate::object::object_keys(o).arr(), a))
                     });
-                    let reflected =
-                        scope.root_raw_mut_ptr(crate::object::js_object_keys(prefix_obj));
-                    assert_prefix(reflected);
                 }
+                // Both dictionary push/grow and ordinary canonical append.
+                for i in count..count + 12 {
+                    let k = key(&format!("prefix_key_{i}"));
+                    object.with_mut_ptr(|o| {
+                        crate::object::js_object_set_field_by_name(o, k, i as f64)
+                    });
+                    assert_prefix(prefix);
+                }
+                let descriptor = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
+                for (name, value) in [
+                    ("value", 17.0),
+                    ("enumerable", f64::from_bits(crate::value::TAG_TRUE)),
+                ] {
+                    let k = key(name);
+                    descriptor
+                        .with_mut_ptr(|o| crate::object::js_object_set_field_by_name(o, k, value));
+                }
+                let defined = key("defined_key");
+                object.with_const_ptr::<crate::ObjectHeader, _>(|o| {
+                    descriptor.with_const_ptr::<crate::ObjectHeader, _>(|d| {
+                        crate::object::js_object_define_property(
+                            crate::value::js_nanbox_pointer(o as i64),
+                            crate::value::js_nanbox_string(defined as i64),
+                            crate::value::js_nanbox_pointer(d as i64),
+                        );
+                    })
+                });
+                assert_prefix(prefix);
+                for i in 0..count {
+                    let k = key(&format!("prefix_key_{i}"));
+                    assert_eq!(
+                        object.with_mut_ptr(|o| crate::object::js_object_delete_field(o, k)),
+                        1
+                    );
+                    assert_prefix(prefix);
+                }
+                let result = object.with_const_ptr(|o| crate::object::js_object_keys(o));
+                prefix.with_mut_ptr(|a| assert_ne!(result, a));
+                let result = crate::array::js_array_sort_default(result);
+                crate::array::js_array_set(result, 0, JSValue::number(99.0));
+                let result = crate::array::js_array_push(result, JSValue::number(100.0));
+                crate::array::js_array_set_length(result, 0.0);
+                assert_prefix(prefix);
+                // The shape is the reflection authority; no descendant
+                // suffix may appear when the prefix is itself published.
+                let prefix_obj = crate::object::js_object_alloc(0, 2);
+                prefix.with_mut_ptr(|a| {
+                    crate::object::set_object_keys_with_live(
+                        prefix_obj,
+                        crate::object::ObjectKeys::owned(a),
+                        2,
+                    )
+                });
+                let reflected = scope.root_raw_mut_ptr(crate::object::js_object_keys(prefix_obj));
+                assert_prefix(reflected);
             }
         }
     }

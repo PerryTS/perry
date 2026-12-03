@@ -57,6 +57,29 @@ fn infos() -> (usize, usize) {
     )
 }
 
+extern "C" fn entry_c(
+    _: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    3.0
+}
+
+extern "C" fn entry_d(
+    _: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    4.0
+}
+
+/// Method infos of a staticlib (or `PERRY_CONSTFN_SHAPE=0`) image: entry-
+/// backed bodies without `FN_PERMANENT_IMAGE`, so no ConstFn lane names them.
+fn non_permanent_infos() -> (usize, usize) {
+    (
+        crate::fn_info!(entry_c, 0) as *const crate::closure::JsFunctionInfo as usize,
+        crate::fn_info!(entry_d, 0) as *const crate::closure::JsFunctionInfo as usize,
+    )
+}
+
 fn born_final_builds() -> u32 {
     super::decl_prototype_birth::BORN_FINAL_BUILDS.with(std::cell::Cell::get)
 }
@@ -492,5 +515,126 @@ fn a_refused_static_request_keeps_the_general_born_final_shape() {
             crate::object::shapes::PROTO_ID_NULL
         );
         assert_eq!(slot(obj, 0), class_constructor_ref_value(cid).to_bits());
+    }
+}
+
+#[test]
+fn a_prototype_of_non_permanent_bodies_is_born_final_without_lanes() {
+    let born = 0x6E92;
+    register(born, b"NonPermanent");
+    let (c, d) = non_permanent_infos();
+    unsafe {
+        register_method(born, b"a", Some(c));
+        register_method(born, b"b", Some(d));
+    }
+    let before = born_final_builds();
+    let proto = object_of(class_decl_prototype_value(born));
+    assert_eq!(
+        born_final_builds(),
+        before + 1,
+        "a body without a permanent image is still born final"
+    );
+    unsafe {
+        let d = crate::object::shapes::object_shape_descriptor(proto).expect("shaped");
+        assert_eq!(d.logical_key_count, 3);
+        assert_eq!(d.hole_count, 0);
+        let keys = d.keys_view();
+        for (pos, name) in [b"constructor".as_slice(), b"a", b"b"].iter().enumerate() {
+            assert!(
+                crate::string::js_string_key_matches_bytes(keys.get(pos as u32), name),
+                "key {pos} in ClassBody order"
+            );
+            assert_eq!(
+                crate::object::key_attrs::keys_entry(
+                    d.keys as usize as *const crate::ArrayHeader,
+                    pos as u32
+                ),
+                crate::object::key_attrs::ENTRY_NON_ENUMERABLE,
+                "key {pos} is {{ writable, !enumerable, configurable }}"
+            );
+        }
+        let record = crate::object::shapes::shape_record_for_word(
+            crate::object::shapes::object_shape_stamp(proto),
+        )
+        .expect("record");
+        for i in 0..3 {
+            assert_eq!(record.constfn_info(i), None, "slot {i} has no lane");
+        }
+        assert_eq!(
+            slot(proto, 1),
+            crate::object::class_prototype_method_value_for_name(born, "a").to_bits()
+        );
+        assert_eq!(
+            slot(proto, 2),
+            crate::object::class_prototype_method_value_for_name(born, "b").to_bits()
+        );
+        assert_eq!(
+            crate::object::shapes::object_prototype_word(proto),
+            crate::object::object_prototype_intrinsic_bits().expect("Object.prototype")
+        );
+    }
+}
+
+#[test]
+fn a_static_request_is_dropped_for_a_body_without_a_lane() {
+    crate::gc::initialize_runtime_fixture();
+    let _lock = crate::gc::global_side_table_test_lock();
+    use crate::object::shapes;
+    let cid = 0x6e94;
+    register(cid, b"RequestNoLane");
+    let (c, _) = non_permanent_infos();
+    // The declaration names the members: one method `m` whose entry is a
+    // body without a permanent image.
+    let members: &'static [super::declarations::ClassMemberDecl] =
+        Box::leak(Box::new([super::declarations::ClassMemberDecl {
+            entry: c as *const u8,
+            ..super::declarations::ClassMemberDecl::native_method("m", method_body as *const u8, 0)
+        }]));
+    // The compiler's identity for this holder, seeded with other facts (as
+    // one naming a ConstFn lane on `m` would be).
+    let requested = ShapeId(shapes::SHAPE_ID_BASE + 1997);
+    shapes::shape_descriptor_ensure_with_holes(
+        std::ptr::null(),
+        0,
+        3,
+        (1u64 << 63) | u64::from(cid),
+        shapes::ShapeObjectKind::Ordinary,
+        0,
+        shapes::PROTO_ID_DEFAULT,
+        shapes::ReceiverFacts::NONE,
+        Some(requested),
+    )
+    .unwrap();
+    let declaration = Box::leak(Box::new(super::declarations::ClassDeclaration {
+        birth_shape: requested,
+        birth_layout_word: LayoutWord(crate::object::static_shapes::fixtures::fixture_word(
+            requested.0,
+        )),
+        ..super::declarations::ClassDeclaration::native(members)
+    }));
+    unsafe {
+        super::declarations::js_register_class_declaration(cid, declaration);
+    }
+    let canonical = super::global_object_prototype_bits().unwrap();
+    assert!(
+        super::decl_prototype_birth::static_parent_matches(cid, requested, canonical),
+        "the request itself is admitted"
+    );
+    let before = born_final_builds();
+    let proto = object_of(class_decl_prototype_value(cid));
+    assert_eq!(born_final_builds(), before + 1, "born final");
+    unsafe {
+        let record =
+            shapes::shape_record_for_word(shapes::object_shape_stamp(proto)).expect("record");
+        assert_ne!(
+            record.identity(),
+            requested,
+            "a slot without a lane never adopts the compiler's identity"
+        );
+        assert_eq!(record.constfn_info(1), None);
+        assert_eq!(
+            shapes::object_prototype_word(proto),
+            crate::object::object_prototype_intrinsic_bits().expect("Object.prototype")
+        );
     }
 }

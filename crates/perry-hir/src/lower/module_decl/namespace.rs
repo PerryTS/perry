@@ -204,7 +204,7 @@ fn namespace_object(
                     }
                     _ => Expr::Object(Vec::new()),
                 };
-                module.init.push(Stmt::Let {
+                module.init.push(Stmt::Let { lexical: false,
                     byte_offset,
                     id,
                     name: name.to_string(),
@@ -271,7 +271,7 @@ fn lower_namespace_block(
         }
         merged => {
             let id = ctx.define_local(alias.clone(), Type::Any);
-            module.init.push(Stmt::Let {
+            module.init.push(Stmt::Let { lexical: false,
                 byte_offset: ts_module.span.lo.0,
                 id,
                 name: alias.clone(),

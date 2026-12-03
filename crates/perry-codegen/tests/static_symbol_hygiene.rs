@@ -43,6 +43,7 @@ fn empty_opts() -> CompileOptions {
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         program_has_worker: false,
         program_has_thread_agents: false,
         needs_stdlib: false,
@@ -150,6 +151,12 @@ fn class_with_static(id: u32, value: f64) -> Class {
 
 fn duplicate_static_module() -> Module {
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: "marked_symbol_hygiene.ts".to_string(),
         imports: Vec::new(),
@@ -198,6 +205,12 @@ fn class_with_instance_and_static_method() -> Module {
     class.methods.push(instance_method(301, 1.0));
 
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: "static_instance_symbol_hygiene.ts".to_string(),
         imports: Vec::new(),

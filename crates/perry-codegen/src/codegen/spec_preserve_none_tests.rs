@@ -156,6 +156,7 @@ fn compile_ir_for(module: &Module, target: Option<&str>) -> String {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         target: target.map(str::to_string),
         ..Default::default()
     };
@@ -534,7 +535,7 @@ fn a_guarded_number_parameter_owns_no_root_in_the_clone() {
     let _pin = crate::codegen::helpers::NativeRootsPin::native();
     let mut module = recursive_module();
     module.init.clear();
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 30,
         name: "k".to_string(),

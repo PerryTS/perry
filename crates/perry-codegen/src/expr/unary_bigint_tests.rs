@@ -13,7 +13,7 @@ fn bigint_array_element_negation_uses_dynamic_numeric_dispatch() {
     let ir = ir_for(
         "bigint_array_element_negation",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: VALUES,
                 name: "values".to_string(),
@@ -24,7 +24,7 @@ fn bigint_array_element_negation_uses_dynamic_numeric_dispatch() {
                     None,
                 )),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: RESULT,
                 name: "result".to_string(),

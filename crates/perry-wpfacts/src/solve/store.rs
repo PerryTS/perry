@@ -236,6 +236,47 @@ impl Model {
         Some(self.key_nodes.get(&n).copied())
     }
 
+    /// DEF-KEY (`Cons::DefineKeyed`, `Cons::AccessorKeyed` on key node `n`,
+    /// operand `x`): `Object.defineProperty(o, k, d)` with `k` the key of the
+    /// for-in body being walked defines the one own property
+    /// ToPropertyKey(k) names (ECMA-262 20.1.2.4 steps 2-4 -> 7.3.8 ->
+    /// 10.1.6.3; 7.1.19: ToPropertyKey of a String is that String), and its
+    /// accessor descriptor's get / set are installed under that key. A
+    /// for-in run's one key (`key_nodes`), and a key that holds finitely
+    /// many String constants only (`const_str_keys`: a shared run's keys,
+    /// as `StoreKeyed` (FORIN1) and `DeleteKeyed` (DEL-KEY) take them),
+    /// name each key (`Some`), made as constants arrive, once each. Any
+    /// other key may name any key (`None`: E5 HARD on `o`, the accessors
+    /// under every key), once. The node only grows: the named defines made
+    /// before stay.
+    pub(in crate::solve) fn keyed_names(&mut self, n: NodeId, x: NodeId, kind: u8) -> Vec<Option<Atom>> {
+        if let Some(&a) = self.key_nodes.get(&n) {
+            return match self.keyed_done.insert((n, x, kind)) {
+                true => vec![Some(a)],
+                false => vec![],
+            };
+        }
+        let kn = &self.nodes[n as usize];
+        if kn.prim == 0 && kn.pts.is_empty() {
+            return vec![];
+        }
+        let named = self.const_str_keys(n).filter(|ks| {
+            ks.iter()
+                .all(|&a| !self.atom_is_mark(a) && self.atoms[a as usize] != crate::STAR_KEY)
+        });
+        match named {
+            Some(ks) => ks
+                .into_iter()
+                .filter(|&a| self.define_keyed.insert((n, x, a, kind)))
+                .map(Some)
+                .collect(),
+            None => match self.keyed_done.insert((n, x, kind)) {
+                true => vec![None],
+                false => vec![],
+            },
+        }
+    }
+
     /// DEL-KEY (`Cons::DeleteKeyed` on key node `n`): `delete o[k]` deletes
     /// the one own property ToPropertyKey(k) names (ECMA-262 13.5.1.2 ->
     /// 10.1.10 OrdinaryDelete). A for-in run's one key (`key_nodes`) and a
@@ -781,6 +822,11 @@ impl Model {
             };
             self.note_shared(SharedWrite::Store(s, k));
         }
+        if builtins::global_object(self, t) && !self.own_define_site(site) {
+            let origin = self.store_recv.unwrap_or(t);
+            let region = self.store_region.unwrap_or(self.thrown);
+            self.symbol_access(origin, t, key, ChainAct::Store(src, region));
+        }
         // GLOBK G2: a store on the global object under a String key the
         // solver cannot name (a nonzero key shape never names a symbol;
         // `Cons::StoreIndexed`) creates or replaces one string-named own
@@ -800,8 +846,8 @@ impl Model {
             if (shape != 0 || num_only)
                 && !theirs
                 && !self.unit_mode
-                && !self.global_any_off
                 && builtins::global_object(self, t)
+                && (!self.global_any_off || self.symbol_only_shape(shape))
                 && !self.key_names_known_str(key, "__proto__")
             {
                 let (ga, replay) = if num_only {
@@ -810,7 +856,11 @@ impl Model {
                     (builtins::global_any_field(self, shape), key)
                 };
                 self.edge(src, ga);
-                self.global_any_stores.push((t, replay, src, site));
+                // G2's native global lookup reads a String name. Its replay
+                // cannot consume a property whose key is always a Symbol.
+                if !self.symbol_only_shape(shape) {
+                    self.global_any_stores.push((t, replay, src, site));
+                }
                 return;
             }
         }
@@ -887,6 +937,24 @@ impl Model {
                 self.native_missing
                     .push((t, a, NativeMiss::Store(src, site)));
                 return;
+            }
+            // HOSTSURF §2.1: a [[Set]] on a host object whose declared chain
+            // finds an accessor with a declared setter runs that setter with
+            // the receiver as `this` (ECMA-262 10.1.9.2 step 7) and writes no
+            // own property. Until a native write may have replaced the
+            // accessor: then the store runs again on the ordinary path. A
+            // definition takes the ordinary path (as above).
+            // With no host-surface manifest `chain_setter` returns at once.
+            if !elem && !theirs && !define && !self.unit_mode {
+                let setter = crate::host::effects::chain_setter(self, t, &self.atoms[a as usize])
+                    .filter(|_| !builtins::native_written(self, t, a));
+                if let Some(e) = setter {
+                    let origin = self.store_recv.unwrap_or(t);
+                    self.with_b(|m| builtins::realm_setter_store(m, e, origin, a, src));
+                    self.native_missing
+                        .push((t, a, NativeMiss::Store(src, site)));
+                    return;
+                }
             }
         }
         // Native function values use ordinary fields below. Constructors

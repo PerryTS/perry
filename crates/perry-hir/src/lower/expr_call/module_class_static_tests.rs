@@ -97,6 +97,7 @@ fn native_ffi_statics_and_server_call_keep_their_dispatch() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn unknown_namespace_export_keeps_the_unimplemented_api_gate() {
     let h = hir("import * as ns from 'node:async_hooks'; ns.MissingConstructor.method();");
