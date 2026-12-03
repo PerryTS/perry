@@ -221,6 +221,10 @@ fn matches_glob_answers_like_minimatch() {
         (false, "aa", "!(!()*)@(!(+())?()*)", true),
         (false, "", "@(@(|)|a)", false),
         (false, "a", "@(@(|)|a)", true),
+        (false, "", "@(?(a)|b)", false),
+        (false, "a", "@(?(a)|b)", true),
+        (false, "c", "@(?(a)|b)c", true),
+        (false, "", "*(?(a)|b)", true),
     ] {
         let (subject_ptr, pattern_ptr) = (string_to_js(subject), string_to_js(pattern));
         let got = if win32 {

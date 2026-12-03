@@ -26,14 +26,15 @@ pub(crate) enum GlobError<E> {
     PatternTooLong,
     /// A segment's regular expression grew past `MAX_SOURCE` (each negative extglob
     /// repeats its continuation; Node fails such patterns with a SyntaxError from V8), or
-    /// brace groups nest past `MAX_BRACE_DEPTH` (Node overflows its stack on them).
+    /// brace or extglob groups nest past `MAX_NESTING` (Node overflows its stack on them).
     TooLarge,
 }
 
 const MAX_PATTERN_LENGTH: usize = 65536;
 const MAX_SOURCE: usize = 1 << 20;
-// Brace expansion recurses once per nesting level, so the depth bounds its stack.
-const MAX_BRACE_DEPTH: usize = 1000;
+// Brace expansion and extglob parsing recurse once per nesting level, so the depth
+// bounds their stack.
+const MAX_NESTING: usize = 1000;
 // brace-expansion's limits: at most 100000 expansions, 4000000 UTF-16 units in all.
 const EXPANSION_MAX: usize = 100_000;
 const EXPANSION_MAX_LENGTH: usize = 4_000_000;
@@ -91,15 +92,15 @@ pub(crate) fn matches<P, E>(
         win32,
     );
     let slashed = pattern.replace('\\', "/");
+    if nesting(&slashed, b'{', b'}') > MAX_NESTING || nesting(&slashed, b'(', b')') > MAX_NESTING {
+        return Err(GlobError::TooLarge);
+    }
     let expanded: Vec<String> = if has_brace_group(&slashed) {
         let escaped = slashed.replace('\0', ESC_NUL);
         let source = match escaped.strip_prefix("{}") {
             Some(rest) => format!("{ESC_OPEN}{ESC_CLOSE}{rest}"),
             None => escaped,
         };
-        if brace_depth(&source) > MAX_BRACE_DEPTH {
-            return Err(GlobError::TooLarge);
-        }
         expand_braces(&source, true)
             .iter()
             .map(|s| unescape_braces(s))
@@ -284,21 +285,26 @@ fn balanced_braces(s: &str) -> Option<Balanced<'_>> {
 }
 
 fn comma_parts(s: &str) -> Vec<String> {
-    if s.is_empty() {
-        return vec![String::new()];
-    }
-    let Some(m) = balanced_braces(s) else {
-        return s.split(',').map(str::to_string).collect();
+    let mut parts = vec![String::new()];
+    let push_split = |parts: &mut Vec<String>, text: &str| {
+        let mut pieces = text.split(',');
+        parts
+            .last_mut()
+            .unwrap()
+            .push_str(pieces.next().unwrap_or(""));
+        parts.extend(pieces.map(str::to_string));
     };
-    let mut p: Vec<String> = m.pre.split(',').map(str::to_string).collect();
-    p.last_mut().unwrap().push_str(&format!("{{{}}}", m.body));
-    let mut post = comma_parts(m.post);
-    if !m.post.is_empty() {
-        let first = post.remove(0);
-        p.last_mut().unwrap().push_str(&first);
-        p.extend(post);
+    let mut rest = s;
+    while let Some(m) = balanced_braces(rest) {
+        push_split(&mut parts, m.pre);
+        parts
+            .last_mut()
+            .unwrap()
+            .push_str(&format!("{{{}}}", m.body));
+        rest = m.post;
     }
-    p
+    push_split(&mut parts, rest);
+    parts
 }
 
 /// brace-expansion's sequence `x..y[..step]`, computed in JavaScript numbers as it is.
@@ -426,14 +432,15 @@ fn is_alpha_sequence(body: &str) -> bool {
 }
 
 /// brace-expansion's `expand_`.
-/// How deeply the balanced `{...}` pairs of `s` nest; an unmatched brace adds nothing.
-fn brace_depth(s: &str) -> usize {
+/// How deeply the balanced `open`/`close` pairs of `s` nest; an unmatched one adds
+/// nothing.
+fn nesting(s: &str, open_byte: u8, close_byte: u8) -> usize {
     let b = s.as_bytes();
     let (mut matched, mut open) = (vec![false; b.len()], Vec::new());
     for (i, &c) in b.iter().enumerate() {
-        if c == b'{' {
+        if c == open_byte {
             open.push(i);
-        } else if c == b'}' {
+        } else if c == close_byte {
             if let Some(j) = open.pop() {
                 matched[i] = true;
                 matched[j] = true;
@@ -443,7 +450,7 @@ fn brace_depth(s: &str) -> usize {
     let (mut depth, mut max) = (0usize, 0);
     for (i, &c) in b.iter().enumerate() {
         if matched[i] {
-            if c == b'{' {
+            if c == open_byte {
                 depth += 1;
                 max = max.max(depth);
             } else {
@@ -861,6 +868,10 @@ fn glob_source(
             }
             let open = open_parts.join("|");
             let first = parts.join("|");
+            // adoptionWithSpace: the outer group takes these arms and an empty one, which it
+            // drops as a whole-segment group.
+            let adopted_with_space =
+                whole && i == 0 && matches!((outer, c), (Some('@'), '?') | (Some('+'), '?' | '*'));
             if c == '!' {
                 let guard = if neg_guard { "(?!\\.)" } else { "" };
                 let usurped = place.lone && i == 0 && g.close == segment.len() - 1;
@@ -870,6 +881,8 @@ fn glob_source(
                     let negs = negs.join("|");
                     src.push_str(&format!("(?:(?!(?:{negs})$){guard}[^/]*?)"));
                 }
+            } else if adopted_with_space {
+                src.push_str(&format!("(?:{first})"));
             } else if (c == '+' || c == '*') && first != open {
                 let opt = if c == '*' { "?" } else { "" };
                 src.push_str(&format!("(?:(?:{first})(?:{open})*?){opt}"));

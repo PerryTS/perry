@@ -59,6 +59,9 @@ for (const [subject, pattern] of [
   ["aa", "!(!()*)@(!(+())?()*)"],
   ["", "@(@(|)|a)"],
   ["a", "@(@(|)|a)"],
+  ["", "@(?(a)|b)"],
+  ["c", "@(?(a)|b)c"],
+  ["", "*(?(a)|b)"],
 ] as const) {
   console.log(JSON.stringify(subject), JSON.stringify(pattern), path.posix.matchesGlob(subject, pattern));
 }
@@ -77,4 +80,15 @@ try {
   console.log("deep braces: matched");
 } catch {
   console.log("deep braces: threw");
+}
+// Node overflows its stack on both; Perry answers or throws, and either way the process
+// goes on.
+for (const [name, pattern] of [
+  ["deep extglobs", "@(".repeat(20000) + "a" + ")".repeat(20000)],
+  ["sibling braces", "{" + "{a},".repeat(12000) + "b}"],
+] as const) {
+  try {
+    path.posix.matchesGlob("a", pattern);
+  } catch {}
+  console.log(name, "survived");
 }
