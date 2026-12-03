@@ -48,7 +48,11 @@ impl<'a> Gen<'a> {
                     // init)`): a call of that static, whose declaration the
                     // solver runs.
                     let (owner, key) = perry_hir::folded_call::native_static_fold(module, method)?;
-                    crate::builtins::declared_static(&format!("{owner}.{key}")).map(|e| e.name)
+                    crate::builtins::declared_static(&format!("{owner}.{key}"))
+                        .map(|e| e.name)
+                        // A `Buffer` static the solver models by its token
+                        // (`builtins::BufferStatic`).
+                        .or_else(|| crate::builtins::buffer_folded_static(owner, key))
                 })
         })?;
         Some(self.m.tok(TokKind::BuiltinFn(Native::Member {

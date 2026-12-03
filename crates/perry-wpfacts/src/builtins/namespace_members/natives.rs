@@ -80,6 +80,22 @@ pub(crate) fn declared_present(m: &Model, t: Tok, a: Atom) -> bool {
                 && namespace_native(m, t, ns, n).is_some()
                 && !namespace_receiver_getter(m, t, n)
         }
+        // BUFCALL: a realm function's own declared function property (the
+        // declaration `<identity>.<key>`: `Buffer.from`, `URL.canParse`),
+        // which `native_own_load` answers. Its shape also lists what its
+        // chain holds (`Uint8Array.fromBase64` under `Buffer`, `Function`
+        // under `constructor`): not own, and not present here. An own one
+        // ends the lookup (ECMA-262 10.1.8.1 OrdinaryGet): never
+        // `undefined`, never the chain's member of the same name
+        // (`%TypedArray%.from` under `Buffer.from`).
+        TokKind::BuiltinFn(Native::Member { identity, .. }) => {
+            !n.starts_with("@@")
+                && n != "prototype"
+                && n != "constructor"
+                && m.native_property(t, n).and_then(|p| p.native).is_some_and(|v| {
+                    v.strip_prefix(identity).and_then(|r| r.strip_prefix('.')) == Some(n)
+                })
+        }
         _ => false,
     }
 }

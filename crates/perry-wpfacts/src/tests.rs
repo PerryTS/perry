@@ -1807,6 +1807,7 @@ mod fetch_body_readers;
 mod given_proto_census;
 mod given_proto_members;
 mod global_define_accessor;
+mod buffer_callee;
 mod global_define_navigator;
 mod global_define_value_call;
 mod global_self_store;
