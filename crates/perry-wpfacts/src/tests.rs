@@ -12,6 +12,7 @@ mod annexb_known_accessor;
 mod annexb_method_value;
 mod annexb_own_accessor;
 mod any_key_builtin_read;
+mod anykey_writes;
 mod args_beside_rest;
 mod arguments_instances;
 mod arguments_object;
