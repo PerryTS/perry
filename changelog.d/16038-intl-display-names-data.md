@@ -1,0 +1,1 @@
+- `Intl.DisplayNames.prototype.of` returns CLDR names (`United States` for `US`, `British English` for `en-GB`) for every type. The new `intl-display-names` runtime feature carries only those tables, and the compiler installs it when a program uses `Intl.DisplayNames` or keeps a dynamic-code site. Such a program grows by about 7 MB; other programs link none of it.
