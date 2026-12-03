@@ -1319,6 +1319,14 @@ fn namespace_any_read(m: &mut Model, t: Tok, key: Key) -> Option<NodeId> {
 
 /// `tok_load`'s rule for one destination.
 fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
+    // An internal slot (`effects::internal_atom`) is no property of a realm
+    // object: no declaration has it, so its realm read is nothing; the slot is
+    // an own field, read by `load_from` (as `family_load`).
+    if let Key::Named(a) = key {
+        if super::effects::is_internal_key(&m.atoms[a as usize]) {
+            return;
+        }
+    }
     // G2: a node module's export equal to a global a native reads by name
     // (`require("url").URL`: perry-runtime static_exports.rs:209 and the
     // others `NATIVE_READ_GLOBALS` lists) is the live global.
@@ -1555,6 +1563,7 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             _ if pn151_ruleb_load(m, t, key, name.as_deref(), dst) => {}
             // REALMVAL: every member the `require` declaration gives has a
             // value side (RealmManifest::validate) that an arm above reads.
+            _ if require_function_member(m, t, key, name.as_deref(), dst) => {}
             _ if !m.unit_mode => unreachable!(
                 "REALMVAL: require member `{}` has no modelled value",
                 name.as_deref().unwrap_or("[computed]")
@@ -2380,6 +2389,31 @@ fn pn151_ruleb_load(m: &mut Model, t: Tok, key: Key, name: Option<&str>, dst: No
 /// own String properties do not shadow the coercion and object-tag lookups. Resolve the
 /// protocol against that closure's declared prototype chain, and keep both
 /// own writes and prototype writes subscribed as the solve grows.
+/// Any other member of the `require` function (no realm entry, no native
+/// shape): the loader's require is a function object (perry-runtime
+/// `js_require` closure), so [[Get]] (ECMA-262 10.1.8.1) of a key it does
+/// not own reads its prototype %Function.prototype%: that chain's member,
+/// `undefined` where none has the key, the opaque member once written. A
+/// computed key reads the own members above it may spell and that chain.
+fn require_function_member(m: &mut Model, t: Tok, key: Key, name: Option<&str>, dst: NodeId) -> bool {
+    if m.unit_mode {
+        return false;
+    }
+    let Some(proto) = members::realm_entry("Function.prototype") else { return false };
+    match key {
+        Key::Named(a) => hostval_member(m, t, proto, a, name.expect("named"), true, dst),
+        Key::Any(_) => {
+            for n in ["cache", "extensions", "main", "resolve"] {
+                if m.key_may_name_str(key, n) {
+                    let a = m.atom(n);
+                    tok_read(m, t, Key::Named(a), dst);
+                }
+            }
+            hostval_load(m, t, "Function.prototype", key, None, dst)
+        }
+    }
+}
+
 fn require_coercion_member(m: &mut Model, t: Tok, key: Key, dst: NodeId) -> bool {
     let Key::Named(a) = key else { return false };
     if m.unit_mode {
