@@ -167,12 +167,14 @@ pub(crate) fn group_by(m: &mut Model, k: NodeId, group: NodeId, t: Tok) {
     m.edge(k, fa);
 }
 
+#[track_caller]
 fn node(m: &mut Model, call: CallId, what: &'static str) -> NodeId {
     let n = m.node_l(what);
     m.set_native_frame(n, m.call_run(call));
     n
 }
 
+#[track_caller]
 fn arg_or_undef(m: &mut Model, call: CallId, i: usize) -> NodeId {
     if let Some(a) = arg(m, call, i) {
         return a;

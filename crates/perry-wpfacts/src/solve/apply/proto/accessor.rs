@@ -52,7 +52,7 @@ impl Model {
                 let native = builtins::proto_native(self, op, Key::Named(a));
                 for &t in toks {
                     self.with_native(call, |m, call| {
-                        m.native_frame(call, native, |m| {
+                        m.native_frame(call, native, Some(t), |m| {
                             builtins::annexb_define(m, t, call, setter)
                         })
                     });
@@ -68,14 +68,14 @@ impl Model {
                 let native = builtins::proto_native(self, op, Key::Named(a));
                 for &t in toks {
                     self.with_native(call, |m, call| {
-                        m.native_frame(call, native, |m| {
+                        m.native_frame(call, native, Some(t), |m| {
                             builtins::annexb_lookup(m, Some(t), call, setter)
                         })
                     });
                 }
                 if prim & !(prim::NULL | prim::UNDEF) != 0 {
                     self.with_native(call, |m, call| {
-                        m.native_frame(call, native, |m| {
+                        m.native_frame(call, native, None, |m| {
                             builtins::annexb_lookup_prim(m, prim, call, setter)
                         })
                     });

@@ -1837,6 +1837,19 @@ pub struct FnJoined {
     pub any: Option<NodeId>,
 }
 
+/// NATIVE-RUN (CASCADE3): which model a widened builtin run is, for its
+/// shared nodes (`Model::native_site_key`): the builtin function or
+/// namespace dispatched at the call (`NO_RUN` when the run names none),
+/// and its receiver when that is a runtime object (`Object.prototype`, a
+/// builtin prototype or namespace; `NO_RUN` for any other receiver). Two
+/// models dispatched at one call never share a node: each attaches its
+/// own rules to its own nodes. A runtime object's run shares none with a
+/// program object's: an effect a model decides for one receiver (an exact
+/// key on a runtime object, CASCADE F2) is never applied to the other's
+/// values. Runtime objects are finitely many, so the nodes stay finite.
+pub type NativeRun = (Tok, Tok);
+pub const NO_RUN: Tok = u32::MAX;
+
 #[derive(Default)]
 pub struct Model {
     #[cfg(test)]
@@ -2983,12 +2996,16 @@ pub struct Model {
     pub cur_native_call: Option<CallId>,
     /// NATIVE-SITE: the builtin model run in progress past the work bound
     /// (`Model::with_native`): its call, and how many nodes it made so far
-    /// at each code position under `builtins/`.
-    pub native_site: Option<(CallId, FxHashMap<(&'static str, u32, u32), u32>)>,
+    /// at each (model run, code position under `builtins/`).
+    pub native_site: Option<(CallId, FxHashMap<(NativeRun, &'static str, u32, u32), u32>)>,
     /// NATIVE-SITE: the node the first widened run of a builtin model at a
-    /// call made at (code position, ordinal); the runs of later receivers
-    /// at the call make no node there, they join it.
-    pub native_site_nodes: FxHashMap<(CallId, &'static str, u32, u32, u32), NodeId>,
+    /// call made at (model run, code position, ordinal); the runs of later
+    /// receivers of the same model at the call make no node there, they
+    /// join it.
+    pub native_site_nodes: FxHashMap<(CallId, NativeRun, &'static str, u32, u32, u32), NodeId>,
+    /// The native calls being dispatched (`Model::native_frame`), innermost
+    /// last: (call, the builtin function or namespace run, its receiver).
+    pub native_callees: Vec<(CallId, Tok, Option<Tok>)>,
     /// The class objects unknown code can reach (escaped): a `Reflect.construct`
     /// whose target may be unknown constructs each of them (`Cons::ReflectNew` here).
     pub escaped_classes: NodeId,
