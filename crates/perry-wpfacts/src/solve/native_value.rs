@@ -114,6 +114,17 @@ impl Model {
             let n = self.import_hook_url;
             self.add_prim(n, prim::STR);
         }
+        // BUFCALL: a static of the realm's `Buffer` constructor called as a
+        // value (`Buffer.allocUnsafe(n)` on a global reference, `const B =
+        // Buffer; B.alloc(n)`): the model of the HIR's by-name fold. No
+        // static reads `this`: the receiver is handed to no one.
+        if let Some(s) = builtins::BufferStatic::of_identity(identity) {
+            if self.bind_done.insert((call, t, u32::MAX - 7)) {
+                self.diagnostic_callee(call, t);
+                self.with_native(call, |m, call| builtins::buffer_static_call(m, s, call));
+            }
+            return true;
+        }
         // A module member whose effects the runtime declares at the body
         // its dispatch arm calls: the declaration runs, whatever `this`.
         if let Some(e) = builtins::declared_member(identity) {

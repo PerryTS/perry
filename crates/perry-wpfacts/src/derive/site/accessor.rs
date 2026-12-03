@@ -8,7 +8,7 @@ use super::*;
 /// precondition, checked by every caller that takes its accessor arm.
 pub(in crate::derive) fn may_own_data_key(m: &Model, tm: TmplId, a: Atom) -> bool {
     m.tmpls[tm as usize].birth_keys.contains(&a)
-        || m.birth_attrs.contains_key(&(tm, a))
+        || m.birth_defined(tm, a)
         || m.defined_keys.get(&tm).is_some_and(|ks| ks.contains(&a))
 }
 

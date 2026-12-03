@@ -147,6 +147,55 @@ const SHARED_RECEIVERS: &str = "function popIt(o: any) { try { return Array.prot
      for (const o of objs) { out.push(popIt(o)); }\n\
      console.log(out.length, Math.max(1, 2), [1].indexOf(1));\n";
 
+/// PROCON4 exact keys (next console-dim.external.js): a data define on
+/// `console` whose key is one of finitely many String constants replaces
+/// the own property under that key alone (ECMA-262 20.1.2.4 step 2,
+/// ToPropertyKey of a String is that String, 7.1.19).
+const CONSOLE_DEFINE: &str = "function patch(name: string) {\n\
+       const d: any = Object.getOwnPropertyDescriptor(console, name);\n\
+       if (d && typeof d.value === \"function\") {\n\
+         const orig = d.value;\n\
+         const w = function (this: any, ...a: any[]) { return orig.apply(this, a); };\n\
+         Object.defineProperty(console, name, { value: w });\n\
+       }\n\
+     }\n\
+     patch(\"error\"); patch(\"log\"); patch(\"warn\");\n\
+     console.log(Math.max(1, 2));\n";
+
+#[test]
+fn console_define_under_constant_keys_writes_those_keys_alone() {
+    let m = solved(CONSOLE_DEFINE);
+    let any = any_key_written(&m);
+    assert!(any.is_empty(), "written under every key: {any:?}");
+    for k in ["error", "log", "warn"] {
+        let w = written_under(&m, k);
+        assert!(!w.is_empty(), "{k}: the named define is recorded");
+    }
+}
+
+/// Annex B `__defineGetter__` on a runtime object (pino proto.js): B.2.2.2
+/// defines under ToPropertyKey(P) alone, and only a callable getter (step
+/// 2). A literal key and a key of String constants name their keys; an
+/// object key with a getter that is no function throws and defines nothing.
+const ANNEXB_REALM: &str = "function def(k: string) { (Math as any).__defineGetter__(k, function () { return 1; }); }\n\
+     def(\"a\"); def(\"b\");\n\
+     (Math as any).__defineGetter__(\"c\", function () { return 2; });\n\
+     try { (Object as any).__defineGetter__({ x: 1 }, Object.prototype); } catch (e) { console.log(e); }\n\
+     console.log(Math.max(1, 2), (Math as any).a, (Math as any).c);\n";
+
+#[test]
+fn annexb_define_on_a_realm_object_writes_its_keys_alone() {
+    let m = solved(ANNEXB_REALM);
+    let any = any_key_written(&m);
+    assert!(any.is_empty(), "written under every key: {any:?}");
+    for k in ["a", "b", "c"] {
+        assert!(
+            !written_under(&m, k).is_empty(),
+            "{k}: the named define is recorded"
+        );
+    }
+}
+
 /// The check finds a program's own store under a key it does not name onto
 /// a builtin namespace (the runtime writes ToPropertyKey(k), which may be
 /// any key), with its program position.
@@ -167,7 +216,14 @@ fn the_anykey_check_names_a_store_under_an_unknown_key() {
 /// bound (widened): no runtime object is written under every key.
 #[test]
 fn the_anykey_check_passes_on_the_fixtures() {
-    for src in [CAPTURE_STACK, ARRAY_MUTATORS, TWO_STATICS, SHARED_RECEIVERS] {
+    for src in [
+        CAPTURE_STACK,
+        ARRAY_MUTATORS,
+        TWO_STATICS,
+        SHARED_RECEIVERS,
+        CONSOLE_DEFINE,
+        ANNEXB_REALM,
+    ] {
         for bound in [None, Some(1_000)] {
             let (b, widened) = anykey_blocks(src, bound);
             assert_eq!(widened, bound.is_some(), "{src}");

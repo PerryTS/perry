@@ -760,22 +760,41 @@ impl Model {
             && matches!(self.toks[t as usize],
                 TokKind::Builtin(ns) if crate::builtins::realm_declares_own_props(ns));
         if host {
-            if let Some(&h) = self.define_any_host.get(&d.id()) {
+            // ToPropertyKey (7.1.19) of a key that holds only finitely many
+            // String constants is one of them (`const_str_keys`): the define
+            // replaces the own property under that key alone, one store per
+            // constant. Any other key stores under any key. The key node
+            // only grows: a later non-constant adds the any-key store, the
+            // named ones kept beside it.
+            let keys: Vec<Option<Atom>> = match self.const_str_keys(d.key) {
+                Some(atoms)
+                    if atoms
+                        .iter()
+                        .all(|&a| self.atoms[a as usize] != crate::STAR_KEY) =>
+                {
+                    atoms.into_iter().map(Some).collect()
+                }
+                _ => vec![None],
+            };
+            for a in keys {
+                if let Some(&h) = self.define_any_host.get(&(d.id(), a)) {
+                    self.add_tok(h, t);
+                    continue;
+                }
+                let h = self.node_l("define-any-host");
+                self.define_any_host.insert((d.id(), a), h);
                 self.add_tok(h, t);
-                return;
+                let key = a.map_or_else(Key::any, Key::Named);
+                self.cons(
+                    h,
+                    Cons::Store {
+                        key,
+                        src: d.value,
+                        site: d.site,
+                        region: self.thrown,
+                    },
+                );
             }
-            let h = self.node_l("define-any-host");
-            self.define_any_host.insert(d.id(), h);
-            self.add_tok(h, t);
-            self.cons(
-                h,
-                Cons::Store {
-                    key: Key::any(),
-                    src: d.value,
-                    site: d.site,
-                    region: self.thrown,
-                },
-            );
             return;
         }
         if let Some(&h) = self.define_any_old.get(&d.id()) {

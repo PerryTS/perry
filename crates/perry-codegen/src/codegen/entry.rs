@@ -545,10 +545,21 @@ pub(super) fn compile_module_entry(
             Vec::new()
         };
         llmod.add_raw_global("@perry_static_seeds = external constant i8".to_string());
+        // A library image names its layout image with a stable external symbol
+        // (`perry_program_layout_image_v1`): a host that initializes the runtime
+        // before `perry_module_init` binds it with `js_gc_init_with_layouts`
+        // before any runtime state exists. An executable keeps it private.
+        let layout_image = if is_dylib {
+            "perry_program_layout_image_v1"
+        } else {
+            "perry_layout_image"
+        };
         llmod.add_raw_global(format!(
-            "@perry_layout_image = private constant {{ i32, i32, i32, i32, ptr }} {}, align 8",
+            "@{layout_image} = {} constant {{ i32, i32, i32, i32, ptr }} {}, align 8",
+            if is_dylib { "" } else { "private" },
             crate::layout_ordinals::current_plan().image_initializer()
         ));
+        let layout_image_ref = format!("@{layout_image}");
         // WRT step 1: the realm image's test fixture (a compile-time knob).
         let realm_fixture = crate::codegen::realm_image::test_fixture_requested()
             .then(|| crate::codegen::realm_image::emit_test_fixture(llmod));
@@ -658,7 +669,10 @@ pub(super) fn compile_module_entry(
                 };
                 blk.call_void("js_realm_two_phase", &[(I32, poison)]);
             }
-            blk.call_void("js_gc_init_with_layouts", &[(PTR, "@perry_layout_image")]);
+            blk.call_void(
+                "js_gc_init_with_layouts",
+                &[(PTR, layout_image_ref.as_str())],
+            );
             blk.call_void(
                 "perry_array_iteration_init",
                 &[(

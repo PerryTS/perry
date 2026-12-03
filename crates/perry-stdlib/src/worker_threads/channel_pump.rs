@@ -2,7 +2,7 @@
 //!
 use super::{
     call_callback1, call_message_callback1, deserialize_nanbox_on_current_thread, event_object,
-    object_event_handler, EventListener, SerializedValue, BROADCAST_CHANNELS, MESSAGE_PORTS,
+    EventListener, SerializedValue, BROADCAST_CHANNELS, MESSAGE_PORTS,
 };
 
 fn process_message_ports(active: &mut Option<(u64, super::port_transport::DispatchGuard)>) -> i32 {
@@ -14,9 +14,7 @@ fn process_message_ports(active: &mut Option<(u64, super::port_transport::Dispat
         port_id: u64,
         lease: super::Lease,
         target_bits: u64,
-        raw_cbs: Vec<EventListener>,
         event_cbs: Vec<EventListener>,
-        handler_cb: Option<u64>,
         global_handler: Option<u64>,
         msg: SerializedValue,
         async_ids: Option<perry_runtime::async_hook_slots::AsyncResourceIds>,
@@ -41,38 +39,31 @@ fn process_message_ports(active: &mut Option<(u64, super::port_transport::Dispat
         });
         let mut next: Option<MessageDispatch> = None;
         for (port_id, target_bits) in candidates {
-            let handler_cb = object_event_handler(target_bits, "onmessage");
+            let dispatch_et = super::message_port::et_message_listeners(target_bits) > 0;
             let global_handler = (port_id == super::parent_port::id())
                 .then(|| super::worker_surface::web_worker_global_handler("onmessage"))
                 .flatten();
             next = MESSAGE_PORTS.with(|ports| {
                 let mut ports = ports.borrow_mut();
                 let state = ports.get_mut(&port_id)?;
-                let has_event_target = state.started
-                    && (!state.message_cbs.is_empty() || !state.message_event_cbs.is_empty());
+                let has_event_target =
+                    state.started && (!state.message_event_cbs.is_empty() || dispatch_et);
                 if (state.closed() && !active.as_ref().is_some_and(|(id, _)| *id == port_id))
-                    || (!has_event_target && handler_cb.is_none() && global_handler.is_none())
+                    || (!has_event_target && global_handler.is_none())
                 {
                     return None;
                 }
                 super::port_transport::receive(state.lease).map(|msg| {
-                    let raw_cbs = state.message_cbs.clone();
-                    state.message_cbs.retain(|listener| !listener.once);
                     let event_cbs = state.message_event_cbs.clone();
                     state.message_event_cbs.retain(|listener| !listener.once);
-                    if state.message_cbs.is_empty()
-                        && state.message_event_cbs.is_empty()
-                        && handler_cb.is_none()
-                    {
+                    if state.message_event_cbs.is_empty() && !dispatch_et {
                         state.refed = false;
                     }
                     MessageDispatch {
                         port_id,
                         lease: state.lease,
                         target_bits: state.object_bits,
-                        raw_cbs,
                         event_cbs,
-                        handler_cb,
                         global_handler,
                         msg,
                         async_ids: state.async_ids,
@@ -98,11 +89,6 @@ fn process_message_ports(active: &mut Option<(u64, super::port_transport::Dispat
                 }
                 let scope = perry_runtime::gc::RuntimeHandleScope::new();
                 let target = scope.root_nanbox_f64(f64::from_bits(dispatch.target_bits));
-                let raw_cbs = dispatch
-                    .raw_cbs
-                    .into_iter()
-                    .map(|listener| scope.root_nanbox_f64(f64::from_bits(listener.callback_bits)))
-                    .collect::<Vec<_>>();
                 let event_cbs = dispatch
                     .event_cbs
                     .into_iter()
@@ -113,9 +99,6 @@ fn process_message_ports(active: &mut Option<(u64, super::port_transport::Dispat
                         )
                     })
                     .collect::<Vec<_>>();
-                let handler_cb = dispatch
-                    .handler_cb
-                    .map(|bits| scope.root_nanbox_f64(f64::from_bits(bits)));
                 let global_handler = dispatch
                     .global_handler
                     .map(|bits| scope.root_nanbox_f64(f64::from_bits(bits)));
@@ -126,13 +109,25 @@ fn process_message_ports(active: &mut Option<(u64, super::port_transport::Dispat
                     unsafe { perry_runtime::thread::deserialize_message(&dispatch.msg, true) };
                 let value = scope.root_nanbox_u64(value);
                 let ports = scope.root_nanbox_u64(ports);
-                for callback in raw_cbs {
-                    call_callback1(
-                        callback.get_nanbox_f64().to_bits(),
-                        target.get_nanbox_f64().to_bits(),
+                // The port's own listeners in registration order: node-style
+                // ones get the value, the others (`onmessage` among them) a
+                // MessageEvent (node's kHybridDispatch).
+                let make_event = || {
+                    perry_runtime::event_target_hook_slots::node_message_event(
                         value.get_nanbox_f64(),
-                    );
-                }
+                        Some(ports.get_nanbox_f64()),
+                    )
+                };
+                let message_type = scope.root_nanbox_f64(perry_runtime::value::js_nanbox_string(
+                    perry_runtime::string::js_string_from_bytes(b"message".as_ptr(), 7) as i64,
+                ));
+                perry_runtime::event_target_hook_slots::hybrid_dispatch(
+                    perry_runtime::value::js_nanbox_get_pointer(target.get_nanbox_f64())
+                        as *mut perry_runtime::ObjectHeader,
+                    message_type.get_nanbox_f64(),
+                    value.get_nanbox_f64(),
+                    &make_event,
+                );
                 let global_event = global.as_ref().map(|_| {
                     let event = perry_runtime::event_target_hook_slots::message_event_with_ports(
                         value.get_nanbox_f64(),
@@ -140,7 +135,7 @@ fn process_message_ports(active: &mut Option<(u64, super::port_transport::Dispat
                     );
                     scope.root_nanbox_f64(event)
                 });
-                if !event_cbs.is_empty() || handler_cb.is_some() {
+                if !event_cbs.is_empty() {
                     let event = perry_runtime::event_target_hook_slots::node_message_event(
                         value.get_nanbox_f64(),
                         Some(ports.get_nanbox_f64()),
@@ -158,13 +153,6 @@ fn process_message_ports(active: &mut Option<(u64, super::port_transport::Dispat
                             event.get_nanbox_f64(),
                         );
                     }
-                    if let Some(callback) = handler_cb {
-                        call_message_callback1(
-                            callback.get_nanbox_f64().to_bits(),
-                            target.get_nanbox_f64().to_bits(),
-                            event.get_nanbox_f64(),
-                        );
-                    }
                 }
                 if let (Some(handler), Some(global), Some(event)) =
                     (global_handler, global, global_event)
@@ -179,6 +167,8 @@ fn process_message_ports(active: &mut Option<(u64, super::port_transport::Dispat
                     perry_runtime::async_hook_slots::leave_resource_scope(ids.async_id);
                 }
                 dispatched += 1;
+                // Node runs a microtask checkpoint after each message callback.
+                perry_runtime::promise::microtasks::run_poll_callback_checkpoint();
             }
             None if active.take().is_some() => continue,
             None => break,
@@ -192,6 +182,12 @@ fn process_message_ports(active: &mut Option<(u64, super::port_transport::Dispat
 /// Returns the number of messages/events dispatched (#3157).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_channels_process_pending() -> i32 {
+    // Node delivers port and broadcast messages in a loop iteration's poll
+    // phase and close events after it, so after that iteration's due timers:
+    // nothing before the loop's first timers phase.
+    if !perry_runtime::timer::timers_phase_has_run() {
+        return 0;
+    }
     super::message_port::observe_closed_ports();
     // Keep the lease outside the JS trap so a thrown callback also ends its drain.
     let mut active = None;
@@ -232,7 +228,6 @@ pub extern "C" fn js_worker_threads_channels_process_pending() -> i32 {
     struct CloseDispatch {
         lease: super::Lease,
         target_bits: u64,
-        raw_cbs: Vec<EventListener>,
         event_cbs: Vec<EventListener>,
     }
 
@@ -244,14 +239,11 @@ pub extern "C" fn js_worker_threads_channels_process_pending() -> i32 {
                 if let Some(ids) = state.async_ids.take() {
                     perry_runtime::async_hook_slots::destroy(ids.async_id);
                 }
-                let raw_cbs = state.close_cbs.clone();
-                state.close_cbs.retain(|listener| !listener.once);
                 let event_cbs = state.close_event_cbs.clone();
                 state.close_event_cbs.retain(|listener| !listener.once);
                 events.push(CloseDispatch {
                     lease: state.lease,
                     target_bits: state.object_bits,
-                    raw_cbs,
                     event_cbs,
                 });
             }
@@ -261,27 +253,44 @@ pub extern "C" fn js_worker_threads_channels_process_pending() -> i32 {
     for event in close_events {
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
         let target = scope.root_nanbox_f64(f64::from_bits(event.target_bits));
-        let raw_cbs = event
-            .raw_cbs
-            .into_iter()
-            .map(|listener| scope.root_nanbox_f64(f64::from_bits(listener.callback_bits)))
-            .collect::<Vec<_>>();
         let event_cbs = event
             .event_cbs
             .into_iter()
             .map(|listener| scope.root_nanbox_f64(f64::from_bits(listener.callback_bits)))
             .collect::<Vec<_>>();
         super::port_transport::close(event.lease);
-        if !raw_cbs.is_empty() || !event_cbs.is_empty() {
-            let close_event = event_object("close", target.get_nanbox_f64().to_bits(), None);
-            let close_event = scope.root_nanbox_f64(close_event);
-            for callback in raw_cbs {
-                call_callback1(
-                    callback.get_nanbox_f64().to_bits(),
-                    target.get_nanbox_f64().to_bits(),
+        let close_name = scope.root_nanbox_f64(perry_runtime::value::js_nanbox_string(
+            perry_runtime::string::js_string_from_bytes(b"close".as_ptr(), 5) as i64,
+        ));
+        let web_close = unsafe {
+            perry_runtime::array::js_array_length(
+                perry_runtime::event_target_hook_slots::js_event_target_get_event_listeners(
+                    perry_runtime::value::js_nanbox_get_pointer(target.get_nanbox_f64())
+                        as *mut perry_runtime::ObjectHeader,
+                    perry_runtime::value::js_nanbox_get_pointer(close_name.get_nanbox_f64())
+                        as *const perry_runtime::string::StringHeader,
+                ),
+            )
+        } > 0;
+        if web_close {
+            let close_event = perry_runtime::event_target_hook_slots::js_event_new(
+                close_name.get_nanbox_f64(),
+                super::js_undefined(),
+                1,
+            );
+            let close_event =
+                scope.root_nanbox_f64(perry_runtime::value::js_nanbox_pointer(close_event as i64));
+            unsafe {
+                perry_runtime::event_target_hook_slots::dispatch_event(
+                    perry_runtime::value::js_nanbox_get_pointer(target.get_nanbox_f64())
+                        as *mut perry_runtime::ObjectHeader,
                     close_event.get_nanbox_f64(),
                 );
             }
+        }
+        if !event_cbs.is_empty() {
+            let close_event = event_object("close", target.get_nanbox_f64().to_bits(), None);
+            let close_event = scope.root_nanbox_f64(close_event);
             for callback in event_cbs {
                 call_callback1(
                     callback.get_nanbox_f64().to_bits(),
@@ -332,7 +341,8 @@ pub extern "C" fn js_worker_threads_channels_has_pending() -> i32 {
     let pending_without_onmessage = MESSAGE_PORTS.with(|ports| {
         ports.borrow().values().any(|state| {
             let has_event_target = state.started
-                && (!state.message_cbs.is_empty() || !state.message_event_cbs.is_empty());
+                && (!state.message_event_cbs.is_empty()
+                    || super::message_port::et_message_listeners(state.object_bits) > 0);
             (!state.closed() && state.pending() && has_event_target) || state.close_pending
         })
     });
@@ -349,7 +359,7 @@ pub extern "C" fn js_worker_threads_channels_has_pending() -> i32 {
     });
     if onmessage_targets
         .into_iter()
-        .any(|target_bits| object_event_handler(target_bits, "onmessage").is_some())
+        .any(|target_bits| super::message_port::et_message_listeners(target_bits) > 0)
     {
         return 1;
     }

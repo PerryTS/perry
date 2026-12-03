@@ -619,6 +619,25 @@ impl Model {
         self.edge(src, n);
     }
 
+    /// Rule BD-A: a constructor on `tm`'s chain defined `a` at birth
+    /// (`Model::birth_attrs` is keyed by the defining class's template, and
+    /// a subclass instance runs its parent's constructor on itself): the
+    /// descriptor's attributes, not a plain slot, decide a [[Set]] of `a`
+    /// (10.1.9.2 OrdinarySetWithOwnDescriptor step 2.a).
+    pub(crate) fn birth_defined(&self, tm: TmplId, a: Atom) -> bool {
+        if self.birth_attrs.is_empty() {
+            return false;
+        }
+        let mut cur = Some(tm);
+        while let Some(c) = cur {
+            if self.birth_attrs.contains_key(&(c, a)) {
+                return true;
+            }
+            cur = self.tmpls[c as usize].parent;
+        }
+        false
+    }
+
     /// Rule BD-A: `a` is a birth key of `tm` (definite) that a constructor
     /// on its chain defined non-writable and non-configurable
     /// (`Model::birth_attrs`).

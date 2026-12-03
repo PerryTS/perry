@@ -574,6 +574,24 @@ impl Model {
                 self.tok_name(f),
                 self.pos_text(self.node_program_pos(cs.ret))
             ));
+            // The solver line that minted the call (`PERRY_FACTS_WHY=1`).
+            if let Some(l) = self.mint_loc(c) {
+                b.push_str(&format!("  minted:  by {}:{}\n", l.file(), l.line()));
+            }
+            // An instance's call: the summary call it renames, and so on up
+            // to the program call (its position names the source).
+            let mut t = c;
+            for _ in 0..8 {
+                let Some(&up) = self.sum.tmpl_of.get(&t) else {
+                    break;
+                };
+                let pos = self
+                    .calls
+                    .get(up as usize)
+                    .map_or(NOPOS, |uc| self.node_program_pos(uc.ret));
+                b.push_str(&format!("  tmpl:    call {up} at {}\n", self.pos_text(pos)));
+                t = up;
+            }
             // A call a native made (`Model::chain_call`): the solver line
             // that made it and the root program call it runs under.
             if let Some((k, _)) = self.chain_calls.iter().find(|(_, v)| v.0 == c) {
@@ -615,6 +633,35 @@ impl Model {
                             " literal {:?}",
                             self.atoms[k as usize]
                         ))
+                ));
+            }
+            // The callee nodes (a `Cons::Call` of the call, or of the
+            // summary call it renames): label, solver line, values.
+            let mut targets = vec![c];
+            targets.extend(self.sum.tmpl_of.get(&c).copied());
+            for (n, nd) in self.nodes.iter().enumerate() {
+                if !nd.cons.iter().any(
+                    |k| matches!(k, crate::model::Cons::Call { call } if targets.contains(call)),
+                ) {
+                    continue;
+                }
+                let toks: Vec<String> = nd
+                    .pts
+                    .to_sorted()
+                    .into_iter()
+                    .take(4)
+                    .map(|t| self.tok_name(t))
+                    .collect();
+                let s = self.stop_top.as_ref().unwrap();
+                let at = s
+                    .node_at
+                    .get(&(n as NodeId))
+                    .map_or(String::new(), |l| format!("{}:{}", l.file(), l.line()));
+                b.push_str(&format!(
+                    "  callee:  node {n} `{}` made at {at} at {} {} values {toks:?}\n",
+                    self.labels[n],
+                    self.pos_text(self.node_program_pos(n as NodeId)),
+                    nd.pts.len()
                 ));
             }
             if let crate::model::ThisArg::Node(n) = cs.this {

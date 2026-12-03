@@ -559,15 +559,14 @@ impl<'a> Gen<'a> {
             | Expr::RegExpExecGroups
             | Expr::ForInKeys(..)
             | Expr::TaggedTemplateStrings { .. }
-            | Expr::TemplateRaw(..)
-            | Expr::CryptoRandomBytes(..) => {
+            | Expr::TemplateRaw(..) => {
                 // Own keys and enumeration run no lookup; the others read
                 // elements or dispatch through `@@split` / `@@match`.
                 let proto = match e {
                     Expr::ForInKeys(..) => Protocol::OwnKeys,
                     // path.parse(p) ToString's its argument (validated as a
-                    // string); crypto.randomBytes(n) validates a number.
-                    Expr::PathParse(..) | Expr::CryptoRandomBytes(..) => Protocol::ToPrimitive,
+                    // string).
+                    Expr::PathParse(..) => Protocol::ToPrimitive,
                     _ => Protocol::Any,
                 };
                 // The cooked strings of a tagged template are read, not coerced.
@@ -883,6 +882,14 @@ impl<'a> Gen<'a> {
                 self.declared_member_call(fx, member, &[path])
                     .expect("an fs path member is declared at its runtime body")
             }
+            // `crypto.randomBytes(size)` the HIR names directly: codegen calls
+            // `js_crypto_random_bytes_buffer`, the body of the member's
+            // one-argument form, whose effects are declared at the runtime
+            // body its dispatch arm calls. The HIR variant is that member's
+            // call.
+            Expr::CryptoRandomBytes(size) => self
+                .declared_member_call(fx, "node:crypto.randomBytes", &[size])
+                .expect("crypto.randomBytes is declared at its runtime body"),
             Expr::MapClear(map) => {
                 let recv = self.expr(fx, map);
                 let name = self.m.atom("clear");

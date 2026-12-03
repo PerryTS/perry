@@ -1844,7 +1844,10 @@ fn run_some(
 /// the Buffer encoding). A string literal second argument (a `STRLIT`
 /// source, which never holds another value) other than `"buffer"` picks
 /// the string; no second argument, or `"buffer"`, picks the Buffer. Any
-/// other argument keeps the whole union.
+/// other argument keeps the whole union. node's crypto.randomBytes returns
+/// its Buffer for one argument and `undefined` for two or more (the callback
+/// form, perry-stdlib random.rs: the dispatcher picks the form by the
+/// argument count), so a call without a spread argument picks by its count.
 fn native_exact_result<'o>(
     m: &Model,
     name: &str,
@@ -1859,7 +1862,17 @@ fn native_exact_result<'o>(
     let RealmOperand::Union(us) = o else {
         return o;
     };
-    if !ENCODED.contains(&name) || !c.spread.is_empty() {
+    if !c.spread.is_empty() {
+        return o;
+    }
+    if name == "node:crypto.randomBytes" {
+        let undefined = c.args.len() >= 2;
+        return us
+            .iter()
+            .find(|u| matches!(u, RealmOperand::Prim(_)) == undefined)
+            .unwrap_or(o);
+    }
+    if !ENCODED.contains(&name) {
         return o;
     }
     let string = match c.args.get(1) {

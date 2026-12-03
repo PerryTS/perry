@@ -11,6 +11,7 @@
 //! descriptor gives, others false); no other own key of the object is
 //! created, changed or removed, and no accessor is installed. The reads of the
 //! other keys keep their facts. The read of P itself is not a plain birth slot.
+// Store sites (`Access::Set`) are sites too; the reads are what these assert.
 use super::*;
 
 fn witness(src: &str, key: &str) -> Verdict {
@@ -18,7 +19,7 @@ fn witness(src: &str, key: &str) -> Verdict {
     let sites: Vec<_> = pf
         .sites
         .iter()
-        .filter(|s| s.key == key && !s.is_call)
+        .filter(|s| s.key == key && !s.is_call && !s.access.is_store())
         .collect();
     assert!(!sites.is_empty(), "missing {key} site");
     assert_eq!(sites.len(), 1, "{sites:?}");
@@ -56,12 +57,23 @@ fn r6defprop_named_data_define_properties_keeps_other_key() {
     assert!(!matches!(v, Verdict::No(_)), "{v:?}");
 }
 
-/// Keep: the defined key is no plain birth slot (non-writable,
-/// non-enumerable, non-configurable data).
+/// The defined key is non-writable, non-enumerable, non-configurable data:
+/// its value never changes after the define (10.1.6.3; no [[Set]] or delete
+/// can change it), and it keeps its birth slot when it is defined in birth
+/// order (derive/template/build.rs, "A defined key comes after every later
+/// key that only construction writes"). Its read is proven; a store to it
+/// is not a plain slot write (its attributes decide).
 #[test]
 fn r6defprop_keep_defined_key_not_plain() {
     let v = witness(&prog(ID), "id");
-    assert!(matches!(v, Verdict::No(_)), "{v:?}");
+    assert!(!matches!(v, Verdict::No(_)), "{v:?}");
+    let src = prog(ID).replace("console.log(", "(b as any).id = 5; console.log(");
+    let pf = facts(&src);
+    let st: Vec<_> = (pf.sites.iter())
+        .filter(|s| s.key == "id" && s.access.is_store())
+        .collect();
+    assert_eq!(st.len(), 1, "{st:?}");
+    assert!(matches!(st[0].verdict, Verdict::No(_)), "{:?}", st[0]);
 }
 
 /// Keep: a computed key may name any key of the object (any of its slots).
@@ -74,22 +86,26 @@ fn r6defprop_keep_computed_key_hard() {
     assert!(matches!(v, Verdict::No(_)), "{v:?}");
 }
 
-/// Keep: redefining a birth key changes the attributes of its slot.
+/// Keep: redefining a birth key may change the attributes of its slot, so
+/// the read is no plain slot read (no T0); the key stays own data
+/// (OwnDataOrAbsent).
 #[test]
 fn r6defprop_keep_birth_key_redefine_hard() {
     let v = witness(
         &prog("this.witness = 0; Object.defineProperty(this, 'witness', { value: 2 })"),
         "witness",
     );
-    assert!(matches!(v, Verdict::No(_)), "{v:?}");
+    assert!(!matches!(v, Verdict::T0Mono | Verdict::T0Set), "{v:?}");
 }
 
-fn all_no(src: &str, key: &str) -> usize {
+fn all_proven(src: &str, key: &str) -> usize {
     let pf = facts(src);
-    let sites: Vec<_> = pf.sites.iter().filter(|s| s.key == key).collect();
+    let sites: Vec<_> = (pf.sites.iter())
+        .filter(|s| s.key == key && !s.access.is_store())
+        .collect();
     assert!(!sites.is_empty(), "missing {key} site");
     for s in &sites {
-        assert!(matches!(s.verdict, Verdict::No(_)), "{key}: {s:?}");
+        assert!(!matches!(s.verdict, Verdict::No(_)), "{key}: {s:?}");
     }
     sites.len()
 }
@@ -110,7 +126,7 @@ fn r6defprop_enumeration_does_not_list_defined_key() {
     let s: Vec<_> = pf
         .sites
         .iter()
-        .filter(|s| s.key == "id" && !s.is_call)
+        .filter(|s| s.key == "id" && !s.is_call && !s.access.is_store())
         .collect();
     assert_eq!(s.len(), 1, "{s:?}");
     assert!(
@@ -118,8 +134,9 @@ fn r6defprop_enumeration_does_not_list_defined_key() {
         "{:?}",
         s[0]
     );
-    // for-in over the class instance: the defined key is no exact key.
-    let n = all_no(
+    // for-in over the class instance: the defined key is no exact key; its
+    // read keeps its fixed value (`r6defprop_keep_defined_key_not_plain`).
+    let n = all_proven(
         &prog(&format!(
             "{ID}; for (const k in this) {{ (this as any)['x' + k] = 1; }}"
         )),
@@ -130,16 +147,17 @@ fn r6defprop_enumeration_does_not_list_defined_key() {
 
 /// (b) A store to the defined (non-writable) key throws in strict code
 /// (10.1.9.2 OrdinarySetWithOwnDescriptor step 2.a -> false, 7.3.4 Set
-/// throws), and a delete of it (non-configurable) is refused: neither is a
-/// plain slot write (a store is no read site: the read after it stays
-/// unproven); the delete keeps the object HARD (E7) as before.
+/// throws), and a delete of it (non-configurable) is refused: neither
+/// changes its value, so the read after the store keeps its fixed value; the
+/// delete keeps the object HARD (E7): the other keys are own data or absent,
+/// no slot claim.
 #[test]
 fn r6defprop_store_and_delete_of_defined_key_stay_unproven() {
     let src = prog(ID).replace("console.log(", "(b as any).id = 5; console.log(");
-    assert_eq!(all_no(&src, "id"), 1);
+    assert_eq!(all_proven(&src, "id"), 1);
     let src = prog(ID).replace("console.log(", "delete (b as any).id; console.log(");
     let v = witness(&src, "witness");
-    assert!(matches!(v, Verdict::No(_)), "{v:?}");
+    assert!(!matches!(v, Verdict::T0Mono | Verdict::T0Set), "{v:?}");
 }
 
 /// (c) The defined key is not an accessor key of the token (that refuses
@@ -156,7 +174,7 @@ fn r6defprop_defined_key_not_an_accessor_key() {
     let s: Vec<_> = pf
         .sites
         .iter()
-        .filter(|s| s.key == "witness" && !s.is_call)
+        .filter(|s| s.key == "witness" && !s.is_call && !s.access.is_store())
         .collect();
     assert_eq!(s.len(), 2, "{s:?}");
     for x in s {

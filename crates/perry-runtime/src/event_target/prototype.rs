@@ -239,6 +239,64 @@ fn event_handler_set(obj: *mut ObjectHeader, event: &[u8], value: f64) -> f64 {
     );
     undefined_value()
 }
+/// 1 when the `on<event>` slot's listener is registered but holds no callable.
+pub(super) fn inert_handler_count(obj: *mut ObjectHeader, event: &[u8]) -> usize {
+    let handlers = state::get(obj, state::HANDLERS);
+    if is_undefined(handlers) {
+        return 0;
+    }
+    let wrapped = crate::map::js_map_get(
+        value_as_ptr::<crate::map::MapHeader>(handlers).unwrap(),
+        string_value(event),
+    );
+    if is_undefined(wrapped) {
+        return 0;
+    }
+    let handler =
+        js_object_get_field_by_name_f64(value_as_ptr::<ObjectHeader>(wrapped).unwrap(), key(b"handler"));
+    usize::from(!crate::proxy::is_callable_function(handler))
+}
+/// `MessagePort.prototype.on<event>` setter: node's event handler, whose
+/// listener count change references and starts the port.
+fn port_handler_set(this: crate::closure::JsThis, value: f64, event: &[u8]) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let target = scope.root_raw_mut_ptr(unsafe { bound_event_target(std::ptr::null(), this) });
+    {
+        let _gc = crate::gc::GcSuppressScope::new();
+        target.with_mut_ptr(|target| {
+            event_handler_set(
+                target,
+                event,
+                // node keeps a function or an object (only a function counts
+                // as a listener and is called); anything else reads back null.
+                if crate::proxy::is_callable_function(value.get_nanbox_f64())
+                    || crate::value::JSValue::from_bits(value.get_nanbox_f64().to_bits()).is_pointer()
+                {
+                    value.get_nanbox_f64()
+                } else {
+                    null_value()
+                },
+            )
+        });
+    }
+    if event == b"message" {
+        target.with_mut_ptr(crate::messaging_hook_slots::message_listeners_changed);
+    }
+    undefined_value()
+}
+extern "C" fn get_port_onmessage(_: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
+    event_handler_get(unsafe { bound_event_target(std::ptr::null(), this) }, b"message")
+}
+extern "C" fn set_port_onmessage(_: *const ClosureHeader, this: crate::closure::JsThis, value: f64) -> f64 {
+    port_handler_set(this, value, b"message")
+}
+extern "C" fn get_port_onmessageerror(_: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
+    event_handler_get(unsafe { bound_event_target(std::ptr::null(), this) }, b"messageerror")
+}
+extern "C" fn set_port_onmessageerror(_: *const ClosureHeader, this: crate::closure::JsThis, value: f64) -> f64 {
+    port_handler_set(this, value, b"messageerror")
+}
 macro_rules! message_handler {
     ($get:ident, $set:ident, $event:literal) => {
         extern "C" fn $get(_: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
@@ -372,6 +430,12 @@ pub(super) fn install(name: &str, proto: *mut ObjectHeader) {
                 Some(crate::fn_info!(#[realm("BroadcastChannel.prototype.onmessage.<set>")] export crate::event_target::prototype::set_onmessage, 1; with_name("set onmessage"))), true);
             accessor(proto, "onmessageerror", crate::fn_info!(#[realm("BroadcastChannel.prototype.onmessageerror.<get>", effects = { returns(islot(this, onmessageerror) | prim(null)) })] export crate::event_target::prototype::get_onmessageerror, 0; with_name("get onmessageerror")),
                 Some(crate::fn_info!(#[realm("BroadcastChannel.prototype.onmessageerror.<set>")] export crate::event_target::prototype::set_onmessageerror, 1; with_name("set onmessageerror"))), true);
+        }
+        "MessagePort" => {
+            accessor(proto, "onmessage", crate::fn_info!(#[realm("MessagePort.prototype.onmessage.<get>")] export crate::event_target::prototype::get_port_onmessage, 0; with_name("get onmessage")),
+                Some(crate::fn_info!(#[realm("MessagePort.prototype.onmessage.<set>")] export crate::event_target::prototype::set_port_onmessage, 1; with_name("set onmessage"))), true);
+            accessor(proto, "onmessageerror", crate::fn_info!(#[realm("MessagePort.prototype.onmessageerror.<get>")] export crate::event_target::prototype::get_port_onmessageerror, 0; with_name("get onmessageerror")),
+                Some(crate::fn_info!(#[realm("MessagePort.prototype.onmessageerror.<set>")] export crate::event_target::prototype::set_port_onmessageerror, 1; with_name("set onmessageerror"))), true);
         }
         "EventTarget" => {
             method(

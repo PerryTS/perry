@@ -3134,7 +3134,7 @@ pub struct Model {
     /// An Annex B define call (`annexb_define`) -> its holder node per
     /// (own receiver, setter): every receiver of the call that defines the
     /// same way is a token of that one node.
-    pub annexb_holders: FxHashMap<(CallId, bool, bool), NodeId>,
+    pub annexb_holders: FxHashMap<(CallId, u8, bool), NodeId>,
     /// The rules attached to each node (`cons_untagged`): a node's rules
     /// are a set; the value is the rule's index in the node's list.
     pub cons_seen: crate::pts::FxHashMap<(NodeId, Cons), u32>,
@@ -3577,7 +3577,9 @@ pub struct Model {
     pub define_any_old: crate::pts::FxHashMap<(NodeId, NodeId), NodeId>,
     /// PROCON4: the receiver node of a computed-key data define on a host
     /// object whose own properties the realm declares, by `DefineAny::id`.
-    pub define_any_host: crate::pts::FxHashMap<(NodeId, NodeId), NodeId>,
+    /// One per key: `Some(key)` for each String constant of a key of
+    /// finitely many, `None` the any-key store.
+    pub define_any_host: crate::pts::FxHashMap<((NodeId, NodeId), Option<Atom>), NodeId>,
     /// ToPropertyKey (7.1.19): the result node of ToPrimitive on a token
     /// (`implicit`); a computed key's object value stores under what its
     /// ToPrimitive returns (`Cons::StoreIndexed` on that node).

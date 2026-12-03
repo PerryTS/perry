@@ -14,18 +14,24 @@
 use crate::model::*;
 
 mod accessor_lookup;
-mod builtin_resolver;
+mod buffer_statics;
 mod call_effects;
 mod collections;
 mod constructors;
 mod effects;
 mod gen_members;
+mod global_copy;
+pub(crate) use global_copy::{global_copy_declared, global_own_copy, global_tokens};
+mod builtin_resolver;
 mod intrinsic;
 mod loads;
 pub(crate) mod members;
 mod methods;
 mod namespace_calls;
 mod namespace_lookup;
+pub(crate) use buffer_statics::{
+    buffer_static_call, folded_static as buffer_folded_static, BufferStatic,
+};
 pub(crate) use builtin_resolver::builtin_resolver_result;
 mod namespace_members;
 mod native_protocol;

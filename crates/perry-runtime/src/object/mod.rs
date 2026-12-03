@@ -251,7 +251,7 @@ pub(crate) use native_module::{
     class_method_entry_source_func_ptr, class_method_home_id, SYMBOL_BOUND_METHOD_NAME,
 };
 mod native_module_crypto_key_object;
-mod native_module_crypto_random;
+pub mod native_module_crypto_random;
 mod native_module_dispatch;
 mod native_module_registry;
 pub(crate) use native_module_registry::install_readline_constructor_metadata;

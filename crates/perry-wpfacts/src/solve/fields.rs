@@ -416,7 +416,10 @@ impl Model {
             self.sink_node(all, r);
             return;
         }
-        let opaque = !self.own_props_modelled(s);
+        // SPREAD-GLOBAL (`builtins::global_own_copy`): the copy names every
+        // own key of the global object.
+        let global = builtins::global_copy_declared(self, s);
+        let opaque = !global && !self.own_props_modelled(s);
         // Rule PXASSIGN: `Object.assign( px, s )` (20.1.2.1 step
         // 4.b.iii.2.b): each copied key is Set( px, key, v, true ), the
         // Proxy's [[Set]] (`store_into`); the values of keys the model does
@@ -438,6 +441,9 @@ impl Model {
             self.add_prim(fa_d, prim::STR);
         }
         self.builtin_own_copy(s, fa_d);
+        if global {
+            self.with_b(|m| builtins::global_own_copy(m, s, d, fa_d, site));
+        }
         // A typed array's integer indices are own enumerable keys whose
         // values are its elements (ECMA-262 10.4.5.7, 10.4.5.15): the copy
         // stores them under index keys of the target (7.3.25).
@@ -492,6 +498,23 @@ impl Model {
                 self.store_into(d, Key::Named(a), v, site);
             }
         }
+        // The global object's own fields may sit on either of its tokens
+        // (`builtins::global_tokens`).
+        let srcs = match global {
+            true => builtins::global_tokens(self).to_vec(),
+            false => vec![s],
+        };
+        for t in srcs {
+            if t != s && !self.spread_done.insert((t, d)) {
+                continue;
+            }
+            self.spread_fields(t, d, site, fa_d, px, opaque);
+        }
+    }
+
+    /// The program-owned own keys of source `s` a copy into `d` takes
+    /// (`spread_into`; `fa_d`: `d`'s any-key field), now and later.
+    fn spread_fields(&mut self, s: Tok, d: Tok, site: SiteId, fa_d: NodeId, px: bool, opaque: bool) {
         self.spread_to.entry(s).or_default().push((d, site));
         for a in self.field_keys.get(&s).cloned().unwrap_or_default() {
             if self.is_private_atom(a) || builtins::is_internal_key(&self.atoms[a as usize]) {

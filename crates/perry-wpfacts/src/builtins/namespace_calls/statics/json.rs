@@ -8,7 +8,21 @@ pub(super) fn json_stringify(m: &mut Model, call: CallId) {
     let c = m.calls[call as usize].clone();
     let r = m.reason("JSON.stringify value");
     let rr = m.reason("JSON.stringify replacer");
+    // The replacer at position 1 with the rule on: read as a property list
+    // (`Model::json_replacer_list`) and called (`json_replacer_builtin_call`
+    // below), never handed to unknown code. With a spread argument its
+    // position is not known: as before.
+    let listed = m.reach_json_replacer && c.spread.is_empty();
     for (i, &a) in c.args.iter().enumerate() {
+        if i == 1 && listed {
+            let frame = m.call_run(call);
+            let (len, item) = (m.node_l("json-list-length"), m.node_l("json-list-item"));
+            for n in [len, item] {
+                m.nodes[n as usize].frame = frame;
+            }
+            m.json_replacer_list(a, len, item, rr);
+            continue;
+        }
         let (reason, proto) = if i == 0 {
             (r, Protocol::Json)
         } else {

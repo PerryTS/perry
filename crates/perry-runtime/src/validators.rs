@@ -453,3 +453,32 @@ pub extern "C" fn js_runtime_describe_received(value: f64) -> f64 {
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_DESCRIBE_RECEIVED: extern "C" fn(f64) -> f64 = js_runtime_describe_received;
+
+/// node's validateEventListener: an object or nullish; a nullish listener is
+/// ignored (with node's warning when added).
+pub fn validate_event_listener(listener: f64, add: bool) -> bool {
+    let value = crate::value::JSValue::from_bits(listener.to_bits());
+    if value.is_null() || value.is_undefined() {
+        if add {
+            let kind = if value.is_null() { "null" } else { "undefined" };
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let message = scope.root_nanbox_f64(crate::value::js_nanbox_string(
+                crate::string::js_string_from_str(&format!("addEventListener called with {kind} which has no effect.")) as i64,
+            ));
+            let name = scope.root_nanbox_f64(crate::value::js_nanbox_string(
+                crate::string::js_string_from_str("AddEventListenerArgumentTypeWarning") as i64,
+            ));
+            crate::process::js_process_emit_warning(
+                message.get_nanbox_f64(),
+                name.get_nanbox_f64(),
+                f64::from_bits(crate::value::TAG_UNDEFINED),
+            );
+        }
+        return false;
+    }
+    if !value.is_pointer() || unsafe { crate::symbol::js_is_symbol(listener) != 0 } {
+        throw_invalid_arg_type("listener", "an instance of EventListener", listener);
+    }
+    true
+}
+

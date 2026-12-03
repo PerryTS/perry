@@ -1288,6 +1288,34 @@ pub(crate) fn class_prototype_addr(class_id: u32) -> usize {
 /// legacy static-chain consumers when its current edge equals that definition.
 /// The current edge itself lives solely in the class function's capture word.
 pub(crate) fn definition_parent_value(class_id: u32) -> f64 {
+    definition_parent_value_of(class_id, class_value_cached(class_id).map(|c| c as usize))
+}
+
+/// The %Function.prototype% a base class function `owner` inherits. A native
+/// host realm builds its own Function.prototype and never runs the agent's
+/// realm population that publishes it, so the agent's slot stays empty
+/// there: the realm that allocated `owner` names it (family 1 of the
+/// host's default-prototype provider), as for every other runtime-born
+/// cell. Otherwise the agent's own.
+fn base_function_prototype(owner: Option<usize>) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(owner) = owner.filter(|_| crate::gc::host_active())
+        && let Some(proto) = super::global_this::host_core_intrinsics::intrinsic_default_prototype(
+            crate::value::js_nanbox_pointer(owner as i64),
+            1,
+        )
+    {
+        return proto;
+    }
+    let _ = owner;
+    crate::value::js_nanbox_pointer(
+        crate::closure::shape::function_prototype_ptr_materialized() as i64
+    )
+}
+
+/// [`definition_parent_value`] when the caller holds the class function
+/// object (its allocation realm decides a native host's Function.prototype).
+fn definition_parent_value_of(class_id: u32, owner: Option<usize>) -> f64 {
     if let Some(value) = super::class_registry::stashed_dynamic_parent_value(class_id) {
         let bits = value.to_bits();
         if bits != crate::value::TAG_UNDEFINED && bits != crate::value::TAG_NULL {
@@ -1309,9 +1337,7 @@ pub(crate) fn definition_parent_value(class_id: u32) -> f64 {
     if let Some(parent) = super::class_registry::class_parent_closure(class_id) {
         return crate::value::js_nanbox_pointer(parent as i64);
     }
-    crate::value::js_nanbox_pointer(
-        crate::closure::shape::function_prototype_ptr_materialized() as i64
-    )
+    base_function_prototype(owner)
 }
 
 /// Birth-time resolution from the existing immutable builtin/native image.
@@ -1337,7 +1363,7 @@ pub(crate) unsafe fn constructor_parent_bits(closure: *mut ClosureHeader) -> u64
         .add(crate::codegen_abi::CLASS_CONSTRUCTOR_PARENT_CAPTURE);
     if *slot == crate::value::TAG_UNDEFINED {
         let cid = class_closure_id_unchecked(closure).unwrap();
-        let parent = definition_parent_value(cid);
+        let parent = definition_parent_value_of(cid, Some(closure as usize));
         constructor_parent_store(closure, parent.to_bits());
     }
     *slot
@@ -1375,9 +1401,7 @@ pub(crate) unsafe fn constructor_parent_store(closure: *mut ClosureHeader, bits:
 pub(crate) fn definition_parent_if_minted(class_id: u32, parent: f64) {
     if let Some(closure) = class_value_cached(class_id) {
         let parent = if parent.to_bits() == crate::value::TAG_NULL {
-            crate::value::js_nanbox_pointer(
-                crate::closure::shape::function_prototype_ptr_materialized() as i64,
-            )
+            base_function_prototype(Some(closure as usize))
         } else {
             parent
         };
