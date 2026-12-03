@@ -15,3 +15,7 @@
   per-iteration clear of its evaluation owner no longer makes the owner a
   shared-mutable cell, so the class name inside and after the loop is the
   class instead of `undefined`.
+- **A namespace or host member patched by `eval` code is honoured.** While
+  interpreted code can run, a call of `console.log`, `JSON.stringify` or a
+  similar global member keeps its generic path, so `console.log = f` made by
+  that code takes effect.
