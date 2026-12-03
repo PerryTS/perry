@@ -294,6 +294,11 @@ pub(in crate::builtins) fn ns_method_inner(
     if object_statics::value_call(m, ns, name, call) {
         return;
     }
+    // REFLAPPLY: so do the Reflect statics the HIR lowers to their own
+    // expressions by name (`apply`, `construct`, `get`, `set`, ...).
+    if reflect_statics::value_call(m, ns, name, call) {
+        return;
+    }
     match (ns, name) {
         (BuiltinNs::Other | BuiltinNs::Console, n)
             if host_of(ns, n, true) == Some(BuiltinNs::Console) =>
