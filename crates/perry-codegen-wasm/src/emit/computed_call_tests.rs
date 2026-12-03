@@ -24,3 +24,32 @@ console.log(o[key](1), o[tag](), (new C() as any)[Symbol.iterator](), it[Symbol.
         "4 true 4 true 5 true"
     );
 }
+
+// `o[key](args)` reads the method (and coerces `key`) before evaluating the arguments,
+// and calls the captured method with `o` as its receiver. Expected output is Node's.
+#[test]
+fn computed_key_method_is_read_before_its_arguments() {
+    assert_eq!(
+        run_web_source(
+            r#"
+const log: string[] = [];
+const o: any = {
+  v: 10,
+  m(this: any, a: number) { log.push("call"); return this.v + a; },
+};
+const key = { toString() { log.push("key"); return "m"; } };
+function swap() {
+  log.push("arg");
+  o.m = () => 999;
+  return 1;
+}
+console.log(o[key as any](swap()), log.join(","));
+const o2: any = { m: () => 1 };
+function swap2() { o2.m = () => 2; return 0; }
+const k = "m";
+console.log(o2[k](swap2()));
+"#
+        ),
+        "11 key,arg,call\n1"
+    );
+}

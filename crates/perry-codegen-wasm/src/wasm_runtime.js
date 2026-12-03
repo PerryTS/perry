@@ -2891,6 +2891,9 @@ const __memDispatch = {
     const result = fn(...closure.captures, ...padded);
     return result === undefined ? undefined : __bitsToJsValue(result);
   },
+  // The two steps of a method call, for one that reads the member before its arguments.
+  method_ref: (obj, name) => __jsMethodGet(obj, name),
+  method_ref_call: (ref, args) => __jsMethodInvoke(ref, args),
   // `obj.name(...xs)` / `obj[key](...xs)`: the member is read and invoked as the async
   // path does, so an own property wins and a non-callable one throws.
   method_call_spread: (obj, name, args) => __jsMethodInvoke(__jsMethodGet(obj, name), args),
