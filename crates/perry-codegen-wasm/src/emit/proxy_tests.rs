@@ -314,3 +314,73 @@ try { p.none(1); } catch (e: any) { console.log(e instanceof TypeError); }
         "old1 get m arg call\nran2\nget 0\ntrue"
     );
 }
+
+// `p.m(...args)` reads `m` before evaluating its spread arguments, as `p.m(args)` does.
+#[test]
+fn a_proxy_spread_method_is_read_before_its_arguments() {
+    assert_eq!(
+        run_web_source(
+            r#"
+const log: string[] = [];
+const t: any = { m(this: any, a: any, b: any) { log.push("call"); return this === p ? "old" + a + b : "?"; } };
+const p: any = new Proxy(t, { get: (x: any, k: any) => { log.push("get " + String(k)); return x[k]; } });
+const swap = (): number[] => { log.push("arg"); t.m = () => "new"; return [1, 2]; };
+console.log(p.m(...swap()), log.join(" "));
+const { proxy, revoke } = Proxy.revocable({ m: (a: any, b: any) => "ran" + a + b } as any, {});
+const cut = (): number[] => { revoke(); return [3, 4]; };
+console.log(proxy.m(...cut()));
+"#
+        ),
+        "old12 get m arg call\nran34"
+    );
+}
+
+// A callable proxy (`typeof p === "function"`) participates in `instanceof` and
+// `Symbol.hasInstance` for both declared and evaluated classes.
+#[test]
+fn callable_proxy_works_with_instanceof_and_has_instance() {
+    assert_eq!(
+        run_web_source(
+            r#"
+class C {}
+class D extends C {}
+class O {}
+const H = (K: any, v: any) => K[Symbol.hasInstance](v);
+const p: any = new Proxy(() => {}, { getPrototypeOf: () => D.prototype });
+console.log(p instanceof D, p instanceof C, p instanceof O, H(D, p), H(C, p), H(O, p));
+function make() { class L {} return { is: (v: any) => v instanceof L, L: L as any }; }
+const a = make(), b = make();
+const pe: any = new Proxy(() => {}, { getPrototypeOf: () => a.L.prototype });
+console.log(a.is(pe), b.is(pe), H(a.L, pe), H(b.L, pe));
+const pn: any = new Proxy(() => {}, { getPrototypeOf: () => null });
+console.log(pn instanceof C, H(C, pn), H(a.L, pn));
+"#
+        ),
+        "true true false true true false\ntrue false true false\nfalse false false"
+    );
+}
+
+// A function-valued `newTarget.prototype` is kept as the constructed instance's prototype.
+#[test]
+fn proxy_new_target_accepts_function_valued_prototype() {
+    assert_eq!(
+        run_web_source(
+            r#"
+function F() {}
+const base: any = () => 1;
+const over = (t: any, proto: any): any => new Proxy(t, { get: (x: any, k: any) => k === "prototype" ? proto : x[k] });
+const M = over(F, Map);
+const B = over(F, base);
+const N = over(F, null);
+const P = over(F, 5);
+console.log(
+  Object.getPrototypeOf(new M()) === Map,
+  Object.getPrototypeOf(new B()) === base,
+  Object.getPrototypeOf(new N()) === Object.prototype,
+  Object.getPrototypeOf(new P()) === Object.prototype
+);
+"#
+        ),
+        "true true true true"
+    );
+}

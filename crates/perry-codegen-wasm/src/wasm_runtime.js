@@ -2086,7 +2086,7 @@ function __classCtor(className, ctorIdx, caps, base, init = 0) {
   // an evaluated template answers for its evaluation, as class_instanceof_value does.
   Object.defineProperty(ctor, Symbol.hasInstance, {
     value: (obj) => {
-      if (!obj || typeof obj !== 'object') return false;
+      if (!__holdsProperties(obj)) return false;
       const holder = __instanceHolder(obj);
       const cls = __instanceClassOf(obj, holder);
       if (evaluated && cls === className) {
@@ -2145,7 +2145,7 @@ function __evaluationOf(ctor) {
   return typeof ctor === 'function' && !__PerryProxy.is(ctor) ? ctor[__evaluationRecord] : undefined;
 }
 function __instanceEvaluationOf(obj) {
-  return obj !== null && typeof obj === 'object' && !__PerryProxy.is(obj) ? obj[__evaluationTag] : undefined;
+  return __holdsProperties(obj) && !__PerryProxy.is(obj) ? obj[__evaluationTag] : undefined;
 }
 // The own keys the runtime keeps on a program's functions and classes, which no own-key
 // reflection reports.
@@ -3263,7 +3263,7 @@ const __memDispatch = {
   class_instanceof_value: (classId, obj, ctor) => {
     const e = __evaluationOf(ctor);
     const holder = __instanceHolder(obj);
-    if (e && obj && typeof obj === 'object' && __instanceClassOf(obj, holder) === e.template) {
+    if (e && __holdsProperties(obj) && __instanceClassOf(obj, holder) === e.template) {
       return (__instanceEvaluationOf(holder) || __classTemplate(e.template).first) === ctor;
     }
     return __memDispatch.class_instanceof(obj, classId, holder) === 1;
@@ -3408,7 +3408,7 @@ const __memDispatch = {
     return __isComputedKeySlot(key) ? (classStaticTable[cls] || {})[key] : __classRef(cls, ctorIdx | 0)[key];
   },
   class_instanceof: (obj, classId, holder = undefined) => {
-    if (!obj || typeof obj !== 'object') return 0;
+    if (!__holdsProperties(obj)) return 0;
     const target = String(classId);
     if (holder === undefined) holder = __instanceHolder(obj);
     // A user-class instance (see __classInstance): its chain is the class table,
@@ -6994,7 +6994,7 @@ function __closureReceiverCheck(fn, method) {
 // or of `newTarget`, unless the closure returns an object.
 function __constructClosure(closure, args, newTarget = closure) {
   const proto = newTarget.prototype;
-  const self = Object.create(proto !== null && typeof proto === 'object' ? proto : Object.prototype);
+  const self = Object.create(__holdsProperties(proto) ? proto : Object.prototype);
   const result = __callClosureMethod(closure, self, args);
   return result !== null && (typeof result === 'object' || typeof result === 'function') ? result : self;
 }
