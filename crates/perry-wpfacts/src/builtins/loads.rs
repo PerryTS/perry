@@ -1327,6 +1327,20 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             return;
         }
     }
+    if let TokKind::Builtin(BuiltinNs::Module(module)) = m.toks[t as usize] {
+        let module = module.strip_prefix("node:").unwrap_or(module);
+        for &(from, property, ctor_module, ctor_member, slot) in perry_realm_table::NAMESPACE_FORWARDS {
+            if from == module && m.key_may_name_str(key, property) {
+                let ns = node_module_ns(ctor_module).expect("forwarded constructor's module");
+                let identity = m.namespace_property(ns, ctor_member)
+                    .and_then(|p| p.native).expect("forwarded constructor's realm identity");
+                let ctor = m.tok(TokKind::BuiltinFn(Native::Member { identity, holder: None }));
+                let a = m.atom(slot);
+                let value = m.member_value(ctor, Key::Named(a));
+                m.edge(value, dst);
+            }
+        }
+    }
     // G2: a node module's export equal to a global a native reads by name
     // (`require("url").URL`: perry-runtime static_exports.rs:209 and the
     // others `NATIVE_READ_GLOBALS` lists) is the live global.

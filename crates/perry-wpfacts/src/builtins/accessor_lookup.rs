@@ -197,6 +197,11 @@ pub(crate) fn lookup_own_native_descriptor(m: &mut Model, holder: Tok, key: Key,
         _ if super::global_object(m, holder) => members::realm_entry("%Global%").map(|e| e.own),
         TokKind::Builtin(ns) => members::realm_declared_own(ns),
         TokKind::BuiltinFn(Native::Member { identity, .. }) => members::realm_entry(identity).map(|e| e.own),
+        // A realm prototype every link of which the realm declares
+        // (`realm_proto_of`): the runtime builds it with exactly the
+        // declared own properties (`descriptor_data`), its accessors among
+        // them.
+        TokKind::NativeProto(..) if !m.unit_mode => super::realm_proto_of(m, holder).map(|e| e.own),
         _ => None,
     };
     let Some(own) = own else {

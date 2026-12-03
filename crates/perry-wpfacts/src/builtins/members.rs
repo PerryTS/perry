@@ -1479,6 +1479,22 @@ pub(crate) fn host_runtime_reads(ns: BuiltinNs, key: Option<&str>) -> bool {
     })
 }
 
+/// The members of node module `module`'s namespace object perry-runtime
+/// reads by name at run time (`RUNTIME_NAMESPACE_READS`, derived by the
+/// realm table from the runtime's own by-name namespace reads, never written
+/// down; `*`: a key the extraction cannot name).
+pub(crate) fn namespace_runtime_reads(module: &str) -> Vec<&'static str> {
+    let module = module.strip_prefix("node:").unwrap_or(module);
+    perry_realm_table::RUNTIME_NAMESPACE_READS
+        .iter()
+        .filter(|&&(m, _)| {
+            let m = m.strip_prefix("node:").unwrap_or(m);
+            m.split('.').next() == module.split('.').next()
+        })
+        .map(|&(_, k)| k)
+        .collect()
+}
+
 /// The global object's own properties perry-runtime reads by name at run
 /// time (owner decision 2026-11-24, RTREAD): derived by the realm table
 /// from the runtime's own by-name reads (`RUNTIME_GLOBAL_READS`,
