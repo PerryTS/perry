@@ -1,0 +1,1 @@
+A `--native-browser-code-type` compile no longer fails with "links no perry-stdlib, but this program needs it" when the program uses a host global by name (`new Blob()`, `x instanceof File`, `BroadcastChannel`, `crypto`, `CompressionStream`): such a global is the host realm's, so neither the provider set nor feature detection selects perry-stdlib for it.

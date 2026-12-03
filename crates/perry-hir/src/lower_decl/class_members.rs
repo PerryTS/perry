@@ -23,6 +23,13 @@ fn capture_class_method_source(
     func_id: crate::types::FuncId,
     method: &ast::ClassMethod,
 ) {
+    crate::lower::capture_native_function_source(
+        ctx,
+        func_id,
+        &method.span,
+        8 | (u32::from(method.function.is_async) << 1)
+            | (u32::from(method.function.is_generator) << 2),
+    );
     let Some(mut src) = crate::ir::current_module_source_range(method.span.lo.0, method.span.hi.0)
     else {
         return;
@@ -325,9 +332,11 @@ fn lower_constructor_in_scope(
     ctx.in_nonarrow_fn = saved_in_nonarrow_fn;
     ctx.in_constructor_class = saved_ctor_class;
 
+    let func_id = ctx.fresh_func();
+    crate::lower::capture_native_function_source(ctx, func_id, &ctor.span, 8);
     Ok(Function {
         byte_offset: ctor.span.lo.0,
-        id: ctx.fresh_func(),
+        id: func_id,
         name: format!("{}::constructor", class_name),
         type_params: Vec::new(),
         params,
@@ -847,7 +856,7 @@ fn lower_getter_method_in_scope(
     if let Some(arguments_id) = arguments_id {
         body.insert(
             0,
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: method.span.lo.0,
                 id: arguments_id,
                 name: "arguments".to_string(),
@@ -1047,7 +1056,7 @@ fn lower_setter_method_in_scope(
             .collect();
         body.insert(
             0,
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: method.span.lo.0,
                 id: arguments_id,
                 name: "arguments".to_string(),

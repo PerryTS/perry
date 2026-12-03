@@ -4,15 +4,22 @@ use crate::strings::StringPool;
 use std::collections::{HashMap, HashSet};
 
 fn emitted(target: &str, agent_strings_tls: bool) -> String {
+    emitted_for_output(target, agent_strings_tls, "executable")
+}
+
+fn emitted_for_output(target: &str, agent_strings_tls: bool, output: &str) -> String {
     let mut strings = StringPool::with_prefix("probe".into());
     strings.intern("literal");
+    if output != "executable" {
+        strings.intern("globalThis");
+    }
     let mut module = LlModule::new(target);
     emit_string_pool(
         &mut module,
         &strings,
         "probe",
         agent_strings_tls,
-        "executable",
+        output != "dylib",
         &[],
         &HashMap::new(),
         &HashMap::new(),
@@ -97,20 +104,16 @@ fn executable_image_handles_are_boxed_at_runtime_for_relocation_limited_targets(
     assert!(linux.contains("add (i64 ptrtoint"));
     assert!(linux.contains("@perry_image_literal_0_6c69746572616c = weak_odr constant"));
     assert!(!linux.contains("js_nanbox_string"));
-    // The agent-strings chunk exists on every target (it registers the
-    // property atoms once per agent), but where the handle is a link-time
-    // constant it only does that: nothing is boxed or stored at runtime.
-    let chunk = &linux[linux
-        .find("define void @__perry_agent_strings_probe_literal_chunk0()")
-        .expect("the chunk is emitted")..];
-    let chunk = &chunk[..chunk.find("\n}\n").unwrap()];
+    // Image literals register nothing per agent: the agent's atom table is
+    // born holding every image string. Where the handle is a link-time
+    // constant nothing is boxed or stored at run time either.
+    assert!(!linux.contains("perry_property_atoms_"), "{linux}");
     assert!(
-        chunk.contains(
-            "call void @js_string_register_property_atoms(ptr @perry_property_atoms_probe, i32 1)"
-        ) && !chunk.contains("js_nanbox_string")
-            && !chunk.contains("store double"),
-        "{chunk}"
+        !linux.contains("js_string_register_property_atoms"),
+        "{linux}"
     );
+    assert!(!linux.contains("call void @js_gc_register_global_root("));
+    assert!(!linux.contains("call i64 @js_string_pool_atom("));
 }
 
 #[test]
@@ -123,4 +126,53 @@ fn runtime_boxed_image_handles_and_ready_guard_follow_agent_tls_mode() {
     assert!(worker_agent.contains("@probe_.str.0.handle = internal thread_local global double 0.0"));
     assert!(worker_agent
         .contains("@__perry_agent_strings_ready_probe = internal thread_local global i8 0"));
+}
+
+#[test]
+fn native_managed_pool_handles_register_boxed_roots_before_the_next_allocation() {
+    // Only an image that can be unmapped keeps pool handles: a permanent
+    // staticlib takes image literals (`image_literals_follow_image_lifetime`).
+    let output = "dylib";
+    for tls in [false, true] {
+        let ir = emitted_for_output("x86_64-pc-windows-msvc", tls, output);
+        let start = ir
+            .find("define void @__perry_agent_strings_probe_literal_chunk0(")
+            .unwrap();
+        let body = &ir[start..];
+        let body = &body[..body.find("\n}").unwrap()];
+        assert_eq!(body.matches("call i64 @js_string_pool_atom(").count(), 2);
+        let registrations: Vec<_> = body
+            .match_indices("call void @js_gc_register_global_root(")
+            .map(|(at, _)| at)
+            .collect();
+        if cfg!(feature = "native-frontend-host") {
+            assert_eq!(registrations.len(), 2, "{output} tls={tls}\n{body}");
+            let mut previous = 0;
+            for (index, registration) in registrations.into_iter().enumerate() {
+                let region = &body[previous..registration];
+                assert_eq!(region.matches("call i64 @js_string_pool_atom(").count(), 1);
+                let boxed = region.find("call double @js_nanbox_string(i64").unwrap();
+                let store = region
+                    .find(&format!(", ptr @probe_.str.{index}.handle"))
+                    .unwrap();
+                let address = region
+                    .find(&format!("ptrtoint ptr @probe_.str.{index}.handle to i64"))
+                    .unwrap();
+                assert!(boxed < store && store < address);
+                previous = registration;
+            }
+        } else {
+            assert!(
+                registrations.is_empty(),
+                "standalone lifetime contract changed"
+            );
+        }
+    }
+    for target in ["x86_64-pc-windows-msvc", "arm64-apple-macosx15.0.0"] {
+        let ir = emitted(target, false);
+        assert!(
+            !ir.contains("call void @js_gc_register_global_root("),
+            "genuine image leaves must remain unrooted: {target}"
+        );
+    }
 }

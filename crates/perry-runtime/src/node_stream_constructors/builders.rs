@@ -91,7 +91,7 @@ fn init_readable(
         }
     });
     if get_hidden_value(t.get_nanbox_f64(), crate::runtime_state_key!(b"_events")).is_none() {
-        let events = scope.root_nanbox_f64(new_events_object());
+        let events = scope.root_nanbox_f64(new_stream_events_object(StreamEvents::Readable));
         stream_birth_field!(
             t.get_nanbox_f64(),
             crate::runtime_state_key!(b"_events"),
@@ -349,7 +349,7 @@ pub(crate) fn init_writable_in_place(
         }
     });
     if get_hidden_value(t.get_nanbox_f64(), crate::runtime_state_key!(b"_events")).is_none() {
-        let events = scope.root_nanbox_f64(new_events_object());
+        let events = scope.root_nanbox_f64(new_stream_events_object(StreamEvents::Writable));
         stream_birth_field!(
             t.get_nanbox_f64(),
             crate::runtime_state_key!(b"_events"),
@@ -464,7 +464,7 @@ pub(crate) fn init_duplex_in_place(
         }
     });
     if get_hidden_value(t.get_nanbox_f64(), crate::runtime_state_key!(b"_events")).is_none() {
-        let events = scope.root_nanbox_f64(new_events_object());
+        let events = scope.root_nanbox_f64(new_stream_events_object(StreamEvents::Duplex));
         stream_birth_field!(
             t.get_nanbox_f64(),
             crate::runtime_state_key!(b"_events"),

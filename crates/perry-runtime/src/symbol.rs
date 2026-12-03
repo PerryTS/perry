@@ -413,6 +413,20 @@ pub(crate) fn test_symbol_registry_probe_count() -> u64 {
 // still works.
 static INTL_FALLBACK_SYMBOL: Mutex<Option<usize>> = Mutex::new(None);
 
+/// Immortal symbols accepted by CanBeHeldWeakly on a host heap. The caller
+/// has ruled out host ownership, so a symbol cell here is a process-lifetime
+/// one: the leaked symbol space (well-known symbols, %Intl%.[[FallbackSymbol]],
+/// the runtime symbols of `persistent_symbol`) or the realm image. Symbol.for
+/// symbols are excluded (spec: KeyForSymbol is not undefined), by their own
+/// header flag. An address-membership proof precedes the payload read.
+#[cfg(feature = "external-gc")]
+pub(crate) fn is_permanent_weak_symbol_key(ptr: usize) -> bool {
+    (space::holds(ptr) || image_symbol_extent(ptr))
+        && unsafe { symbol_cell_at(ptr) }
+        && unsafe { (*(ptr as *const SymbolHeader)).registered } & perry_abi::SYMBOL_GLOBAL_REGISTRY
+            == 0
+}
+
 /// Return the process-wide `%Intl%.[[FallbackSymbol]]` as a NaN-boxed
 /// (POINTER_TAG) JSValue, allocating & registering it lazily on first use.
 pub fn intl_legacy_constructed_symbol() -> f64 {

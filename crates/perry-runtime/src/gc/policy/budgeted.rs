@@ -526,6 +526,8 @@ fn gc_budgeted_step_work_units_inner_with_progress(
     start_progress_kind: GcProgressKind,
     automatic: bool,
 ) -> GcStepReport {
+    #[cfg(feature = "external-gc")]
+    assert!(!super::host_active(), "external-GC foundation: budgeted collector is not ported");
     match gc_budgeted_poll(work_units, start_progress_kind, automatic) {
         BudgetedPoll::Stepped(report) => report,
         BudgetedPoll::NothingDue => gc_idle_step_result(),
@@ -755,10 +757,18 @@ pub(crate) fn gc_runtime_safepoint() -> JsGcStepResult {
 }
 
 /// The runtime's own safepoint poll (regex quanta, the microtask pump, the
-/// event loop). Makes exactly the decisions [`gc_runtime_safepoint`] makes and
-/// skips only the debt snapshot, which none of these callers reads.
+/// event loop). With the standalone collector, makes exactly the decisions
+/// [`gc_runtime_safepoint`] makes and skips only the debt snapshot, which none
+/// of these callers reads. An atomic cppgc host owns collection pressure
+/// instead; it validates the mutator phase here and has no Perry incremental
+/// work to service. Explicit collection remains a separate host callback, and
+/// the public budget/report APIs stay unsupported.
 #[inline]
 pub(crate) fn gc_runtime_safepoint_poll() {
+    #[cfg(feature = "external-gc")]
+    if super::external::host_runtime_safepoint_poll() {
+        return;
+    }
     let _ = gc_runtime_safepoint_report();
 }
 
@@ -780,6 +790,8 @@ pub(crate) fn gc_boundary_safepoint_poll() -> bool {
 }
 
 fn gc_runtime_safepoint_report() -> GcStepReport {
+    #[cfg(feature = "external-gc")]
+    assert!(!super::host_active(), "external-GC foundation: budgeted safepoint API is not ported");
     let budget = gc_progress_contract().budget_for(GcProgressKind::NormalIncremental);
     let Some(work_units) = budget.work_units else {
         return gc_budgeted_status_result();

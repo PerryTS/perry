@@ -13,7 +13,6 @@ pub unsafe extern "C" fn js_wasm_eh_checkpoint_save(out: *mut WasmEhCheckpoint) 
         shadow_len: shadow.len as u64,
         async_context: stacks.context_guards as u64,
         temp_roots: crate::gc::temp_root_len() as u64,
-        call_method: stacks.call_method as u64,
         pump: stacks.pump as u64,
         set_foreach: stacks.set_foreach as u64,
         map_foreach: stacks.map_foreach as u64,
@@ -44,7 +43,6 @@ pub unsafe extern "C" fn js_wasm_eh_pad_enter(saved: *const WasmEhCheckpoint) {
     #[cfg(not(test))]
     crate::async_context::restore_context_guard_depth(depth(s.async_context));
     crate::gc::temp_roots_truncate_to(depth(s.temp_roots));
-    crate::object::call_method_depth_restore_depth(depth(s.call_method));
     crate::stdlib_pump::pump_depth_restore_depth(depth(s.pump));
     crate::set::set_foreach_restore_depth(depth(s.set_foreach));
     crate::map::map_foreach_restore_depth(depth(s.map_foreach));

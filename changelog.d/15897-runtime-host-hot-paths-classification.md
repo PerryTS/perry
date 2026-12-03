@@ -1,0 +1,1 @@
+Runtime: host objects reach the host through the existing receiver classification of the computed and by-name reads instead of a per-call check at their heads, and a NativeHost object never owns an overflow table. Behind the off-by-default `native-host-objects` feature; default builds are unchanged.

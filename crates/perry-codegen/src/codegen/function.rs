@@ -690,7 +690,8 @@ pub(super) fn compile_function(
     } else {
         None
     };
-    let arena_threaded = typed_public_trampoline.is_none()
+    let arena_threaded = super::helpers::inline_arena_enabled()
+        && typed_public_trampoline.is_none()
         && guarded_public_plan.is_none()
         && spec_entry.is_none()
         && !f.is_async
@@ -1394,7 +1395,7 @@ pub(super) fn compile_function(
         for_in_facts: Default::default(),
         for_in_snapshots: Default::default(),
         for_in_keys_locals: Default::default(),
-        for_in_lens: Default::default(),
+        for_in: Default::default(),
         numeric_order_functions: cross_module.numeric_order_functions,
         numeric_order_closures: cross_module.numeric_order_closures,
         numeric_order_ready: Default::default(),
@@ -1542,6 +1543,7 @@ pub(super) fn compile_function(
         imported_func_param_counts: &cross_module.imported_func_param_counts,
         imported_func_has_rest: &cross_module.imported_func_has_rest,
         imported_func_synthetic_arguments: &cross_module.imported_func_synthetic_arguments,
+        imported_func_rest_and_arguments: &cross_module.imported_func_rest_and_arguments,
         method_param_counts: &cross_module.method_param_counts,
         method_has_rest: &cross_module.method_has_rest,
         method_has_synthetic_arguments: &cross_module.method_has_synthetic_arguments,
@@ -1993,7 +1995,7 @@ pub(super) fn compile_function(
     drop(ctx); // releases &mut LlFunction borrow on llmod
     llmod.ic_counter = ic_end;
     llmod.commit_buffer_alias_scopes(buffer_alias_scopes);
-    llmod.native_rep_records.extend(native_rep_records);
+    llmod.publish_native_rep_records(native_rep_records);
     for helper in helpers {
         llmod.add_outlined_helper(helper);
     }

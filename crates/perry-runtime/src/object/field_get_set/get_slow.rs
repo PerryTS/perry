@@ -30,6 +30,18 @@ pub(crate) unsafe fn call_getter(
     if acc.get == 0 {
         return Some(f64::from_bits(crate::value::TAG_UNDEFINED));
     }
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() && crate::closure::is_closure_bits(acc.get) {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let receiver = scope.root_nanbox_f64(this);
+        let getter = scope.root_nanbox_u64(acc.get);
+        let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
+        return Some(crate::object::host_global::call_function(
+            getter.get_nanbox_f64(),
+            receiver.get_nanbox_f64(),
+            &[],
+        ));
+    }
     // A getter that takes `this` from the call (not a capture) is called with
     // the receiver directly, as a site accessor entry calls it
     // (`accessor_pair::holder_closure_getter`).

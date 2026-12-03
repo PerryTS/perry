@@ -138,10 +138,25 @@ pub(crate) fn no_this_value(m: &Model, fam: Family, what: Option<&str>, r: Tok) 
             // [[BigIntData]] either: only the wrapper constructors and
             // ToObject make those (21.1.1.1, 20.3.1.1, 20.4.1, 21.2.1,
             // 7.1.18), so thisNumberValue & co. throw a TypeError on it.
-            TmplKind::BObj { what: w, .. } if !slot => {
-                members::bobj_family(w) == Family::Box
-                    && members::box_chain(w) != members::BoxChain::Unknown
-            }
+            TmplKind::BObj { what: w, .. } if !slot => match members::bobj_family(w) {
+                Family::Box => members::box_chain(w) != members::BoxChain::Unknown,
+                // A Map / Set / WeakMap / WeakSet, a builtin iterator, a
+                // Promise, an Error and the runtime's ordinary records are
+                // made by their own allocators (24.1.1.1, 24.2.2.1, 27.2.3.1,
+                // 20.5.1.1 OrdinaryCreateFromConstructor with their own
+                // slots; 7.4.14 CreateIterResultObject, 10.1.12
+                // OrdinaryObjectCreate): none has [[NumberData]],
+                // [[BooleanData]], [[SymbolData]] or [[BigIntData]]
+                // (perry-runtime primitive_proto_thunks.rs
+                // `number_receiver_or_throw` and its siblings: only the
+                // boxed-primitive class id or the prototype itself passes).
+                Family::Collection
+                | Family::Iterator
+                | Family::Promise
+                | Family::Error
+                | Family::Object => true,
+                _ => false,
+            },
             TmplKind::BObj { what: w, .. } => {
                 slot && !matches!(*w, "TypedArray" | "Buffer")
                     && match members::bobj_family(w) {

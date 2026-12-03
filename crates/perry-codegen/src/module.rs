@@ -10,8 +10,8 @@
 //! `to_ir()` assembles the pieces into a complete `.ll` file with the target
 //! triple header.
 
-use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -22,6 +22,8 @@ use crate::types::LlvmType;
 
 mod inline_copies;
 mod linkage;
+mod native_records;
+mod spooled_text;
 mod unit_graph;
 mod unit_locality;
 #[cfg(test)]
@@ -69,6 +71,9 @@ pub struct LlModule {
     globals: Vec<String>,
     /// Globals whose same-named definitions own one linker COMDAT.
     comdat_globals: HashSet<String>,
+    /// Globals no code references that the link must keep (`@llvm.used`):
+    /// records the runtime finds only by walking their section.
+    used_globals: BTreeSet<String>,
     /// The definition of every coalesced global in this module, by name. A
     /// coalesced name is content-derived (an atom or image string spelled by
     /// its bytes), so independent emitters of one module (its own literals,
@@ -111,6 +116,9 @@ pub struct LlModule {
     /// function, in allocation order (closes #71: one module-wide table).
     buffer_alias_scopes: Vec<u32>,
     pub(crate) native_rep_records: Vec<NativeRepRecord>,
+    native_rep_retention: native_records::NativeRepRetention,
+    discarded_native_rep_records: usize,
+    discarded_native_rep_inline_bytes: usize,
     fp_flags: FpFlags,
     /// #8175: symbols that must be defined, declared, AND called with the
     /// `preserve_nonecc` calling convention — recursion-participating
@@ -130,6 +138,8 @@ pub struct LlModule {
     /// ([`Self::use_local_exec_tls`]). Module state: the output kind of the
     /// compile that built this module decides it, never a process global.
     local_exec_tls: bool,
+    function_spool: Option<Arc<crate::function_spool::FunctionSpool>>,
+    spool_finalizing: Rc<Cell<bool>>,
 }
 
 /// The `source_filename` every Perry-emitted module records.
@@ -192,6 +202,7 @@ impl LlModule {
             defined_names: HashSet::new(),
             globals: Vec::new(),
             comdat_globals: HashSet::new(),
+            used_globals: BTreeSet::new(),
             coalesced_definitions: HashMap::new(),
             string_constants: Vec::new(),
             string_counter: 0,
@@ -201,11 +212,16 @@ impl LlModule {
             next_metadata_id: 1,
             buffer_alias_scopes: Vec::new(),
             native_rep_records: Vec::new(),
+            native_rep_retention: native_records::NativeRepRetention::default(),
+            discarded_native_rep_records: 0,
+            discarded_native_rep_inline_bytes: 0,
             fp_flags,
             preserve_none_fns: Rc::new(RefCell::new(HashSet::new())),
             fn_infos: Rc::new(RefCell::new(crate::fn_info::FnInfoState::default())),
             gc_effects: None,
             local_exec_tls: false,
+            function_spool: None,
+            spool_finalizing: Rc::new(Cell::new(false)),
         }
     }
 
@@ -423,12 +439,13 @@ impl LlModule {
     ) -> &mut LlFunction {
         let name = name.into();
         self.defined_names.insert(name.clone());
-        let func = LlFunction::new_with_fp_flags(name, return_type, params, self.fp_flags);
+        let mut func = LlFunction::new_with_fp_flags(name, return_type, params, self.fp_flags);
         // #8175: every function shares the module's preserve_nonecc registry,
         // so its call sites and its own define header agree on the convention.
         func.set_preserve_none_fns(Rc::clone(&self.preserve_none_fns));
         func.set_fn_infos(Rc::clone(&self.fn_infos));
         func.set_gc_effects(self.gc_effects());
+        func.set_spool_finalizing(Rc::clone(&self.spool_finalizing));
         func.set_null_guard_global(&self.null_guard_global());
         self.functions.push(func);
         self.functions.last_mut().unwrap()
@@ -436,20 +453,21 @@ impl LlModule {
 
     /// Publish one shared cold lowering per module, keeping the caller's
     /// existing per-site cache as an explicit argument.
-    pub(crate) fn add_outlined_helper(&mut self, func: LlFunction) {
+    pub(crate) fn add_outlined_helper(&mut self, mut func: LlFunction) {
         if !self.defined_names.insert(func.name.clone()) {
             return;
         }
         func.set_preserve_none_fns(Rc::clone(&self.preserve_none_fns));
         func.set_fn_infos(Rc::clone(&self.fn_infos));
         func.set_gc_effects(self.gc_effects());
+        func.set_spool_finalizing(Rc::clone(&self.spool_finalizing));
         func.set_null_guard_global(&self.null_guard_global());
         self.functions.push(func);
     }
 
     /// Replace a lowered implementation with an ABI adapter, retaining the
     /// module-owned function-info and call-convention authorities.
-    pub(crate) fn replace_defined_function(&mut self, func: LlFunction) {
+    pub(crate) fn replace_defined_function(&mut self, mut func: LlFunction) {
         let i = self
             .functions
             .iter()
@@ -458,6 +476,7 @@ impl LlModule {
         func.set_preserve_none_fns(Rc::clone(&self.preserve_none_fns));
         func.set_fn_infos(Rc::clone(&self.fn_infos));
         func.set_gc_effects(self.gc_effects());
+        func.set_spool_finalizing(Rc::clone(&self.spool_finalizing));
         func.set_null_guard_global(&self.null_guard_global());
         self.functions[i] = func;
     }
@@ -741,11 +760,15 @@ impl LlModule {
         let mut edges = HashMap::new();
         for f in &self.functions {
             let mut refs = HashSet::new();
-            f.for_each_final_line::<std::convert::Infallible>(&mut |line| {
-                collect_symbol_refs(line, &mut refs);
-                Ok(())
-            })
-            .unwrap();
+            if let Some(cached) = f.spooled_capability_refs() {
+                refs.extend(cached.iter().cloned());
+            } else {
+                f.for_each_final_line::<std::convert::Infallible>(&mut |line| {
+                    collect_symbol_refs(line, &mut refs);
+                    Ok(())
+                })
+                .unwrap();
+            }
             refs = refs
                 .into_iter()
                 .filter_map(|name| {
@@ -948,6 +971,24 @@ impl LlModule {
         });
         if !defined && !self.globals.iter().any(|existing| *existing == line) {
             self.globals.push(line);
+        }
+    }
+
+    /// Keep global `name` through the link (`@llvm.used`; on ELF its section
+    /// is retained under `-z start-stop-gc`, which keeps no section only for
+    /// the `__start_` bounds the runtime walks).
+    pub(crate) fn add_used_global(&mut self, name: &str) {
+        self.used_globals.insert(format!("@{name}"));
+    }
+
+    fn push_used<'a>(ir: &mut String, names: impl Iterator<Item = &'a String>) {
+        let list: Vec<_> = names.map(|name| format!("ptr {name}")).collect();
+        if !list.is_empty() {
+            ir.push_str(&format!(
+                "@llvm.used = appending global [{} x ptr] [{}], section \"llvm.metadata\"\n",
+                list.len(),
+                list.join(", ")
+            ));
         }
     }
 
@@ -1165,6 +1206,7 @@ impl LlModule {
             ir.push('\n');
         }
         crate::fn_record::push_compiler_used(&mut ir, self.globals.iter().map(String::as_str));
+        Self::push_used(&mut ir, self.used_globals.iter());
         ir.push('\n');
         let funcs = self.deduped_function_refs();
         let defined: HashSet<&str> = funcs.iter().map(|f| f.name.as_str()).collect();
@@ -1215,6 +1257,7 @@ impl LlModule {
             ir.push('\n');
         }
         crate::fn_record::push_compiler_used(&mut ir, self.globals.iter().map(String::as_str));
+        Self::push_used(&mut ir, self.used_globals.iter());
         ir.push('\n');
 
         let funcs = self.deduped_function_refs();
@@ -1368,6 +1411,7 @@ impl LlModule {
             n,
             crate::workers::unit_workers(),
             |f, _text, _bytes| f,
+            |part| part,
         )
     }
 
@@ -1392,7 +1436,7 @@ impl LlModule {
             .into_iter()
             .filter(|function| seen.insert(function.name.clone()))
             .collect();
-        self.layout_codegen_units(funcs, n, workers, freeze)
+        self.layout_codegen_units(funcs, n, workers, freeze, |part| part)
     }
 
     /// The unit layout both unit backends share (`codegen_unit_parts`,
@@ -1406,13 +1450,14 @@ impl LlModule {
     /// compiles. It names the same symbols and metadata as the forced-external
     /// rendering: forcing external linkage only drops a `define` linkage word,
     /// and the leaf annotation only appends a `"gc-leaf-function"` attribute.
-    fn layout_codegen_units<F, T>(
+    fn layout_codegen_units<F, T, U>(
         &self,
         funcs: Vec<F>,
         n: usize,
         workers: usize,
         mut visit: impl FnMut(F, &str, usize) -> T,
-    ) -> Vec<OwnedCodegenUnitPart<T>>
+        mut pack: impl FnMut(OwnedCodegenUnitPart<T>) -> U,
+    ) -> Vec<U>
     where
         F: std::borrow::Borrow<LlFunction>,
     {
@@ -1790,6 +1835,13 @@ impl LlModule {
                 }
             }
             crate::fn_record::push_compiler_used(&mut pre, unit_records.into_iter());
+            // Section iteration retains each global in its owning object.
+            Self::push_used(
+                &mut pre,
+                self.used_globals
+                    .iter()
+                    .filter(|name| global_owners[global_index[name.as_str()]] == bi),
+            );
             pre.push('\n');
 
             // Declares for everything this unit REFERENCES but does not
@@ -1844,13 +1896,13 @@ impl LlModule {
             }
             pre.push('\n');
 
-            parts.push(OwnedCodegenUnitPart {
+            parts.push(pack(OwnedCodegenUnitPart {
                 pre,
                 post: unit_posts[bi].clone(),
                 funcs: items,
                 copies,
                 gc_leaf_callees: Arc::clone(&gc_leaf_callees),
-            });
+            }));
         }
         parts
     }

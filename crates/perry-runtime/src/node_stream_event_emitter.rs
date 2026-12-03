@@ -647,17 +647,36 @@ pub(crate) fn new_events_object() -> f64 {
     crate::value::js_nanbox_pointer(crate::object::js_object_alloc_null_proto(0, 2) as i64)
 }
 
-/// node's `OutgoingMessage` listener table: its commonly listened events
-/// preset to `undefined` on an ordinary object.
-pub(crate) fn new_outgoing_message_events_object() -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let events = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
-        crate::object::js_object_alloc(0, 5) as i64,
-    ));
-    for name in [&b"close"[..], b"error", b"finish", b"prefinish", b"drain"] {
-        set_key(events.get_nanbox_f64(), name_key(name), undefined_value());
-    }
-    events.get_nanbox_f64()
+/// Which preset `_events` a stream constructor gives its instance.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum StreamEvents {
+    /// `Readable` (and `IncomingMessage`): close, error, data, end, readable.
+    Readable,
+    /// `Writable`: close, error, prefinish, finish, drain.
+    Writable,
+    /// `Duplex` (`Transform`, `PassThrough`, `net.Socket`): Writable's keys,
+    /// then data, end, readable.
+    Duplex,
+    /// `OutgoingMessage` (`ServerResponse`, `ClientRequest`): close, error,
+    /// finish, prefinish, drain.
+    Outgoing,
+}
+
+/// node's stream constructors' `this._events ??= { close: undefined, ... }`:
+/// born on its fixed layout, an ordinary object of `Object.prototype` whose
+/// preset keys hold `undefined`, in node's order. Can collect.
+pub(crate) fn new_stream_events_object(kind: StreamEvents) -> f64 {
+    use crate::object::runtime_layouts as rl;
+    let (desc, mut values) = match kind {
+        StreamEvents::Readable => (rl::STREAM_EVENTS_READABLE::desc(), [undefined_value(); 8]),
+        StreamEvents::Writable => (rl::STREAM_EVENTS_WRITABLE::desc(), [undefined_value(); 8]),
+        StreamEvents::Duplex => (rl::STREAM_EVENTS_DUPLEX::desc(), [undefined_value(); 8]),
+        StreamEvents::Outgoing => (rl::STREAM_EVENTS_OUTGOING::desc(), [undefined_value(); 8]),
+    };
+    // SAFETY: a registered record layout of at most eight slots; the values
+    // buffer outlives the birth, which roots it.
+    let obj = unsafe { rl::perry_build_runtime_record(desc, values.as_mut_ptr()) };
+    crate::value::js_nanbox_pointer(obj as i64)
 }
 
 /// A layout-born response's `EventEmitter.init` found its preset `_events`:
@@ -989,16 +1008,23 @@ fn once_wrap(target: f64, event: f64, listener: f64) -> f64 {
     js_closure_set_capture_f64(wrapper, 2, listener.get_nanbox_f64());
     js_closure_set_capture_f64(wrapper, 3, f64::from_bits(super::TAG_FALSE));
     let wrapper = scope.root_nanbox_f64(super::box_pointer(wrapper as *const u8));
-    // `.listener` is observable through rawListeners(), so retain an ordinary
-    // function property, born at its fixed slot instead of added afterward.
-    // It must go through the public birth entry point, which re-stamps the
-    // closure's ShapeId for its new bag: `props::bag_born_with_attrs` alone
-    // leaves the wrapper on its bag-less base shape, and a property read whose
-    // call site already saw that base shape (any plain listener in the same
-    // list) then answers "no such property" for the wrapper too.
-    let installed = crate::closure::closure_define_first_props(
+    // `.listener` is observable through rawListeners(): node's `function
+    // wrapper` with `wrapper.listener = listener`. The bag is born whole on
+    // its layout (`length` 0, `name` "wrapper", `listener`), and the closure
+    // is re-stamped for it, so a read whose site saw a bag-less listener in
+    // the same list still finds the wrapper's `listener`.
+    use crate::object::runtime_layouts as rl;
+    let mut values = [
+        0.0,
+        crate::value::js_nanbox_string(rl::SE_ATOM_WRAPPER.string as i64),
+        listener.get_nanbox_f64(),
+    ];
+    // SAFETY: a registered three-slot record layout; the birth roots
+    // `values` while it allocates.
+    let bag = unsafe { rl::perry_build_runtime_record(rl::STREAM_ONCE_WRAPPER::desc(), values.as_mut_ptr()) };
+    let installed = crate::closure::closure_install_born_bag(
         super::raw_ptr_from_value(wrapper.get_nanbox_f64()),
-        &[("listener", listener.get_nanbox_f64())],
+        bag,
     );
     debug_assert!(installed, "a fresh once wrapper has no property bag");
     wrapper.get_nanbox_f64()
@@ -1014,7 +1040,7 @@ fn add_stream_listener_for_event_with_options(
     if !is_callable_value(cb) {
         throw_invalid_listener_type(cb);
     }
-    if !once && add_first_listener_fast(stream, event, cb) {
+    if !once && add_listener_fast(stream, event, cb, prepend) {
         listener_added(stream, event);
         return;
     }
@@ -1036,10 +1062,11 @@ fn add_stream_listener_for_event_with_options(
     // first-listener operation applies; its meta-event guard preserves the
     // slow path's announcement of the original listener.
     if once
-        && add_first_listener_fast(
+        && add_listener_fast(
             target.get_nanbox_f64(),
             event.get_nanbox_f64(),
             stored.get_nanbox_f64(),
+            prepend,
         )
     {
         listener_added(target.get_nanbox_f64(), event.get_nanbox_f64());

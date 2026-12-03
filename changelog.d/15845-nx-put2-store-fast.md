@@ -1,0 +1,1 @@
+Property stores: a static-key store past the inline slots keeps the shared layout (capacity grow), computed string-key stores take a keyed probe, and literal-key compound/`??=` stores lower through the static-key store site.

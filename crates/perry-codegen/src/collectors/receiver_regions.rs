@@ -465,6 +465,11 @@ pub(crate) struct ReceiverDescriptorTable {
     // Scalar SSA captures, owned by the same guarded proof scope. No runtime state.
     numeric_callbacks: Vec<(u32, u32, crate::stmt::numeric_callbacks::Admission)>,
     raw_callback_locals: Vec<(u32, Vec<u32>)>,
+    /// STR-RECV (NXETAG4): the string receivers of one inert guarded clone
+    /// (`stmt::number_local_loop`): each holds, at every read inside it, a
+    /// heap string with a validated ASCII payload, and `Pristine(String)`
+    /// holds for the clone's whole run (its entry test, once).
+    string_receivers: Vec<(u32, Vec<u32>)>,
     /// b2: descriptor reads being lowered by their slow arm (the ordinary
     /// route), by `Expr` address; innermost last.
     cold_arm_bypass: Vec<usize>,
@@ -1062,6 +1067,21 @@ impl ReceiverDescriptorTable {
         before != locals.len()
     }
 
+    /// Open the string-receiver scope of one inert guarded clone (STR-RECV).
+    pub(crate) fn materialize_string_receivers(&mut self, scope_id: u32, locals: &[u32]) {
+        if !locals.is_empty() {
+            self.string_receivers.push((scope_id, locals.to_vec()));
+        }
+    }
+
+    /// Whether an active inert clone proved `local` a pristine ASCII heap
+    /// string (STR-RECV).
+    pub(crate) fn local_is_string_receiver_in_scope(&self, local: u32) -> bool {
+        self.string_receivers
+            .iter()
+            .any(|(_, locals)| locals.contains(&local))
+    }
+
     /// Whether an active clone scope proved `local` a Number.
     pub(crate) fn local_is_number_in_scope(&self, local: u32) -> bool {
         self.number_locals
@@ -1075,6 +1095,8 @@ impl ReceiverDescriptorTable {
     /// of receiver entries removed; the scope's Number-local set ends too.
     pub(crate) fn dematerialize_scope(&mut self, scope_id: u32) -> usize {
         self.number_locals.retain(|(scope, _)| *scope != scope_id);
+        self.string_receivers
+            .retain(|(scope, _)| *scope != scope_id);
         self.raw_callback_locals
             .retain(|(scope, _)| *scope != scope_id);
         self.numeric_callbacks
@@ -1301,6 +1323,9 @@ impl ReceiverDescriptorTable {
         };
         if !self.number_locals.is_empty() {
             return scoped("receiver_descriptors[number_locals]");
+        }
+        if !self.string_receivers.is_empty() {
+            return scoped("receiver_descriptors[string_receivers]");
         }
         if !self.numeric_callbacks.is_empty() || !self.raw_callback_locals.is_empty() {
             return scoped("receiver_descriptors[callbacks]");

@@ -131,3 +131,22 @@ fn a_species_result_is_defined_into_and_gets_its_length() {
         assert_eq!(crate::builtins::js_number_coerce(read("length")), 2.0);
     }
 }
+
+#[test]
+fn the_constructor_key_is_one_property_atom() {
+    let _global = crate::gc::global_side_table_test_lock();
+    crate::gc::initialize_runtime_fixture();
+    unsafe {
+        // `Get(O, "constructor")` keys by the name's atom: every read finds
+        // the same word, and no string is made per call.
+        let first = crate::string::static_key_atom(b"constructor");
+        let again = crate::string::static_key_atom(b"constructor");
+        assert_eq!(first, again);
+        assert!(crate::string::is_property_atom(first));
+        let spelled = key("constructor");
+        assert_eq!(
+            crate::string::property_atom(spelled) as usize,
+            first as usize
+        );
+    }
+}

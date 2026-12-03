@@ -41,6 +41,9 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
     let expr_ident = ast::Expr::Ident(ident.clone());
     let expr = &expr_ident;
     let name = ident.sym.to_string();
+    if let Some(&id) = ctx.native_completion_locals.get(&name) {
+        return Ok(Expr::LocalGet(id));
+    }
     if let Some((enum_name, local_mark)) = &ctx.enum_initializer_scope {
         // A nested parameter/local shadows this implicit member scope. Outer
         // bindings do not: `enum E { A = x, B = A + 1 }` reads the stored E.A.
@@ -203,6 +206,27 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
             param_types,
             return_type,
         })
+    } else if cfg!(feature = "native-frontend-host") && ctx.lookup_class(&name).is_some() {
+        Ok(class_binding_read(ctx, &name, ident.span.lo.0))
+    } else if {
+        #[cfg(feature = "native-frontend-host")]
+        {
+            super::super::native_host::global_reference(ctx, &name)
+        }
+        #[cfg(not(feature = "native-frontend-host"))]
+        {
+            false
+        }
+    } {
+        // An IdentifierReference that resolves to the global environment is a
+        // global reference whatever its name: it reads the realm's global and
+        // a miss throws. Under a native host that realm is the host's, so no
+        // name binds a Perry intrinsic (the host replaces `console` and the
+        // timers). A bare call of the value gets `this = undefined`.
+        Ok(super::helpers::unresolved_global_get_expr(
+            name,
+            ident.span.lo.0,
+        ))
     } else if crate::patched_builtins::global_function_patched(&name) {
         // The program may rebind this global function
         // (`globalThis.setTimeout = f`): read the binding, as

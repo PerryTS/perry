@@ -60,9 +60,6 @@ pub fn interpreted_code_runs(m: &mut Model) {
         return;
     }
     m.interp_runs = true;
-    // The program's writes onto ⊤ may reach an intrinsic it hands
-    // (`Model::top_may_be_intrinsic`).
-    note_top_writes_before_interp(m);
     // It holds the global object (`Function('return this')()`, `this` of
     // indirect eval) and gives it to compiled code as ⊤: a store into ⊤ may
     // write any global and any built-in object (`global_in_top`).

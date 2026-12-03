@@ -1,0 +1,1 @@
+- wpfacts models the mutable outer class binding (`js_class_lexical_binding_get`/`_set`) on the class's own static field, and the native-browser compiler now builds the wpfacts native-frontend-host model.

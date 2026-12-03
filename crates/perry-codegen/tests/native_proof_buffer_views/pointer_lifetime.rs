@@ -214,7 +214,7 @@ fn backing_buffer_exposure_invalidates_copied_view_alias_group() {
             perry_hir::TYPED_ARRAY_KIND_UINT32,
             int(1),
         ),
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 2,
             name: "alias".to_string(),

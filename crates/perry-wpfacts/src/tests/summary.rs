@@ -385,7 +385,7 @@ fn body_encoding_is_inert_and_does_not_snapshot_incoming_values() {
 
 #[test]
 fn interrupted_solve_exports_incomplete_body_reach() {
-    // Enough work to exercise the hard stop after whole-program widening.
+    // The same graph completes with its points-to budget removed.
     let src = format!(
         "function f(x: any) {{ return x.k; }} {}",
         "console.log(f({k: 1}));".repeat(256)
@@ -393,7 +393,7 @@ fn interrupted_solve_exports_incomplete_body_reach() {
     let pf = facts_with(
         &src,
         FactsConfig {
-            max_work: Some(1),
+            budget_secs: Some(0),
             ..Default::default()
         },
     );
@@ -404,14 +404,14 @@ fn interrupted_solve_exports_incomplete_body_reach() {
     );
     let full = facts(&src);
     assert!(
-        full.stats.work > 1000,
-        "hard-stop fixture must do enough work"
+        full.stats.pts_entries > 8,
+        "the full graph is not empty"
     );
     assert!(full.body_reach.complete);
     assert!(!full.body_reach.bodies.is_empty());
     for s in &full.sites {
         assert!(
-            !pf.dead_site("test.ts", s),
+            !pf.dead_site("t.ts", s),
             "incomplete reach treats every body as active"
         );
     }

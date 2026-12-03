@@ -30,6 +30,8 @@ mod exotic_view;
 /// buffers with no integer-indexed own properties.
 #[cfg(test)]
 mod exotic_view_tests;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod external;
 mod from;
 pub(crate) mod header;
 /// #10694: the brand is the cell's GC type byte.
@@ -55,6 +57,8 @@ pub mod validate;
 pub(crate) mod view;
 #[cfg(test)]
 mod view_tests;
+#[cfg(feature = "native-host-wasm")]
+pub(crate) mod wasm_memory;
 
 // Canonical view-resolving span accessor. Every path that hands a raw data
 // pointer to native code routes through this so a Uint8Array view over an
@@ -103,8 +107,10 @@ pub use own_props::{
 // ---- Re-exports: resizable ArrayBuffer (#10873) ----
 pub use header::resizable_max_byte_length;
 pub(crate) use header::{resizable_info, set_resizable, ResizableInfo};
-#[cfg(test)]
+#[cfg(all(test, not(feature = "native-host-objects")))]
 pub(crate) use resizable::alloc_resizable_array_buffer;
+#[cfg(feature = "native-host-objects")]
+pub use resizable::alloc_resizable_array_buffer;
 pub(crate) use resizable::{
     array_buffer_resize, buffer_new_with_options, shared_array_buffer_grow,
 };
@@ -112,6 +118,8 @@ pub use resizable::{
     is_out_of_bounds_data_view, is_resizable_buffer, js_array_buffer_new_with_options,
     js_shared_array_buffer_new_with_options,
 };
+#[cfg(feature = "native-host-objects")]
+pub use view::host::is_length_tracking;
 
 // ---- Re-exports: #8149 integer-indexed-exotic discrimination ----
 // `ArrayBuffer` / `SharedArrayBuffer` / `DataView` share `BufferHeader` and the

@@ -176,70 +176,34 @@ impl Model {
                 }
             }
             Cons::OwnKeys { dst } => {
-                // A String's own keys are its index names: any String.
+                // Rule STR-KEYS: a String's own enumerable keys are its
+                // index names (10.4.3.3), never a member name.
                 if prim & prim::STR != 0 {
-                    self.add_prim(dst, prim::STR);
+                    let set = self.string_own_key_strs(false);
+                    self.add_s(dst, &[], prim::STR, set);
                 }
                 for &t in toks {
                     self.own_keys_of(t, dst);
                 }
             }
             Cons::OwnNames { dst } => {
-                // A String's own names: its indices and `length`.
+                // Rule STR-KEYS: a String's own names, its index names
+                // and `length` (10.4.3.3).
                 if prim & prim::STR != 0 {
-                    self.add_prim(dst, prim::STR);
+                    let set = self.string_own_key_strs(true);
+                    self.add_s(dst, &[], prim::STR, set);
                 }
                 for &t in toks {
                     self.own_names_of(t, dst);
                 }
             }
-            // R1: a for-in run's one key (`key_nodes`): the descriptor of
-            // that own property only (20.1.2.8, 10.1.5.1
-            // OrdinaryGetOwnProperty), the own-only read of `key`.
-            Cons::OwnDescValues { dst, key } if self.key_nodes.contains_key(&key) => {
-                let a = self.key_nodes[&key];
+            Cons::OwnDescriptor { key, fields: [value, get, set] } => {
+                let key = key.unwrap_or(Key::any());
                 if prim & prim::STR != 0 {
-                    self.prim_own_load(prim::STR, Key::Named(a), dst);
+                    self.prim_own_load(prim::STR, key, value);
                 }
                 for &t in toks {
-                    self.idx_own_load_tok(key, t, dst, 0, false);
-                }
-            }
-            Cons::OwnDescValues { dst, .. } => {
-                // A String's own properties: its characters and `length`.
-                if prim & prim::STR != 0 {
-                    self.add_prim(dst, prim::STR | prim::NUM);
-                }
-                for &t in toks {
-                    self.own_values_of(t, dst);
-                    let fun = matches!(
-                        self.toks[t as usize],
-                        TokKind::Func(..)
-                            | TokKind::ClassObj(_)
-                            | TokKind::Bound(_)
-                            | TokKind::BuiltinFn(_)
-                    );
-                    if fun {
-                        // `name` (a String) and `length` (a Number).
-                        self.add_prim(dst, prim::STR | prim::NUM);
-                    }
-                    if fun
-                        || matches!(
-                            self.toks[t as usize],
-                            TokKind::ObjectProto | TokKind::Builtin(_)
-                        )
-                    {
-                        self.load_from(t, t, Key::any(), dst);
-                    }
-                    // A RegExp's own data property `lastIndex` (22.2.3.1
-                    // RegExpAlloc, a Number from birth; `regexp_last_index`)
-                    // and whatever the program stored there.
-                    let li = self.atom("lastIndex");
-                    if self.regexp_last_index(t, li) {
-                        self.add_prim(dst, prim::NUM);
-                        let f = self.field_r(t, li);
-                        self.edge(f, dst);
-                    }
+                    self.descriptor_holder(t, key, [value, get, set]);
                 }
             }
             Cons::Store {

@@ -38,6 +38,10 @@ use date_time_locale::resolve_date_time_locale;
 mod date_names;
 #[cfg(feature = "intl-datetime")]
 pub(crate) mod icu_dtf;
+#[cfg(feature = "intl-full-data")]
+pub(crate) mod number_symbols;
+#[cfg(feature = "intl-full-data")]
+pub(crate) mod plural_data;
 mod time_zone;
 pub(crate) use time_zone::resolved_date_time_zone;
 mod install;
@@ -66,12 +70,37 @@ mod numbering_system;
 use numbering_system::{is_well_formed_numbering_system, resolve_numbering_system};
 mod canon_aliases;
 pub(crate) mod segmenter;
+#[cfg(feature = "intl-full-data")]
+mod segmenter_dict;
 pub mod segments_view;
+#[cfg(feature = "intl-collation")]
+mod collator_locale;
+mod numeric_text;
+use numeric_text::{format_number_parts, split_numeric_parts};
+#[cfg(feature = "intl-full-data")]
+mod cldr;
+#[cfg(feature = "intl-full-data")]
+mod static_rows;
+#[cfg(feature = "intl-full-data")]
+mod currency_data;
+#[cfg(feature = "intl-full-data")]
+mod display_names_data;
+#[cfg(feature = "intl-full-data")]
+mod list_data;
+#[cfg(feature = "intl-full-data")]
+mod relative_data;
+#[cfg(feature = "intl-full-data")]
+mod number_pattern;
+#[cfg(all(test, feature = "intl-full-data"))]
+mod full_data_cases;
 use canon_aliases::canonicalize_unicode_extension_types;
 
+#[cfg(feature = "intl-collation")]
+pub(crate) use date_collator::locale_compare_with_config;
 pub(crate) use date_collator::{
     date_time_format_bound_format_thunk, resolve_collator_locale, temporal_locale_string,
     TemporalLocaleCtx,
+    temporal_locale_string_at,
 };
 pub(crate) use list_relative_plural::{
     canonicalize_calendar_id, canonicalize_offset_time_zone, is_valid_offset_time_zone,
@@ -222,6 +251,19 @@ fn value_to_string(value: f64) -> String {
     unsafe { string_header_to_owned(js_jsvalue_to_string(value)) }
 }
 
+/// ToString, keeping the WTF-8 payload (lone surrogates included).
+#[cfg(feature = "intl-collation")]
+fn value_to_wtf8(value: f64) -> Vec<u8> {
+    let ptr = js_jsvalue_to_string(value);
+    if ptr.is_null() {
+        return Vec::new();
+    }
+    unsafe {
+        let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
+        std::slice::from_raw_parts(data, (*ptr).byte_len as usize).to_vec()
+    }
+}
+
 fn object_ptr_from_value(value: f64) -> Option<*mut ObjectHeader> {
     let js = JSValue::from_bits(value.to_bits());
     if !js.is_pointer() {
@@ -288,7 +330,94 @@ fn get_option_string(options: f64, key: &str) -> Option<String> {
 /// option read exactly once (test262 `localeCompare/throws-same-exceptions-as-
 /// Collator`, #5906). Returns the resolved `numeric` option (ToBoolean), so the
 /// comparison never reads `options` a second time (#12539).
-pub(crate) fn resolve_locale_compare(locales: f64, options: f64) -> bool {
+/// InitializeCollator's option reads (after the locale list): `? ToObject(options)`
+/// (null -> TypeError) then GetOption in this exact order: usage, localeMatcher,
+/// collation, numeric, caseFirst, sensitivity, ignorePunctuation
+/// (constructor-options-throwing-getters / resolvedOptions order.js).
+fn initialize_collator_options(
+    locale: &str,
+    current_options: impl Fn() -> f64,
+) -> date_collator::CollatorCompareOptions {
+    // InitializeCollator reads options via `? ToObject(options)` (null →
+    // TypeError) then GetOption in this exact order: usage, localeMatcher,
+    // collation, numeric, caseFirst, sensitivity, ignorePunctuation
+    // (constructor-options-throwing-getters / resolvedOptions order.js).
+    let _ = coerce_options_reject_null(current_options());
+    let usage = enum_option_strict(current_options(), "usage", &["sort", "search"], "sort");
+    let _ = enum_option_strict(
+        current_options(),
+        "localeMatcher",
+        &["lookup", "best fit"],
+        "best fit",
+    );
+    // `collation` is a `type` string: malformed, or the reserved `standard`
+    // /`search` values, are a RangeError (the latter are only valid as a
+    // `usage` selector, never an explicit collation). A valid value wins
+    // over any `-u-co-` keyword; absent ⇒ fall back to the extension.
+    let collation_opt =
+        get_option_string_coerced(current_options(), "collation").map(|v| {
+            if !is_well_formed_numbering_system(&v) || v == "standard" || v == "search" {
+                throw_range_error(&format!(
+                    "Value {v} out of range for Intl options property collation"
+                ));
+            }
+            v
+        });
+    let numeric_opt = get_bool_option(current_options(), "numeric");
+    let case_first_opt =
+        get_option_string_coerced(current_options(), "caseFirst").map(|v| {
+            if ["upper", "lower", "false"].contains(&v.as_str()) {
+                v
+            } else {
+                throw_range_error(&format!(
+                    "Value {v} out of range for Intl options property caseFirst"
+                ))
+            }
+        });
+    let sensitivity = enum_option_strict(
+        current_options(),
+        "sensitivity",
+        &["base", "accent", "case", "variant"],
+        "variant",
+    );
+    let ignore_punct = get_bool_option(current_options(), "ignorePunctuation")
+        .unwrap_or_else(|| date_collator::default_ignore_punctuation(locale, &usage));
+    let (resolved_locale, collation, numeric, case_first) =
+        resolve_collator_locale(&locale, collation_opt, numeric_opt, case_first_opt, &usage);
+    date_collator::CollatorCompareOptions {
+        locale: resolved_locale,
+        usage,
+        collation,
+        sensitivity,
+        numeric,
+        case_first,
+        ignore_punctuation: ignore_punct,
+    }
+}
+
+#[cfg(feature = "intl-collation")]
+pub(crate) fn resolve_locale_compare(locales: f64, options: f64) -> i32 {
+    // With real collation, localeCompare builds the Collator the spec names and
+    // compares with its resolved configuration. 0 = the default collator.
+    if JSValue::from_bits(locales.to_bits()).is_undefined()
+        && JSValue::from_bits(options.to_bits()).is_undefined()
+    {
+        return 0;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options);
+    let locale = locale_or_default(locales);
+    let config = initialize_collator_options(&locale, || options.get_nanbox_f64());
+    date_collator::pack_locale_compare_config(&config)
+}
+
+#[cfg(not(feature = "intl-collation"))]
+pub(crate) fn resolve_locale_compare(locales: f64, options: f64) -> i32 {
+    resolve_locale_compare_numeric(locales, options) as i32
+}
+
+#[cfg(not(feature = "intl-collation"))]
+fn resolve_locale_compare_numeric(locales: f64, options: f64) -> bool {
     // `options` is rooted across every read: CanonicalizeLocaleList and each
     // GetOption below can run user code and move the options object.
     let scope = gc::RuntimeHandleScope::new();
@@ -430,6 +559,10 @@ fn get_number_option_coerced(options: f64, key: &str, min: f64, max: f64) -> Opt
 /// currencies use 2; this covers the common zero/three-digit exceptions enough
 /// for the parity matrix. Unknown codes fall back to 2.
 fn currency_fraction_digits(code: &str) -> u32 {
+    #[cfg(feature = "intl-full-data")]
+    if let Some(digits) = currency_data::fraction_digits(code) {
+        return digits;
+    }
     match code {
         "JPY" | "KRW" | "CLP" | "ISK" | "HUF" | "TWD" | "VND" => 0,
         "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
@@ -739,107 +872,6 @@ fn rest_arg(rest: f64, index: u32) -> f64 {
         undefined()
     } else {
         js_array_get_f64(arr, index)
-    }
-}
-
-fn format_number_parts(
-    value: f64,
-    locale: &str,
-    fixed_fraction_digits: Option<usize>,
-    max_fraction_digits: Option<usize>,
-) -> String {
-    if value.is_nan() {
-        return "NaN".to_string();
-    }
-    if value.is_infinite() {
-        return if value.is_sign_negative() {
-            "-Infinity".to_string()
-        } else {
-            "Infinity".to_string()
-        };
-    }
-
-    let negative = value.is_sign_negative() && value != 0.0;
-    let abs = value.abs();
-    let raw = if let Some(digits) = fixed_fraction_digits {
-        format!("{:.*}", digits, abs)
-    } else {
-        let digits = max_fraction_digits.unwrap_or(3);
-        let mut s = format!("{:.*}", digits, abs);
-        if let Some(dot) = s.find('.') {
-            while s.ends_with('0') {
-                s.pop();
-            }
-            if s.len() == dot + 1 {
-                s.pop();
-            }
-        }
-        s
-    };
-
-    let (int_part, frac_part) = raw.split_once('.').unwrap_or((&raw, ""));
-    let de_style = locale.eq_ignore_ascii_case("de") || locale.starts_with("de-");
-    let group_sep = if de_style { '.' } else { ',' };
-    let decimal_sep = if de_style { ',' } else { '.' };
-    let mut out = String::new();
-    if negative {
-        out.push('-');
-    }
-    out.push_str(&number_format::group_integer_digits_for_locale(
-        int_part, group_sep, locale,
-    ));
-    if !frac_part.is_empty() {
-        out.push(decimal_sep);
-        out.push_str(frac_part);
-    }
-    out
-}
-
-/// Split an already-formatted numeric string (e.g. `-1,234.50`, `Infinity`,
-/// `NaN`) into typed `formatToParts` segments under `locale`. The concatenation
-/// of the segment values reproduces the input string exactly, so `format()` and
-/// `formatToParts()` stay byte-consistent (the invariant the spec's own
-/// `formatToParts` main test asserts: `format(x) === parts.map(p=>p.value).join('')`).
-fn split_numeric_parts(s: &str, locale: &str, parts: &mut Vec<(&'static str, String)>) {
-    let de_style = locale.eq_ignore_ascii_case("de") || locale.starts_with("de-");
-    let group_sep = if de_style { '.' } else { ',' };
-    let decimal_sep = if de_style { ',' } else { '.' };
-
-    let mut rest = s;
-    if let Some(stripped) = rest.strip_prefix('-') {
-        parts.push(("minusSign", "-".to_string()));
-        rest = stripped;
-    }
-    if rest == "Infinity" {
-        parts.push(("infinity", rest.to_string()));
-        return;
-    }
-    if rest == "NaN" {
-        parts.push(("nan", rest.to_string()));
-        return;
-    }
-
-    let (int_part, frac_part) = match rest.split_once(decimal_sep) {
-        Some((i, f)) => (i, Some(f)),
-        None => (rest, None),
-    };
-    let mut cur = String::new();
-    for ch in int_part.chars() {
-        if ch == group_sep {
-            if !cur.is_empty() {
-                parts.push(("integer", std::mem::take(&mut cur)));
-            }
-            parts.push(("group", ch.to_string()));
-        } else {
-            cur.push(ch);
-        }
-    }
-    if !cur.is_empty() {
-        parts.push(("integer", cur));
-    }
-    if let Some(frac) = frac_part {
-        parts.push(("decimal", decimal_sep.to_string()));
-        parts.push(("fraction", frac.to_string()));
     }
 }
 
@@ -1325,53 +1357,15 @@ fn make_instance_this(
             }
         }
         KIND_COLLATOR => {
-            // InitializeCollator reads options via `? ToObject(options)` (null →
-            // TypeError) then GetOption in this exact order: usage, localeMatcher,
-            // collation, numeric, caseFirst, sensitivity, ignorePunctuation
-            // (constructor-options-throwing-getters / resolvedOptions order.js).
-            let _ = coerce_options_reject_null(opts.get_nanbox_f64());
-            let usage =
-                enum_option_strict(opts.get_nanbox_f64(), "usage", &["sort", "search"], "sort");
-            let _ = enum_option_strict(
-                opts.get_nanbox_f64(),
-                "localeMatcher",
-                &["lookup", "best fit"],
-                "best fit",
-            );
-            // `collation` is a `type` string: malformed, or the reserved `standard`
-            // /`search` values, are a RangeError (the latter are only valid as a
-            // `usage` selector, never an explicit collation). A valid value wins
-            // over any `-u-co-` keyword; absent ⇒ fall back to the extension.
-            let collation_opt =
-                get_option_string_coerced(opts.get_nanbox_f64(), "collation").map(|v| {
-                    if !is_well_formed_numbering_system(&v) || v == "standard" || v == "search" {
-                        throw_range_error(&format!(
-                            "Value {v} out of range for Intl options property collation"
-                        ));
-                    }
-                    v
-                });
-            let numeric_opt = get_bool_option(opts.get_nanbox_f64(), "numeric");
-            let case_first_opt =
-                get_option_string_coerced(opts.get_nanbox_f64(), "caseFirst").map(|v| {
-                    if ["upper", "lower", "false"].contains(&v.as_str()) {
-                        v
-                    } else {
-                        throw_range_error(&format!(
-                            "Value {v} out of range for Intl options property caseFirst"
-                        ))
-                    }
-                });
-            let sensitivity = enum_option_strict(
-                opts.get_nanbox_f64(),
-                "sensitivity",
-                &["base", "accent", "case", "variant"],
-                "variant",
-            );
-            let ignore_punct = get_bool_option(opts.get_nanbox_f64(), "ignorePunctuation")
-                .unwrap_or_else(|| locale == "th" || locale.starts_with("th-"));
-            let (resolved_locale, collation, numeric, case_first) =
-                resolve_collator_locale(&locale, collation_opt, numeric_opt, case_first_opt);
+            let date_collator::CollatorCompareOptions {
+                locale: resolved_locale,
+                usage,
+                collation,
+                sensitivity,
+                numeric,
+                case_first,
+                ignore_punctuation: ignore_punct,
+            } = initialize_collator_options(&locale, || opts.get_nanbox_f64());
             set_internal_field_from_raw_handle(&slots, KEY_LOCALE, string_value(&resolved_locale));
             set_internal_field_from_raw_handle(&slots, KEY_COL_USAGE, string_value(&usage));
             set_internal_field_from_raw_handle(

@@ -206,15 +206,15 @@ pub fn handle_scroll(handle: i64) {
                 SendMessageW(hwnd, TBM_GETPOS, Some(WPARAM(0)), Some(LPARAM(0))).0 as i32
             };
 
-            SLIDER_INFO.with(|info| {
-                let info = info.borrow();
-                if let Some(si) = info.get(&handle) {
-                    let value = pos_to_value(pos, si.min, si.max);
-                    unsafe {
-                        js_closure_call1(si.callback_ptr, perry_ffi::JsThis::UNDEFINED, value)
-                    };
-                }
+            // Outside the borrow: the callback may create sliders or set values.
+            let call = SLIDER_INFO.with(|info| {
+                info.borrow()
+                    .get(&handle)
+                    .map(|si| (si.callback_ptr, pos_to_value(pos, si.min, si.max)))
             });
+            if let Some((ptr, value)) = call {
+                unsafe { js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, value) };
+            }
         }
     }
 

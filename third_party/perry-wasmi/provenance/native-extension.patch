@@ -1,0 +1,4558 @@
+--- upstream/wasmi-1.1.0/Cargo.toml
++++ native/wasmi-1.1.0/Cargo.toml
+@@ -52,6 +52,8 @@
+ ]
+ 
+ [features]
++perry-native-trace = []
++perry-native-memory = ["perry-native-trace", "wasmi_core/perry-native-memory"]
+ default = [
+     "std",
+     "wat",
+@@ -95,6 +97,7 @@
+ harness = false
+ 
+ [dependencies.spin]
++path = "../spin-0.9.8"
+ version = "0.9"
+ features = [
+     "mutex",
+@@ -104,18 +107,22 @@
+ default-features = false
+ 
+ [dependencies.wasmi_collections]
++path = "../wasmi_collections-1.1.0"
+ version = "1.1.0"
+ default-features = false
+ 
+ [dependencies.wasmi_core]
++path = "../wasmi_core-1.1.0"
+ version = "1.1.0"
+ default-features = false
+ 
+ [dependencies.wasmi_ir]
++path = "../wasmi_ir-1.1.0"
+ version = "1.1.0"
+ default-features = false
+ 
+ [dependencies.wasmparser]
++path = "../wasmparser-0.239.0"
+ version = "0.239.0"
+ features = [
+     "validate",
+--- upstream/wasmi-1.1.0/src/engine/block_type.rs
++++ native/wasmi-1.1.0/src/engine/block_type.rs
+@@ -1,9 +1,7 @@
+ use crate::{
+     engine::DedupFuncType,
+     module::{utils::WasmiValueType, FuncTypeIdx, ModuleHeader},
+-    Engine,
+-    FuncType,
+-    ValType,
++    Engine, FuncType, ValType,
+ };
+ 
+ /// The type of a Wasm control flow block.
+--- upstream/wasmi-1.1.0/src/engine/code_map.rs
++++ native/wasmi-1.1.0/src/engine/code_map.rs
+@@ -13,9 +13,7 @@
+     errors::FuelError,
+     ir::{index::InternalFunc, Op},
+     module::{FuncIdx, ModuleHeader},
+-    Config,
+-    Error,
+-    TrapCode,
++    Config, Error, TrapCode,
+ };
+ use alloc::boxed::Box;
+ use core::{
+@@ -211,6 +209,37 @@
+ }
+ 
+ impl CodeMap {
++    /// Quiescent embedding-only reclamation; never recycle function indices.
++    /// Live set includes ALL compiled Modules and ALL functions reachable from
++    /// ALL Stores sharing this Engine. No concurrent translation/execution.
++    #[cfg(feature = "perry-native-memory")]
++    pub(super) unsafe fn perry_reclaim_unreachable(
++        &self,
++        live: &alloc::collections::BTreeSet<EngineFunc>,
++    ) -> usize {
++        let mut functions = self.funcs.lock();
++        let mut retired = 0;
++        for (index, function) in functions.iter_mut() {
++            assert!(
++                !matches!(function, FuncEntity::Compiling),
++                "code reclamation during translation"
++            );
++            if !live.contains(&index) && !matches!(function, FuncEntity::Uninit) {
++                *function = FuncEntity::Uninit;
++                retired += 1;
++            }
++        }
++        retired
++    }
++    #[cfg(feature = "perry-native-memory")]
++    pub(super) fn perry_live_code_count(&self) -> usize {
++        self.funcs
++            .lock()
++            .iter()
++            .filter(|(_, function)| !matches!(function, FuncEntity::Uninit))
++            .count()
++    }
++
+     /// Creates a new [`CodeMap`].
+     pub fn new(config: &Config) -> Self {
+         Self {
+--- upstream/wasmi-1.1.0/src/engine/executor/cache.rs
++++ native/wasmi-1.1.0/src/engine/executor/cache.rs
+@@ -1,17 +1,7 @@
+ use crate::{
+-    core::UntypedVal,
+-    engine::DedupFuncType,
+-    instance::InstanceEntity,
+-    ir::index,
+-    memory::DataSegment,
+-    module::DEFAULT_MEMORY_INDEX,
+-    store::StoreInner,
+-    table::ElementSegment,
+-    Func,
+-    Global,
+-    Instance,
+-    Memory,
+-    Table,
++    core::UntypedVal, engine::DedupFuncType, instance::InstanceEntity, ir::index,
++    memory::DataSegment, module::DEFAULT_MEMORY_INDEX, store::StoreInner, table::ElementSegment,
++    Func, Global, Instance, Memory, Table,
+ };
+ use core::ptr::{self, NonNull};
+ 
+--- upstream/wasmi-1.1.0/src/engine/executor/instrs/binary.rs
++++ native/wasmi-1.1.0/src/engine/executor/instrs/binary.rs
+@@ -2,8 +2,7 @@
+ use crate::{
+     core::wasm,
+     ir::{Const16, ShiftAmount, Sign, Slot},
+-    Error,
+-    TrapCode,
++    Error, TrapCode,
+ };
+ use core::num::{NonZeroI32, NonZeroI64, NonZeroU32, NonZeroU64};
+ 
+--- upstream/wasmi-1.1.0/src/engine/executor/instrs/call.rs
++++ native/wasmi-1.1.0/src/engine/executor/instrs/call.rs
+@@ -4,18 +4,12 @@
+         code_map::CompiledFuncRef,
+         executor::stack::{CallFrame, FrameParams, ValueStack},
+         utils::unreachable_unchecked,
+-        EngineFunc,
+-        FuncInOut,
+-        ResumableHostTrapError,
++        EngineFunc, FuncInOut, ResumableHostTrapError,
+     },
+     func::{FuncEntity, HostFuncEntity},
+     ir::{index, Op, Slot, SlotSpan},
+     store::{CallHooks, PrunedStore, StoreError, StoreInner},
+-    Error,
+-    Func,
+-    Instance,
+-    Ref,
+-    TrapCode,
++    Error, Func, Instance, Ref, TrapCode,
+ };
+ use core::array;
+ 
+--- upstream/wasmi-1.1.0/src/engine/executor/instrs/load.rs
++++ native/wasmi-1.1.0/src/engine/executor/instrs/load.rs
+@@ -3,8 +3,7 @@
+     core::{wasm, UntypedVal, WriteAs},
+     ir::{index::Memory, Address32, Offset16, Offset64, Offset64Hi, Offset64Lo, Slot},
+     store::StoreInner,
+-    Error,
+-    TrapCode,
++    Error, TrapCode,
+ };
+ 
+ #[cfg(feature = "simd")]
+--- upstream/wasmi-1.1.0/src/engine/executor/instrs/memory.rs
++++ native/wasmi-1.1.0/src/engine/executor/instrs/memory.rs
+@@ -4,12 +4,10 @@
+     errors::MemoryError,
+     ir::{
+         index::{Data, Memory},
+-        Op,
+-        Slot,
++        Op, Slot,
+     },
+     store::{PrunedStore, StoreError, StoreInner},
+-    Error,
+-    TrapCode,
++    Error, TrapCode,
+ };
+ 
+ impl Executor<'_> {
+--- upstream/wasmi-1.1.0/src/engine/executor/instrs/simd.rs
++++ native/wasmi-1.1.0/src/engine/executor/instrs/simd.rs
+@@ -2,23 +2,14 @@
+ use crate::{
+     core::{
+         simd::{
+-            self,
+-            ImmLaneIdx16,
+-            ImmLaneIdx2,
+-            ImmLaneIdx32,
+-            ImmLaneIdx4,
+-            ImmLaneIdx8,
+-            IntoLaneIdx,
++            self, ImmLaneIdx16, ImmLaneIdx2, ImmLaneIdx32, ImmLaneIdx4, ImmLaneIdx8, IntoLaneIdx,
+         },
+-        UntypedVal,
+-        WriteAs,
++        UntypedVal, WriteAs,
+     },
+     engine::{executor::InstructionPtr, utils::unreachable_unchecked},
+     ir::{index, Address32, AnyConst32, Offset64, Offset64Lo, Offset8, Op, ShiftAmount, Slot},
+     store::StoreInner,
+-    Error,
+-    TrapCode,
+-    V128,
++    Error, TrapCode, V128,
+ };
+ 
+ #[cfg(doc)]
+--- upstream/wasmi-1.1.0/src/engine/executor/instrs/store.rs
++++ native/wasmi-1.1.0/src/engine/executor/instrs/store.rs
+@@ -3,19 +3,11 @@
+     core::{wasm, ReadAs, UntypedVal},
+     engine::utils::unreachable_unchecked,
+     ir::{
+-        index::Memory,
+-        Address32,
+-        AnyConst16,
+-        Const16,
+-        Offset16,
+-        Offset64,
+-        Offset64Hi,
+-        Offset64Lo,
++        index::Memory, Address32, AnyConst16, Const16, Offset16, Offset64, Offset64Hi, Offset64Lo,
+         Slot,
+     },
+     store::StoreInner,
+-    Error,
+-    TrapCode,
++    Error, TrapCode,
+ };
+ 
+ #[cfg(feature = "simd")]
+--- upstream/wasmi-1.1.0/src/engine/executor/instrs/table.rs
++++ native/wasmi-1.1.0/src/engine/executor/instrs/table.rs
+@@ -5,13 +5,10 @@
+     errors::TableError,
+     ir::{
+         index::{Elem, Table},
+-        Const32,
+-        Op,
+-        Slot,
++        Const32, Op, Slot,
+     },
+     store::{PrunedStore, StoreError, StoreInner},
+-    Error,
+-    TrapCode,
++    Error, TrapCode,
+ };
+ 
+ impl Executor<'_> {
+--- upstream/wasmi-1.1.0/src/engine/executor/instrs.rs
++++ native/wasmi-1.1.0/src/engine/executor/instrs.rs
+@@ -6,20 +6,13 @@
+         code_map::CodeMap,
+         executor::stack::{CallFrame, FrameSlots, ValueStack},
+         utils::unreachable_unchecked,
+-        DedupFuncType,
+-        EngineFunc,
++        DedupFuncType, EngineFunc,
+     },
+     ir::{index, BlockFuel, Const16, Offset64Hi, Op, ShiftAmount, Slot},
+     memory::DataSegment,
+     store::{PrunedStore, StoreInner},
+     table::ElementSegment,
+-    Error,
+-    Func,
+-    Global,
+-    Memory,
+-    Ref,
+-    Table,
+-    TrapCode,
++    Error, Func, Global, Memory, Ref, Table, TrapCode,
+ };
+ 
+ #[cfg(doc)]
+--- upstream/wasmi-1.1.0/src/engine/executor/mod.rs
++++ native/wasmi-1.1.0/src/engine/executor/mod.rs
+@@ -6,22 +6,13 @@
+ };
+ use crate::{
+     engine::{
+-        CallParams,
+-        CallResults,
+-        EngineInner,
+-        ResumableCallBase,
+-        ResumableCallHostTrap,
++        CallParams, CallResults, EngineInner, ResumableCallBase, ResumableCallHostTrap,
+         ResumableCallOutOfFuel,
+     },
+     func::HostFuncEntity,
+     ir::{Slot, SlotSpan},
+     store::CallHooks,
+-    CallHook,
+-    Error,
+-    Func,
+-    FuncEntity,
+-    Store,
+-    StoreContextMut,
++    CallHook, Error, Func, FuncEntity, Store, StoreContextMut,
+ };
+ 
+ use super::{code_map::CodeMap, ResumableError};
+--- upstream/wasmi-1.1.0/src/engine/executor/stack/calls.rs
++++ native/wasmi-1.1.0/src/engine/executor/stack/calls.rs
+@@ -1,21 +1,12 @@
+ use super::{err_stack_overflow, BaseValueStackOffset, FrameValueStackOffset};
+ use crate::{
+-    collections::HeadVec,
+-    engine::executor::InstructionPtr,
+-    ir::SlotSpan,
+-    Instance,
+-    TrapCode,
++    collections::HeadVec, engine::executor::InstructionPtr, ir::SlotSpan, Instance, TrapCode,
+ };
+ use alloc::vec::Vec;
+ 
+ #[cfg(doc)]
+ use crate::{
+-    engine::executor::stack::ValueStack,
+-    engine::EngineFunc,
+-    ir::Op,
+-    ir::Slot,
+-    Global,
+-    Memory,
++    engine::executor::stack::ValueStack, engine::EngineFunc, ir::Op, ir::Slot, Global, Memory,
+     Table,
+ };
+ 
+--- upstream/wasmi-1.1.0/src/engine/executor/stack/values.rs
++++ native/wasmi-1.1.0/src/engine/executor/stack/values.rs
+@@ -10,8 +10,7 @@
+     fmt::{self, Debug},
+     mem::{self, MaybeUninit},
+     ops::Range,
+-    ptr,
+-    slice,
++    ptr, slice,
+ };
+ 
+ #[cfg(doc)]
+--- upstream/wasmi-1.1.0/src/engine/mod.rs
++++ native/wasmi-1.1.0/src/engine/mod.rs
+@@ -16,12 +16,8 @@
+     executor::Stack,
+     func_types::DedupFuncType,
+     translator::{
+-        FuncTranslationDriver,
+-        FuncTranslator,
+-        FuncTranslatorAllocations,
+-        LazyFuncTranslator,
+-        ValidatingFuncTranslator,
+-        WasmTranslator,
++        FuncTranslationDriver, FuncTranslator, FuncTranslatorAllocations, LazyFuncTranslator,
++        ValidatingFuncTranslator, WasmTranslator,
+     },
+ };
+ use self::{
+@@ -34,15 +30,9 @@
+     config::{CompilationMode, Config},
+     limits::{EnforcedLimits, EnforcedLimitsError, StackConfig},
+     resumable::{
+-        ResumableCall,
+-        ResumableCallHostTrap,
+-        ResumableCallOutOfFuel,
+-        ResumableError,
+-        ResumableHostTrapError,
+-        ResumableOutOfFuelError,
+-        TypedResumableCall,
+-        TypedResumableCallHostTrap,
+-        TypedResumableCallOutOfFuel,
++        ResumableCall, ResumableCallHostTrap, ResumableCallOutOfFuel, ResumableError,
++        ResumableHostTrapError, ResumableOutOfFuelError, TypedResumableCall,
++        TypedResumableCallHostTrap, TypedResumableCallOutOfFuel,
+     },
+     traits::{CallParams, CallResults},
+     translator::TranslationError,
+@@ -51,10 +41,7 @@
+     collections::arena::{ArenaIndex, GuardedEntity},
+     func::FuncInOut,
+     module::{FuncIdx, ModuleHeader},
+-    Error,
+-    Func,
+-    FuncType,
+-    StoreContextMut,
++    Error, Func, FuncType, StoreContextMut,
+ };
+ use alloc::{
+     sync::{Arc, Weak},
+@@ -136,6 +123,55 @@
+ }
+ 
+ impl Engine {
++    /// Release unreachable compiled/uncompiled bodies independently of live
++    /// memories in this Engine. This never changes GC roots or interprets words.
++    ///
++    /// # Safety
++    /// Modules must include EVERY live Module and every in-progress module
++    /// initialization; stores must include ALL Stores sharing this Engine and
++    /// ALL their live typed resource roots. No execution, resumable call, lazy
++    /// compilation or other Engine user may run until this method returns.
++    /// Reclaimed capabilities must never be used again.
++    #[cfg(feature = "perry-native-memory")]
++    pub unsafe fn perry_reclaim_code_unreachable<T>(
++        &self,
++        modules: &[crate::Module],
++        stores: &[(&crate::Store<T>, &[crate::perry_native_trace::Resource])],
++    ) -> usize {
++        use crate::perry_native_trace::{Edge, Resource};
++        let mut live = alloc::collections::BTreeSet::new();
++        for module in modules {
++            assert!(Self::same(self, module.engine()), "foreign Engine module");
++            live.extend(module.internal_funcs().map(|(_, body)| body));
++        }
++        for (store, roots) in stores {
++            assert!(Self::same(self, store.engine()), "foreign Engine Store");
++            let mut pending = alloc::vec::Vec::from(*roots);
++            let mut seen = alloc::collections::BTreeSet::new();
++            while let Some(resource) = pending.pop() {
++                if !seen.insert(resource.key(*store)) {
++                    continue;
++                }
++                if let Resource::Func(function) = resource {
++                    if let crate::FuncEntity::Wasm(function) = store.inner.resolve_func(&function) {
++                        live.insert(function.func_body());
++                    }
++                }
++                resource.visit_edges(*store, |edge| {
++                    if let Edge::Resource(resource) = edge {
++                        pending.push(resource);
++                    }
++                });
++            }
++        }
++        unsafe { self.inner.code_map.perry_reclaim_unreachable(&live) }
++    }
++    /// Number of non-tombstone native code payloads (not arena slot count).
++    #[cfg(feature = "perry-native-memory")]
++    pub fn perry_live_code_count(&self) -> usize {
++        self.inner.code_map.perry_live_code_count()
++    }
++
+     /// Creates a new [`Engine`] with default configuration.
+     ///
+     /// # Note
+--- upstream/wasmi-1.1.0/src/engine/resumable.rs
++++ native/wasmi-1.1.0/src/engine/resumable.rs
+@@ -3,13 +3,7 @@
+     engine::Stack,
+     func::{CallResultsTuple, FuncError},
+     ir::SlotSpan,
+-    AsContext,
+-    AsContextMut,
+-    Engine,
+-    Error,
+-    TrapCode,
+-    Val,
+-    WasmResults,
++    AsContext, AsContextMut, Engine, Error, TrapCode, Val, WasmResults,
+ };
+ use core::{fmt, marker::PhantomData, mem::replace, ops::Deref};
+ 
+--- upstream/wasmi-1.1.0/src/engine/translator/comparator.rs
++++ native/wasmi-1.1.0/src/engine/translator/comparator.rs
+@@ -38,7 +38,7 @@
+ impl CompareResult for Op {
+     fn compare_result(&self) -> Option<Slot> {
+         let result = match *self {
+-            | Op::I32BitAnd { result, .. }
++            Op::I32BitAnd { result, .. }
+             | Op::I32BitAndImm16 { result, .. }
+             | Op::I32BitOr { result, .. }
+             | Op::I32BitOrImm16 { result, .. }
+@@ -127,7 +127,7 @@
+     fn replace_cmp_result(&self, new_result: Slot) -> Option<Self> {
+         let mut copy = *self;
+         match &mut copy {
+-            | Op::I32BitAnd { result, .. }
++            Op::I32BitAnd { result, .. }
+             | Op::I32BitAndImm16 { result, .. }
+             | Op::I32BitOr { result, .. }
+             | Op::I32BitOrImm16 { result, .. }
+--- upstream/wasmi-1.1.0/src/engine/translator/func/instrs.rs
++++ native/wasmi-1.1.0/src/engine/translator/func/instrs.rs
+@@ -3,9 +3,7 @@
+     core::FuelCostsProvider,
+     engine::translator::{
+         comparator::{
+-            CmpSelectFusion,
+-            CompareResult as _,
+-            TryIntoCmpSelectInstr as _,
++            CmpSelectFusion, CompareResult as _, TryIntoCmpSelectInstr as _,
+             UpdateBranchOffset as _,
+         },
+         func::{Operand, Stack, StackLayout, StackSpace},
+@@ -14,9 +12,7 @@
+     },
+     ir::{BranchOffset, Op, Slot},
+     module::ModuleHeader,
+-    Engine,
+-    Error,
+-    ValType,
++    Engine, Error, ValType,
+ };
+ use alloc::vec::{self, Vec};
+ 
+--- upstream/wasmi-1.1.0/src/engine/translator/func/mod.rs
++++ native/wasmi-1.1.0/src/engine/translator/func/mod.rs
+@@ -14,21 +14,9 @@
+     layout::{StackLayout, StackSpace},
+     locals::{LocalIdx, LocalsRegistry},
+     stack::{
+-        BlockControlFrame,
+-        ControlFrame,
+-        ControlFrameBase,
+-        ControlFrameKind,
+-        ElseControlFrame,
+-        ElseReachability,
+-        IfControlFrame,
+-        IfReachability,
+-        ImmediateOperand,
+-        LoopControlFrame,
+-        Operand,
+-        OperandIdx,
+-        Stack,
+-        StackAllocations,
+-        TempOperand,
++        BlockControlFrame, ControlFrame, ControlFrameBase, ControlFrameKind, ElseControlFrame,
++        ElseReachability, IfControlFrame, IfReachability, ImmediateOperand, LoopControlFrame,
++        Operand, OperandIdx, Stack, StackAllocations, TempOperand,
+     },
+     utils::{Input, Input16, Input32, Reset, ReusableAllocations},
+ };
+@@ -37,48 +25,22 @@
+     engine::{
+         translator::{
+             comparator::{
+-                CompareResult as _,
+-                LogicalizeCmpInstr,
+-                NegateCmpInstr,
+-                ReplaceCmpResult,
++                CompareResult as _, LogicalizeCmpInstr, NegateCmpInstr, ReplaceCmpResult,
+                 TryIntoCmpBranchInstr as _,
+             },
+             labels::{LabelRef, LabelRegistry},
+             utils::{Instr, WasmFloat, WasmInteger, Wrap},
+             WasmTranslator,
+         },
+-        BlockType,
+-        CompiledFuncEntity,
+-        TranslationError,
++        BlockType, CompiledFuncEntity, TranslationError,
+     },
+     ir::{
+-        index,
+-        Address,
+-        Address32,
+-        AnyConst16,
+-        BoundedSlotSpan,
+-        BranchOffset,
+-        BranchOffset16,
+-        Comparator,
+-        ComparatorAndOffset,
+-        Const16,
+-        Const32,
+-        FixedSlotSpan,
+-        IntoShiftAmount,
+-        Offset16,
+-        Offset64,
+-        Offset64Lo,
+-        Op,
+-        Sign,
+-        Slot,
+-        SlotSpan,
++        index, Address, Address32, AnyConst16, BoundedSlotSpan, BranchOffset, BranchOffset16,
++        Comparator, ComparatorAndOffset, Const16, Const32, FixedSlotSpan, IntoShiftAmount,
++        Offset16, Offset64, Offset64Lo, Op, Sign, Slot, SlotSpan,
+     },
+     module::{FuncIdx, FuncTypeIdx, MemoryIdx, ModuleHeader, TableIdx, WasmiValueType},
+-    Engine,
+-    Error,
+-    FuncType,
+-    TrapCode,
+-    ValType,
++    Engine, Error, FuncType, TrapCode, ValType,
+ };
+ use alloc::vec::Vec;
+ use core::mem;
+--- upstream/wasmi-1.1.0/src/engine/translator/func/simd/mod.rs
++++ native/wasmi-1.1.0/src/engine/translator/func/simd/mod.rs
+@@ -11,18 +11,9 @@
+     },
+     ir::{
+         index::{self, Memory},
+-        Address32,
+-        IntoShiftAmount,
+-        Offset64,
+-        Offset64Lo,
+-        Offset8,
+-        Op,
+-        Slot,
++        Address32, IntoShiftAmount, Offset64, Offset64Lo, Offset8, Op, Slot,
+     },
+-    Error,
+-    TrapCode,
+-    ValType,
+-    V128,
++    Error, TrapCode, ValType, V128,
+ };
+ use wasmparser::MemArg;
+ 
+--- upstream/wasmi-1.1.0/src/engine/translator/func/simd/visit.rs
++++ native/wasmi-1.1.0/src/engine/translator/func/simd/visit.rs
+@@ -2,14 +2,11 @@
+ use crate::{
+     core::{
+         simd::{self, ImmLaneIdx32},
+-        FuelCostsProvider,
+-        TypedVal,
++        FuelCostsProvider, TypedVal,
+     },
+     engine::translator::func::{op, simd::op as simd_op, Operand},
+     ir::{Op, Slot},
+-    Error,
+-    ValType,
+-    V128,
++    Error, ValType, V128,
+ };
+ use core::array;
+ use wasmparser::{MemArg, VisitSimdOperator};
+--- upstream/wasmi-1.1.0/src/engine/translator/func/stack/mod.rs
++++ native/wasmi-1.1.0/src/engine/translator/func/stack/mod.rs
+@@ -10,16 +10,8 @@
+ };
+ pub use self::{
+     control::{
+-        AcquiredTarget,
+-        BlockControlFrame,
+-        ControlFrame,
+-        ControlFrameBase,
+-        ControlFrameKind,
+-        ElseControlFrame,
+-        ElseReachability,
+-        IfControlFrame,
+-        IfReachability,
+-        LoopControlFrame,
++        AcquiredTarget, BlockControlFrame, ControlFrame, ControlFrameBase, ControlFrameKind,
++        ElseControlFrame, ElseReachability, IfControlFrame, IfReachability, LoopControlFrame,
+     },
+     operand::{ImmediateOperand, Operand, TempOperand},
+     operands::{OperandIdx, PreservedAllLocalsIter, PreservedLocalsIter},
+@@ -35,9 +27,7 @@
+         },
+         BlockType,
+     },
+-    Engine,
+-    Error,
+-    ValType,
++    Engine, Error, ValType,
+ };
+ use alloc::vec::Vec;
+ 
+--- upstream/wasmi-1.1.0/src/engine/translator/func/visit.rs
++++ native/wasmi-1.1.0/src/engine/translator/func/visit.rs
+@@ -5,24 +5,13 @@
+         translator::func::{
+             op,
+             stack::{AcquiredTarget, IfReachability},
+-            ControlFrameBase,
+-            Input,
+-            Operand,
++            ControlFrameBase, Input, Operand,
+         },
+         BlockType,
+     },
+     ir::{self, Const16, Op},
+     module::{self, FuncIdx, MemoryIdx, TableIdx, WasmiValueType},
+-    Error,
+-    ExternRef,
+-    Func,
+-    FuncType,
+-    Mutability,
+-    Ref,
+-    TrapCode,
+-    ValType,
+-    F32,
+-    F64,
++    Error, ExternRef, Func, FuncType, Mutability, Ref, TrapCode, ValType, F32, F64,
+ };
+ use alloc::vec::Vec;
+ use wasmparser::VisitOperator;
+--- upstream/wasmi-1.1.0/src/engine/translator/mod.rs
++++ native/wasmi-1.1.0/src/engine/translator/mod.rs
+@@ -25,11 +25,7 @@
+ use alloc::vec::Vec;
+ use core::{fmt, mem};
+ use wasmparser::{
+-    BinaryReaderError,
+-    FuncToValidate,
+-    FuncValidatorAllocations,
+-    ValidatorResources,
+-    VisitOperator,
++    BinaryReaderError, FuncToValidate, FuncValidatorAllocations, ValidatorResources, VisitOperator,
+     WasmFeatures,
+ };
+ 
+--- upstream/wasmi-1.1.0/src/engine/translator/relink_result.rs
++++ native/wasmi-1.1.0/src/engine/translator/relink_result.rs
+@@ -2,9 +2,7 @@
+     engine::EngineFunc,
+     ir::{index, Op, Slot, SlotSpan, VisitResults},
+     module::ModuleHeader,
+-    Engine,
+-    Error,
+-    FuncType,
++    Engine, Error, FuncType,
+ };
+ 
+ /// Extension trait for [`Op`] to conditionally relink result [`Slot`]s.
+--- upstream/wasmi-1.1.0/src/engine/translator/utils.rs
++++ native/wasmi-1.1.0/src/engine/translator/utils.rs
+@@ -1,11 +1,7 @@
+ use crate::{
+     core::{Typed, TypedVal, UntypedVal},
+     ir::{Const16, Op, Sign},
+-    Error,
+-    ExternRef,
+-    Func,
+-    Ref,
+-    ValType,
++    Error, ExternRef, Func, Ref, ValType,
+ };
+ use core::num::NonZero;
+ 
+--- upstream/wasmi-1.1.0/src/func/mod.rs
++++ native/wasmi-1.1.0/src/func/mod.rs
+@@ -110,6 +110,8 @@
+     ty: DedupFuncType,
+     /// A reference to the trampoline of the host function.
+     func: Trampoline,
++    #[cfg(feature = "perry-native-trace")]
++    pub(crate) perry_host_context: Option<u64>,
+ }
+ 
+ impl HostFuncEntity {
+@@ -123,6 +125,8 @@
+             len_results,
+             ty,
+             func,
++            #[cfg(feature = "perry-native-trace")]
++            perry_host_context: None,
+         }
+     }
+ 
+@@ -200,6 +204,8 @@
+     ty: FuncType,
+     /// The trampoline of the associated host function.
+     trampoline: TrampolineEntity<T>,
++    #[cfg(feature = "perry-native-trace")]
++    pub(crate) perry_host_context: Option<u64>,
+ }
+ 
+ impl<T> Clone for HostFuncTrampolineEntity<T> {
+@@ -207,6 +213,8 @@
+         Self {
+             ty: self.ty.clone(),
+             trampoline: self.trampoline.clone(),
++            #[cfg(feature = "perry-native-trace")]
++            perry_host_context: self.perry_host_context,
+         }
+     }
+ }
+@@ -243,14 +251,14 @@
+             func(caller, params, results)?;
+             Ok(func_results.encode_results_from_slice(results).unwrap())
+         });
+-        Self { ty, trampoline }
++        Self { ty, trampoline, #[cfg(feature = "perry-native-trace")] perry_host_context: None }
+     }
+ 
+     /// Creates a new host function trampoline from the given statically typed closure.
+     pub fn wrap<Params, Results>(func: impl IntoFunc<T, Params, Results>) -> Self {
+         let (ty, trampoline) = func.into_func();
+         // let ty = engine.alloc_func_type(signature);
+-        Self { ty, trampoline }
++        Self { ty, trampoline, #[cfg(feature = "perry-native-trace")] perry_host_context: None }
+     }
+ 
+     /// Returns the [`FuncType`] of the host function.
+@@ -268,7 +276,10 @@
+     dyn Fn(Caller<T>, FuncInOut) -> Result<FuncFinished, Error> + Send + Sync + 'static;
+ 
+ pub struct TrampolineEntity<T> {
++    #[cfg(not(feature = "perry-native-memory"))]
+     closure: Arc<TrampolineFn<T>>,
++    #[cfg(feature = "perry-native-memory")]
++    closure: Option<Arc<TrampolineFn<T>>>,
+ }
+ 
+ impl<T> Debug for TrampolineEntity<T> {
+@@ -284,9 +295,15 @@
+         F: Fn(Caller<T>, FuncInOut) -> Result<FuncFinished, Error> + Send + Sync + 'static,
+     {
+         Self {
++            #[cfg(not(feature = "perry-native-memory"))]
+             closure: Arc::new(trampoline),
++            #[cfg(feature = "perry-native-memory")]
++            closure: Some(Arc::new(trampoline)),
+         }
+     }
++
++    #[cfg(feature = "perry-native-memory")]
++    pub(crate) fn perry_reclaim_unreachable(&mut self) { self.closure = None; }
+ 
+     /// Calls the host function trampoline with the given inputs.
+     ///
+@@ -298,7 +315,10 @@
+         params: FuncInOut,
+     ) -> Result<FuncFinished, Error> {
+         let caller = <Caller<T>>::new(&mut ctx, instance);
+-        (self.closure)(caller, params)
++        #[cfg(not(feature = "perry-native-memory"))]
++        { (self.closure)(caller, params) }
++        #[cfg(feature = "perry-native-memory")]
++        { (self.closure.as_ref().expect("retired native trampoline"))(caller, params) }
+     }
+ }
+ 
+@@ -316,6 +336,15 @@
+ pub struct Func(Stored<FuncIdx>);
+ 
+ impl Func {
++    /// Associates this host function with an opaque owner token, before publication.
++    /// Repeating the same token succeeds; changing it or applying it to Wasm fails.
++    /// This token is NOT a root by itself. The embedder must visit it from a live
++    /// Resource or retain it temporarily in an active-call custody frame.
++    #[cfg(feature = "perry-native-trace")]
++    pub fn set_perry_host_context(&self, mut ctx: impl AsContextMut, context: u64) -> bool {
++        ctx.as_context_mut().store.inner.set_perry_host_context(self, context)
++    }
++
+     /// Creates a new Wasm or host function reference.
+     pub(super) fn from_inner(stored: Stored<FuncIdx>) -> Self {
+         Self(stored)
+--- upstream/wasmi-1.1.0/src/instance/builder.rs
++++ native/wasmi-1.1.0/src/instance/builder.rs
+@@ -1,199 +1,210 @@
+-use super::InstanceEntity;
+-use crate::{
+-    collections::Map,
+-    engine::DedupFuncType,
+-    memory::DataSegment,
+-    module::FuncIdx,
+-    ElementSegment,
+-    Extern,
+-    ExternType,
+-    Func,
+-    Global,
+-    Memory,
+-    Module,
+-    Table,
+-};
+-use alloc::{boxed::Box, sync::Arc, vec::Vec};
+-
+-/// A module instance entity builder.
+-#[derive(Debug)]
+-pub struct InstanceEntityBuilder {
+-    func_types: Arc<[DedupFuncType]>,
+-    tables: Vec<Table>,
+-    funcs: Vec<Func>,
+-    memories: Vec<Memory>,
+-    globals: Vec<Global>,
+-    start_fn: Option<FuncIdx>,
+-    exports: Map<Box<str>, Extern>,
+-    data_segments: Vec<DataSegment>,
+-    elem_segments: Vec<ElementSegment>,
+-}
+-
+-impl InstanceEntityBuilder {
+-    /// Creates a new [`InstanceEntityBuilder`] optimized for the [`Module`].
+-    pub fn new(module: &Module) -> Self {
+-        fn vec_with_capacity_exact<T>(capacity: usize) -> Vec<T> {
+-            let mut v = Vec::new();
+-            v.reserve_exact(capacity);
+-            v
+-        }
+-        let mut len_funcs = module.len_funcs();
+-        let mut len_globals = module.len_globals();
+-        let mut len_tables = module.len_tables();
+-        let mut len_memories = module.len_memories();
+-        for import in module.imports() {
+-            match import.ty() {
+-                ExternType::Func(_) => {
+-                    len_funcs += 1;
+-                }
+-                ExternType::Table(_) => {
+-                    len_tables += 1;
+-                }
+-                ExternType::Memory(_) => {
+-                    len_memories += 1;
+-                }
+-                ExternType::Global(_) => {
+-                    len_globals += 1;
+-                }
+-            }
+-        }
+-        Self {
+-            func_types: module.func_types_cloned(),
+-            tables: vec_with_capacity_exact(len_tables),
+-            funcs: vec_with_capacity_exact(len_funcs),
+-            memories: vec_with_capacity_exact(len_memories),
+-            globals: vec_with_capacity_exact(len_globals),
+-            start_fn: None,
+-            exports: Map::default(),
+-            data_segments: Vec::new(),
+-            elem_segments: Vec::new(),
+-        }
+-    }
+-
+-    /// Sets the start function of the built instance.
+-    ///
+-    /// # Panics
+-    ///
+-    /// If the start function has already been set.
+-    pub fn set_start(&mut self, start_fn: FuncIdx) {
+-        match &mut self.start_fn {
+-            Some(index) => panic!("already set start function {index:?}"),
+-            None => {
+-                self.start_fn = Some(start_fn);
+-            }
+-        }
+-    }
+-
+-    /// Returns the start function index if any.
+-    pub fn get_start(&self) -> Option<FuncIdx> {
+-        self.start_fn
+-    }
+-
+-    /// Returns the [`Memory`] at the `index`.
+-    ///
+-    /// # Panics
+-    ///
+-    /// If there is no [`Memory`] at the given `index.
+-    pub fn get_memory(&self, index: u32) -> Memory {
+-        self.memories
+-            .get(index as usize)
+-            .copied()
+-            .unwrap_or_else(|| panic!("missing `Memory` at index: {index}"))
+-    }
+-
+-    /// Returns the [`Table`] at the `index`.
+-    ///
+-    /// # Panics
+-    ///
+-    /// If there is no [`Table`] at the given `index.
+-    pub fn get_table(&self, index: u32) -> Table {
+-        self.tables
+-            .get(index as usize)
+-            .copied()
+-            .unwrap_or_else(|| panic!("missing `Table` at index: {index}"))
+-    }
+-
+-    /// Returns the [`Global`] at the `index`.
+-    ///
+-    /// # Panics
+-    ///
+-    /// If there is no [`Global`] at the given `index.
+-    pub fn get_global(&self, index: u32) -> Global {
+-        self.globals
+-            .get(index as usize)
+-            .copied()
+-            .unwrap_or_else(|| panic!("missing `Global` at index: {index}"))
+-    }
+-
+-    /// Returns the function at the `index`.
+-    ///
+-    /// # Panics
+-    ///
+-    /// If there is no function at the given `index.
+-    pub fn get_func(&self, index: u32) -> Func {
+-        self.funcs
+-            .get(index as usize)
+-            .copied()
+-            .unwrap_or_else(|| panic!("missing `Func` at index: {index}"))
+-    }
+-
+-    /// Pushes a new [`Memory`] to the [`InstanceEntity`] under construction.
+-    pub fn push_memory(&mut self, memory: Memory) {
+-        self.memories.push(memory);
+-    }
+-
+-    /// Pushes a new [`Table`] to the [`InstanceEntity`] under construction.
+-    pub fn push_table(&mut self, table: Table) {
+-        self.tables.push(table);
+-    }
+-
+-    /// Pushes a new [`Global`] to the [`InstanceEntity`] under construction.
+-    pub fn push_global(&mut self, global: Global) {
+-        self.globals.push(global);
+-    }
+-
+-    /// Pushes a new [`Func`] to the [`InstanceEntity`] under construction.
+-    pub fn push_func(&mut self, func: Func) {
+-        self.funcs.push(func);
+-    }
+-
+-    /// Pushes a new [`Extern`] under the given `name` to the [`InstanceEntity`] under construction.
+-    ///
+-    /// # Panics
+-    ///
+-    /// If the name has already been used by an already pushed [`Extern`].
+-    pub fn push_export(&mut self, name: &str, new_value: Extern) {
+-        if let Some(old_value) = self.exports.get(name) {
+-            panic!(
+-                "tried to register {new_value:?} for name {name} \
+-                but name is already used by {old_value:?}",
+-            )
+-        }
+-        self.exports.insert(name.into(), new_value);
+-    }
+-
+-    /// Pushes the [`DataSegment`] to the [`InstanceEntity`] under construction.
+-    pub fn push_data_segment(&mut self, segment: DataSegment) {
+-        self.data_segments.push(segment);
+-    }
+-
+-    /// Pushes the [`ElementSegment`] to the [`InstanceEntity`] under construction.
+-    pub fn push_element_segment(&mut self, segment: ElementSegment) {
+-        self.elem_segments.push(segment);
+-    }
+-
+-    /// Finishes constructing the [`InstanceEntity`].
+-    pub fn finish(self) -> InstanceEntity {
+-        InstanceEntity {
+-            initialized: true,
+-            func_types: self.func_types,
+-            tables: self.tables.into(),
+-            funcs: self.funcs.into(),
+-            memories: self.memories.into(),
+-            globals: self.globals.into(),
+-            exports: self.exports,
+-            data_segments: self.data_segments.into(),
+-            elem_segments: self.elem_segments.into(),
+-        }
+-    }
+-}
++use super::InstanceEntity;
++use crate::{
++    collections::Map,
++    engine::DedupFuncType,
++    memory::DataSegment,
++    module::FuncIdx,
++    ElementSegment,
++    Extern,
++    ExternType,
++    Func,
++    Global,
++    Memory,
++    Module,
++    Table,
++};
++use alloc::{boxed::Box, sync::Arc, vec::Vec};
++
++/// A module instance entity builder.
++#[derive(Debug)]
++pub struct InstanceEntityBuilder {
++    func_types: Arc<[DedupFuncType]>,
++    tables: Vec<Table>,
++    funcs: Vec<Func>,
++    memories: Vec<Memory>,
++    globals: Vec<Global>,
++    start_fn: Option<FuncIdx>,
++    #[cfg(feature="perry-native-trace")]
++    perry_owner_context: Option<u64>,
++    exports: Map<Box<str>, Extern>,
++    data_segments: Vec<DataSegment>,
++    elem_segments: Vec<ElementSegment>,
++}
++
++impl InstanceEntityBuilder {
++    /// Creates a new [`InstanceEntityBuilder`] optimized for the [`Module`].
++    pub fn new(module: &Module) -> Self {
++        fn vec_with_capacity_exact<T>(capacity: usize) -> Vec<T> {
++            let mut v = Vec::new();
++            v.reserve_exact(capacity);
++            v
++        }
++        let mut len_funcs = module.len_funcs();
++        let mut len_globals = module.len_globals();
++        let mut len_tables = module.len_tables();
++        let mut len_memories = module.len_memories();
++        for import in module.imports() {
++            match import.ty() {
++                ExternType::Func(_) => {
++                    len_funcs += 1;
++                }
++                ExternType::Table(_) => {
++                    len_tables += 1;
++                }
++                ExternType::Memory(_) => {
++                    len_memories += 1;
++                }
++                ExternType::Global(_) => {
++                    len_globals += 1;
++                }
++            }
++        }
++        Self {
++            func_types: module.func_types_cloned(),
++            tables: vec_with_capacity_exact(len_tables),
++            funcs: vec_with_capacity_exact(len_funcs),
++            memories: vec_with_capacity_exact(len_memories),
++            globals: vec_with_capacity_exact(len_globals),
++            start_fn: None,
++            #[cfg(feature="perry-native-trace")]
++            perry_owner_context: None,
++            exports: Map::default(),
++            data_segments: Vec::new(),
++            elem_segments: Vec::new(),
++        }
++    }
++
++    #[cfg(feature="perry-native-trace")]
++    pub(crate) fn set_perry_owner_context(&mut self,context:u64){
++        assert!(self.perry_owner_context.replace(context).is_none());
++    }
++
++    /// Sets the start function of the built instance.
++    ///
++    /// # Panics
++    ///
++    /// If the start function has already been set.
++    pub fn set_start(&mut self, start_fn: FuncIdx) {
++        match &mut self.start_fn {
++            Some(index) => panic!("already set start function {index:?}"),
++            None => {
++                self.start_fn = Some(start_fn);
++            }
++        }
++    }
++
++    /// Returns the start function index if any.
++    pub fn get_start(&self) -> Option<FuncIdx> {
++        self.start_fn
++    }
++
++    /// Returns the [`Memory`] at the `index`.
++    ///
++    /// # Panics
++    ///
++    /// If there is no [`Memory`] at the given `index.
++    pub fn get_memory(&self, index: u32) -> Memory {
++        self.memories
++            .get(index as usize)
++            .copied()
++            .unwrap_or_else(|| panic!("missing `Memory` at index: {index}"))
++    }
++
++    /// Returns the [`Table`] at the `index`.
++    ///
++    /// # Panics
++    ///
++    /// If there is no [`Table`] at the given `index.
++    pub fn get_table(&self, index: u32) -> Table {
++        self.tables
++            .get(index as usize)
++            .copied()
++            .unwrap_or_else(|| panic!("missing `Table` at index: {index}"))
++    }
++
++    /// Returns the [`Global`] at the `index`.
++    ///
++    /// # Panics
++    ///
++    /// If there is no [`Global`] at the given `index.
++    pub fn get_global(&self, index: u32) -> Global {
++        self.globals
++            .get(index as usize)
++            .copied()
++            .unwrap_or_else(|| panic!("missing `Global` at index: {index}"))
++    }
++
++    /// Returns the function at the `index`.
++    ///
++    /// # Panics
++    ///
++    /// If there is no function at the given `index.
++    pub fn get_func(&self, index: u32) -> Func {
++        self.funcs
++            .get(index as usize)
++            .copied()
++            .unwrap_or_else(|| panic!("missing `Func` at index: {index}"))
++    }
++
++    /// Pushes a new [`Memory`] to the [`InstanceEntity`] under construction.
++    pub fn push_memory(&mut self, memory: Memory) {
++        self.memories.push(memory);
++    }
++
++    /// Pushes a new [`Table`] to the [`InstanceEntity`] under construction.
++    pub fn push_table(&mut self, table: Table) {
++        self.tables.push(table);
++    }
++
++    /// Pushes a new [`Global`] to the [`InstanceEntity`] under construction.
++    pub fn push_global(&mut self, global: Global) {
++        self.globals.push(global);
++    }
++
++    /// Pushes a new [`Func`] to the [`InstanceEntity`] under construction.
++    pub fn push_func(&mut self, func: Func) {
++        self.funcs.push(func);
++    }
++
++    /// Pushes a new [`Extern`] under the given `name` to the [`InstanceEntity`] under construction.
++    ///
++    /// # Panics
++    ///
++    /// If the name has already been used by an already pushed [`Extern`].
++    pub fn push_export(&mut self, name: &str, new_value: Extern) {
++        if let Some(old_value) = self.exports.get(name) {
++            panic!(
++                "tried to register {new_value:?} for name {name} \
++                but name is already used by {old_value:?}",
++            )
++        }
++        self.exports.insert(name.into(), new_value);
++    }
++
++    /// Pushes the [`DataSegment`] to the [`InstanceEntity`] under construction.
++    pub fn push_data_segment(&mut self, segment: DataSegment) {
++        self.data_segments.push(segment);
++    }
++
++    /// Pushes the [`ElementSegment`] to the [`InstanceEntity`] under construction.
++    pub fn push_element_segment(&mut self, segment: ElementSegment) {
++        self.elem_segments.push(segment);
++    }
++
++    /// Finishes constructing the [`InstanceEntity`].
++    pub fn finish(self) -> InstanceEntity {
++        InstanceEntity {
++            initialized: true,
++            #[cfg(feature="perry-native-trace")]
++            perry_owner_context: self.perry_owner_context,
++            func_types: self.func_types,
++            tables: self.tables.into(),
++            funcs: self.funcs.into(),
++            memories: self.memories.into(),
++            globals: self.globals.into(),
++            exports: self.exports,
++            data_segments: self.data_segments.into(),
++            elem_segments: self.elem_segments.into(),
++        }
++    }
++}
+--- upstream/wasmi-1.1.0/src/instance/mod.rs
++++ native/wasmi-1.1.0/src/instance/mod.rs
+@@ -51,6 +51,8 @@
+ #[derive(Debug)]
+ pub struct InstanceEntity {
+     initialized: bool,
++    #[cfg(feature="perry-native-trace")]
++    perry_owner_context: Option<u64>,
+     func_types: Arc<[DedupFuncType]>,
+     tables: Box<[Table]>,
+     funcs: Box<[Func]>,
+@@ -62,10 +64,30 @@
+ }
+ 
+ impl InstanceEntity {
++    #[cfg(feature="perry-native-trace")]
++    pub(crate) fn perry_owner_context(&self)->Option<u64>{self.perry_owner_context}
++
++    /// Enumerates direct resource edges, including non-exported and passive state.
++    #[cfg(feature = "perry-native-trace")]
++    pub(crate) fn visit_perry_resources(
++        &self,
++        mut visit: impl FnMut(crate::perry_native_trace::Resource),
++    ) {
++        use crate::perry_native_trace::Resource;
++        for &value in self.funcs.iter() { visit(Resource::Func(value)); }
++        for &value in self.tables.iter() { visit(Resource::Table(value)); }
++        for &value in self.globals.iter() { visit(Resource::Global(value)); }
++        for &value in self.memories.iter() { visit(Resource::Memory(value)); }
++        for &value in self.elem_segments.iter() { visit(Resource::ElementSegment(value)); }
++        for &value in self.data_segments.iter() { visit(Resource::DataSegment(value)); }
++    }
++
+     /// Creates an uninitialized [`InstanceEntity`].
+     pub fn uninitialized() -> InstanceEntity {
+         Self {
+             initialized: false,
++            #[cfg(feature="perry-native-trace")]
++            perry_owner_context: None,
+             func_types: Arc::new([]),
+             tables: [].into(),
+             funcs: [].into(),
+@@ -191,6 +213,16 @@
+         Ok(instance)
+     }
+ 
++    /// Instantiates with an explicit opaque managed owner context installed
++    /// BEFORE a start function executes. No ambient/TLS owner inference occurs.
++    #[cfg(feature="perry-native-trace")]
++    pub fn new_with_perry_context(
++        store:impl AsContextMut,module:&Module,imports:&[Extern],context:u64,
++    )->Result<Instance,Error>{
++        assert_ne!(context,0,"native managed owner token must be explicit");
++        module.instantiate_with_perry_context(store,imports.iter().cloned(),context)
++    }
++
+     /// Creates a new stored instance reference.
+     ///
+     /// # Note
+--- upstream/wasmi-1.1.0/src/lib.rs
++++ native/wasmi-1.1.0/src/lib.rs
+@@ -101,6 +101,8 @@
+ mod memory;
+ mod module;
+ mod reftype;
++#[cfg(feature = "perry-native-trace")]
++pub mod perry_native_trace;
+ mod store;
+ mod table;
+ mod value;
+@@ -212,4 +214,6 @@
+     store::Stored,
+     table::{ElementSegment, ElementSegmentIdx, TableIdx},
+ };
++#[cfg(feature = "perry-native-memory")]
++pub use wasmi_core::{NativeMemoryLease, NativeMemoryObserver};
+ pub use wasmi_core::{GlobalType, Mutability, ResourceLimiter, TrapCode, ValType, F32, F64, V128};
+--- upstream/wasmi-1.1.0/src/linker.rs
++++ native/wasmi-1.1.0/src/linker.rs
+@@ -1,759 +1,782 @@
+-use crate::{
+-    collections::{
+-        string_interner::{InternHint, Sym as Symbol},
+-        StringInterner,
+-    },
+-    func::{FuncEntity, HostFuncEntity, HostFuncTrampolineEntity},
+-    module::{ImportName, ImportType},
+-    AsContext,
+-    AsContextMut,
+-    Caller,
+-    Engine,
+-    Error,
+-    Extern,
+-    ExternType,
+-    Func,
+-    FuncType,
+-    Instance,
+-    IntoFunc,
+-    Module,
+-    Val,
+-};
+-use alloc::{
+-    collections::{btree_map::Entry, BTreeMap},
+-    vec::Vec,
+-};
+-use core::fmt::{self, Debug, Display};
+-
+-/// An error that may occur upon operating with [`Linker`] instances.
+-#[derive(Debug)]
+-pub enum LinkerError {
+-    /// Encountered duplicate definitions for the same name.
+-    DuplicateDefinition {
+-        /// The duplicate import name of the definition.
+-        import_name: ImportName,
+-    },
+-    /// Encountered when no definition for an import is found.
+-    MissingDefinition {
+-        /// The name of the import for which no definition was found.
+-        name: ImportName,
+-        /// The type of the import for which no definition has been found.
+-        ty: ExternType,
+-    },
+-    /// Encountered when a definition with invalid type is found.
+-    InvalidTypeDefinition {
+-        /// The name of the import for which no definition was found.
+-        name: ImportName,
+-        /// The expected import type.
+-        expected: ExternType,
+-        /// The found definition type.
+-        found: ExternType,
+-    },
+-}
+-
+-impl LinkerError {
+-    /// Creates a new [`LinkerError`] for when an imported definition was not found.
+-    fn missing_definition(import: &ImportType) -> Self {
+-        Self::MissingDefinition {
+-            name: import.import_name().clone(),
+-            ty: import.ty().clone(),
+-        }
+-    }
+-
+-    /// Creates a new [`LinkerError`] for when an imported definition has an invalid type.
+-    fn invalid_type_definition(import: &ImportType, found: &ExternType) -> Self {
+-        Self::InvalidTypeDefinition {
+-            name: import.import_name().clone(),
+-            expected: import.ty().clone(),
+-            found: found.clone(),
+-        }
+-    }
+-}
+-
+-impl core::error::Error for LinkerError {}
+-
+-impl Display for LinkerError {
+-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+-        match self {
+-            Self::DuplicateDefinition { import_name } => {
+-                write!(
+-                    f,
+-                    "encountered duplicate definition with name `{import_name}`",
+-                )
+-            }
+-            Self::MissingDefinition { name, ty } => {
+-                write!(
+-                    f,
+-                    "cannot find definition for import {name} with type {ty:?}",
+-                )
+-            }
+-            Self::InvalidTypeDefinition {
+-                name,
+-                expected,
+-                found,
+-            } => {
+-                write!(f, "found definition for import {name} with type {expected:?} but found type {found:?}")
+-            }
+-        }
+-    }
+-}
+-
+-/// Wasm import keys.
+-#[derive(Copy, Clone, PartialOrd, Ord, PartialEq, Eq)]
+-#[repr(transparent)]
+-struct ImportKey {
+-    /// Merged module and name symbols.
+-    ///
+-    /// Merging allows for a faster `Ord` implementation.
+-    module_and_name: u64,
+-}
+-
+-impl Debug for ImportKey {
+-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+-        f.debug_struct("ImportKey")
+-            .field("module", &self.module())
+-            .field("name", &self.name())
+-            .finish()
+-    }
+-}
+-
+-impl ImportKey {
+-    /// Creates a new [`ImportKey`] from the given `module` and `name` symbols.
+-    #[inline]
+-    pub fn new(module: Symbol, name: Symbol) -> Self {
+-        let module_and_name = (u64::from(module.into_u32()) << 32) | u64::from(name.into_u32());
+-        Self { module_and_name }
+-    }
+-
+-    /// Returns the `module` [`Symbol`] of the [`ImportKey`].
+-    #[inline]
+-    pub fn module(&self) -> Symbol {
+-        Symbol::from_u32((self.module_and_name >> 32) as u32)
+-    }
+-
+-    /// Returns the `name` [`Symbol`] of the [`ImportKey`].
+-    #[inline]
+-    pub fn name(&self) -> Symbol {
+-        Symbol::from_u32(self.module_and_name as u32)
+-    }
+-}
+-
+-/// A [`Linker`] definition.
+-#[derive(Debug)]
+-enum Definition<T> {
+-    /// An external item from an [`Instance`].
+-    Extern(Extern),
+-    /// A [`Linker`] internal host function.
+-    HostFunc(HostFuncTrampolineEntity<T>),
+-}
+-
+-impl<T> Clone for Definition<T> {
+-    fn clone(&self) -> Self {
+-        match self {
+-            Self::Extern(definition) => Self::Extern(*definition),
+-            Self::HostFunc(host_func) => Self::HostFunc(host_func.clone()),
+-        }
+-    }
+-}
+-
+-impl<T> Definition<T> {
+-    /// Returns the [`Extern`] item if this [`Definition`] is [`Definition::Extern`].
+-    ///
+-    /// Otherwise returns `None`.
+-    fn as_extern(&self) -> Option<&Extern> {
+-        match self {
+-            Definition::Extern(item) => Some(item),
+-            Definition::HostFunc(_) => None,
+-        }
+-    }
+-
+-    /// Returns the [`ExternType`] of the [`Definition`].
+-    pub fn ty(&self, ctx: impl AsContext) -> ExternType {
+-        match self {
+-            Definition::Extern(item) => item.ty(ctx),
+-            Definition::HostFunc(host_func) => ExternType::Func(host_func.func_type().clone()),
+-        }
+-    }
+-
+-    /// Returns the [`Func`] of the [`Definition`] if it is a function.
+-    ///
+-    /// Returns `None` otherwise.
+-    ///
+-    /// # Note
+-    ///
+-    /// - This allocates a new [`Func`] on the `ctx` if it is a [`Linker`]
+-    ///   defined host function.
+-    /// - This unifies handling of [`Definition::Extern(Extern::Func)`] and
+-    ///   [`Definition::HostFunc`].
+-    ///
+-    /// [`Definition::Extern(Extern::Func)`]: crate::Extern::Func
+-    pub fn as_func(&self, mut ctx: impl AsContextMut<Data = T>) -> Option<Func> {
+-        match self {
+-            Definition::Extern(Extern::Func(func)) => Some(*func),
+-            Definition::HostFunc(host_func) => {
+-                let trampoline = ctx
+-                    .as_context_mut()
+-                    .store
+-                    .alloc_trampoline(host_func.trampoline().clone());
+-                let ty = host_func.func_type();
+-                let entity = HostFuncEntity::new(ctx.as_context().engine(), ty, trampoline);
+-                let func = ctx
+-                    .as_context_mut()
+-                    .store
+-                    .inner
+-                    .alloc_func(FuncEntity::Host(entity));
+-                Some(func)
+-            }
+-            _ => None,
+-        }
+-    }
+-}
+-
+-/// A linker used to define module imports and instantiate module instances.
+-#[derive(Debug)]
+-pub struct Linker<T> {
+-    /// The underlying [`Engine`] for the [`Linker`].
+-    ///
+-    /// # Note
+-    ///
+-    /// Primarily required to define [`Linker`] owned host functions
+-    /// using [`Linker::func_wrap`] and [`Linker::func_new`].
+-    engine: Engine,
+-    /// Inner linker implementation details.
+-    inner: LinkerInner<T>,
+-}
+-
+-impl<T> Clone for Linker<T> {
+-    fn clone(&self) -> Linker<T> {
+-        Self {
+-            engine: self.engine.clone(),
+-            inner: self.inner.clone(),
+-        }
+-    }
+-}
+-
+-impl<T> Default for Linker<T> {
+-    fn default() -> Self {
+-        Self::new(&Engine::default())
+-    }
+-}
+-
+-impl<T> Linker<T> {
+-    /// Creates a new [`Linker`].
+-    pub fn new(engine: &Engine) -> Self {
+-        Self {
+-            engine: engine.clone(),
+-            inner: LinkerInner::default(),
+-        }
+-    }
+-
+-    /// Returns the underlying [`Engine`] of the [`Linker`].
+-    pub fn engine(&self) -> &Engine {
+-        &self.engine
+-    }
+-
+-    /// Configures whether this [`Linker`] allows to shadow previous definitions with the same name.
+-    ///
+-    /// Disabled by default.
+-    pub fn allow_shadowing(&mut self, allow: bool) -> &mut Self {
+-        self.inner.allow_shadowing(allow);
+-        self
+-    }
+-
+-    /// Define a new item in this [`Linker`].
+-    ///
+-    /// # Errors
+-    ///
+-    /// If there already is a definition under the same name for this [`Linker`].
+-    pub fn define(
+-        &mut self,
+-        module: &str,
+-        name: &str,
+-        item: impl Into<Extern>,
+-    ) -> Result<&mut Self, LinkerError> {
+-        let key = self.inner.new_import_key(module, name);
+-        self.inner.insert(key, Definition::Extern(item.into()))?;
+-        Ok(self)
+-    }
+-
+-    /// Creates a new named [`Func::new`]-style host [`Func`] for this [`Linker`].
+-    ///
+-    /// For more information see [`Linker::func_wrap`].
+-    ///
+-    /// # Errors
+-    ///
+-    /// If there already is a definition under the same name for this [`Linker`].
+-    pub fn func_new(
+-        &mut self,
+-        module: &str,
+-        name: &str,
+-        ty: FuncType,
+-        func: impl Fn(Caller<'_, T>, &[Val], &mut [Val]) -> Result<(), Error> + Send + Sync + 'static,
+-    ) -> Result<&mut Self, LinkerError> {
+-        let func = HostFuncTrampolineEntity::new(ty, func);
+-        let key = self.inner.new_import_key(module, name);
+-        self.inner.insert(key, Definition::HostFunc(func))?;
+-        Ok(self)
+-    }
+-
+-    /// Creates a new named [`Func::new`]-style host [`Func`] for this [`Linker`].
+-    ///
+-    /// For information how to use this API see [`Func::wrap`].
+-    ///
+-    /// This method creates a host function for this [`Linker`] under the given name.
+-    /// It is distinct in its ability to create a [`Store`] independent
+-    /// host function. Host functions defined this way can be used to instantiate
+-    /// instances in multiple different [`Store`] entities.
+-    ///
+-    /// The same applies to other [`Linker`] methods to define new [`Func`] instances
+-    /// such as [`Linker::func_new`].
+-    ///
+-    /// In a concurrently running program, this means that these host functions
+-    /// could be called concurrently if different [`Store`] entities are executing on
+-    /// different threads.
+-    ///
+-    /// # Errors
+-    ///
+-    /// If there already is a definition under the same name for this [`Linker`].
+-    ///
+-    /// [`Store`]: crate::Store
+-    pub fn func_wrap<Params, Args>(
+-        &mut self,
+-        module: &str,
+-        name: &str,
+-        func: impl IntoFunc<T, Params, Args>,
+-    ) -> Result<&mut Self, LinkerError> {
+-        let func = HostFuncTrampolineEntity::wrap(func);
+-        let key = self.inner.new_import_key(module, name);
+-        self.inner.insert(key, Definition::HostFunc(func))?;
+-        Ok(self)
+-    }
+-
+-    /// Looks up a defined [`Extern`] by name in this [`Linker`].
+-    ///
+-    /// - Returns `None` if this name was not previously defined in this [`Linker`].
+-    /// - Returns `None` if the definition is a [`Linker`] defined host function.
+-    ///
+-    /// # Panics
+-    ///
+-    /// If the [`Engine`] of this [`Linker`] and the [`Engine`] of `context` are not the same.
+-    pub fn get(
+-        &self,
+-        context: impl AsContext<Data = T>,
+-        module: &str,
+-        name: &str,
+-    ) -> Option<Extern> {
+-        match self.get_definition(context, module, name) {
+-            Some(Definition::Extern(item)) => Some(*item),
+-            _ => None,
+-        }
+-    }
+-
+-    /// Looks up a [`Definition`] by name in this [`Linker`].
+-    ///
+-    /// Returns `None` if this name was not previously defined in this [`Linker`].
+-    ///
+-    /// # Panics
+-    ///
+-    /// If the [`Engine`] of this [`Linker`] and the [`Engine`] of `context` are not the same.
+-    fn get_definition(
+-        &self,
+-        context: impl AsContext<Data = T>,
+-        module: &str,
+-        name: &str,
+-    ) -> Option<&Definition<T>> {
+-        assert!(Engine::same(
+-            context.as_context().store.engine(),
+-            self.engine()
+-        ));
+-        self.inner.get_definition(module, name)
+-    }
+-
+-    /// Convenience wrapper to define an entire [`Instance`]` in this [`Linker`].
+-    ///
+-    /// This is a convenience wrapper around [`Linker::define`] which defines all exports of
+-    /// the `instance` for `self`. The module name for each export is `module_name` and the
+-    /// field name for each export is the name in the `instance` itself.
+-    ///
+-    /// # Errors
+-    ///
+-    /// - If any item is re-defined in `self` (for example the same `module_name` was already defined).
+-    /// - If `instance` comes from a different [`Store`](crate::Store) than this [`Linker`] originally
+-    ///   was created with.
+-    ///
+-    /// # Panics
+-    ///
+-    /// If the [`Engine`] of this [`Linker`] and the [`Engine`] of `store` are not the same.
+-    pub fn instance(
+-        &mut self,
+-        mut store: impl AsContextMut<Data = T>,
+-        module_name: &str,
+-        instance: Instance,
+-    ) -> Result<&mut Self, Error> {
+-        assert!(Engine::same(
+-            store.as_context().store.engine(),
+-            self.engine()
+-        ));
+-        let mut store = store.as_context_mut();
+-        for export in instance.exports(&mut store) {
+-            let key = self.inner.new_import_key(module_name, export.name());
+-            let def = Definition::Extern(export.into_extern());
+-            self.inner.insert(key, def)?;
+-        }
+-        Ok(self)
+-    }
+-
+-    /// Aliases one module's name as another.
+-    ///
+-    /// This method will alias all currently defined under `module` to also be
+-    /// defined under the name `as_module` too.
+-    ///
+-    /// # Errors
+-    ///
+-    /// Returns an error if any shadowing violations happen while defining new
+-    /// items.
+-    pub fn alias_module(&mut self, module: &str, as_module: &str) -> Result<(), Error> {
+-        self.inner.alias_module(module, as_module)
+-    }
+-
+-    /// Instantiates the given [`Module`] using the definitions in the [`Linker`].
+-    ///
+-    /// # Panics
+-    ///
+-    /// If the [`Engine`] of the [`Linker`] and `context` are not the same.
+-    ///
+-    /// # Errors
+-    ///
+-    /// - If the linker does not define imports of the instantiated [`Module`].
+-    /// - If any imported item does not satisfy its type requirements.
+-    /// - If the `start` function traps.
+-    pub fn instantiate_and_start(
+-        &self,
+-        mut context: impl AsContextMut<Data = T>,
+-        module: &Module,
+-    ) -> Result<Instance, Error> {
+-        assert!(Engine::same(self.engine(), context.as_context().engine()));
+-        // TODO: possibly add further resource limitation here on number of externals.
+-        // Not clear that user can't import the same external lots of times to inflate this.
+-        let externals = module
+-            .imports()
+-            .map(|import| self.process_import(&mut context, import))
+-            .collect::<Result<Vec<Extern>, Error>>()?;
+-        module.instantiate(context, externals)
+-    }
+-
+-    /// Processes a single [`Module`] import.
+-    ///
+-    /// # Panics
+-    ///
+-    /// If the [`Engine`] of the [`Linker`] and `context` are not the same.
+-    ///
+-    /// # Errors
+-    ///
+-    /// If the imported item does not satisfy constraints set by the [`Module`].
+-    fn process_import(
+-        &self,
+-        mut context: impl AsContextMut<Data = T>,
+-        import: ImportType,
+-    ) -> Result<Extern, Error> {
+-        assert!(Engine::same(self.engine(), context.as_context().engine()));
+-        let module_name = import.module();
+-        let field_name = import.name();
+-        let resolved = self
+-            .get_definition(context.as_context(), module_name, field_name)
+-            .ok_or_else(|| LinkerError::missing_definition(&import))?;
+-        let invalid_type =
+-            |context| LinkerError::invalid_type_definition(&import, &resolved.ty(context));
+-        match import.ty() {
+-            ExternType::Func(_expected) => {
+-                let func = resolved
+-                    .as_func(&mut context)
+-                    .ok_or_else(|| invalid_type(context))?;
+-                Ok(Extern::Func(func))
+-            }
+-            ExternType::Table(_expected) => {
+-                let table = resolved
+-                    .as_extern()
+-                    .copied()
+-                    .and_then(Extern::into_table)
+-                    .ok_or_else(|| invalid_type(context))?;
+-                Ok(Extern::Table(table))
+-            }
+-            ExternType::Memory(_expected) => {
+-                let memory = resolved
+-                    .as_extern()
+-                    .copied()
+-                    .and_then(Extern::into_memory)
+-                    .ok_or_else(|| invalid_type(context))?;
+-                Ok(Extern::Memory(memory))
+-            }
+-            ExternType::Global(_expected) => {
+-                let global = resolved
+-                    .as_extern()
+-                    .copied()
+-                    .and_then(Extern::into_global)
+-                    .ok_or_else(|| invalid_type(context))?;
+-                Ok(Extern::Global(global))
+-            }
+-        }
+-    }
+-}
+-
+-/// Internal [`Linker`] implementation.
+-#[derive(Debug)]
+-pub struct LinkerInner<T> {
+-    /// Allows to efficiently store strings and deduplicate them..
+-    strings: StringInterner,
+-    /// Stores the definitions given their names.
+-    ///
+-    /// # Dev. Note
+-    ///
+-    /// Benchmarks show that [`BTreeMap`] performs better than [`HashMap`]
+-    /// which is why we do not use [`wasmi_collections::Map`] here.
+-    ///
+-    /// [`HashMap`]: std::collections::HashMap
+-    definitions: BTreeMap<ImportKey, Definition<T>>,
+-    /// True if this linker allows to shadow previous definitions.
+-    allow_shadowing: bool,
+-}
+-
+-impl<T> Default for LinkerInner<T> {
+-    fn default() -> Self {
+-        Self {
+-            strings: StringInterner::default(),
+-            definitions: BTreeMap::default(),
+-            allow_shadowing: false,
+-        }
+-    }
+-}
+-
+-impl<T> Clone for LinkerInner<T> {
+-    fn clone(&self) -> Self {
+-        Self {
+-            strings: self.strings.clone(),
+-            definitions: self.definitions.clone(),
+-            allow_shadowing: self.allow_shadowing,
+-        }
+-    }
+-}
+-
+-impl<T> LinkerInner<T> {
+-    /// Configures whether this [`LinkerInner`] allows to shadow previous definitions with the same name.
+-    ///
+-    /// Disabled by default.
+-    pub fn allow_shadowing(&mut self, allow: bool) {
+-        self.allow_shadowing = allow;
+-    }
+-
+-    /// Returns the import key for the module name and item name.
+-    fn new_import_key(&mut self, module: &str, name: &str) -> ImportKey {
+-        ImportKey::new(
+-            self.strings
+-                .get_or_intern_with_hint(module, InternHint::LikelyExists),
+-            self.strings
+-                .get_or_intern_with_hint(name, InternHint::LikelyNew),
+-        )
+-    }
+-
+-    /// Returns the import key for the module name and item name.
+-    fn get_import_key(&self, module: &str, name: &str) -> Option<ImportKey> {
+-        Some(ImportKey::new(
+-            self.strings.get(module)?,
+-            self.strings.get(name)?,
+-        ))
+-    }
+-
+-    /// Resolves the module and item name of the import key if any.
+-    fn resolve_import_key(&self, key: ImportKey) -> Option<(&str, &str)> {
+-        let module_name = self.strings.resolve(key.module())?;
+-        let item_name = self.strings.resolve(key.name())?;
+-        Some((module_name, item_name))
+-    }
+-
+-    /// Inserts the extern item under the import key.
+-    ///
+-    /// # Errors
+-    ///
+-    /// If there already is a definition for the import key for this [`Linker`].
+-    fn insert(&mut self, key: ImportKey, item: Definition<T>) -> Result<(), LinkerError> {
+-        match self.definitions.entry(key) {
+-            Entry::Occupied(mut entry) if self.allow_shadowing => {
+-                entry.insert(item);
+-            }
+-            Entry::Occupied(_) => {
+-                let (module_name, field_name) = self
+-                    .resolve_import_key(key)
+-                    .unwrap_or_else(|| panic!("encountered missing import names for key {key:?}"));
+-                let import_name = ImportName::new(module_name, field_name);
+-                return Err(LinkerError::DuplicateDefinition { import_name });
+-            }
+-            Entry::Vacant(v) => {
+-                v.insert(item);
+-            }
+-        }
+-        Ok(())
+-    }
+-
+-    /// Aliases one module's name as another.
+-    ///
+-    /// Read more about this method in [`Linker::alias_module`].
+-    pub fn alias_module(&mut self, module: &str, as_module: &str) -> Result<(), Error> {
+-        let module = self
+-            .strings
+-            .get_or_intern_with_hint(module, InternHint::LikelyExists);
+-        let as_module = self
+-            .strings
+-            .get_or_intern_with_hint(as_module, InternHint::LikelyNew);
+-        let items = self
+-            .definitions
+-            .iter()
+-            .filter(|(key, _def)| key.module() == module)
+-            .map(|(key, def)| (key.name(), def.clone()))
+-            .collect::<Vec<_>>();
+-        for (name, item) in items {
+-            self.insert(ImportKey::new(as_module, name), item)?;
+-        }
+-        Ok(())
+-    }
+-
+-    /// Looks up a [`Definition`] by name in this [`Linker`].
+-    ///
+-    /// Returns `None` if this name was not previously defined in this [`Linker`].
+-    ///
+-    /// # Panics
+-    ///
+-    /// If the [`Engine`] of this [`Linker`] and the [`Engine`] of `context` are not the same.
+-    fn get_definition(&self, module: &str, name: &str) -> Option<&Definition<T>> {
+-        let key = self.get_import_key(module, name)?;
+-        self.definitions.get(&key)
+-    }
+-}
+-
+-#[cfg(test)]
+-mod tests {
+-    use super::*;
+-    use crate::{Store, ValType};
+-
+-    struct HostState {
+-        a: i32,
+-        b: i64,
+-    }
+-
+-    #[test]
+-    fn linker_funcs_work() {
+-        let engine = Engine::default();
+-        let mut linker = <Linker<HostState>>::new(&engine);
+-        linker
+-            .func_new(
+-                "host",
+-                "get_a",
+-                FuncType::new([], [ValType::I32]),
+-                |ctx: Caller<HostState>, _params: &[Val], results: &mut [Val]| {
+-                    results[0] = Val::from(ctx.data().a);
+-                    Ok(())
+-                },
+-            )
+-            .unwrap();
+-        linker
+-            .func_new(
+-                "host",
+-                "set_a",
+-                FuncType::new([ValType::I32], []),
+-                |mut ctx: Caller<HostState>, params: &[Val], _results: &mut [Val]| {
+-                    ctx.data_mut().a = params[0].i32().unwrap();
+-                    Ok(())
+-                },
+-            )
+-            .unwrap();
+-        linker
+-            .func_wrap("host", "get_b", |ctx: Caller<HostState>| ctx.data().b)
+-            .unwrap();
+-        linker
+-            .func_wrap("host", "set_b", |mut ctx: Caller<HostState>, value: i64| {
+-                ctx.data_mut().b = value
+-            })
+-            .unwrap();
+-        let a_init = 42;
+-        let b_init = 77;
+-        let mut store = <Store<HostState>>::new(
+-            &engine,
+-            HostState {
+-                a: a_init,
+-                b: b_init,
+-            },
+-        );
+-        let wasm = r#"
+-                (module
+-                    (import "host" "get_a" (func $host_get_a (result i32)))
+-                    (import "host" "set_a" (func $host_set_a (param i32)))
+-                    (import "host" "get_b" (func $host_get_b (result i64)))
+-                    (import "host" "set_b" (func $host_set_b (param i64)))
+-
+-                    (func (export "wasm_get_a") (result i32)
+-                        (call $host_get_a)
+-                    )
+-                    (func (export "wasm_set_a") (param $param i32)
+-                        (call $host_set_a (local.get $param))
+-                    )
+-
+-                    (func (export "wasm_get_b") (result i64)
+-                        (call $host_get_b)
+-                    )
+-                    (func (export "wasm_set_b") (param $param i64)
+-                        (call $host_set_b (local.get $param))
+-                    )
+-                )
+-            "#;
+-        let module = Module::new(&engine, wasm).unwrap();
+-        let instance = linker.instantiate_and_start(&mut store, &module).unwrap();
+-
+-        let wasm_get_a = instance
+-            .get_typed_func::<(), i32>(&store, "wasm_get_a")
+-            .unwrap();
+-        let wasm_set_a = instance
+-            .get_typed_func::<i32, ()>(&store, "wasm_set_a")
+-            .unwrap();
+-        let wasm_get_b = instance
+-            .get_typed_func::<(), i64>(&store, "wasm_get_b")
+-            .unwrap();
+-        let wasm_set_b = instance
+-            .get_typed_func::<i64, ()>(&store, "wasm_set_b")
+-            .unwrap();
+-
+-        assert_eq!(wasm_get_a.call(&mut store, ()).unwrap(), a_init);
+-        wasm_set_a.call(&mut store, 100).unwrap();
+-        assert_eq!(wasm_get_a.call(&mut store, ()).unwrap(), 100);
+-
+-        assert_eq!(wasm_get_b.call(&mut store, ()).unwrap(), b_init);
+-        wasm_set_b.call(&mut store, 200).unwrap();
+-        assert_eq!(wasm_get_b.call(&mut store, ()).unwrap(), 200);
+-    }
+-
+-    #[test]
+-    fn populate_via_imports() {
+-        use crate::{Engine, Func, Linker, Memory, MemoryType, Module, Store};
+-        let wasm = r#"
+-            (module
+-                (import "host" "hello" (func $host_hello (param i32) (result i32)))
+-                (import "env" "memory" (memory $mem 0 4096))
+-                (func (export "hello") (result i32)
+-                    (call $host_hello (i32.const 3))
+-                    (i32.const 2)
+-                    i32.add
+-                )
+-            )"#;
+-        let engine = Engine::default();
+-        let mut linker = <Linker<()>>::new(&engine);
+-        let mut store = Store::new(&engine, ());
+-        let memory = Memory::new(&mut store, MemoryType::new(1, Some(4096))).unwrap();
+-        let module = Module::new(&engine, wasm).unwrap();
+-        linker.define("env", "memory", memory).unwrap();
+-        let func = Func::new(
+-            &mut store,
+-            FuncType::new([ValType::I32], [ValType::I32]),
+-            |_caller, _params, _results| todo!(),
+-        );
+-        linker.define("host", "hello", func).unwrap();
+-        linker.instantiate_and_start(&mut store, &module).unwrap();
+-    }
+-}
++use crate::{
++    collections::{
++        string_interner::{InternHint, Sym as Symbol},
++        StringInterner,
++    },
++    func::{FuncEntity, HostFuncEntity, HostFuncTrampolineEntity},
++    module::{ImportName, ImportType},
++    AsContext,
++    AsContextMut,
++    Caller,
++    Engine,
++    Error,
++    Extern,
++    ExternType,
++    Func,
++    FuncType,
++    Instance,
++    IntoFunc,
++    Module,
++    Val,
++};
++use alloc::{
++    collections::{btree_map::Entry, BTreeMap},
++    vec::Vec,
++};
++use core::fmt::{self, Debug, Display};
++
++/// An error that may occur upon operating with [`Linker`] instances.
++#[derive(Debug)]
++pub enum LinkerError {
++    /// Encountered duplicate definitions for the same name.
++    DuplicateDefinition {
++        /// The duplicate import name of the definition.
++        import_name: ImportName,
++    },
++    /// Encountered when no definition for an import is found.
++    MissingDefinition {
++        /// The name of the import for which no definition was found.
++        name: ImportName,
++        /// The type of the import for which no definition has been found.
++        ty: ExternType,
++    },
++    /// Encountered when a definition with invalid type is found.
++    InvalidTypeDefinition {
++        /// The name of the import for which no definition was found.
++        name: ImportName,
++        /// The expected import type.
++        expected: ExternType,
++        /// The found definition type.
++        found: ExternType,
++    },
++}
++
++impl LinkerError {
++    /// Creates a new [`LinkerError`] for when an imported definition was not found.
++    fn missing_definition(import: &ImportType) -> Self {
++        Self::MissingDefinition {
++            name: import.import_name().clone(),
++            ty: import.ty().clone(),
++        }
++    }
++
++    /// Creates a new [`LinkerError`] for when an imported definition has an invalid type.
++    fn invalid_type_definition(import: &ImportType, found: &ExternType) -> Self {
++        Self::InvalidTypeDefinition {
++            name: import.import_name().clone(),
++            expected: import.ty().clone(),
++            found: found.clone(),
++        }
++    }
++}
++
++impl core::error::Error for LinkerError {}
++
++impl Display for LinkerError {
++    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
++        match self {
++            Self::DuplicateDefinition { import_name } => {
++                write!(
++                    f,
++                    "encountered duplicate definition with name `{import_name}`",
++                )
++            }
++            Self::MissingDefinition { name, ty } => {
++                write!(
++                    f,
++                    "cannot find definition for import {name} with type {ty:?}",
++                )
++            }
++            Self::InvalidTypeDefinition {
++                name,
++                expected,
++                found,
++            } => {
++                write!(f, "found definition for import {name} with type {expected:?} but found type {found:?}")
++            }
++        }
++    }
++}
++
++/// Wasm import keys.
++#[derive(Copy, Clone, PartialOrd, Ord, PartialEq, Eq)]
++#[repr(transparent)]
++struct ImportKey {
++    /// Merged module and name symbols.
++    ///
++    /// Merging allows for a faster `Ord` implementation.
++    module_and_name: u64,
++}
++
++impl Debug for ImportKey {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.debug_struct("ImportKey")
++            .field("module", &self.module())
++            .field("name", &self.name())
++            .finish()
++    }
++}
++
++impl ImportKey {
++    /// Creates a new [`ImportKey`] from the given `module` and `name` symbols.
++    #[inline]
++    pub fn new(module: Symbol, name: Symbol) -> Self {
++        let module_and_name = (u64::from(module.into_u32()) << 32) | u64::from(name.into_u32());
++        Self { module_and_name }
++    }
++
++    /// Returns the `module` [`Symbol`] of the [`ImportKey`].
++    #[inline]
++    pub fn module(&self) -> Symbol {
++        Symbol::from_u32((self.module_and_name >> 32) as u32)
++    }
++
++    /// Returns the `name` [`Symbol`] of the [`ImportKey`].
++    #[inline]
++    pub fn name(&self) -> Symbol {
++        Symbol::from_u32(self.module_and_name as u32)
++    }
++}
++
++/// A [`Linker`] definition.
++#[derive(Debug)]
++enum Definition<T> {
++    /// An external item from an [`Instance`].
++    Extern(Extern),
++    /// A [`Linker`] internal host function.
++    HostFunc(HostFuncTrampolineEntity<T>),
++}
++
++impl<T> Clone for Definition<T> {
++    fn clone(&self) -> Self {
++        match self {
++            Self::Extern(definition) => Self::Extern(*definition),
++            Self::HostFunc(host_func) => Self::HostFunc(host_func.clone()),
++        }
++    }
++}
++
++impl<T> Definition<T> {
++    /// Returns the [`Extern`] item if this [`Definition`] is [`Definition::Extern`].
++    ///
++    /// Otherwise returns `None`.
++    fn as_extern(&self) -> Option<&Extern> {
++        match self {
++            Definition::Extern(item) => Some(item),
++            Definition::HostFunc(_) => None,
++        }
++    }
++
++    /// Returns the [`ExternType`] of the [`Definition`].
++    pub fn ty(&self, ctx: impl AsContext) -> ExternType {
++        match self {
++            Definition::Extern(item) => item.ty(ctx),
++            Definition::HostFunc(host_func) => ExternType::Func(host_func.func_type().clone()),
++        }
++    }
++
++    /// Returns the [`Func`] of the [`Definition`] if it is a function.
++    ///
++    /// Returns `None` otherwise.
++    ///
++    /// # Note
++    ///
++    /// - This allocates a new [`Func`] on the `ctx` if it is a [`Linker`]
++    ///   defined host function.
++    /// - This unifies handling of [`Definition::Extern(Extern::Func)`] and
++    ///   [`Definition::HostFunc`].
++    ///
++    /// [`Definition::Extern(Extern::Func)`]: crate::Extern::Func
++    pub fn as_func(&self, mut ctx: impl AsContextMut<Data = T>) -> Option<Func> {
++        match self {
++            Definition::Extern(Extern::Func(func)) => Some(*func),
++            Definition::HostFunc(host_func) => {
++                let trampoline = ctx
++                    .as_context_mut()
++                    .store
++                    .alloc_trampoline(host_func.trampoline().clone());
++                let ty = host_func.func_type();
++                let entity = HostFuncEntity::new(ctx.as_context().engine(), ty, trampoline);
++                let func = ctx
++                    .as_context_mut()
++                    .store
++                    .inner
++                    .alloc_func(FuncEntity::Host(entity));
++                #[cfg(feature = "perry-native-trace")]
++                if let Some(context) = host_func.perry_host_context {
++                    assert!(func.set_perry_host_context(&mut ctx, context));
++                }
++                Some(func)
++            }
++            _ => None,
++        }
++    }
++}
++
++/// A linker used to define module imports and instantiate module instances.
++#[derive(Debug)]
++pub struct Linker<T> {
++    /// The underlying [`Engine`] for the [`Linker`].
++    ///
++    /// # Note
++    ///
++    /// Primarily required to define [`Linker`] owned host functions
++    /// using [`Linker::func_wrap`] and [`Linker::func_new`].
++    engine: Engine,
++    /// Inner linker implementation details.
++    inner: LinkerInner<T>,
++}
++
++impl<T> Clone for Linker<T> {
++    fn clone(&self) -> Linker<T> {
++        Self {
++            engine: self.engine.clone(),
++            inner: self.inner.clone(),
++        }
++    }
++}
++
++impl<T> Default for Linker<T> {
++    fn default() -> Self {
++        Self::new(&Engine::default())
++    }
++}
++
++impl<T> Linker<T> {
++    /// Creates a new [`Linker`].
++    pub fn new(engine: &Engine) -> Self {
++        Self {
++            engine: engine.clone(),
++            inner: LinkerInner::default(),
++        }
++    }
++
++    /// Returns the underlying [`Engine`] of the [`Linker`].
++    pub fn engine(&self) -> &Engine {
++        &self.engine
++    }
++
++    /// Configures whether this [`Linker`] allows to shadow previous definitions with the same name.
++    ///
++    /// Disabled by default.
++    pub fn allow_shadowing(&mut self, allow: bool) -> &mut Self {
++        self.inner.allow_shadowing(allow);
++        self
++    }
++
++    /// Define a new item in this [`Linker`].
++    ///
++    /// # Errors
++    ///
++    /// If there already is a definition under the same name for this [`Linker`].
++    pub fn define(
++        &mut self,
++        module: &str,
++        name: &str,
++        item: impl Into<Extern>,
++    ) -> Result<&mut Self, LinkerError> {
++        let key = self.inner.new_import_key(module, name);
++        self.inner.insert(key, Definition::Extern(item.into()))?;
++        Ok(self)
++    }
++
++    /// Creates a new named [`Func::new`]-style host [`Func`] for this [`Linker`].
++    ///
++    /// For more information see [`Linker::func_wrap`].
++    ///
++    /// # Errors
++    ///
++    /// If there already is a definition under the same name for this [`Linker`].
++    pub fn func_new(
++        &mut self,
++        module: &str,
++        name: &str,
++        ty: FuncType,
++        func: impl Fn(Caller<'_, T>, &[Val], &mut [Val]) -> Result<(), Error> + Send + Sync + 'static,
++    ) -> Result<&mut Self, LinkerError> {
++        let func = HostFuncTrampolineEntity::new(ty, func);
++        let key = self.inner.new_import_key(module, name);
++        self.inner.insert(key, Definition::HostFunc(func))?;
++        Ok(self)
++    }
++
++    /// Defines a host function whose opaque context is installed in every
++    /// materialized function BEFORE instantiation can execute a start function.
++    /// The token is graph metadata only and is not an ambient or persistent root.
++    #[cfg(feature = "perry-native-trace")]
++    pub fn func_new_with_perry_context(
++        &mut self,
++        module: &str,
++        name: &str,
++        ty: FuncType,
++        context: u64,
++        func: impl Fn(Caller<'_, T>, &[Val], &mut [Val]) -> Result<(), Error> + Send + Sync + 'static,
++    ) -> Result<&mut Self, LinkerError> {
++        let mut func = HostFuncTrampolineEntity::new(ty, func);
++        func.perry_host_context = Some(context);
++        let key = self.inner.new_import_key(module, name);
++        self.inner.insert(key, Definition::HostFunc(func))?;
++        Ok(self)
++    }
++
++    /// Creates a new named [`Func::new`]-style host [`Func`] for this [`Linker`].
++    ///
++    /// For information how to use this API see [`Func::wrap`].
++    ///
++    /// This method creates a host function for this [`Linker`] under the given name.
++    /// It is distinct in its ability to create a [`Store`] independent
++    /// host function. Host functions defined this way can be used to instantiate
++    /// instances in multiple different [`Store`] entities.
++    ///
++    /// The same applies to other [`Linker`] methods to define new [`Func`] instances
++    /// such as [`Linker::func_new`].
++    ///
++    /// In a concurrently running program, this means that these host functions
++    /// could be called concurrently if different [`Store`] entities are executing on
++    /// different threads.
++    ///
++    /// # Errors
++    ///
++    /// If there already is a definition under the same name for this [`Linker`].
++    ///
++    /// [`Store`]: crate::Store
++    pub fn func_wrap<Params, Args>(
++        &mut self,
++        module: &str,
++        name: &str,
++        func: impl IntoFunc<T, Params, Args>,
++    ) -> Result<&mut Self, LinkerError> {
++        let func = HostFuncTrampolineEntity::wrap(func);
++        let key = self.inner.new_import_key(module, name);
++        self.inner.insert(key, Definition::HostFunc(func))?;
++        Ok(self)
++    }
++
++    /// Looks up a defined [`Extern`] by name in this [`Linker`].
++    ///
++    /// - Returns `None` if this name was not previously defined in this [`Linker`].
++    /// - Returns `None` if the definition is a [`Linker`] defined host function.
++    ///
++    /// # Panics
++    ///
++    /// If the [`Engine`] of this [`Linker`] and the [`Engine`] of `context` are not the same.
++    pub fn get(
++        &self,
++        context: impl AsContext<Data = T>,
++        module: &str,
++        name: &str,
++    ) -> Option<Extern> {
++        match self.get_definition(context, module, name) {
++            Some(Definition::Extern(item)) => Some(*item),
++            _ => None,
++        }
++    }
++
++    /// Looks up a [`Definition`] by name in this [`Linker`].
++    ///
++    /// Returns `None` if this name was not previously defined in this [`Linker`].
++    ///
++    /// # Panics
++    ///
++    /// If the [`Engine`] of this [`Linker`] and the [`Engine`] of `context` are not the same.
++    fn get_definition(
++        &self,
++        context: impl AsContext<Data = T>,
++        module: &str,
++        name: &str,
++    ) -> Option<&Definition<T>> {
++        assert!(Engine::same(
++            context.as_context().store.engine(),
++            self.engine()
++        ));
++        self.inner.get_definition(module, name)
++    }
++
++    /// Convenience wrapper to define an entire [`Instance`]` in this [`Linker`].
++    ///
++    /// This is a convenience wrapper around [`Linker::define`] which defines all exports of
++    /// the `instance` for `self`. The module name for each export is `module_name` and the
++    /// field name for each export is the name in the `instance` itself.
++    ///
++    /// # Errors
++    ///
++    /// - If any item is re-defined in `self` (for example the same `module_name` was already defined).
++    /// - If `instance` comes from a different [`Store`](crate::Store) than this [`Linker`] originally
++    ///   was created with.
++    ///
++    /// # Panics
++    ///
++    /// If the [`Engine`] of this [`Linker`] and the [`Engine`] of `store` are not the same.
++    pub fn instance(
++        &mut self,
++        mut store: impl AsContextMut<Data = T>,
++        module_name: &str,
++        instance: Instance,
++    ) -> Result<&mut Self, Error> {
++        assert!(Engine::same(
++            store.as_context().store.engine(),
++            self.engine()
++        ));
++        let mut store = store.as_context_mut();
++        for export in instance.exports(&mut store) {
++            let key = self.inner.new_import_key(module_name, export.name());
++            let def = Definition::Extern(export.into_extern());
++            self.inner.insert(key, def)?;
++        }
++        Ok(self)
++    }
++
++    /// Aliases one module's name as another.
++    ///
++    /// This method will alias all currently defined under `module` to also be
++    /// defined under the name `as_module` too.
++    ///
++    /// # Errors
++    ///
++    /// Returns an error if any shadowing violations happen while defining new
++    /// items.
++    pub fn alias_module(&mut self, module: &str, as_module: &str) -> Result<(), Error> {
++        self.inner.alias_module(module, as_module)
++    }
++
++    /// Instantiates the given [`Module`] using the definitions in the [`Linker`].
++    ///
++    /// # Panics
++    ///
++    /// If the [`Engine`] of the [`Linker`] and `context` are not the same.
++    ///
++    /// # Errors
++    ///
++    /// - If the linker does not define imports of the instantiated [`Module`].
++    /// - If any imported item does not satisfy its type requirements.
++    /// - If the `start` function traps.
++    pub fn instantiate_and_start(
++        &self,
++        mut context: impl AsContextMut<Data = T>,
++        module: &Module,
++    ) -> Result<Instance, Error> {
++        assert!(Engine::same(self.engine(), context.as_context().engine()));
++        // TODO: possibly add further resource limitation here on number of externals.
++        // Not clear that user can't import the same external lots of times to inflate this.
++        let externals = module
++            .imports()
++            .map(|import| self.process_import(&mut context, import))
++            .collect::<Result<Vec<Extern>, Error>>()?;
++        module.instantiate(context, externals)
++    }
++
++    /// Processes a single [`Module`] import.
++    ///
++    /// # Panics
++    ///
++    /// If the [`Engine`] of the [`Linker`] and `context` are not the same.
++    ///
++    /// # Errors
++    ///
++    /// If the imported item does not satisfy constraints set by the [`Module`].
++    fn process_import(
++        &self,
++        mut context: impl AsContextMut<Data = T>,
++        import: ImportType,
++    ) -> Result<Extern, Error> {
++        assert!(Engine::same(self.engine(), context.as_context().engine()));
++        let module_name = import.module();
++        let field_name = import.name();
++        let resolved = self
++            .get_definition(context.as_context(), module_name, field_name)
++            .ok_or_else(|| LinkerError::missing_definition(&import))?;
++        let invalid_type =
++            |context| LinkerError::invalid_type_definition(&import, &resolved.ty(context));
++        match import.ty() {
++            ExternType::Func(_expected) => {
++                let func = resolved
++                    .as_func(&mut context)
++                    .ok_or_else(|| invalid_type(context))?;
++                Ok(Extern::Func(func))
++            }
++            ExternType::Table(_expected) => {
++                let table = resolved
++                    .as_extern()
++                    .copied()
++                    .and_then(Extern::into_table)
++                    .ok_or_else(|| invalid_type(context))?;
++                Ok(Extern::Table(table))
++            }
++            ExternType::Memory(_expected) => {
++                let memory = resolved
++                    .as_extern()
++                    .copied()
++                    .and_then(Extern::into_memory)
++                    .ok_or_else(|| invalid_type(context))?;
++                Ok(Extern::Memory(memory))
++            }
++            ExternType::Global(_expected) => {
++                let global = resolved
++                    .as_extern()
++                    .copied()
++                    .and_then(Extern::into_global)
++                    .ok_or_else(|| invalid_type(context))?;
++                Ok(Extern::Global(global))
++            }
++        }
++    }
++}
++
++/// Internal [`Linker`] implementation.
++#[derive(Debug)]
++pub struct LinkerInner<T> {
++    /// Allows to efficiently store strings and deduplicate them..
++    strings: StringInterner,
++    /// Stores the definitions given their names.
++    ///
++    /// # Dev. Note
++    ///
++    /// Benchmarks show that [`BTreeMap`] performs better than [`HashMap`]
++    /// which is why we do not use [`wasmi_collections::Map`] here.
++    ///
++    /// [`HashMap`]: std::collections::HashMap
++    definitions: BTreeMap<ImportKey, Definition<T>>,
++    /// True if this linker allows to shadow previous definitions.
++    allow_shadowing: bool,
++}
++
++impl<T> Default for LinkerInner<T> {
++    fn default() -> Self {
++        Self {
++            strings: StringInterner::default(),
++            definitions: BTreeMap::default(),
++            allow_shadowing: false,
++        }
++    }
++}
++
++impl<T> Clone for LinkerInner<T> {
++    fn clone(&self) -> Self {
++        Self {
++            strings: self.strings.clone(),
++            definitions: self.definitions.clone(),
++            allow_shadowing: self.allow_shadowing,
++        }
++    }
++}
++
++impl<T> LinkerInner<T> {
++    /// Configures whether this [`LinkerInner`] allows to shadow previous definitions with the same name.
++    ///
++    /// Disabled by default.
++    pub fn allow_shadowing(&mut self, allow: bool) {
++        self.allow_shadowing = allow;
++    }
++
++    /// Returns the import key for the module name and item name.
++    fn new_import_key(&mut self, module: &str, name: &str) -> ImportKey {
++        ImportKey::new(
++            self.strings
++                .get_or_intern_with_hint(module, InternHint::LikelyExists),
++            self.strings
++                .get_or_intern_with_hint(name, InternHint::LikelyNew),
++        )
++    }
++
++    /// Returns the import key for the module name and item name.
++    fn get_import_key(&self, module: &str, name: &str) -> Option<ImportKey> {
++        Some(ImportKey::new(
++            self.strings.get(module)?,
++            self.strings.get(name)?,
++        ))
++    }
++
++    /// Resolves the module and item name of the import key if any.
++    fn resolve_import_key(&self, key: ImportKey) -> Option<(&str, &str)> {
++        let module_name = self.strings.resolve(key.module())?;
++        let item_name = self.strings.resolve(key.name())?;
++        Some((module_name, item_name))
++    }
++
++    /// Inserts the extern item under the import key.
++    ///
++    /// # Errors
++    ///
++    /// If there already is a definition for the import key for this [`Linker`].
++    fn insert(&mut self, key: ImportKey, item: Definition<T>) -> Result<(), LinkerError> {
++        match self.definitions.entry(key) {
++            Entry::Occupied(mut entry) if self.allow_shadowing => {
++                entry.insert(item);
++            }
++            Entry::Occupied(_) => {
++                let (module_name, field_name) = self
++                    .resolve_import_key(key)
++                    .unwrap_or_else(|| panic!("encountered missing import names for key {key:?}"));
++                let import_name = ImportName::new(module_name, field_name);
++                return Err(LinkerError::DuplicateDefinition { import_name });
++            }
++            Entry::Vacant(v) => {
++                v.insert(item);
++            }
++        }
++        Ok(())
++    }
++
++    /// Aliases one module's name as another.
++    ///
++    /// Read more about this method in [`Linker::alias_module`].
++    pub fn alias_module(&mut self, module: &str, as_module: &str) -> Result<(), Error> {
++        let module = self
++            .strings
++            .get_or_intern_with_hint(module, InternHint::LikelyExists);
++        let as_module = self
++            .strings
++            .get_or_intern_with_hint(as_module, InternHint::LikelyNew);
++        let items = self
++            .definitions
++            .iter()
++            .filter(|(key, _def)| key.module() == module)
++            .map(|(key, def)| (key.name(), def.clone()))
++            .collect::<Vec<_>>();
++        for (name, item) in items {
++            self.insert(ImportKey::new(as_module, name), item)?;
++        }
++        Ok(())
++    }
++
++    /// Looks up a [`Definition`] by name in this [`Linker`].
++    ///
++    /// Returns `None` if this name was not previously defined in this [`Linker`].
++    ///
++    /// # Panics
++    ///
++    /// If the [`Engine`] of this [`Linker`] and the [`Engine`] of `context` are not the same.
++    fn get_definition(&self, module: &str, name: &str) -> Option<&Definition<T>> {
++        let key = self.get_import_key(module, name)?;
++        self.definitions.get(&key)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::{Store, ValType};
++
++    struct HostState {
++        a: i32,
++        b: i64,
++    }
++
++    #[test]
++    fn linker_funcs_work() {
++        let engine = Engine::default();
++        let mut linker = <Linker<HostState>>::new(&engine);
++        linker
++            .func_new(
++                "host",
++                "get_a",
++                FuncType::new([], [ValType::I32]),
++                |ctx: Caller<HostState>, _params: &[Val], results: &mut [Val]| {
++                    results[0] = Val::from(ctx.data().a);
++                    Ok(())
++                },
++            )
++            .unwrap();
++        linker
++            .func_new(
++                "host",
++                "set_a",
++                FuncType::new([ValType::I32], []),
++                |mut ctx: Caller<HostState>, params: &[Val], _results: &mut [Val]| {
++                    ctx.data_mut().a = params[0].i32().unwrap();
++                    Ok(())
++                },
++            )
++            .unwrap();
++        linker
++            .func_wrap("host", "get_b", |ctx: Caller<HostState>| ctx.data().b)
++            .unwrap();
++        linker
++            .func_wrap("host", "set_b", |mut ctx: Caller<HostState>, value: i64| {
++                ctx.data_mut().b = value
++            })
++            .unwrap();
++        let a_init = 42;
++        let b_init = 77;
++        let mut store = <Store<HostState>>::new(
++            &engine,
++            HostState {
++                a: a_init,
++                b: b_init,
++            },
++        );
++        let wasm = r#"
++                (module
++                    (import "host" "get_a" (func $host_get_a (result i32)))
++                    (import "host" "set_a" (func $host_set_a (param i32)))
++                    (import "host" "get_b" (func $host_get_b (result i64)))
++                    (import "host" "set_b" (func $host_set_b (param i64)))
++
++                    (func (export "wasm_get_a") (result i32)
++                        (call $host_get_a)
++                    )
++                    (func (export "wasm_set_a") (param $param i32)
++                        (call $host_set_a (local.get $param))
++                    )
++
++                    (func (export "wasm_get_b") (result i64)
++                        (call $host_get_b)
++                    )
++                    (func (export "wasm_set_b") (param $param i64)
++                        (call $host_set_b (local.get $param))
++                    )
++                )
++            "#;
++        let module = Module::new(&engine, wasm).unwrap();
++        let instance = linker.instantiate_and_start(&mut store, &module).unwrap();
++
++        let wasm_get_a = instance
++            .get_typed_func::<(), i32>(&store, "wasm_get_a")
++            .unwrap();
++        let wasm_set_a = instance
++            .get_typed_func::<i32, ()>(&store, "wasm_set_a")
++            .unwrap();
++        let wasm_get_b = instance
++            .get_typed_func::<(), i64>(&store, "wasm_get_b")
++            .unwrap();
++        let wasm_set_b = instance
++            .get_typed_func::<i64, ()>(&store, "wasm_set_b")
++            .unwrap();
++
++        assert_eq!(wasm_get_a.call(&mut store, ()).unwrap(), a_init);
++        wasm_set_a.call(&mut store, 100).unwrap();
++        assert_eq!(wasm_get_a.call(&mut store, ()).unwrap(), 100);
++
++        assert_eq!(wasm_get_b.call(&mut store, ()).unwrap(), b_init);
++        wasm_set_b.call(&mut store, 200).unwrap();
++        assert_eq!(wasm_get_b.call(&mut store, ()).unwrap(), 200);
++    }
++
++    #[test]
++    fn populate_via_imports() {
++        use crate::{Engine, Func, Linker, Memory, MemoryType, Module, Store};
++        let wasm = r#"
++            (module
++                (import "host" "hello" (func $host_hello (param i32) (result i32)))
++                (import "env" "memory" (memory $mem 0 4096))
++                (func (export "hello") (result i32)
++                    (call $host_hello (i32.const 3))
++                    (i32.const 2)
++                    i32.add
++                )
++            )"#;
++        let engine = Engine::default();
++        let mut linker = <Linker<()>>::new(&engine);
++        let mut store = Store::new(&engine, ());
++        let memory = Memory::new(&mut store, MemoryType::new(1, Some(4096))).unwrap();
++        let module = Module::new(&engine, wasm).unwrap();
++        linker.define("env", "memory", memory).unwrap();
++        let func = Func::new(
++            &mut store,
++            FuncType::new([ValType::I32], [ValType::I32]),
++            |_caller, _params, _results| todo!(),
++        );
++        linker.define("host", "hello", func).unwrap();
++        linker.instantiate_and_start(&mut store, &module).unwrap();
++    }
++}
+--- upstream/wasmi-1.1.0/src/memory/mod.rs
++++ native/wasmi-1.1.0/src/memory/mod.rs
+@@ -51,7 +51,10 @@
+             .as_context_mut()
+             .store
+             .store_inner_and_resource_limiter_ref();
++        #[cfg(not(feature = "perry-native-memory"))]
+         let entity = CoreMemory::new(ty.core, &mut resource_limiter)?;
++        #[cfg(feature = "perry-native-memory")]
++        let entity = CoreMemory::new_observed(ty.core, &mut resource_limiter, inner.perry_memory_observer)?;
+         let memory = inner.alloc_memory(entity);
+         Ok(memory)
+     }
+@@ -76,6 +79,17 @@
+         Ok(memory)
+     }
+ 
++    /// Lease one physical allocation. Future growth cannot relocate this span.
++    #[cfg(feature = "perry-native-memory")]
++    pub fn perry_native_lease(&self, mut ctx: impl AsContextMut) -> Result<crate::NativeMemoryLease, MemoryError> {
++        ctx.as_context_mut().store.inner.resolve_memory_mut(self).native_lease()
++    }
++    /// Every successful growth, including grow(0), advances this generation.
++    #[cfg(feature = "perry-native-memory")]
++    pub fn perry_native_generation(&self, ctx: impl AsContext) -> u64 {
++        ctx.as_context().store.inner.resolve_memory(self).native_generation()
++    }
++
+     /// Returns the memory type of the linear memory.
+     ///
+     /// # Panics
+--- upstream/wasmi-1.1.0/src/module/instantiate/mod.rs
++++ native/wasmi-1.1.0/src/module/instantiate/mod.rs
+@@ -1,410 +1,423 @@
+-mod error;
+-
+-#[cfg(test)]
+-mod tests;
+-
+-pub use self::error::InstantiationError;
+-use super::{element::ElementSegmentKind, export, ConstExpr, InitDataSegment, Module};
+-use crate::{
+-    core::UntypedVal,
+-    error::ErrorKind,
+-    errors::MemoryError,
+-    func::WasmFuncEntity,
+-    memory::DataSegment,
+-    module::FuncIdx,
+-    value::WithType,
+-    AsContext,
+-    AsContextMut,
+-    ElementSegment,
+-    Error,
+-    Extern,
+-    ExternType,
+-    Func,
+-    Global,
+-    Instance,
+-    InstanceEntity,
+-    InstanceEntityBuilder,
+-    Memory,
+-    Ref,
+-    Table,
+-    Val,
+-};
+-
+-impl Module {
+-    /// Instantiates a new [`Instance`] from the given compiled [`Module`].
+-    ///
+-    /// Uses the given `context` to store the instance data to.
+-    /// The given `externals` are joined with the imports in the same order in which they occurred.
+-    ///
+-    /// # Note
+-    ///
+-    /// This is a very low-level API. For a more high-level API users should use the
+-    /// corresponding instantiation methods provided by the [`Linker`].
+-    ///
+-    /// # Errors
+-    ///
+-    /// If the given `externals` do not satisfy the required imports, e.g. if an externally
+-    /// provided [`Func`] has a different function signature than required by the module import.
+-    ///
+-    /// [`Linker`]: struct.Linker.html
+-    /// [`Func`]: [`crate::Func`]
+-    pub(crate) fn instantiate<I>(
+-        &self,
+-        mut context: impl AsContextMut,
+-        externals: I,
+-    ) -> Result<Instance, Error>
+-    where
+-        I: IntoIterator<Item = Extern, IntoIter: ExactSizeIterator>,
+-    {
+-        let mut context = context.as_context_mut().store;
+-        if !context.can_create_more_instances(1) {
+-            return Err(Error::from(InstantiationError::TooManyInstances));
+-        }
+-        let handle = context.as_context_mut().store.inner.alloc_instance();
+-        let mut builder = InstanceEntity::build(self);
+-
+-        self.extract_imports(&context, &mut builder, externals)?;
+-        self.extract_functions(&mut context, &mut builder, handle);
+-        self.extract_tables(&mut context, &mut builder)?;
+-        self.extract_memories(&mut context, &mut builder)?;
+-        self.extract_globals(&mut context, &mut builder);
+-        self.extract_exports(&mut builder);
+-        self.extract_start_fn(&mut builder);
+-        self.initialize_table_elements(&mut context, &mut builder)?;
+-        self.initialize_memory_data(&mut context, &mut builder)?;
+-        Self::start(&mut context, builder, handle)?;
+-        Ok(handle)
+-    }
+-
+-    /// Executes the [`Instance`]'s `start` function if any and finalizes instantiation.
+-    fn start(
+-        mut store: impl AsContextMut,
+-        builder: InstanceEntityBuilder,
+-        instance: Instance,
+-    ) -> Result<(), Error> {
+-        let opt_start_index = builder.get_start().map(FuncIdx::into_u32);
+-        store
+-            .as_context_mut()
+-            .store
+-            .inner
+-            .initialize_instance(instance, builder.finish());
+-        if let Some(start_index) = opt_start_index {
+-            let start_func = instance
+-                .get_func_by_index(store.as_context_mut(), start_index)
+-                .unwrap_or_else(|| {
+-                    panic!("encountered invalid start function after validation: {start_index}")
+-                });
+-            start_func.call(store.as_context_mut(), &[], &mut [])?
+-        }
+-        Ok(())
+-    }
+-
+-    /// Extract the Wasm imports from the module and zips them with the given external values.
+-    ///
+-    /// This also stores imported references into the [`Instance`] under construction.
+-    ///
+-    /// # Errors
+-    ///
+-    /// - If too few or too many external values are given for the required module imports.
+-    /// - If the zipped import and given external have mismatching types, e.g. on index `i`
+-    ///   the module requires a function import but on index `i` the externals provide a global
+-    ///   variable external value.
+-    /// - If the externally provided [`Table`], [`Memory`], [`Func`] or [`Global`] has a type
+-    ///   mismatch with the expected module import type.
+-    ///
+-    /// [`Func`]: [`crate::Func`]
+-    fn extract_imports<I>(
+-        &self,
+-        store: impl AsContext,
+-        builder: &mut InstanceEntityBuilder,
+-        externals: I,
+-    ) -> Result<(), InstantiationError>
+-    where
+-        I: IntoIterator<Item = Extern, IntoIter: ExactSizeIterator>,
+-    {
+-        let imports = self.imports();
+-        let externals = externals.into_iter();
+-        if imports.len() != externals.len() {
+-            return Err(InstantiationError::InvalidNumberOfImports {
+-                required: imports.len(),
+-                given: externals.len(),
+-            });
+-        }
+-        for (import, external) in imports.zip(externals) {
+-            match (import.ty(), external) {
+-                (ExternType::Func(expected_signature), Extern::Func(func)) => {
+-                    let actual_signature = func.ty(&store);
+-                    if &actual_signature != expected_signature {
+-                        return Err(InstantiationError::FuncTypeMismatch {
+-                            actual: actual_signature,
+-                            expected: expected_signature.clone(),
+-                        });
+-                    }
+-                    builder.push_func(func);
+-                }
+-                (ExternType::Table(required), Extern::Table(table)) => {
+-                    let imported = table.dynamic_ty(&store);
+-                    if !imported.is_subtype_of(required) {
+-                        return Err(InstantiationError::TableTypeMismatch {
+-                            expected: *required,
+-                            actual: imported,
+-                        });
+-                    }
+-                    builder.push_table(table);
+-                }
+-                (ExternType::Memory(required), Extern::Memory(memory)) => {
+-                    let imported = memory.dynamic_ty(&store);
+-                    if !imported.is_subtype_of(required) {
+-                        return Err(InstantiationError::MemoryTypeMismatch {
+-                            expected: *required,
+-                            actual: imported,
+-                        });
+-                    }
+-                    builder.push_memory(memory);
+-                }
+-                (ExternType::Global(required), Extern::Global(global)) => {
+-                    let imported = global.ty(&store);
+-                    let required = *required;
+-                    if imported != required {
+-                        return Err(InstantiationError::GlobalTypeMismatch {
+-                            expected: required,
+-                            actual: imported,
+-                        });
+-                    }
+-                    builder.push_global(global);
+-                }
+-                (expected_import, actual_extern_val) => {
+-                    return Err(InstantiationError::ImportsExternalsMismatch {
+-                        expected: expected_import.clone(),
+-                        actual: actual_extern_val,
+-                    });
+-                }
+-            }
+-        }
+-        Ok(())
+-    }
+-
+-    /// Extracts the Wasm functions from the module and stores them into the [`Store`].
+-    ///
+-    /// This also stores [`Func`] references into the [`Instance`] under construction.
+-    ///
+-    /// [`Store`]: struct.Store.html
+-    /// [`Func`]: [`crate::Func`]
+-    fn extract_functions(
+-        &self,
+-        mut context: impl AsContextMut,
+-        builder: &mut InstanceEntityBuilder,
+-        handle: Instance,
+-    ) {
+-        for (func_type, func_body) in self.internal_funcs() {
+-            let wasm_func = WasmFuncEntity::new(func_type, func_body, handle);
+-            let func = context
+-                .as_context_mut()
+-                .store
+-                .inner
+-                .alloc_func(wasm_func.into());
+-            builder.push_func(func);
+-        }
+-    }
+-
+-    /// Extracts the Wasm tables from the module and stores them into the [`Store`].
+-    ///
+-    /// This also stores [`Table`] references into the [`Instance`] under construction.
+-    ///
+-    /// [`Store`]: struct.Store.html
+-    fn extract_tables(
+-        &self,
+-        mut context: impl AsContextMut,
+-        builder: &mut InstanceEntityBuilder,
+-    ) -> Result<(), InstantiationError> {
+-        let ctx = context.as_context_mut().store;
+-        if !ctx.can_create_more_tables(self.len_tables()) {
+-            return Err(InstantiationError::TooManyTables);
+-        }
+-        for table_type in self.internal_tables().copied() {
+-            let init = Val::default(table_type.element());
+-            let table =
+-                Table::new(context.as_context_mut(), table_type, init).map_err(|error| {
+-                    let error = match error.kind() {
+-                        ErrorKind::Table(error) => *error,
+-                        error => panic!("unexpected error: {error}"),
+-                    };
+-                    InstantiationError::FailedToInstantiateTable(error)
+-                })?;
+-            builder.push_table(table);
+-        }
+-        Ok(())
+-    }
+-
+-    /// Extracts the Wasm linear memories from the module and stores them into the [`Store`].
+-    ///
+-    /// This also stores [`Memory`] references into the [`Instance`] under construction.
+-    ///
+-    /// [`Store`]: struct.Store.html
+-    fn extract_memories(
+-        &self,
+-        mut context: impl AsContextMut,
+-        builder: &mut InstanceEntityBuilder,
+-    ) -> Result<(), InstantiationError> {
+-        let ctx = context.as_context_mut().store;
+-        if !ctx.can_create_more_memories(self.len_memories()) {
+-            return Err(InstantiationError::TooManyMemories);
+-        }
+-        for memory_type in self.internal_memories().copied() {
+-            let memory = Memory::new(context.as_context_mut(), memory_type).map_err(|error| {
+-                let error = match error.kind() {
+-                    ErrorKind::Memory(error) => *error,
+-                    error => panic!("unexpected error: {error}"),
+-                };
+-                InstantiationError::FailedToInstantiateMemory(error)
+-            })?;
+-            builder.push_memory(memory);
+-        }
+-        Ok(())
+-    }
+-
+-    /// Extracts the Wasm global variables from the module and stores them into the [`Store`].
+-    ///
+-    /// This also stores [`Global`] references into the [`Instance`] under construction.
+-    ///
+-    /// [`Store`]: struct.Store.html
+-    fn extract_globals(&self, mut context: impl AsContextMut, builder: &mut InstanceEntityBuilder) {
+-        for (global_type, global_init) in self.internal_globals() {
+-            let value_type = global_type.content();
+-            let init_value = Self::eval_init_expr(context.as_context_mut(), builder, global_init);
+-            let mutability = global_type.mutability();
+-            let global = Global::new(
+-                context.as_context_mut(),
+-                init_value.with_type(value_type),
+-                mutability,
+-            );
+-            builder.push_global(global);
+-        }
+-    }
+-
+-    /// Evaluates the given initializer expression using the partially constructed [`Instance`].
+-    fn eval_init_expr(
+-        context: impl AsContext,
+-        builder: &InstanceEntityBuilder,
+-        init_expr: &ConstExpr,
+-    ) -> UntypedVal {
+-        init_expr
+-            .eval_with_context(
+-                |global_index| builder.get_global(global_index).get(&context),
+-                |func_index| <Ref<Func>>::from(builder.get_func(func_index)),
+-            )
+-            .expect("must evaluate to proper value")
+-    }
+-
+-    /// Extracts the Wasm exports from the module and registers them into the [`Instance`].
+-    fn extract_exports(&self, builder: &mut InstanceEntityBuilder) {
+-        for (field, idx) in &self.module_header().exports {
+-            let external = match idx {
+-                export::ExternIdx::Func(func_index) => {
+-                    let func_index = func_index.into_u32();
+-                    let func = builder.get_func(func_index);
+-                    Extern::Func(func)
+-                }
+-                export::ExternIdx::Table(table_index) => {
+-                    let table_index = table_index.into_u32();
+-                    let table = builder.get_table(table_index);
+-                    Extern::Table(table)
+-                }
+-                export::ExternIdx::Memory(memory_index) => {
+-                    let memory_index = memory_index.into_u32();
+-                    let memory = builder.get_memory(memory_index);
+-                    Extern::Memory(memory)
+-                }
+-                export::ExternIdx::Global(global_index) => {
+-                    let global_index = global_index.into_u32();
+-                    let global = builder.get_global(global_index);
+-                    Extern::Global(global)
+-                }
+-            };
+-            builder.push_export(field, external);
+-        }
+-    }
+-
+-    /// Extracts the optional start function for the build instance.
+-    fn extract_start_fn(&self, builder: &mut InstanceEntityBuilder) {
+-        if let Some(start_fn) = self.module_header().start {
+-            builder.set_start(start_fn)
+-        }
+-    }
+-
+-    /// Initializes the [`Instance`] tables with the Wasm element segments of the [`Module`].
+-    fn initialize_table_elements(
+-        &self,
+-        mut context: impl AsContextMut,
+-        builder: &mut InstanceEntityBuilder,
+-    ) -> Result<(), Error> {
+-        for segment in &self.module_header().element_segments[..] {
+-            let get_global = |index| builder.get_global(index);
+-            let get_func = |index| builder.get_func(index);
+-            let element =
+-                ElementSegment::new(context.as_context_mut(), segment, get_func, get_global);
+-            if let ElementSegmentKind::Active(active) = segment.kind() {
+-                let dst_index = u64::from(Self::eval_init_expr(
+-                    context.as_context(),
+-                    builder,
+-                    active.offset(),
+-                ));
+-                let table = builder.get_table(active.table_index().into_u32());
+-                // Note: This checks not only that the elements in the element segments properly
+-                //       fit into the table at the given offset but also that the element segment
+-                //       consists of at least 1 element member.
+-                let len_table = table.size(&context);
+-                let len_items = element.size(&context);
+-                dst_index
+-                    .checked_add(u64::from(len_items))
+-                    .filter(|&max_index| max_index <= len_table)
+-                    .ok_or(InstantiationError::ElementSegmentDoesNotFit {
+-                        table,
+-                        table_index: dst_index,
+-                        len: len_items,
+-                    })?;
+-                let (table, elem) = context
+-                    .as_context_mut()
+-                    .store
+-                    .inner
+-                    .resolve_table_and_element_mut(&table, &element);
+-                table.init(elem.as_ref(), dst_index, 0, len_items, None)?;
+-                // Now drop the active element segment as commanded by the Wasm spec.
+-                elem.drop_items();
+-            }
+-            builder.push_element_segment(element);
+-        }
+-        Ok(())
+-    }
+-
+-    /// Initializes the [`Instance`] linear memories with the Wasm data segments of the [`Module`].
+-    fn initialize_memory_data(
+-        &self,
+-        mut context: impl AsContextMut,
+-        builder: &mut InstanceEntityBuilder,
+-    ) -> Result<(), Error> {
+-        for segment in &self.inner.data_segments {
+-            let segment = match segment {
+-                InitDataSegment::Active {
+-                    memory_index,
+-                    offset,
+-                    bytes,
+-                } => {
+-                    let memory = builder.get_memory(memory_index.into_u32());
+-                    let offset = Self::eval_init_expr(context.as_context(), builder, offset);
+-                    let offset = match usize::try_from(u64::from(offset)) {
+-                        Ok(offset) => offset,
+-                        Err(_) => return Err(Error::from(MemoryError::OutOfBoundsAccess)),
+-                    };
+-                    memory.write(context.as_context_mut(), offset, bytes)?;
+-                    DataSegment::new_active(context.as_context_mut())
+-                }
+-                InitDataSegment::Passive { bytes } => {
+-                    DataSegment::new_passive(context.as_context_mut(), bytes)
+-                }
+-            };
+-            builder.push_data_segment(segment);
+-        }
+-        Ok(())
+-    }
+-}
++mod error;
++
++#[cfg(test)]
++mod tests;
++
++pub use self::error::InstantiationError;
++use super::{element::ElementSegmentKind, export, ConstExpr, InitDataSegment, Module};
++use crate::{
++    core::UntypedVal,
++    error::ErrorKind,
++    errors::MemoryError,
++    func::WasmFuncEntity,
++    memory::DataSegment,
++    module::FuncIdx,
++    value::WithType,
++    AsContext,
++    AsContextMut,
++    ElementSegment,
++    Error,
++    Extern,
++    ExternType,
++    Func,
++    Global,
++    Instance,
++    InstanceEntity,
++    InstanceEntityBuilder,
++    Memory,
++    Ref,
++    Table,
++    Val,
++};
++
++impl Module {
++    /// Instantiates a new [`Instance`] from the given compiled [`Module`].
++    ///
++    /// Uses the given `context` to store the instance data to.
++    /// The given `externals` are joined with the imports in the same order in which they occurred.
++    ///
++    /// # Note
++    ///
++    /// This is a very low-level API. For a more high-level API users should use the
++    /// corresponding instantiation methods provided by the [`Linker`].
++    ///
++    /// # Errors
++    ///
++    /// If the given `externals` do not satisfy the required imports, e.g. if an externally
++    /// provided [`Func`] has a different function signature than required by the module import.
++    ///
++    /// [`Linker`]: struct.Linker.html
++    /// [`Func`]: [`crate::Func`]
++    pub(crate) fn instantiate<I>(&self,context:impl AsContextMut,externals:I)->Result<Instance,Error>
++    where I:IntoIterator<Item=Extern,IntoIter:ExactSizeIterator>{self.instantiate_impl(context,externals,None)}
++
++    #[cfg(feature="perry-native-trace")]
++    pub(crate) fn instantiate_with_perry_context<I>(&self,context:impl AsContextMut,externals:I,owner:u64)->Result<Instance,Error>
++    where I:IntoIterator<Item=Extern,IntoIter:ExactSizeIterator>{self.instantiate_impl(context,externals,Some(owner))}
++
++    fn instantiate_impl<I>(
++        &self,
++        mut context: impl AsContextMut,
++        externals: I,
++        native_context: Option<u64>,
++    ) -> Result<Instance, Error>
++    where
++        I: IntoIterator<Item = Extern, IntoIter: ExactSizeIterator>,
++    {
++        let mut context = context.as_context_mut().store;
++        if !context.can_create_more_instances(1) {
++            return Err(Error::from(InstantiationError::TooManyInstances));
++        }
++        let handle = context.as_context_mut().store.inner.alloc_instance();
++        let mut builder = InstanceEntity::build(self);
++        #[cfg(feature="perry-native-trace")]
++        if let Some(context)=native_context{builder.set_perry_owner_context(context);}
++        #[cfg(not(feature="perry-native-trace"))]
++        let _=native_context;
++
++
++        self.extract_imports(&context, &mut builder, externals)?;
++        self.extract_functions(&mut context, &mut builder, handle);
++        self.extract_tables(&mut context, &mut builder)?;
++        self.extract_memories(&mut context, &mut builder)?;
++        self.extract_globals(&mut context, &mut builder);
++        self.extract_exports(&mut builder);
++        self.extract_start_fn(&mut builder);
++        self.initialize_table_elements(&mut context, &mut builder)?;
++        self.initialize_memory_data(&mut context, &mut builder)?;
++        Self::start(&mut context, builder, handle)?;
++        Ok(handle)
++    }
++
++    /// Executes the [`Instance`]'s `start` function if any and finalizes instantiation.
++    fn start(
++        mut store: impl AsContextMut,
++        builder: InstanceEntityBuilder,
++        instance: Instance,
++    ) -> Result<(), Error> {
++        let opt_start_index = builder.get_start().map(FuncIdx::into_u32);
++        store
++            .as_context_mut()
++            .store
++            .inner
++            .initialize_instance(instance, builder.finish());
++        if let Some(start_index) = opt_start_index {
++            let start_func = instance
++                .get_func_by_index(store.as_context_mut(), start_index)
++                .unwrap_or_else(|| {
++                    panic!("encountered invalid start function after validation: {start_index}")
++                });
++            start_func.call(store.as_context_mut(), &[], &mut [])?
++        }
++        Ok(())
++    }
++
++    /// Extract the Wasm imports from the module and zips them with the given external values.
++    ///
++    /// This also stores imported references into the [`Instance`] under construction.
++    ///
++    /// # Errors
++    ///
++    /// - If too few or too many external values are given for the required module imports.
++    /// - If the zipped import and given external have mismatching types, e.g. on index `i`
++    ///   the module requires a function import but on index `i` the externals provide a global
++    ///   variable external value.
++    /// - If the externally provided [`Table`], [`Memory`], [`Func`] or [`Global`] has a type
++    ///   mismatch with the expected module import type.
++    ///
++    /// [`Func`]: [`crate::Func`]
++    fn extract_imports<I>(
++        &self,
++        store: impl AsContext,
++        builder: &mut InstanceEntityBuilder,
++        externals: I,
++    ) -> Result<(), InstantiationError>
++    where
++        I: IntoIterator<Item = Extern, IntoIter: ExactSizeIterator>,
++    {
++        let imports = self.imports();
++        let externals = externals.into_iter();
++        if imports.len() != externals.len() {
++            return Err(InstantiationError::InvalidNumberOfImports {
++                required: imports.len(),
++                given: externals.len(),
++            });
++        }
++        for (import, external) in imports.zip(externals) {
++            match (import.ty(), external) {
++                (ExternType::Func(expected_signature), Extern::Func(func)) => {
++                    let actual_signature = func.ty(&store);
++                    if &actual_signature != expected_signature {
++                        return Err(InstantiationError::FuncTypeMismatch {
++                            actual: actual_signature,
++                            expected: expected_signature.clone(),
++                        });
++                    }
++                    builder.push_func(func);
++                }
++                (ExternType::Table(required), Extern::Table(table)) => {
++                    let imported = table.dynamic_ty(&store);
++                    if !imported.is_subtype_of(required) {
++                        return Err(InstantiationError::TableTypeMismatch {
++                            expected: *required,
++                            actual: imported,
++                        });
++                    }
++                    builder.push_table(table);
++                }
++                (ExternType::Memory(required), Extern::Memory(memory)) => {
++                    let imported = memory.dynamic_ty(&store);
++                    if !imported.is_subtype_of(required) {
++                        return Err(InstantiationError::MemoryTypeMismatch {
++                            expected: *required,
++                            actual: imported,
++                        });
++                    }
++                    builder.push_memory(memory);
++                }
++                (ExternType::Global(required), Extern::Global(global)) => {
++                    let imported = global.ty(&store);
++                    let required = *required;
++                    if imported != required {
++                        return Err(InstantiationError::GlobalTypeMismatch {
++                            expected: required,
++                            actual: imported,
++                        });
++                    }
++                    builder.push_global(global);
++                }
++                (expected_import, actual_extern_val) => {
++                    return Err(InstantiationError::ImportsExternalsMismatch {
++                        expected: expected_import.clone(),
++                        actual: actual_extern_val,
++                    });
++                }
++            }
++        }
++        Ok(())
++    }
++
++    /// Extracts the Wasm functions from the module and stores them into the [`Store`].
++    ///
++    /// This also stores [`Func`] references into the [`Instance`] under construction.
++    ///
++    /// [`Store`]: struct.Store.html
++    /// [`Func`]: [`crate::Func`]
++    fn extract_functions(
++        &self,
++        mut context: impl AsContextMut,
++        builder: &mut InstanceEntityBuilder,
++        handle: Instance,
++    ) {
++        for (func_type, func_body) in self.internal_funcs() {
++            let wasm_func = WasmFuncEntity::new(func_type, func_body, handle);
++            let func = context
++                .as_context_mut()
++                .store
++                .inner
++                .alloc_func(wasm_func.into());
++            builder.push_func(func);
++        }
++    }
++
++    /// Extracts the Wasm tables from the module and stores them into the [`Store`].
++    ///
++    /// This also stores [`Table`] references into the [`Instance`] under construction.
++    ///
++    /// [`Store`]: struct.Store.html
++    fn extract_tables(
++        &self,
++        mut context: impl AsContextMut,
++        builder: &mut InstanceEntityBuilder,
++    ) -> Result<(), InstantiationError> {
++        let ctx = context.as_context_mut().store;
++        if !ctx.can_create_more_tables(self.len_tables()) {
++            return Err(InstantiationError::TooManyTables);
++        }
++        for table_type in self.internal_tables().copied() {
++            let init = Val::default(table_type.element());
++            let table =
++                Table::new(context.as_context_mut(), table_type, init).map_err(|error| {
++                    let error = match error.kind() {
++                        ErrorKind::Table(error) => *error,
++                        error => panic!("unexpected error: {error}"),
++                    };
++                    InstantiationError::FailedToInstantiateTable(error)
++                })?;
++            builder.push_table(table);
++        }
++        Ok(())
++    }
++
++    /// Extracts the Wasm linear memories from the module and stores them into the [`Store`].
++    ///
++    /// This also stores [`Memory`] references into the [`Instance`] under construction.
++    ///
++    /// [`Store`]: struct.Store.html
++    fn extract_memories(
++        &self,
++        mut context: impl AsContextMut,
++        builder: &mut InstanceEntityBuilder,
++    ) -> Result<(), InstantiationError> {
++        let ctx = context.as_context_mut().store;
++        if !ctx.can_create_more_memories(self.len_memories()) {
++            return Err(InstantiationError::TooManyMemories);
++        }
++        for memory_type in self.internal_memories().copied() {
++            let memory = Memory::new(context.as_context_mut(), memory_type).map_err(|error| {
++                let error = match error.kind() {
++                    ErrorKind::Memory(error) => *error,
++                    error => panic!("unexpected error: {error}"),
++                };
++                InstantiationError::FailedToInstantiateMemory(error)
++            })?;
++            builder.push_memory(memory);
++        }
++        Ok(())
++    }
++
++    /// Extracts the Wasm global variables from the module and stores them into the [`Store`].
++    ///
++    /// This also stores [`Global`] references into the [`Instance`] under construction.
++    ///
++    /// [`Store`]: struct.Store.html
++    fn extract_globals(&self, mut context: impl AsContextMut, builder: &mut InstanceEntityBuilder) {
++        for (global_type, global_init) in self.internal_globals() {
++            let value_type = global_type.content();
++            let init_value = Self::eval_init_expr(context.as_context_mut(), builder, global_init);
++            let mutability = global_type.mutability();
++            let global = Global::new(
++                context.as_context_mut(),
++                init_value.with_type(value_type),
++                mutability,
++            );
++            builder.push_global(global);
++        }
++    }
++
++    /// Evaluates the given initializer expression using the partially constructed [`Instance`].
++    fn eval_init_expr(
++        context: impl AsContext,
++        builder: &InstanceEntityBuilder,
++        init_expr: &ConstExpr,
++    ) -> UntypedVal {
++        init_expr
++            .eval_with_context(
++                |global_index| builder.get_global(global_index).get(&context),
++                |func_index| <Ref<Func>>::from(builder.get_func(func_index)),
++            )
++            .expect("must evaluate to proper value")
++    }
++
++    /// Extracts the Wasm exports from the module and registers them into the [`Instance`].
++    fn extract_exports(&self, builder: &mut InstanceEntityBuilder) {
++        for (field, idx) in &self.module_header().exports {
++            let external = match idx {
++                export::ExternIdx::Func(func_index) => {
++                    let func_index = func_index.into_u32();
++                    let func = builder.get_func(func_index);
++                    Extern::Func(func)
++                }
++                export::ExternIdx::Table(table_index) => {
++                    let table_index = table_index.into_u32();
++                    let table = builder.get_table(table_index);
++                    Extern::Table(table)
++                }
++                export::ExternIdx::Memory(memory_index) => {
++                    let memory_index = memory_index.into_u32();
++                    let memory = builder.get_memory(memory_index);
++                    Extern::Memory(memory)
++                }
++                export::ExternIdx::Global(global_index) => {
++                    let global_index = global_index.into_u32();
++                    let global = builder.get_global(global_index);
++                    Extern::Global(global)
++                }
++            };
++            builder.push_export(field, external);
++        }
++    }
++
++    /// Extracts the optional start function for the build instance.
++    fn extract_start_fn(&self, builder: &mut InstanceEntityBuilder) {
++        if let Some(start_fn) = self.module_header().start {
++            builder.set_start(start_fn)
++        }
++    }
++
++    /// Initializes the [`Instance`] tables with the Wasm element segments of the [`Module`].
++    fn initialize_table_elements(
++        &self,
++        mut context: impl AsContextMut,
++        builder: &mut InstanceEntityBuilder,
++    ) -> Result<(), Error> {
++        for segment in &self.module_header().element_segments[..] {
++            let get_global = |index| builder.get_global(index);
++            let get_func = |index| builder.get_func(index);
++            let element =
++                ElementSegment::new(context.as_context_mut(), segment, get_func, get_global);
++            if let ElementSegmentKind::Active(active) = segment.kind() {
++                let dst_index = u64::from(Self::eval_init_expr(
++                    context.as_context(),
++                    builder,
++                    active.offset(),
++                ));
++                let table = builder.get_table(active.table_index().into_u32());
++                // Note: This checks not only that the elements in the element segments properly
++                //       fit into the table at the given offset but also that the element segment
++                //       consists of at least 1 element member.
++                let len_table = table.size(&context);
++                let len_items = element.size(&context);
++                dst_index
++                    .checked_add(u64::from(len_items))
++                    .filter(|&max_index| max_index <= len_table)
++                    .ok_or(InstantiationError::ElementSegmentDoesNotFit {
++                        table,
++                        table_index: dst_index,
++                        len: len_items,
++                    })?;
++                let (table, elem) = context
++                    .as_context_mut()
++                    .store
++                    .inner
++                    .resolve_table_and_element_mut(&table, &element);
++                table.init(elem.as_ref(), dst_index, 0, len_items, None)?;
++                // Now drop the active element segment as commanded by the Wasm spec.
++                elem.drop_items();
++            }
++            builder.push_element_segment(element);
++        }
++        Ok(())
++    }
++
++    /// Initializes the [`Instance`] linear memories with the Wasm data segments of the [`Module`].
++    fn initialize_memory_data(
++        &self,
++        mut context: impl AsContextMut,
++        builder: &mut InstanceEntityBuilder,
++    ) -> Result<(), Error> {
++        for segment in &self.inner.data_segments {
++            let segment = match segment {
++                InitDataSegment::Active {
++                    memory_index,
++                    offset,
++                    bytes,
++                } => {
++                    let memory = builder.get_memory(memory_index.into_u32());
++                    let offset = Self::eval_init_expr(context.as_context(), builder, offset);
++                    let offset = match usize::try_from(u64::from(offset)) {
++                        Ok(offset) => offset,
++                        Err(_) => return Err(Error::from(MemoryError::OutOfBoundsAccess)),
++                    };
++                    memory.write(context.as_context_mut(), offset, bytes)?;
++                    DataSegment::new_active(context.as_context_mut())
++                }
++                InitDataSegment::Passive { bytes } => {
++                    DataSegment::new_passive(context.as_context_mut(), bytes)
++                }
++            };
++            builder.push_data_segment(segment);
++        }
++        Ok(())
++    }
++}
+--- upstream/wasmi-1.1.0/src/perry_native_trace.rs
++++ native/wasmi-1.1.0/src/perry_native_trace.rs
+@@ -0,0 +1,118 @@
++//! Opt-in, read-only resource graph enumeration for an embedding collector.
++//!
++//! No allocations, callbacks into Wasm, root guessing, or collection occurs here.
++//! Invoke at quiescent boundaries, never while a Store is mutably borrowed by an
++//! active Caller. Active VM references require entry-call custody in the embedder.
++//! The embedder caches the resulting precise edges in ordinary managed owners;
++//! these APIs must not be called from its collector against an active Store.
++use crate::table::ElementSegment;
++use crate::value::WithType;
++use crate::{AsContext, ExternRef, Func, FuncEntity, Global, Instance, Memory, Ref, Table, Val};
++
++/// Exact type-specific Store capability. No constructor accepts untyped bits.
++#[derive(Clone, Copy, Debug)]
++pub enum Resource {
++    /// All instance-defined and imported resource edges, not only exports.
++    Instance(Instance),
++    /// A function; Wasm functions retain their originating instance.
++    Func(Func),
++    /// Table elements, with the table's actual reference type.
++    Table(Table),
++    /// Global value, with the global's actual value type.
++    Global(Global),
++    /// Linear memory, a resource leaf with separately accounted bytes.
++    Memory(Memory),
++    /// Passive or active element state; dropped segments expose no values.
++    ElementSegment(ElementSegment),
++    /// Opaque externref payload; the host interprets its own typed payload.
++    ExternRef(ExternRef),
++    /// Passive data bytes owned by an instance (no JS-reference edges).
++    DataSegment(crate::memory::DataSegment),
++}
++
++/// Stable identity of a checked typed resource within the lifetime of its Store.
++#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
++pub struct ResourceKey {
++    pub(crate) kind: u8,
++    pub(crate) store: usize,
++    pub(crate) index: usize,
++}
++
++/// A direct precise edge. Host context tokens are opaque, not guessed pointers.
++#[derive(Clone, Copy, Debug)]
++pub enum Edge {
++    /// A resource capability from the same actual Store.
++    Resource(Resource),
++    /// An explicitly associated host function context.
++    HostContext(u64),
++}
++
++fn visit_value(value: Val, visit: &mut impl FnMut(Edge)) {
++    match value {
++        Val::FuncRef(Ref::Val(value)) => visit(Edge::Resource(Resource::Func(value))),
++        Val::ExternRef(Ref::Val(value)) => visit(Edge::Resource(Resource::ExternRef(value))),
++        _ => {} // Numbers and null are never interpreted as references.
++    }
++}
++
++impl Resource {
++    /// Returns a checked identity for cycle detection by the embedding walker.
++    /// Panics if the supplied Store does not own the resource.
++    pub fn key(self, ctx: impl AsContext) -> ResourceKey {
++        let ctx = ctx.as_context();
++        let inner = &ctx.store.inner;
++        let (kind, (store, index)) = match self {
++            Self::Instance(value) => (0, inner.perry_resource_key(value.as_inner())),
++            Self::Func(value) => (1, inner.perry_resource_key(value.as_inner())),
++            Self::Table(value) => (2, inner.perry_resource_key(value.as_inner())),
++            Self::Global(value) => (3, inner.perry_resource_key(value.as_inner())),
++            Self::Memory(value) => (4, inner.perry_resource_key(value.as_inner())),
++            Self::ElementSegment(value) => (5, inner.perry_resource_key(value.as_inner())),
++            Self::ExternRef(value) => (6, inner.perry_resource_key(value.as_inner())),
++            Self::DataSegment(value) => (7, inner.perry_resource_key(value.as_inner())),
++        };
++        ResourceKey { kind, store, index }
++    }
++
++    /// Emits all direct edges without allocation or executing user code.
++    /// The callback must only record native scratch/cached facts; it must not
++    /// re-enter Wasm, mutate this Store, trigger managed GC, or call JavaScript.
++    pub fn visit_edges(self, ctx: impl AsContext, mut visit: impl FnMut(Edge)) {
++        let ctx = ctx.as_context();
++        match self {
++            Self::Instance(value) => {
++                let instance = ctx.store.inner.resolve_instance(&value);
++                if let Some(owner) = instance.perry_owner_context() {
++                    visit(Edge::HostContext(owner));
++                }
++                instance.visit_perry_resources(|value| visit(Edge::Resource(value)));
++            }
++            Self::Func(value) => match ctx.store.inner.resolve_func(&value) {
++                FuncEntity::Wasm(function) => {
++                    visit(Edge::Resource(Self::Instance(*function.instance())))
++                }
++                FuncEntity::Host(function) => {
++                    if let Some(context) = function.perry_host_context {
++                        visit(Edge::HostContext(context));
++                    }
++                }
++            },
++            Self::Table(value) => {
++                for index in 0..value.size(&ctx) {
++                    visit_value(
++                        value.get(&ctx, index).expect("bounded table index"),
++                        &mut visit,
++                    );
++                }
++            }
++            Self::Global(value) => visit_value(value.get(&ctx), &mut visit),
++            Self::ElementSegment(value) => {
++                let segment = ctx.store.inner.resolve_element(&value);
++                for value in segment.items() {
++                    visit_value((*value).with_type(segment.ty()), &mut visit);
++                }
++            }
++            Self::Memory(_) | Self::ExternRef(_) | Self::DataSegment(_) => {}
++        }
++    }
++}
+--- upstream/wasmi-1.1.0/src/reftype.rs
++++ native/wasmi-1.1.0/src/reftype.rs
+@@ -87,6 +87,10 @@
+         }
+     }
+ 
++    /// Drops a proven-unreachable native payload, without recycling its index.
++    #[cfg(feature = "perry-native-memory")]
++    pub(crate) fn perry_reclaim_unreachable(&mut self) { self.inner = Box::new(()); }
++
+     /// Returns a shared reference to the external object.
+     pub fn data(&self) -> &dyn Any {
+         &*self.inner
+--- upstream/wasmi-1.1.0/src/store/context.rs
++++ native/wasmi-1.1.0/src/store/context.rs
+@@ -26,6 +26,12 @@
+ }
+ 
+ impl<T> StoreContext<'_, T> {
++    /// Exact native linear-memory bytes in this Store, including arena-retained memory.
++    #[cfg(feature = "perry-native-trace")]
++    pub fn perry_memory_bytes(&self) -> usize {
++        self.store.perry_memory_bytes()
++    }
++
+     /// Returns the underlying [`Engine`] this store is connected to.
+     pub fn engine(&self) -> &Engine {
+         self.store.engine()
+--- upstream/wasmi-1.1.0/src/store/inner.rs
++++ native/wasmi-1.1.0/src/store/inner.rs
+@@ -5,25 +5,9 @@
+     memory::DataSegment,
+     reftype::{ExternRef, ExternRefEntity, ExternRefIdx},
+     store::error::InternalStoreError,
+-    DataSegmentEntity,
+-    DataSegmentIdx,
+-    ElementSegment,
+-    ElementSegmentIdx,
+-    Engine,
+-    Error,
+-    Func,
+-    FuncEntity,
+-    FuncIdx,
+-    FuncType,
+-    Global,
+-    GlobalIdx,
+-    Instance,
+-    InstanceEntity,
+-    InstanceIdx,
+-    Memory,
+-    MemoryIdx,
+-    Table,
+-    TableIdx,
++    DataSegmentEntity, DataSegmentIdx, ElementSegment, ElementSegmentIdx, Engine, Error, Func,
++    FuncEntity, FuncIdx, FuncType, Global, GlobalIdx, Instance, InstanceEntity, InstanceIdx,
++    Memory, MemoryIdx, Table, TableIdx,
+ };
+ use core::{
+     fmt::Debug,
+@@ -71,6 +55,8 @@
+     ///
+     /// Used to protect against invalid entity indices.
+     store_idx: StoreIdx,
++    #[cfg(feature = "perry-native-memory")]
++    pub(crate) perry_memory_observer: Option<&'static crate::NativeMemoryObserver>,
+     /// Stored Wasm or host functions.
+     funcs: Arena<FuncIdx, FuncEntity>,
+     /// Stored linear memories.
+@@ -98,6 +84,134 @@
+ }
+ 
+ impl StoreInner {
++    /// A checked identity usable only with the owning Store, never a raw value decoder.
++    #[cfg(feature = "perry-native-trace")]
++    pub(crate) fn perry_resource_key<Idx: ArenaIndex + Debug>(
++        &self,
++        stored: &Stored<Idx>,
++    ) -> (usize, usize) {
++        let index = self
++            .unwrap_stored(stored)
++            .expect("resource belongs to another Store");
++        (self.store_idx.into_usize(), index.into_usize())
++    }
++
++    /// Installs host-owned opaque context metadata before a host function is published.
++    #[cfg(feature = "perry-native-trace")]
++    pub(crate) fn set_perry_host_context(&mut self, func: &Func, context: u64) -> bool {
++        let index = self
++            .unwrap_stored(func.as_inner())
++            .expect("function belongs to another Store");
++        match self.funcs.get_mut(index).expect("valid function") {
++            FuncEntity::Host(function) => {
++                if let Some(old) = function.perry_host_context {
++                    return old == context;
++                }
++                function.perry_host_context = Some(context);
++                true
++            }
++            FuncEntity::Wasm(_) => false,
++        }
++    }
++
++    /// Exact currently allocated native linear-memory bytes, including resources
++    /// retained by this Store's monotonic arenas. Never counts JS wrappers twice.
++    #[cfg(feature = "perry-native-trace")]
++    pub(crate) fn perry_memory_bytes(&self) -> usize {
++        self.memories
++            .iter()
++            .try_fold(0usize, |bytes, (_, memory)| {
++                bytes.checked_add(memory.data_size())
++            })
++            .expect("native memory accounting overflow")
++    }
++
++    #[cfg(feature = "perry-native-memory")]
++    pub(crate) fn perry_install_memory_observer(
++        &mut self,
++        observer: &'static crate::NativeMemoryObserver,
++    ) -> bool {
++        if let Some(old) = self.perry_memory_observer {
++            return core::ptr::eq(old, observer);
++        }
++        if self.memories.iter().next().is_some() {
++            return false;
++        }
++        self.perry_memory_observer = Some(observer);
++        true
++    }
++
++    /// Release arena payloads outside the complete live typed graph. Indices
++    /// remain tombstones and are never reused; no callbacks into JS or Wasm.
++    #[cfg(feature = "perry-native-memory")]
++    pub(crate) unsafe fn perry_reclaim_unreachable(
++        &mut self,
++        live: &alloc::collections::BTreeSet<crate::perry_native_trace::ResourceKey>,
++    ) -> alloc::collections::BTreeSet<usize> {
++        use crate::perry_native_trace::ResourceKey;
++        let store = self.store_idx.into_usize();
++        let retained = |kind, index| live.contains(&ResourceKey { kind, store, index });
++        let mut trampolines = alloc::collections::BTreeSet::new();
++        for (idx, function) in self.funcs.iter_mut() {
++            if let FuncEntity::Host(function) = function {
++                if retained(1, idx.into_usize()) {
++                    trampolines.insert(
++                        function
++                            .trampoline()
++                            .as_inner()
++                            .entity_index(self.store_idx)
++                            .expect("same Store trampoline")
++                            .into_usize(),
++                    );
++                } else {
++                    function.perry_host_context = None;
++                }
++            }
++        }
++        for (idx, memory) in self.memories.iter_mut() {
++            if !retained(4, idx.into_usize()) {
++                unsafe { memory.native_reclaim_unreachable() };
++            }
++        }
++        for (idx, table) in self.tables.iter_mut() {
++            if !retained(2, idx.into_usize()) {
++                unsafe { table.native_reclaim_unreachable() };
++            }
++        }
++        for (idx, global) in self.globals.iter_mut() {
++            if !retained(3, idx.into_usize()) {
++                // Null references / numeric zero, preserving the actual type.
++                unsafe {
++                    global
++                        .get_untyped_ptr()
++                        .as_mut()
++                        .clone_from(&crate::core::UntypedVal::from(0u64));
++                }
++            }
++        }
++        for (idx, segment) in self.elems.iter_mut() {
++            if !retained(5, idx.into_usize()) {
++                segment.drop_items();
++            }
++        }
++        for (idx, segment) in self.datas.iter_mut() {
++            if !retained(7, idx.into_usize()) {
++                segment.drop_bytes();
++            }
++        }
++        for (idx, external) in self.extern_objects.iter_mut() {
++            if !retained(6, idx.into_usize()) {
++                external.perry_reclaim_unreachable();
++            }
++        }
++        for (idx, instance) in self.instances.iter_mut() {
++            if !retained(0, idx.into_usize()) {
++                *instance = InstanceEntity::uninitialized();
++            }
++        }
++        trampolines
++    }
++
+     /// Creates a new [`StoreInner`] for the given [`Engine`].
+     pub fn new(engine: &Engine) -> Self {
+         let config = engine.config();
+@@ -107,6 +221,8 @@
+         StoreInner {
+             engine: engine.clone(),
+             store_idx: StoreIdx::new(),
++            #[cfg(feature = "perry-native-memory")]
++            perry_memory_observer: None,
+             funcs: Arena::new(),
+             memories: Arena::new(),
+             tables: Arena::new(),
+--- upstream/wasmi-1.1.0/src/store/mod.rs
++++ native/wasmi-1.1.0/src/store/mod.rs
+@@ -15,11 +15,7 @@
+     collections::arena::Arena,
+     core::{CoreMemory, ResourceLimiterRef},
+     func::{FuncInOut, HostFuncEntity, Trampoline, TrampolineEntity, TrampolineIdx},
+-    Engine,
+-    Error,
+-    Instance,
+-    Memory,
+-    ResourceLimiter,
++    Engine, Error, Instance, Memory, ResourceLimiter,
+ };
+ use alloc::boxed::Box;
+ use core::{
+@@ -71,9 +67,62 @@
+ }
+ 
+ impl<T> Store<T> {
++    /// Installs immutable allocation bookkeeping before the first memory birth.
++    /// The callback must never allocate managed values, collect or reenter Store.
++    #[cfg(feature = "perry-native-memory")]
++    pub fn perry_install_memory_observer(
++        &mut self,
++        observer: &'static crate::NativeMemoryObserver,
++    ) -> bool {
++        self.inner.perry_install_memory_observer(observer)
++    }
++
++    /// Reclaims native arena payloads outside the graph of ALL live embedder
++    /// owners. This is not a JS collector: the caller obtains owners only after
++    /// its actual collector has finalized dead owners. No managed allocation,
++    /// callback, Store reentry or active VM/resumable invocation is allowed.
++    ///
++    /// # Safety
++    /// Every live typed capability in the embedder, including pending imports,
++    /// must occur in roots or their complete graph. Dropped capabilities can
++    /// never subsequently be used. The Store must be quiescent, with no Caller.
++    #[cfg(feature = "perry-native-memory")]
++    pub unsafe fn perry_reclaim_unreachable(
++        &mut self,
++        roots: &[crate::perry_native_trace::Resource],
++    ) {
++        use crate::perry_native_trace::Edge;
++        let mut pending = alloc::vec::Vec::from(roots);
++        let mut live = alloc::collections::BTreeSet::new();
++        while let Some(resource) = pending.pop() {
++            if !live.insert(resource.key(&*self)) {
++                continue;
++            }
++            resource.visit_edges(&*self, |edge| {
++                if let Edge::Resource(resource) = edge {
++                    pending.push(resource);
++                }
++            });
++        }
++        let trampolines = unsafe { self.inner.perry_reclaim_unreachable(&live) };
++        for (index, trampoline) in self.typed.trampolines.iter_mut() {
++            use crate::collections::arena::ArenaIndex;
++            if !trampolines.contains(&index.into_usize()) {
++                trampoline.perry_reclaim_unreachable();
++            }
++        }
++    }
++
+     /// Returns the [`Engine`] that this store is associated with.
+     pub fn engine(&self) -> &Engine {
+         self.inner.engine()
++    }
++
++    /// Exact native linear memory allocated in this Store. Read only while
++    /// holding a valid Store/Caller context, before any arbitrary host callback.
++    #[cfg(feature = "perry-native-trace")]
++    pub fn perry_memory_bytes(&self) -> usize {
++        self.inner.perry_memory_bytes()
+     }
+ 
+     /// Returns a shared reference to the user provided data owned by this [`Store`].
+--- upstream/wasmi-1.1.0/src/store/pruned.rs
++++ native/wasmi-1.1.0/src/store/pruned.rs
+@@ -3,12 +3,7 @@
+     core::{hint, UntypedVal},
+     errors::{MemoryError, TableError},
+     store::error::{InternalStoreError, StoreError},
+-    CallHook,
+-    Error,
+-    Instance,
+-    Memory,
+-    Store,
+-    Table,
++    CallHook, Error, Instance, Memory, Store, Table,
+ };
+ use core::{
+     fmt::{self, Debug},
+--- upstream/wasmi_core-1.1.0/Cargo.toml
++++ native/wasmi_core-1.1.0/Cargo.toml
+@@ -46,6 +46,7 @@
+ all-features = true
+ 
+ [features]
++perry-native-memory = []
+ default = ["std"]
+ simd = []
+ std = []
+@@ -55,5 +56,6 @@
+ path = "src/lib.rs"
+ 
+ [dependencies.libm]
++path = "../libm-0.2.16"
+ version = "0.2.11"
+ default-features = false
+--- upstream/wasmi_core-1.1.0/src/lib.rs
++++ native/wasmi_core-1.1.0/src/lib.rs
+@@ -34,6 +34,8 @@
+ #[cfg(feature = "std")]
+ extern crate std;
+ 
++#[cfg(feature = "perry-native-memory")]
++pub use self::memory::{NativeMemoryLease, NativeMemoryObserver};
+ use self::value::{Float, Integer, SignExtendFrom, TruncateSaturateInto, TryTruncateInto};
+ pub use self::{
+     float::{F32, F64},
+--- upstream/wasmi_core-1.1.0/src/memory/buffer.rs
++++ native/wasmi_core-1.1.0/src/memory/buffer.rs
+@@ -1,6 +1,62 @@
+ use crate::memory::MemoryError;
++#[cfg(feature = "perry-native-memory")]
++use alloc::sync::Arc;
+ use alloc::{slice, vec::Vec};
+ use core::{iter, mem::ManuallyDrop};
++
++/// Code only, copied into each real engine-owned dynamic memory allocation.
++/// Bookkeeping MUST NOT collect, allocate managed values, enter JS or reenter
++/// the Store. The immutable table outlives every engine and native byte lease.
++#[cfg(feature = "perry-native-memory")]
++#[derive(Debug)]
++pub struct NativeMemoryObserver {
++    pub note_bytes: unsafe extern "C" fn(allocated: usize, freed: usize),
++}
++#[cfg(feature = "perry-native-memory")]
++#[derive(Debug)]
++struct NativeAllocation {
++    ptr: *mut u8,
++    len: usize,
++    capacity: usize,
++    observer: Option<&'static NativeMemoryObserver>,
++}
++// Same raw-byte ownership domain as ByteBuffer. The lease exposes no Rust
++// reference and all access is unsafe/owner-thread coordinated by the embedder.
++#[cfg(feature = "perry-native-memory")]
++unsafe impl Send for NativeAllocation {}
++#[cfg(feature = "perry-native-memory")]
++unsafe impl Sync for NativeAllocation {}
++#[cfg(feature = "perry-native-memory")]
++impl Drop for NativeAllocation {
++    fn drop(&mut self) {
++        unsafe {
++            drop(Vec::from_raw_parts(self.ptr, self.len, self.capacity));
++        }
++        if let Some(observer) = self.observer {
++            unsafe { (observer.note_bytes)(0, self.capacity) }
++        }
++    }
++}
++/// Keeps one exact physical allocation alive independently of future grows.
++/// The pointer may only be accessed under the embedder's thread/borrow rules.
++#[cfg(feature = "perry-native-memory")]
++#[derive(Clone, Debug)]
++pub struct NativeMemoryLease {
++    allocation: Arc<NativeAllocation>,
++    len: usize,
++}
++#[cfg(feature = "perry-native-memory")]
++impl NativeMemoryLease {
++    pub fn data_ptr(&self) -> *mut u8 {
++        self.allocation.ptr
++    }
++    pub fn data_size(&self) -> usize {
++        self.len
++    }
++    pub fn allocation_capacity(&self) -> usize {
++        self.allocation.capacity
++    }
++}
+ 
+ /// A byte buffer implementation.
+ ///
+@@ -29,6 +85,10 @@
+     capacity: usize,
+     /// Whether the [`ByteBuffer`] was initialized from a `&'static [u8]` or a `Vec<u8>`.
+     is_static: bool,
++    #[cfg(feature = "perry-native-memory")]
++    observer: Option<&'static NativeMemoryObserver>,
++    #[cfg(feature = "perry-native-memory")]
++    native_allocation: Option<Arc<NativeAllocation>>,
+ }
+ 
+ // # Safety
+@@ -85,6 +145,10 @@
+             len,
+             capacity,
+             is_static: false,
++            #[cfg(feature = "perry-native-memory")]
++            observer: None,
++            #[cfg(feature = "perry-native-memory")]
++            native_allocation: None,
+         })
+     }
+ 
+@@ -105,6 +169,10 @@
+             len: size,
+             capacity: buffer.len(),
+             is_static: true,
++            #[cfg(feature = "perry-native-memory")]
++            observer: None,
++            #[cfg(feature = "perry-native-memory")]
++            native_allocation: None,
+         })
+     }
+ 
+@@ -123,6 +191,14 @@
+     ///     - `static`: If `new_size` is larger than it's the static buffer capacity.
+     pub fn grow(&mut self, new_size: usize) -> Result<(), MemoryError> {
+         assert!(self.len() <= new_size);
++        #[cfg(feature = "perry-native-memory")]
++        if self.native_allocation.is_some() {
++            // No realloc of a leased span: old AB/native borrows stay valid.
++            let mut replacement = Self::new_observed(new_size, self.observer)?;
++            replacement.data_mut()[..self.len].copy_from_slice(self.data());
++            *self = replacement;
++            return Ok(());
++        }
+         match self.get_vec() {
+             Some(vec) => self.grow_vec(vec, new_size),
+             None => self.grow_static(new_size),
+@@ -141,7 +217,18 @@
+             return Err(MemoryError::OutOfSystemMemory);
+         };
+         vec.resize(new_size, 0x00_u8);
++        #[cfg(feature = "perry-native-memory")]
++        let old_capacity = self.capacity;
+         (self.ptr, self.len, self.capacity) = vec_into_raw_parts(ManuallyDrop::into_inner(vec));
++        #[cfg(feature = "perry-native-memory")]
++        if let Some(observer) = self.observer {
++            unsafe {
++                (observer.note_bytes)(
++                    self.capacity.saturating_sub(old_capacity),
++                    old_capacity.saturating_sub(self.capacity),
++                )
++            }
++        }
+         Ok(())
+     }
+ 
+@@ -190,6 +277,10 @@
+     ///   automatically upon going out of scope.
+     fn get_vec(&mut self) -> Option<ManuallyDrop<Vec<u8>>> {
+         if self.is_static {
++            return None;
++        }
++        #[cfg(feature = "perry-native-memory")]
++        if self.native_allocation.is_some() {
+             return None;
+         }
+         // Safety
+@@ -205,7 +296,47 @@
+ 
+ impl Drop for ByteBuffer {
+     fn drop(&mut self) {
++        #[cfg(feature = "perry-native-memory")]
++        let owns_allocation = !self.is_static && self.native_allocation.is_none();
+         self.get_vec().map(ManuallyDrop::into_inner);
++        #[cfg(feature = "perry-native-memory")]
++        if owns_allocation {
++            if let Some(observer) = self.observer {
++                unsafe { (observer.note_bytes)(0, self.capacity) }
++            }
++        }
++        // If leased, the Arc field frees/notes only at the LAST lease drop.
++    }
++}
++#[cfg(feature = "perry-native-memory")]
++impl ByteBuffer {
++    pub fn new_observed(
++        size: usize,
++        observer: Option<&'static NativeMemoryObserver>,
++    ) -> Result<Self, MemoryError> {
++        let mut result = Self::new(size)?;
++        result.observer = observer;
++        if let Some(observer) = observer {
++            unsafe { (observer.note_bytes)(result.capacity, 0) }
++        }
++        Ok(result)
++    }
++    pub fn native_lease(&mut self) -> Result<NativeMemoryLease, MemoryError> {
++        if self.is_static {
++            return Err(MemoryError::InvalidStaticBufferSize);
++        }
++        let allocation = self.native_allocation.get_or_insert_with(|| {
++            Arc::new(NativeAllocation {
++                ptr: self.ptr,
++                len: self.len,
++                capacity: self.capacity,
++                observer: self.observer,
++            })
++        });
++        Ok(NativeMemoryLease {
++            allocation: Arc::clone(allocation),
++            len: self.len,
++        })
+     }
+ }
+ 
+--- upstream/wasmi_core-1.1.0/src/memory/mod.rs
++++ native/wasmi_core-1.1.0/src/memory/mod.rs
+@@ -7,16 +7,11 @@
+ mod tests;
+ 
+ use self::buffer::ByteBuffer;
++#[cfg(feature = "perry-native-memory")]
++pub use self::buffer::{NativeMemoryLease, NativeMemoryObserver};
+ pub use self::{
+     access::{
+-        load,
+-        load_at,
+-        load_extend,
+-        load_extend_at,
+-        store,
+-        store_at,
+-        store_wrap,
+-        store_wrap_at,
++        load, load_at, load_extend, load_extend_at, store, store_at, store_wrap, store_wrap_at,
+     },
+     error::MemoryError,
+     ty::{MemoryType, MemoryTypeBuilder},
+@@ -34,6 +29,10 @@
+     bytes: ByteBuffer,
+     /// The underlying type of the memory.
+     memory_type: MemoryType,
++    #[cfg(feature = "perry-native-memory")]
++    native_generation: u64,
++    #[cfg(feature = "perry-native-memory")]
++    native_retired: bool,
+ }
+ 
+ impl Memory {
+@@ -112,7 +111,14 @@
+                 return Err(error);
+             }
+         };
+-        Ok(Self { bytes, memory_type })
++        Ok(Self {
++            bytes,
++            memory_type,
++            #[cfg(feature = "perry-native-memory")]
++            native_generation: 0,
++            #[cfg(feature = "perry-native-memory")]
++            native_retired: false,
++        })
+     }
+ 
+     /// Returns the memory type of the linear memory.
+@@ -195,7 +201,20 @@
+             Err(err)
+         }
+ 
++        #[cfg(feature = "perry-native-memory")]
++        if self.native_retired {
++            return Err(MemoryError::OutOfBoundsGrowth);
++        }
++        #[cfg(feature = "perry-native-memory")]
++        let next_generation = self
++            .native_generation
++            .checked_add(1)
++            .ok_or(MemoryError::OutOfBoundsGrowth)?;
+         if additional == 0 {
++            #[cfg(feature = "perry-native-memory")]
++            {
++                self.native_generation = next_generation;
++            }
+             return Ok(self.size());
+         }
+         let current_byte_size = self.size_in_bytes() as usize;
+@@ -254,6 +273,10 @@
+         if let Err(error) = self.bytes.grow(desired_byte_size) {
+             return notify_limiter(limiter, error);
+         }
++        #[cfg(feature = "perry-native-memory")]
++        {
++            self.native_generation = next_generation;
++        }
+         Ok(current_size)
+     }
+ 
+@@ -319,3 +342,40 @@
+         Ok(())
+     }
+ }
++
++#[cfg(feature = "perry-native-memory")]
++impl Memory {
++    /// Same engine validation/limiter path with a code-only accounting observer.
++    pub fn new_observed(
++        memory_type: MemoryType,
++        limiter: &mut ResourceLimiterRef<'_>,
++        observer: Option<&'static NativeMemoryObserver>,
++    ) -> Result<Self, MemoryError> {
++        Self::new_impl(memory_type, limiter, |size| {
++            ByteBuffer::new_observed(size, observer)
++        })
++    }
++    pub fn native_generation(&self) -> u64 {
++        self.native_generation
++    }
++    pub fn native_lease(&mut self) -> Result<NativeMemoryLease, MemoryError> {
++        if self.native_retired {
++            return Err(MemoryError::OutOfBoundsAccess);
++        }
++        self.bytes.native_lease()
++    }
++    /// Native resource reclamation ONLY after a complete typed graph walk at a
++    /// quiescent boundary proves this resource unreachable from ALL owners.
++    /// Arena index stays a tombstone; it must never be reused or resurrected.
++    /// No collector/user code runs. Existing raw byte leases remain valid.
++    pub unsafe fn native_reclaim_unreachable(&mut self) {
++        if self.native_retired {
++            return;
++        }
++        self.native_retired = true;
++        self.bytes = ByteBuffer::new(0).expect("zero allocation cannot fail");
++    }
++    pub fn native_is_retired(&self) -> bool {
++        self.native_retired
++    }
++}
+--- upstream/wasmi_core-1.1.0/src/table/mod.rs
++++ native/wasmi_core-1.1.0/src/table/mod.rs
+@@ -55,6 +55,11 @@
+         elements.extend(iter::repeat_n::<UntypedVal>(init.into(), min_size));
+         Ok(Self { ty, elements })
+     }
++
++    /// Release unreachable native storage at a quiescent embedding boundary.
++    /// The embedding must prove no typed resource or active VM can reach it.
++    #[cfg(feature = "perry-native-memory")]
++    pub unsafe fn native_reclaim_unreachable(&mut self) { self.elements = Vec::new(); }
+ 
+     /// Returns the resizable limits of the table.
+     pub fn ty(&self) -> TableType {
+--- upstream/wasmi_ir-1.1.0/Cargo.toml
++++ native/wasmi_ir-1.1.0/Cargo.toml
+@@ -60,5 +60,6 @@
+ path = "src/lib.rs"
+ 
+ [dependencies.wasmi_core]
++path = "../wasmi_core-1.1.0"
+ version = "1.1.0"
+ default-features = false
+--- upstream/wasmparser-0.239.0/Cargo.toml
++++ native/wasmparser-0.239.0/Cargo.toml
+@@ -82,6 +82,7 @@
+ harness = false
+ 
+ [dependencies.bitflags]
++path = "../bitflags-2.12.1"
+ version = "2.4.1"
+ 
+ [dependencies.hashbrown]

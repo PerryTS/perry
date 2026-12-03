@@ -65,7 +65,7 @@ fn top16(bits: u64) -> u64 {
 /// `Array.prototype.map.call(false, fn)` must read length/indices inherited
 /// from `Boolean.prototype` and pass a `Boolean` wrapper to `fn`. Strings,
 /// symbols and bigints also receive their corresponding wrapper objects.
-pub(super) fn to_object(recv: f64) -> f64 {
+pub(crate) fn to_object(recv: f64) -> f64 {
     let b = recv.to_bits();
     if b == TAG_UNDEFINED || b == TAG_NULL {
         let msg = b"Cannot convert undefined or null to object";
@@ -475,12 +475,17 @@ fn object_get_property_chain(obj_ptr: usize, k: i64) -> f64 {
 /// dedicated trap path is not invoked twice.
 #[inline]
 fn real_array_uses_recorded_spec_path(arr: *const ArrayHeader) -> bool {
-    crate::object::prototype_chain::array_static_proto_recorded()
-        && unsafe { crate::array::array_custom_prototype(arr).is_some() }
+    #[cfg(feature = "native-host-objects")]
+    let recorded = unsafe { crate::array::array_object_flags_resolved(arr) }
+        & crate::gc::GC_ARRAY_CUSTOM_PROTO
+        != 0;
+    #[cfg(not(feature = "native-host-objects"))]
+    let recorded = crate::object::prototype_chain::array_static_proto_recorded();
+    recorded && unsafe { crate::array::array_custom_prototype(arr).is_some() }
 }
 
 /// `HasProperty(ToObject(recv), k)`.
-pub(super) fn al_has(recv: f64, k: i64) -> bool {
+pub(crate) fn al_has(recv: f64, k: i64) -> bool {
     if k < 0 {
         return false;
     }

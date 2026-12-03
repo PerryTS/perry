@@ -109,7 +109,7 @@ fn navstack_emits_state_driven_branches() {
     //     {name: "detail", body: Text("Detail")},
     // ])});
     let mut m = empty_module();
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 5,
         name: "route".to_string(),
@@ -172,7 +172,7 @@ fn navstack_no_state_falls_back_to_first_route() {
     // registered in state_registry, so emit falls back to rendering
     // the first route only with a developer-facing hint comment.
     let mut m = empty_module();
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 7,
         name: "x".to_string(),
@@ -209,7 +209,7 @@ fn navstack_no_state_falls_back_to_first_route() {
 #[test]
 fn navstack_empty_routes_emits_empty_column_with_comment() {
     let mut m = empty_module();
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 5,
         name: "route".to_string(),
@@ -232,7 +232,7 @@ fn navstack_set_in_closure_rewrites_to_settext() {
     // should rewrite via the existing v6 `state.set(v)` → setText
     // path so navigation actually triggers a re-render.
     let mut m = empty_module();
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 5,
         name: "route".to_string(),
@@ -312,7 +312,7 @@ fn navstack_set_in_closure_rewrites_to_settext() {
 fn state_text_emits_reactive_text_with_synth_id() {
     // const count = state(0); App({body: count.text()});
     let mut m = empty_module();
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 5,
         name: "count".to_string(),
@@ -334,7 +334,7 @@ fn state_set_in_closure_rewrites_to_settext() {
     // const count = state(0);
     // App({body: Button("+", () => count.set(5))});
     let mut m = empty_module();
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 5,
         name: "count".to_string(),
@@ -392,7 +392,7 @@ fn state_set_in_closure_rewrites_to_settext() {
 #[test]
 fn multiple_state_decls_get_unique_ids() {
     let mut m = empty_module();
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 1,
         name: "count".to_string(),
@@ -400,7 +400,7 @@ fn multiple_state_decls_get_unique_ids() {
         mutable: false,
         init: Some(state_call(Expr::Number(0.0))),
     });
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 2,
         name: "name".to_string(),
