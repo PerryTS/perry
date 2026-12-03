@@ -133,6 +133,20 @@ pub unsafe fn tcp_connect(
     attach(core, link, id);
     Ok(())
 }
+pub unsafe fn tcp_connect_addrs(
+    core: *mut TransportCore,
+    link: OwnerLink,
+    addrs: Vec<SocketAddr>,
+    nodelay: bool,
+    attempt_timeout: Option<Duration>,
+) -> NetResult<()> {
+    let core = bind(core, link, "connect")?;
+    idle(core, "connect")?;
+    let id = next_id();
+    super::tcp_connect_addrs(id, core.route, addrs, nodelay, attempt_timeout)?;
+    attach(core, link, id);
+    Ok(())
+}
 pub unsafe fn pipe_listen(
     core: *mut TransportCore,
     link: OwnerLink,
@@ -166,6 +180,10 @@ pub unsafe fn accept_start(core: *mut TransportCore, link: OwnerLink) -> NetResu
 pub unsafe fn read_start(core: *mut TransportCore, link: OwnerLink) -> NetResult<()> {
     let id = bind(core, link, "read")?.id.ok_or_else(|| bad("read"))?;
     super::read_start(id)
+}
+pub unsafe fn read_stop(core: *mut TransportCore, link: OwnerLink) -> NetResult<()> {
+    let id = bind(core, link, "read")?.id.ok_or_else(|| bad("read"))?;
+    super::read_stop(id)
 }
 pub unsafe fn write(
     core: *mut TransportCore,
