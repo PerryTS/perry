@@ -95,7 +95,7 @@ pub(in crate::derive) fn judge_store(
                     // later, D2) may be non-writable: 10.1.9.2 step 2.a.
                     Some(f)
                         if f.data_field
-                            && (m.birth_attrs.contains_key(&(*tm, s.key))
+                            && (m.birth_defined(*tm, s.key)
                                 || m.defined_keys
                                     .get(tm)
                                     .is_some_and(|ks| ks.contains(&s.key))) =>
