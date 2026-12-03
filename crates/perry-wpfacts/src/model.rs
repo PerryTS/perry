@@ -3477,6 +3477,9 @@ pub struct Model {
     /// any-key stores' `prototype` holds (perry-runtime navigator.rs:119
     /// reads the live `Navigator` at the first `navigator` read).
     pub global_any_nav: bool,
+    /// The realm `Error` a failed runtime operation throws
+    /// (`Model::runtime_error`): one object for the program.
+    pub runtime_err: Option<Tok>,
     /// G2 off: a native the model does not follow reads a global by name
     /// (a text-encoding stream's `.constructor`, class_meta): the any-key
     /// stores take the realm sink again (`global_any_stores` replayed).
