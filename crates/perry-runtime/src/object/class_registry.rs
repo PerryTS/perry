@@ -72,6 +72,9 @@ mod decl_method_slots_tests;
 #[cfg(test)]
 #[path = "class_registry/decl_prototype_birth_tests.rs"]
 mod decl_prototype_birth_tests;
+#[cfg(test)]
+#[path = "class_registry/evaluation_dispatch_tests.rs"]
+mod evaluation_dispatch_tests;
 mod function_prototype;
 mod gc_roots;
 pub(crate) mod parent_static;
