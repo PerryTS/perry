@@ -77,7 +77,7 @@ function report(label: string, o: any) {
     console.log(label, JSON.stringify(o));
 }
 
-const m: Record<string, any> = { C, D, F, Sub, plain };
+const m: Record<string, any> = { C, D, F, Sub, plain, plainExpr };
 const k = (name: string) => (process.argv.length > 99 ? "X" : name);
 
 report("static C", new C());
@@ -93,6 +93,12 @@ report("bound F", new (F.bind(null) as any)());
 report("static Sub", new Sub());
 report("dynamic Sub", new m[k("Sub")]());
 console.log("new plain", new (plain as any)() === plain);
+console.log(
+    "new plainExpr",
+    new (plainExpr as any)() === plainExpr,
+    new m[k("plainExpr")]() === plainExpr,
+    Reflect.construct(plainExpr, [], G) === G,
+);
 console.log("dynamic new plain", new m[k("plain")]() === plain);
 console.log("reflect plain/G", Reflect.construct(plain, [], G) === G);
 console.log("top plain", show(plain()));
@@ -144,3 +150,5 @@ class UsesTemporal {
 }
 m.UsesTemporal = UsesTemporal;
 console.log("temporal", new m[k("UsesTemporal")]().r);
+const BoundPlainDate = (Temporal as any).PlainDate.bind(null, 2020);
+console.log("temporal bound", String(new BoundPlainDate(1, 2)), String(Reflect.construct(BoundPlainDate, [3, 4])));
