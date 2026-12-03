@@ -1,0 +1,1 @@
+A program built with a host garbage collector no longer loses the properties of an object rest: `const { a, ...rest } = literal` on an object literal the compiler laid out in the program image returned an empty `rest`, because the host-heap path refused to recognise the image-resident key list.
