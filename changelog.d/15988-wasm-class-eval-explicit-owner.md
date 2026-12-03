@@ -1,0 +1,1 @@
+`--target web`: in an async function body, class evaluations suspended at an `await` in a computed key no longer write their keys, statics and computed members into each other's class, and each gets its own class back.
