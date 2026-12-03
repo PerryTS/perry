@@ -990,6 +990,13 @@ impl Model {
         }
     }
 
+    /// Diagnostic only (`PERRY_FACTS_WHY=1`): the solver line that minted
+    /// call `call`, when it was recorded.
+    pub(crate) fn mint_loc(&self, call: u32) -> Option<&'static Location<'static>> {
+        let w = self.prov.as_ref()?.why.as_ref()?;
+        w.mints.get(&call).map(|m| m.loc)
+    }
+
     /// `why_mint` of a call a builtin model makes while it runs for `by`.
     #[track_caller]
     pub(crate) fn why_mint_by(&mut self, call: u32, by: u32) {
