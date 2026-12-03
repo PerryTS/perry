@@ -127,8 +127,9 @@ fn finreg1_taint_registry_no_top() {
 /// thread-stream: `global.FinalizationRegistry || Fake`) runs the realm
 /// declaration of the constructor (perry-runtime builtin_alias_construct.rs
 /// calls `js_finreg_new`, the by-name factory): the registry keeps the
-/// callback, which gets the held values `register` stores. No unknown
-/// constructor, no STOP block.
+/// callback, which gets the held values `register` stores (and, as the
+/// declaration reads the internal slot, `undefined` where none was stored),
+/// never the target. No unknown constructor, no STOP block.
 #[test]
 fn finreg1_value_construct_runs_the_registry_contract() {
     let src = r#"
@@ -148,7 +149,11 @@ fn finreg1_value_construct_runs_the_registry_contract() {
     assert!(!rs.is_empty(), "no read\n{}", pf.dump_text());
     for s in rs {
         assert!(
-            !s.top && s.receivers.iter().all(|r| r.ends_with(":Held")),
+            !s.top
+                && s.receivers.iter().any(|r| r.ends_with(":Held"))
+                && s.receivers
+                    .iter()
+                    .all(|r| r.ends_with(":Held") || r.starts_with("primitive:undefined")),
             "{:?} top={}\n{}",
             s.receivers,
             s.top,
