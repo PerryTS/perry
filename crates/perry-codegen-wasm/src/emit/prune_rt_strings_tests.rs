@@ -133,14 +133,14 @@ fn minimal_module_imports_only_active_rt_functions() {
         r#"
 const raw = Buffer.from("{encoded}", "base64");
 const mod = new WebAssembly.Module(raw);
-const names = WebAssembly.Module.imports(mod).map(imp => `${{imp.module}}.${{imp.name}}`);
+const names = WebAssembly.Module.imports(mod).map(imp => `${{imp.module}}.${{imp.name}}:${{imp.kind}}`);
 console.log(names.join(","));
 "#
     );
     let output = run_web_source_then(source, &after_boot);
     assert_eq!(
         output,
-        "rt.string_new,rt.try_end,rt.has_exception,rt.mem_call,rt.mem_call_i32"
+        "rt.string_new:function,rt.try_end:function,rt.has_exception:function,rt.mem_call:function,rt.mem_call_i32:function"
     );
 }
 
@@ -220,12 +220,15 @@ fn string_table_zero_is_always_empty_string() {
 
     let closure_out = run_web_source_then(
         r#"
-const fnVal = () => "hello";
+const fnVal = () => Object.keys({ a: 1 }).join(",");
 console.log(fnVal());
 "#,
-        r#"console.log(JSON.stringify({ zero: stringTable[0] }));"#,
+        r#"
+const keysId = stringTable.indexOf("object_keys");
+console.log(JSON.stringify({ zero: stringTable[0], internedInClosure: keysId > 0 && stringTable[keysId] === "object_keys" }));
+"#,
     );
-    assert_eq!(closure_out, "hello\n{\"zero\":\"\"}");
+    assert_eq!(closure_out, "a\n{\"zero\":\"\",\"internedInClosure\":true}");
 }
 
 #[test]
