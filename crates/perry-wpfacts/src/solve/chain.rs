@@ -327,7 +327,7 @@ impl Model {
                 // what it hands to unknown code raises into the call's region.
                 let native = builtins::proto_native(self, start, key);
                 self.with_native(call, |m, call| {
-                    m.native_frame(call, native, |m| {
+                    m.native_frame(call, native, Some(start), |m| {
                         builtins::proto_method(m, start, origin, key, call)
                     })
                 });

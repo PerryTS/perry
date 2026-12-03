@@ -7,6 +7,8 @@ use std::cell::Cell;
 
 crate::perry_thread_local! {
     pub(crate) static NEW_TARGET: Cell<u64> = const { Cell::new(crate::value::TAG_UNDEFINED) };
+    /// The function whose `[[Construct]]` is entered next (`set_construct_callee`).
+    static CONSTRUCT_CALLEE: Cell<u64> = const { Cell::new(crate::value::TAG_UNDEFINED) };
     // One-shot receiver override for STATIC method bodies. A compiled static
     // method's `this` slot used to be a compile-time class-ref literal, so
     // `C.m.call({})` / `D.m()` (inherited) ran with `this === C` and static
@@ -243,7 +245,23 @@ pub extern "C" fn js_new_target_get() -> f64 {
 /// back when the call throws.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_new_target_set(value: f64) -> f64 {
+    CONSTRUCT_CALLEE.with(|c| c.set(crate::value::TAG_UNDEFINED));
     NEW_TARGET.with(|c| f64::from_bits(c.replace(value.to_bits())))
+}
+
+/// A runtime construct path, having set `new.target`, is about to call `callee` as
+/// a `[[Construct]]`. The `new.target` cell stays the innermost construction's
+/// through every call inside it; this names the one activation, and a native that
+/// answers `[[Call]]` and `[[Construct]]` differently takes it first thing
+/// ([`take_construct_callee`]). Untaken, it ends with the `new.target` it goes with.
+pub(crate) fn set_construct_callee(callee: f64) {
+    CONSTRUCT_CALLEE.with(|c| c.set(callee.to_bits()));
+}
+
+/// Whether the activation of `closure` that is just starting is a `[[Construct]]`.
+pub(crate) fn take_construct_callee(closure: *const crate::closure::ClosureHeader) -> bool {
+    let callee = CONSTRUCT_CALLEE.with(|c| c.replace(crate::value::TAG_UNDEFINED));
+    callee == crate::value::js_nanbox_pointer(closure as i64).to_bits()
 }
 
 /// Compiled `new`: publish `value` as `new.target` around the constructor
@@ -268,6 +286,7 @@ pub extern "C" fn js_new_target_leave() {
 /// A landing pad truncated the handle stack past `new.target` saves: put back
 /// the value the oldest of them displaced.
 pub(crate) fn new_target_restore_after_throw(bits: u64) {
+    CONSTRUCT_CALLEE.with(|c| c.set(crate::value::TAG_UNDEFINED));
     NEW_TARGET.with(|c| c.set(bits));
 }
 
@@ -310,7 +329,7 @@ impl Drop for SuperNewTargetScope<'_> {
 }
 
 /// GC mutable-root scanner for the dispatch-binding cells: `new.target`, the
-/// one-shot static-`this` override and the static private-owner stack. Each
+/// construct callee, the one-shot static-`this` override and the static private-owner stack. Each
 /// holds a NaN-boxed heap value (a constructor, a receiver) for the duration
 /// of a call, in plain thread-local storage the collector cannot see, so it
 /// marks them and rewrites them when a moving collection relocates the value
@@ -319,6 +338,12 @@ impl Drop for SuperNewTargetScope<'_> {
 /// idle cell is safe to scan.
 pub fn scan_dispatch_binding_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     NEW_TARGET.with(|c| {
+        let mut bits = c.get();
+        if visitor.visit_nanbox_u64_slot(&mut bits) {
+            c.set(bits);
+        }
+    });
+    CONSTRUCT_CALLEE.with(|c| {
         let mut bits = c.get();
         if visitor.visit_nanbox_u64_slot(&mut bits) {
             c.set(bits);

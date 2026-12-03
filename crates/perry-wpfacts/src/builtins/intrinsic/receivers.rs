@@ -90,6 +90,29 @@ pub(crate) fn never_callable(m: &Model, r: Tok) -> bool {
 /// array); a `TypedArray`/`Buffer` object, an undescribed (`Box`/`Opaque`
 /// family) builtin object, a marker or an unknown value may have it. The
 /// runtime's check: `typed_array_proto_thunks.rs` `ta_receiver_or_throw`.
+/// Rule PRIMTHIS: every method of `Number.prototype`, `Boolean.prototype`,
+/// `Symbol.prototype` and `BigInt.prototype` starts with thisNumberValue /
+/// thisBooleanValue / thisSymbolValue / thisBigIntValue (ECMA-262 21.1.3,
+/// 20.3.3, 20.4.3, 21.2.3; perry-runtime primitive_proto_thunks.rs
+/// `number_receiver_or_throw` and its siblings), which reads the internal
+/// slot of an object receiver (a wrapper, a subclass instance, a runtime
+/// container of primitives that may be one) and throws a TypeError for any
+/// other: no trap, getter or method of the receiver runs, and the receiver
+/// is handed to no one. The call on an object receiver is then the method
+/// on that primitive kind. `None`: another family, or the receiver ⊤.
+pub(crate) fn primitive_this_prim(fam: Family, r: Tok) -> Option<u16> {
+    if r == TOP {
+        return None;
+    }
+    match fam {
+        Family::Num => Some(prim::NUM),
+        Family::Bool => Some(prim::BOOL),
+        Family::Sym => Some(prim::SYMBOL),
+        Family::BigInt => Some(prim::BIGINT),
+        _ => None,
+    }
+}
+
 pub(crate) fn no_this_value(m: &Model, fam: Family, what: Option<&str>, r: Tok) -> bool {
     let typed = fam == Family::Opaque && what == Some("TypedArray");
     // `ArrayBuffer.prototype.{resize, slice, transfer, transferToFixedLength}`

@@ -283,7 +283,12 @@ impl Model {
                         // the solver does not name. A define the realm
                         // refuses (a non-configurable key: TypeError) writes
                         // nothing: the recorded write is a superset.
-                        TokKind::Builtin(_)
+                        // Rule D3 on a builtin prototype the realm does not
+                        // declare whole (an ACCESSOR descriptor under a
+                        // NAMED key; a data one is PROCON7 above): that one
+                        // key, as on a namespace (`Error.captureStackTrace(
+                        // Array.prototype)` installs its `stack` getter).
+                        TokKind::Builtin(_) | TokKind::NativeProto(..)
                             if !self.unit_mode
                                 && !crate::solve::numeric_key(&self.atoms[key as usize]) =>
                         {
@@ -375,11 +380,17 @@ impl Model {
                     match self.toks[t as usize] {
                         // A function handed to a reflecting runtime helper:
                         // it may be called back with anything.
-                        TokKind::Func(_, _) if proto == Protocol::Any => self.escape(t, reason),
+                        TokKind::Func(_, _)
+                            if matches!(proto, Protocol::Any | Protocol::Callback) =>
+                        {
+                            self.escape(t, reason)
+                        }
                         // A bound function: the call runs its target's
                         // [[Call]] (`Cons::BoundCall` on the target node);
                         // its other keys are the touch of the bound value.
-                        TokKind::Bound(b) if proto == Protocol::Any => {
+                        TokKind::Bound(b)
+                            if matches!(proto, Protocol::Any | Protocol::Callback) =>
+                        {
                             let target = self.bound[b as usize].0;
                             self.bound_call(target, t, reason);
                             self.implicit(t, reason, proto, region);

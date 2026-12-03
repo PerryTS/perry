@@ -115,6 +115,13 @@ pub enum NativeResult {
     Undefined,
 }
 
+/// The precise solve's default work bound (`FactsConfig::max_work`).
+pub const DEFAULT_MAX_WORK: u64 = 1_000_000_000;
+/// The precise solve's default points-to bound (`FactsConfig::max_pts`):
+/// 256M entries (32M nodes); past it the precise solve does not fit a
+/// 40 GB build host (WIDEN24).
+pub const DEFAULT_MAX_PTS: u64 = 256_000_000;
+
 #[derive(Clone, Debug, Default)]
 pub struct FactsConfig {
     /// Export body classifications for the compiler diagnostic mode only.
@@ -215,11 +222,12 @@ pub struct FactsConfig {
     pub profile: bool,
     /// Bound on points-to entries (and nodes = entries / 8) of the precise
     /// solve; past it the finite fallback solves the program instead.
+    /// `None`: [`DEFAULT_MAX_PTS`]; `Some(0)`: no bound.
     pub max_pts: Option<u64>,
     /// Deterministic solve-work bound (token propagations along edges and
     /// into constraints); past it the finite fallback solves the program
     /// instead. Unlike the wall budget it gives the same answer on every
-    /// machine.
+    /// machine. `None`: [`DEFAULT_MAX_WORK`]; `Some(0)`: no bound.
     pub max_work: Option<u64>,
     /// The driver knows the program can run interpreted code (a deferred
     /// `new Function`/`eval` site or `node:vm`). Not a kill (decision 150):
@@ -266,6 +274,23 @@ pub struct FactsConfig {
     /// HOSTSURF: the host-surface manifests the link includes for the
     /// compile target, loaded (`host::load`). `None`: perry's realm alone.
     pub host: Option<&'static host::HostTable>,
+}
+
+impl FactsConfig {
+    /// The solve's (points-to, work, node) bounds; 0 is none. The fallback
+    /// is finite by construction: no bound selects anything past it (DESIGN,
+    /// WIDEN24). Unset bounds of the precise solve are the driver's defaults:
+    /// every configuration switches to the finite fallback past them, so
+    /// every solve ends (option A: the precise solve may not be finite; the
+    /// fallback is by construction). `Some(0)` means no bound.
+    pub(crate) fn solve_bounds(&self, finite_fallback: bool) -> (u64, u64, usize) {
+        if finite_fallback {
+            return (0, 0, 0);
+        }
+        let max_pts = self.max_pts.unwrap_or(DEFAULT_MAX_PTS);
+        let max_work = self.max_work.unwrap_or(DEFAULT_MAX_WORK);
+        (max_pts, max_work, (max_pts / 8) as usize)
+    }
 }
 
 /// Module path → `export … from` source → the module path it resolves to.
@@ -676,23 +701,7 @@ fn generate<'a>(
     }
     g.m.unit_mode = cfg.unit;
     g.m.family_reach.on = !cfg.unit && family_reach::enabled();
-    // The fallback is finite by construction: no size bound selects anything
-    // past it (DESIGN, WIDEN24).
-    g.m.max_pts = if finite_fallback {
-        0
-    } else {
-        cfg.max_pts.unwrap_or(0)
-    };
-    g.m.max_work = if finite_fallback {
-        0
-    } else {
-        cfg.max_work.unwrap_or(0)
-    };
-    g.m.max_nodes = if finite_fallback {
-        0
-    } else {
-        cfg.max_pts.map(|p| (p / 8) as usize).unwrap_or(0)
-    };
+    (g.m.max_pts, g.m.max_work, g.m.max_nodes) = cfg.solve_bounds(finite_fallback);
     g.m.interp_free = cfg.dynamic_code.is_none()
         && !cfg.dynamic_code_reach.globals
         && cfg.dynamic_code_reach.lexical_modules.is_empty()

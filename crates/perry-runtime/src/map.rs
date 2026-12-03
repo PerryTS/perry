@@ -314,6 +314,7 @@ pub(crate) fn test_map_side_deallocation_snapshot() -> (u64, u64) {
 }
 
 mod entry;
+pub(crate) use entry::{js_map_get_proven, js_map_has_proven, js_map_set_proven};
 mod store;
 mod string_key;
 
@@ -2186,12 +2187,7 @@ pub extern "C" fn js_map_get_entry(map: *const MapHeader, key: f64, slot_out: *m
 
 #[inline(always)]
 fn map_get_resolved(map: *const MapHeader, key: f64) -> f64 {
-    unsafe {
-        if let Some(index) = entry::identical_entry(map, key) {
-            return map_read_entry_value(map, index);
-        }
-    }
-    map_get_resolved_fallback(map, key)
+    unsafe { entry::get_resolved(map, key) }
 }
 
 #[inline(never)]

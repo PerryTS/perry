@@ -23,13 +23,19 @@ impl Model {
     /// Run `f` as the native `native` dispatched at `call`: a value it hands
     /// to unknown code may run there, throwing into the call's region
     /// (`Model::cur_native_call`); a STOP report names the native.
+    /// `recv`: the receiver the native runs on, when one token (NATIVE-RUN:
+    /// a runtime object's run keeps its own widened nodes).
     pub(crate) fn native_frame<R>(
         &mut self,
         call: CallId,
         native: Option<Tok>,
+        recv: Option<Tok>,
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
         let prev = self.cur_native_call.replace(call);
+        if let Some(t) = native {
+            self.native_callees.push((call, t, recv));
+        }
         let pushed = native.is_some_and(|t| {
             self.stop_top
                 .as_mut()
@@ -41,6 +47,9 @@ impl Model {
             if let Some(s) = self.stop_top.as_mut() {
                 s.natives.pop();
             }
+        }
+        if native.is_some() {
+            self.native_callees.pop();
         }
         self.cur_native_call = prev;
         r
@@ -118,7 +127,9 @@ impl Model {
         } else {
             call
         };
-        let native = self.native_frame(call, Some(t), |m| m.native_call(call, t, this_tok));
+        let native = self.native_frame(call, Some(t), this_tok, |m| {
+            m.native_call(call, t, this_tok)
+        });
         if native {
             return;
         }
@@ -200,7 +211,9 @@ impl Model {
                 if let Some(s) = m.stop_top.as_mut() {
                     s.natives.push((call, t));
                 }
+                m.native_callees.push((call, t, this_tok));
                 builtins::call_builtin_ns(m, ns, call);
+                m.native_callees.pop();
                 if let Some(s) = m.stop_top.as_mut() {
                     s.natives.pop();
                 }
@@ -1201,6 +1214,43 @@ impl Model {
                 self.diagnostic_callee(call, t);
                 self.with_native(call, |m, call| builtins::run_construct(m, e, call));
             }
+            // Rule NEWNATIVE: a constructible native function whose body the
+            // runtime declares without naming `this` or the callee
+            // (`constructible = true`, `Error.prepareStackTrace`): `new`
+            // allocates an ordinary object with prototype `Get(F,
+            // "prototype")` (ECMA-262 10.2.2 steps 3, 10.1.13), runs the
+            // declared body, and yields the body's object result, else that
+            // object (step 10-12).
+            TokKind::BuiltinFn(Native::Member {
+                identity,
+                holder: None,
+            }) if !self.unit_mode
+                && builtins::native_constructible(self, t)
+                && builtins::declared_static(identity).is_some() =>
+            {
+                let e = builtins::declared_static(identity).expect("guarded");
+                self.diagnostic_callee(call, t);
+                let inst = builtins::native_new_instance(self, call);
+                let held = self.node_l("native-new-instance");
+                self.add_tok(held, inst);
+                let pr = self.new_target_proto(call, t);
+                self.cons(held, Cons::ProtoFrom { src: pr });
+                self.add_tok(c.ret, inst);
+                let made = self.node_l("native-new-body-result");
+                if let Some(call2) = self.solver_call_keyed(
+                    call,
+                    (crate::summary::MK_NATIVE_NEW, t, 0),
+                    None,
+                    CallSite {
+                        ret: made,
+                        this: ThisArg::Tok(inst),
+                        ..c.clone()
+                    },
+                ) {
+                    self.with_native(call2, |m, call2| builtins::run_function(m, e, call2));
+                    self.cons(made, Cons::Objects { dst: c.ret });
+                }
+            }
             TokKind::Top | TokKind::BuiltinFn(_) => {
                 // The realm's own global constructor as a value
                 // (`new util.TextEncoder()`: node:util's export is the
@@ -1259,8 +1309,11 @@ impl Model {
                 if t == TOP {
                     self.add_tok(c.ret, TOP);
                 } else {
-                    self.add_top(c.ret, |_| {
-                        "`new` of an opaque builtin function value".into()
+                    self.add_top(c.ret, |m| {
+                        format!(
+                            "`new` of an opaque builtin function value {}",
+                            m.tok_name(t)
+                        )
                     });
                 }
             }

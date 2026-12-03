@@ -163,7 +163,7 @@ pub(crate) fn annexb_lookup(m: &mut Model, origin: Option<Tok>, call: CallId, se
         return;
     };
     if origin == TOP || (m.is_marker(origin) && !m.virt_protos.contains_key(&origin)) {
-        m.implicit(origin, reason, Protocol::Any, m.thrown);
+        m.implicit(origin, reason, Protocol::Callback, m.thrown);
         m.add_top(c.ret, |_| {
             "accessor descriptor on an unknown receiver".into()
         });

@@ -291,9 +291,34 @@ impl Model {
         }
         // The touch looks up and calls the protocol's keys and reads its
         // values, nothing else.
+        // `Protocol::Any` (a runtime operation whose protocol the model does
+        // not name, e.g. a builtin method's argument) is runtime code: it
+        // CALLS only methods whose names it spells, the keys some runtime
+        // protocol names (`Protocol::runtime_keys`, as the protocol lookups
+        // on a given prototype in `settle_native_given`; 11-24 decision),
+        // never a method under an unknown key (`bind`, `call`, `apply`, a
+        // program method). It may still READ any key (an array-like's
+        // `length` and elements, a record's own values, a typed-array
+        // source): those are loads (`reads`: getters run, each value is
+        // touched by the same protocol), not calls. Calling every member of
+        // the value's chain per touched value, each result touched again
+        // (`of_result`), bound every builtin function a program holds at
+        // every arity, and its solve did not end.
         let keys: Option<Vec<Atom>> = proto
             .keys()
             .map(|ks| ks.iter().map(|k| self.atom(k)).collect());
+        // `Protocol::Callback` (program code handed the value) keeps every
+        // key: `None`.
+        let looked_up: Option<Vec<Atom>> = match &keys {
+            Some(ks) => Some(ks.clone()),
+            None if proto == Protocol::Callback => None,
+            None => Some(
+                Protocol::runtime_keys()
+                    .iter()
+                    .map(|k| self.atom(k))
+                    .collect(),
+            ),
+        };
         let mut reads: Vec<Key> = proto
             .reads()
             .iter()
@@ -308,6 +333,9 @@ impl Model {
         // `json_own`: those values (`Cons::OwnValues`, getters of own
         // accessors run) where the solver models the own properties.
         let mut json_own = false;
+        if proto == Protocol::Any {
+            reads.push(Key::any());
+        }
         if proto.reads_all() {
             if proto == Protocol::Json && self.json_reads_own(t) {
                 json_own = !self.is_callable_tok(t);
@@ -513,7 +541,7 @@ impl Model {
         // (7.3.21 step 4) also reads Get( p, "prototype" ), a value compared
         // only.
         if let TokKind::Proxy(p) = self.toks[t as usize] {
-            let mut ks: Vec<Key> = match &keys {
+            let mut ks: Vec<Key> = match &looked_up {
                 None => vec![Key::any()],
                 Some(ks) => ks.iter().map(|&a| Key::Named(a)).collect(),
             };
@@ -525,7 +553,7 @@ impl Model {
                 self.cons(f, Cons::Call { call });
             }
         } else {
-            match keys {
+            match looked_up {
                 None => self.method_on(t, Key::any(), call),
                 Some(ks) => {
                     for a in ks {

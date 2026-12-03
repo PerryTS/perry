@@ -579,16 +579,49 @@ impl Model {
     fn native_site_key(
         &mut self,
         at: &'static std::panic::Location<'static>,
-    ) -> Option<(CallId, &'static str, u32, u32, u32)> {
-        let (call, made) = self.native_site.as_mut()?;
+    ) -> Option<(CallId, crate::model::NativeRun, &'static str, u32, u32, u32)> {
+        let call = self.native_site.as_ref()?.0;
         let f = at.file();
         if !(f.contains("src/builtins/") || f.contains("src\\builtins\\")) {
             return None;
         }
-        let k = made.entry((f, at.line(), at.column())).or_insert(0);
+        let run = self.native_run(call);
+        let (_, made) = self.native_site.as_mut()?;
+        let k = made.entry((run, f, at.line(), at.column())).or_insert(0);
         let ord = *k;
         *k += 1;
-        Some((*call, f, at.line(), at.column(), ord))
+        Some((call, run, f, at.line(), at.column(), ord))
+    }
+
+    /// NATIVE-RUN: run `f`, whose nodes the model keys by token itself (a
+    /// memo per receiver token, finite with the tokens), outside the call's
+    /// NATIVE-SITE sharing: a node made for one receiver never takes the
+    /// rules another receiver's run attached at the same code position.
+    pub(crate) fn per_token_nodes<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let site = self.native_site.take();
+        let r = f(self);
+        self.native_site = site;
+        r
+    }
+
+    /// NATIVE-RUN: the model run at `call` ([`crate::model::NativeRun`]):
+    /// the innermost native dispatched at it, and its receiver when that
+    /// is a runtime object.
+    fn native_run(&self, call: CallId) -> crate::model::NativeRun {
+        use crate::model::NO_RUN;
+        match self.native_callees.last() {
+            Some(&(c, t, recv)) if c == call => {
+                let r = recv.filter(|&r| {
+                    r != TOP
+                        && matches!(
+                            self.toks[r as usize],
+                            TokKind::ObjectProto | TokKind::NativeProto(..) | TokKind::Builtin(_)
+                        )
+                });
+                (t, r.unwrap_or(NO_RUN))
+            }
+            _ => (NO_RUN, NO_RUN),
+        }
     }
 
     /// A builtin model's write of `Node::frame`: a node the widened runs at
@@ -2269,7 +2302,16 @@ impl Model {
     /// for every kind. Its own `message`, `stack` and `name` are strings;
     /// any other own key the runtime writes on it (`code`, `errno`,
     /// `syscall`, `path`, ...: `set_error_user_prop`) holds a primitive.
+    ///
+    /// One object stands for every such error of the program: their births
+    /// are the same runtime code with the same own keys, so the one token
+    /// is their join. A token per request made one per solve step that asks
+    /// (a captured stack on an unknown target throws one, and a caught one
+    /// can be that target again): no finite key, and the solve never ended.
     pub(crate) fn runtime_error(&mut self) -> Tok {
+        if let Some(t) = self.runtime_err {
+            return t;
+        }
         let tm = self.tmpls.len() as TmplId;
         self.tmpls.push(Template {
             kind: TmplKind::BObj {
@@ -2308,6 +2350,7 @@ impl Model {
         }
         let fa = self.field_any(t);
         self.add_prim(fa, prim::ALL);
+        self.runtime_err = Some(t);
         t
     }
 

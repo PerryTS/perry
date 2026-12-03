@@ -37,6 +37,7 @@ fn new_of_a_realm_constructor_value_is_new_by_name() {
         ("TextDecoder", ""),
         ("URL", "\"http://a/\""),
         ("Map", ""),
+        ("FinalizationRegistry", "() => {}"),
     ] {
         let by_name = first_tops(&format!(
             "const v: any = new {name}({args});\nconsole.log(typeof v);\n"
@@ -121,6 +122,61 @@ fn number_method_on_an_error_makes_no_top() {
          const m: any = new Map();\n\
          m.f = Boolean.prototype.valueOf;\n\
          try { console.log(e.f(), m.f()); } catch (x) { console.log(\"t\"); }\n",
+    );
+    assert!(blocks.is_empty(), "{}", blocks.join("\n"));
+}
+
+/// `Error.prepareStackTrace` called as a value: the runtime declares its
+/// body (builtin_thunks.rs `global_this_error_prepare_stack_trace_thunk`:
+/// returns the error's `stack` or `""`, calls nothing), and that
+/// declaration runs before the `Error` namespace's model, which describes
+/// no such static.
+#[test]
+fn a_call_of_the_default_prepare_stack_trace_makes_no_top() {
+    let blocks = first_tops(
+        "const p: any = (Error as any).prepareStackTrace;\n\
+         console.log(typeof p(new Error(\"x\"), []));\n",
+    );
+    assert!(blocks.is_empty(), "{}", blocks.join("\n"));
+}
+
+/// Rule NEWTB: React's `describeNativeComponentFrame` runs
+/// `Reflect.construct(fn, [], Fake)` with a builtin `fn`: the builtin's own
+/// construct, its object given `Fake.prototype`; no ⊤.
+#[test]
+fn reflect_construct_of_a_builtin_with_a_function_new_target_makes_no_top() {
+    let blocks = first_tops(
+        "function Fake(this: any) { throw Error(); }\n\
+         const fn: any = Map;\n\
+         try { const o: any = Reflect.construct(fn, [], Fake); console.log(typeof o.size); } catch (x) { console.log(\"t\"); }\n",
+    );
+    assert!(blocks.is_empty(), "{}", blocks.join("\n"));
+}
+
+/// Rule NEWNATIVE: `new` of the default `Error.prepareStackTrace` (a
+/// constructible native whose body the runtime declares) makes an ordinary
+/// object and runs the declaration; React's `Reflect.construct(fn, [],
+/// Fake)` with it as `fn` too. No ⊤.
+#[test]
+fn new_of_a_declared_constructible_native_makes_no_top() {
+    let blocks = first_tops(
+        "function Fake(this: any) { throw Error(); }\n\
+         const p: any = (Error as any).prepareStackTrace;\n\
+         const a: any = new p();\n\
+         try { const o: any = Reflect.construct(p, [], Fake); console.log(typeof o.x, typeof a.y); } catch (x) { console.log(\"t\"); }\n",
+    );
+    assert!(blocks.is_empty(), "{}", blocks.join("\n"));
+}
+
+/// Rule PRIMTHIS: a `Number.prototype` method stored on an object (a
+/// wrapper or not) and run on it reads its [[NumberData]] alone
+/// (thisNumberValue) or throws: the object goes to no one, no ⊤.
+#[test]
+fn number_method_on_a_primitive_box_makes_no_top() {
+    let blocks = first_tops(
+        "const b: any = Object(Date.now() % 2 ? 1.5 : \"s\");\n\
+         b.f = Number.prototype.toExponential;\n\
+         try { console.log(b.f(2)); } catch (x) { console.log(\"t\"); }\n",
     );
     assert!(blocks.is_empty(), "{}", blocks.join("\n"));
 }

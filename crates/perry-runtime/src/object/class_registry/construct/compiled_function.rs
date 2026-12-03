@@ -338,6 +338,7 @@ pub(super) unsafe fn run_constructor_body(
             args_len,
         )
     } else {
+        crate::object::set_construct_callee(func_value);
         crate::closure::native_call_value_this(func_value, this, args_ptr, args_len)
     };
     CURRENT_NEW_TARGET.with(|value| value.set(prev_current_new_target_handle.get_nanbox_u64()));

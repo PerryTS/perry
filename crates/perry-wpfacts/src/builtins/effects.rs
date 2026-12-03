@@ -1828,10 +1828,58 @@ fn run_some(
                     flow(m, &v, d);
                 }
             }
-            RealmEffect::Returns(o) => run.returns(m, o),
+            RealmEffect::Returns(o) => {
+                let o = native_exact_result(m, run.name, &run.c, o);
+                run.returns(m, o)
+            }
             RealmEffect::Open => unreachable!("interpretable() refused open"),
         }
     }
+}
+
+/// The one member of the declared result union `o` a call `c` of realm
+/// function `name` returns, when its arguments fix it: node's fs
+/// readFileSync, readlinkSync and mkdtempSync return a string for an
+/// encoding and a Buffer for none or `"buffer"` (getOptions; `buffer` is
+/// the Buffer encoding). A string literal second argument (a `STRLIT`
+/// source, which never holds another value) other than `"buffer"` picks
+/// the string; no second argument, or `"buffer"`, picks the Buffer. Any
+/// other argument keeps the whole union.
+fn native_exact_result<'o>(
+    m: &Model,
+    name: &str,
+    c: &CallSite,
+    o: &'o RealmOperand,
+) -> &'o RealmOperand {
+    const ENCODED: [&str; 3] = [
+        "node:fs.readFileSync",
+        "node:fs.readlinkSync",
+        "node:fs.mkdtempSync",
+    ];
+    let RealmOperand::Union(us) = o else {
+        return o;
+    };
+    if !ENCODED.contains(&name) || !c.spread.is_empty() {
+        return o;
+    }
+    let string = match c.args.get(1) {
+        None => false,
+        Some(&n) if m.labels[n as usize] == "STRLIT" => {
+            let Some(a) = m
+                .str_literals
+                .iter()
+                .find(|(_, v)| **v == n)
+                .map(|(a, _)| *a)
+            else {
+                return o;
+            };
+            m.atoms[a as usize] != "buffer"
+        }
+        Some(_) => return o,
+    };
+    us.iter()
+        .find(|u| matches!(u, RealmOperand::Prim(_)) == string)
+        .unwrap_or(o)
 }
 
 /// A program [[Set]] of key `key` on `t`, a declared fresh object

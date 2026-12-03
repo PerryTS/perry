@@ -91,7 +91,7 @@ pub(super) fn regexp_species_constructor(m: &mut Model, t: Tok, call: CallId) {
 /// capability's executor `executor` (`capability_executor`); what it makes is
 /// the call's result. The realm's own promise constructors make the call's
 /// own promise (the rule below).
-pub(super) fn promise_species(m: &mut Model, t: Tok, call: CallId, executor: Tok) {
+pub(super) fn promise_species(m: &mut Model, t: Tok, call: CallId, executor: Tok) -> NodeId {
     let recv = m.node_l("promise");
     m.add_tok(recv, t);
     let k = m.atom("constructor");
@@ -131,6 +131,7 @@ pub(super) fn promise_species(m: &mut Model, t: Tok, call: CallId, executor: Tok
         },
     );
     m.cons(sp, Cons::NewProgram { call: mc });
+    sp
 }
 
 /// The executor NewPromiseCapability (27.2.1.5) hands `new C(executor)`: a
@@ -140,35 +141,40 @@ pub(super) fn promise_species(m: &mut Model, t: Tok, call: CallId, executor: Tok
 /// TypeError, the runtime error every catch already holds (`gen`'s
 /// THROWN). The reaction jobs (27.2.2.1) then call what it kept: resolve
 /// with the value the derived promise is resolved with (`settled`: a
-/// handler's result, or the receiver's value passed through), reject with
-/// a rejection reason (THROWN). For `finally` (27.2.5.3) resolve gets the
-/// result of `then` invoked on PromiseResolve(C, onFinally()), a call of
-/// the species' own `then` the model does not follow: any value
-/// (`unknown`). One executor per capability (its `settled` node).
-pub(super) fn capability_executor(
-    m: &mut Model,
-    by: CallId,
-    settled: NodeId,
-    unknown: bool,
-) -> Tok {
+/// handler's result, the receiver's value passed through, or for `finally`
+/// what `then_finally` gives), reject with a rejection reason (THROWN).
+/// One executor per capability (its `settled` node).
+pub(super) fn capability_executor(m: &mut Model, by: CallId, settled: NodeId) -> Tok {
     if let Some(&t) = m.executors.get(&settled) {
         return t;
     }
-    let fx = m.funcs.len() as FnIdx;
-    let tok = m.tok(TokKind::Func(fx, NO_CTX));
-    let this = m.node_l("this(capability executor)");
-    let ret = m.node_l("ret(capability executor)");
-    let args_all = m.node_l("args(capability executor)");
     let res = m.node_l("capability-resolve");
     let rej = m.node_l("capability-reject");
+    let (tok, _, ret) = synthetic_fn(m, "<capability executor>", vec![res, rej]);
+    m.add_prim(ret, prim::UNDEF);
+    m.executors.insert(settled, tok);
+    let thrown = m.thrown;
+    let _ = cb_call_in(m, by, res, ThisArg::Undef, vec![settled], thrown);
+    let _ = cb_call_in(m, by, rej, ThisArg::Undef, vec![thrown], thrown);
+    tok
+}
+
+/// A runtime function with parameters `params` and no program body: its
+/// token, its index and its return node.
+fn synthetic_fn(m: &mut Model, name: &str, params: Vec<NodeId>) -> (Tok, FnIdx, NodeId) {
+    let fx = m.funcs.len() as FnIdx;
+    let tok = m.tok(TokKind::Func(fx, NO_CTX));
+    let this = m.node_l("this(runtime function)");
+    let ret = m.node_l("ret(runtime function)");
+    let args_all = m.node_l("args(runtime function)");
     m.funcs.push(FuncInfo {
         #[cfg(test)]
         body_packet: Default::default(),
         module: 0,
         func_id: u32::MAX,
         raise: u32::MAX,
-        name: "<capability executor>".into(),
-        params: vec![res, rej],
+        name: name.into(),
+        params,
         rest: None,
         this,
         ret,
@@ -192,22 +198,94 @@ pub(super) fn capability_executor(
         forwarded: false,
         ret_param: None,
     });
-    m.add_prim(ret, prim::UNDEF);
-    m.executors.insert(settled, tok);
-    let value = if unknown {
-        let v = m.node_l("finally-settled");
-        m.edge(settled, v);
-        m.add_top(v, |_| {
-            "value a finally capability is resolved with: the species' own then result".into()
-        });
-        v
-    } else {
-        settled
-    };
-    let thrown = m.thrown;
-    let _ = cb_call_in(m, by, res, ThisArg::Undef, vec![value], thrown);
-    let _ = cb_call_in(m, by, rej, ThisArg::Undef, vec![thrown], thrown);
-    tok
+    (tok, fx, ret)
+}
+
+/// The value `fin` a `finally` (27.2.5.3) capability of species `sp` is
+/// resolved with. The runtime (promise/then.rs `promise_prototype_finally_
+/// thunk`, the path `js_promise_finally_checked` takes for a promise with
+/// its own `then` or `constructor`, or a subclass instance) invokes the
+/// receiver's `then` with thenFinally and catchFinally, closures over (C,
+/// onFinally). Each calls onFinally() (`r`, the handler's result), takes
+/// PromiseResolve(C, r) (`r` itself, or what `new C(executor)` made, its
+/// capability resolved with `r`: 27.2.4.7.1) and returns Invoke(that,
+/// "then", [thunk, undefined]): valueThunk returns the receiver's value
+/// `v`, thrower throws its reason `reason`. A handler that is no function
+/// is passed to `then` as it is: the receiver's value passes through.
+/// Only a program species constructs; the realm's makes nothing here.
+pub(super) fn then_finally(
+    m: &mut Model,
+    call: CallId,
+    sp: NodeId,
+    fin: NodeId,
+    r: Option<NodeId>,
+    v: NodeId,
+    reason: NodeId,
+) {
+    m.edge(v, fin);
+    let Some(r) = r else { return };
+    let cres = m.node_l("PromiseResolve(C, onFinally())");
+    m.edge(r, cres);
+    let ex = capability_executor(m, call, r);
+    let exn = m.node_l("capability-executor");
+    m.add_tok(exn, ex);
+    let made = m.node_l("species-promise");
+    let c = m.calls[call as usize].clone();
+    let mc = m.solver_call(
+        call,
+        CallSite {
+            ordered_spreads: Vec::new(),
+            first_arg_fixed: false,
+            spread_pos: None,
+            this: ThisArg::Undef,
+            args: vec![exn],
+            spread: vec![],
+            ret: made,
+            site: c.site,
+            region: m.thrown,
+            fwd_of: None,
+        },
+    );
+    m.cons(sp, Cons::NewProgram { call: mc });
+    m.edge(made, cres);
+    let (vt, _, vret) = synthetic_fn(m, "<finally valueThunk>", vec![]);
+    m.edge(v, vret);
+    let (th, tx, _) = synthetic_fn(m, "<finally thrower>", vec![]);
+    let raise = m.raise_of(tx);
+    m.edge(reason, raise);
+    let thunk = m.node_l("finally-thunk");
+    m.add_tok(thunk, vt);
+    m.add_tok(thunk, th);
+    let undef = m.node_l("undef");
+    m.add_prim(undef, prim::UNDEF);
+    let then = m.atom("then");
+    let site = m.calls.len() as CallId;
+    let _ = m.chain_call(
+        call,
+        0,
+        cres,
+        CallSite {
+            ordered_spreads: Vec::new(),
+            first_arg_fixed: false,
+            spread_pos: None,
+            this: ThisArg::Node(cres),
+            args: vec![thunk, undef],
+            spread: vec![],
+            ret: fin,
+            site,
+            region: m.thrown,
+            fwd_of: None,
+        },
+        move |m, tg, call| {
+            m.cons(
+                tg,
+                Cons::MCall {
+                    key: Key::Named(then),
+                    call,
+                },
+            )
+        },
+    );
 }
 /// The result `made` of a call `mc` a builtin makes its array `out` with:
 /// `mc` constructs the program constructors in `ctor` (`Cons::NewProgram`;

@@ -1146,6 +1146,7 @@ unsafe fn new_function_construct_with_new_target_impl(
     let prev_current_new_target = CURRENT_NEW_TARGET.with(|value| value.replace(nt.to_bits()));
     let prev_current_new_target_handle = scope.root_nanbox_u64(prev_current_new_target);
     let args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
+    crate::object::set_construct_callee(func_handle.get_nanbox_f64());
     let result = crate::closure::native_call_value_this(
         func_handle.get_nanbox_f64(),
         crate::closure::JsThis::from_f64(inst_handle.get_nanbox_f64()),

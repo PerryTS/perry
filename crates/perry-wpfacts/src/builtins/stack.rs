@@ -19,9 +19,17 @@ pub(crate) fn capture_stack_on(m: &mut Model, call: CallId, t: Tok) {
     if !known {
         // The token does not establish a pointer accepted by is_valid_obj_ptr.
         // Join the abrupt completion and keep its existing property alternatives.
+        //
+        // CASCADE F1: whatever the target is, the runtime
+        // (`js_error_capture_stack_trace` -> `install_lazy_stack_accessor`)
+        // throws or changes its own `stack` alone: `ensure_key_in_keys_array`
+        // and `set_builtin_accessor_descriptor` of that one key, and it holds
+        // no reference to the target. That is the `DefineKey` of `stack` with
+        // its `AccessorInstall` below, applied per token kind (rules D1 / D3,
+        // `solve/apply/define.rs`): no definition under any key, which on a
+        // builtin namespace or prototype was a write of every member.
         let error = m.runtime_error();
         m.add_tok(m.calls[call as usize].region, error);
-        m.mark_hard(t, Hard::E5DefineProperty, reason);
         // Unknown-code reads of the possible descriptor may invoke its getter.
         stack_hook_escape(m, reason);
     }
@@ -47,7 +55,15 @@ pub(crate) fn capture_stack_on(m: &mut Model, call: CallId, t: Tok) {
 /// The constructor is held by the runtime independently of the global binding.
 /// A load observes stored/redefined hooks and later additions. Only an override
 /// can be called; the original function pointer selects the string result.
+///
+/// One node for the program: the load reads the one `Error` constructor's
+/// `prepareStackTrace`, the same for every getter run. A node per run was
+/// a new callee node per run, so the getter's hook call (`cb_call`, keyed
+/// by its target node) was a new call per run, and the calls never settled.
 fn stack_hook(m: &mut Model) -> NodeId {
+    if let Some(n) = m.stack_hook {
+        return n;
+    }
     let ctor = m.tok(TokKind::Builtin(BuiltinNs::Error));
     let root = m.node_l("stack-error-constructor");
     m.add_tok(root, ctor);
@@ -56,6 +72,7 @@ fn stack_hook(m: &mut Model) -> NodeId {
     m.cons(root, Cons::Load { key, dst: value });
     let callee = m.node_l("stack-override");
     m.cons(value, Cons::StackOverride { dst: callee });
+    m.stack_hook = Some(callee);
     callee
 }
 

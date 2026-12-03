@@ -422,8 +422,9 @@ fn perform_at_exit(handle: &crate::gc::RuntimeHandle<'_>) -> Result<(), f64> {
     // Captures are read through the rooted closure after every probe that
     // allocates, so a collection that moves them is never read stale.
     let capture = |slot| {
-        handle
-            .with_const_ptr::<ClosureHeader, _>(|closure| js_closure_get_capture_f64(closure, slot))
+        handle.with_const_ptr(|closure: *const ClosureHeader| {
+            js_closure_get_capture_f64(closure, slot)
+        })
     };
     let mode = capture(CAP_MODE);
     if !is_write_mode(mode) {

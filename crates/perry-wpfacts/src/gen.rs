@@ -2101,7 +2101,14 @@ impl<'a> Gen<'a> {
                     let r = self
                         .m
                         .reason("E11 class with a dynamic/unresolved `extends`");
-                    self.m.add_top(pv, |_| "unresolved `extends`".into());
+                    let what = format!(
+                        "{}:{}",
+                        self.mods[mi as usize].path_short(),
+                        cname.as_deref().unwrap_or("<anonymous class>")
+                    );
+                    self.m.add_top(pv, move |_| {
+                        format!("unresolved `extends` of {what} (heritage {name:?})")
+                    });
                     let inst = self.m.tok(TokKind::Obj(tm, NO_CTX));
                     self.m.escape(inst, r);
                     self.m.mark_hard(inst, Hard::E11ReflectConstruct, r);

@@ -113,10 +113,13 @@ impl Model {
     /// per run. A run's calls on distinct target nodes (one per item of
     /// `Promise.all`'s list) stay distinct calls.
     ///
-    /// TERMINATES (no cap, no depth limit): keys are (root program call,
-    /// code position, finite discriminator, counts): a finite set (a root
-    /// is a program call, a touch, `TOUCH_ROOT`, the first native call of
-    /// one, or the maker-chain root of a made call: MADEROOT); a join
+    /// TERMINATES (no cap, no depth limit) once the roots are finite: keys
+    /// are (root, code position, finite discriminator, counts) (a root is a
+    /// program call, a touch, `TOUCH_ROOT`, the first native call of one,
+    /// or the maker-chain root of a made call: MADEROOT; touches and other
+    /// solver-pushed calls are as many as the tokens in the precise solve,
+    /// which its bounds end, and are their program-text origin in the
+    /// finite fallback: `solver_call_raw`); a join
     /// adds only edges between existing nodes: finitely many; no callee
     /// constraint is ever added twice. EXACT: the runs joined under one
     /// root only merge their value sets in the shared call (sound,
@@ -343,10 +346,18 @@ impl Model {
     /// allocates under one root to one abstract object, as a program site's
     /// births are one token per (site, birth context). Sound: it only
     /// merges value sets of objects allocated at the same position.
-    /// TERMINATES: roots x code positions is finite (a new made call per
-    /// run no longer means a new template, a new token, a new run). A call
-    /// made before the summaries counts as a program call and keeps its own
-    /// id.
+    /// Sites per (root, code position): a new made call per run no longer
+    /// means a new template, a new token, a new run. A call made before the
+    /// summaries counts as a program call and keeps its own id.
+    /// TERMINATES only with finitely many roots: a root is also a call the
+    /// solver pushes itself (a protocol touch, one per (token, protocol);
+    /// an accessor group's call, one per (holder, key, value); a Proxy
+    /// forward; `bound_merged`), so in the precise solve the roots grow
+    /// with the tokens and nothing here bounds them: the precise solve ends
+    /// at its work and size bounds (`FactsConfig::max_work`, `max_pts`,
+    /// set in every configuration). In the finite fallback every root is
+    /// its program-text origin (`fallback_origin`, DESIGN WIDEN24 section 2
+    /// key 4), a finite set.
     #[track_caller]
     pub(crate) fn solver_call_raw(&mut self, by: CallId, mut cs: CallSite) -> CallId {
         let id = self.calls.len() as CallId;

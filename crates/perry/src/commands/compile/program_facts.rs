@@ -42,12 +42,12 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Solve-work bound (see `perry_wpfacts::FactsConfig::max_work`):
-/// 1,000 million (owner 2026-11-15; was 200 million). With `this` bound per
-/// (receiver, key), shared accessor walks and groups, tsc needed 45M, fastify 59M, Effect 27M,
-/// zod 3.9M, commander 1.8M; the Next.js server (~3G) still stops at the
-/// bound and gets no facts.
-const DEFAULT_MAX_WORK: u64 = 1_000_000_000;
+// Solve-work bound (see `perry_wpfacts::FactsConfig::max_work`):
+// 1,000 million (owner 2026-11-15; was 200 million). With `this` bound per
+// (receiver, key), shared accessor walks and groups, tsc needed 45M, fastify 59M, Effect 27M,
+// zod 3.9M, commander 1.8M; the Next.js server (~3G) still stops at the
+// bound and gets no facts.
+use perry_wpfacts::DEFAULT_MAX_WORK;
 
 /// ASSUMED (owner 2026-11-16, "Assume it for now", interim until an exact
 /// link-time check of each library's imports): the native-library externs
@@ -325,7 +325,7 @@ pub(crate) fn run(
         // Points-to entries bound (memory) of the precise solve.
         // 256M entries (32M nodes): past it the precise solve does not fit a
         // 40 GB build host; the finite fallback takes over (WIDEN24).
-        max_pts: Some(env_count("PERRY_FACTS_MAX_PTS").unwrap_or(256_000_000)),
+        max_pts: Some(env_count("PERRY_FACTS_MAX_PTS").unwrap_or(perry_wpfacts::DEFAULT_MAX_PTS)),
         export_sources,
         explain: std::env::var("PERRY_FACTS_EXPLAIN").is_ok_and(|v| v == "1")
             || perry_codegen::fallback_diag::enabled(),

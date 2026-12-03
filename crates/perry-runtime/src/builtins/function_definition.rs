@@ -64,7 +64,7 @@ pub unsafe extern "C" fn perry_function_definition_copy_v2(
     }
     if module.is_null() || (name_len != 0 && name.is_null()) {
         // GC_STORE_AUDIT(POINTER_FREE): `output` is a caller-owned plain-integer struct; it holds no JSValue.
-    unsafe { output.write(PerryFunctionDefinitionV1::default()) };
+        unsafe { output.write(PerryFunctionDefinitionV1::default()) };
         return 4;
     }
     unsafe {

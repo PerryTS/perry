@@ -384,8 +384,9 @@ pub(crate) fn scan_shape_prototype_words_mut(visitor: &mut crate::gc::RuntimeRoo
         }
         words.young = young;
         unsafe {
+            // A node word is its prototype or a desc key: a string atom or a symbol.
             crate::object::layout_probe::chain_glue::for_each_node_word(|slot| {
-                if bits_minor_collectible(*slot) {
+                if crate::gc::young_log::bits_are_minor_collectible(*slot) {
                     visitor.visit_nanbox_u64_slot(&mut *slot);
                 }
             });

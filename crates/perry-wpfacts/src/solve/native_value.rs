@@ -123,17 +123,19 @@ impl Model {
             }
             return true;
         }
-        if builtins::native_namespace_call(self, t, call, this_tok) {
-            return true;
-        }
         // A static of a realm constructor whose effects the runtime
-        // declares without naming `this` (`AbortSignal.any`): the
-        // declaration runs, whatever `this`.
+        // declares without naming `this` (`AbortSignal.any`,
+        // `Error.prepareStackTrace`): the declaration is what its body does,
+        // so it runs, whatever `this`, before the namespace's model, which
+        // knows no more of a declared static than its name.
         if let Some(e) = builtins::declared_static(identity) {
             if self.bind_done.insert((call, t, u32::MAX - 7)) {
                 self.diagnostic_callee(call, t);
                 self.with_native(call, |m, call| builtins::run_function(m, e, call));
             }
+            return true;
+        }
+        if builtins::native_namespace_call(self, t, call, this_tok) {
             return true;
         }
         // A prototype getter whose effects the runtime declares without
@@ -222,6 +224,15 @@ impl Model {
             }
             if builtins::no_this_value(self, fam, what, r) {
                 return self.this_value_throws(call, t, r);
+            }
+            if let Some(p) = builtins::primitive_this_prim(fam, r) {
+                if self.bind_done.insert((call, t, r)) {
+                    self.diagnostic_callee(call, t);
+                    self.with_native(call, |m, call| {
+                        builtins::prim_method(m, p, Key::Named(key), call)
+                    });
+                }
+                return true;
             }
             return self.declared_proto_call(call, t, identity, Some(r));
         }

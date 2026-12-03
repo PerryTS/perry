@@ -251,6 +251,13 @@ pub(crate) fn realm_array_values_addr() -> usize {
     }
 }
 
+/// Is this realm's %Array.prototype.values% not built yet? (The bare cell
+/// read: no healing, nothing to move.)
+#[inline]
+pub(crate) fn realm_array_values_unbuilt() -> bool {
+    crate::state::state().realm_intrinsics.array_values.get() == 0
+}
+
 /// Record this realm's %Array.prototype.values%.
 pub(crate) fn note_realm_array_values(addr: usize) {
     crate::state::state()

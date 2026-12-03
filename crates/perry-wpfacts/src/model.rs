@@ -1316,13 +1316,28 @@ pub enum Protocol {
     /// [[Get]] of every own value (own getters run), each serialized in
     /// turn; it calls nothing else (a function or a Proxy throws).
     Clone,
-    /// A runtime helper that reflects over the value or mixes protocols:
-    /// any key, and a function may be called back with anything.
+    /// A runtime helper that reflects over the value or mixes protocols
+    /// (a builtin method's argument, a typed-array source, a native
+    /// parent constructor's argument): runtime code, which looks up by name
+    /// only the keys some runtime protocol names (`runtime_keys`: the
+    /// runtime spells every name it looks up, 11-24 decision), and a
+    /// function handed to it may be called back with anything.
     Any,
+    /// The value is handed to PROGRAM code the model does not run at this
+    /// touch (the receiver of an accessor found on an unknown holder): that
+    /// code may look up and call any key on it, and a function may be
+    /// called back with anything. Where the model runs the code it is
+    /// handed to, the touch is `Any`: a `Reflect.get` receiver (the getters
+    /// and the Proxy get trap run with it as `this`/Receiver:
+    /// `Cons::SuperFrom`), a `JSON.stringify` replacer or space (the runtime
+    /// calls the replacer, which the touch itself models: a function is
+    /// called back with anything, `json_replacer_calls`; a replacer list is
+    /// read, its items ToString-ed).
+    Callback,
 }
 
 impl Protocol {
-    pub const ALL: [Protocol; 17] = [
+    pub const ALL: [Protocol; 18] = [
         Protocol::ToPrimitive,
         Protocol::Iterate,
         Protocol::IterNext,
@@ -1340,6 +1355,7 @@ impl Protocol {
         Protocol::ShallowInspect,
         Protocol::Clone,
         Protocol::Any,
+        Protocol::Callback,
     ];
 
     /// Every key a protocol the runtime runs on a value looks up and calls,
@@ -1384,7 +1400,7 @@ impl Protocol {
             | Protocol::OwnKeys
             | Protocol::InspectTarget(_)
             | Protocol::Clone => &[],
-            Protocol::Any => return None,
+            Protocol::Any | Protocol::Callback => return None,
         })
     }
 
@@ -1469,7 +1485,8 @@ impl Protocol {
             | Protocol::AsyncIterNext
             | Protocol::AsyncIterResult
             | Protocol::BufferFrom
-            | Protocol::Any => MARK_TOUCH,
+            | Protocol::Any
+            | Protocol::Callback => MARK_TOUCH,
         }
     }
 
@@ -1500,6 +1517,7 @@ impl Protocol {
             Protocol::InspectShown(at) => Some(Protocol::InspectShown(at)),
             Protocol::ShallowInspect => Some(Protocol::ShallowInspect),
             Protocol::Any => Some(Protocol::Any),
+            Protocol::Callback => Some(Protocol::Callback),
             Protocol::ToPrimitive
             | Protocol::IterResult
             | Protocol::AsyncIterResult
@@ -1545,6 +1563,7 @@ impl Protocol {
             Protocol::ShallowInspect => "shallowinspect",
             Protocol::Clone => "clone",
             Protocol::Any => "any",
+            Protocol::Callback => "callback",
         }
     }
 }
@@ -1842,6 +1861,19 @@ pub struct FnJoined {
     pub keys: Vec<(Atom, NodeId)>,
     pub any: Option<NodeId>,
 }
+
+/// NATIVE-RUN (CASCADE3): which model a widened builtin run is, for its
+/// shared nodes (`Model::native_site_key`): the builtin function or
+/// namespace dispatched at the call (`NO_RUN` when the run names none),
+/// and its receiver when that is a runtime object (`Object.prototype`, a
+/// builtin prototype or namespace; `NO_RUN` for any other receiver). Two
+/// models dispatched at one call never share a node: each attaches its
+/// own rules to its own nodes. A runtime object's run shares none with a
+/// program object's: an effect a model decides for one receiver (an exact
+/// key on a runtime object, CASCADE F2) is never applied to the other's
+/// values. Runtime objects are finitely many, so the nodes stay finite.
+pub type NativeRun = (Tok, Tok);
+pub const NO_RUN: Tok = u32::MAX;
 
 #[derive(Default)]
 pub struct Model {
@@ -2505,6 +2537,9 @@ pub struct Model {
     pub chain_done: crate::pts::FxHashSet<(NodeId, Tok, Key, ChainAct)>,
     /// (value node, `ProtoNode`) pairs a `ProtoGiven` watches.
     pub given_proto: crate::pts::FxHashSet<(NodeId, NodeId)>,
+    /// `proto_objects`: the filtered node of each given node, one per
+    /// `given` (a prototype change re-run per receiver token reuses it).
+    pub proto_objects_of: FxHashMap<NodeId, NodeId>,
     pub implicit_done: crate::pts::FxHashMap<(Tok, Protocol), NodeId>,
     /// Rule R2: the inspect depth limit a console call with default options
     /// may run under (0: the default, 2). The runtime's limit holds for the
@@ -2989,12 +3024,16 @@ pub struct Model {
     pub cur_native_call: Option<CallId>,
     /// NATIVE-SITE: the builtin model run in progress past the work bound
     /// (`Model::with_native`): its call, and how many nodes it made so far
-    /// at each code position under `builtins/`.
-    pub native_site: Option<(CallId, FxHashMap<(&'static str, u32, u32), u32>)>,
+    /// at each (model run, code position under `builtins/`).
+    pub native_site: Option<(CallId, FxHashMap<(NativeRun, &'static str, u32, u32), u32>)>,
     /// NATIVE-SITE: the node the first widened run of a builtin model at a
-    /// call made at (code position, ordinal); the runs of later receivers
-    /// at the call make no node there, they join it.
-    pub native_site_nodes: FxHashMap<(CallId, &'static str, u32, u32, u32), NodeId>,
+    /// call made at (model run, code position, ordinal); the runs of later
+    /// receivers of the same model at the call make no node there, they
+    /// join it.
+    pub native_site_nodes: FxHashMap<(CallId, NativeRun, &'static str, u32, u32, u32), NodeId>,
+    /// The native calls being dispatched (`Model::native_frame`), innermost
+    /// last: (call, the builtin function or namespace run, its receiver).
+    pub native_callees: Vec<(CallId, Tok, Option<Tok>)>,
     /// The class objects unknown code can reach (escaped): a `Reflect.construct`
     /// whose target may be unknown constructs each of them (`Cons::ReflectNew` here).
     pub escaped_classes: NodeId,
@@ -3483,6 +3522,12 @@ pub struct Model {
     /// any-key stores' `prototype` holds (perry-runtime navigator.rs:119
     /// reads the live `Navigator` at the first `navigator` read).
     pub global_any_nav: bool,
+    /// The realm `Error` a failed runtime operation throws
+    /// (`Model::runtime_error`): one object for the program.
+    pub runtime_err: Option<Tok>,
+    /// The callee node of `Error.prepareStackTrace` a stack getter calls
+    /// (`builtins::stack::stack_hook`): one for the program.
+    pub stack_hook: Option<NodeId>,
     /// G2 off: a native the model does not follow reads a global by name
     /// (a text-encoding stream's `.constructor`, class_meta): the any-key
     /// stores take the realm sink again (`global_any_stores` replayed).

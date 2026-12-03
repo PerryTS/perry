@@ -1037,6 +1037,9 @@ fn note_write(
     if fresh {
         m.census_opener(t, k, what, None);
     }
+    if fresh && k.is_none() && t != TOP {
+        m.anykey_trace(t, what);
+    }
     let r = m.reason(&format!("native prototype may be written: {what} on {on}"));
     let w = m
         .native_writes

@@ -5,7 +5,7 @@ use super::arrays::array_method;
 use super::calls::{cb_call, cb_call_in, maybe_absent, method_call, to_prim};
 use super::iteration::{entry_pairs, iter_over, iterator_method, WK_ITERATOR};
 use super::species::{
-    capability_executor, promise_species, regexp_species, regexp_species_constructor,
+    capability_executor, promise_species, regexp_species, regexp_species_constructor, then_finally,
 };
 use crate::builtins::effects;
 use crate::builtins::*;
@@ -185,8 +185,19 @@ pub(in crate::builtins) fn bobj_method(
             let v = promise_value(m, t);
             let out = site_tmpl(m, call, "Promise");
             let ov = promise_value(m, out);
-            let exec = capability_executor(m, call, ov, name == Some("finally"));
-            promise_species(m, t, call, exec);
+            // `finally` resolves its capability with what thenFinally or
+            // catchFinally returns (`then_finally`), kept in an internal
+            // slot of the derived promise.
+            let settled = match name {
+                Some("finally") => {
+                    let fa = effects::internal_atom(m, "FinallyResolution");
+                    m.field(out, fa)
+                }
+                _ => ov,
+            };
+            let exec = capability_executor(m, call, settled);
+            let sp = promise_species(m, t, call, exec);
+            let mut fin_r = None;
             let thrown = m.thrown;
             // R-JOBTHROW (27.2.5.4, 27.2.2.1 NewPromiseReactionJob): the
             // rejection handler reads this promise's reason (and `thrown`,
@@ -213,6 +224,7 @@ pub(in crate::builtins) fn bobj_method(
                 } else {
                     // thenFinally / catchFinally (27.2.5.3.1-2): a rejected
                     // result of the handler rejects the derived promise.
+                    fin_r = Some(r);
                     let ra = crate::builtins::promise_reason_atom(m);
                     m.cons(
                         r,
@@ -237,6 +249,12 @@ pub(in crate::builtins) fn bobj_method(
             }
             if name == Some("finally") || on_err.is_none() || !c.spread.is_empty() {
                 m.edge(tr, or);
+            }
+            if name == Some("finally") {
+                let ej = m.node_l("rejection");
+                m.edge(thrown, ej);
+                m.edge(tr, ej);
+                then_finally(m, call, sp, settled, fin_r, v, ej);
             }
             ret_tok(m, call, out);
         }
