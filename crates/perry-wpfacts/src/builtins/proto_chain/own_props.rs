@@ -148,7 +148,8 @@ pub(crate) fn realm_object_own_props_unenumerable(what: &str) -> bool {
 /// no own property at all, only internal slots: Map, Set, WeakMap, WeakSet
 /// (ECMA-262 24.1.1.1, 24.2.2.1, 24.3.1.1, 24.4.1.1), Date (21.4.2.1),
 /// ArrayBuffer, SharedArrayBuffer, DataView (25.1.4.1, 25.2.3.1, 25.3.2.1),
-/// WeakRef, FinalizationRegistry (26.1.1.1, 26.2.1.1)? A copy of its own
+/// WeakRef, FinalizationRegistry (26.1.1.1, 26.2.1.1), Headers (WHATWG
+/// Fetch 5.2)? A copy of its own
 /// enumerable properties reads only what the program stored on it (its
 /// fields). Only for a birth of this unit's code (`site != u32::MAX`).
 pub(crate) fn realm_born_without_own_props(what: &str) -> bool {
@@ -164,6 +165,12 @@ pub(crate) fn realm_born_without_own_props(what: &str) -> bool {
             | "DataView"
             | "WeakRef"
             | "FinalizationRegistry"
+            // A Headers object (WHATWG Fetch 5.2: its header list is an
+            // internal slot, every member is on Headers.prototype), the
+            // realm's `fresh(Headers.prototype)`: perry-stdlib fetch/headers.rs
+            // `headers_object` allocates it with no own field
+            // (`native_payload::alloc_with_prototype(.., &[], proto)`).
+            | "Headers.prototype"
     )
 }
 

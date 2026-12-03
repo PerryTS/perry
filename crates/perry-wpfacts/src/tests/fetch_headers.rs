@@ -69,3 +69,28 @@ fn headers_for_each_runs_the_callback_on_its_this_argument() {
     ));
     assert!(escape_with_field(&pf, "a").is_some(), "{}", pf.dump_text());
 }
+
+/// three.js FileLoader (chess_s3/c23 first ⊤): `new Request(url, { headers:
+/// new Headers(h) })`. The Request constructor's declaration reads the own
+/// values of `init.headers`; a Headers object is born with no own property
+/// (perry-stdlib fetch/headers.rs `headers_object`), so they are what the
+/// program stored on it: no unmodelled own values, no STOP block.
+#[test]
+fn a_headers_object_as_request_init_headers_has_no_unmodelled_own_values() {
+    let src = r#"
+        const h: any = { "X-A": "1" };
+        const req = new Request("http://x/a", {
+            headers: new Headers(h),
+            credentials: "same-origin",
+        });
+        console.log(req.url);
+    "#;
+    let ast = perry_parser::parse_typescript(src, "t.ts").expect("parses");
+    let hir = perry_hir::lower_module(&ast, "t", "t.ts").expect("lowers");
+    let mut cfg = FactsConfig::default();
+    cfg.max_work.get_or_insert(50_000_000);
+    crate::topstop::capture_on();
+    let _ = compute(&[("t.ts".to_string(), &hir)], &cfg);
+    let b = crate::topstop::take_captured();
+    assert!(b.is_empty(), "STOP blocks:\n{}", b.join("\n"));
+}
