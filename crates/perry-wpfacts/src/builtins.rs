@@ -61,7 +61,7 @@ pub(crate) use call_effects::results::runtime_global_event;
 use call_effects::results::{all_arg_values, arg, ret_prim, ret_tok};
 pub(crate) use call_effects::site_births::json_value;
 pub(crate) use call_effects::site_births::{
-    buffer_pool, site_tmpl_result, slice_births_enabled, to_object, to_object_into,
+    buffer_pool, native_new_instance, site_tmpl_result, slice_births_enabled, to_object, to_object_into,
     site_tmpl_born, trap_args_array, trap_descriptor, viewed_buffer,
 };
 use call_effects::site_births::{
@@ -104,7 +104,7 @@ pub(crate) use intrinsic::prototype_calls::{
     object_proto_method_to_object, ARRAY_BOXED_PRIMS,
 };
 use intrinsic::prototype_calls::{opaque_member, undescribed_member};
-pub(crate) use intrinsic::receivers::{native_receiver, never_callable, no_this_value};
+pub(crate) use intrinsic::receivers::{native_receiver, never_callable, no_this_value, primitive_this_prim};
 pub(crate) use intrinsic::writes::intrinsic_miss_on;
 pub use intrinsic::writes::intrinsic_written;
 use intrinsic::writes::{intrinsic_miss, intrinsic_unwritten};
