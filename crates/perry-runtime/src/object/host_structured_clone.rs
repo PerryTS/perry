@@ -317,10 +317,9 @@ pub extern "C" fn perry_host_structured_error_new_v1(name: u64, message: u64, st
     let name_root = scope.root_nanbox_u64(name);
     let message_root = scope.root_nanbox_u64(message);
     let stack_root = scope.root_nanbox_u64(stack);
-    let name_bytes = crate::string::with_string_value_bytes(name_root.get_nanbox_f64(), |b| {
-        b.to_vec()
-    })
-    .unwrap_or_else(|| b"Error".to_vec());
+    let name_bytes =
+        crate::string::with_string_value_bytes(name_root.get_nanbox_f64(), |b| b.to_vec())
+            .unwrap_or_else(|| b"Error".to_vec());
     let kind = crate::error::error_kind_for_name(&name_bytes);
     let err = crate::error::js_error_new_kind_from_value(kind, message_root.get_nanbox_f64());
     let err_root = scope.root_raw_mut_ptr(err);

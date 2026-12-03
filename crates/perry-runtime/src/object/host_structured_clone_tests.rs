@@ -10,7 +10,9 @@ fn string(text: &str) -> u64 {
 }
 
 fn short(text: &str) -> u64 {
-    JSValue::try_short_string(text.as_bytes()).expect("fits inline").bits()
+    JSValue::try_short_string(text.as_bytes())
+        .expect("fits inline")
+        .bits()
 }
 
 fn text(bits: u64) -> String {
