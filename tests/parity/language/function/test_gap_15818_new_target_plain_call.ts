@@ -177,3 +177,18 @@ for (const make of [
         console.log("temporal subclass", (e as Error).constructor.name);
     }
 }
+
+// An async arrow keeps the enclosing new.target across an await.
+const awaited: Promise<string>[] = [];
+function AwaitsK(this: any) {
+    awaited.push((async () => { await null; return "awaits K " + show(new.target); })());
+}
+class AwaitsD {
+    constructor() {
+        awaited.push((async (x: any = new.target) => { await 0; return "awaits D " + show(x) + " " + show(new.target); })());
+    }
+}
+new (AwaitsK as any)();
+new AwaitsD();
+(AwaitsK as any)();
+Promise.all(awaited).then((r) => console.log(r.join(" | ")));
