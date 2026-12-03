@@ -41,6 +41,8 @@ mod byte_store_placement;
 #[cfg(feature = "external-gc")]
 mod external;
 #[cfg(feature = "external-gc")]
+#[cfg(test)]
+pub(crate) use external::test_host::install_test_host;
 pub(crate) use external::{host_note_external_bytes, host_active, host_classify, HostClass, host_owns_payload, host_weak_collections_enabled, host_weak_key_is_valid, host_allocate, host_reallocate, host_collect, host_header, host_liveness, host_array_growth_prepare, host_array_growth_transfer};
 mod json_defer;
 mod policy;

@@ -137,6 +137,8 @@ pub extern "C" fn perry_host_promise_is_internal_callback_v1(bits: u64) -> bool 
         || super::spec_combinators::native_promise_internal_shape(code, captures)
         || super::then::native_promise_internal_shape(code, captures)
         || super::scanners::native_promise_internal_shape(code, captures)
+        || crate::array::async_from_sync_internal_shape(code, captures)
+        || crate::object::global_this::async_generator_internal_shape(code, captures)
 }
 
 /// Resolve the actual method then invoke it with its exact receiver in its realm.

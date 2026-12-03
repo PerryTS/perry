@@ -23,7 +23,7 @@ pub(crate) use boxed_primitives::{
     boxed_string_wrapper_utf16_len,
 };
 #[cfg(feature = "native-host-objects")]
-pub(crate) use boxed_primitives::{native_number_object, native_string_object};
+pub(crate) use boxed_primitives::{native_boolean_object, native_number_object, native_string_object};
 pub use boxed_primitives::{
     js_boxed_bigint_new, js_boxed_boolean_new, js_boxed_number_new, js_boxed_string_new,
     js_boxed_symbol_new,

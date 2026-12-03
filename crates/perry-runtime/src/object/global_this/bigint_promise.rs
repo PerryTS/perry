@@ -784,12 +784,22 @@ pub(crate) extern "C" fn number_parse_int_thunk(
 }
 
 pub(crate) extern "C" fn typed_array_from_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
     source: f64,
     map_fn: f64,
     this_arg: f64,
 ) -> f64 {
+    // In a native-host realm the constructors, the source's iterators and the
+    // mapper are the realm's: a compiled `Uint16Array.from(...)` reaches this
+    // standalone algorithm through the static chain, which reads neither
+    // (a string source read as length 0, a realm closure mapper failed as
+    // "value is not a function"). The realm's own %TypedArray%.from does.
+    #[cfg(feature = "native-host-objects")]
+    if typed_array_from_of_uses_host(this) {
+        return super::host_binary_intrinsics::host_typed_from(closure, this, source, map_fn, this_arg);
+    }
+    let _ = closure;
     // §%TypedArray%.from step 1-2: `C` is the `this` value; if `IsConstructor(C)`
     // is false, throw a TypeError — BEFORE the source is read. Invoked as a plain
     // function (`var from = TA.from; from([])`) the sloppy `this` is `globalThis`
@@ -864,6 +874,14 @@ pub(crate) extern "C" fn typed_array_from_thunk(
         unsafe { crate::typedarray_props::species_result_store(addr, k, m) };
     }
     target
+}
+
+/// `%TypedArray%.from`/`.of` run the realm's algorithm on a native-host
+/// thread: there every constructor (named `Uint16Array` or not), iterator and
+/// callback is the realm's, which the standalone algorithm cannot read.
+#[cfg(feature = "native-host-objects")]
+pub(crate) fn typed_array_from_of_uses_host(_this: crate::closure::JsThis) -> bool {
+    crate::gc::host_active()
 }
 
 /// `%TypedArray%.from`/`.of` step "If IsConstructor(`this`) is false, throw a
@@ -955,10 +973,15 @@ fn typed_array_create_from_values(
 }
 
 pub(crate) extern "C" fn typed_array_of_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if typed_array_from_of_uses_host(this) {
+        return super::host_binary_intrinsics::host_typed_of(closure, this, rest);
+    }
+    let _ = closure;
     let kind_opt = typed_array_constructor_this_kind(this);
     if kind_opt.is_none() {
         require_typed_array_from_of_constructor(this);

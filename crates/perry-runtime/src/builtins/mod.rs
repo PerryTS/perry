@@ -173,7 +173,7 @@ pub use formatting::{
 };
 
 #[cfg(feature = "native-host-objects")]
-pub(crate) use formatting::{native_number_object, native_string_object};
+pub(crate) use formatting::{native_boolean_object, native_number_object, native_string_object};
 #[cfg(test)]
 pub(crate) use formatting::test_boxed_primitive_allocation_count;
 pub(crate) use formatting::{

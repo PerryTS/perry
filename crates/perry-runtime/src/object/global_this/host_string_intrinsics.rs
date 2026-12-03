@@ -15,6 +15,7 @@ use crate::{
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 const STRING: u32 = 25;
+const NUMBER: u32 = 29;
 const STRING_ITERATOR: u32 = 26;
 const METHOD: u32 =
     crate::closure::FN_BUILTIN | crate::closure::FN_STRICT | crate::closure::FN_NON_CONSTRUCTOR;
@@ -82,6 +83,38 @@ pub(crate) fn primitive_prototype(receiver: f64) -> Option<f64> {
     let scope = RuntimeHandleScope::new();
     let _receiver = scope.root_nanbox_f64(receiver);
     Some(current(STRING))
+}
+/// [[Get]] with a Number, Boolean or BigInt primitive base (ECMA-262
+/// GetValue: ToObject's wrapper inherits from the current realm's
+/// Number/Boolean/BigInt prototype, and the primitive stays the receiver).
+/// `(0.5).toString` and `true.valueOf` reached through a generic Get, e.g.
+/// `Math.random().toString(36)`, resolve here.
+pub(crate) fn primitive_value_get(target: f64, key: f64) -> Option<f64> {
+    if !crate::gc::host_active() {
+        return None;
+    }
+    let bits = target.to_bits();
+    let top = bits >> 48;
+    let family = if bits == crate::value::TAG_TRUE || bits == crate::value::TAG_FALSE {
+        super::host_language_intrinsics::BOOLEAN_FAMILY
+    } else if top == 0x7FFA {
+        super::host_language_intrinsics::BIGINT_FAMILY
+    } else if top == 0x7FFE || !(0x7FF9..=0x7FFF).contains(&top) {
+        NUMBER
+    } else {
+        return None;
+    };
+    let scope = RuntimeHandleScope::new();
+    let target = scope.root_nanbox_f64(target);
+    let key = scope.root_nanbox_f64(key);
+    let key =
+        scope.root_nanbox_f64(unsafe { crate::object::js_to_property_key(key.get_nanbox_f64()) });
+    let prototype = scope.root_nanbox_f64(current(family));
+    Some(crate::proxy::js_reflect_get_with_explicit_receiver(
+        prototype.get_nanbox_f64(),
+        key.get_nanbox_f64(),
+        target.get_nanbox_f64(),
+    ))
 }
 /// Complete a primitive Get after own UTF16 indices and length were checked.
 pub(crate) fn primitive_get_with_receiver(target: f64, key: f64, receiver: f64) -> Option<f64> {

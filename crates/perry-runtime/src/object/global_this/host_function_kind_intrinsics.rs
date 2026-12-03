@@ -157,6 +157,17 @@ pub(crate) fn is_method_info(info: &crate::closure::JsFunctionInfo) -> bool {
             .any(|entry| std::ptr::eq(entry, info))
 }
 
+/// The generator prototype methods by code: a realm that installs them
+/// through the ordinary builtin path carries its own infos.
+pub(crate) fn is_method_code(code: *const u8) -> bool {
+    !code.is_null()
+        && (super::generator::async_iterator_self_info().code == code
+            || [false, true]
+                .into_iter()
+                .flat_map(super::generator::generator_method_infos)
+                .any(|entry| entry.code == code))
+}
+
 /// Populate %AsyncFunction.prototype% (kind 0), %GeneratorFunction.prototype%
 /// (kind 1) or %AsyncGeneratorFunction.prototype% (kind 2), allocated by the
 /// host graph, and return its new constructor. `instance_proto` is the
