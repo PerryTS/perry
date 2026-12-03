@@ -4,7 +4,9 @@ use crate::{
     memory::{self, ExtendInto},
     simd,
     value::Float,
-    wasm, TrapCode, V128,
+    wasm,
+    TrapCode,
+    V128,
 };
 use core::{
     array,

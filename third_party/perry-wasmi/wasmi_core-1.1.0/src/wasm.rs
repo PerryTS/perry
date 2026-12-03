@@ -1,7 +1,13 @@
 //! Execution helpers for Wasm or Wasmi instructions.
 
 use crate::{
-    memory, Float, Integer, SignExtendFrom, TrapCode, TruncateSaturateInto, TryTruncateInto,
+    memory,
+    Float,
+    Integer,
+    SignExtendFrom,
+    TrapCode,
+    TruncateSaturateInto,
+    TryTruncateInto,
 };
 use core::ops::Neg;
 

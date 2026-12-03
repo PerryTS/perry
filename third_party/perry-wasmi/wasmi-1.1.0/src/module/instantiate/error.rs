@@ -1,6 +1,12 @@
 use crate::{
     errors::{MemoryError, TableError},
-    Extern, ExternType, FuncType, GlobalType, MemoryType, Table, TableType,
+    Extern,
+    ExternType,
+    FuncType,
+    GlobalType,
+    MemoryType,
+    Table,
+    TableType,
 };
 use core::{
     error::Error,

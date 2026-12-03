@@ -9,7 +9,12 @@
 use super::FuncIdx;
 use crate::{
     core::{wasm, UntypedVal},
-    ExternRef, Func, Ref, Val, F32, F64,
+    ExternRef,
+    Func,
+    Ref,
+    Val,
+    F32,
+    F64,
 };
 use alloc::{boxed::Box, vec::Vec};
 use core::{fmt, mem};

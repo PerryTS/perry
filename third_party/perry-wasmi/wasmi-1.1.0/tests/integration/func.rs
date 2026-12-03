@@ -4,7 +4,11 @@ use assert_matches::assert_matches;
 use core::slice;
 use wasmi::{
     errors::{ErrorKind, FuncError},
-    Engine, Func, FuncType, Store, Val,
+    Engine,
+    Func,
+    FuncType,
+    Store,
+    Val,
 };
 use wasmi_core::{ValType, F32, F64};
 

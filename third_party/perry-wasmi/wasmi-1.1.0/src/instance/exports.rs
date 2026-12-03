@@ -1,6 +1,14 @@
 use crate::{
-    collections::map::Iter as MapIter, AsContext, Func, FuncType, Global, GlobalType, Memory,
-    MemoryType, Table, TableType,
+    collections::map::Iter as MapIter,
+    AsContext,
+    Func,
+    FuncType,
+    Global,
+    GlobalType,
+    Memory,
+    MemoryType,
+    Table,
+    TableType,
 };
 use alloc::boxed::Box;
 use core::iter::FusedIterator;

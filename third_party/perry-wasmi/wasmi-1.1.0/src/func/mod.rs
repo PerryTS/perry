@@ -17,7 +17,11 @@ pub use self::{
 };
 use super::{
     engine::{DedupFuncType, EngineFunc},
-    AsContext, AsContextMut, Instance, StoreContext, Stored,
+    AsContext,
+    AsContextMut,
+    Instance,
+    StoreContext,
+    Stored,
 };
 use crate::{collections::arena::ArenaIndex, engine::ResumableCall, Engine, Error, Val};
 use alloc::{boxed::Box, sync::Arc};
@@ -247,24 +251,14 @@ impl<T> HostFuncTrampolineEntity<T> {
             func(caller, params, results)?;
             Ok(func_results.encode_results_from_slice(results).unwrap())
         });
-        Self {
-            ty,
-            trampoline,
-            #[cfg(feature = "perry-native-trace")]
-            perry_host_context: None,
-        }
+        Self { ty, trampoline, #[cfg(feature = "perry-native-trace")] perry_host_context: None }
     }
 
     /// Creates a new host function trampoline from the given statically typed closure.
     pub fn wrap<Params, Results>(func: impl IntoFunc<T, Params, Results>) -> Self {
         let (ty, trampoline) = func.into_func();
         // let ty = engine.alloc_func_type(signature);
-        Self {
-            ty,
-            trampoline,
-            #[cfg(feature = "perry-native-trace")]
-            perry_host_context: None,
-        }
+        Self { ty, trampoline, #[cfg(feature = "perry-native-trace")] perry_host_context: None }
     }
 
     /// Returns the [`FuncType`] of the host function.
@@ -309,9 +303,7 @@ impl<T> TrampolineEntity<T> {
     }
 
     #[cfg(feature = "perry-native-memory")]
-    pub(crate) fn perry_reclaim_unreachable(&mut self) {
-        self.closure = None;
-    }
+    pub(crate) fn perry_reclaim_unreachable(&mut self) { self.closure = None; }
 
     /// Calls the host function trampoline with the given inputs.
     ///
@@ -324,13 +316,9 @@ impl<T> TrampolineEntity<T> {
     ) -> Result<FuncFinished, Error> {
         let caller = <Caller<T>>::new(&mut ctx, instance);
         #[cfg(not(feature = "perry-native-memory"))]
-        {
-            (self.closure)(caller, params)
-        }
+        { (self.closure)(caller, params) }
         #[cfg(feature = "perry-native-memory")]
-        {
-            (self.closure.as_ref().expect("retired native trampoline"))(caller, params)
-        }
+        { (self.closure.as_ref().expect("retired native trampoline"))(caller, params) }
     }
 }
 
@@ -354,10 +342,7 @@ impl Func {
     /// Resource or retain it temporarily in an active-call custody frame.
     #[cfg(feature = "perry-native-trace")]
     pub fn set_perry_host_context(&self, mut ctx: impl AsContextMut, context: u64) -> bool {
-        ctx.as_context_mut()
-            .store
-            .inner
-            .set_perry_host_context(self, context)
+        ctx.as_context_mut().store.inner.set_perry_host_context(self, context)
     }
 
     /// Creates a new Wasm or host function reference.

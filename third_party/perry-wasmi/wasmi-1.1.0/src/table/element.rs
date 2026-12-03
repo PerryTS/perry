@@ -3,7 +3,10 @@ use crate::{
     core::{CoreElementSegment, UntypedVal},
     module,
     store::Stored,
-    AsContext, AsContextMut, Func, Global,
+    AsContext,
+    AsContextMut,
+    Func,
+    Global,
 };
 use alloc::boxed::Box;
 
