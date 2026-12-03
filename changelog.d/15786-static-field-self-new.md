@@ -1,0 +1,1 @@
+A class declared inside a function or CommonJS module whose static field initializer constructs the class itself (`static mk = () => new Y(1)`) no longer crashes the compiler with "shared emitted closure capture layout changed".

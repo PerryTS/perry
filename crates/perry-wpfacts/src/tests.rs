@@ -1927,3 +1927,4 @@ mod symkey1;
 #[cfg(feature = "native-frontend-host")]
 mod native_language_apply;
 mod native_stdin_handle;
+mod static_field_self_new;
