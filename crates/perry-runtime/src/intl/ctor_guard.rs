@@ -10,13 +10,28 @@ use crate::value::JSValue;
 const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
 const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 
+/// `new.target` of the activation of the constructor `closure` that is just
+/// starting: `undefined` for a plain `[[Call]]`. A constructor reads it first,
+/// before it runs user code, and once: the answer is spent by the read.
+///
+/// The runtime's `new.target` cell is the innermost construction's, so a plain
+/// call made inside another constructor's body (`Intl.DateTimeFormat()`,
+/// `Intl.Collator.call(this)`) reads that constructor there.
+pub(super) fn own_new_target(closure: *const ClosureHeader) -> f64 {
+    if crate::object::take_construct_callee(closure) {
+        crate::object::js_new_target_get()
+    } else {
+        f64::from_bits(crate::value::TAG_UNDEFINED)
+    }
+}
+
 /// `GetPrototypeFromConstructor(new.target, "%<Ctor>Prototype%")`: a
 /// `Reflect.construct(Intl.X, args, CustomCtor)` call should install
 /// `CustomCtor.prototype` on the result (test262 `ctor-custom-prototype.js`),
 /// falling back to the invoked closure's own `"prototype"` when `new.target`
-/// is absent (a bare `new Intl.X()`) or its `prototype` isn't an object.
-pub(super) fn constructor_target_prototype(closure: *const ClosureHeader) -> f64 {
-    let new_target = crate::object::js_new_target_get();
+/// is absent (a plain call) or its `prototype` isn't an object. `new_target`
+/// is the activation's [`own_new_target`].
+pub(super) fn constructor_target_prototype(closure: *const ClosureHeader, new_target: f64) -> f64 {
     let bits = new_target.to_bits();
     if (bits & !POINTER_MASK) == POINTER_TAG {
         let raw = (bits & POINTER_MASK) as usize;
@@ -34,8 +49,9 @@ pub(super) fn constructor_target_prototype(closure: *const ClosureHeader) -> f64
 /// `Intl.<X>` is `[[Construct]]`-only per ECMA-402 (unlike the legacy
 /// factory-pattern `NumberFormat`/`DateTimeFormat`/`Collator`): a bare call
 /// or `.call(obj)` must throw a `TypeError` rather than silently `new`-ing.
-pub(super) fn require_new_target(name: &str) {
-    if crate::object::js_new_target_get().to_bits() == crate::value::TAG_UNDEFINED {
+/// `new_target` is the activation's [`own_new_target`].
+pub(super) fn require_new_target(name: &str, new_target: f64) {
+    if new_target.to_bits() == crate::value::TAG_UNDEFINED {
         super::throw_type_error(&format!("Constructor Intl.{name} requires 'new'"));
     }
 }
@@ -115,10 +131,11 @@ pub(super) fn chain_legacy_constructed(
     closure: *const ClosureHeader,
     this_value: f64,
     instance: f64,
+    new_target: f64,
 ) -> Option<f64> {
     // Only the legacy path: a `new`-invocation (new.target present) always
     // returns the fresh instance.
-    if crate::object::js_new_target_get().to_bits() != crate::value::TAG_UNDEFINED {
+    if new_target.to_bits() != crate::value::TAG_UNDEFINED {
         return None;
     }
     let this_bits = this_value.to_bits();

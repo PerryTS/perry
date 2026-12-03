@@ -924,13 +924,10 @@ pub(super) extern "C" fn constructor_thunk(
     rest: f64,
 ) -> f64 {
     // `Intl.DurationFormat` is `[[Construct]]`-only: a bare call is a TypeError.
-    if crate::object::js_new_target_get().to_bits() == crate::value::TAG_UNDEFINED {
-        throw_type_error("Constructor Intl.DurationFormat requires 'new'");
-    }
-    super::make_instance(
-        closure,
+    super::constructor_thunks::construct_only_instance(
+        "DurationFormat",
         super::KIND_DURATION_FORMAT,
-        super::rest_arg(rest, 0),
-        super::rest_arg(rest, 1),
+        closure,
+        rest,
     )
 }

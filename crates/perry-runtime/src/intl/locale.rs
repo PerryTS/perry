@@ -706,7 +706,11 @@ pub(super) extern "C" fn locale_constructor_thunk(
     _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
-    super::require_new_target("Locale");
+    let new_target = super::own_new_target(closure);
+    super::require_new_target("Locale", new_target);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let closure_handle = scope.root_raw_const_ptr(closure);
+    let new_target = scope.root_nanbox_f64(new_target);
     let tag_value = super::rest_arg(rest, 0);
     let options_value = super::rest_arg(rest, 1);
     let tag_js = JSValue::from_bits(tag_value.to_bits());
@@ -756,7 +760,9 @@ pub(super) extern "C" fn locale_constructor_thunk(
         canonicalize_aliases(&mut parsed);
     }
 
-    let proto = super::constructor_target_prototype(closure);
+    let proto = closure_handle.with_const_ptr(|closure| {
+        super::constructor_target_prototype(closure, new_target.get_nanbox_f64())
+    });
     make_locale_instance(proto.to_bits(), &parsed)
 }
 
