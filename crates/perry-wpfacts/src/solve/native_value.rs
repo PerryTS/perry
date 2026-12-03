@@ -40,6 +40,21 @@ impl Model {
         let TokKind::BuiltinFn(Native::Member { identity, .. }) = self.toks[t as usize] else {
             return false;
         };
+        // `node:module.Module.prototype.require` on any receiver
+        // (`builtins::module_instance_require`).
+        if identity == builtins::MODULE_INSTANCE_REQUIRE {
+            if self.bind_done.insert((call, t, this_tok.unwrap_or(NO_CTX))) {
+                self.diagnostic_callee(call, t);
+                let recv = self.node_l("module-require-this");
+                match (this_tok, &self.calls[call as usize].this) {
+                    (Some(r), _) | (None, &ThisArg::Tok(r)) => self.add_tok(recv, r),
+                    (None, &ThisArg::Node(n)) => self.edge(n, recv),
+                    (None, ThisArg::Undef) => {}
+                }
+                self.with_native(call, |m, c| builtins::module_instance_require(m, c, recv));
+            }
+            return true;
+        }
         // The Worker global's own native (`builtins::worker_global_call`),
         // whatever `this`.
         if let Some(n) = identity.strip_prefix(builtins::WORKER_GLOBAL_PREFIX) {

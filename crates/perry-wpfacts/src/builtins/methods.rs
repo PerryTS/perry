@@ -85,6 +85,25 @@ pub fn tok_store(m: &mut Model, t: Tok, _key: Key, src: NodeId) {
             }
         }
     }
+    // RTOBJ25 S3: a realm-born object the runtime reads no member of on its
+    // own (`members::runtime_unread_birth`, derived from the runtime's holds
+    // of it: `node:module.Module.prototype`, whose `require` next.js's
+    // require-hook.js replaces). A named store there is the program's write
+    // of that object (the field above, which program reads see, ECMA-262
+    // 10.1.8.1), no E20 sink. Not `__proto__` (its [[SetPrototypeOf]]), not
+    // a computed key, not where code the analysis does not see runs.
+    if !m.foreign_code() {
+        // `NativeProto(X)` is `X.prototype` (`members::realm_born`).
+        if let (TokKind::NativeProto(name, _), Key::Named(a)) = (&m.toks[t as usize], _key) {
+            let proto = format!("{name}.prototype");
+            if m.atoms[a as usize] != "__proto__"
+                && super::members::realm_born(&proto).is_some()
+                && super::members::runtime_unread_birth(&proto)
+            {
+                return;
+            }
+        }
+    }
     match m.toks[t as usize] {
         // Object.prototype members are reachable from every object the
         // runtime handles: unknown code may call them with any receiver.

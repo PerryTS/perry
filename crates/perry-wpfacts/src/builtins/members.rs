@@ -1932,3 +1932,27 @@ fn a_realm_born_object_reads_exactly_its_declared_chain() {
         assert!(realm_born(what).is_none(), "{what}");
     }
 }
+
+/// RTOBJ25 S3: does perry-runtime read no member of the realm-born object
+/// `name` on its own? Derived by the realm table from the runtime's holds of
+/// that object (`RUNTIME_UNREAD_BIRTHS`, perry-runtime-manifest
+/// `realm_birth_holds`: its birth's slots and results, walked to every place
+/// they go), never written down. A birth the walk lists may also be the
+/// `prototype` static of a container `X` (`X.prototype`): the runtime reads
+/// that static on its own only where this model says a realm static is read
+/// (`realm_read_statics` of a namespace `X`; no static of a native function
+/// that is not one, the store rule of `Model::store` for builtin functions).
+pub(crate) fn runtime_unread_birth(name: &str) -> bool {
+    let Some(&(_, containers)) = perry_realm_table::RUNTIME_UNREAD_BIRTHS.iter().find(|(n, _)| *n == name) else {
+        return false;
+    };
+    containers.iter().all(|c| {
+        let Some(x) = c.strip_suffix(".prototype") else {
+            return false;
+        };
+        match super::ns_by_name(x) {
+            Some(ns) => ns_statics(ns).members.is_some() && !realm_read_statics(ns).contains(&"prototype"),
+            None => true,
+        }
+    })
+}
