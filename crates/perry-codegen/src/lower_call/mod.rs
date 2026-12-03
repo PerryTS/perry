@@ -447,6 +447,27 @@ pub(crate) struct RestBundle {
     pub mark_arguments_object: bool,
 }
 
+/// The fixed-parameter count and bundles for a callee with a trailing `...rest`.
+/// When the synthesized `arguments` slot follows that rest (`rest_and_arguments`),
+/// it takes a second bundle over every argument, as `func_ref.rs` does.
+pub(crate) fn rest_param_bundles(
+    declared_count: usize,
+    rest_and_arguments: bool,
+) -> (usize, Vec<RestBundle>) {
+    let fixed_count = declared_count.saturating_sub(if rest_and_arguments { 2 } else { 1 });
+    let mut bundles = vec![RestBundle {
+        from: fixed_count,
+        mark_arguments_object: false,
+    }];
+    if rest_and_arguments {
+        bundles.push(RestBundle {
+            from: 0,
+            mark_arguments_object: false,
+        });
+    }
+    (fixed_count, bundles)
+}
+
 /// #7154: lower a rest/`arguments` call's argument list with every value
 /// protected across the array construction that follows it.
 ///

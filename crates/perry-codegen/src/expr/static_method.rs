@@ -735,16 +735,22 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     } else {
                         ctx.imported_func_has_rest.contains(method_name)
                     };
+                    let rest_and_arguments = if scoped_declared_count.is_some() {
+                        ctx.imported_func_rest_and_arguments
+                            .contains(&scoped_func_key)
+                    } else {
+                        ctx.imported_func_rest_and_arguments.contains(method_name)
+                    };
                     if has_rest {
-                        let fixed_count = declared_count.saturating_sub(1);
+                        let (fixed_count, bundles) = crate::lower_call::rest_param_bundles(
+                            declared_count,
+                            rest_and_arguments,
+                        );
                         let (lowered, guard) = crate::lower_call::lower_rest_call_args_rooted(
                             ctx,
                             args,
                             fixed_count,
-                            &[crate::lower_call::RestBundle {
-                                from: fixed_count,
-                                mark_arguments_object: false,
-                            }],
+                            &bundles,
                         )?;
                         let arg_kinds: Vec<crate::types::LlvmType> =
                             std::iter::repeat_n(DOUBLE, lowered.len()).collect();
