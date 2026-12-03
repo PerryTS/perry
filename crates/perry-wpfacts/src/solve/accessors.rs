@@ -404,6 +404,51 @@ impl Model {
     /// groups raise node, as a program accessors does (`group_bind`).
     fn group_call(&mut self, holder: Tok, key: Key, f: Tok, setter: bool) {
         let g = self.acc_groups[&(holder, key)].clone();
+        if self.finite_fallback {
+            // One call per (value, setter), not per group x value (DESIGN
+            // WIDEN24 section 2, residual obligations: accessor groups):
+            // each group's receivers and stored values flow into it, its
+            // result and throws into each group's. A join of the per-group
+            // calls (sound); a value hung off one group calls as before.
+            let (recv, arg, ret, region) = match self.fallback_group_calls.get(&(f, setter)) {
+                Some(&v) => v,
+                None => {
+                    let recv = self.node_l("acc-call-this");
+                    let arg = self.node_l("acc-call-arg");
+                    let ret = self.node_l(if setter { "acc-call-setret" } else { "acc-call-ret" });
+                    let region = self.node_l("acc-call-raise");
+                    let call = self.calls.len() as CallId;
+                    self.calls.push(CallSite {
+                        ordered_spreads: Vec::new(),
+                        first_arg_fixed: false,
+                        spread_pos: None,
+                        this: ThisArg::Node(recv),
+                        args: if setter { vec![arg] } else { vec![] },
+                        spread: vec![],
+                        ret,
+                        site: 0,
+                        region,
+                        fwd_of: None,
+                    });
+                    self.why_mint(call, None, u32::MAX);
+                    self.rel(|| format!("accessorcall {call} {holder} {f} {}", setter as u8));
+                    self.cons(recv, Cons::NativeThis { call, f });
+                    let v = (recv, arg, ret, region);
+                    self.fallback_group_calls.insert((f, setter), v);
+                    v
+                }
+            };
+            if setter {
+                self.edge(g.st, recv);
+                self.edge(g.sp, arg);
+                self.edge(region, g.rs);
+            } else {
+                self.edge(g.gt, recv);
+                self.edge(ret, g.ar);
+                self.edge(region, g.rg);
+            }
+            return;
+        }
         let ret = self.node_l(if setter {
             "acc-call-setret"
         } else {

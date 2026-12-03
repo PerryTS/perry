@@ -699,7 +699,7 @@ impl<'a> Gen<'a> {
     }
 
     pub fn new(modules: Vec<(&'a str, &'a Module)>, relations: bool, explain: bool) -> Self {
-        Self::new_observed(modules, relations, explain, false)
+        Self::new_observed(modules, relations, explain, false, false)
     }
 
     pub(crate) fn new_observed(
@@ -707,8 +707,11 @@ impl<'a> Gen<'a> {
         relations: bool,
         explain: bool,
         birth_census: bool,
+        finite_fallback: bool,
     ) -> Self {
         let mut m = Model::default();
+        m.finite_fallback = finite_fallback;
+        m.widened = finite_fallback;
         m.cur_fn = NO_FN;
         m.explain = explain;
         if crate::hold_ledger::on() {

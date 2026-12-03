@@ -258,6 +258,9 @@ impl Model {
         vc: u32,
         nodes: &[NodeId],
     ) -> Tok {
+        // One lexical environment per closure definition in the finite
+        // solve. The bidirectional capture edges below join all makers.
+        let (key, lay, vc) = if self.finite_fallback { (0, LAY_NONE, NO_VC) } else { (key, lay, vc) };
         let ctx = match self.sum.ctx_of.get(&(g, key, vc)) {
             Some(&c) => c,
             None => {

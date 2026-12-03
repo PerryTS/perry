@@ -165,6 +165,9 @@ impl Model {
         if atoms.is_empty() {
             return STRS_NONE;
         }
+        if self.finite_fallback && atoms.len() > 1 {
+            return STRS_ALL;
+        }
         if atoms.len() > STRS_K {
             return STRS_TOP;
         }
@@ -246,6 +249,12 @@ impl Model {
         }
         if a == STRS_NONE {
             return b;
+        }
+        // Singleton source spellings survive copying between slots. Joining
+        // distinct entries loses the spelling. The unrestricted element
+        // covers every name any represented string can supply.
+        if self.finite_fallback {
+            return if a & !STRS_RUN == b & !STRS_RUN { a | b } else { STRS_ALL };
         }
         if strs_unrestricted(a) || strs_unrestricted(b) {
             let other = if strs_unrestricted(a) { b } else { a };
@@ -565,6 +574,9 @@ impl Model {
     /// keeps its infix entries (`infix_strs`); any other receiver gives any
     /// string.
     pub(crate) fn case_map_strs(&mut self, n: NodeId, upper: bool) -> StrSet {
+        if self.finite_fallback {
+            return STRS_ALL;
+        }
         let node = &self.nodes[n as usize];
         let (p, bare, s) = (node.prim, node.pts.is_empty(), node.strs);
         if p == prim::STR && bare && s >= STRS_SET0 {
@@ -860,6 +872,13 @@ impl Model {
     /// `.1`: the result used a text that holds only while no unknown code
     /// exists (rule M8's builtin-function form, `excl_parts`).
     pub(crate) fn plus_strs(&mut self, l: NodeId, r: NodeId) -> (StrSet, bool) {
+        if self.finite_fallback {
+            let empty = [l, r].into_iter().any(|n| {
+                let v = &self.nodes[n as usize];
+                v.prim == 0 && v.pts.is_empty()
+            });
+            return (if empty { STRS_NONE } else { STRS_ALL }, false);
+        }
         if let Some(s) = self.plus_const(l, r) {
             return (s, false);
         }
@@ -1312,7 +1331,7 @@ impl Model {
         if empty(self, repl) {
             return None;
         }
-        if self.unseen_builtin_writer() {
+        if self.finite_fallback || self.unseen_builtin_writer() {
             return Some(STRS_TOP);
         }
         let lit = match self.toks[t as usize] {
@@ -1529,6 +1548,9 @@ impl Model {
         {
             return None;
         }
+        if self.finite_fallback {
+            return Some(STRS_ALL);
+        }
         // Step 1 RequireObjectCoercible: an undefined or null receiver
         // throws, it gives no result.
         let one = |m: &Self, n: NodeId, but: u16| {
@@ -1703,7 +1725,8 @@ impl Model {
     /// `undefined` end is the length), clamped to `[0, len]`, the smaller
     /// one first; the result for every receiver constant and every pair of
     /// clamped operands (each operand's interval enumerated after the
-    /// clamp, so at most len + 1 values: finite with no bound of its own).
+    /// clamp, so at most len + 1 values: finite with no bound of its own;
+    /// the interned bytes are charged as work).
     /// RequireObjectCoercible: a nullish receiver gives no result. Any
     /// String when an operand is not constants / a bounded integer.
     pub(crate) fn str_substring(&mut self, dst: NodeId, recv: NodeId, start: NodeId, end: NodeId) {
@@ -1714,6 +1737,10 @@ impl Model {
         let (Some(a), Some(b)) = (self.int_operand(start), self.int_operand(end)) else {
             return;
         };
+        if self.finite_fallback {
+            self.add_s(dst, &[], prim::STR, STRS_ALL);
+            return;
+        }
         let cands = |(iv, undef): (crate::model::Iv, bool), dflt: i64, len: i64| {
             let mut v = Vec::new();
             if undef {
@@ -1732,8 +1759,17 @@ impl Model {
                 let mut top = false;
                 for s in &r {
                     let len = s.len() as i64;
+                    let ys = cands(b, len, len);
                     for &x in &cands(a, 0, len) {
-                        for &y in &cands(b, len, len) {
+                        // The enumeration interns one string per pair: its
+                        // bytes are solve work, so a receiver too long for
+                        // the precise solve meets the work bound here (the
+                        // switch to the finite fallback, DESIGN WIDEN24 §2).
+                        self.charge_work(ys.iter().map(|&y| (x - y).unsigned_abs() + 1).sum());
+                        if self.past_work_bound() {
+                            return;
+                        }
+                        for &y in &ys {
                             let (f, t) = (x.min(y) as usize, x.max(y) as usize);
                             match self.str_const_atom(&s[f..t]) {
                                 Some(c) => out.push(c),

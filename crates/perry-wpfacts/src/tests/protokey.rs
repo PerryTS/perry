@@ -56,6 +56,16 @@ fn protokey_unknown_key_skips_prototype() {
     assert!(!holds_prototype("const k = String(Date.now()); h.f = (any_a[k]).zqm;"));
 }
 
+/// A regex capture from argv is an unknown string at this read. Running
+/// with argv[2] equal to "prototype" violates P-PROTOKEY: the concrete
+/// read then reaches A.prototype even though the premise excludes it.
+#[test]
+fn protokey_argv_capture_assumes_prototype_excluded() {
+    assert!(!holds_prototype(
+        "const k = /^(.+)$/.exec(process.argv[2])![1]; h.f = any_a[k].zqm;"
+    ));
+}
+
 /// (b) The named forms read it.
 #[test]
 fn protokey_named_forms_read_prototype() {

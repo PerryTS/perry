@@ -773,7 +773,9 @@ fn bounds_hold_during_generation() {
     }
     let full = facts(&src);
     assert!(!full.stats.aborted);
-    // A node bound (max_pts / 8) far below what generation creates.
+    // A node bound (max_pts / 8) far below what generation creates: the
+    // precise generation stops at it and the finite fallback (no size bound)
+    // solves the program instead; it does not abort.
     let bounded = facts_with(
         &src,
         FactsConfig {
@@ -781,14 +783,8 @@ fn bounds_hold_during_generation() {
             ..Default::default()
         },
     );
-    assert!(bounded.stats.aborted);
-    assert!(bounded.templates.is_empty() && bounded.sites.is_empty());
-    assert!(
-        bounded.stats.nodes * 2 < full.stats.nodes,
-        "generation went on past the bound: {} of {} nodes",
-        bounded.stats.nodes,
-        full.stats.nodes
-    );
+    assert!(!bounded.stats.aborted && bounded.stats.widened);
+    assert!(!bounded.templates.is_empty() && !bounded.sites.is_empty());
 }
 
 /// Re-binding a bound function (`f = f.bind(x)` in a loop) and calling or

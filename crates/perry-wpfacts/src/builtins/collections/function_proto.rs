@@ -55,7 +55,14 @@ pub(in crate::builtins) fn bound_into_result(m: &mut Model, t: Tok, call: CallId
     // carries its caller's values.
     let rebind = matches!(m.toks[t as usize], TokKind::Bound(_));
     let root = crate::builtins::bound_root(m, t);
-    let key = (m.birth_ctx(call), root, rebind, c.args.len().saturating_sub(1), !c.spread.is_empty());
+    // In the finite fallback one bound value per root target joins every
+    // bind site's (DESIGN WIDEN24 section 2, key 5): bound tokens are at
+    // most |Func| x 2 x (A + 1) x 2, not the origins times the roots
+    // reaching them. Its parts are nodes every maker copies into, so the
+    // join is the union of the per-site values (sound); a bind site with
+    // one root still calls that one target.
+    let ctx = if m.finite_fallback { crate::model::NO_CTX } else { m.birth_ctx(call) };
+    let key = (ctx, root, rebind, c.args.len().saturating_sub(1), !c.spread.is_empty());
     let b = match m.bound_index.get(&key) {
         Some(&b) => b,
         None => {

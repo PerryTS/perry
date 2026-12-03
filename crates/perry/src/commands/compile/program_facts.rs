@@ -14,10 +14,13 @@
 //!   against them;
 //! - `PERRY_FACTS_REPORT=1` prints the pass statistics and wall time;
 //! - `PERRY_FACTS_MAX_WORK` (default `DEFAULT_MAX_WORK`): a deterministic
-//!   work bound on the solve (token propagations); past it the solve stops
-//!   and the program gets no facts at all (the sound fallback). 0 = none;
-//! - `PERRY_FACTS_BUDGET_SECS` (default off): an optional wall-clock bound
-//!   with the same fallback (machine-dependent, so never the default);
+//!   work bound on the precise solve (token propagations); past it the
+//!   program is solved in the finite fallback domain instead. 0 = none;
+//! - `PERRY_FACTS_MAX_PTS` (default 256M): the same switch on points-to
+//!   entries (and nodes = entries / 8) of the precise solve;
+//! - `PERRY_FACTS_BUDGET_SECS` (default off): an optional wall-clock bound;
+//!   past it the program gets no facts (machine-dependent, so never the
+//!   default);
 //! - `PERRY_FACTS_PROFILE=1`: per-constraint-kind solve profile in the dump;
 //! - `PERRY_FACTS_EXPLAIN=1`: diagnostics — each ⊤ site verdict names
 //!   where ⊤ first entered (the precision report groups by it);
@@ -315,12 +318,14 @@ pub(crate) fn run(
         sabotage: std::env::var("PERRY_FACTS_SABOTAGE")
             .ok()
             .filter(|s| !s.is_empty()),
-        // Past either bound the program simply gets no facts (sound).
+        // Past the wall budget the program gets no facts (sound).
         budget_secs: env_count("PERRY_FACTS_BUDGET_SECS").filter(|&s| s != 0),
         max_work: Some(env_count("PERRY_FACTS_MAX_WORK").unwrap_or(DEFAULT_MAX_WORK)),
         profile: std::env::var("PERRY_FACTS_PROFILE").is_ok_and(|v| v == "1"),
-        // Points-to entries bound (memory); past it the program gets no facts.
-        max_pts: Some(env_count("PERRY_FACTS_MAX_PTS").unwrap_or(2_000_000_000)),
+        // Points-to entries bound (memory) of the precise solve.
+        // 256M entries (32M nodes): past it the precise solve does not fit a
+        // 40 GB build host; the finite fallback takes over (WIDEN24).
+        max_pts: Some(env_count("PERRY_FACTS_MAX_PTS").unwrap_or(256_000_000)),
         export_sources,
         explain: std::env::var("PERRY_FACTS_EXPLAIN").is_ok_and(|v| v == "1")
             || perry_codegen::fallback_diag::enabled(),

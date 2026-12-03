@@ -133,27 +133,30 @@ fn widened_verdicts_are_a_subset_of_the_full_solve() {
     }
 }
 
-/// The widened solve is bounded too: past 1000 times the bound it stops
-/// and claims nothing, and says why.
+/// A low work bound restarts from the same program in the fallback
+/// domain. A second receiver invalidates the first program's mono proof.
 #[test]
-fn widened_solve_stops_at_its_own_bound_and_claims_nothing() {
-    let src = program(6);
-    let full = run(&src, 0);
-    assert!(
-        full.stats.work > 1000,
-        "fixture too cheap: work {}",
-        full.stats.work
-    );
-    let stop = run(&src, 1);
-    assert!(
-        stop.stats.widened && stop.stats.widened_stop && stop.stats.aborted,
-        "work {}",
-        stop.stats.work
-    );
-    assert!(stop
-        .sites
-        .iter()
-        .all(|s| matches!(s.verdict, Verdict::No(_))));
+fn fallback_proves_independent_method_and_observes_second_receiver() {
+    for (mutation, expected) in [("", 1), ("if (Date.now()) x = new B();", 2)] {
+        let src = format!(
+            "class A {{ m() {{ return 1; }} }} class B {{ m() {{ return 2; }} }}
+             let x: any = new A(); {mutation} console.log(x.m());"
+        );
+        let full = run(&src, 0);
+        let cut = run(&src, 1);
+        assert!(cut.stats.widened && !cut.stats.aborted && !cut.stats.widened_stop);
+        let method = |pf: &ProgramFacts| pf.sites.iter()
+            .find(|s| s.key == "m" && s.is_call).expect("method site").clone();
+        let f = method(&full);
+        let c = method(&cut);
+        assert_eq!(f.targets.len(), expected, "full {mutation}");
+        assert_eq!(c.targets, f.targets);
+        assert_eq!(c.target_fns, f.target_fns);
+        assert_eq!(c.verdict, f.verdict);
+        assert_eq!(c.holder_class, f.holder_class);
+        assert_eq!(c.closed_methods, f.closed_methods);
+        assert_eq!(matches!(c.verdict, Verdict::T0Mono), expected == 1);
+    }
 }
 
 fn bound_marker(source: &str, expected: Verdict) {
@@ -223,4 +226,66 @@ fn ordered_moved_argument_keeps_callback_dormant() {
     let facts = run(include_str!("ordered-activation-moved.js"), 0);
     assert!(!facts.stats.aborted);
     assert!(!facts.sites.iter().any(|s| s.key == "marker" && s.is_call));
+}
+fn check_marker_pair(src: &str, expected: Option<(u32, &str)>) {
+    for bound in [0, 1] {
+        let facts = run(src, bound);
+        assert!(!facts.stats.aborted);
+        assert_eq!(facts.stats.widened, bound == 1);
+        let marker = facts.sites.iter().find(|s| s.key == "marker" && s.is_call);
+        match expected {
+            Some((offset, target)) => {
+                let site = marker.expect("reachable marker");
+                assert_eq!(site.byte_offset, offset);
+                assert_eq!(site.verdict, Verdict::T0Mono);
+                assert_eq!(site.targets.as_slice(), [target]);
+                assert_eq!(site.target_fns.len(), 1);
+            }
+            // The precise solve proves the body dead: no site. The fallback
+            // joins the boxes and may run the body; a site it publishes there
+            // is never executed, and must still name the one method it can call.
+            None if bound == 0 => assert!(marker.is_none(), "bound {bound}: {:?}", marker.map(|s| (&s.targets, s.byte_offset))),
+            None => if let Some(site) = marker {
+                assert_eq!(site.verdict, Verdict::T0Mono);
+                assert_eq!(site.targets.len(), 1);
+                assert_eq!(site.target_fns.len(), 1);
+            },
+        }
+    }
+}
+
+#[test]
+fn compare_dormant() { check_marker_pair(include_str!("dormant.js"), None); }
+#[test]
+fn compare_positive() { check_marker_pair(include_str!("positive.js"), Some((101, "t.ts:OnlyInDormant::marker#3"))); }
+#[test]
+fn compare_dispatch() { check_marker_pair(include_str!("dispatch.js"), Some((112, "t.ts:Only::marker#2"))); }
+#[test]
+fn compare_ordered_activation() { check_marker_pair(include_str!("ordered-activation.js"), Some((114, "t.ts:Only::marker#4"))); }
+#[test]
+fn compare_ordered_activation_fixed() { check_marker_pair(include_str!("ordered-activation-fixed.js"), Some((114, "t.ts:Only::marker#4"))); }
+#[test]
+fn compare_ordered_activation_moved() { check_marker_pair(include_str!("ordered-activation-moved.js"), None); }
+
+/// WIDEN22's recurrent arity: each round binds one more captured argument
+/// (`y = y(F, F)` with `y` bound to `bind`). The fallback keys made calls and
+/// bound values by a capped argument count, so the solve reaches its fixpoint.
+#[test]
+fn fallback_rebind_arity_is_finite() {
+    let facts = run(include_str!("rebind-arity.js"), 1);
+    assert!(!facts.stats.aborted);
+    assert!(facts.stats.widened);
+}
+
+/// A precise solve past its node / points-to bound continues in the finite
+/// fallback (no program without facts): the reachable marker is still proven.
+#[test]
+fn size_bound_selects_the_fallback() {
+    let mut cfg = FactsConfig::default();
+    cfg.max_pts = Some(8);
+    let facts = facts_with(include_str!("positive.js"), cfg);
+    assert!(!facts.stats.aborted);
+    assert!(facts.stats.widened);
+    let site = facts.sites.iter().find(|s| s.key == "marker" && s.is_call).expect("marker");
+    assert_eq!(site.verdict, Verdict::T0Mono);
 }
