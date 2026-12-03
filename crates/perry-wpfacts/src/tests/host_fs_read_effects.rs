@@ -143,3 +143,71 @@ fn nullish_receiver_result_may_be_a_number() {
         );
     }
 }
+
+/// skelpo `src/main.ts:32`: the result of `fs.readFileSync(p, "utf8")` was
+/// ⊤ (node:fs.readFileSync had no declared effects). The runtime declares
+/// them at `js_fs_read_file_dispatch`: a string for an encoding, a Buffer
+/// otherwise, and no call into program code.
+#[test]
+fn read_file_sync_result_is_declared() {
+    let pf = facts(
+        r#"
+        import * as fs from "fs";
+        function h1(v: any) { return v.q1; }
+        function h2(v: any) { return v.q2; }
+        function h3(v: any) { return v.q3; }
+        const lines = fs.readFileSync(".env", "utf8").split("\n");
+        console.log(h1(lines));
+        console.log(h2(fs.readFileSync(".env")));
+        console.log(h3(fs.readFileSync(".env", { encoding: "utf8", flag: "r" })));
+    "#,
+    );
+    for key in ["q1", "q2", "q3"] {
+        assert!(!site(&pf, key).top, "{key}\n{}", pf.dump_text());
+    }
+}
+
+/// The siblings whose result is a string for an encoding and a Buffer
+/// otherwise (`readlinkSync`, `mkdtempSync`, as `realpathSync`) declare it
+/// the same way.
+#[test]
+fn readlink_and_mkdtemp_results_are_declared() {
+    let pf = facts(
+        r#"
+        import * as fs from "fs";
+        function h1(v: any) { return v.q1; }
+        function h2(v: any) { return v.q2; }
+        console.log(h1(fs.readlinkSync("/tmp/l")));
+        console.log(h2(fs.mkdtempSync("/tmp/x-", "utf8")));
+    "#,
+    );
+    for key in ["q1", "q2"] {
+        assert!(!site(&pf, key).top, "{key}\n{}", pf.dump_text());
+    }
+}
+
+/// chess `pkg/web/src/browser.ts:34`: `readFileSync(p, "utf8")` returns a
+/// string only (node getOptions: a string is the encoding), so `.slice`
+/// on it is String.prototype.slice, no Buffer. No second argument returns
+/// a Buffer only. node: `string string object`.
+#[test]
+fn an_encoding_literal_picks_the_string_result() {
+    let pf = facts(
+        r#"
+        import { readFileSync } from "node:fs";
+        import * as fs from "fs";
+        function h1(v: any) { return v.q1; }
+        function h2(v: any) { return v.q2; }
+        function h3(v: any) { return v.q3; }
+        console.log(h1(readFileSync("/etc/hostname", "utf8")));
+        console.log(h2(fs.readFileSync("/etc/hostname", "latin1")));
+        console.log(h3(fs.readFileSync("/etc/hostname")));
+    "#,
+    );
+    for key in ["q1", "q2"] {
+        let s = site(&pf, key);
+        assert!(!s.top && s.receivers == ["primitive:string"], "{key} {:?}\n{}", s.receivers, pf.dump_text());
+    }
+    let s = site(&pf, "q3");
+    assert!(!s.top && s.receivers.len() == 1 && s.receivers[0].contains("Buffer"), "q3 {:?}\n{}", s.receivers, pf.dump_text());
+}
