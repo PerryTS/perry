@@ -340,7 +340,8 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
                 m.edge(o, ret);
             }
         }
-        (BuiltinNs::Object, "defineProperty") => {
+        // 28.1.3 `Reflect.defineProperty`: the same steps; a Boolean.
+        (BuiltinNs::Object | BuiltinNs::Reflect, "defineProperty") => {
             let (Some(o), Some(d)) = (arg(m, call, 0), arg(m, call, 2)) else {
                 return true;
             };
@@ -355,7 +356,11 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
                 },
             );
             define_value_call(m, call, o, k, d, r);
-            m.edge(o, ret);
+            if ns == BuiltinNs::Reflect {
+                m.add_prim(ret, prim::BOOL);
+            } else {
+                m.edge(o, ret);
+            }
         }
         (BuiltinNs::Object, "defineProperties") => {
             let (Some(o), Some(pn)) = (arg(m, call, 0), arg(m, call, 1)) else {
