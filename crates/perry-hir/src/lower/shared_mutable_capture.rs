@@ -33,11 +33,44 @@ use crate::walker::{walk_expr_children, walk_expr_children_mut};
 /// the rebind local INSIDE the closure, so the descent is essential to detect
 /// class-side mutation of a capture.
 pub(crate) fn collect_assigned_deep_stmt(stmt: &Stmt, out: &mut HashSet<LocalId>) {
-    for_each_child_stmt(stmt, &mut |s| collect_assigned_deep_stmt(s, out));
-    for_each_top_expr(stmt, &mut |e| collect_assigned_deep_expr(e, out));
+    let mut owners = HashSet::new();
+    collect_owners_stmt(stmt, &mut owners);
+    collect_assigned_stmt(stmt, &owners, out);
 }
 
 pub(crate) fn collect_assigned_deep_expr(expr: &Expr, out: &mut HashSet<LocalId>) {
+    let mut owners = HashSet::new();
+    collect_owners_expr(expr, &mut owners);
+    collect_assigned_expr(expr, &owners, out);
+}
+
+/// Every class-evaluation self-binding (`ClassExprFresh::evaluation_owner`)
+/// in `stmt`, closures included.
+fn collect_owners_stmt(stmt: &Stmt, out: &mut HashSet<LocalId>) {
+    for_each_child_stmt(stmt, &mut |s| collect_owners_stmt(s, out));
+    for_each_top_expr(stmt, &mut |e| collect_owners_expr(e, out));
+}
+
+fn collect_owners_expr(expr: &Expr, out: &mut HashSet<LocalId>) {
+    match expr {
+        Expr::ClassExprFresh {
+            evaluation_owner: Some(owner),
+            ..
+        } => {
+            out.insert(*owner);
+        }
+        Expr::Closure { body, .. } => body.iter().for_each(|s| collect_owners_stmt(s, out)),
+        _ => {}
+    }
+    walk_expr_children(expr, &mut |e| collect_owners_expr(e, out));
+}
+
+fn collect_assigned_stmt(stmt: &Stmt, owners: &HashSet<LocalId>, out: &mut HashSet<LocalId>) {
+    for_each_child_stmt(stmt, &mut |s| collect_assigned_stmt(s, owners, out));
+    for_each_top_expr(stmt, &mut |e| collect_assigned_expr(e, owners, out));
+}
+
+fn collect_assigned_expr(expr: &Expr, owners: &HashSet<LocalId>, out: &mut HashSet<LocalId>) {
     match expr {
         // A `LocalSet(id, ClassCaptureValue{..})` is the capture REBIND, not a
         // real mutation — every captured param/local carries one, so counting
@@ -51,10 +84,13 @@ pub(crate) fn collect_assigned_deep_expr(expr: &Expr, out: &mut HashSet<LocalId>
         // it (the environment publish and the refreshes) is taken after that
         // store. Counting it made the self-binding a one-element cell on the
         // member side, while codegen stores the evaluated class into the owner
-        // binding itself before the static initializers run.
+        // binding itself before the static initializers run. The per-iteration
+        // `owner = undefined` reset of a loop-head class evaluation precedes
+        // that store and is excluded for the same reason.
         Expr::LocalSet(id, value)
             if !matches!(value.as_ref(), Expr::ClassCaptureValue { .. })
-                && !is_evaluation_owner_init(*id, value) =>
+                && !is_evaluation_owner_init(*id, value)
+                && !(owners.contains(id) && matches!(value.as_ref(), Expr::Undefined)) =>
         {
             out.insert(*id);
         }
@@ -63,12 +99,12 @@ pub(crate) fn collect_assigned_deep_expr(expr: &Expr, out: &mut HashSet<LocalId>
         }
         Expr::Closure { body, .. } => {
             for s in body {
-                collect_assigned_deep_stmt(s, out);
+                collect_assigned_stmt(s, owners, out);
             }
         }
         _ => {}
     }
-    walk_expr_children(expr, &mut |e| collect_assigned_deep_expr(e, out));
+    walk_expr_children(expr, &mut |e| collect_assigned_expr(e, owners, out));
 }
 
 /// Is `value` the class evaluation whose self-binding is `id`?
