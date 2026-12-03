@@ -1,0 +1,1 @@
+- wasm: inline NaN-box predicates (`is_null_or_undefined`, `is_truthy`, `js_strict_eq`) and numeric `js_add` fast path as module-private Wasm helpers with direct pure-`i32` string/handle imports.
