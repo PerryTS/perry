@@ -256,7 +256,7 @@ pub(crate) fn intl_instanceof(value: f64, type_ref: f64) -> Option<bool> {
 /// `object/instanceof.rs::proto_identity_addr` but routes the floor check
 /// through the canonical `is_plausible_heap_addr` predicate so handle-band
 /// rejection stays single-sourced.
-fn proto_identity_addr(v: f64) -> usize {
+pub(super) fn proto_identity_addr(v: f64) -> usize {
     let bits = v.to_bits();
     let top16 = bits >> 48;
     let addr = if top16 == 0x7FFD {
