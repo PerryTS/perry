@@ -41,3 +41,43 @@ fn construct_through_a_later_evaluation_inherits_its_prototype() {
     let proto = crate::object::js_object_get_prototype_of(result);
     assert_eq!(proto.to_bits(), prototype_of_class_object(later).to_bits());
 }
+
+extern "C" fn method_body(_this: f64) -> f64 {
+    0.0
+}
+
+/// A computed symbol member another evaluation named lives on that
+/// evaluation's prototype: a sibling class object is no instance of its own
+/// template and does not read it.
+#[test]
+fn a_sibling_class_object_does_not_read_an_instance_symbol_member() {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let cid = 0x6F41;
+    register(cid, b"Expr");
+    let member = super::declarations::test_method_member(
+        method_body as *const () as usize,
+        0,
+        false,
+        false,
+        0,
+    );
+    super::declarations::test_declare_computed_member(cid, 7, member);
+    let first = crate::object::class_value::class_value(cid);
+    let sym = unsafe { crate::symbol::js_symbol_new_empty() };
+    unsafe {
+        super::js_register_class_computed_method(
+            cid as i64,
+            sym,
+            method_body as *const () as usize as i64,
+            0,
+            0,
+            0,
+            7,
+            0,
+            first,
+        );
+    }
+    let sibling = evaluation(cid);
+    let read = unsafe { crate::symbol::js_object_get_symbol_property(sibling, sym) };
+    assert_eq!(read.to_bits(), crate::value::TAG_UNDEFINED);
+}
