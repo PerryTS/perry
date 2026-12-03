@@ -141,15 +141,37 @@ pub(crate) extern "C" fn diag_trace_sync(
     if !active {
         return call_fn_value(fn_value, this_arg, &args);
     }
+    // Node: `start.runStores(context, () => { ... })`: the stores bound to
+    // `start` are entered around the start publish and the call, and the
+    // end / error publishes run inside them too.
+    if channel_has_stores(events[0]) {
+        let args_arr = unsafe { build_arg_array(&args) };
+        let body = js_closure_alloc(crate::fn_info!(diag_trace_sync_body, 0; with_declared(0)), 6);
+        crate::closure::closure_set_capture_word(body, 0, events[1]);
+        crate::closure::closure_set_capture_word(body, 1, events[4]);
+        js_closure_set_capture_ptr(body, 2, context.to_bits() as i64);
+        js_closure_set_capture_ptr(body, 3, fn_value.to_bits() as i64);
+        js_closure_set_capture_ptr(body, 4, this_arg.to_bits() as i64);
+        js_closure_set_capture_ptr(body, 5, args_arr.to_bits() as i64);
+        return run_stores(events[0], context, boxed_ptr(body), undefined(), &[]);
+    }
     publish_channel(events[0], context);
-    match catch_js(|| call_fn_value(fn_value, this_arg, &args)) {
+    trace_sync_call(events[1], events[4], context, fn_value, this_arg, &args)
+}
+
+/// The traced call of `traceSync` once `start` is published: `fn` with
+/// `thisArg` and `args`; its result goes to `context.result` and `end` is
+/// published, or what it threw to `context.error`, `error` and `end` are
+/// published and the throw goes on.
+fn trace_sync_call(end: i64, error: i64, context: f64, fn_value: f64, this_arg: f64, args: &[f64]) -> f64 {
+    match catch_js(|| call_fn_value(fn_value, this_arg, args)) {
         Ok(result) => {
             set_field_value(
                 crate::value::js_nanbox_get_pointer(context) as *mut ObjectHeader,
                 "result",
                 result,
             );
-            publish_channel(events[1], context);
+            publish_channel(end, context);
             result
         }
         Err(err) => {
@@ -158,11 +180,27 @@ pub(crate) extern "C" fn diag_trace_sync(
                 "error",
                 err.value(),
             );
-            publish_channel(events[4], context);
-            publish_channel(events[1], context);
+            publish_channel(error, context);
+            publish_channel(end, context);
             crate::exception::rethrow_caught(err)
         }
     }
+}
+
+/// The function `traceSync` runs inside the stores bound to `start`
+/// (`run_stores` publishes `start` first): captures the `end` and `error`
+/// channel ids, the context, `fn`, `thisArg` and the argument array.
+pub(crate) extern "C" fn diag_trace_sync_body(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let end = js_closure_get_capture_ptr(closure, 0);
+    let error = js_closure_get_capture_ptr(closure, 1);
+    let context = f64::from_bits(js_closure_get_capture_ptr(closure, 2) as u64);
+    let fn_value = f64::from_bits(js_closure_get_capture_ptr(closure, 3) as u64);
+    let this_arg = f64::from_bits(js_closure_get_capture_ptr(closure, 4) as u64);
+    let args = unbox_arg_array(f64::from_bits(js_closure_get_capture_ptr(closure, 5) as u64));
+    trace_sync_call(end, error, context, fn_value, this_arg, &args)
 }
 
 pub(crate) extern "C" fn diag_trace_promise(
