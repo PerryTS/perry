@@ -548,7 +548,7 @@ hostname = { version = "0.4", optional = true }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 # Constructor-based enumeration of relocated image records in linear memory.
-inventory = "=0.3.21"
+inventory = "=0.3.25"
 
 # The engine's custody and lease ABI uses 64-bit native pointers. The
 # renderer supplies the engine in production. Library tests link it here.
