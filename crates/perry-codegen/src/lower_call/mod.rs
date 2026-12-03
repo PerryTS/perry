@@ -68,6 +68,7 @@ mod ctor_prologue_stores;
 mod ctor_return_publish_tests;
 mod dataview_intrinsic;
 mod early_branches;
+pub(crate) use early_branches::lower_computed_key_call;
 mod extern_func;
 mod extern_timers;
 mod field_init;

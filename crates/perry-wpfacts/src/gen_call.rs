@@ -200,6 +200,33 @@ impl<'a> Gen<'a> {
                 self.raise_on(o);
                 ret
             }
+            // A computed key on a Proxy local, `p[k]( ... )`: codegen lowers
+            // it as any computed-key call (`lower_computed_key_call`):
+            // ToPropertyKey( k ), p.[[Get]]( k ), then Call( f, p, args ),
+            // with `this` = the Proxy (ECMA-262 13.3.6.1).
+            Expr::ProxyGet { proxy, key } => {
+                let o = self.expr(fx, proxy);
+                let i = self.expr(fx, key);
+                self.to_property_key(i);
+                let (call, ret) = self.new_call(ThisArg::Node(o), args, spread);
+                match self.read_key(fx.module, key) {
+                    Key::Named(a) => {
+                        self.m.cons(
+                            o,
+                            Cons::MCall {
+                                key: Key::Named(a),
+                                call,
+                            },
+                        );
+                    }
+                    Key::Any(_) => {
+                        let shape = self.key_shape(fx.module, key);
+                        self.m.cons(o, Cons::IdxMCall { idx: i, call, shape });
+                    }
+                }
+                self.raise_on(o);
+                ret
+            }
             Expr::PropertyGet {
                 object,
                 property,
