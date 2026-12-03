@@ -112,8 +112,11 @@ pub(crate) fn namespace_callee(
     }
     // CLOSED-WORLD PREMISE (owner 2026-11-14): unknown code that holds the
     // realm is the runtime's natives, which replace no namespace member
-    // (owner decision 2026-11-18, R-GLOBAL step 3); nor does interpreted code
-    // (INTERP PREMISE, owner 2026-11-29); an unseen module may.
+    // (owner decision 2026-11-18, R-GLOBAL step 3); an unseen module may.
+    // Interpreted code that may run can (`console.log = f`): no solve sees it.
+    if m.interp_reachable() {
+        return no("interpreted code may replace the member");
+    }
     if m.realm_held && m.unseen_module_runs {
         return no("an unseen module holds the realm and may replace the member");
     }
