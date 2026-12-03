@@ -50,3 +50,49 @@ try {
 } catch (e: any) {
   console.log("Uint8Array receiver", e.code);
 }
+
+// Resizable length-tracking view: default `end` reads current length, not construction length.
+const rabGrown = new ArrayBuffer(2, { maxByteLength: 8 });
+const tracked = new Uint8Array(rabGrown);
+rabGrown.resize(4);
+tracked[3] = 7;
+console.log("RAB grown", indexOf.call(tracked, 7), lastIndexOf.call(tracked, 7), includes.call(tracked, 7));
+
+// Out-of-bounds fixed-length view and detached view report length 0.
+const rabOob = new ArrayBuffer(4, { maxByteLength: 8 });
+const fixedOob = new Uint8Array(rabOob, 0, 4);
+fixedOob[1] = 9;
+rabOob.resize(2);
+console.log("RAB oob", indexOf.call(fixedOob, 9), lastIndexOf.call(fixedOob, 9), includes.call(fixedOob, 9));
+const abDet = new ArrayBuffer(4);
+const detView = new Uint8Array(abDet);
+detView[1] = 9;
+abDet.transfer();
+console.log("RAB detached", indexOf.call(detView, 9), lastIndexOf.call(detView, 9), includes.call(detView, 9));
+
+// Explicit `end` is not capped to entry-time length before `offset.valueOf()` grows the view;
+// omitted `end` captures entry-time `this.length`, matching Node 26.
+const rabExp1 = new ArrayBuffer(2, { maxByteLength: 8 });
+const viewExp1 = new Uint8Array(rabExp1);
+const growZero = { valueOf() { rabExp1.resize(4); viewExp1[3] = 7; return 0; } };
+console.log("RAB explicit end indexOf", indexOf.call(viewExp1, 7, growZero, 4));
+
+const rabExp2 = new ArrayBuffer(2, { maxByteLength: 8 });
+const viewExp2 = new Uint8Array(rabExp2);
+const growNaN = { valueOf() { rabExp2.resize(4); viewExp2[3] = 7; return NaN; } };
+console.log("RAB explicit end lastIndexOf", lastIndexOf.call(viewExp2, 7, growNaN, 4));
+
+const rabExp3 = new ArrayBuffer(2, { maxByteLength: 8 });
+const viewExp3 = new Uint8Array(rabExp3);
+const growEmptyNaN = { valueOf() { rabExp3.resize(4); return NaN; } };
+console.log("RAB explicit end empty lastIndexOf", lastIndexOf.call(viewExp3, "", growEmptyNaN, 4));
+
+const rabOmit1 = new ArrayBuffer(2, { maxByteLength: 8 });
+const viewOmit1 = new Uint8Array(rabOmit1);
+const growOmitZero = { valueOf() { rabOmit1.resize(4); viewOmit1[3] = 7; return 0; } };
+console.log("RAB omitted end indexOf", indexOf.call(viewOmit1, 7, growOmitZero));
+
+const rabOmit2 = new ArrayBuffer(2, { maxByteLength: 8 });
+const viewOmit2 = new Uint8Array(rabOmit2);
+const growOmitNaN = { valueOf() { rabOmit2.resize(4); return NaN; } };
+console.log("RAB omitted end empty lastIndexOf", lastIndexOf.call(viewOmit2, "", growOmitNaN));

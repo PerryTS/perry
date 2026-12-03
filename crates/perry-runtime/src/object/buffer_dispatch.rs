@@ -112,11 +112,13 @@ fn throw_unknown_encoding(value: f64) -> ! {
 /// (`lib/buffer.js`): `(needle, start, end, encoding_tag)`.
 ///
 /// A string `end` is the encoding, and a string `byteOffset` is the encoding
-/// in place of either; otherwise `end` bounds the search (exclusive, clamped
-/// to the length, which is its default). Any other offset is `+byteOffset`;
-/// NaN (`undefined`, `{}`, `"x"` …) searches the whole buffer: from 0 for
-/// `indexOf`, from `len` for `lastIndexOf` (an empty needle answers `len`;
-/// the search clamps any other needle into the data).
+/// in place of either; otherwise `end` bounds the search (exclusive; defaults
+/// to the entry-time length, while an explicit numeric `end` is clamped to the
+/// live length by the search helper after `offset` coercion). Any other offset
+/// is `+byteOffset`; NaN (`undefined`, `{}`, `"x"` …) searches the whole
+/// buffer: from 0 for `indexOf`, from the live end (`i32::MAX`) for
+/// `lastIndexOf` (an empty needle answers the clamped bound; the search clamps
+/// any other needle into the data).
 ///
 /// A number `value` is the byte `(value >>> 0) & 0xff`, whatever the encoding.
 /// A string needle takes the encoding, where an unknown name throws
@@ -144,13 +146,13 @@ fn node_buffer_search_args(args: &[f64], len: i32, last: bool) -> (f64, i32, i32
         if end.is_nan() {
             0
         } else {
-            end.trunc().clamp(0.0, f64::from(len)) as i32
+            end.trunc().clamp(0.0, f64::from(i32::MAX)) as i32
         }
     };
     let offset = crate::builtins::js_number_coerce(offset);
     let start = if offset.is_nan() {
         if last {
-            len
+            i32::MAX
         } else {
             0
         }
@@ -198,7 +200,7 @@ fn node_buffer_search_args(args: &[f64], len: i32, last: bool) -> (f64, i32, i32
 /// `addr` is a live Buffer or `Uint8Array` byte cell.
 pub(crate) unsafe fn node_buffer_search(addr: usize, method_name: &str, args: &[f64]) -> f64 {
     let buf_f64 = f64::from_bits(JSValue::pointer(addr as *mut u8).bits());
-    let len = crate::buffer::store::raw_length(addr) as i32;
+    let len = crate::buffer::store::length(addr) as i32;
     let last = method_name == "lastIndexOf";
     let (needle, start, end, enc) = node_buffer_search_args(args, len, last);
     match method_name {
