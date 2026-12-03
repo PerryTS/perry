@@ -122,3 +122,37 @@ fn finreg1_taint_registry_no_top() {
     );
     assert!(b.is_empty(), "STOP blocks:\n{}", b.join("\n"));
 }
+
+/// `new` of the FinalizationRegistry constructor reached as a value (pino's
+/// thread-stream: `global.FinalizationRegistry || Fake`) runs the realm
+/// declaration of the constructor (perry-runtime builtin_alias_construct.rs
+/// calls `js_finreg_new`, the by-name factory): the registry keeps the
+/// callback, which gets the held values `register` stores. No unknown
+/// constructor, no STOP block.
+#[test]
+fn finreg1_value_construct_runs_the_registry_contract() {
+    let src = r#"
+        class Held { v: number; constructor() { this.v = 1; } }
+        class Target { v: number; constructor() { this.v = 2; } }
+        class Fake { constructor(_f: any) {} register(_t: any, _h: any) {} }
+        const FR: any = (process as any).env.NODE_V8_COVERAGE
+            ? Fake
+            : (globalThis as any).FinalizationRegistry || Fake;
+        const fr: any = new FR((h: any) => { console.log(h.v); });
+        fr.register(new Target(), new Held());
+    "#;
+    let b = stop_blocks(src);
+    assert!(b.is_empty(), "STOP blocks:\n{}", b.join("\n"));
+    let pf = facts(src);
+    let rs = reads(&pf, "v");
+    assert!(!rs.is_empty(), "no read\n{}", pf.dump_text());
+    for s in rs {
+        assert!(
+            !s.top && s.receivers.iter().all(|r| r.ends_with(":Held")),
+            "{:?} top={}\n{}",
+            s.receivers,
+            s.top,
+            pf.dump_text()
+        );
+    }
+}

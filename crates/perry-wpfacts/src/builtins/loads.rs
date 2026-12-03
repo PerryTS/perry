@@ -1344,13 +1344,13 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
         Key::Named(a) => Some(m.atoms[a as usize].clone()),
         Key::Any(_) => None,
     };
-    // PN150 what-if (env PERRY_PN150_INSPECT=1): the `[util.inspect.custom]`
-    // hook key on a node module object or `process` reads as INSPECT-REALM
-    // reads it on an undescribed namespace: absent (perry-runtime
-    // formatting.rs inspect_custom_hook: an own Symbol entry or a program
-    // class vtable slot; no realm object has either), opaque once written.
-    if pn150_inspect()
-        && !m.unit_mode
+    // PN150: the `[util.inspect.custom]` hook key on a node module object
+    // or `process` reads as INSPECT-REALM reads it on an undescribed
+    // namespace: absent (perry-runtime formatting.rs inspect_custom_hook: an
+    // own Symbol entry, which only a program store makes, or the vtable slot
+    // of a program class, which HIR lowering alone registers; no realm object
+    // has either), what the program stored once written.
+    if !m.unit_mode
         && name.as_deref() == Some(crate::model::INSPECT_CUSTOM_METHOD)
         && matches!(
             m.toks[t as usize],
@@ -2310,11 +2310,6 @@ pub fn declared_setter_store(m: &mut Model, t: Tok, key: Key, src: NodeId) {
     if let Some(e) = super::effects::declared_setter(what, &name) {
         super::effects::setter_store(m, e, t, src);
     }
-}
-
-fn pn150_inspect() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("PERRY_PN150_INSPECT").is_some_and(|v| v == "1"))
 }
 
 pub(crate) fn pn151_diag() -> bool {
