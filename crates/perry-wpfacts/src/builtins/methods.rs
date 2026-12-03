@@ -991,8 +991,30 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
     let objproto = matches!(m.toks[origin as usize], TokKind::ObjectProto);
     let modeled = accessor_receiver(m, origin, key) || objproto;
     let own = !modeled && origin != TOP && !m.is_marker(origin) && !m.is_chain_proto(origin);
+    // A runtime object (a builtin namespace or prototype): B.2.2.2 step 3
+    // defines under ToPropertyKey(P) alone. A literal key is that key; any
+    // other key node defines under each of its String constants when it
+    // holds finitely many, else under any key (`Cons::AccessorKeyed`,
+    // DEF-KEY). The accessor rule installs only a callable getter
+    // (step 2: IsCallable(getter), else a TypeError and no define).
+    let realm = own
+        && c.spread.is_empty()
+        && matches!(
+            m.toks[origin as usize],
+            TokKind::Builtin(_) | TokKind::NativeProto(..)
+        );
+    let lit = realm && m.call_lit.contains_key(&call);
     if modeled || own {
-        let key = if own { m.atom(crate::STAR_KEY) } else { key };
+        let key = if own && !lit {
+            m.atom(crate::STAR_KEY)
+        } else {
+            key
+        };
+        let kind = match (own, realm) {
+            (false, _) => 0u8,
+            (true, false) => 1,
+            (true, true) => 2,
+        };
         // One holder per (call, own, setter): the rules below read the
         // holder's tokens as they come (ThisFrom edges from it, Accessor
         // installs on each), and the call's key and arguments are the
@@ -1005,13 +1027,13 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
         #[cfg(not(test))]
         let packet = false;
         let memo = !packet && !m.gen_inert(m.cur_fn);
-        if let Some(&holder) = m.annexb_holders.get(&(call, own, setter)).filter(|_| memo) {
+        if let Some(&holder) = m.annexb_holders.get(&(call, kind, setter)).filter(|_| memo) {
             m.add_tok(holder, origin);
             return;
         }
         let holder = m.node_l("annexb-holder");
         if memo {
-            m.annexb_holders.insert((call, own, setter), holder);
+            m.annexb_holders.insert((call, kind, setter), holder);
         }
         m.add_tok(holder, origin);
         if own {
@@ -1019,6 +1041,17 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
             for &f in c.args_from(1).iter().take(1).chain(&c.spread) {
                 m.cons(f, Cons::ThisFrom { recv: holder });
             }
+        }
+        if realm && !lit {
+            m.cons(
+                c.args[0],
+                Cons::AccessorKeyed {
+                    holder,
+                    f: c.args[1],
+                    setter,
+                },
+            );
+            return;
         }
         // Spread positions are not retained in CallSite: any direct or
         // spread value may be argument 1, and its key is not known here.
