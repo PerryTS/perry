@@ -9,7 +9,7 @@ const VALUE: u32 = 1;
 const RESULT: u32 = 2;
 
 fn value(init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id: VALUE,
         name: "value".to_string(),
@@ -20,7 +20,7 @@ fn value(init: Expr) -> Stmt {
 }
 
 fn result(init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id: RESULT,
         name: "result".to_string(),

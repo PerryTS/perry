@@ -47,6 +47,29 @@ fn a_fixed_state_generator_contributes_its_iterator_result_layout() {
 }
 
 #[test]
+fn own_member_reads_vote_at_their_declared_storage_slots() {
+    let mut hir = HirModule::new("realm_members");
+    for key in ["hasOwnProperty", "apply", "bind", "call", "caller"] {
+        hir.init.push(Stmt::Expr(Expr::PropertyGet {
+            byte_end: 0,
+            byte_offset: 0,
+            object: Box::new(Expr::LocalGet(1)),
+            property: key.to_string(),
+        }));
+    }
+    let layouts = colouring(&[&hir]);
+    for (key, slot) in [
+        ("hasOwnProperty", 3),
+        ("apply", 5),
+        ("bind", 6),
+        ("call", 7),
+    ] {
+        assert_eq!(layouts.colored(key).map(|(_, slot)| slot), Some(slot));
+    }
+    assert!(layouts.colored("caller").is_none());
+}
+
+#[test]
 fn a_colour_tie_goes_to_the_key_more_layouts_hold() {
     // An enum object's members, each read once and held by one layout,
     // fill the budget; a key read as often but held by thirty layouts
@@ -309,6 +332,7 @@ fn a_constructor_lists_its_keys_in_first_store_order() {
 /// the definition's attributes, at its statement position; an all-default
 /// one, an accessor, a computed key, a key also stored by `[[Set]]` and a
 /// definition in a branch stay plain keys or no keys.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_constructor_definition_is_a_family_key_with_its_attributes() {
     let hir = lower(
@@ -349,6 +373,7 @@ fn a_constructor_definition_is_a_family_key_with_its_attributes() {
 /// (the runtime fills them only from the original builtin), and the
 /// statement ends the initialization, since a replacement runs with the
 /// receiver.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_guarded_constructor_definition_is_a_family_key_with_its_attributes() {
     let hir = lower_with_patches(
@@ -388,4 +413,72 @@ fn a_guarded_constructor_definition_is_a_family_key_with_its_attributes() {
         ]
     );
     assert!(own.leaks, "a replacement may observe the receiver");
+}
+
+/// The classes `Reflect.construct` keeps out of the families, for one module.
+fn reflect_refused(src: &str) -> BTreeSet<String> {
+    let hir = lower(src);
+    reflect_construct_classes(&[("test", &hir)])
+}
+
+#[test]
+fn a_local_only_holding_a_function_as_new_target_refuses_no_class() {
+    // react-dom describeNativeComponentFrame: `var Fake = function () {}`.
+    let refused = reflect_refused(
+        "class P { a: number; constructor() { this.a = 1; } }
+         const v = P;
+         var Fake = function () {};
+         export function probe(fn: any) { return Reflect.construct(fn, [], Fake); }
+         export function decl() { return Reflect.construct(fn2, [], F2); }
+         function F2() {}
+         function fn2() {}
+         console.log(v);",
+    );
+    assert!(refused.is_empty(), "{refused:?}");
+}
+
+#[cfg(not(feature = "native-frontend-host"))]
+#[test]
+fn a_local_also_written_another_value_as_new_target_refuses_the_value_classes() {
+    let refused = reflect_refused(
+        "class P { a: number; constructor() { this.a = 1; } }
+         class Q { b: number; constructor() { this.b = 1; } }
+         const v = P;
+         var Fake: any = function () {};
+         export function swap(k: any) { Fake = k; }
+         export function probe(fn: any) { return Reflect.construct(fn, [], Fake); }
+         swap(Q);
+         console.log(v);",
+    );
+    assert!(
+        refused.contains("P") && refused.contains("Q"),
+        "{refused:?}"
+    );
+}
+
+#[cfg(not(feature = "native-frontend-host"))]
+#[test]
+fn a_reassigned_function_declaration_as_new_target_refuses_the_value_classes() {
+    let refused = reflect_refused(
+        "class P { a: number; constructor() { this.a = 1; } }
+         const v = P;
+         function Fake() {}
+         export function swap(k: any) { (Fake as any) = k; }
+         export function probe(fn: any) { return Reflect.construct(fn, [], Fake); }
+         swap(P);
+         console.log(v);",
+    );
+    assert!(refused.contains("P"), "{refused:?}");
+}
+
+#[cfg(not(feature = "native-frontend-host"))]
+#[test]
+fn a_parameter_as_new_target_refuses_the_value_classes() {
+    let refused = reflect_refused(
+        "class P { a: number; constructor() { this.a = 1; } }
+         const v = P;
+         export function probe(fn: any, nt: any) { return Reflect.construct(fn, [], nt); }
+         console.log(v);",
+    );
+    assert!(refused.contains("P"), "{refused:?}");
 }

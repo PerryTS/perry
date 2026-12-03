@@ -58,6 +58,11 @@ use std::sync::Mutex;
 
 use swc_ecma_ast as ast;
 
+/// Native renderer code must reach the realm capability/CSP boundary.
+pub fn native_aot_only() -> bool {
+    crate::NATIVE_FRONTEND_HOST
+}
+
 /// Which arbitrary-code-execution surface a classified site is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EvalSurface {

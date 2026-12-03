@@ -302,6 +302,7 @@ fn object_methods_use_their_own_arguments_mapping_rules() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn function_constructor_arguments_do_not_inherit_source_strictness() {
     let m = lower(

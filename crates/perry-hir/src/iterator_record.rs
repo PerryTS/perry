@@ -56,7 +56,7 @@ impl IteratorRecordPlan {
                 format!("__iterator_record_{id}")
             };
             ctx.locals.push((name.clone(), id, ty.clone()));
-            out.push(Stmt::Let {
+            out.push(Stmt::Let { lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id,
                 name,
@@ -128,7 +128,7 @@ impl IteratorRecordPlan {
             let id = ctx.fresh_local();
             let name = format!("__iterator_literal_{id}");
             ctx.locals.push((name.clone(), id, Type::Any));
-            out.push(Stmt::Let {
+            out.push(Stmt::Let { lexical: false,
                 byte_offset,
                 id,
                 name,
@@ -141,7 +141,7 @@ impl IteratorRecordPlan {
         let use_iter = ctx.fresh_local();
         let name = format!("__iterator_record_{use_iter}");
         ctx.locals.push((name.clone(), use_iter, Type::Boolean));
-        out.push(Stmt::Let {
+        out.push(Stmt::Let { lexical: false,
             byte_offset,
             id: use_iter,
             name,
@@ -152,7 +152,7 @@ impl IteratorRecordPlan {
         let source = ctx.fresh_local();
         let name = format!("__iterator_record_{source}");
         ctx.locals.push((name.clone(), source, Type::Any));
-        out.push(Stmt::Let {
+        out.push(Stmt::Let { lexical: false,
             byte_offset,
             id: source,
             name,
@@ -177,7 +177,7 @@ impl IteratorRecordPlan {
         let index = ctx.fresh_local();
         let name = format!("__idx_{index}");
         ctx.locals.push((name.clone(), index, Type::Number));
-        out.push(Stmt::Let {
+        out.push(Stmt::Let { lexical: false,
             byte_offset,
             id: index,
             name,
@@ -579,7 +579,7 @@ impl IteratorRecordPlan {
             else_branch: None,
         });
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: self.byte_offset,
                 id: next,
                 name,
@@ -587,7 +587,7 @@ impl IteratorRecordPlan {
                 mutable: false,
                 init: Some(self.next_init(iter_id)),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: self.byte_offset,
                 id: value_id,
                 name: format!("__iterator_value_{value_id}"),
@@ -599,7 +599,7 @@ impl IteratorRecordPlan {
             Stmt::Try {
                 byte_offset: self.byte_offset,
                 body: vec![Stmt::For {
-                    init: Some(Box::new(Stmt::Let {
+                    init: Some(Box::new(Stmt::Let { lexical: false,
                         byte_offset: self.byte_offset,
                         id: self.index,
                         name: format!("__idx_{}", self.index),
@@ -1067,7 +1067,7 @@ mod tests {
             vec![Stmt::Try {
                 byte_offset: 0,
                 body: vec![
-                    Stmt::Let {
+                    Stmt::Let { lexical: false,
                         byte_offset: 0,
                         id: state,
                         name: "completion".into(),

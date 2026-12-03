@@ -573,6 +573,12 @@ pub(super) fn register_global_root(root: *mut u64) {
     crate::snap_census::global_root(root as usize);
 }
 
+/// Number of registered module-global root slots on this thread (each slot once).
+#[cfg(feature = "external-gc")]
+pub(crate) fn global_root_count() -> usize {
+    GLOBAL_ROOTS.with(|roots| roots.borrow().len())
+}
+
 /// Every registered module-global root slot (the SNAP census tracks them).
 #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) fn for_each_global_root_slot(mut f: impl FnMut(usize)) {

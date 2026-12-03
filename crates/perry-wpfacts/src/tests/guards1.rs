@@ -116,3 +116,47 @@ fn guards1_typed_kind_proto_store_length() {
     ));
     assert!(pf.typed_metadata_written.is_some());
 }
+
+/// `facts` with the interpreter linked (DEC 150); an import of an absent
+/// module is code outside the program (`foreign_code`).
+fn interp_facts(src: &str) -> crate::ProgramFacts {
+    let path = fixture_source_path("a.ts");
+    let module = perry_parser::parse_typescript(src, &path).expect("parses");
+    let hir = foreign_code(perry_hir::lower_module(&module, "a", &path).expect("lowers"));
+    let cfg = FactsConfig {
+        unit_io: true,
+        ..interp_cfg()
+    };
+    crate::compute(&[(path.clone(), &hir)], &cfg)
+}
+
+/// Interpreted code is never a reason to weaken a fact (owner rule
+/// 2026-11-29): what it returns is ⊤, and the program's store onto that ⊤
+/// writes no builtin prototype. Were it `%Array.prototype%`, the program
+/// writing it would be the program's design flaw.
+#[test]
+fn guards1_store_on_top_from_interpreted_code_keeps_array_methods() {
+    for store in [
+        "",
+        "u.sum = function () { return 0; };",
+        "u[process.argv[3] ?? \"q\"] = 1;",
+    ] {
+        let pf = interp_facts(&format!(
+            "{PLAIN} const u: any = new Function(process.argv[2] ?? \"return 1\")(); {store}"
+        ));
+        assert!(pf.interp.is_some(), "{store}");
+        assert_eq!(pf.array_methods_written, None, "{store}");
+    }
+}
+
+/// Control: a ⊤ from code outside the program (an unseen module) may be
+/// `%Array.prototype%`, interpreter linked or not: the store onto it keeps
+/// the guard.
+#[test]
+fn guards1_store_on_top_from_unseen_code_withdraws() {
+    let pf = interp_facts(&format!(
+        "import \"unseen-host\";\n{PLAIN} new Function(process.argv[2] ?? \"return 1\")(); const u: any = (globalThis as any).unseenValue; u.sum = function () {{ return 0; }};"
+    ));
+    assert!(pf.interp.is_some());
+    assert!(pf.array_methods_written.is_some());
+}

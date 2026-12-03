@@ -1,0 +1,1 @@
+- perry-runtime exposes the host renderer API Feather needs (worker agent claim, drain abandon at termination, function body code queries, host Rust paths for ToBigInt/length-tracking/resizable buffers/Reflect with receiver) and class method handles keep their definition.

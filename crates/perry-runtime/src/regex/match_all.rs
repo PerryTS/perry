@@ -46,11 +46,19 @@ fn allocate(
     input: &RuntimeHandle<'_>,
     global: bool,
     unicode: bool,
+    owner: Option<&RuntimeHandle<'_>>,
 ) -> Result<f64, EngineError> {
     let scope = RuntimeHandleScope::new();
     // Initialize the prototype before allocating the iterator. Lazy intrinsic
     // setup may collect; matcher and input already have independent roots.
     let proto = scope.root_nanbox_f64(api::caught(|| {
+        #[cfg(feature = "native-host-objects")]
+        if let Some(owner) = owner {
+            return crate::object::global_this::host_regexp_intrinsics::owner_prototype(
+                owner.get_nanbox_f64(),
+                27,
+            );
+        }
         crate::object::iterator_prototype_for_class_id(REGEXP_STRING_ITERATOR_CLASS_ID).unwrap()
     })?);
     let iter = scope.root_raw_mut_ptr(api::caught(|| {
@@ -84,21 +92,48 @@ fn allocate(
 /// user replacement of globalThis.RegExp. Preserve the selected constructor
 /// through subsequent flag getters and coercions.
 pub(super) fn species(receiver: &RuntimeHandle<'_>) -> Result<Option<f64>, EngineError> {
+    species_owned(receiver, None)
+}
+pub(super) fn species_owned(
+    receiver: &RuntimeHandle<'_>,
+    owner: Option<&RuntimeHandle<'_>>,
+) -> Result<Option<f64>, EngineError> {
     let scope = RuntimeHandleScope::new();
+    #[cfg(feature = "native-host-objects")]
+    let native_default = if let Some(owner) = owner {
+        Some(scope.root_nanbox_f64(api::caught(|| {
+            crate::object::global_this::host_regexp_intrinsics::owner_prototype(
+                owner.get_nanbox_f64(),
+                128,
+            )
+        })?))
+    } else {
+        None
+    };
+    #[cfg(not(feature = "native-host-objects"))]
+    let native_default: Option<RuntimeHandle<'_>> = None;
+    let default = || native_default.as_ref().map(RuntimeHandle::get_nanbox_f64);
     let constructor = scope.root_nanbox_f64(dispatch::get(receiver, b"constructor")?);
     if constructor.get_nanbox_f64().to_bits() == TAG_UNDEFINED {
-        return Ok(None);
+        return Ok(default());
     }
     dispatch::require_object(constructor.get_nanbox_f64())?;
     let species = dispatch::get_symbol(&constructor, "species")?;
     if matches!(species.to_bits(), TAG_NULL | TAG_UNDEFINED) {
-        return Ok(None);
+        return Ok(default());
     }
     // #11193: `RegExp[@@species]` answers `RegExp` itself; constructing the
     // intrinsic directly is observationally identical and skips the generic
     // Construct. Only a fast path, against the realm's `%RegExp%`.
     // The lookup can allocate on first use, so `species` is rooted across it.
     let species = scope.root_nanbox_f64(species);
+    if native_default.is_some() {
+        let value = species.get_nanbox_f64();
+        if !crate::proxy::is_constructor_function(value) {
+            return Err(EngineError::Type("RegExp species is not a constructor"));
+        }
+        return Ok(Some(value));
+    }
     let intrinsic = crate::object::builtin_constructor_value("RegExp");
     let species = species.get_nanbox_f64();
     if species.to_bits() == intrinsic.to_bits() {
@@ -111,15 +146,21 @@ pub(super) fn species(receiver: &RuntimeHandle<'_>) -> Result<Option<f64>, Engin
 }
 
 pub(crate) fn regexp(receiver: f64, argument: f64) -> Result<f64, EngineError> {
+    regexp_owned(receiver, argument, None)
+}
+pub(crate) fn regexp_owned(
+    receiver: f64,
+    argument: f64,
+    owner: Option<f64>,
+) -> Result<f64, EngineError> {
     dispatch::require_object(receiver)?;
     let scope = RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
+    let owner = owner.map(|owner| scope.root_nanbox_f64(owner));
     let argument = scope.root_nanbox_f64(argument);
     let input = scope.root_string_ptr(dispatch::to_string(&argument)?);
-    let constructor = match species(&receiver)? {
-        Some(value) => Some(scope.root_nanbox_f64(value)),
-        None => None,
-    };
+    let constructor =
+        species_owned(&receiver, owner.as_ref())?.map(|value| scope.root_nanbox_f64(value));
     let flags_value = scope.root_nanbox_f64(dispatch::get(&receiver, b"flags")?);
     let flags = scope.root_string_ptr(dispatch::to_string(&flags_value)?);
     let flags_argument = scope.root_nanbox_f64(js_nanbox_string(
@@ -139,7 +180,7 @@ pub(crate) fn regexp(receiver: f64, argument: f64) -> Result<f64, EngineError> {
     let index = scope.root_nanbox_f64(dispatch::get(&receiver, b"lastIndex")?);
     dispatch::set_last_index(&matcher, dispatch::to_length(&index)?)?;
     let (global, unicode) = scan_flags(&flags, &mut Budget::new(api::WORK))?;
-    allocate(&matcher, &input, global, unicode)
+    allocate(&matcher, &input, global, unicode, owner.as_ref())
 }
 
 pub(crate) extern "C" fn regexp_thunk(
@@ -159,7 +200,7 @@ fn string(receiver: f64, pattern: f64) -> Result<f64, EngineError> {
     let scope = RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
     let pattern = scope.root_nanbox_f64(pattern);
-    if crate::proxy::reflect_value_is_object(pattern.get_nanbox_f64()) {
+    if dispatch::semantic_object(pattern.get_nanbox_f64()) {
         if dispatch::is_regexp(&pattern)? {
             let flags = scope.root_nanbox_f64(dispatch::get(&pattern, b"flags")?);
             if matches!(flags.get_nanbox_f64().to_bits(), TAG_NULL | TAG_UNDEFINED) {
@@ -223,8 +264,9 @@ pub fn js_string_match_all(
         as *mut ObjectHeader
 }
 
-fn next(iter: *mut ObjectHeader) -> Result<f64, EngineError> {
+pub(crate) fn next_owned(iter: *mut ObjectHeader, owner: Option<f64>) -> Result<f64, EngineError> {
     let scope = RuntimeHandleScope::new();
+    let owner = owner.map(|v| scope.root_nanbox_f64(v));
     let iter = scope.root_raw_mut_ptr(iter);
     if get(&iter, DONE).to_bits() == crate::value::TAG_TRUE {
         return result(f64::from_bits(TAG_UNDEFINED), true);
@@ -239,7 +281,7 @@ fn next(iter: *mut ObjectHeader) -> Result<f64, EngineError> {
     // is retained between calls or exposed to reentrant next invocations.
     let memory = MemoryBudget::new(api::SCRATCH_BYTES);
     let mut budget = Budget::new(api::WORK);
-    let found = dispatch::execute(
+    let found = dispatch::execute_owned(
         &matcher,
         &input,
         true,
@@ -247,6 +289,7 @@ fn next(iter: *mut ObjectHeader) -> Result<f64, EngineError> {
         &memory,
         &mut host::poll,
         None,
+        owner.as_ref(),
     )?;
     let Some(found) = found else {
         complete(&iter);
@@ -290,7 +333,7 @@ pub(crate) unsafe fn dispatch_regexp_string_iterator_method_builtin(
     method: &str,
 ) -> f64 {
     match method {
-        "next" => api::finish(next(iter)),
+        "next" => api::finish(next_owned(iter, None)),
         "Symbol.iterator" | "@@iterator" => js_nanbox_pointer(iter as i64),
         _ => f64::from_bits(TAG_UNDEFINED),
     }

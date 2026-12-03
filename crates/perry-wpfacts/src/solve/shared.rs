@@ -10,6 +10,9 @@ impl Model {
         if t == TOP {
             return Some(Shared::Top);
         }
+        if self.unresolved_namespace == Some(t) {
+            return Some(Shared::UnresolvedNamespace);
+        }
         match &self.toks[t as usize] {
             TokKind::ObjectProto => Some(Shared::ObjectProto),
             TokKind::Builtin(ns) => Some(Shared::Builtin(*ns)),
@@ -23,6 +26,7 @@ impl Model {
     pub(crate) fn shared_tok(&mut self, s: &Shared) -> Tok {
         match s {
             Shared::Top => TOP,
+            Shared::UnresolvedNamespace => builtins::unresolved_namespace(self),
             Shared::ObjectProto => self.tok(TokKind::ObjectProto),
             Shared::Builtin(ns) => self.tok(TokKind::Builtin(*ns)),
             Shared::BuiltinFn => self.tok(TokKind::BuiltinFn(crate::model::Native::Any)),

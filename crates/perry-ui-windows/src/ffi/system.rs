@@ -166,10 +166,23 @@ pub extern "C" fn perry_system_get_locale() -> i64 {
     unsafe extern "C" {
         fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
     }
+    // An explicit LANG/LC_ALL/LANGUAGE wins (shells, tests, screenshots); a GUI launch
+    // (Start menu, MSIX) has none of them, so ask Windows for the user's language.
+    unsafe extern "system" {
+        fn GetUserDefaultLocaleName(lp_locale_name: *mut u16, cch_locale_name: i32) -> i32;
+    }
+    let windows_locale = || {
+        let mut buf = [0u16; 85]; // LOCALE_NAME_MAX_LENGTH
+        let len = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
+        if len > 1 { Some(String::from_utf16_lossy(&buf[..len as usize - 1])) } else { None }
+    };
     let lang = std::env::var("LANG")
         .or_else(|_| std::env::var("LC_ALL"))
         .or_else(|_| std::env::var("LANGUAGE"))
-        .unwrap_or_else(|_| "en".to_string());
+        .ok()
+        .filter(|v| !v.is_empty() && v != "C" && v != "POSIX")
+        .or_else(windows_locale)
+        .unwrap_or_else(|| "en".to_string());
     let code = if lang.len() >= 2 { &lang[..2] } else { "en" };
     unsafe { js_string_from_bytes(code.as_ptr(), code.len() as i64) as i64 }
 }

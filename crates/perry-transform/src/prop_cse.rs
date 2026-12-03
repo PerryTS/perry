@@ -278,7 +278,7 @@ fn rewrite_run(run: &mut [Stmt], next_local_id: &mut LocalId) -> Vec<(usize, Stm
         *next_local_id += 1;
         hoists.push((
             at,
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id,
                 name: format!("__perry_cse_{}_{}", key.1, id),

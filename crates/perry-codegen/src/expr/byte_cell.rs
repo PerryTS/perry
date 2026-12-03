@@ -639,7 +639,7 @@ mod tests {
                 let ir = crate::temp_root_coverage::main_ir_for(
                     "byte_local_owner",
                     vec![
-                        Stmt::Let {
+                        Stmt::Let { lexical: false,
                             byte_offset: 0,
                             id: 1,
                             name: "bytes".into(),
@@ -650,7 +650,7 @@ mod tests {
                                 arg: Some(Box::new(Expr::Integer(64))),
                             }),
                         },
-                        Stmt::Let {
+                        Stmt::Let { lexical: false,
                             byte_offset: 0,
                             id: 2,
                             name: "alias".into(),

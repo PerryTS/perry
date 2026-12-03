@@ -497,9 +497,16 @@ pub(crate) unsafe fn reserve_in<const META: bool>(owner: usize) -> *mut Table {
     for i in 0..(*next).length {
         place(next, i);
     }
-    visit_slots(next, |slot| {
-        crate::gc::runtime_write_barrier_slot(next as usize, slot as usize, *slot)
-    });
+    // `next` is fresh and no safepoint lies between its allocation and here:
+    // a young arena table holds no old-to-young edge, so its copied words owe
+    // a barrier only as `newborn_parent_needs_barrier` says (an active
+    // incremental mark shades them; an old or malloc birth remembers them),
+    // one header test for the whole copy, as bulk births do.
+    if crate::gc::newborn_parent_needs_barrier(next as usize) {
+        visit_slots(next, |slot| {
+            crate::gc::runtime_write_barrier_slot(next as usize, slot as usize, *slot)
+        });
+    }
     Home::<META>::install(home.with_mut_ptr::<u8, _>(|home| home as usize), next);
     next
 }

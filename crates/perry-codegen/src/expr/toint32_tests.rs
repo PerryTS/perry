@@ -76,6 +76,7 @@ fn f_bodies(target: Option<&str>, body: Vec<Stmt>, keep: impl Fn(&str) -> bool) 
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         target: target.map(str::to_string),
         ..Default::default()
     };
@@ -243,7 +244,7 @@ fn a_toint32_result_enters_an_i32_slot_without_a_second_conversion() {
     // expression's value) is converted back for the slot store. That second
     // conversion is the identity and must not open a second diamond.
     let body = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: H,
             name: "h".to_string(),
@@ -278,7 +279,7 @@ fn a_toint32_result_enters_an_i32_slot_without_a_second_conversion() {
 const F: u32 = 3;
 
 fn let_number(id: u32, name: &str, init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: name.to_string(),

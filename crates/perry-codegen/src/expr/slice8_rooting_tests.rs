@@ -226,7 +226,7 @@ fn compile_body(name: &str, body: Vec<Stmt>) -> String {
 /// rematerialise from. See the module header for why a local will not do.
 fn with_object_local(id: u32, tail: Stmt) -> Vec<Stmt> {
     vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: "o".to_string(),

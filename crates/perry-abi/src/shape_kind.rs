@@ -5,9 +5,17 @@
 //! definition compiled `transition_cache_insert`, `restamp_object_store_kind`
 //! and `twin_of` differently (a control build with a crate-local copy gave
 //! main's code back exactly). The shared fact is `code()`, from this text.
+///
+/// An embedder that needs further kinds appends them after the shared ones
+/// with fixed codes (`define_shape_object_kind!(pub(crate), extra { #[cfg(..)]
+/// Name = 16 })`). Extra kinds are neither ordinary layouts nor exotic: they
+/// keep their own internal methods and are never admitted by shape alone.
 #[macro_export]
 macro_rules! define_shape_object_kind {
     ($vis:vis) => {
+        $crate::define_shape_object_kind!($vis, extra {});
+    };
+    ($vis:vis, extra { $($(#[$extra_meta:meta])* $extra:ident = $extra_code:literal),* $(,)? }) => {
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
         $vis enum ShapeObjectKind {
             /// An ordinary object whose own slots are proven plain data (a class
@@ -75,6 +83,7 @@ macro_rules! define_shape_object_kind {
             /// its ShapeId. Entered and left only by installing and removing
             /// the store (`array::subclass_elements`).
             OrdinaryIndexed,
+            $($(#[$extra_meta])* $extra,)*
         }
 
         impl ShapeObjectKind {
@@ -156,6 +165,10 @@ macro_rules! define_shape_object_kind {
                     ShapeObjectKind::Arguments => 13,
                     ShapeObjectKind::ArgumentsStrict => 14,
                     ShapeObjectKind::OrdinaryIndexed => 15,
+                    $($(#[$extra_meta])* ShapeObjectKind::$extra => {
+                        const _: () = assert!($extra_code > 15, "extra shape kinds follow the shared codes");
+                        $extra_code
+                    })*
                 }
             }
         }
@@ -163,3 +176,25 @@ macro_rules! define_shape_object_kind {
 }
 
 define_shape_object_kind!(pub);
+
+#[cfg(test)]
+mod tests {
+    mod extended {
+        crate::define_shape_object_kind!(pub(crate), extra {
+            /// An embedder-owned kind after the shared ones.
+            Hosted = 16,
+        });
+    }
+
+    #[test]
+    fn extra_kinds_follow_the_shared_codes_and_stay_outside_shared_classes() {
+        use extended::ShapeObjectKind as K;
+        assert_eq!(K::OrdinaryIndexed.code(), 15);
+        assert_eq!(K::Hosted.code(), 16);
+        assert!(!K::Hosted.is_ordinary_layout());
+        assert!(!K::Hosted.is_exotic());
+        assert!(!K::Hosted.is_function_layout());
+        assert!(!K::Hosted.is_native_alias());
+        assert_eq!(super::ShapeObjectKind::Ordinary.code(), K::Ordinary.code());
+    }
+}

@@ -15,6 +15,14 @@
 //! tolerated in base64 input.
 
 use super::header::{buffer_alloc, BufferHeader};
+fn codec_output_alloc(len: u32) -> *mut BufferHeader {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return crate::typedarray::typed_array_alloc(crate::typedarray::KIND_UINT8, len);
+    }
+    buffer_alloc(len)
+}
+
 use crate::object::{js_object_alloc, js_object_set_field_by_name};
 use crate::string::{js_string_alloc_ascii_uninit, js_string_from_ascii_bytes, StringHeader};
 use crate::value::JSValue;
@@ -511,7 +519,7 @@ pub extern "C" fn js_u8_from_base64(str_handle: i64, opts_bits: f64) -> *mut Buf
         let url = opt_is_base64url(f64::from_bits(opts.get_nanbox_u64()));
         let last_chunk = opt_last_chunk_handling(f64::from_bits(opts.get_nanbox_u64()));
         let max = base64_max_bytes(input);
-        let buf = buffer_alloc(max as u32);
+        let buf = codec_output_alloc(max as u32);
         super::store::set_length(buf as usize, max as u32);
         let res = super::bytes::no_gc(|scope| {
             let dst = super::bytes::bytes_mut(crate::value::js_nanbox_pointer(buf as i64), scope)
@@ -533,7 +541,7 @@ pub extern "C" fn js_u8_from_hex(str_handle: i64) -> *mut BufferHeader {
         };
         let input = input.as_bytes();
         let max = input.len() / 2;
-        let buf = buffer_alloc(max as u32);
+        let buf = codec_output_alloc(max as u32);
         super::store::set_length(buf as usize, max as u32);
         let res = super::bytes::no_gc(|scope| {
             let dst = super::bytes::bytes_mut(crate::value::js_nanbox_pointer(buf as i64), scope)

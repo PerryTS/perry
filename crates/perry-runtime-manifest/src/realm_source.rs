@@ -12,6 +12,10 @@ mod birth;
 mod capture;
 #[path = "realm_capture_call.rs"]
 mod capture_call;
+#[path = "realm_stack.rs"]
+mod stack;
+pub use stack::compiler_table as stack_frame_table;
+
 #[path = "realm_colors.rs"]
 mod colors;
 #[path = "realm_derive.rs"]
@@ -46,6 +50,8 @@ mod record;
 mod symbols;
 #[path = "realm_throws.rs"]
 mod throws;
+#[path = "realm_builtin_loads.rs"]
+pub mod builtin_loads;
 #[path = "realm_global_reads.rs"]
 pub mod global_reads;
 #[path = "realm_typed_info.rs"]
@@ -351,10 +357,14 @@ fn effects_at_body(
 /// entry of its name: `effects` and `effects_body` (the body's symbol, the
 /// function the call-graph check runs on). Refused: no such member, a
 /// member of another provider, a second effects clause, a dispatch arm for
-/// (module, key) that does not call the body (`arm`: the arm's text).
+/// (module, key) that does not call the body (`arm`: the arm's text). A
+/// constructor whose call arm does not call the body (a class constructor's
+/// call throws) may name the body its module's construct dispatcher arm
+/// calls (`construct`: what `new` of the bound constructor runs).
 fn merge_effects(
     all: &mut Vec<Value>,
     arm: impl Fn(&str, &str) -> Option<String>,
+    construct: impl Fn(&str, &str) -> Option<String>,
 ) -> Result<(), String> {
     let (blocks, rest): (Vec<_>, Vec<_>) = std::mem::take(all)
         .into_iter()
@@ -407,9 +417,13 @@ fn merge_effects(
             .unwrap_or(name.as_str())
             .rsplit_once('.')
             .ok_or_else(|| format!("{at}: not a node module member"))?;
+        let calls = format!("{function}(");
+        let constructor = entry.get("kind").and_then(Value::string) == Some("constructor");
         let text = arm(module, key)
+            .filter(|t| !constructor || t.contains(&calls))
+            .or_else(|| constructor.then(|| construct(module, key)).flatten())
             .ok_or_else(|| format!("{at}: no native_module_dispatch arm ({module:?}, {key:?})"))?;
-        if !text.contains(&format!("{function}(")) {
+        if !text.contains(&calls) {
             return Err(format!(
                 "{at}: the dispatch arm ({module:?}, {key:?}) does not call {function}: {}",
                 text.trim()
@@ -431,21 +445,41 @@ fn dispatch_arm(sources: &[(PathBuf, String)], module: &str, key: &str) -> Optio
             f.components()
                 .any(|c| c.as_os_str() == "native_module_dispatch")
         })
-        .find_map(|(_, s)| {
-            let at = s.find(&head)?;
-            let line_start = s[..at].rfind('\n').map_or(0, |i| i + 1);
-            let indent = at - line_start;
-            let mut text = String::new();
-            for (i, line) in s[line_start..].lines().enumerate() {
-                let deeper = line.len() - line.trim_start().len() > indent;
-                if i > 0 && !deeper {
-                    break;
-                }
-                text.push_str(line);
-                text.push('\n');
-            }
-            Some(text)
-        })
+        .find_map(|(_, s)| arm_text(s, s.find(&head)?))
+}
+
+/// The text of the arm `b"key" => ...` of the module's construct dispatcher
+/// (`fn <module>_native_construct`: what `new` of a bound constructor the
+/// module holds runs), within that function's text.
+fn construct_arm(sources: &[(PathBuf, String)], module: &str, key: &str) -> Option<String> {
+    let head = format!("fn {}_native_construct(", module.replace('/', "_"));
+    let arm = format!("b{key:?} =>");
+    sources.iter().find_map(|(_, s)| {
+        let start = s.find(&head)?;
+        let body = &s[start..];
+        let end = body[head.len()..]
+            .find("\n    }\n")
+            .map_or(body.len(), |e| e + head.len());
+        let at = body[..end].find(&arm)?;
+        arm_text(s, start + at)
+    })
+}
+
+/// The arm starting at byte `at` of `s`: its first line and the lines
+/// indented deeper under it.
+fn arm_text(s: &str, at: usize) -> Option<String> {
+    let line_start = s[..at].rfind('\n').map_or(0, |i| i + 1);
+    let indent = at - line_start;
+    let mut text = String::new();
+    for (i, line) in s[line_start..].lines().enumerate() {
+        let deeper = line.len() - line.trim_start().len() > indent;
+        if i > 0 && !deeper {
+            break;
+        }
+        text.push_str(line);
+        text.push('\n');
+    }
+    Some(text)
 }
 
 pub(super) fn image_info_symbol(
@@ -553,7 +587,11 @@ fn declarations(
         PathBuf::from("native_module_dispatch").join(path),
         source.to_owned(),
     )];
-    merge_effects(&mut all, |module, key| dispatch_arm(&file, module, key))?;
+    merge_effects(
+        &mut all,
+        |module, key| dispatch_arm(&file, module, key),
+        |module, key| construct_arm(&file, module, key),
+    )?;
     derive::finish(&mut all)?;
     Ok(all)
 }
@@ -1124,7 +1162,11 @@ pub fn read(runtime_src: &Path) -> Result<Value, String> {
     for (source, path, package) in export_sources {
         exports.read(&source, &path, &package, &needed)?;
     }
-    merge_effects(&mut all, |module, key| dispatch_arm(&sources, module, key))?;
+    merge_effects(
+        &mut all,
+        |module, key| dispatch_arm(&sources, module, key),
+        |module, key| construct_arm(&sources, module, key),
+    )?;
     native::resolve_receivers(&mut all, &native_receivers)?;
     derive::finish(&mut all)?;
     exports.link(&mut all)?;

@@ -86,4 +86,12 @@ fn main() {
 
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
     println!("cargo:rustc-link-lib=dylib=LLVM-C");
+
+    // LLVM's official Windows import library exports the per-target C
+    // initializers but omits llvm-sys' aggregate/native C entry points.
+    // Provide the small aggregate shim expected by Inkwell; Perry only enables
+    // x86 and AArch64 in its Windows dependency configuration above.
+    cc::Build::new()
+        .file("src/inprocess/windows_llvm_init.cpp")
+        .compile("perry_windows_llvm_init");
 }

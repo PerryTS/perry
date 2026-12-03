@@ -289,6 +289,21 @@ fn lower_expr_impl(ctx: &mut LoweringContext, expr: &ast::Expr) -> Result<Expr> 
         }
         ast::Expr::Object(obj) => expr_object::lower_object(ctx, obj),
         ast::Expr::This(_) => {
+            if ctx.browser_code_type == Some(crate::BrowserCodeType::Script)
+                && ctx.scope_depth == 0
+                && ctx.current_class.is_none()
+                && ctx.with_env_stack.is_empty()
+            {
+                ctx.saw_global_this_expr = true;
+                return Ok(Expr::This);
+            }
+            if ctx.native_syntactic_module
+                && ctx.scope_depth == 0
+                && ctx.current_class.is_none()
+                && ctx.with_env_stack.is_empty()
+            {
+                return Ok(Expr::Undefined);
+            }
             // Module TOP-LEVEL `this` is Node-CJS `module.exports` — a fresh
             // plain object, not `globalThis` (the default `node
             // --experimental-strip-types` parity oracle runs files as

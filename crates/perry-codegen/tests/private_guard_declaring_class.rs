@@ -28,6 +28,7 @@ fn ir_opts() -> CompileOptions {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     }
 }
@@ -64,6 +65,12 @@ fn class(id: u32, name: &str) -> Class {
 
 fn module_with(classes: Vec<Class>, body: Vec<Stmt>) -> Module {
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: "private_guard_declaring_class.ts".to_string(),
         imports: Vec::new(),

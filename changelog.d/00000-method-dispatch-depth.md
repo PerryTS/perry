@@ -1,0 +1,1 @@
+A method call through the generic dispatcher (a Proxy receiver, or any receiver whose method is not resolved at compile time) now reads and calls the method at any recursion depth. Past 512 nested dispatches it used to return one shared empty object without calling the method; runaway recursion still throws a catchable `RangeError`.

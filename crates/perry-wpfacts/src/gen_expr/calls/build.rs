@@ -4,6 +4,15 @@ use crate::model::*;
 use crate::r#gen::{Fx, Gen};
 use perry_hir::{CallArg, Expr};
 
+/// One item of an argument list: a plain argument, a spread, or a hole of
+/// an argument array (CreateListFromArrayLike reads it as `undefined`).
+#[derive(Clone, Copy)]
+pub(crate) enum ArgItem<'e> {
+    Plain(&'e Expr),
+    Spread(&'e Expr),
+    Undef,
+}
+
 impl<'a> Gen<'a> {
     pub(crate) fn new_call(
         &mut self,
@@ -25,6 +34,9 @@ impl<'a> Gen<'a> {
             _ => None,
         };
         self.m.calls.push(CallSite {
+            ordered_spreads: spread.iter()
+                .map(|s| self.spread_operand.get(s).cloned())
+                .collect::<Option<Vec<_>>>().unwrap_or_default(),
             first_arg_fixed,
             spread_pos,
             this,
@@ -75,17 +87,31 @@ impl<'a> Gen<'a> {
     }
 
     pub(crate) fn call_args(&mut self, fx: &Fx, args: &[CallArg]) -> (Vec<NodeId>, Vec<NodeId>) {
+        let items: Vec<ArgItem> = args
+            .iter()
+            .map(|x| match x {
+                CallArg::Expr(e) => ArgItem::Plain(e),
+                CallArg::Spread(e) => ArgItem::Spread(e),
+            })
+            .collect();
+        self.arg_items(fx, &items)
+    }
+
+    /// The argument list of a call, item by item (`call_args`; the
+    /// argument array of `__perry_native_language.apply`).
+    pub(crate) fn arg_items(&mut self, fx: &Fx, args: &[ArgItem]) -> (Vec<NodeId>, Vec<NodeId>) {
         let mut a = Vec::new();
         let mut s = Vec::new();
         let spreads = args
             .iter()
-            .filter(|x| matches!(x, CallArg::Spread(_)))
+            .filter(|x| matches!(x, ArgItem::Spread(_)))
             .count();
-        let last_spread = spreads == 1 && matches!(args.last(), Some(CallArg::Spread(_)));
+        let last_spread = spreads == 1 && matches!(args.last(), Some(ArgItem::Spread(_)));
         for arg in args {
-            match arg {
-                CallArg::Expr(e) => a.push(self.expr(fx, e)),
-                CallArg::Spread(e) => {
+            match *arg {
+                ArgItem::Plain(e) => a.push(self.expr(fx, e)),
+                ArgItem::Undef => a.push(self.prim_node(prim::UNDEF)),
+                ArgItem::Spread(e) => {
                     // The argument list of a spread (CreateListFromIterable,
                     // ECMA-262 13.3.8.1): what iterating `v` yields, as the
                     // elements of a list. A call site's spread entry is read
@@ -101,6 +127,12 @@ impl<'a> Gen<'a> {
                         let sp = self.spread_pos_args(tm, v, a.len() as u32);
                         self.spread_pos_of.insert(sn, sp);
                     }
+                    let literal = self.m.arr_lit_elems.get(&v).cloned();
+                    self.spread_operand.insert(sn, crate::model::SpreadOperand {
+                        before: a.len(),
+                        source: v,
+                        literal,
+                    });
                     s.push(sn);
                 }
             }

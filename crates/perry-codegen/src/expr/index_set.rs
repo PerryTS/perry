@@ -1756,22 +1756,22 @@ pub(crate) fn lower(
                     Ok(val_double)
                 });
             }
-            if let Expr::String(literal) = index.as_ref() {
-                // #9459 / #9495: the receiver-aware `[[Set]]` in both modes --
-                // see `lower_object_index_set_put_value`. The literal key is
-                // lowered as an operand (an interned-pool load), which is what
-                // the old strict arm did by hand.
-                //
-                // #7154: the value expression can collect, and an evacuating
-                // minor inside it relocates the receiver out from under
-                // `obj_box`; the helper roots it across the evaluation.
-                return lower_object_index_set_put_value(
+            if let Some(property) = super::proxy_reflect::static_string_write_key(ctx, index) {
+                // A static string key (a literal, or an immutable `const`
+                // string local) names one property, as `o.k` does: the
+                // static-key store site (`expr/put_value_store_ic.rs`, the store
+                // probe, else the receiver-aware strict-aware `[[Set]]`), the
+                // same lowering `o["k"] = v` takes through `PutValueSet`. The
+                // compound and logical assignments (`o["k"] ??= v`,
+                // `o["k"] += v`) reach here as `IndexSet`. The receiver is
+                // evaluated once and rooted across the value
+                // (`property_set::lower_static_key_store`).
+                return super::property_set::lower_put_value_property_set_by_name(
                     ctx,
                     object,
-                    index,
+                    &property,
                     value,
                     assignment_strict,
-                    literal,
                 );
             }
             if is_string_expr(ctx, index) {
@@ -2060,3 +2060,7 @@ fn emit_annotated_set_extend(
     ctx.block()
         .phi(DOUBLE, &[(&new_box, &heap_end), (arr_box, &other_end)])
 }
+
+#[cfg(test)]
+#[path = "index_set_static_key_tests.rs"]
+mod static_key_tests;

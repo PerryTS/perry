@@ -131,9 +131,12 @@ impl<'a> Gen<'a> {
                 } else {
                     // A key built from literal parts writes only names
                     // matching them (`Model::key_shape`).
-                    let key = match self.key_of(fx.module, key) {
-                        Key::Any(_) => Key::Any(self.key_shape(fx.module, key)),
-                        k => k,
+                    let (key, widen) = match self.key_of(fx.module, key) {
+                        Key::Any(_) => {
+                            let (s, w) = self.store_key_shape(fx.module, key);
+                            (Key::Any(s), w)
+                        }
+                        k => (k, None),
                     };
                     // A receiver other than the target gets the own data store.
                     for (o, what) in [(t, "putvalue"), (rv, "putvalue-receiver")] {
@@ -163,6 +166,21 @@ impl<'a> Gen<'a> {
                                     region: self.region(),
                                 },
                             ),
+                        }
+                        // Rule SF-PAIR: what a replaced `Symbol.for`
+                        // returns stores under any key.
+                        if let Some(w) = widen {
+                            let shape = self.m.key_shape(None);
+                            self.m.cons(
+                                w,
+                                Cons::StoreIndexed {
+                                    o,
+                                    src: v,
+                                    site,
+                                    shape,
+                                    region: self.region(),
+                                },
+                            );
                         }
                     }
                 }

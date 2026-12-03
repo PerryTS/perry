@@ -182,26 +182,28 @@ pub unsafe extern "C" fn perry_probe_get_value(
                 return 0;
             }
             // The common refusal first: a receiver no birth from `desc` made
-            // (a method's object literal or class instance) holds its keys as
-            // present entries, where a constructor layout's are all optional.
-            let word = (*obj).parent_class_id;
-            if word & crate::object::overflow::SHADOW_BIT != 0 {
-                return 0;
-            }
-            let Some(record) = crate::object::shapes::shape_record_of_receiver(word) else {
+            // (a method's object literal or class instance) has another word
+            // than its prototype's birth holder names. The equal word is the
+            // whole record test: it is the record registered from `d` (its
+            // `key_count` keys, all optional); a fill keeps it, any add,
+            // delete, redefinition or overflow moves it.
+            let Some(prototype) =
+                crate::object::function_family_birth::function_birth_prototype(obj, d)
+            else {
                 return 0;
             };
-            let record_keys = record.keys() as *const crate::array::ArrayHeader;
-            if record_keys.is_null()
-                || record.logical_key_count() != d.key_count
-                || crate::object::key_attrs::keys_entry(record_keys, pos)
-                    != crate::object::key_attrs::ENTRY_OPTIONAL
+            // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
+            let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj));
+            if !meta.is_null()
+                && ((*meta).overflow != 0
+                    || (*meta).flags
+                        & (crate::object::OBJECT_META_FLAG_IS_PROTOTYPE
+                            | crate::object::OBJECT_META_FLAG_EXOTIC_READ_RECEIVER)
+                        != 0)
             {
                 return 0;
             }
-            if d.slot_count > crate::object::object_inline_capacity(obj)
-                || crate::object::proto_validity::object_is_marked_prototype(payload)
-            {
+            if d.slot_count > crate::object::object_inline_capacity(obj) {
                 return 0;
             }
             let keys = std::slice::from_raw_parts(d.keys, d.key_count as usize);
@@ -220,16 +222,12 @@ pub unsafe extern "C" fn perry_probe_get_value(
                 }
                 hole |= !present;
             }
-            if crate::object::function_family_birth::function_birth_record(obj, d).is_none() {
-                return 0;
-            }
-            // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
-            let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj));
-            if !meta.is_null()
-                && ((*meta).overflow != 0
-                    || (*meta).flags & crate::object::OBJECT_META_FLAG_IS_PROTOTYPE != 0)
-            {
-                return 0;
+            // The prototype's desc intercepts no key but `__proto__`, which no
+            // family layout names (`ChainDesc::store_clear`): every key of `d`
+            // adds. Otherwise the hop walk answers.
+            let pd = super::chain_glue::desc_of(prototype);
+            if !pd.is_null() && (*pd).store_clear {
+                return 1;
             }
             let r = record_of(dir, LayoutWord((*obj).parent_class_id));
             i32::from(!r.is_null() && chain_admits_family(dir, obj, r, d))
@@ -653,10 +651,11 @@ unsafe fn user_chain_admits_add(
 
 /// The keyed add of an overflowed receiver whose layout names no key
 /// ([`super::OwnSet::OverflowMiss`] on an empty layout): the table owns every
-/// own key and the leaf's probe of it missed, so the key is absent. With room
-/// in the table and [`table_add_admitted`], the entry is appended in place.
-/// No migration (an empty layout has no slot), no allocation. `false`
-/// changes nothing.
+/// own key and the leaf's probe of it missed, so the key is absent. With
+/// [`table_add_admitted`], the entry is appended in place, or, when the table
+/// is full, after it grows (`overflow::grow_append_plain`, the one allocation).
+/// No migration (an empty layout has no slot). Answers the stored value;
+/// `None` changes nothing.
 ///
 /// # Safety
 /// `obj` is the leaf's overflowed receiver, `r` its record, `key` a property
@@ -668,18 +667,23 @@ pub(crate) unsafe fn table_append(
     key: u64,
     hash: u64,
     value: f64,
-) -> bool {
+) -> Option<f64> {
     // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
     if meta.is_null() || (*meta).overflow == 0 {
-        return false;
+        return None;
     }
     let t = (*meta).overflow as usize as *mut crate::object::overflow::Table;
-    if (*t).length >= (*t).capacity || !table_add_admitted_meta(obj, r, key, hash, meta) {
-        return false;
+    if !table_add_admitted_meta(obj, r, key, hash, meta) {
+        return None;
+    }
+    if (*t).length >= (*t).capacity {
+        return Some(crate::object::overflow::grow_append_plain(
+            obj, key, hash, value,
+        ));
     }
     crate::object::overflow::append_plain(t, key, hash, super::store_bits(value));
-    true
+    Some(value)
 }
 
 /// [`append_admitted`] for the keyed store's [`super::OwnSet::Absent`].

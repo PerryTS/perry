@@ -81,7 +81,7 @@ impl Model {
                         self.realm_str_dsts.push(str);
                     }
                     if strs != STRS_NONE {
-                        let strs = self.run_born(strs);
+                        let strs = self.generated_strs(strs);
                         self.add_s(str, &[], s, strs);
                     }
                 }
@@ -132,7 +132,7 @@ impl Model {
                 repl,
             } => {
                 if let Some(s) = self.replace_strs(recv, search, repl) {
-                    let s = self.run_born(s);
+                    let s = self.generated_strs(s);
                     self.add_s(dst, &[], prim::STR, s);
                 }
             }
@@ -157,7 +157,7 @@ impl Model {
                     if s != STRS_TOP {
                         self.realm_str_dsts.push(dst);
                     }
-                    let s = self.run_born(s);
+                    let s = self.generated_strs(s);
                     self.add_s(dst, &[], prim::STR, s);
                 }
             }

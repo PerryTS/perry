@@ -92,11 +92,12 @@ impl Model {
                 (crate::summary::MK_BOUND_REFLECT, b, new_target),
                 None,
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this: ThisArg::Undef,
                     args,
-                    spread: c.spread.clone(),
+                    spread: self.bound_list_spread.get(&b).copied().into_iter().chain(c.spread.iter().copied()).collect(),
                     ret: c.ret,
                     site: c.site,
                     region: self.calls[call as usize].region,

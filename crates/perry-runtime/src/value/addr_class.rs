@@ -436,6 +436,16 @@ pub(crate) unsafe fn try_read_tracked_arena_header_of_type(
     addr: usize,
     kind: u8,
 ) -> Option<std::ptr::NonNull<GcHeader>> {
+    #[cfg(feature = "external-gc")]
+    if crate::gc::host_active() {
+        // Owned scheduler tokens live in stable host cells, outside Perry's
+        // arena maps. Exact allocation identity supplies the equivalent proof;
+        // type checks and forwarding rejection stay mandatory.
+        return crate::gc::host_header(addr).filter(|header| {
+            let header = header.as_ref();
+            header.obj_type == kind && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
+        });
+    }
     if is_handle_band(addr) {
         return None;
     }
@@ -515,6 +525,13 @@ pub(crate) unsafe fn try_read_tracked_gc_header_of_type(
 /// folds into the one out-of-line Symbol admission helper, its sole caller.
 #[inline(always)]
 pub(crate) unsafe fn tracked_gc_type_matches(addr: usize, kind: u8) -> Option<bool> {
+    #[cfg(feature = "external-gc")]
+    if crate::gc::host_active() {
+        // Symbol's fast screen has its own range path. Use the same exact
+        // host attribution as the general tracked-header path; Unknown never
+        // authorizes a prefix read or becomes a negative header proof.
+        return crate::gc::host_header(addr).map(|header| (*header.as_ptr()).obj_type == kind);
+    }
     if is_handle_band(addr) {
         return None;
     }
@@ -567,6 +584,18 @@ unsafe fn tracked_gc_header_admitting(
     addr: usize,
     admit: impl Fn(u8) -> bool,
 ) -> Option<std::ptr::NonNull<GcHeader>> {
+    #[cfg(feature = "external-gc")]
+    if crate::gc::host_active() {
+        let header = match crate::gc::host_header(addr) {
+            Some(header) => header,
+            // A final-liveness Unknown cannot authorize any header read.
+            None if crate::gc::host_liveness(addr).is_some() => return None,
+            // Outside collection, the immutable image registry remains a
+            // valid attribution source for executable string literals.
+            None => image::header(addr)?,
+        };
+        return admit((*header.as_ptr()).obj_type).then_some(header);
+    }
     #[cfg(test)]
     TRACKED_HEADER_PROBES.with(|probes| probes.set(probes.get() + 1));
     let Some((header_addr, storage)) = classify_tracked_gc_header_with(

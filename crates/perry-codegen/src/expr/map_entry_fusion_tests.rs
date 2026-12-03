@@ -15,7 +15,7 @@ const K2: u32 = 4;
 const CUR: u32 = 5;
 
 fn local(id: u32, mutable: bool, init: Expr) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: format!("v{id}"),
