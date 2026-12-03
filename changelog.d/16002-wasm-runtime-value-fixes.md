@@ -1,0 +1,1 @@
+- wasm: canonicalize NaN payloads across all JS runtime encoders, fix `is_truthy`/`allocHandle`/`string_*`/`uint8array_*`, and enable strict mode with `PutValueSet.strict` wiring.
