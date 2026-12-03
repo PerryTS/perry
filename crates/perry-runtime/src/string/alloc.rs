@@ -219,6 +219,16 @@ pub extern "C" fn js_string_addref(s: *mut StringHeader) {
     }
 }
 
+/// [`js_string_addref_if_heap_string`] for a runtime store of `bits` into a
+/// heap slot: the tag test is inlined into the store, so a non-string value
+/// (the common case) pays no call.
+#[inline(always)]
+pub(crate) fn addref_heap_string_bits(bits: u64) {
+    if bits & crate::value::TAG_MASK == crate::value::STRING_TAG {
+        js_string_addref((bits & crate::value::POINTER_MASK) as *mut StringHeader);
+    }
+}
+
 /// Tag-checked [`js_string_addref`] taking a NaN-boxed value: marks the string
 /// shared ONLY when `value` is a heap `STRING_TAG` string. Small-string-optimized
 /// (`SHORT_STRING_TAG`) and non-string values are a no-op — inline strings have

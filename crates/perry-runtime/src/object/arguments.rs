@@ -174,6 +174,7 @@ unsafe fn box_of_word(word: u64) -> Option<*mut crate::r#box::Box> {
 #[inline]
 unsafe fn store_element_word(obj: *mut ObjectHeader, slot: *mut u64, bits: u64) {
     // GC_STORE_AUDIT(BARRIERED): element word of a live object; the slot barrier follows.
+    crate::string::addref_heap_string_bits(bits);
     slot.write(bits);
     crate::gc::runtime_write_barrier_slot(obj as usize, slot as usize, bits);
 }
@@ -568,6 +569,8 @@ fn arguments_object_birth(
             ArgumentsSource::Handles(values) => {
                 for (i, value) in values.iter().enumerate() {
                     // GC_STORE_AUDIT(INIT): rooted values; stores cannot collect.
+                    // A second holder of a string value ends its sole-owner state.
+                    crate::string::addref_heap_string_bits(value.get_nanbox_f64().to_bits());
                     elements.add(i).write(value.get_nanbox_f64().to_bits());
                 }
             }
