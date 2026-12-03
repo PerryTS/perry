@@ -1515,22 +1515,8 @@ pub fn try_lower_extern_func_call(
     if rest_and_arguments {
         // A real `...rest` AND a synthetic `arguments`, over the same argument
         // list at two offsets: the same-module twin is `func_ref.rs`.
-        let fixed_count = declared_count.saturating_sub(2);
-        let (values, guard) = super::lower_rest_call_args_rooted(
-            ctx,
-            args,
-            fixed_count,
-            &[
-                super::RestBundle {
-                    from: fixed_count,
-                    mark_arguments_object: false,
-                },
-                super::RestBundle {
-                    from: 0,
-                    mark_arguments_object: false,
-                },
-            ],
-        )?;
+        let (fixed_count, bundles) = super::rest_param_bundles(declared_count, true);
+        let (values, guard) = super::lower_rest_call_args_rooted(ctx, args, fixed_count, &bundles)?;
         arg_group = guard;
         lowered.extend(values);
     } else if has_rest {
