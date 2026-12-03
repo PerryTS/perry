@@ -81,3 +81,28 @@ fn a_sibling_class_object_does_not_read_an_instance_symbol_member() {
     let read = unsafe { crate::symbol::js_object_get_symbol_property(sibling, sym) };
     assert_eq!(read.to_bits(), crate::value::TAG_UNDEFINED);
 }
+
+/// A frame entered at the first evaluation's own class value names that
+/// evaluation, even when the receiver is an instance a later evaluation of the
+/// template built: the method's captures are the first evaluation's.
+#[test]
+fn a_first_evaluation_frame_wins_over_the_receivers_later_evaluation() {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let cid = 0x6F42;
+    register(cid, b"Expr");
+    let first = crate::object::class_constructor_ref_value(cid);
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    unsafe { crate::object::js_class_env_evaluate(cid, first, undefined) };
+    let later = evaluation(cid);
+    let instance = crate::value::js_nanbox_pointer(crate::object::js_object_alloc(cid, 0) as i64);
+    let instance = unsafe { crate::object::js_class_env_stamp(instance, cid, later) };
+    assert_eq!(
+        crate::object::js_class_env_current(instance, cid).to_bits(),
+        later.to_bits(),
+        "without a frame the receiver's evaluation answers",
+    );
+    crate::object::private_lexical_brand_push(first);
+    let current = crate::object::js_class_env_current(instance, cid);
+    crate::object::private_lexical_brand_pop();
+    assert_eq!(current.to_bits(), first.to_bits());
+}

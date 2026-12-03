@@ -640,8 +640,16 @@ pub extern "C" fn js_class_method_entry_enter_home(
     {
         home
     } else {
-        super::private_evaluation_brand_value(f64::from_bits(this_bits))
-            .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED))
+        let recorded = super::private_evaluation_brand_value(f64::from_bits(this_bits));
+        match recorded {
+            // A method of the template's first evaluation, called on an
+            // instance another evaluation of the template built: its own
+            // class value is its home, not the receiver's evaluation.
+            Some(_) if super::class_method_home_id(home) == Some(class_id) => {
+                super::class_constructor_ref_value(class_id)
+            }
+            _ => recorded.unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED)),
+        }
     };
     let depth = derived_super_binding_len();
     super::private_lexical_brand_push_at(mark, brand);
