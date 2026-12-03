@@ -3483,6 +3483,9 @@ pub struct Model {
     /// The realm `Error` a failed runtime operation throws
     /// (`Model::runtime_error`): one object for the program.
     pub runtime_err: Option<Tok>,
+    /// The callee node of `Error.prepareStackTrace` a stack getter calls
+    /// (`builtins::stack::stack_hook`): one for the program.
+    pub stack_hook: Option<NodeId>,
     /// G2 off: a native the model does not follow reads a global by name
     /// (a text-encoding stream's `.constructor`, class_meta): the any-key
     /// stores take the realm sink again (`global_any_stores` replayed).
