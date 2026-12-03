@@ -241,6 +241,10 @@ pub fn native_static_fold(module: &str, method: &str) -> Option<(&'static str, &
         ("fetch", "static_json") => Some(("Response", "json")),
         ("fetch", "static_redirect") => Some(("Response", "redirect")),
         ("fetch", "static_error") => Some(("Response", "error")),
+        // `Buffer.allocUnsafeSlow(n)`, `Buffer.copyBytesFrom(view, ..)`
+        // (expr_call/native_module/buffer_statics.rs).
+        ("buffer", "allocUnsafeSlow") => Some(("Buffer", "allocUnsafeSlow")),
+        ("buffer", "copyBytesFrom") => Some(("Buffer", "copyBytesFrom")),
         _ => None,
     }
 }

@@ -14,6 +14,7 @@
 use crate::model::*;
 
 mod accessor_lookup;
+mod buffer_statics;
 mod call_effects;
 mod collections;
 mod constructors;
@@ -26,6 +27,7 @@ mod methods;
 mod namespace_calls;
 mod namespace_lookup;
 mod builtin_resolver;
+pub(crate) use buffer_statics::{buffer_static_call, folded_static as buffer_folded_static, BufferStatic};
 pub(crate) use builtin_resolver::builtin_resolver_result;
 mod namespace_members;
 mod native_protocol;
