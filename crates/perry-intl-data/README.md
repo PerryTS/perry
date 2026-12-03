@@ -2,7 +2,9 @@
 
 This workspace crate supplies read-only locale data for the optional Intl runtime features.
 The crate has no default features. The runtime's intl-collation feature selects collation,
-and intl-full-data selects full. Neither feature requires the other.
+intl-display-names selects display-names (the display-name and date-field tables and the parent
+locales), and intl-full-data selects full, which implies display-names. Collation and full do
+not require each other.
 
 | Directory | Source | Representation |
 | --- | --- | --- |

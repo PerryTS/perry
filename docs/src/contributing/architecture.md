@@ -92,5 +92,10 @@ A new widget touches four places:
 
 The runtime feature `intl-collation` enables ICU4X string collation, including CLDR search
 tailorings. The independent `intl-full-data` feature enables full locale formatting and ICU
-dictionary word segmentation. Both select data from the `perry-intl-data` workspace member.
-Its README describes the Unicode data versions and regeneration commands.
+dictionary word segmentation. `intl-display-names`, which `intl-full-data` implies, carries
+only the CLDR names `Intl.DisplayNames.prototype.of` returns. It is a default feature reached
+through the `js_runtime_install_intl_display_names` install, which the compiler selects when a
+program names `Intl.DisplayNames` or keeps a dynamic-code site. A program that selects it grows
+by about 7 MB of data; every other program links none of it, and `of` then returns its `fallback`.
+All three select data from the `perry-intl-data` workspace member. Its README describes the
+Unicode data versions and regeneration commands.

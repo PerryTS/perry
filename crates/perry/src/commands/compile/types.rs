@@ -1035,6 +1035,10 @@ pub struct CompilationContext {
     /// `perry-runtime/intl-segmenter` (`unicode-segmentation`, ~73 KB of UAX #29
     /// grapheme/word/sentence tables). Other `Intl.*` APIs don't need it.
     pub uses_intl_segmenter: bool,
+    /// Whether any TS module names `Intl.DisplayNames`. Installs
+    /// `perry-runtime/intl-display-names` (the CLDR name tables `of` reads,
+    /// several MB); without it `of` returns the fallback.
+    pub uses_intl_display_names: bool,
     /// Whether any TS module canonicalizes a locale tag via
     /// `Intl.getCanonicalLocales` or `Intl.*.supportedLocalesOf`. Installs
     /// `perry-runtime/intl-locale` (`icu_locale_core`'s data-free BCP-47 / UTS #35
@@ -1575,6 +1579,7 @@ impl CompilationContext {
             uses_url: false,
             uses_string_normalize: false,
             uses_intl_segmenter: false,
+            uses_intl_display_names: false,
             uses_intl_namespace: false,
             uses_global_math: false,
             uses_global_json: false,

@@ -1,4 +1,4 @@
-//! `Intl.DisplayNames` names (`intl-full-data`): language, region and script
+//! `Intl.DisplayNames` names (`intl-display-names`): language, region and script
 //! names from ICU4X `icu_experimental` compiled data, composed like ICU4C's
 //! LocaleDisplayNamesImpl (dialect names, `{0} ({1})` qualifiers with the
 //! locale's separator); currency names from the currency data; calendar and

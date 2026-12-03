@@ -3714,6 +3714,7 @@ js_runtime_install_global_webcrypto	void
 js_runtime_install_global_webfetch	void	
 js_runtime_install_global_websocket	void	
 js_runtime_install_intl_datetime	void	
+js_runtime_install_intl_display_names	void	
 js_runtime_install_intl_locale	void	
 js_runtime_install_intl_namespace	void	
 js_runtime_install_intl_segmenter	void	

@@ -77,13 +77,13 @@ pub mod segments_view;
 mod collator_locale;
 mod numeric_text;
 use numeric_text::{format_number_parts, split_numeric_parts};
-#[cfg(feature = "intl-full-data")]
+#[cfg(feature = "intl-display-names")]
 mod cldr;
-#[cfg(feature = "intl-full-data")]
+#[cfg(feature = "intl-display-names")]
 mod static_rows;
-#[cfg(feature = "intl-full-data")]
+#[cfg(feature = "intl-display-names")]
 mod currency_data;
-#[cfg(feature = "intl-full-data")]
+#[cfg(feature = "intl-display-names")]
 mod display_names_data;
 #[cfg(feature = "intl-full-data")]
 mod list_data;
@@ -653,6 +653,12 @@ fn canonicalize_language_tag_icu(tag: &str) -> Option<String> {
     };
     icu_locale::LocaleCanonicalizer::new_extended().canonicalize(&mut locale);
     Some(canonicalize_unicode_extension_types(&locale.to_string()))
+}
+
+/// The `intl-display-names` install.
+#[cfg(feature = "intl-display-names")]
+pub(crate) fn install_intl_display_names_feature() {
+    display_names::install();
 }
 
 /// The `intl-locale` install.

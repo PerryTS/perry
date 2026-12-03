@@ -1241,6 +1241,9 @@ fn detect_optional_feature_usage_with_capabilities(
         if hir_debug.contains("property: \"Segmenter\"") {
             ctx.uses_intl_segmenter = true;
         }
+        if hir_debug.contains("property: \"DisplayNames\"") {
+            ctx.uses_intl_display_names = true;
+        }
         // `Intl.*` namespace surface (~219 KB). Every `Intl.X` access lowers
         // with `Intl` as a property/identifier token, and the locale-aware
         // prototype methods below can hand back Intl-formatted output, so any
@@ -2123,6 +2126,7 @@ class C {
                 ("uses_url", ctx.uses_url),
                 ("uses_string_normalize", ctx.uses_string_normalize),
                 ("uses_intl_segmenter", ctx.uses_intl_segmenter),
+                ("uses_intl_display_names", ctx.uses_intl_display_names),
                 ("uses_intl_namespace", ctx.uses_intl_namespace),
                 ("uses_global_math", ctx.uses_global_math),
                 ("uses_global_json", ctx.uses_global_json),
