@@ -398,6 +398,10 @@
       "category": "runtime-core",
       "decision": "keep"
     },
+    "perry-wasm-host-native": {
+      "category": "runtime-core",
+      "decision": "keep"
+    },
     "perry-wit": {
       "category": "runtime-core",
       "decision": "keep"
