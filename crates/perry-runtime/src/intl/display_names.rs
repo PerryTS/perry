@@ -427,12 +427,10 @@ pub(super) extern "C" fn constructor_thunk(
     _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
-    super::make_instance_this(
-        closure,
-        crate::closure::JsThis::UNDEFINED,
-        super::own_new_target(closure),
+    super::constructor_thunks::construct_only_instance(
+        "DisplayNames",
         super::KIND_DISPLAY_NAMES,
-        super::rest_arg(rest, 0),
-        super::rest_arg(rest, 1),
+        closure,
+        rest,
     )
 }
