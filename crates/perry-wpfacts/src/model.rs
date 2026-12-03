@@ -3125,7 +3125,7 @@ pub struct Model {
     /// An Annex B define call (`annexb_define`) -> its holder node per
     /// (own receiver, setter): every receiver of the call that defines the
     /// same way is a token of that one node.
-    pub annexb_holders: FxHashMap<(CallId, bool, bool), NodeId>,
+    pub annexb_holders: FxHashMap<(CallId, u8, bool), NodeId>,
     /// The rules attached to each node (`cons_untagged`): a node's rules
     /// are a set; the value is the rule's index in the node's list.
     pub cons_seen: crate::pts::FxHashMap<(NodeId, Cons), u32>,
