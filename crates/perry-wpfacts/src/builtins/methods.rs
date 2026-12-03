@@ -124,7 +124,25 @@ pub fn tok_store(m: &mut Model, t: Tok, _key: Key, src: NodeId) {
                 );
             }
             let r = m.reason("E20 stored on a builtin/global object");
-            let retained = if !m.unit_mode && super::global_object(m, t) {
+            // The realm's own value of the key, stored back (`retained`, not
+            // escaped by this store): the runtime holds it there already, so
+            // the store hands it nothing new. Any other value stored there
+            // escapes.
+            // `process`'s host-value keys (`env`, `argv`, `execArgv`: the
+            // declared `strings`/`record` properties) hold the one object the
+            // runtime made there (`Model::process_arrays`; `process.env` is
+            // env_misc.rs `js_process_env_impl`): that token is the realm's
+            // own value of the key. next.js's enhanceGlobals stores
+            // `process.env = global.process.env` back on `process`.
+            let host_value = match (_key, &m.toks[t as usize]) {
+                (Key::Named(a), TokKind::Builtin(BuiltinNs::Process)) if !m.unit_mode => {
+                    m.process_arrays.iter().find(|p| p.0 == a).map(|p| p.2)
+                }
+                _ => None,
+            };
+            let retained = if host_value.is_some() {
+                host_value
+            } else if !m.unit_mode && super::global_object(m, t) {
                 match _key {
                     Key::Named(a) => m
                         .native_property(t, &m.atoms[a as usize])
