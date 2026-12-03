@@ -1820,6 +1820,7 @@ mod url_setter_decls;
 mod realm_ctor_value_new;
 mod deferred_class_parent;
 mod fetch_body_readers;
+mod diag_channel_model;
 mod given_proto_census;
 mod given_proto_members;
 mod global_define_accessor;
