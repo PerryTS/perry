@@ -345,6 +345,9 @@ impl Model {
     /// lacks and throws a TypeError before any argument is used: `r` reaches
     /// no code. So does a `%TypedArray%.prototype` method called with a
     /// receiver that is no typed array (ValidateTypedArray, 23.2.4.4).
+    /// So does a `Map`, `Set`, `WeakMap` or `WeakSet` prototype method
+    /// called with a receiver that has no slot of its kind (rule COLLTHIS,
+    /// RequireInternalSlot: `builtins::no_this_value`).
     fn this_value_throws(&mut self, call: CallId, t: Tok, r: Tok) -> bool {
         if self.bind_done.insert((call, t, r)) {
             self.diagnostic_callee(call, t);
