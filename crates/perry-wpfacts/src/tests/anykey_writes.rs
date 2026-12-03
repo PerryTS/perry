@@ -105,3 +105,73 @@ fn subtle_digest_writes_no_runtime_object() {
     let any = any_key_written(&m);
     assert!(any.is_empty(), "written under every key: {any:?}");
 }
+
+/// The `PERRY_FACTS_STOP_ON_ANYKEY` check (`topstop::capture_anykey_on`) on
+/// `src`, solved whole program under the work bound `bound` (`Some(small)`:
+/// past the switch, widened): the any-key write blocks it captured, and
+/// whether the solve widened.
+fn anykey_blocks(src: &str, bound: Option<u64>) -> (Vec<String>, bool) {
+    crate::topstop::capture_anykey_on();
+    let mut cfg = crate::FactsConfig::default();
+    cfg.max_work = bound;
+    let pf = super::facts_with(src, cfg);
+    (crate::topstop::take_captured(), pf.stats.widened)
+}
+
+const CAPTURE_STACK: &str = "function mark(o: any) { Error.captureStackTrace(o); }\n\
+     mark(Math); mark(Object.prototype); mark(Array.prototype); mark({ a: 1 });\n\
+     console.log(Math.max(1, 2), [1].indexOf(1));\n";
+const ARRAY_MUTATORS: &str = "const o: any = Math; const p: any = Object.prototype;\n\
+     try { Array.prototype.pop.call(o); } catch (e) { console.log(1); }\n\
+     try { Array.prototype.splice.call(p, 0, 1); } catch (e) { console.log(2); }\n\
+     try { Array.prototype.reverse.call(o); } catch (e) { console.log(3); }\n\
+     console.log(Math.max(1, 2), [1].indexOf(1));\n";
+/// Q1 (NATIVE-SITE): one call runs two `Object` statics, `create` and
+/// `defineProperty`; the descriptor value handed to `defineProperty` is a
+/// builtin namespace. Neither static writes it: `create` defines the keys
+/// of its properties argument on the object it makes (ECMA-262 20.1.2.2),
+/// `defineProperty` the key `k` of its target (20.1.2.4).
+const TWO_STATICS: &str = "const fs: any[] = [Object.create, Object.defineProperty];\n\
+     const target: any = { a: 1 };\n\
+     const out: any[] = [];\n\
+     for (const f of fs) { try { out.push(f(target, \"k\", { value: Math, configurable: true })); } catch (e) { out.push(e); } }\n\
+     console.log(out.length, Math.max(1, 2), target.k);\n";
+/// NATIVE-RUN: one call site applies `Array.prototype.pop` to a program
+/// array-like and to a builtin namespace. On the program object the model
+/// keeps the E7 delete; on `Math` it deletes the index keys alone (CASCADE
+/// F2). Past the work bound the two runs at the call must not share the
+/// receiver node, or the program run's E7 reaches `Math`.
+const SHARED_RECEIVERS: &str = "function popIt(o: any) { try { return Array.prototype.pop.call(o); } catch (e) { return e; } }\n\
+     const objs: any[] = [{ 0: 1, length: 1 }, Math, { 0: 2, 1: 3, length: 2 }];\n\
+     const out: any[] = [];\n\
+     for (const o of objs) { out.push(popIt(o)); }\n\
+     console.log(out.length, Math.max(1, 2), [1].indexOf(1));\n";
+
+/// The check finds a program's own store under a key it does not name onto
+/// a builtin namespace (the runtime writes ToPropertyKey(k), which may be
+/// any key), with its program position.
+#[test]
+fn the_anykey_check_names_a_store_under_an_unknown_key() {
+    let (b, _) = anykey_blocks(
+        "const k = String(Math.random());\n(Math as any)[k] = 1;\nconsole.log(Math.max(1, 2));\n",
+        None,
+    );
+    assert!(
+        b.iter()
+            .any(|b| b.starts_with("ANYKEY ") && b.contains("Math") && b.contains("where:   t.ts")),
+        "{b:?}"
+    );
+}
+
+/// The check on every fixture above, in the full solve and past the work
+/// bound (widened): no runtime object is written under every key.
+#[test]
+fn the_anykey_check_passes_on_the_fixtures() {
+    for src in [CAPTURE_STACK, ARRAY_MUTATORS, TWO_STATICS, SHARED_RECEIVERS] {
+        for bound in [None, Some(1_000)] {
+            let (b, widened) = anykey_blocks(src, bound);
+            assert_eq!(widened, bound.is_some(), "{src}");
+            assert!(b.is_empty(), "bound {bound:?}: {src}\n{}", b.join("\n"));
+        }
+    }
+}

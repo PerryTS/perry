@@ -31,6 +31,17 @@
 //! (default all).
 //! The process exits with code 86 after printing one block to stderr.
 //! Off: `Model::stop_top` is `None`, and nothing of this runs.
+//!
+//! `PERRY_FACTS_STOP_ON_ANYKEY=1` (CASCADE): stop at the first write of
+//! EVERY key of a runtime object (`Object.prototype`, a builtin prototype
+//! or namespace: `Model::native_writes` under no key). No model of the
+//! runtime writes one under a key it does not name, so each such write is
+//! a coarse model to make exact, found one at a time. The block names the
+//! operation, its program position, the rule and the node it runs on (with
+//! the solver line that made the node: the builtin model), the native call
+//! in progress, and the nodes that sent the object there. Exit code 87.
+//! `PERRY_FACTS_STOP_ON_ANYKEY_SKIP=<n>` passes the first n. Alone it stops
+//! on no ⊤ creation; with `PERRY_FACTS_STOP_ON_TOP=1` it stops on both.
 
 use crate::model::{CallId, Cons, Model, NodeId, Tok, NO_NODE, TOP};
 use crate::pts::FxHashMap;
@@ -48,6 +59,11 @@ pub const SHARED: u32 = u32::MAX - 1;
 pub struct StopTop {
     skip: u64,
     seen: u64,
+    /// `PERRY_FACTS_STOP_ON_ANYKEY`: stop at an any-key write of a runtime
+    /// object (`Model::anykey_trace`), past the first `anykey_skip`.
+    anykey: bool,
+    anykey_skip: u64,
+    anykey_seen: u64,
     /// bit 1: stop on S, bit 2: stop on A, bit 4: stop on M.
     class: u8,
     capture: bool,
@@ -155,12 +171,27 @@ thread_local! {
     static CAPTURE: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
 }
 
+thread_local! {
+    /// Per thread: the next solves capture the any-key write blocks
+    /// (`StopTop::anykey`) and stop on no ⊤ creation.
+    static ANYKEY_CAPTURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tests: capture every any-key write onto a runtime object (the
+/// `PERRY_FACTS_STOP_ON_ANYKEY` check) instead of exiting; `take_captured`
+/// returns the blocks.
+pub fn capture_anykey_on() {
+    ANYKEY_CAPTURE.with(|c| c.set(true));
+    capture_on();
+}
+
 /// Tests: run the switch without exiting; `take_captured` returns the block.
 pub fn capture_on() {
     CAPTURE.with_borrow_mut(|c| *c = Some(Vec::new()));
 }
 
 pub fn take_captured() -> Vec<String> {
+    ANYKEY_CAPTURE.with(|c| c.set(false));
     CAPTURE.with_borrow_mut(|c| c.take()).unwrap_or_default()
 }
 
@@ -180,9 +211,18 @@ impl StopTop {
             }));
         }
         let capture = CAPTURE.with_borrow(|c| c.is_some());
-        if !capture && std::env::var("PERRY_FACTS_STOP_ON_TOP").ok().as_deref() != Some("1") {
+        let anykey_capture = ANYKEY_CAPTURE.with(|c| c.get());
+        let anykey = anykey_capture
+            || std::env::var("PERRY_FACTS_STOP_ON_ANYKEY").ok().as_deref() == Some("1");
+        let top = (capture && !anykey_capture)
+            || std::env::var("PERRY_FACTS_STOP_ON_TOP").ok().as_deref() == Some("1");
+        if !top && !anykey {
             return None;
         }
+        let anykey_skip = std::env::var("PERRY_FACTS_STOP_ON_ANYKEY_SKIP")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
         let skip = std::env::var("PERRY_FACTS_STOP_ON_TOP_SKIP")
             .ok()
             .and_then(|s| s.parse().ok())
@@ -207,9 +247,13 @@ impl StopTop {
             }
             _ => 7,
         };
+        // Any-key check alone: no ⊤ creation stops.
+        let class = if top { class } else { 0 };
         Some(Box::new(StopTop {
             skip,
             class,
+            anykey,
+            anykey_skip,
             capture,
             paths,
             gen_pos: NOPOS,
@@ -456,16 +500,18 @@ impl Model {
     /// records the positions): a write of EVERY key of the runtime object
     /// `t` first recorded, with the operation and its program position.
     /// Such a write makes each member read of `t` opaque.
-    pub(crate) fn anykey_trace(&self, t: crate::model::Tok, what: &str) {
+    /// `PERRY_FACTS_STOP_ON_ANYKEY=1`: the same block, with where the
+    /// object came from, and the process stops (exit 87; tests capture it).
+    pub(crate) fn anykey_trace(&mut self, t: crate::model::Tok, what: &str) {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if !*ON
-            .get_or_init(|| std::env::var_os("PERRY_FACTS_ANYKEY_TRACE").is_some_and(|v| v == "1"))
-        {
-            return;
-        }
+        let trace = *ON
+            .get_or_init(|| std::env::var_os("PERRY_FACTS_ANYKEY_TRACE").is_some_and(|v| v == "1"));
         let Some(s) = self.stop_top.as_ref() else {
             return;
         };
+        if !trace && !s.anykey {
+            return;
+        }
         let mut b = format!("ANYKEY {what} on {}\n", self.tok_words(t));
         let rule = match &s.rule {
             Some((rn, c)) => format!(
@@ -477,7 +523,136 @@ impl Model {
         };
         self.push_op_where(&mut b, s.cur_pos(), &rule);
         b.push_str(&format!("  by:      {rule}\n"));
+        if !s.anykey {
+            eprint!("{b}");
+            return;
+        }
+        self.push_anykey_origin(&mut b, t);
+        let s = self.stop_top.as_mut().unwrap();
+        s.anykey_seen += 1;
+        if s.anykey_seen <= s.anykey_skip {
+            return;
+        }
+        if s.capture {
+            CAPTURE.with_borrow_mut(|c| {
+                if let Some(v) = c.as_mut() {
+                    v.push(b);
+                }
+            });
+            return;
+        }
         eprint!("{b}");
+        std::process::exit(87);
+    }
+
+    /// The any-key check's provenance lines: the node the rule runs on
+    /// (its label, the solver line that made it, whether a widened builtin
+    /// run shares it: NATIVE-SITE), the native call in progress, the phase,
+    /// and the nodes that sent `t` to the rule's node.
+    fn push_anykey_origin(&self, b: &mut String, t: crate::model::Tok) {
+        let s = self.stop_top.as_ref().unwrap();
+        if let Some(&(c, f)) = s.natives.last() {
+            let cs = &self.calls[c as usize];
+            b.push_str(&format!(
+                "  native:  call {c} into {} (the model running) at {}\n",
+                self.tok_name(f),
+                self.pos_text(self.node_program_pos(cs.ret))
+            ));
+            // A call a native made (`Model::chain_call`): the solver line
+            // that made it and the root program call it runs under.
+            if let Some((k, _)) = self.chain_calls.iter().find(|(_, v)| v.0 == c) {
+                let root = k.0;
+                let rp = self
+                    .calls
+                    .get(root as usize)
+                    .map_or(NOPOS, |rc| self.node_program_pos(rc.ret));
+                b.push_str(&format!(
+                    "  made:    by {}:{} under root call {root} at {}{}\n",
+                    k.1.file(),
+                    k.1.line(),
+                    self.pos_text(rp),
+                    if self.finite_fallback {
+                        " (finite fallback)"
+                    } else {
+                        ""
+                    }
+                ));
+            }
+            for (i, &a) in cs.args.iter().enumerate().take(3) {
+                let nd = &self.nodes[a as usize];
+                let toks: Vec<String> = nd
+                    .pts
+                    .to_sorted()
+                    .into_iter()
+                    .take(3)
+                    .map(|t| self.tok_name(t))
+                    .collect();
+                b.push_str(&format!(
+                    "  arg {i}:   node {a} `{}` {} values {toks:?} prim {:#x}{}\n",
+                    self.labels[a as usize],
+                    nd.pts.len(),
+                    nd.prim,
+                    self.call_lit
+                        .get(&c)
+                        .filter(|_| i == 0)
+                        .map_or(String::new(), |&k| format!(
+                            " literal {:?}",
+                            self.atoms[k as usize]
+                        ))
+                ));
+            }
+            if let crate::model::ThisArg::Node(n) = cs.this {
+                b.push_str(&format!(
+                    "  this:    node {n} `{}` at {} ({} values)\n",
+                    self.labels[n as usize],
+                    self.pos_text(self.node_program_pos(n)),
+                    self.nodes[n as usize].pts.len()
+                ));
+            }
+        }
+        b.push_str(&format!(
+            "  phase:   {} widened={}\n",
+            s.phase, self.widened
+        ));
+        let Some((rn, _)) = s.rule else {
+            return;
+        };
+        let made = |n: NodeId| {
+            s.node_at.get(&n).map_or_else(
+                || "generation".to_string(),
+                |l| format!("{}:{}", l.file(), l.line()),
+            )
+        };
+        b.push_str(&format!(
+            "  node:    {rn} `{}` made at {} native_shared={} ({} values)\n",
+            self.labels[rn as usize],
+            made(rn),
+            self.nodes[rn as usize].native_shared,
+            self.nodes[rn as usize].pts.len()
+        ));
+        let mut k = 0;
+        for (a, nd) in self.nodes.iter().enumerate() {
+            if nd.succ.contains(&rn) && nd.pts.contains_tok(t) {
+                k += 1;
+                if k > 8 {
+                    continue;
+                }
+                let a = a as NodeId;
+                b.push_str(&format!(
+                    "  from:    node {a} `{}` made at {} native_shared={} at {}\n",
+                    self.labels[a as usize],
+                    made(a),
+                    nd.native_shared,
+                    self.pos_text(self.node_program_pos(a))
+                ));
+            }
+        }
+        if k > 8 {
+            b.push_str(&format!("  from:    ... {} more\n", k - 8));
+        }
+        if k == 0 {
+            b.push_str("  from:    no copy edge holds it (put there by a rule or a model)\n");
+        }
     }
 
     /// `where:` / `source:` of the operation running at the stop: its
