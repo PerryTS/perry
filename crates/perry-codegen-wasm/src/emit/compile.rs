@@ -1397,8 +1397,8 @@ impl WasmModuleEmitter {
             code_section.function(&func);
         }
 
-        for func in &compiled_bodies {
-            code_section.function(func);
+        for func in compiled_bodies {
+            code_section.function(&func);
         }
 
         wasm_module.section(&code_section);
