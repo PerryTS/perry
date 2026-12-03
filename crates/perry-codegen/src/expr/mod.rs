@@ -291,6 +291,7 @@ mod index_set_barrier_tests;
 mod instanceof_imported_rhs_tests;
 #[cfg(test)]
 mod method_value_shape_tests;
+pub(crate) mod new_target;
 #[cfg(test)]
 mod private_field_site_tests;
 #[cfg(test)]

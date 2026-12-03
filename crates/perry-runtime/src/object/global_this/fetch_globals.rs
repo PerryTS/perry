@@ -1782,6 +1782,7 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
                     }
                 }
             }
+            crate::object::set_construct_callee(callee);
             crate::closure::native_call_value_this(
                 callee,
                 crate::closure::JsThis::from_f64(this_box),

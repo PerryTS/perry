@@ -464,16 +464,16 @@ pub(crate) use this_binding::static_private_owner_depth;
 pub(crate) use this_binding::static_private_owner_push_at;
 pub(crate) use this_binding::{
     derived_super_binding_check_marks, derived_super_binding_len, derived_super_binding_truncate,
-    derived_super_binding_unwind_to, new_target_restore_after_throw,
+    derived_super_binding_unwind_to, new_target_restore_after_throw, own_new_target,
     scan_dispatch_binding_roots_mut, set_construct_callee, static_private_owner_check_marks,
     static_private_owner_current, static_private_owner_pop, static_private_owner_push,
     static_private_owner_unwind_to, static_this_arm, static_this_arm_if_unarmed,
     static_this_disarm, take_construct_callee, SuperNewTargetScope,
 };
 pub use this_binding::{
-    js_new_target_enter, js_new_target_get, js_new_target_leave, js_new_target_set,
-    js_static_this_arm_classref, js_static_this_arm_value, js_static_this_resolve,
-    js_static_this_resolve_class, js_this_coerce_sloppy,
+    js_new_target_enter, js_new_target_get, js_new_target_leave, js_new_target_own,
+    js_new_target_set, js_static_this_arm_classref, js_static_this_arm_value,
+    js_static_this_resolve, js_static_this_resolve_class, js_this_coerce_sloppy,
 };
 pub(crate) use to_string_tag::fetch_handle_constructor_value;
 pub(crate) use to_string_tag::typed_array_to_string_tag_name;

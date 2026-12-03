@@ -1745,6 +1745,11 @@ pub(super) fn compile_function(
             .extend(super::signature_entry::param_range_facts(f, plan));
     }
     let wrapper_name = format!("__perry_wrap_{}", public_llvm_name);
+    if perry_hir::analysis::body_reads_new_target(&f.body) {
+        let constructible = !f.is_async && !f.is_generator;
+        let published = constructible.then_some(wrapper_name.as_str());
+        crate::expr::new_target::bind_own(&mut ctx, published);
+    }
     super::arguments::materialize_arguments_object(
         &mut ctx,
         &f.params,

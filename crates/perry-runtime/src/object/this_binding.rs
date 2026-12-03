@@ -251,9 +251,9 @@ pub extern "C" fn js_new_target_set(value: f64) -> f64 {
 
 /// A runtime construct path, having set `new.target`, is about to call `callee` as
 /// a `[[Construct]]`. The `new.target` cell stays the innermost construction's
-/// through every call inside it; this names the one activation, and a native that
-/// answers `[[Call]]` and `[[Construct]]` differently takes it first thing
-/// ([`take_construct_callee`]). Untaken, it ends with the `new.target` it goes with.
+/// through every call inside it; this names the one activation, and a body with
+/// its own `new.target` binding takes it first thing ([`take_construct_callee`],
+/// [`js_new_target_own`]). Untaken, it ends with the `new.target` it goes with.
 pub(crate) fn set_construct_callee(callee: f64) {
     CONSTRUCT_CALLEE.with(|c| c.set(callee.to_bits()));
 }
@@ -262,6 +262,38 @@ pub(crate) fn set_construct_callee(callee: f64) {
 pub(crate) fn take_construct_callee(closure: *const crate::closure::ClosureHeader) -> bool {
     let callee = CONSTRUCT_CALLEE.with(|c| c.replace(crate::value::TAG_UNDEFINED));
     callee == crate::value::js_nanbox_pointer(closure as i64).to_bits()
+}
+
+/// `new.target` of the activation of the native `closure` that is just
+/// starting: `undefined` for a plain `[[Call]]`. Read first, before any call,
+/// and once: the read spends the answer.
+pub(crate) fn own_new_target(closure: *const crate::closure::ClosureHeader) -> f64 {
+    if take_construct_callee(closure) {
+        js_new_target_get()
+    } else {
+        f64::from_bits(crate::value::TAG_UNDEFINED)
+    }
+}
+
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_JS_NEW_TARGET_OWN: extern "C" fn(*const crate::closure::JsFunctionInfo) -> f64 =
+    js_new_target_own;
+
+/// Entry of a compiled body with its own `new.target` binding (any non-arrow
+/// function): this activation's `new.target`. It is the cell's only when the
+/// activation is the `[[Construct]]` a runtime path just entered, named by the
+/// body's static `info`; every other activation, a plain call made inside a
+/// constructor body included, has `undefined`.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_new_target_own(info: *const crate::closure::JsFunctionInfo) -> f64 {
+    let callee = crate::value::JSValue::from_bits(
+        CONSTRUCT_CALLEE.with(|c| c.replace(crate::value::TAG_UNDEFINED)),
+    );
+    if callee.is_pointer() && crate::closure::get_valid_info(callee.as_pointer()) == info {
+        return js_new_target_get();
+    }
+    f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
 /// Compiled `new`: publish `value` as `new.target` around the constructor
@@ -641,6 +673,49 @@ pub extern "C" fn js_static_method_entry_leave() {
 
 #[cfg(test)]
 mod tests {
+    extern "C" fn constructed_body(
+        _: *const crate::closure::ClosureHeader,
+        _: crate::closure::JsThis,
+    ) -> f64 {
+        0.0
+    }
+    extern "C" fn called_body(
+        _: *const crate::closure::ClosureHeader,
+        _: crate::closure::JsThis,
+    ) -> f64 {
+        0.0
+    }
+
+    #[test]
+    fn own_new_target_is_the_cells_only_for_the_construct_it_names() {
+        let constructed_info = crate::fn_info!(constructed_body, 0);
+        let called_info = crate::fn_info!(called_body, 0);
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let constructed = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+            crate::closure::js_closure_alloc(constructed_info, 0) as i64,
+        ));
+        let target = 7.0;
+        let previous = super::js_new_target_set(target);
+
+        // A plain call made first thing inside the construction is not it.
+        super::set_construct_callee(constructed.get_nanbox_f64());
+        assert_eq!(
+            super::js_new_target_own(called_info).to_bits(),
+            crate::value::TAG_UNDEFINED
+        );
+        // The signal is spent by the first read, whichever body made it.
+        assert_eq!(
+            super::js_new_target_own(constructed_info).to_bits(),
+            crate::value::TAG_UNDEFINED
+        );
+
+        super::set_construct_callee(constructed.get_nanbox_f64());
+        assert_eq!(super::js_new_target_own(constructed_info), target);
+        assert_eq!(super::js_new_target_get(), target);
+
+        super::js_new_target_set(previous);
+    }
+
     #[test]
     fn sloppy_coercion_wraps_a_symbol_and_keeps_an_object() {
         let symbol = unsafe { crate::symbol::js_symbol_new_empty() };

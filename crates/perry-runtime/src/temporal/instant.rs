@@ -75,8 +75,8 @@ fn epoch_number_to_integer(raw: f64) -> i64 {
 }
 
 /// `new Temporal.Instant(epochNanoseconds: bigint)`.
-pub fn construct(args: &[f64]) -> f64 {
-    dispatch::require_construct(TYPE_NAME);
+pub fn construct(closure: *const crate::closure::ClosureHeader, args: &[f64]) -> f64 {
+    dispatch::require_construct(closure, TYPE_NAME);
     wrap(ok_or_throw(Instant::try_new(require_ns(raw_arg(args, 0)))))
 }
 

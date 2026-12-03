@@ -261,6 +261,7 @@ const NON_COLLECTING: &[&str] = &[
     "js_object_get_own_field_or_undef",
     "js_object_mark_class",
     "js_new_target_get",
+    "js_new_target_own",
     "js_new_target_set",
     "js_new_target_enter",
     "js_new_target_leave",
