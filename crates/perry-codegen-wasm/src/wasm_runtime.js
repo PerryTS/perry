@@ -2910,6 +2910,8 @@ const __memDispatch = {
     const result = fn(...closure.captures, ...padded);
     return result === undefined ? undefined : __bitsToJsValue(result);
   },
+  // The invocation step of a method call whose callee was already resolved before args.
+  method_ref_call: (ref, args) => __jsMethodInvoke(ref, args),
   // `obj.name(...xs)` / `obj[key](...xs)`: the member is read and invoked as the async
   // path does, so an own property wins and a non-callable one throws.
   method_call_spread: (obj, name, args) => __jsMethodInvoke(__jsMethodGet(obj, name), args),
@@ -3287,6 +3289,12 @@ const __memDispatch = {
     if (!__holdsProperties(obj)) throw new TypeError(`Cannot use 'in' operator to search for '${name}' in ${String(obj)}`);
     return __hasPrivate(obj, name, className, code >> 2, (code & 2) === 2);
   },
+  // `obj.#name(args)` on a private getter: run the getter once and keep `obj` as `this`.
+  private_method_ref: (obj, name, className, isStatic) => ({
+    r: obj,
+    m: name,
+    f: __privateAccessorCall(obj, name, className, isStatic, 'get', []),
+  }),
   // The first store is the initializer, which defines the field over an intrinsic
   // property or static method of that name; a later one is an assignment.
   class_set_static: (classId, name, value, ctorIdx) => {

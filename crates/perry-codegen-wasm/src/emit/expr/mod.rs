@@ -35,6 +35,7 @@ pub(super) use buffers::{typed_array_new, TYPED_ARRAY_CTORS};
 pub(super) use iterator_records::BRIDGES as ITERATOR_RECORD_BRIDGES;
 pub(super) use iterator_records::EAGER as ITERATOR_RECORD_EAGER;
 pub(super) use objects::reflection_bridge;
+pub(super) use private_names::private_accessor_call;
 pub(super) use private_names::{
     private_accessor_bridge, private_bridge, private_member_by_source_name,
 };

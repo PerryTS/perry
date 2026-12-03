@@ -126,8 +126,70 @@ pub(in crate::emit) fn private_bridge(expr: &Expr) -> Option<(&'static str, &Exp
     Some((bridge, object.as_ref(), literals))
 }
 
+/// A call (`this.#f(args)`, `this.#f(...args)`) whose callee reads a private accessor:
+/// returns the four `private_method_ref` operands (guarded receiver, source name,
+/// declaring class, static flag) and the call arguments.
+pub(in crate::emit) fn private_accessor_call(expr: &Expr) -> Option<([Expr; 4], Vec<CallArg>)> {
+    let (callee, call_args) = match expr {
+        Expr::Call { callee, args, .. } => (
+            callee.as_ref(),
+            args.iter().cloned().map(CallArg::Expr).collect(),
+        ),
+        Expr::CallSpread { callee, args, .. } => (callee.as_ref(), args.clone()),
+        _ => return None,
+    };
+    let Expr::PropertyGet { object, .. } = callee else {
+        return None;
+    };
+    let Expr::PrivateGuard {
+        class_name,
+        field_name,
+        kind: 2..=4,
+        op,
+        ..
+    } = object.as_ref()
+    else {
+        return None;
+    };
+    let guard_args = [
+        object.as_ref().clone(),
+        Expr::String(field_name.clone()),
+        Expr::String(class_name.clone()),
+        Expr::Number(f64::from(op & 2)),
+    ];
+    Some((guard_args, call_args))
+}
+
 impl<'a> FuncEmitCtx<'a> {
     pub(super) fn try_emit_expr_private_names(&mut self, func: &mut Function, expr: &Expr) -> bool {
+        if let Some((guard_args, call_args)) = private_accessor_call(expr) {
+            self.emit_frame_begin(func, 2);
+            self.emit_frame_begin(func, 4);
+            for (slot, arg) in guard_args.iter().enumerate() {
+                self.emit_store_arg(func, slot as u32, arg);
+            }
+            self.emit_memcall(func, "private_method_ref", 4);
+            func.instruction(&Instruction::LocalSet(self.temp_store_local));
+            self.emit_slot_addr(func, 0);
+            func.instruction(&Instruction::LocalGet(self.temp_store_local));
+            func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
+                offset: 0,
+                align: 3,
+                memory_index: 0,
+            }));
+            let list = Expr::ArraySpread(
+                call_args
+                    .into_iter()
+                    .map(|arg| match arg {
+                        CallArg::Expr(e) => ArrayElement::Expr(e),
+                        CallArg::Spread(e) => ArrayElement::Spread(e),
+                    })
+                    .collect(),
+            );
+            self.emit_store_arg(func, 1, &list);
+            self.emit_memcall(func, "method_ref_call", 2);
+            return true;
+        }
         if let Some((bridge, args)) = private_accessor_bridge(expr) {
             self.emit_frame_begin(func, args.len() as u32);
             for (slot, arg) in args.iter().enumerate() {
