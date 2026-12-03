@@ -2,6 +2,67 @@
 
 use super::run_web_source;
 
+// Calling through a private getter (`this.#f(a)`, `this.#f(...xs)`, static or async)
+// runs the getter once before evaluating the arguments and invokes its return value
+// with the guarded receiver as `this`. Expected output is Node's.
+#[test]
+fn calls_through_a_private_getter_invoke_its_result() {
+    assert_eq!(
+        run_web_source(
+            r#"
+const log: string[] = [];
+class C {
+  v = 10;
+  get #f() {
+    log.push("get:" + this.v);
+    return function (this: any, a: number, b: number) {
+      log.push("call:" + this.v + ":" + a + ":" + b);
+      return this.v + a + b;
+    };
+  }
+  get #notFn(): any { return 42; }
+  static sv = 100;
+  static get #sf() {
+    log.push("sget:" + this.sv);
+    return function (this: any, a: number) {
+      log.push("scall:" + this.sv + ":" + a);
+      return this.sv + a;
+    };
+  }
+  run(c: C) {
+    const pick = () => { log.push("pick"); return c; };
+    const arg = () => { log.push("arg"); return 2; };
+    const r1 = pick().#f(arg(), 3);
+    const r2 = pick().#f(...[arg(), 4]);
+    const r3 = C.#sf(arg());
+    const r4 = C.#sf(...[arg()]);
+    return [r1, r2, r3, r4].join(" ");
+  }
+  async runAsync(c: C) {
+    const pick = () => { log.push("apick"); return c; };
+    const arg = async () => { await null; log.push("aarg"); return 5; };
+    const r1 = pick().#f(await arg(), 6);
+    const r2 = pick().#f(...[await arg(), 7]);
+    const r3 = C.#sf(await arg());
+    console.log("async", r1, r2, r3, log.join(","));
+  }
+  bad() { try { this.#notFn(); } catch (e: any) { return e instanceof TypeError; } return false; }
+  static wrong(o: any) {
+    let ran = 0;
+    try { o.#f(++ran); } catch (e: any) { return (e instanceof TypeError) + ":" + ran; }
+    return "no";
+  }
+}
+const c = new C();
+console.log(c.run(c), c.bad(), C.wrong({}));
+c.runAsync(c);
+"#
+        ),
+        "15 16 102 102 true true:0\n\
+async 21 22 105 pick,get:10,arg,call:10:2:3,pick,get:10,arg,call:10:2:4,sget:100,arg,scall:100:2,sget:100,arg,scall:100:2,apick,get:10,aarg,call:10:5:6,apick,get:10,aarg,call:10:5:7,sget:100,aarg,scall:100:5"
+    );
+}
+
 // Private fields, methods, accessors and statics read and write through their guards in a
 // synchronous and an async body, including a destructuring target, `#x in` checks the
 // brand, a receiver without the element throws Node's TypeError, and the program's
