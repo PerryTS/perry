@@ -986,19 +986,48 @@ impl<'a> FuncEmitCtx<'a> {
         class_name: &str,
         args: &[&Expr],
     ) {
+        self.emit_frame_begin(func, args.len() as u32 + 1);
+        self.emit_store_const(func, 0, self.class_name_value(class_name));
+        for (i, arg) in args.iter().enumerate() {
+            self.emit_store_arg(func, i as u32 + 1, arg);
+        }
+        self.emit_memcall(func, bridge, args.len() as u32 + 1);
+    }
+
+    /// Call `bridge(class_name, evaluation, args...)`, `evaluation` being the value on
+    /// top of the operand stack.
+    pub(in crate::emit) fn emit_class_bridge_on(
+        &mut self,
+        func: &mut Function,
+        bridge: &str,
+        class_name: &str,
+        args: &[&Expr],
+    ) {
+        func.instruction(&Instruction::LocalSet(self.temp_store_local));
+        self.emit_frame_begin(func, args.len() as u32 + 2);
+        self.emit_store_const(func, 0, self.class_name_value(class_name));
+        self.emit_slot_addr(func, 1);
+        func.instruction(&Instruction::LocalGet(self.temp_store_local));
+        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
+            offset: 0,
+            align: 3,
+            memory_index: 0,
+        }));
+        for (i, arg) in args.iter().enumerate() {
+            self.emit_store_arg(func, i as u32 + 2, arg);
+        }
+        self.emit_memcall(func, bridge, args.len() as u32 + 2);
+    }
+
+    /// `class_name` as the string value a class bridge takes.
+    fn class_name_value(&self, class_name: &str) -> f64 {
         let class_id = self
             .emitter
             .string_map
             .get(class_name)
             .copied()
             .unwrap_or(0);
-        let class_bits = (STRING_TAG << 48) | (class_id as u64);
-        self.emit_frame_begin(func, args.len() as u32 + 1);
-        self.emit_store_const(func, 0, f64::from_bits(class_bits));
-        for (i, arg) in args.iter().enumerate() {
-            self.emit_store_arg(func, i as u32 + 1, arg);
-        }
-        self.emit_memcall(func, bridge, args.len() as u32 + 1);
+        f64::from_bits((STRING_TAG << 48) | (class_id as u64))
     }
 }
 

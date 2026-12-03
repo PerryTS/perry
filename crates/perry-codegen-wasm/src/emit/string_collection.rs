@@ -220,7 +220,6 @@ impl WasmModuleEmitter {
             "class_eval_static",
             "class_eval_static_computed",
             "class_eval_block",
-            "class_eval_end",
             "class_define_computed",
             "class_static_define",
             "class_static_this",

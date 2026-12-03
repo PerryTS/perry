@@ -2066,19 +2066,10 @@ function __classEnvCaps(receiver, className) {
   return ev ? __evaluationOf(ev).caps : __classTemplate(className).slots;
 }
 
-// Class definition evaluation (emit/expr/class_eval.rs). `__classDefining` holds the
-// evaluations whose definitions are running, innermost last: a template's computed
-// members, key slots and statics go to the evaluation on top while it is the
-// template's, else to the class itself.
-const __classDefining = [];
+// Class definition evaluation (emit/expr/class_eval.rs). Every step after
+// `class_eval_begin` takes the evaluation it defines and returns it, so an evaluation
+// suspended at an `await` in a computed key defines its own class when it resumes.
 let __classStaticThis = null;
-function __classDefiningOf(className) {
-  const top = __classDefining[__classDefining.length - 1];
-  return top !== undefined && __evaluationOf(top).template === className ? top : undefined;
-}
-function __classDefiningTop() {
-  return __classDefining[__classDefining.length - 1];
-}
 function __defineHidden(target, key, value) {
   Object.defineProperty(target, key, { value, writable: true, configurable: true, enumerable: false });
 }
@@ -2164,11 +2155,12 @@ function __classStaticRun(template, value, funcIdx) {
 function __classAccessorPair(table, className, key, computed) {
   return ((table[className] ||= Object.create(null))[key] ||= { get: -1, set: -1, computed });
 }
-// A computed member (`RegisterClassComputedMethod` / `...Accessor`). An instance
-// member goes in the template's method table, so every evaluation's instances
-// dispatch it; a static one is a property of the class value.
-function __classDefineComputed(className, ctorIdx, key, kind, isStatic, a, b, info) {
-  const evaluation = __classDefiningOf(className);
+// A computed member (`RegisterClassComputedMethod` / `...Accessor`) of `owner`, the
+// evaluation being defined, or of the class declared once. An instance member goes in
+// the template's method table, so every evaluation's instances dispatch it; a static one
+// is a property of the class value.
+function __classDefineComputed(className, owner, ctorIdx, key, kind, isStatic, a, b, info) {
+  const evaluation = __evaluationOf(owner)?.template === className ? owner : undefined;
   if (isStatic) {
     const target = evaluation || __classRef(className, ctorIdx);
     if (kind === 0) {
@@ -3014,34 +3006,37 @@ const __memDispatch = {
   class_ref: (className, ctorIdx) => __classRef(String(className), ctorIdx | 0),
   class_fresh: (className, ctorIdx, caps, base, init) =>
     __classEvaluate(String(className), ctorIdx | 0, caps, base, init | 0),
-  class_eval_begin: (className, ctorIdx, base, init) => {
-    const ctor = __classEvaluate(String(className), ctorIdx | 0, [], base, init | 0);
-    __classDefining.push(ctor);
+  class_eval_begin: (className, ctorIdx, base, init) =>
+    __classEvaluate(String(className), ctorIdx | 0, [], base, init | 0),
+  class_eval_slot: (className, ctor, slot, key) => {
+    __defineHidden(ctor, String(slot), key);
     return ctor;
   },
-  class_eval_slot: (className, slot, key) => { __defineHidden(__classDefiningTop(), String(slot), key); },
-  class_eval_caps: (className, caps) => {
-    if (Array.isArray(caps)) __evaluationOf(__classDefiningTop()).caps = caps;
+  class_eval_caps: (className, ctor, caps) => {
+    if (Array.isArray(caps)) __evaluationOf(ctor).caps = caps;
+    return ctor;
   },
-  class_eval_static: (className, name, value) => {
-    Object.defineProperty(__classDefiningTop(), String(name),
-      { value, writable: true, configurable: true, enumerable: true });
+  class_eval_static: (className, ctor, name, value) => {
+    Object.defineProperty(ctor, String(name), { value, writable: true, configurable: true, enumerable: true });
+    return ctor;
   },
-  class_eval_static_computed: (className, slot, value) => {
-    const ctor = __classDefiningTop();
+  class_eval_static_computed: (className, ctor, slot, value) => {
     Object.defineProperty(ctor, ctor[String(slot)], { value, writable: true, configurable: true, enumerable: true });
+    return ctor;
   },
-  class_eval_block: (className, funcIdx) => {
-    if ((funcIdx | 0) >= 0) __classStaticRun(String(className), __classDefiningTop(), funcIdx | 0);
+  class_eval_block: (className, ctor, funcIdx) => {
+    if ((funcIdx | 0) >= 0) __classStaticRun(String(className), ctor, funcIdx | 0);
+    return ctor;
   },
-  class_eval_end: (className) => __classDefining.pop(),
-  class_define_computed: (className, ctorIdx, key, kind, isStatic, a, b, protoKind, length) =>
-    __classDefineComputed(String(className), ctorIdx | 0, key, kind | 0, !!isStatic, a | 0, b | 0,
-      (kind | 0) === 0 ? new __FnInfo(__methodKeyName(key), length | 0, protoKind, a | 0) : undefined),
+  class_define_computed: (className, owner, ctorIdx, key, kind, isStatic, a, b, protoKind, length) => {
+    __classDefineComputed(String(className), owner, ctorIdx | 0, key, kind | 0, !!isStatic, a | 0, b | 0,
+      (kind | 0) === 0 ? new __FnInfo(__methodKeyName(key), length | 0, protoKind, a | 0) : undefined);
+    return owner;
+  },
   // `static [key] = value` of a class declared once.
   class_static_define: (className, ctorIdx, key, value) => {
     const cls = String(className);
-    Object.defineProperty(__classDefiningOf(cls) || __classRef(cls, ctorIdx | 0), key,
+    Object.defineProperty(__classRef(cls, ctorIdx | 0), key,
       { value, writable: true, configurable: true, enumerable: true });
   },
   class_static_this: (className, ctorIdx) => {
