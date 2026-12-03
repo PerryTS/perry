@@ -468,6 +468,22 @@
       "support_files": [
         "crates/perry-runtime/src/object/global_this/host_string_intrinsics.rs"
       ]
+    },
+    {
+      "path": "crates/perry-runtime/src/object/host_structured_clone.rs",
+      "function": "host_owned",
+      "body_sha256": "0dac29c010c23ddae7821fc7c39c41202bc234869902f493ecc4db46d72f1d55",
+      "claim": "Reviewed 2026-12-03: only a heap string can lack a RuntimeHeap owner and need a managed copy. An inline short string is an immediate with no payload to own, so it returns unchanged with every other value; the cast runs only on bits tagged exactly STRING_TAG.",
+      "rule": "heap-tag-only",
+      "support_files": []
+    },
+    {
+      "path": "crates/perry-runtime/src/object/host_structured_clone.rs",
+      "function": "host_owned",
+      "body_sha256": "0dac29c010c23ddae7821fc7c39c41202bc234869902f493ecc4db46d72f1d55",
+      "claim": "Reviewed 2026-12-03: only a heap string can lack a RuntimeHeap owner and need a managed copy. An inline short string is an immediate with no payload to own, so it returns unchanged with every other value; the cast runs only on bits tagged exactly STRING_TAG.",
+      "rule": "mask-cast",
+      "support_files": []
     }
   ],
   "support_files": {
