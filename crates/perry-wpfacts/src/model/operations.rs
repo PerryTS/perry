@@ -2303,7 +2303,16 @@ impl Model {
     /// for every kind. Its own `message`, `stack` and `name` are strings;
     /// any other own key the runtime writes on it (`code`, `errno`,
     /// `syscall`, `path`, ...: `set_error_user_prop`) holds a primitive.
+    ///
+    /// One object stands for every such error of the program: their births
+    /// are the same runtime code with the same own keys, so the one token
+    /// is their join. A token per request made one per solve step that asks
+    /// (a captured stack on an unknown target throws one, and a caught one
+    /// can be that target again): no finite key, and the solve never ended.
     pub(crate) fn runtime_error(&mut self) -> Tok {
+        if let Some(t) = self.runtime_err {
+            return t;
+        }
         let tm = self.tmpls.len() as TmplId;
         self.tmpls.push(Template {
             kind: TmplKind::BObj {
@@ -2342,6 +2351,7 @@ impl Model {
         }
         let fa = self.field_any(t);
         self.add_prim(fa, prim::ALL);
+        self.runtime_err = Some(t);
         t
     }
 
