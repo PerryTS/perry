@@ -10,7 +10,7 @@ use crate::gc::RuntimeHandleScope;
 type Provider = extern "C" fn() -> HostObjectResult;
 type Invocation = extern "C" fn(u64, u64, *const u64, u32) -> HostObjectResult;
 type CodeGeneration = extern "C" fn(u32, u64) -> HostObjectResult;
-thread_local! {
+crate::perry_thread_local! {
     static GLOBAL: std::cell::Cell<Option<Provider>> = const { std::cell::Cell::new(None) };
     static INVOCATION: std::cell::Cell<Option<Invocation>> = const { std::cell::Cell::new(None) };
     static CODE_GENERATION: std::cell::Cell<Option<CodeGeneration>> = const { std::cell::Cell::new(None) };

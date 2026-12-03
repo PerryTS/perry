@@ -14,7 +14,7 @@ pub struct HostPromiseTrackerV1 {
     notify: Option<extern "C" fn(usize, u32, *mut Promise, f64)>,
     internally_handled: Option<extern "C" fn(usize, *mut Promise) -> bool>,
 }
-thread_local! {
+crate::perry_thread_local! {
     static HOST: Cell<Option<HostPromiseTrackerV1>> = const { Cell::new(None) };
     static CALLBACK_DEPTH: Cell<u32> = const { Cell::new(0) };
 }
