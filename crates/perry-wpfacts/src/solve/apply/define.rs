@@ -281,7 +281,12 @@ impl Model {
                         // the solver does not name. A define the realm
                         // refuses (a non-configurable key: TypeError) writes
                         // nothing: the recorded write is a superset.
-                        TokKind::Builtin(_)
+                        // Rule D3 on a builtin prototype the realm does not
+                        // declare whole (an ACCESSOR descriptor under a
+                        // NAMED key; a data one is PROCON7 above): that one
+                        // key, as on a namespace (`Error.captureStackTrace(
+                        // Array.prototype)` installs its `stack` getter).
+                        TokKind::Builtin(_) | TokKind::NativeProto(..)
                             if !self.unit_mode
                                 && !crate::solve::numeric_key(&self.atoms[key as usize]) =>
                         {
