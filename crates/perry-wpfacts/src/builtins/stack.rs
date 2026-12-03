@@ -38,7 +38,15 @@ pub(crate) fn capture_stack_on(m: &mut Model, call: CallId, t: Tok) {
 /// The constructor is held by the runtime independently of the global binding.
 /// A load observes stored/redefined hooks and later additions. Only an override
 /// can be called; the original function pointer selects the string result.
+///
+/// One node for the program: the load reads the one `Error` constructor's
+/// `prepareStackTrace`, the same for every getter run. A node per run was
+/// a new callee node per run, so the getter's hook call (`cb_call`, keyed
+/// by its target node) was a new call per run, and the calls never settled.
 fn stack_hook(m: &mut Model) -> NodeId {
+    if let Some(n) = m.stack_hook {
+        return n;
+    }
     let ctor = m.tok(TokKind::Builtin(BuiltinNs::Error));
     let root = m.node_l("stack-error-constructor");
     m.add_tok(root, ctor);
@@ -47,6 +55,7 @@ fn stack_hook(m: &mut Model) -> NodeId {
     m.cons(root, Cons::Load { key, dst: value });
     let callee = m.node_l("stack-override");
     m.cons(value, Cons::StackOverride { dst: callee });
+    m.stack_hook = Some(callee);
     callee
 }
 
