@@ -36,20 +36,21 @@ pub(super) fn push_locale_element(out: &mut Vec<String>, value: f64) {
 }
 
 /// If `value` is an `Intl.Locale` instance (its `[[InitializedLocale]]` slot,
-/// modeled by the `__intlKind == "Locale"` internal field) return its
-/// `[[Locale]]` tag string — the canonical `__localeFull` field. Per
+/// modeled by the `__intlKind == "Locale"` internal field in its slot record)
+/// return its `[[Locale]]` tag string — the canonical `__localeFull` field. Per
 /// CanonicalizeLocaleList, a Locale element contributes `.toString()`'s value
 /// *without invoking the (user-overridable) `toString` method*: the abstract op
 /// reads the internal slot directly. Also matches `class X extends Intl.Locale`
-/// subclass instances, which carry the copied brand fields (see
-/// `intl_subclass_super`).
+/// subclass instances, which share the slot record (see `intl_subclass_super`).
 pub(super) fn locale_instance_tag(value: f64) -> Option<String> {
     let obj = object_ptr_from_value(value)?;
-    if get_string_field(obj, KEY_KIND).as_deref() != Some("Locale") {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let slots = scope.root_raw_mut_ptr(super::slot_holder(obj));
+    if super::get_string_field_from_raw_handle(&slots, KEY_KIND).as_deref() != Some("Locale") {
         return None;
     }
     // `__localeFull` — the constructor-canonicalized full tag.
-    get_string_field(obj, "__localeFull")
+    super::get_string_field_from_raw_handle(&slots, "__localeFull")
 }
 
 /// The compiled function pointers of every `Intl.*` service constructor thunk,
