@@ -947,6 +947,15 @@ pub(crate) fn wasm_image_selftest() {
 #[path = "addr_class/image.rs"]
 mod image;
 
+/// Is `addr` an image string (the compiled program's or the runtime's)? The
+/// linker bounds are checked before any header is read, so a weak table entry
+/// needs no dereference of a host payload.
+#[cfg(feature = "external-gc")]
+pub(crate) fn is_static_string_address(addr: usize) -> bool {
+    // SAFETY: `header` validates the address against the image bounds first.
+    unsafe { image::header(addr).is_some() }
+}
+
 #[path = "addr_class/realm.rs"]
 pub(crate) mod realm;
 
