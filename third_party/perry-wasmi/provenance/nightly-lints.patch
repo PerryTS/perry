@@ -1,0 +1,15 @@
+# libm 0.2.16 builds under the pinned nightly with -D warnings: core gained
+# integer `widen`/`narrow` items its own traits already name.
+# Generated with: git diff -- third_party/perry-wasmi/libm-0.2.16/src/lib.rs
+diff --git a/third_party/perry-wasmi/libm-0.2.16/src/lib.rs b/third_party/perry-wasmi/libm-0.2.16/src/lib.rs
+index 31b1223531..1d7040d01e 100644
+--- a/third_party/perry-wasmi/libm-0.2.16/src/lib.rs
++++ b/third_party/perry-wasmi/libm-0.2.16/src/lib.rs
+@@ -21,6 +21,7 @@
+ #![allow(clippy::needless_return)]
+ #![allow(clippy::unreadable_literal)]
+ #![allow(clippy::zero_divided_by_zero)]
++#![allow(unstable_name_collisions)]
+ #![forbid(unsafe_op_in_unsafe_fn)]
+ 
+ mod libm_helper;
