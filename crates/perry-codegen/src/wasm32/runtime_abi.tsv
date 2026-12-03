@@ -2125,6 +2125,7 @@ js_method_call_value	f64	f64,f64,ptr,usize
 js_method_call_value_apply	f64	f64,f64,i64
 js_method_direct_shape_class	i32u	f64,ptr
 js_method_direct_shape_guard	i32s	f64,i32u,i32u
+js_method_key	f64	f64,f64
 js_method_lookup	f64	ptr,f64,i64,i64,i64
 js_method_prepare	f64	f64,i64
 js_microtasks_pending	i32s	

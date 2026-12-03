@@ -206,6 +206,104 @@ fn native_method_returns_self_instance(module: &str, method: &str) -> bool {
     }
 }
 
+/// `object[index](args)`: Get(object, index) and Call with `this = object`
+/// (ECMA-262 13.3.6.1), shared by a plain computed-key call and a Proxy local's
+/// non-string key (`try_lower_proxy_method_call`).
+pub(crate) fn lower_computed_key_call(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    index: &Expr,
+    args: &[Expr],
+) -> Result<String> {
+    // #11910: the method is read before arguments that can observe it;
+    // the by-name half is the dynamic-key dispatcher below (a string key
+    // takes the same route there).
+    if crate::expr::method_site::args_may_observe_lookup(ctx, args) {
+        use super::lookup_first::{lower, Args, Key};
+        return lower(
+            ctx,
+            object,
+            Key::Value(index),
+            Args::List(args),
+            |ctx, p| {
+                let key = p.key.as_deref().expect("computed key");
+                ctx.block().call(
+                    DOUBLE,
+                    "js_native_call_method_value",
+                    &[
+                        (DOUBLE, &p.recv),
+                        (DOUBLE, key),
+                        (crate::types::PTR, &p.args_ptr),
+                        (I64, &p.argc),
+                    ],
+                )
+            },
+        );
+    }
+    // Keep the property key boxed through the common computed-call ABI.
+    // A raw image StringHeader is not a legacy arena-owned dispatch id.
+    // The value entry reads heap/image/inline key bytes without materializing
+    // a header, and receives the buffer only after all operands are ready.
+    with_rooted_group(ctx, 2 + args.len(), |ctx, group| {
+        let recv_idx = group.lower(ctx, object, true)?;
+        let key_idx = group.lower(ctx, index, true)?;
+        let mut arg_idxs = Vec::with_capacity(args.len());
+        for a in args {
+            arg_idxs.push(group.lower(ctx, a, true)?);
+        }
+
+        // Dynamic key (`this[(cur)._op](cur)`, `obj[k]()` where `k` is a
+        // runtime value): pass the key value through, the runtime branches on
+        // its type and binds `this = obj` either way. Refs #321 (effect
+        // FiberRuntime op dispatch) — pre-fix this fell through to a plain
+        // closure-call that dropped `this`, so a method stored as a class
+        // field reached by dynamic key read `this === undefined`.
+        let recv_box = group.reread(ctx, recv_idx)?;
+        let key_box = group.reread(ctx, key_idx)?;
+        // The arguments cannot observe the read (checked above), so the
+        // keyed method site reads the method after them: an atom key whose
+        // probe answers a plain function calls it with `this = obj`
+        // directly; everything else is the dispatcher below.
+        if crate::expr::method_site::keyed_method_site_enabled(ctx, args.len()) {
+            let mut arg_vals = Vec::with_capacity(arg_idxs.len());
+            for &idx in &arg_idxs {
+                arg_vals.push(group.reread(ctx, idx)?);
+            }
+            let value = crate::expr::method_site::emit_keyed_method_site(
+                ctx,
+                &recv_box,
+                &key_box,
+                &arg_vals,
+                |ctx| {
+                    let (args_ptr, args_len) = super::emit_method_args_buffer(ctx, &arg_vals);
+                    ctx.block().call(
+                        DOUBLE,
+                        "js_native_call_method_value",
+                        &[
+                            (DOUBLE, &recv_box),
+                            (DOUBLE, &key_box),
+                            (crate::types::PTR, &args_ptr),
+                            (I64, &args_len),
+                        ],
+                    )
+                },
+            );
+            return Ok(value);
+        }
+        let (args_ptr, args_len) = build_dispatch_args_buffer(ctx, group, &arg_idxs)?;
+        Ok(ctx.block().call(
+            DOUBLE,
+            "js_native_call_method_value",
+            &[
+                (DOUBLE, &recv_box),
+                (DOUBLE, &key_box),
+                (crate::types::PTR, &args_ptr),
+                (I64, &args_len),
+            ],
+        ))
+    })
+}
+
 pub fn try_lower_index_get_call(
     ctx: &mut FnCtx<'_>,
     callee: &Expr,
@@ -239,94 +337,7 @@ pub fn try_lower_index_get_call(
             group.release(ctx);
             return Ok(Some(boxed));
         }
-        // #11910: the method is read before arguments that can observe it;
-        // the by-name half is the dynamic-key dispatcher below (a string key
-        // takes the same route there).
-        if crate::expr::method_site::args_may_observe_lookup(ctx, args) {
-            use super::lookup_first::{lower, Args, Key};
-            return lower(
-                ctx,
-                object,
-                Key::Value(index),
-                Args::List(args),
-                |ctx, p| {
-                    let key = p.key.as_deref().expect("computed key");
-                    ctx.block().call(
-                        DOUBLE,
-                        "js_native_call_method_value",
-                        &[
-                            (DOUBLE, &p.recv),
-                            (DOUBLE, key),
-                            (crate::types::PTR, &p.args_ptr),
-                            (I64, &p.argc),
-                        ],
-                    )
-                },
-            )
-            .map(Some);
-        }
-        // Keep the property key boxed through the common computed-call ABI.
-        // A raw image StringHeader is not a legacy arena-owned dispatch id.
-        // The value entry reads heap/image/inline key bytes without materializing
-        // a header, and receives the buffer only after all operands are ready.
-        return with_rooted_group(ctx, 2 + args.len(), |ctx, group| {
-            let recv_idx = group.lower(ctx, object, true)?;
-            let key_idx = group.lower(ctx, index, true)?;
-            let mut arg_idxs = Vec::with_capacity(args.len());
-            for a in args {
-                arg_idxs.push(group.lower(ctx, a, true)?);
-            }
-
-            // Dynamic key (`this[(cur)._op](cur)`, `obj[k]()` where `k` is a
-            // runtime value): pass the key value through, the runtime branches on
-            // its type and binds `this = obj` either way. Refs #321 (effect
-            // FiberRuntime op dispatch) — pre-fix this fell through to a plain
-            // closure-call that dropped `this`, so a method stored as a class
-            // field reached by dynamic key read `this === undefined`.
-            let recv_box = group.reread(ctx, recv_idx)?;
-            let key_box = group.reread(ctx, key_idx)?;
-            // The arguments cannot observe the read (checked above), so the
-            // keyed method site reads the method after them: an atom key whose
-            // probe answers a plain function calls it with `this = obj`
-            // directly; everything else is the dispatcher below.
-            if crate::expr::method_site::keyed_method_site_enabled(ctx, args.len()) {
-                let mut arg_vals = Vec::with_capacity(arg_idxs.len());
-                for &idx in &arg_idxs {
-                    arg_vals.push(group.reread(ctx, idx)?);
-                }
-                let value = crate::expr::method_site::emit_keyed_method_site(
-                    ctx,
-                    &recv_box,
-                    &key_box,
-                    &arg_vals,
-                    |ctx| {
-                        let (args_ptr, args_len) = super::emit_method_args_buffer(ctx, &arg_vals);
-                        ctx.block().call(
-                            DOUBLE,
-                            "js_native_call_method_value",
-                            &[
-                                (DOUBLE, &recv_box),
-                                (DOUBLE, &key_box),
-                                (crate::types::PTR, &args_ptr),
-                                (I64, &args_len),
-                            ],
-                        )
-                    },
-                );
-                return Ok(Some(value));
-            }
-            let (args_ptr, args_len) = build_dispatch_args_buffer(ctx, group, &arg_idxs)?;
-            Ok(Some(ctx.block().call(
-                DOUBLE,
-                "js_native_call_method_value",
-                &[
-                    (DOUBLE, &recv_box),
-                    (DOUBLE, &key_box),
-                    (crate::types::PTR, &args_ptr),
-                    (I64, &args_len),
-                ],
-            )))
-        });
+        return lower_computed_key_call(ctx, object, index, args).map(Some);
     }
     Ok(None)
 }
