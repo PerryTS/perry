@@ -1311,6 +1311,7 @@ mod tests {
                 name: "Result".into(),
                 ty: Type::Any,
                 mutable: false,
+                lexical: false,
                 init: Some(Expr::Call {
                     callee: Box::new(Expr::FuncRef(1)),
                     args: vec![Expr::ClassRef("Base".into())],

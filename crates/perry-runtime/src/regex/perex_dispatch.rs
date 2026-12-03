@@ -233,6 +233,8 @@ fn builtin(
         api::ExecOutput::Test
     };
     // The method owner is threaded only by native host thunks: it classifies.
+    #[cfg(not(feature = "native-host-objects"))]
+    let _ = owner;
     #[cfg(feature = "native-host-objects")]
     if let Some(owner) = owner {
         let scope = RuntimeHandleScope::new();

@@ -37,6 +37,7 @@ fn go_body(ir: &str) -> &str {
 }
 
 /// The Perry console / timer intrinsics a call instruction reaches.
+#[cfg(feature = "native-frontend-host")]
 fn intrinsic_calls(ir: &str) -> Vec<&str> {
     ir.lines()
         .filter(|line| line.contains("call ") && !line.trim_start().starts_with("declare"))

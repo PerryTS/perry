@@ -797,25 +797,25 @@ pub extern "C" fn js_process_emit_warning(warning: f64, type_name: f64, code: f6
     schedule_warning(warning_value, &label, &raw_code, &msg, &detail);
 }
 
-/// process.availableMemory() -> number. Free system memory available to
-/// the process in bytes. Delegates to `js_os_freemem`'s host-statistics
-/// path on macOS/iOS, sysinfo on Linux, GlobalMemoryStatusEx on Windows.
 // `process.availableMemory` (dispatch ("process", "availableMemory")): reads the host memory statistics;
 // no argument and no `this` is read, nothing is thrown.
 crate::realm_decl! { "node:process.availableMemory", effects = { returns(prim(num)) } }
+/// process.availableMemory() -> number. Free system memory available to
+/// the process in bytes. Delegates to `js_os_freemem`'s host-statistics
+/// path on macOS/iOS, sysinfo on Linux, GlobalMemoryStatusEx on Windows.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_available_memory() -> f64 {
     crate::os::js_os_freemem()
 }
 
+// `process.constrainedMemory` (dispatch ("process", "constrainedMemory")): reads the cgroup limit files;
+// no argument and no `this` is read, nothing is thrown.
+crate::realm_decl! { "node:process.constrainedMemory", effects = { returns(prim(num)) } }
 /// process.constrainedMemory() -> number. The memory limit imposed by the
 /// OS (cgroups v2 on Linux containers), in bytes. Returns 0 when no
 /// effective limit applies — Node also returns 0 in that case. macOS and
 /// Windows have no per-process equivalent we read here, so they always
 /// return 0.
-// `process.constrainedMemory` (dispatch ("process", "constrainedMemory")): reads the cgroup limit files;
-// no argument and no `this` is read, nothing is thrown.
-crate::realm_decl! { "node:process.constrainedMemory", effects = { returns(prim(num)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_constrained_memory() -> f64 {
     #[cfg(target_os = "linux")]

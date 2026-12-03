@@ -111,9 +111,7 @@ pub(crate) use shapes_birth_width::{
 #[cfg(test)]
 pub(crate) use shapes_slot_list::shape_descriptor_keys_slot;
 pub(crate) use shapes_slot_list::{
-    object_shape_hole_count, publish_object_shape_delete_transition, publish_object_shape_holes,
-    rekey_stable_tombstone_shape_after_squeeze, retire_owned_shape_history,
-    shape_index_migrate_after_delete, shape_index_shift_in_place,
+    publish_object_shape_delete_transition, rekey_stable_tombstone_shape_after_squeeze,
     try_update_stable_tombstone_shape, try_update_stable_tombstone_shape_cached, SlotIndex,
 };
 pub(crate) use shapes_store::ConstFnSlotInfo;
@@ -6399,6 +6397,7 @@ pub(crate) fn shape_keys_grown(old_keys: usize, new_keys: *const ArrayHeader) {
 /// compacted/retired (delete path). Descriptors are weak and exact-fact gated,
 /// but are not eagerly removed: another live sibling may still name one. The
 /// post-trace dead-key fan-out retires them when the array is actually dead.
+#[cfg(test)]
 pub(crate) fn shape_drop(keys: *const ArrayHeader) {
     let keys = keys as usize;
     let mut inner = crate::state::state().shapes.inner.borrow_mut();

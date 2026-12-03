@@ -179,9 +179,12 @@ define_shape_object_kind!(pub);
 
 #[cfg(test)]
 mod tests {
+    // A test instance: most variants and helpers stay unused here.
+    #[allow(dead_code)]
     mod extended {
         crate::define_shape_object_kind!(pub(crate), extra {
-            /// An embedder-owned kind after the shared ones.
+            // An embedder-owned kind after the shared ones. A doc comment would
+            // also land on the macro's `code()` match arm, where it is unused.
             Hosted = 16,
         });
     }

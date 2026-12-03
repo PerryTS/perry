@@ -48,6 +48,8 @@ fn allocate(
     unicode: bool,
     owner: Option<&RuntimeHandle<'_>>,
 ) -> Result<f64, EngineError> {
+    #[cfg(not(feature = "native-host-objects"))]
+    let _ = owner;
     let scope = RuntimeHandleScope::new();
     // Initialize the prototype before allocating the iterator. Lazy intrinsic
     // setup may collect; matcher and input already have independent roots.
@@ -91,9 +93,6 @@ fn allocate(
 /// SpeciesConstructor: None denotes the intrinsic default, independent of a
 /// user replacement of globalThis.RegExp. Preserve the selected constructor
 /// through subsequent flag getters and coercions.
-pub(super) fn species(receiver: &RuntimeHandle<'_>) -> Result<Option<f64>, EngineError> {
-    species_owned(receiver, None)
-}
 pub(super) fn species_owned(
     receiver: &RuntimeHandle<'_>,
     owner: Option<&RuntimeHandle<'_>>,
@@ -111,7 +110,10 @@ pub(super) fn species_owned(
         None
     };
     #[cfg(not(feature = "native-host-objects"))]
-    let native_default: Option<RuntimeHandle<'_>> = None;
+    let native_default: Option<RuntimeHandle<'_>> = {
+        let _ = owner;
+        None
+    };
     let default = || native_default.as_ref().map(RuntimeHandle::get_nanbox_f64);
     let constructor = scope.root_nanbox_f64(dispatch::get(receiver, b"constructor")?);
     if constructor.get_nanbox_f64().to_bits() == TAG_UNDEFINED {

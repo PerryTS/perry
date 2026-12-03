@@ -259,7 +259,7 @@ mod get_slow;
 mod primitive_canonical_read;
 pub(crate) use primitive_canonical_read::primitive_canonical_get;
 mod array_canonical_read;
-#[cfg(test)]
+#[cfg(all(test, feature = "native-host-objects"))]
 pub(crate) use get_field_by_name::get_field_by_name_after_site_miss;
 pub(crate) use get_slow::call_getter;
 pub(crate) use get_slow::get_field_by_name_of_value;
