@@ -74,10 +74,14 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
                     res_root.get(),
                 );
             }
+            if request_listeners.is_empty() {
+                crate::server::server::deliver_heap_body(req_root.get());
+            }
             js_promise_run_microtasks();
         }
     }
-    for cb in &request_listeners {
+    let last_listener = request_listeners.len();
+    for (index, cb) in request_listeners.iter().enumerate() {
         let callback = cb.get();
         if callback == 0 {
             continue;
@@ -91,6 +95,9 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
                     req_root.get(),
                     res_root.get(),
                 );
+            }
+            if index + 1 == last_listener {
+                crate::server::server::deliver_heap_body(req_root.get());
             }
             js_promise_run_microtasks();
         }
