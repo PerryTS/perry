@@ -485,7 +485,7 @@ pub fn js_promise_run_microtasks_checkpoint() -> i32 {
 /// the microtasks and the rejection report, when one of them is queued, and
 /// nothing otherwise (`empty::poll_checkpoint_has_work`). See
 /// `MicrotaskDrainMode::PollCallback`.
-pub(crate) fn run_poll_callback_checkpoint() {
+pub fn run_poll_callback_checkpoint() {
     if empty::poll_checkpoint_has_work() {
         run_microtasks(MicrotaskDrainMode::PollCallback);
     }

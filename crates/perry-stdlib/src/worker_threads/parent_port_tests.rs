@@ -19,6 +19,13 @@ fn isolated(test: impl FnOnce() + Send + 'static) {
     std::thread::spawn(|| {
         let agent = perry_runtime::agent::enter_worker_agent();
         perry_runtime::gc::gc_init();
+        // A program registers the stdlib port provider at startup; listener
+        // changes on a stdlib port reach it through the runtime.
+        unsafe { crate::common::dispatch::js_stdlib_init_dispatch() };
+        // A running agent loop: port delivery starts after its first timers phase.
+        perry_runtime::timer::js_event_loop_timers_phase();
+        // A program using ports installs messaging: MessagePort members live on its prototype chain.
+        unsafe { super::install_messaging_for_test() };
         CURRENT_WORKER_ID.with(|id| id.set(u64::MAX));
         test();
         perry_runtime::agent::retire_agent(agent);
@@ -44,8 +51,9 @@ fn parent_port_once_consumes_its_reference_before_calling_js() {
         );
         let callback =
             scope.root_nanbox_f64(perry_runtime::value::js_nanbox_pointer(closure as i64));
-        message_port::add_node_listener(
-            parent_port::id(),
+        perry_runtime::event_target_hook_slots::add_node_style_listener(
+            perry_runtime::value::js_nanbox_get_pointer(port.get_nanbox_f64())
+                as *mut perry_runtime::object::ObjectHeader,
             string_value("message"),
             callback.get_nanbox_f64(),
             true,
@@ -56,8 +64,8 @@ fn parent_port_once_consumes_its_reference_before_calling_js() {
         scan_environment_data_roots_mut(&mut perry_runtime::gc::RuntimeRootVisitor::for_copy(
             &mut |v: f64| roots.push(v.to_bits()),
         ));
+        // The listener lives in the port's EventTarget list; the port is the root.
         assert!(roots.contains(&port.get_nanbox_f64().to_bits()));
-        assert!(roots.contains(&callback.get_nanbox_f64().to_bits()));
         deliver_parent_port_message(SerializedValue::Inline(42.0f64.to_bits()));
         deliver_parent_port_message(SerializedValue::Inline(42.0f64.to_bits()));
         assert_eq!(CALLS.load(Ordering::Relaxed), 1);
