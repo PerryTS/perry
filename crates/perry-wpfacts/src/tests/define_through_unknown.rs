@@ -34,7 +34,7 @@ const STORE: &str = "g.k = cell;";
 fn walk_with(setup: &str, key: &str, use_: &str) -> String {
     format!(
         r#"
-        declare function unknown(): any;
+        import {{ unknown }} from "unseen-host";
         class Cell {{ witness = 1; }}
         const cell = new Cell();
         const o: any = {{}};
@@ -73,6 +73,13 @@ fn builtin_walk_after_an_unknown_getter_through_unknown_finds_no_getter() {
         .replace(
             "const g = o.__lookupGetter__(\"b\");",
             "const g = (Math as any).__lookupGetter__(\"b\"); g(cell);",
+        )
+        // Only P-N1 decides here: a module the program does not contain
+        // holds the realm (HELDMEM2) and may define `Math.b` itself, so the
+        // fixture's `unknown` is a declared function without code.
+        .replace(
+            "import { unknown } from \"unseen-host\";",
+            "declare function unknown(): any;",
         ),
         true,
     );
