@@ -504,6 +504,18 @@ impl WasmModuleEmitter {
                             .cloned()
                             .unwrap_or_else(|| "u64ToF64(TAG_UNDEFINED)".to_string())
                     }
+                    // ToPropertyKey of a computed member name, as the WASM arm does.
+                    Expr::ExternFuncRef { name, .. }
+                        if matches!(
+                            name.as_str(),
+                            "js_to_property_key" | "js_object_literal_to_property_key"
+                        ) && args_js.len() == 1 =>
+                    {
+                        format!(
+                            "fromJsValue(__memDispatch.to_property_key({}))",
+                            host_args(&args_js)
+                        )
+                    }
                     // The Set/Map `for...of` cursor calls the bridges the WASM arm calls.
                     Expr::ExternFuncRef { name, .. }
                         if matches!(
@@ -1581,6 +1593,15 @@ impl WasmModuleEmitter {
                 }
                 steps.push(self.emit_js_class_bridge("class_eval_end", template, &[], locals));
                 format!("({})", steps.join(", "))
+            }
+            Expr::RegisterClassComputedMethod { .. } | Expr::RegisterClassComputedAccessor { .. } => {
+                match self.computed_define_operands(expr) {
+                    Some((class_name, operands)) => {
+                        let operands: Vec<&Expr> = operands.iter().collect();
+                        self.emit_js_class_bridge("class_define_computed", class_name, &operands, locals)
+                    }
+                    None => "u64ToF64(TAG_UNDEFINED)".to_string(),
+                }
             }
             Expr::RefreshClassExprCaptures {
                 class_value,

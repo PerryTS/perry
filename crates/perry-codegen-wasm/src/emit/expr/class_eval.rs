@@ -108,50 +108,14 @@ impl<'a> FuncEmitCtx<'a> {
                 }
                 self.emit_class_bridge(func, "class_eval_end", template, &[]);
             }
-            Expr::RegisterClassComputedMethod {
-                class_name,
-                key_expr,
-                method_name,
-                is_static,
-                ..
-            } => {
-                let method = self.computed_fn_slot(class_name, Some(method_name));
-                let idx = self
-                    .emitter
-                    .class_computed_map
-                    .get(&(class_name.clone(), method_name.clone()))
-                    .copied();
-                let proto_kind = idx.map_or(0.0, |idx| self.emitter.fn_proto_code(idx));
-                let length = idx
-                    .and_then(|idx| self.emitter.fn_lengths.get(&idx))
-                    .map_or(0.0, |&l| f64::from(l));
-                self.emit_define_computed(
-                    func,
-                    class_name,
-                    key_expr,
-                    (COMPUTED_METHOD, proto_kind, length),
-                    *is_static,
-                    [method, -1.0],
-                );
-            }
-            Expr::RegisterClassComputedAccessor {
-                class_name,
-                key_expr,
-                getter_name,
-                setter_name,
-                is_static,
-                ..
-            } => {
-                let getter = self.computed_fn_slot(class_name, getter_name.as_ref());
-                let setter = self.computed_fn_slot(class_name, setter_name.as_ref());
-                self.emit_define_computed(
-                    func,
-                    class_name,
-                    key_expr,
-                    (COMPUTED_ACCESSOR, 0.0, 0.0),
-                    *is_static,
-                    [getter, setter],
-                );
+            Expr::RegisterClassComputedMethod { .. }
+            | Expr::RegisterClassComputedAccessor { .. } => {
+                let Some((class_name, operands)) = self.emitter.computed_define_operands(expr)
+                else {
+                    return false;
+                };
+                let operands: Vec<&Expr> = operands.iter().collect();
+                self.emit_class_bridge(func, "class_define_computed", class_name, &operands);
             }
             // `static [key] = value` of a class declared once.
             Expr::ClassStaticSymbolSet {
@@ -172,49 +136,90 @@ impl<'a> FuncEmitCtx<'a> {
         }
         true
     }
+}
 
-    /// `class_define_computed(class, ctorSlot, key, kind, isStatic, a, b, protoKind, length)`,
-    /// `protoKind` and `length` being a method's `fn_proto_code` and `length`.
-    fn emit_define_computed(
-        &mut self,
-        func: &mut Function,
-        class_name: &str,
-        key_expr: &Expr,
-        (kind, proto_kind, length): (f64, f64, f64),
-        is_static: bool,
-        slots: [f64; 2],
-    ) {
-        let ctor_slot = self.class_ctor_slot(class_name);
-        self.emit_class_bridge(
-            func,
-            "class_define_computed",
-            class_name,
-            &[
-                &Expr::Number(ctor_slot),
+impl WasmModuleEmitter {
+    /// A `RegisterClassComputed*` node's class and the `class_define_computed` operands
+    /// after it: `ctorSlot, key, kind, isStatic, a, b, protoKind, length`, `a` and `b` being
+    /// the method's (or getter's and setter's) table slots and `protoKind` and `length` a
+    /// method's `fn_proto_code` and `length`. WASM and async (JS) bodies share it.
+    pub(in crate::emit) fn computed_define_operands<'e>(
+        &self,
+        expr: &'e Expr,
+    ) -> Option<(&'e str, Vec<Expr>)> {
+        let (class_name, key_expr, is_static, kind, slots, proto_kind, length) = match expr {
+            Expr::RegisterClassComputedMethod {
+                class_name,
                 key_expr,
-                &Expr::Number(kind),
-                &Expr::Bool(is_static),
-                &Expr::Number(slots[0]),
-                &Expr::Number(slots[1]),
-                &Expr::Number(proto_kind),
-                &Expr::Number(length),
-            ],
-        );
+                method_name,
+                is_static,
+                ..
+            } => {
+                let idx = self
+                    .class_computed_map
+                    .get(&(class_name.clone(), method_name.clone()))
+                    .copied();
+                let proto_kind = idx.map_or(0.0, |idx| self.fn_proto_code(idx));
+                let length = idx
+                    .and_then(|idx| self.fn_lengths.get(&idx))
+                    .map_or(0.0, |&l| f64::from(l));
+                let method = self.computed_fn_slot(class_name, Some(method_name));
+                let slots = [method, -1.0];
+                (
+                    class_name,
+                    key_expr,
+                    is_static,
+                    COMPUTED_METHOD,
+                    slots,
+                    proto_kind,
+                    length,
+                )
+            }
+            Expr::RegisterClassComputedAccessor {
+                class_name,
+                key_expr,
+                getter_name,
+                setter_name,
+                is_static,
+                ..
+            } => {
+                let getter = self.computed_fn_slot(class_name, getter_name.as_ref());
+                let setter = self.computed_fn_slot(class_name, setter_name.as_ref());
+                (
+                    class_name,
+                    key_expr,
+                    is_static,
+                    COMPUTED_ACCESSOR,
+                    [getter, setter],
+                    0.0,
+                    0.0,
+                )
+            }
+            _ => return None,
+        };
+        let operands = vec![
+            Expr::Number(self.class_ctor_slot(class_name)),
+            key_expr.as_ref().clone(),
+            Expr::Number(kind),
+            Expr::Bool(*is_static),
+            Expr::Number(slots[0]),
+            Expr::Number(slots[1]),
+            Expr::Number(proto_kind),
+            Expr::Number(length),
+        ];
+        Some((class_name, operands))
     }
 
     /// The table slot of `class_name`'s computed member function `name`, or -1.
     fn computed_fn_slot(&self, class_name: &str, name: Option<&String>) -> f64 {
         name.and_then(|name| {
-            self.emitter
-                .class_computed_map
+            self.class_computed_map
                 .get(&(class_name.to_string(), name.clone()))
         })
-        .and_then(|idx| self.emitter.func_to_table_idx.get(idx))
+        .and_then(|idx| self.func_to_table_idx.get(idx))
         .map_or(-1.0, |&slot| slot as f64)
     }
-}
 
-impl WasmModuleEmitter {
     /// The table slot of `class_name`'s static block `index`, or -1.
     pub(in crate::emit) fn static_block_slot(&self, class_name: &str, index: u32) -> f64 {
         self.class_static_map

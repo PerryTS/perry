@@ -41,3 +41,31 @@ statics()
         "S14 5 S25 AS3 function 7 true\n3 9 10 5 Q!"
     );
 }
+
+// An async body installs a class's computed methods and accessors, instance and static,
+// for a class declaration and a class expression. Expected output is Node's.
+#[test]
+fn async_body_installs_computed_methods_and_accessors() {
+    assert_eq!(
+        run_web_source(
+            r#"
+async function decl(k: string) {
+  await null;
+  class D { [k]() { return "D." + k; } get [k + "G"]() { return "DG"; } static [k + "S"]() { return "DS"; } }
+  const d: any = new D();
+  return [d[k](), d[k + "G"], (D as any)[k + "S"]()].join(" ");
+}
+async function expr(k: string) {
+  await null;
+  const C = class { [k]() { return "C." + k; } get [k + "G"]() { return "CG"; } set [k + "G"](v: any) { console.log("set", v); } };
+  const c: any = new C();
+  c[k + "G"] = 1;
+  return [c[k](), c[k + "G"]].join(" ");
+}
+decl("m").then((v) => console.log(v), (e) => console.log("threw", e.message))
+  .then(() => expr("n")).then((v) => console.log(v), (e) => console.log("threw", e.message));
+"#
+        ),
+        "D.m DG DS\nset 1\nC.n CG"
+    );
+}
