@@ -523,6 +523,12 @@ pub extern "C-unwind" fn js_fs_read_file_sync_options(
     }
 }
 
+// node's readFileSync: the options (a string is the encoding) [[Get]]
+// `encoding` (before the path is validated), then `flag` and `flags` for a
+// path (a file descriptor reads from its own position); the path or fd. It
+// keeps nothing of the program's and calls nothing else: the contents are
+// a string for an encoding, a Buffer otherwise.
+crate::realm_decl! { "node:fs.readFileSync", effects = { reads(field(arg(1), encoding)); path(arg(0)); reads(field(arg(1), flag)); reads(field(arg(1), flags)); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) } }
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_fs_read_file_dispatch(path_value: f64, options_value: f64) -> f64 {
     // Read the encoding once, before path validation, preserving option getter order.
@@ -1855,6 +1861,9 @@ pub extern "C" fn js_fs_mkdtemp_sync_options(prefix_value: f64, options_value: f
     encoded_string_ptr(&bytes, &enc) as i64
 }
 
+// The prefix path; the options (a string is the encoding) [[Get]]
+// `encoding`; the result is a string, or a Buffer for `encoding: "buffer"`.
+crate::realm_decl! { "node:fs.mkdtempSync", effects = { path(arg(0)); reads(field(arg(1), encoding)); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_mkdtemp_dispatch(prefix_value: f64, options_value: f64) -> f64 {
     validate::validate_path("prefix", prefix_value);
@@ -2064,6 +2073,9 @@ pub extern "C" fn js_fs_readlink_sync_options(path_value: f64, options_value: f6
     }
 }
 
+// The path; the options (a string is the encoding) [[Get]] `encoding`; the
+// result is a string, or a Buffer for `encoding: "buffer"`.
+crate::realm_decl! { "node:fs.readlinkSync", effects = { path(arg(0)); reads(field(arg(1), encoding)); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_readlink_dispatch(path_value: f64, options_value: f64) -> f64 {
     validate::validate_path("path", path_value);
