@@ -702,6 +702,11 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
         &[I64, DOUBLE, I64, I64, PTR, I64],
     );
     module.declare_function("js_method_lookup", DOUBLE, &[PTR, DOUBLE, I64, I64, I64]);
+    module.declare_function(
+        "js_function_member_lookup",
+        DOUBLE,
+        &[PTR, DOUBLE, I64, I64, I64, I32, I32],
+    );
     module.declare_function("js_bm_lookup", DOUBLE, &[PTR, DOUBLE, I64, I64, I64, I64]);
     // A class method site's own-override check by the site's key atom
     // (`object/layout_probe.rs`).

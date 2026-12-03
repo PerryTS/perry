@@ -1735,6 +1735,7 @@ js_function_apply_proxy	f64	f64,f64,f64
 js_function_apply_read	f64	f64,f64,f64
 js_function_bind	f64	f64,ptr,usize
 js_function_ctor_from_strings	f64	ptr,usize
+js_function_member_lookup	f64	ptr,f64,i64,i64,i64,i32u,i32u
 js_function_order_first_call	void	ptr
 js_function_prototype_call_body	f64	ptr,i64,ptr,usize
 js_function_prototype_value_for_read	f64	f64
