@@ -31,7 +31,8 @@ pub extern "C" fn js_get_global_this_builtin_value(name_ptr: *const u8, name_len
     // an ordinary data read instead of rematerializing a weak intern after
     // every collection. This shared lookup consults the live shape; stores,
     // deletions, accessors and prototype changes keep their ordinary semantics.
-    builtin_value_in(js_get_global_this(), name)
+    // Identifier resolution: the global environment's binding object.
+    builtin_value_in(crate::object::js_get_global_binding_object(), name)
 }
 
 /// [`js_get_global_this_builtin_value`] for a caller that names a declared

@@ -4,7 +4,8 @@
 //! prototype's methods) through such a key writes those keys alone and
 //! gives it no prototype. A key that may be any string (a written field, an
 //! escaped literal, a concatenation, a symbol) keeps the
-//! any-key store, and with it the prototype a `__proto__` key may give.
+//! any-key store; a key of unknown string content is never `__proto__`
+//! (OPTIMISTIC, owner 2026-11-16), so only a known `__proto__` gives.
 //!
 //! The witness: `box` is the stored value. Given to a runtime object as its
 //! prototype, its members escape (E6), so `box.svc` and `box.svc.size` lose
@@ -15,10 +16,20 @@ use super::*;
 /// tsc's `setCachedIterationTypes` shape: the receiver may be `Object` or
 /// one of its prototype's methods (an any-key read of a plain literal), the
 /// key a resolver field a literal wrote once. `{extra}` is the control.
+///
+/// `external` is code outside the program, a function of a module the
+/// program imports but does not contain (a native module): a declared but
+/// unbound `external` is an undeclared global, whose call throws its
+/// ReferenceError and hands nothing to anyone (rule G).
 fn src(extra: &str) -> String {
+    let host = if extra.contains("external(") {
+        "import { external } from \"unseen-host\";"
+    } else {
+        ""
+    };
     format!(
         r#"
-        declare function external(x?: unknown): any;
+        {host}
         declare const w: boolean;
         const plain: any = {{ x: 1 }};
         function readAny(o: any, k: string) {{ return o[k]; }}
@@ -98,13 +109,19 @@ fn a_proto_constant_gives_the_prototype() {
 #[test]
 fn a_written_field_is_any_string() {
     // (c2)
-    assert!(!no_give("R1.cacheKey = String(Date.now());"));
+    // OPTIMISTIC (owner 2026-11-16, solve/store.rs): a store key of
+    // unknown string content is never `__proto__`; only a key whose known
+    // strings include it runs the setter. So this store gives nothing.
+    assert!(no_give("R1.cacheKey = String(Date.now());"));
 }
 
 #[test]
 fn an_any_key_string_store_into_the_resolver_is_any_string() {
     // (c2b) the store may write `cacheKey`.
-    assert!(!no_give(
+    // OPTIMISTIC (owner 2026-11-16, solve/store.rs): a store key of
+    // unknown string content is never `__proto__`; only a key whose known
+    // strings include it runs the setter. So this store gives nothing.
+    assert!(no_give(
         "(R1 as any)[String(Date.now())] = String(Math.random());"
     ));
 }
@@ -117,8 +134,11 @@ fn an_escaped_resolver_is_any_string() {
 
 #[test]
 fn a_concatenation_whose_shape_admits_proto_gives() {
-    // (c4) any string of shape `__pro*`.
-    assert!(!no_give(r#"recv["__pro" + String(Date.now())] = box;"#));
+    // (c4) any string of shape `__pro*`: no known string is `__proto__`.
+    // OPTIMISTIC (owner 2026-11-16, solve/store.rs): a store key of
+    // unknown string content is never `__proto__`; only a key whose known
+    // strings include it runs the setter. So this store gives nothing.
+    assert!(no_give(r#"recv["__pro" + String(Date.now())] = box;"#));
 }
 
 #[test]

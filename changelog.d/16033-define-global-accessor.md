@@ -1,0 +1,1 @@
+- wpfacts: a getter the program defines on the global object (Object.defineProperty / defineProperties on globalThis, an alias or a parameter holding it, declared keys such as navigator included) is read through the getter, with this = the global. The read gets the getter's result instead of an unknown value (Feather vscodeWindowId stop).

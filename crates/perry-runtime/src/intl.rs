@@ -32,6 +32,8 @@ mod date_collator;
 mod date_time_locale;
 mod display_names;
 mod duration_format;
+#[cfg(all(feature = "native-host-objects", feature = "intl-namespace"))]
+pub(crate) mod host_auth;
 mod locale;
 mod locales;
 use date_time_locale::resolve_date_time_locale;
@@ -98,24 +100,18 @@ use canon_aliases::canonicalize_unicode_extension_types;
 #[cfg(feature = "intl-collation")]
 pub(crate) use date_collator::locale_compare_with_config;
 pub(crate) use date_collator::{
-    date_time_format_bound_format_thunk, resolve_collator_locale, temporal_locale_string,
-    temporal_locale_string_at, TemporalLocaleCtx,
+    resolve_collator_locale, temporal_locale_string, temporal_locale_string_at, TemporalLocaleCtx,
 };
 pub(crate) use list_relative_plural::{
     canonicalize_calendar_id, canonicalize_offset_time_zone, is_valid_offset_time_zone,
-    list_format_bound_format_thunk, list_format_bound_resolved_options_thunk,
-    list_format_bound_to_parts_thunk, list_format_parts, rtf_bound_format_thunk,
-    rtf_bound_resolved_options_thunk, rtf_bound_to_parts_thunk,
+    list_format_parts,
 };
 pub(crate) use number_format::{
-    bigint_to_locale_string, captured_intl_object, nf_resolved_default,
-    number_format_bound_format_thunk, number_parts_from_resolved, number_to_locale_string,
-    parts_to_js_array, this_intl_object,
+    bigint_to_locale_string, captured_intl_object, nf_resolved_default, number_parts_from_resolved,
+    number_to_locale_string, parts_to_js_array, this_intl_object,
 };
 pub(crate) use number_format_options::configure_number_format;
-pub(crate) use segmenter::{
-    normalize_granularity, segmenter_bound_resolved_options_thunk, segmenter_bound_segment_thunk,
-};
+pub(crate) use segmenter::normalize_granularity;
 
 const KIND_NUMBER: &str = "NumberFormat";
 const KIND_DATE_TIME: &str = "DateTimeFormat";
@@ -1075,7 +1071,7 @@ fn make_instance_this(
                 bound_instance_function(
                     obj,
                     "",
-                    crate::fn_info!(number_format_bound_format_thunk, 1; with_declared(1)),
+                    crate::fn_info!(export crate::intl::number_format::number_format_bound_format_thunk, 1; with_declared(1)),
                     1,
                 )
             });
@@ -1351,7 +1347,7 @@ fn make_instance_this(
                 bound_instance_function(
                     obj,
                     "",
-                    crate::fn_info!(date_time_format_bound_format_thunk, 1; with_declared(1)),
+                    crate::fn_info!(export crate::intl::date_collator::date_time_format_bound_format_thunk, 1; with_declared(1)),
                     1,
                 )
             });
@@ -1432,13 +1428,13 @@ fn make_instance_this(
             install_bound_instance_function_from_handle(
                 &obj_handle,
                 "segment",
-                crate::fn_info!(segmenter_bound_segment_thunk, 1; with_declared(1)),
+                crate::fn_info!(export crate::intl::segmenter::segmenter_bound_segment_thunk, 1; with_declared(1)),
                 1,
             );
             install_bound_instance_function_from_handle(
                 &obj_handle,
                 "resolvedOptions",
-                crate::fn_info!(segmenter_bound_resolved_options_thunk, 0; with_declared(0)),
+                crate::fn_info!(export crate::intl::segmenter::segmenter_bound_resolved_options_thunk, 0; with_declared(0)),
                 0,
             );
         }
@@ -1470,19 +1466,19 @@ fn make_instance_this(
             install_bound_instance_function_from_handle(
                 &obj_handle,
                 "format",
-                crate::fn_info!(list_format_bound_format_thunk, 1; with_declared(1)),
+                crate::fn_info!(export crate::intl::list_relative_plural::list_format_bound_format_thunk, 1; with_declared(1)),
                 1,
             );
             install_bound_instance_function_from_handle(
                 &obj_handle,
                 "formatToParts",
-                crate::fn_info!(list_format_bound_to_parts_thunk, 1; with_declared(1)),
+                crate::fn_info!(export crate::intl::list_relative_plural::list_format_bound_to_parts_thunk, 1; with_declared(1)),
                 1,
             );
             install_bound_instance_function_from_handle(
                 &obj_handle,
                 "resolvedOptions",
-                crate::fn_info!(list_format_bound_resolved_options_thunk, 0; with_declared(0)),
+                crate::fn_info!(export crate::intl::list_relative_plural::list_format_bound_resolved_options_thunk, 0; with_declared(0)),
                 0,
             );
         }
@@ -1538,19 +1534,19 @@ fn make_instance_this(
             install_bound_instance_function_from_handle(
                 &obj_handle,
                 "format",
-                crate::fn_info!(rtf_bound_format_thunk, 2; with_declared(2)),
+                crate::fn_info!(export crate::intl::list_relative_plural::rtf_bound_format_thunk, 2; with_declared(2)),
                 2,
             );
             install_bound_instance_function_from_handle(
                 &obj_handle,
                 "formatToParts",
-                crate::fn_info!(rtf_bound_to_parts_thunk, 2; with_declared(2)),
+                crate::fn_info!(export crate::intl::list_relative_plural::rtf_bound_to_parts_thunk, 2; with_declared(2)),
                 2,
             );
             install_bound_instance_function_from_handle(
                 &obj_handle,
                 "resolvedOptions",
-                crate::fn_info!(rtf_bound_resolved_options_thunk, 0; with_declared(0)),
+                crate::fn_info!(export crate::intl::list_relative_plural::rtf_bound_resolved_options_thunk, 0; with_declared(0)),
                 0,
             );
         }

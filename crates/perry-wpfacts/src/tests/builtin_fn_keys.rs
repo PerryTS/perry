@@ -80,7 +80,7 @@ fn a_named_store_into_a_maybe_native_leaves_other_keys() {
 }
 
 /// Twin: the store into what may be an anonymous native names `cache`
-/// itself: the value went to the runtime, the read is ⊤.
+/// itself: the read sees the stored value (or is unproven).
 #[test]
 fn twin_the_stored_key_is_read() {
     let src = format!(
@@ -89,7 +89,7 @@ fn twin_the_stored_key_is_read() {
     );
     let pf = facts(&src);
     assert!(
-        unproven(&pf, &src, "// SITE-C", "n"),
+        stored_or_unproven(&pf, &src, "// SITE-C"),
         "{}",
         verdicts(&pf, &src, "// SITE-C", "n")
     );
@@ -104,7 +104,7 @@ fn twin_a_computed_key_store_may_name_every_key() {
     );
     let pf = facts(&src);
     assert!(
-        unproven(&pf, &src, "// SITE-D", "n"),
+        stored_or_unproven(&pf, &src, "// SITE-D"),
         "{}",
         verdicts(&pf, &src, "// SITE-D", "n")
     );
@@ -124,7 +124,7 @@ fn twin_a_later_store_reaches_an_earlier_read() {
     );
     let pf = facts(&src);
     assert!(
-        unproven(&pf, &src, "// SITE-E", "n"),
+        stored_or_unproven(&pf, &src, "// SITE-E"),
         "{}",
         verdicts(&pf, &src, "// SITE-E", "n")
     );
@@ -156,15 +156,23 @@ fn proven_wrong(pf: &ProgramFacts, src: &str, marker: &str, key: &str, class: &s
     })
 }
 
+/// A twin's read: unproven, or proven with the stored array literal `[1]`
+/// among its receivers. A store into a builtin function value is an own
+/// data key of that value (OrdinarySet, 10.1.9.2), so the solver may follow
+/// the stored value to the read instead of giving it to the runtime.
+fn stored_or_unproven(pf: &ProgramFacts, src: &str, marker: &str) -> bool {
+    unproven(pf, src, marker, "n") || !proven_wrong(pf, src, marker, "n", "[lit#")
+}
+
 /// STR2J twins: writes into what may be an anonymous native that are not
 /// plain assignments, or reach the read late. Each names `cache` (or the
-/// key read), so the read must stay unproven.
+/// key read), so the read stays unproven or names the stored value.
 fn twin(case: &str, write: &str, read: &str) {
     let src = format!("{BOX}{NODES}{write}{read} // SITE-{case}\n");
     let pf = facts(&src);
     let m = format!("// SITE-{case}");
     assert!(
-        unproven(&pf, &src, &m, "n"),
+        stored_or_unproven(&pf, &src, &m),
         "{case}: {}",
         verdicts(&pf, &src, &m, "n")
     );
@@ -275,7 +283,7 @@ fn twin_a_late_store_from_a_callback() {
     );
     let pf = facts(&src);
     assert!(
-        unproven(&pf, &src, "// SITE-G13", "n"),
+        stored_or_unproven(&pf, &src, "// SITE-G13"),
         "{}",
         verdicts(&pf, &src, "// SITE-G13", "n")
     );
@@ -405,7 +413,7 @@ fn a_proto_store_reaches_inherited_reads() {
     );
     let pf = facts(&src);
     assert!(
-        !proven_wrong(&pf, &src, "// SITE-G7b", "n", "Array"),
+        !proven_wrong(&pf, &src, "// SITE-G7b", "n", "[lit#"),
         "{}",
         verdicts(&pf, &src, "// SITE-G7b", "n")
     );

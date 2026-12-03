@@ -109,3 +109,17 @@ for (const name of ["Collator", "Segmenter", "PluralRules"]) {
     const made: any = new Derived("en");
     console.log(name, Object.getPrototypeOf(made) === Derived.prototype, made.again);
 }
+
+// Intl.DisplayNames is [[Construct]]-only too, and checks new.target before its options.
+for (const call of [
+    () => (Intl as any).DisplayNames(["en"], { type: "region" }),
+    () => (Intl as any).DisplayNames.call(new Outer(), ["en"]),
+]) {
+    try {
+        call();
+        console.log("DisplayNames no throw");
+    } catch (e) {
+        console.log((e as Error).constructor.name + ": " + (e as Error).message);
+    }
+}
+console.log(Object.getPrototypeOf(new Intl.DisplayNames(["en"], { type: "region" })) === Intl.DisplayNames.prototype);

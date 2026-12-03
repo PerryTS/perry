@@ -161,13 +161,13 @@ pub(super) fn configure(obj: *mut ObjectHeader, options_arg: f64) {
     install_bound_instance_function_from_handle(
         &obj_handle,
         "of",
-        crate::fn_info!(bound_of_thunk, 1; with_declared(1)),
+        crate::fn_info!(export crate::intl::display_names::bound_of_thunk, 1; with_declared(1)),
         1,
     );
     install_bound_instance_function_from_handle(
         &obj_handle,
         "resolvedOptions",
-        crate::fn_info!(bound_resolved_options_thunk, 0; with_declared(0)),
+        crate::fn_info!(export crate::intl::display_names::bound_resolved_options_thunk, 0; with_declared(0)),
         0,
     );
 }
@@ -437,12 +437,10 @@ pub(super) extern "C" fn constructor_thunk(
     _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
-    super::make_instance_this(
-        closure,
-        crate::closure::JsThis::UNDEFINED,
-        super::own_new_target(closure),
+    super::constructor_thunks::construct_only_instance(
+        "DisplayNames",
         super::KIND_DISPLAY_NAMES,
-        super::rest_arg(rest, 0),
-        super::rest_arg(rest, 1),
+        closure,
+        rest,
     )
 }

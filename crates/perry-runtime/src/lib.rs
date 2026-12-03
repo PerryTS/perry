@@ -106,6 +106,27 @@ mod agent_dispatch_tests;
 pub mod agent_ptrs;
 #[cfg(feature = "alloc-census")]
 pub mod alloc_census;
+/// An embedder's dump of the Rust-heap allocation census (`PERRY_ALLOC_CENSUS`):
+/// under an external GC host, Perry's own GC census (which dumps it) never runs.
+/// Returns 1 when the census is compiled in (it then appends one document if
+/// `PERRY_ALLOC_CENSUS` is set), 0 when this build has no `alloc-census`.
+#[cfg(feature = "external-gc")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn perry_alloc_census_dump_v1(label: *const u8, len: usize) -> u32 {
+    #[cfg(feature = "alloc-census")]
+    {
+        let label = if label.is_null() { "" } else {
+            std::str::from_utf8(std::slice::from_raw_parts(label, len)).unwrap_or("")
+        };
+        alloc_census::alloc_census_dump(label);
+        1
+    }
+    #[cfg(not(feature = "alloc-census"))]
+    {
+        let _ = (label, len);
+        0
+    }
+}
 pub mod app_group;
 pub mod arena;
 pub mod array;

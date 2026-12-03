@@ -173,6 +173,8 @@ pub(crate) use global_this::{
 mod builtin_method;
 pub(crate) mod builtin_namespace;
 pub mod builtin_proto;
+#[cfg(feature = "native-host-objects")]
+pub mod builtin_proto_host;
 mod builtin_proto_entries;
 pub(crate) mod chain_desc;
 pub mod handle_expando;

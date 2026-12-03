@@ -306,24 +306,19 @@ pub(super) fn configure(obj: *mut ObjectHeader, options: f64) {
     // We install them as own instance properties (Perry's method dispatch resolves
     // own properties) but back them with the implicit-`this` thunks, so a
     // detached call lands on an undefined receiver and `RequireInternalSlot` throws.
-    super::install_function_from_handle(
-        &obj_handle,
-        "format",
-        crate::fn_info!(#[realm(Intl.DurationFormat.prototype.format)] format_thunk, 1; with_declared(1)),
-        1,
-    );
-    super::install_function_from_handle(
-        &obj_handle,
-        "formatToParts",
-        crate::fn_info!(#[realm(Intl.DurationFormat.prototype.formatToParts)] to_parts_thunk, 1; with_declared(1)),
-        1,
-    );
-    super::install_function_from_handle(
-        &obj_handle,
-        "resolvedOptions",
-        crate::fn_info!(#[realm(Intl.DurationFormat.prototype.resolvedOptions)] resolved_options_thunk, 0; with_declared(0)),
-        0,
-    );
+    for (name, info, length) in instance_methods() {
+        super::install_function_from_handle(&obj_handle, name, info, length);
+    }
+}
+
+/// The own instance methods (name, info, length). Their infos are the exact
+/// records a native host authenticates (`intl::host_auth`).
+pub(crate) fn instance_methods() -> [(&'static str, *const crate::closure::JsFunctionInfo, u32); 3] {
+    [
+        ("format", crate::fn_info!(#[realm(Intl.DurationFormat.prototype.format)] format_thunk, 1; with_declared(1)), 1),
+        ("formatToParts", crate::fn_info!(#[realm(Intl.DurationFormat.prototype.formatToParts)] to_parts_thunk, 1; with_declared(1)), 1),
+        ("resolvedOptions", crate::fn_info!(#[realm(Intl.DurationFormat.prototype.resolvedOptions)] resolved_options_thunk, 0; with_declared(0)), 0),
+    ]
 }
 
 // ---- resolvedOptions -------------------------------------------------------

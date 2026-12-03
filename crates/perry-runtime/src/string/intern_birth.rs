@@ -35,7 +35,7 @@ impl AtomTable {
     /// program's literals, realm values and layout keys). The first image of
     /// a spelling is its atom; the linker folds equal images under one symbol
     /// anyway.
-    unsafe fn seed_program_names(&mut self) {
+    pub(super) unsafe fn seed_program_names(&mut self) {
         use crate::object::layout_desc::{atom_bytes, image_atoms};
         use crate::object::runtime_layouts::{atom_hash, PERRY_ASCII_CHARS};
         let keys = key_records();
@@ -199,6 +199,39 @@ mod tests {
         unsafe(link_section = "perry_keys")
     )]
     static KEY: KeyRecord = KeyRecord(&LITERAL.string);
+
+    /// A host installs its heap on an agent whose table was born holding the
+    /// program's names, and a host reset gives the table back its birth
+    /// vocabulary: the image string stays THE atom of its spelling, and only
+    /// names the host added are dropped.
+    #[cfg(feature = "external-gc")]
+    #[test]
+    fn host_install_and_reset_keep_the_image_vocabulary() {
+        std::thread::spawn(|| unsafe {
+            let image = &LITERAL.string as *const StringHeader;
+            let hash = crate::object::runtime_layouts::atom_hash(TEXT);
+            assert!(native_program_atom_directory_is_empty());
+            let bytes = b"mem2-host-only-key";
+            js_string_pool_atom(
+                bytes.as_ptr(),
+                bytes.len() as u32,
+                crate::object::runtime_layouts::atom_hash(bytes),
+                0,
+            );
+            assert!(!native_program_atom_directory_is_empty());
+            reset_native_program_atom_directory();
+            assert!(native_program_atom_directory_is_empty());
+            assert_eq!(atom_lookup(TEXT, hash), Some(image));
+            assert_eq!(
+                atom_lookup(bytes, crate::object::runtime_layouts::atom_hash(bytes)),
+                None
+            );
+            let host = crate::string::js_string_from_bytes(TEXT.as_ptr(), 15);
+            assert_eq!(property_atom(host), image);
+        })
+        .join()
+        .unwrap();
+    }
 
     /// A host that creates a name's heap string as the agent's first act
     /// still gets the program's image string as the atom of that name.

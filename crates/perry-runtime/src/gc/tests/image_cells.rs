@@ -939,3 +939,95 @@ fn evacuation_shares_lists_and_copies_realm_objects_and_functions() {
         "every remaining image pointer must name a shared list cell"
     );
 }
+
+/// A realm-image cell is admitted by its section whether or not a host heap
+/// owns the allocator: the host owns no image address, so attribution falls
+/// through to the section. Without that, every keys-list cell of a static
+/// seed was refused under a host heap and `{...rest} = literal` came out empty.
+#[cfg(feature = "external-gc")]
+mod under_a_host_heap {
+    use super::*;
+    use crate::gc::external::HostGC;
+    use std::cell::RefCell;
+    use std::collections::HashSet;
+
+    thread_local! {
+        static OWNED: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+    }
+    unsafe extern "C" fn allocate(size: usize, align: usize, _kind: u8) -> *mut u8 {
+        let align = align.max(GC_HEADER_SIZE).max(16);
+        let layout = std::alloc::Layout::from_size_align(size + align, align).unwrap();
+        let base = std::alloc::alloc_zeroed(layout);
+        assert!(!base.is_null());
+        let payload = base.add(align);
+        OWNED.with(|owned| owned.borrow_mut().insert(payload as usize));
+        payload
+    }
+    unsafe extern "C" fn reallocate(_: *mut u8, _: usize) -> *mut u8 {
+        unreachable!("no relocation in this test")
+    }
+    unsafe extern "C" fn collect() -> u64 {
+        0
+    }
+    unsafe extern "C" fn owns(addr: usize) -> u32 {
+        OWNED.with(|owned| u32::from(owned.borrow().contains(&addr)))
+    }
+
+    fn install_host() {
+        let _ = crate::object::js_object_alloc(0, 0);
+        let _ = crate::object::js_get_global_this_builtin_value(b"Object".as_ptr(), 6);
+        crate::string::reset_native_program_atom_directory();
+        unsafe { std::env::set_var("PERRY_EXPERIMENTAL_EXTERNAL_GC_FOUNDATION", "1") };
+        let table = HostGC {
+            version: 2,
+            size: std::mem::size_of::<HostGC>() as u32,
+            allocate,
+            reallocate,
+            collect,
+            owns_payload: owns,
+        };
+        assert_eq!(unsafe { crate::gc::external::perry_gc_set_host(&table) }, 1);
+    }
+
+    #[test]
+    fn image_cells_are_admitted_with_a_host_heap_installed() {
+        let _image = ImageFixture::take();
+        install_host();
+        assert!(crate::gc::host_active());
+        unsafe {
+            assert!(
+                crate::value::addr_class::try_read_tracked_gc_header_of_type(
+                    object_user(),
+                    GC_TYPE_OBJECT
+                )
+                .is_some()
+            );
+            assert!(
+                crate::value::addr_class::try_read_tracked_gc_header_of_type(
+                    closure_user(),
+                    GC_TYPE_CLOSURE
+                )
+                .is_some()
+            );
+        }
+    }
+
+    #[test]
+    fn rest_of_an_image_object_keeps_its_keys_with_a_host_heap_installed() {
+        let _image = ImageFixture::take();
+        install_host();
+        let obj = object_user() as *const ObjectHeader;
+        let exclude = crate::array::js_array_alloc(1);
+        let exclude = crate::array::js_array_push_f64(
+            exclude,
+            f64::from_bits(crate::value::STRING_TAG | key("done") as u64),
+        );
+        let rest = crate::object::js_object_rest(obj, exclude);
+        let keys = unsafe { crate::object::object_keys(rest) };
+        assert_eq!(keys.count(), 1, "the rest keeps `value` and drops `done`");
+        let name = unsafe { keys.get(0) };
+        let mut buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+        let bytes = unsafe { crate::string::js_string_key_bytes(name, &mut buf) };
+        assert_eq!(bytes, Some(&b"value"[..]));
+    }
+}

@@ -30,6 +30,7 @@ pub(crate) use builtin_resolver::builtin_resolver_result;
 mod namespace_members;
 mod native_protocol;
 pub(crate) mod object_statics;
+mod reflect_statics;
 mod stack;
 pub(crate) use stack::{capture_stack_on, stack_frame_result, stack_get, stack_hook_escape};
 mod promise_settle;

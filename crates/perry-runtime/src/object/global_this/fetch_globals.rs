@@ -426,6 +426,23 @@ pub extern "C" fn js_get_global_this() -> f64 {
     global_this_first_touch()
 }
 
+/// The global Environment Record's binding object (ES GlobalEnv
+/// [[ObjectRecord]].[[BindingObject]] = the realm's [[GlobalObject]]): the
+/// receiver of identifier resolution through the global environment in the
+/// runtime's unresolved-global read / optional read / update / strict
+/// assign-existing entries, builtin-global value reads and the with-statement
+/// global fallback. Under a native host it is the entered realm's global
+/// object from `perry_host_global_object_install_v1` (HTML: the inner Window,
+/// not the WindowProxy `globalThis` names); without that provider, or with no
+/// realm entered, it is `globalThis`, the same object as before.
+pub fn js_get_global_binding_object() -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(global) = crate::object::host_global::binding_object() {
+        return global;
+    }
+    js_get_global_this()
+}
+
 /// [`js_get_global_this`] on a thread whose realm is not complete: its first
 /// touch (the complete realm in one pass, every row in its declared place),
 /// or a two-phase realm's core to complete. Out of line, so the entry itself

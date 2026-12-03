@@ -518,6 +518,8 @@ pub(crate) unsafe fn insert_key_bits_in<const META: bool>(
     value: u64,
     attrs: u8,
 ) -> u32 {
+    // See `store_index_in`.
+    crate::string::addref_heap_string_bits(value);
     let scope = crate::gc::RuntimeHandleScope::new();
     let home = scope.root_raw_mut_ptr(owner as *mut u8);
     let val = scope.root_nanbox_f64(f64::from_bits(value));
@@ -746,6 +748,9 @@ pub(crate) unsafe fn own_get_key_in<const META: bool>(
 /// owner's fixed slot, an owned value the entry. `false` past the end.
 #[inline(always)]
 pub(crate) unsafe fn store_index_in<const META: bool>(owner: usize, slot: u32, value: u64) -> bool {
+    // A Table entry is a second holder of a string: it ends the sole-owner
+    // state `js_string_append` mutates in place.
+    crate::string::addref_heap_string_bits(value);
     let t = Home::<META>::table(owner);
     if t.is_null() || slot >= (*t).length {
         return false;

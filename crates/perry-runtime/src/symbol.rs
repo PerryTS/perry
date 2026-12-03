@@ -484,6 +484,28 @@ pub fn is_registered_symbol(ptr: usize) -> bool {
     cell && unsafe { symbol_cell_at(ptr) }
 }
 
+/// Whether `bits` is a process-lifetime Symbol: a cell of the process
+/// immortal symbol space (every well-known, `Symbol.for`, Intl and runtime
+/// symbol) or a symbol cell of the realm image. A fresh `Symbol()` (a tracked
+/// heap cell), a non-pointer value and an unowned pointer word answer 0.
+/// Proven by where the cell lives, then its header, as [`is_registered_symbol`].
+#[cfg(feature = "native-host-objects")]
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_host_symbol_is_persistent_v1(bits: u64) -> i32 {
+    if bits & crate::value::TAG_MASK != crate::value::POINTER_TAG {
+        return 0;
+    }
+    let ptr = (bits & crate::value::POINTER_MASK) as usize;
+    let cell = space::holds(ptr) || image_symbol_extent(ptr);
+    // SAFETY: a cell start of the symbol space, or an aligned image address
+    // whose header and payload lie inside the image.
+    i32::from(cell && unsafe { symbol_cell_at(ptr) })
+}
+
+#[cfg(all(test, feature = "native-host-objects"))]
+#[path = "symbol/host_persistent_tests.rs"]
+mod host_persistent_tests;
+
 /// Could the raw word `ptr` be a symbol cell of the realm image? Its header
 /// and a whole symbol payload lie inside the image section, aligned: bounds
 /// only, no read.

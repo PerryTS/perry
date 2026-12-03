@@ -287,6 +287,28 @@ pub(crate) fn store_needs_string_addref(ctx: &FnCtx<'_>, value: &Expr) -> bool {
     !expr_cannot_produce_heap_string(ctx, value)
 }
 
+/// A birth that stores `value` straight into a slot must end the sole-owner
+/// state of a string the value may name: only a variable read can hold a
+/// refcount-1 string another binding still appends to (a call result, a
+/// property read or a literal never does), so only a value that can be a local
+/// read, directly or through `?:`, `&&`, `||`, `??` or `,`, needs the demote.
+pub(crate) fn store_may_alias_local_string(ctx: &FnCtx<'_>, value: &Expr) -> bool {
+    fn reads_local(expr: &Expr) -> bool {
+        match expr {
+            Expr::LocalGet(_) => true,
+            Expr::Conditional {
+                then_expr,
+                else_expr,
+                ..
+            } => reads_local(then_expr) || reads_local(else_expr),
+            Expr::Logical { left, right, .. } => reads_local(left) || reads_local(right),
+            Expr::Sequence(exprs) => exprs.last().is_some_and(reads_local),
+            _ => false,
+        }
+    }
+    reads_local(value) && store_needs_string_addref(ctx, value)
+}
+
 /// The stored value provably does not carry `STRING_TAG`.
 ///
 /// Beyond the non-pointer set, the three *literal* constructor forms qualify:

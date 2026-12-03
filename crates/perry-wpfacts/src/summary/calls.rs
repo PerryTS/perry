@@ -432,6 +432,21 @@ impl Model {
         target: Option<NodeId>,
         cs: CallSite,
     ) -> Option<CallId> {
+        self.solver_call_keyed_id(by, key, target, cs).ok()
+    }
+
+    /// `solver_call_keyed` that also names the root's call a maker joined
+    /// (`Err`): a maker whose callee constraint carries a node of its own
+    /// besides the callee (`Reflect.construct`'s new target) adds that
+    /// constraint, on its own nodes, for the joined call too.
+    #[track_caller]
+    pub(crate) fn solver_call_keyed_id(
+        &mut self,
+        by: CallId,
+        key: (u8, u32, u32),
+        target: Option<NodeId>,
+        cs: CallSite,
+    ) -> Result<CallId, CallId> {
         let cs = if self.finite_fallback {
             self.finite_call_list(by, cs)
         } else {
@@ -478,7 +493,7 @@ impl Model {
                     self.edge(a, b);
                 }
             }
-            return None;
+            return Err(m);
         }
         // The one call is joined by every maker under the root: its own
         // throw node reaches each maker's region (one edge per maker).
@@ -493,7 +508,7 @@ impl Model {
             },
         );
         self.solver_keyed.insert(k, (id, target));
-        Some(id)
+        Ok(id)
     }
 
     /// Finite fallback: a made call keeps at most `A` explicit positions

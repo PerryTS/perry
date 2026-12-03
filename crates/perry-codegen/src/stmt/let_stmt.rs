@@ -931,6 +931,11 @@ pub(crate) fn lower_let(
                 })?;
                 if let Some(slot) = field_slots.get(key).cloned() {
                     ctx.block().store(DOUBLE, &v, &slot);
+                    // The field slot is a second holder of a string value:
+                    // end its sole-owner state.
+                    if crate::expr::store_may_alias_local_string(ctx, value_expr) {
+                        crate::expr::emit_string_addref_if_heap_string(ctx, &v);
+                    }
                     // #6968: the field alloca is this heap value's only
                     // reference — there is no object for #6951/#6972's
                     // handle rooting to cover — so bind it as a precise root.
