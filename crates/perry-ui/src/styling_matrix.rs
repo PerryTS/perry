@@ -21,6 +21,8 @@
 //! Removing or renaming a styling FFI: update this file in the same commit.
 //! The drift check is the safety net.
 
+// the matrix is a spec table read by the styling-matrix bin and the drift test, so each build uses
+// a subset
 #![allow(dead_code)]
 
 /// All UI backend platforms Perry currently supports.

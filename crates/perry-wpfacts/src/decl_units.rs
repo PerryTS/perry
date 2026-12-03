@@ -136,7 +136,7 @@ fn class_name_refs(e: &Expr, r: &mut Refs) {
         // assignment to a captured binding of a `ts.server` class joined 667
         // module-scope statements to the classes.)
         Expr::RefreshClassExprCaptures {
-            env_class: Some(class_name),
+            template: class_name,
             ..
         } => r.names.push(class_name.clone()),
         Expr::StaticFieldSet { class_name, .. }

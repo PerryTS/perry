@@ -239,6 +239,10 @@ pub(crate) mod native_method_install;
 pub(crate) mod native_module;
 mod nm_namespace_hooks;
 pub(crate) use native_module::class_ref_id;
+#[cfg(feature = "native-host-objects")]
+pub use native_module::host_method::{
+    existing_class_method_body_code_v2, runtime_function_body_code_v1,
+};
 pub(crate) use native_module::install_native_module_vtable;
 pub(crate) use native_module::{class_instance_has_method, class_method_value_target};
 pub(crate) use native_module::{
@@ -299,11 +303,12 @@ mod function_family_birth;
 pub mod layout_desc;
 pub(crate) mod native_instance_layout;
 pub(crate) use shapes::layout_probe;
+pub(crate) use shapes::shapes_store::key_add_edge;
 #[cfg(test)]
 mod layout_desc_tests;
 pub mod runtime_layouts;
 pub(crate) mod shadow;
-#[cfg_attr(not(feature = "shape-mint-diag"), allow(dead_code))]
+#[cfg(any(test, feature = "shape-mint-diag"))]
 pub(crate) mod shape_mint_census;
 pub(crate) mod shapes;
 pub(crate) mod static_shapes;
@@ -342,6 +347,7 @@ mod util_types;
 pub(crate) mod view_brand;
 mod weakref_proto_thunks;
 mod websocket_global;
+pub(crate) use websocket_global::js_web_socket_new;
 mod with_env;
 // Issue #1103 follow-up: behavior-preserving split of the residual top-level
 // helpers that lived directly in `object/mod.rs`.
@@ -382,8 +388,8 @@ pub use groupby::*;
 pub use instanceof::*;
 pub(crate) use iterator_prototypes::{
     attach_iterator_prototype, attach_wrap_for_valid_iterator_prototype,
-    call_overridden_iterator_next, iterator_next_property_owner, iterator_prototype_for_class_id,
-    ensure_url_search_params_iterator_prototype,
+    call_overridden_iterator_next, ensure_url_search_params_iterator_prototype,
+    iterator_next_property_owner, iterator_prototype_for_class_id,
     iterator_prototypes_materialized, iterator_step_method_is_builtin,
 };
 pub use namespace_create::*;
@@ -777,18 +783,11 @@ pub(crate) mod read_stub;
 pub(crate) use keys_lookup::*;
 
 pub(crate) mod array_tail_transition;
-mod call_method_depth;
-#[cfg(test)]
-pub(crate) use call_method_depth::call_method_depth;
-#[cfg(test)]
-pub(crate) use call_method_depth::test_enter_catch_method;
 #[cfg(test)]
 mod a1_death_tests;
 pub(crate) mod header;
 pub(crate) use header::*;
 mod meta_accessors;
-use call_method_depth::CallMethodDepthGuard;
-pub(crate) use call_method_depth::{call_method_depth_check_marks, call_method_depth_unwind_to};
 pub(crate) use meta_accessors::*;
 
 /// Fast direct-mapped inline cache for class shape keys arrays.
@@ -1555,6 +1554,7 @@ fn transition_cache_insert(
     if target_len != 0 {
         shape_carriers::note_shape_id(target_shape_id);
         shapes::note_last_key_parent(target_shape_id, prev_shape_id);
+        unsafe { key_add_edge::publish(prev_shape_id, interned_key, target_shape_id) };
     }
     if !array_tail_owner.is_null() {
         array_tail_transition::record_numeric_tail_transition(
@@ -2003,9 +2003,6 @@ pub(crate) mod property_ops;
 pub(crate) mod url_layout;
 
 #[cfg(any(test, target_os = "wasi"))]
-pub(crate) use call_method_depth::call_method_depth_restore_depth;
-
-#[cfg(any(test, target_os = "wasi"))]
 pub(crate) use this_binding::{
     derived_super_binding_restore_depth, static_private_owner_restore_depth,
 };
@@ -2019,3 +2016,34 @@ pub(crate) use field_get_set::{
 pub(crate) use native_call_method::namespace_override_depth;
 #[cfg(any(test, target_os = "wasi"))]
 pub(crate) use native_call_method::namespace_override_restore_depth;
+
+// Optional native exotic receivers (embedder host heap). These modules retain only
+// callback code pointers; managed state lives in ordinary object/closure fields or
+// in the traced native peer.
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_objects;
+#[cfg(feature = "native-host-objects")]
+mod shapes_native_host;
+#[cfg(feature = "native-host-objects")]
+pub use host_objects::*;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_mutation;
+#[cfg(feature = "native-host-objects")]
+pub use host_mutation::*;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_structure;
+#[cfg(feature = "native-host-objects")]
+pub use host_structure::*;
+#[cfg(feature = "native-host-objects")]
+mod host_functions;
+#[cfg(feature = "native-host-objects")]
+mod host_ordinary_prototype;
+#[cfg(feature = "native-host-objects")]
+pub use host_functions::*;
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_global;
+
+#[cfg(feature = "native-host-objects")]
+pub(crate) mod host_date_properties;
+#[cfg(feature = "native-host-objects")]
+pub use host_global::*;

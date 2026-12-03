@@ -34,7 +34,7 @@ fn cmp_ir(name: &str, op: CompareOp, lhs: Expr, rhs: Expr) -> String {
     ir_for(
         name,
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: X,
                 name: "x".to_string(),
@@ -46,7 +46,7 @@ fn cmp_ir(name: &str, op: CompareOp, lhs: Expr, rhs: Expr) -> String {
                 // makes the two negatives below vacuous.
                 init: Some(Expr::Undefined),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: Y,
                 name: "y".to_string(),
@@ -54,7 +54,7 @@ fn cmp_ir(name: &str, op: CompareOp, lhs: Expr, rhs: Expr) -> String {
                 mutable: true,
                 init: Some(Expr::Undefined),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: R,
                 name: "r".to_string(),
@@ -119,7 +119,7 @@ fn strict_eq_against_a_proven_symbol_is_raw_identity() {
     let ir = ir_for(
         "streq_proven_symbol",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: X,
                 name: "value".to_string(),
@@ -127,7 +127,7 @@ fn strict_eq_against_a_proven_symbol_is_raw_identity() {
                 mutable: true,
                 init: Some(Expr::Undefined),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: Y,
                 name: "sentinel".to_string(),
@@ -137,7 +137,7 @@ fn strict_eq_against_a_proven_symbol_is_raw_identity() {
                 mutable: false,
                 init: Some(Expr::SymbolNew(None)),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: R,
                 name: "r".to_string(),
@@ -167,7 +167,7 @@ fn loose_eq_against_a_proven_symbol_keeps_the_coercing_helper() {
     let ir = ir_for(
         "looseeq_proven_symbol",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: X,
                 name: "value".to_string(),
@@ -175,7 +175,7 @@ fn loose_eq_against_a_proven_symbol_keeps_the_coercing_helper() {
                 mutable: true,
                 init: Some(Expr::Undefined),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: Y,
                 name: "sentinel".to_string(),
@@ -183,7 +183,7 @@ fn loose_eq_against_a_proven_symbol_keeps_the_coercing_helper() {
                 mutable: false,
                 init: Some(Expr::SymbolNew(None)),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: R,
                 name: "r".to_string(),
@@ -206,7 +206,7 @@ fn a_symbol_annotation_without_symbol_provenance_keeps_js_eq() {
     let ir = ir_for(
         "streq_lying_symbol_annotation",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: X,
                 name: "value".to_string(),
@@ -214,7 +214,7 @@ fn a_symbol_annotation_without_symbol_provenance_keeps_js_eq() {
                 mutable: true,
                 init: Some(Expr::Undefined),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: Y,
                 name: "not_really_a_symbol".to_string(),
@@ -222,7 +222,7 @@ fn a_symbol_annotation_without_symbol_provenance_keeps_js_eq() {
                 mutable: false,
                 init: Some(Expr::Object(vec![("x".to_string(), Expr::Number(1.0))])),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: R,
                 name: "r".to_string(),
@@ -248,7 +248,7 @@ fn a_reassigned_symbol_constructor_local_keeps_js_eq() {
     let ir = ir_for(
         "streq_reassigned_symbol_local",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: X,
                 name: "value".to_string(),
@@ -256,7 +256,7 @@ fn a_reassigned_symbol_constructor_local_keeps_js_eq() {
                 mutable: true,
                 init: Some(Expr::Undefined),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: Y,
                 name: "sentinel".to_string(),
@@ -272,7 +272,7 @@ fn a_reassigned_symbol_constructor_local_keeps_js_eq() {
                 Y,
                 Box::new(Expr::Object(vec![("x".to_string(), Expr::Number(1.0))])),
             )),
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: R,
                 name: "r".to_string(),
@@ -357,7 +357,7 @@ fn strict_eq_reuses_a_non_pointer_left_operand_across_an_allocating_right_operan
     let ir = ir_for(
         "streq_reused_primitive",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: X,
                 name: "x".to_string(),
@@ -365,7 +365,7 @@ fn strict_eq_reuses_a_non_pointer_left_operand_across_an_allocating_right_operan
                 mutable: false,
                 init: Some(Expr::Number(1.0)),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: R,
                 name: "r".to_string(),
@@ -548,7 +548,7 @@ fn string_vs_generic_key_uses_the_identity_first_dispatch() {
     let ir = ir_for(
         "streq_generic_key",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: X,
                 name: "stored".to_string(),
@@ -556,7 +556,7 @@ fn string_vs_generic_key_uses_the_identity_first_dispatch() {
                 mutable: false,
                 init: Some(Expr::String("stored".to_string())),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: Y,
                 name: "key".to_string(),
@@ -564,7 +564,7 @@ fn string_vs_generic_key_uses_the_identity_first_dispatch() {
                 mutable: false,
                 init: Some(Expr::Undefined),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: R,
                 name: "same".to_string(),
@@ -595,7 +595,7 @@ fn string_equality_inlines_short_heap_content_checks_before_the_helper() {
     let ir = ir_for(
         "streq_short_heap",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: X,
                 name: "left".to_string(),
@@ -603,7 +603,7 @@ fn string_equality_inlines_short_heap_content_checks_before_the_helper() {
                 mutable: true,
                 init: Some(Expr::String("left".to_string())),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: Y,
                 name: "right".to_string(),
@@ -611,7 +611,7 @@ fn string_equality_inlines_short_heap_content_checks_before_the_helper() {
                 mutable: true,
                 init: Some(Expr::String("right".to_string())),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: R,
                 name: "same".to_string(),

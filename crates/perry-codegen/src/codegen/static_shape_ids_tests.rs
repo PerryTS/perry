@@ -799,7 +799,7 @@ fn literal_and_declared_module() -> perry_hir::Module {
         (50, "__AnonShape_000000000000a001", 1.0),
         (51, "Point", 2.0),
     ] {
-        hir.init.push(Stmt::Let {
+        hir.init.push(Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: format!("v{id}"),

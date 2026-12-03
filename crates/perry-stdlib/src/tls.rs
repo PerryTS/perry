@@ -1733,7 +1733,7 @@ pub unsafe extern "C" fn js_tls_server_set_ticket_keys(handle: i64, value_bits: 
 // Keep every public FFI entry point in the auto-optimized stdlib archive so
 // whole-program LTO cannot discard them before the generated object is linked.
 struct KeepTlsFfi<const N: usize>(
-    #[allow(dead_code)] [*const (); N], // link-time keepalive anchor; field never read
+    [*const (); N], // link-time keepalive anchor; field never read
 );
 // SAFETY: the pointers are retained for linking only and are never read or
 // dereferenced, so sharing the static anchor between threads is sound.

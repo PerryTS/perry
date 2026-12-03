@@ -42,21 +42,23 @@ impl<'a> Gen<'a> {
                 }
                 self.prim_node(prim::UNDEF)
             }
+            // The refresh rewrites the evaluated class object's capture
+            // array (and, for a class-environment class, its environment):
+            // the slots the template's members read (`ClassCaptureValue`,
+            // `ClassEnvGet`) and its evaluation's `captured_args` fill. A
+            // class keeping per-instance snapshots receives them from that
+            // array at `new <class value>()`, the same slots.
             Expr::RefreshClassExprCaptures {
                 class_value,
                 captures,
-                env_class,
+                template,
                 ..
             } => {
                 let cv = self.expr(fx, class_value);
-                let name = env_class.clone().unwrap_or_default();
                 for (i, c) in captures.iter().enumerate() {
                     let v = self.snapshot_read(fx, c);
-                    let env = self.class_env(mi, &name, i);
+                    let env = self.class_env(mi, template, i);
                     self.m.edge(v, env);
-                    if env_class.is_none() {
-                        self.to_sink(v, "class capture of an unnamed class expression");
-                    }
                 }
                 cv
             }
@@ -83,7 +85,21 @@ impl<'a> Gen<'a> {
                 let _ = self.expr(fx, evaluation);
                 i
             }
-            Expr::ClassEnvCurrent { .. } => self.m.top_val("ClassEnvCurrent"),
+            // The evaluation the enclosing member of the class runs in
+            // (perry-runtime class_env.rs `js_class_env_current`): the
+            // evaluation recorded for the member's lexical brand, its static
+            // owner or its receiver (`member_evaluation`), each a class value
+            // of this class, or `undefined` while the class has had a single
+            // evaluation and for its first one. Every evaluation of the class
+            // is its class object here, the value `ClassRef` of the name has.
+            Expr::ClassEnvCurrent { class_name } => {
+                let out = self.tmp("class.evaluation");
+                let c = self.class_value(mi, class_name);
+                self.m.edge(c, out);
+                let u = self.prim_node(prim::UNDEF);
+                self.m.edge(u, out);
+                out
+            }
             Expr::ClassCaptureValue {
                 class_name,
                 index,
@@ -151,13 +167,13 @@ impl<'a> Gen<'a> {
                 let key_value = self.expr(fx, key_expr);
                 self.to_property_key(key_value);
                 // Under a key that names one property key it is that key's
-                // accessor, installed with the class (`Gen::named_computed`).
+                // accessor, under any other key the accessor under a key not
+                // known: both are installed with the class
+                // (`Gen::named_computed`, rule CLS-ACC-ANY), nothing more here.
                 let named = self.accessor_key(mi, key_expr).is_some();
-                let publish = |g: &mut Self| {
-                    if let (false, Some(tm)) = (named, g.resolve_class_name(mi, class_name)) {
-                        g.computed_accessor(mi, tm, *is_static, getter_name, setter_name);
-                    }
-                };
+                let publish = |_: &mut Self| {};
+                #[cfg(not(test))]
+                let _ = (class_name, getter_name, setter_name, is_static, named);
                 #[cfg(test)]
                 self.packet_class_effect(
                     mi,

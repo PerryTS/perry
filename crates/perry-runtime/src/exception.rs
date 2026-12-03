@@ -373,6 +373,7 @@ fn exit_uncaught(value: f64) -> ! {
     let status = crate::process::run_process_exit_sequence(Some(1));
     print_uncaught(value);
     emit_uncaught_backtrace();
+    crate::fs::perform_parked_at_exit();
     std::process::exit(status);
 }
 

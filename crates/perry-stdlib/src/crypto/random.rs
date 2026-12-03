@@ -508,8 +508,13 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         }
     };
     match method {
-        "__adopt_hash_prototype" | "__adopt_hmac_prototype" => {
-            super::hash_handles::adopt_digest_prototype(method == "__adopt_hmac_prototype", arg(0));
+        "__adopt_hash_prototype" | "__adopt_hmac_prototype" | "__adopt_mac_prototype" => {
+            let family = match method {
+                "__adopt_hash_prototype" => &super::hash_handles::HASH_FAMILY,
+                "__adopt_hmac_prototype" => &super::hash_handles::HMAC_FAMILY,
+                _ => &super::hash_handles::MAC_FAMILY,
+            };
+            super::hash_handles::adopt_digest_prototype(family, arg(0));
             undefined
         }
         "convertKey" => js_crypto_ecdh_convert_key(arg(0), arg(1), arg(2), arg(3), arg(4)),
@@ -624,6 +629,9 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         // object. Without these arms they fell to `_ => undefined`, and
         // undici's `cryptoHashes.length` threw at module init.
         "getHashes" => pointer_value(js_crypto_get_hashes() as *mut u8),
+        "getMacs" => pointer_value(super::mac::js_crypto_get_macs() as *mut u8),
+        "createMac" => super::hash_handles::js_crypto_create_mac(arg(0), arg(1), arg(2)),
+        "parsePKCS12" => super::pkcs12::js_crypto_parse_pkcs12(arg(0), arg(1)),
         "getCiphers" => pointer_value(js_crypto_get_ciphers() as *mut u8),
         "getCurves" => pointer_value(js_crypto_get_curves() as *mut u8),
         "getCipherInfo" => js_crypto_get_cipher_info(arg(0), arg(1)),

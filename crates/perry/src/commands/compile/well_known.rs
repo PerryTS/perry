@@ -84,13 +84,11 @@ pub struct WellKnownBinding {
     /// (`node:zlib`/`net`/`http`/…) rather than a third-party npm
     /// package. Its upstream is Node core, not an npm dist, so it
     /// carries no npm provenance pin.
-    #[allow(dead_code)]
     pub node_builtin: bool,
     /// When set, this row is an **alias** for another binding (a
     /// package subpath like `mysql2/promise`, or a bare-name alias like
     /// `fetch` → `node-fetch`) and shares that binding's provenance
     /// instead of carrying its own pin.
-    #[allow(dead_code)]
     pub alias_of: Option<String>,
     /// How faithful this wrapper is to the npm package's public API.
     /// Governs whether auto-preference over an on-disk `node_modules`

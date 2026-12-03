@@ -198,7 +198,6 @@ macro_rules! define_direct_call_site {
             /// Whether the direct target was resolved. Test-only: a "fast
             /// path" nobody can prove ran is not a fast path.
             #[cfg(test)]
-            #[allow(dead_code)]
             pub(crate) fn is_direct(&self) -> bool {
                 !std::ptr::fn_addr_eq(
                     self.0,

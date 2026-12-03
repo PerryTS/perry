@@ -93,7 +93,6 @@ thread_local! {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub enum JsonTapeSafepoint {
     MaterializeObjectRooted,
     SmallRecordBatchRooted,
@@ -1643,7 +1642,7 @@ thread_local! {
     static REPARSE_MATERIALIZATIONS: Cell<u64> = const { Cell::new(0) };
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn reparse_materializations() -> u64 {
     REPARSE_MATERIALIZATIONS.with(|c| c.get())
 }

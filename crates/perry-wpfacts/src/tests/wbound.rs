@@ -48,13 +48,8 @@ fn fixture(variant: u32, n: usize) -> String {
     s
 }
 
-/// RED before WBOUND: the solve looked at the bound only between worklist
-/// pops and between fills, so one fill (each rule replays on what its node
-/// holds) or one callee replay ran on past it: the stop came at 1.1x-2.4x
-/// `WIDENED_WORK` times the bound (v=0 bound 21: 31085 for 21000; bound 1:
-/// 2395 for 1000). Now the stop comes at the first charge past it, and the
-/// stopped solve claims nothing (sound); below the stop the solve widens and
-/// runs to its fixpoint as before.
+/// The precise graph checks its work bound during generation, fill and replay.
+/// Its caller discards the interrupted graph and finishes in the finite domain.
 #[test]
 fn wbound_holds_inside_one_fill_and_replay() {
     // v=0: member reads of a parameter that holds n literals (rule replays
@@ -71,24 +66,27 @@ fn wbound_holds_inside_one_fill_and_replay() {
             full.stats.work > 30_000,
             "v={v}: the fixture does enough work"
         );
-        for bound in [1, full.stats.work / 2000] {
+        let path = "main.ts";
+        let module = perry_parser::parse_typescript(&src, path).expect("parses");
+        let hir = perry_hir::lower_module(&module, "main", path).expect("lowers");
+        let sorted = [(path, &hir)];
+        for bound in [1, full.stats.work / 2] {
+            let cfg = FactsConfig {
+                max_work: Some(bound),
+                ..Default::default()
+            };
+            let act = crate::model::Act { inert: true, ..Default::default() };
+            let (mut graph, _, _) = crate::generate(
+                &sorted, &cfg, None, None, Some(act), crate::Hold::Midway, false,
+                std::time::Instant::now(),
+            );
+            graph.m.solve();
+            let charged = graph.m.work.get();
+            assert!(graph.m.aborted && graph.m.work_exceeded(), "v={v} b={bound}");
+            assert!(charged <= bound + 100, "v={v} b={bound}: charged {charged}");
             let pf = run(&src, Some(bound));
-            assert!(
-                pf.stats.aborted && pf.stats.widened_stop,
-                "v={v} b={bound}: the stop"
-            );
-            let stop = bound * 1000;
-            assert!(
-                pf.stats.work <= stop + 100,
-                "v={v} b={bound}: stopped at {} for a stop at {stop}",
-                pf.stats.work
-            );
-            assert!(
-                !pf.body_reach.complete,
-                "v={v} b={bound}: a stopped solve claims nothing"
-            );
+            assert!(pf.stats.widened && !pf.stats.aborted && pf.body_reach.complete);
         }
-        // Past the bound but below the stop: widened, runs to its fixpoint.
         let pf = run(&src, Some(full.stats.work / 10));
         assert!(
             pf.stats.widened && !pf.stats.aborted,

@@ -168,7 +168,6 @@ pub unsafe fn handle_own_property_get(
 }
 
 /// True when the handle has at least one user-assigned expando property.
-#[allow(dead_code)]
 pub fn handle_expando_has_any(handle: i64) -> bool {
     let bag = handle_property_bag(handle);
     !bag.is_null() && unsafe { crate::object::object_keys(bag).count() != 0 }

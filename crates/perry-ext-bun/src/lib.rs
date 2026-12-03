@@ -10,5 +10,6 @@
 //! subset of npm `typescript` (`transpileModule` and
 //! `flattenDiagnosticMessageText`). That binding was removed: npm
 //! `typescript` compiles from source.
+#![deny(unsafe_op_in_unsafe_fn)]
 
 mod bun;

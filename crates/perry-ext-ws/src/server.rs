@@ -120,10 +120,12 @@ unsafe extern "C" {
 /// # Safety
 /// `key` must be a Perry-runtime `StringHeader`.
 pub(super) unsafe fn object_field_by_name(object: JsValue, key: *const StringHeader) -> JsValue {
-    if !object.is_pointer() {
-        return JsValue::from_bits(0x7FFC_0000_0000_0001);
+    unsafe {
+        if !object.is_pointer() {
+            return JsValue::from_bits(0x7FFC_0000_0000_0001);
+        }
+        js_object_get_field_by_name(object.as_pointer::<perry_ffi::ObjectHeader>(), key)
     }
-    js_object_get_field_by_name(object.as_pointer::<perry_ffi::ObjectHeader>(), key)
 }
 
 pub(super) fn value_string(value: JsValue) -> Option<String> {
@@ -359,10 +361,12 @@ pub unsafe extern "C" fn js_ws_server_emit(
     first: f64,
     second: f64,
 ) -> i32 {
-    let Some(event) = read_str(event) else {
-        return 0;
-    };
-    emit_server_event(handle, &event, first, second, 2)
+    unsafe {
+        let Some(event) = read_str(event) else {
+            return 0;
+        };
+        emit_server_event(handle, &event, first, second, 2)
+    }
 }
 
 #[unsafe(no_mangle)]

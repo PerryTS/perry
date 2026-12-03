@@ -425,14 +425,16 @@ unsafe extern "C" fn deferred_timeout(
     closure: *const perry_ffi::RawClosureHeader,
     _: perry_ffi::JsThis,
 ) -> f64 {
-    let request = crate::client_payloads::capture_handle_at(closure, 0);
-    if perry_ffi::get_handle::<ClientRequestHandle>(request).is_some_and(|req| !req.completed) {
-        DEFERRED_FIRED.fetch_add(1, Ordering::Relaxed);
-        push_event(PendingHttpEvent::Timeout {
-            request_handle: request,
-        });
+    unsafe {
+        let request = crate::client_payloads::capture_handle_at(closure, 0);
+        if perry_ffi::get_handle::<ClientRequestHandle>(request).is_some_and(|req| !req.completed) {
+            DEFERRED_FIRED.fetch_add(1, Ordering::Relaxed);
+            push_event(PendingHttpEvent::Timeout {
+                request_handle: request,
+            });
+        }
+        f64::from_bits(JsValue::UNDEFINED.bits())
     }
-    f64::from_bits(JsValue::UNDEFINED.bits())
 }
 
 pub(crate) fn dispatch_supplied(request: Request<'_>, owner: f64, head: Vec<u8>) {

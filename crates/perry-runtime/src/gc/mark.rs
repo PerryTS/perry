@@ -1436,7 +1436,7 @@ pub(super) unsafe fn mark_decoded_field_into_worklist(
     }
     // Push directly onto the caller's worklist. No MARK_SEEDS push —
     // that's only needed for root-phase callers that don't own a
-    // worklist (mark_mutable_root_slots, mark_registered_roots,
+    // worklist (mark_mutable_root_slots,
     // mark_remembered_set_roots, mark_stack_roots). The trace drain
     // already owns and consumes this worklist.
     worklist.push(header);
@@ -1557,6 +1557,7 @@ pub(super) fn try_mark_young_user_ptr_as_seed(
 /// are NOT recursively traced. This is the time-win core of the
 /// generational design: minor GC's transitive closure is bounded
 /// by `O(young live set + RS roots)` instead of `O(all live)`.
+#[cfg(test)]
 pub(super) fn drain_trace_worklist<const DIAGNOSTICS: bool>(
     worklist: &mut Vec<*mut GcHeader>,
     valid_ptrs: &ValidPointerSet,
@@ -1564,6 +1565,7 @@ pub(super) fn drain_trace_worklist<const DIAGNOSTICS: bool>(
     drain_trace_worklist_inner::<DIAGNOSTICS>(worklist, valid_ptrs, false);
 }
 
+#[cfg(test)]
 pub(super) fn drain_trace_worklist_inner<const DIAGNOSTICS: bool>(
     worklist: &mut Vec<*mut GcHeader>,
     valid_ptrs: &ValidPointerSet,
@@ -1579,6 +1581,7 @@ pub(super) fn drain_trace_worklist_inner<const DIAGNOSTICS: bool>(
     ) {}
 }
 
+#[cfg(test)]
 pub(super) fn drain_trace_worklist_step<const DIAGNOSTICS: bool>(
     worklist: &mut Vec<*mut GcHeader>,
     cursor: &mut usize,
@@ -1719,7 +1722,7 @@ fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
 }
 
 /// Trace from marked objects: follow references iteratively using a worklist.
-#[allow(dead_code)] // test scaffolding: exercised only by gc::tests::layout_trace under cfg(test)
+#[cfg(test)] // test scaffolding: exercised only by gc::tests::layout_trace under cfg(test)
 pub(super) fn trace_marked_objects<const DIAGNOSTICS: bool>(valid_ptrs: &ValidPointerSet) {
     // Same MARK_SEEDS-based approach as the minor variant — root scans
     // populated `MARK_SEEDS` via `try_mark_value`, no need to walk arena
@@ -1903,7 +1906,7 @@ pub(super) fn mark_block_persisting_arena_objects_remembering<const DIAGNOSTICS:
 /// Elements may be NaN-boxed JSValues OR raw I64 pointers (codegen stores raw I64 for
 /// is_pointer/is_array/is_string typed arrays via js_array_set_jsvalue).
 // #854: part of GC fallback/verification trace path (also exercised by gc/tests)
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) unsafe fn trace_array(
     user_ptr: *mut u8,
     valid_ptrs: &ValidPointerSet,
@@ -1932,7 +1935,7 @@ pub(super) unsafe fn trace_array(
 /// Fields may be NaN-boxed JSValues OR raw I64 pointers (codegen stores some fields as raw I64).
 /// keys_array may be a raw pointer (*mut ArrayHeader) OR NaN-boxed (codegen may NaN-box it).
 // #854: part of GC fallback/verification trace path (also exercised by gc/tests)
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) unsafe fn trace_object(
     user_ptr: *mut u8,
     valid_ptrs: &ValidPointerSet,
@@ -1946,7 +1949,7 @@ pub(super) unsafe fn trace_object(
 /// Captures may be NaN-boxed JSValues OR raw I64 pointers bitcast to F64.
 /// Perry's codegen stores `is_string`/`is_array`/`is_closure` captures as raw I64 in some paths.
 // #854: part of GC fallback/verification trace path (also exercised by gc/tests)
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) unsafe fn trace_closure(
     user_ptr: *mut u8,
     valid_ptrs: &ValidPointerSet,

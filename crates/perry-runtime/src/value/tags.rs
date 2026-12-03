@@ -18,7 +18,6 @@ use std::sync::atomic::AtomicPtr;
 /// Kept as a named constant even when no Rust code consults it directly —
 /// codegen, doc references, and external tooling all match against the
 /// numeric value.
-#[allow(dead_code)]
 pub(crate) const TAG_MARKER: u64 = 0x7FFC_0000_0000_0000;
 
 /// Special singleton values

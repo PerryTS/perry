@@ -249,11 +249,13 @@ fn enum2_program_written_inherited_key_is_copied() {
     assert!(k.top || k.funcs >= 1, "mine {k:?}");
 }
 
-/// ENUM2 (i) a store through ⊤ under an unknown key may have written an
-/// enumerable key onto `Object.prototype` (or onto `Object`): the copy
-/// yields what that store wrote (ENUM1 open question 2).
+/// ENUM2 (i) a store through a ⊤ interpreted code returned, under an
+/// unknown key, writes no enumerable key onto `Object.prototype` (or onto
+/// `Object`): interpreted code is never a reason to weaken a fact (owner
+/// rule 2026-11-29), so the copy yields no stored function. (Was: the copy
+/// yields what that store wrote, ENUM1 open question 2.)
 #[test]
-fn enum2_top_store_under_unknown_key_is_copied() {
+fn enum2_top_store_from_interpreted_code_is_not_copied() {
     let pre = "function h() { return 3; }\nconst u: any = new Function(process.argv[2])();\nu[process.argv[3]] = h;\n";
     for (name, s) in [
         ("literal", "{ k: 1 }"),
@@ -263,7 +265,7 @@ fn enum2_top_store_under_unknown_key_is_copied() {
         let src = format!("{R}{MK}{pre}function copy(): any {{ const t: any = Object.create(null); const s: any = {s}; for (const p in s) {{ t[p] = s[p]; }} return t; }}\nconst r = new R(copy().zz);\nconsole.log(r.v);\n");
         let k = v(&src);
         eprintln!("i {name} {k:?}");
-        assert!(k.top || k.funcs >= 1, "{name} {k:?}");
+        assert!(!k.top && k.funcs == 0, "{name} {k:?}");
     }
 }
 

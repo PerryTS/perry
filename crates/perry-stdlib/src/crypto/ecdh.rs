@@ -567,7 +567,10 @@ pub unsafe fn dispatch_verify(handle: i64, method: &str, args: &[f64]) -> f64 {
                 None => return js_bool(false),
             };
             if key_input_uses_rsa_pss(key_bits) {
-                let signature = match RsaPssSignature::try_from(sig_bytes.as_slice()) {
+                let signature = match RsaPssSignature::from_bytes_with_max_len(
+                    sig_bytes.as_slice(),
+                    RSA_MAX_SIGNATURE_LEN,
+                ) {
                     Ok(sig) => sig,
                     Err(_) => return js_bool(false),
                 };
@@ -577,7 +580,10 @@ pub unsafe fn dispatch_verify(handle: i64, method: &str, args: &[f64]) -> f64 {
                     h.alg, public_key, &data, &signature, salt_len,
                 ));
             }
-            let signature = match RsaPkcs1v15Signature::try_from(sig_bytes.as_slice()) {
+            let signature = match RsaPkcs1v15Signature::from_bytes_with_max_len(
+                sig_bytes.as_slice(),
+                RSA_MAX_SIGNATURE_LEN,
+            ) {
                 Ok(sig) => sig,
                 Err(_) => return js_bool(false),
             };

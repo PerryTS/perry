@@ -124,7 +124,7 @@ fn gl2_g1_native_read_names_keep_sink() {
         // owner 11-24: only names perry-runtime reads at run time make a global store escape; since 72ce74b350/ec0f0972b3/06245f1d0e the runtime uses the birth <NAME> (here {name}), so a program store under <NAME> stays the program's.
         assert!(
             !held(&program(store)),
-            "{store}: the runtime uses the birth constructor, realm not held"
+            "{name}: the runtime uses the birth constructor, realm not held"
         );
     }
 }

@@ -646,6 +646,7 @@ pub(crate) const API_MANIFEST_PART_3: &[ApiEntry] = &[
     method("fs", "openSync", false, None),
     method("fs", "open", false, None),
     method("fs", "openAsBlob", false, None),
+    method("fs", "openAsBlobSync", false, None),
     method("fs", "closeSync", false, None),
     method("fs", "close", false, None),
     method("fs", "fstatSync", false, None),

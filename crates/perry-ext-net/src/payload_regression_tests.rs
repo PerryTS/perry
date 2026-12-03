@@ -19,39 +19,42 @@ fn until(mut done: impl FnMut() -> bool) {
     }
 }
 unsafe extern "C" fn observe(closure: *const RawClosureHeader, _: JsThis, error: f64) -> f64 {
-    let label = perry_ffi::closure_capture_f64(closure, 0);
-    let scope = TransientRootScope::enter();
-    let error = scope.root_nanbox(error);
-    let text = if label == 3.0 {
-        "close".into()
-    } else if label == 4.0 {
-        "drain".into()
-    } else if label == 5.0 || label == 6.0 || label == 9.0 {
-        let name = if label == 5.0 {
-            "end-one"
-        } else if label == 6.0 {
-            "end-two"
+    unsafe {
+        let label = perry_ffi::closure_capture_f64(closure, 0);
+        let scope = TransientRootScope::enter();
+        let error = scope.root_nanbox(error);
+        let text = if label == 3.0 {
+            "close".into()
+        } else if label == 4.0 {
+            "drain".into()
+        } else if label == 5.0 || label == 6.0 || label == 9.0 {
+            let name = if label == 5.0 {
+                "end-one"
+            } else if label == 6.0 {
+                "end-two"
+            } else {
+                "write"
+            };
+            let value = perry_ffi::JsValue::from_bits(error.get().to_bits());
+            if value.is_null() || value.is_undefined() {
+                name.into()
+            } else {
+                let code = crate::jsvalue_to_owned_string(p::own_get(error.get(), "code"));
+                format!("{name}:error:{code:?}")
+            }
+        } else if label == 7.0 {
+            "prefinish".into()
+        } else if label == 8.0 {
+            "finish".into()
         } else {
-            "write"
+            let code = crate::jsvalue_to_owned_string(p::own_get(error.get(), "code")).unwrap();
+            let message =
+                crate::jsvalue_to_owned_string(p::own_get(error.get(), "message")).unwrap();
+            format!("{label}:{code}:{message}")
         };
-        let value = perry_ffi::JsValue::from_bits(error.get().to_bits());
-        if value.is_null() || value.is_undefined() {
-            name.into()
-        } else {
-            let code = crate::jsvalue_to_owned_string(p::own_get(error.get(), "code"));
-            format!("{name}:error:{code:?}")
-        }
-    } else if label == 7.0 {
-        "prefinish".into()
-    } else if label == 8.0 {
-        "finish".into()
-    } else {
-        let code = crate::jsvalue_to_owned_string(p::own_get(error.get(), "code")).unwrap();
-        let message = crate::jsvalue_to_owned_string(p::own_get(error.get(), "message")).unwrap();
-        format!("{label}:{code}:{message}")
-    };
-    SEEN.with(|seen| seen.borrow_mut().push(text));
-    p::undefined()
+        SEEN.with(|seen| seen.borrow_mut().push(text));
+        p::undefined()
+    }
 }
 fn observer(scope: &TransientRootScope, label: f64) -> f64 {
     let callback = scope.root_addr(perry_ffi::alloc_closure(
@@ -567,9 +570,11 @@ fn a_paused_socket_reads_to_the_high_water_mark_and_releases_the_loop_until_resu
     .unwrap();
 }
 unsafe extern "C" fn tls_data(_: *const RawClosureHeader, _: JsThis, chunk: f64) -> f64 {
-    let bytes = crate::jsvalue_to_socket_bytes(chunk).unwrap();
-    SEEN.with(|seen| seen.borrow_mut().push(String::from_utf8(bytes).unwrap()));
-    p::undefined()
+    unsafe {
+        let bytes = crate::jsvalue_to_socket_bytes(chunk).unwrap();
+        SEEN.with(|seen| seen.borrow_mut().push(String::from_utf8(bytes).unwrap()));
+        p::undefined()
+    }
 }
 #[test]
 fn tls_roundtrip_through_a_rooted_wrapper_and_its_native_parent() {

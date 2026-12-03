@@ -74,7 +74,7 @@ pub(super) fn remembered_dirty_counts<const DIAGNOSTICS: bool>() -> (usize, usiz
 /// equivalent of MMTk's modbuf / ProcessModBuf: barriers log old
 /// pages, this phase scans those bounded regions, and the clear at
 /// collection end gives the log consumed semantics.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) fn mark_remembered_set_roots(valid_ptrs: &ValidPointerSet) -> RememberedSetTraceStats {
     let mut state = RememberedSetRootMarkState::new();
     while !state.step(valid_ptrs, usize::MAX) {}
@@ -793,7 +793,7 @@ pub(crate) fn gc_weak_read_shade(value_bits: u64) -> bool {
     incremental_mark_barrier_value(value_bits)
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) fn drain_incremental_mark_barrier_seeds(valid_ptrs: &ValidPointerSet) {
     loop {
         let mut worklist = take_mark_seeds();

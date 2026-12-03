@@ -15,6 +15,21 @@ pub enum Verdict {
     /// (`native_member`): the read/call names that intrinsic member.
     /// Interpreted code writes no prototype member (owner rule 2026-11-29).
     NativeMember,
+    /// HOSTSURF §2.3 (`host::verdict`): a provider's method called, or its
+    /// data member read, on host receivers that all resolve the key to the
+    /// same holder and member, written by no program store; `nullable`:
+    /// `null`/`undefined` beside them (the operation's TypeError).
+    HostMember {
+        nullable: bool,
+    },
+    /// The same for a provider accessor's getter (a read).
+    HostGet {
+        nullable: bool,
+    },
+    /// The same for a provider accessor's setter (a store).
+    HostSet {
+        nullable: bool,
+    },
     T0Mono,
     T0Set,
     /// Proven in the typed body behind the entry guard on the receiver

@@ -9,6 +9,7 @@ description = "LLVM code generation backend for Perry"
 workspace = true
 
 [features]
+native-frontend-host = ["perry-hir/native-frontend-host"]
 # Compile `.ll -> .o` through the LLVM C API inside this process instead of
 # shelling out to a user-supplied `clang -c`.
 #
@@ -70,7 +71,7 @@ serde_json.workspace = true
 # `target-all` default references backends Perry cannot emit and which the
 # official Windows LLVM archive does not build.
 [target.'cfg(not(windows))'.dependencies]
-inkwell = { version = "0.10.0", default-features = false, features = ["llvm22-1", "target-x86", "target-aarch64"], optional = true }
+inkwell = { version = "0.11.0", default-features = false, features = ["llvm22-1", "target-x86", "target-aarch64"], optional = true }
 llvm-sys = { version = "221", optional = true }
 
 # LLVM's official Windows static archives use a private /MT CRT and bundle
@@ -79,7 +80,7 @@ llvm-sys = { version = "221", optional = true }
 # The same release ships a complete LLVM-C.dll/import-library pair; link that
 # on Windows and let build.rs locate its import library under the pinned prefix.
 [target.'cfg(windows)'.dependencies]
-inkwell = { version = "0.9.0", default-features = false, features = ["llvm22-1-no-llvm-linking", "target-x86", "target-aarch64"], optional = true }
+inkwell = { version = "0.11.0", default-features = false, features = ["llvm22-1-no-llvm-linking", "target-x86", "target-aarch64"], optional = true }
 llvm-sys = { version = "221", features = ["no-llvm-linking"], optional = true }
 
 # Self dev-dependency (#7493). This is the whole mechanism by which the

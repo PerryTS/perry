@@ -170,19 +170,11 @@ pub enum Cons {
     /// on it, each a String constant; of any other value, any String.
     /// Looked at again in `settle_for_in`, as rule EK.
     OwnNames { dst: NodeId },
-    /// The `value` field of an own-property descriptor of each t (20.1.2.8,
-    /// 10.1.5.1 OrdinaryGetOwnProperty): `OwnValues`, plus the own data
-    /// properties the realm makes, which `OwnValues` (EnumerableOwnProperties
-    /// of a namespace or a function) leaves out: a function's `name` and
-    /// `length` (10.2.9, 10.2.10), its `prototype` (10.2.5), a namespace's
-    /// members (`Math.PI`, 21.3.1.6), the methods of `Object.prototype`, a
-    /// String's `length` (10.4.3). Those values are read by an any-key [[Get]]
-    /// on the intrinsic-bearing object (a superset of its own data values).
-    /// `key`: the key node of the call (`NO_NODE`: not decided by it). A
-    /// for-in run's one key (`Model::key_nodes`) is the one property the
-    /// descriptor describes (20.1.2.8): its `value` is that own property
-    /// only (`Model::idx_own_load_tok`), never every own value.
-    OwnDescValues { dst: NodeId, key: NodeId },
+    /// ToPropertyKey of this operand selects an own descriptor of `object`.
+    /// The outputs are its value, getter and setter, in that order.
+    DescriptorKey { object: NodeId, fields: [NodeId; 3] },
+    /// [[GetOwnProperty]] on this receiver. None enumerates all own keys.
+    OwnDescriptor { key: Option<Key>, fields: [NodeId; 3] },
     /// A store under an index of each Array in the node: it may leave a
     /// hole (`Model::mark_hole`); an append never does.
     IndexHole,
@@ -202,6 +194,10 @@ pub enum Cons {
     /// wrapper's record literal carries `__perry_cjs_record` at birth), or
     /// the published value itself for a raw publication.
     CjsPublish { dst: NodeId },
+    /// Values stored in the outer binding of each class object flow to the getter.
+    ClassBindingGet { dst: NodeId },
+    /// The setter writes to the class object's private own binding field.
+    ClassBindingSet { src: NodeId },
     /// write(t, key) ⊇ src for every t in the node.
     Store {
         key: Key,
@@ -320,6 +316,13 @@ pub enum Cons {
     /// string, a token, ⊤) resolves as anything. Other primitives resolve
     /// to nothing: the loader throws on a specifier that is no string.
     RequireSpec { call: CallId },
+    /// The no-match fallback of an async `import(spec)` (perry-runtime
+    /// `dynamic_import_fallback_promise`), per value of the specifier as
+    /// `RequireSpec`: a string constant resolves as that literal does
+    /// (`builtins::import_by_spec`), a value no constant spells as any
+    /// string. `loaders`: the site passes options, so an import attribute
+    /// `type` may pick a data loader.
+    ImportSpec { call: CallId, loaders: bool },
     /// Once ⊤ reaches the node, `dst` holds ⊤ (all kinds) for `reason`; a
     /// data value or a marker leaves it inert (an instance's ⊤ arrives as
     /// ⊤). The result of a rule that is unknown only when the node is: an
@@ -432,6 +435,8 @@ pub enum Cons {
     /// primitive pass. The binding's other values pass all (a `Guard`,
     /// `guard::NOT_OBJECT_CTOR`, on the read of the global).
     NotObjectProto { dst: NodeId },
+    /// Values accepted by the runtime stack formatter closure check.
+    StackOverride { dst: NodeId },
     /// Rule NOT-ERROR: `x instanceof Error` false of the intrinsic binding:
     /// the values but the ones whose prototype chain surely reaches
     /// `%Error.prototype%` (a native Error, an instance of a program class
@@ -683,6 +688,8 @@ pub enum Cons {
     },
     /// A direct Annex B runtime entry, dispatched per receiver token.
     AnnexBDefine { call: CallId, setter: bool },
+    /// Install the runtime lazy stack accessor on a possible target.
+    CaptureStack { call: CallId },
     /// Reflect an accessor descriptor after ToPropertyKey.
     AnnexBLookup { call: CallId, setter: bool },
     /// The node holds objects whose prototype set includes `src`'s values.
@@ -823,11 +830,6 @@ pub enum Cons {
         setter: bool,
         probe: NodeId,
     },
-    /// SKINDESC1: the property descriptors of this node's values
-    /// (`Object.getOwnPropertyDescriptor`, ECMA-262 6.2.6.4
-    /// FromPropertyDescriptor): per value, its OWN getters (or setters),
-    /// no prototype walk (`Model::own_accessor_lookup`), into `dst`.
-    OwnDescAcc { setter: bool, dst: NodeId },
     /// F-A: a value of this node that is ⊤ or also in `other` (with
     /// `other` `NO_NODE`: any value but a built-in function) opens the
     /// gate: `src` flows into `gate`, whose loads are the ordinary reads.
@@ -1219,6 +1221,7 @@ impl Cons {
             Cons::StoreIndexed { .. }
                 | Cons::Plus { .. }
                 | Cons::IdxKey { .. }
+                | Cons::DescriptorKey { .. }
                 | Cons::CaseMap { .. }
                 | Cons::ConsoleFormat { .. }
                 | Cons::Captures { .. }
@@ -1229,11 +1232,13 @@ impl Cons {
                 | Cons::ClassReplace { .. }
                 | Cons::RegExpPattern { .. }
                 | Cons::RequireSpec { .. }
+                | Cons::ImportSpec { .. }
                 | Cons::Defined { .. }
                 | Cons::NotNullish { .. }
                 | Cons::FieldTruthy { .. }
                 | Cons::Fulfil { .. }
                 | Cons::NotBuffer { .. }
+                | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
                 | Cons::NotError { .. }
                 | Cons::NotRegExp { .. }
@@ -1267,6 +1272,7 @@ impl Cons {
                 | Cons::FieldTruthy { .. }
                 | Cons::Fulfil { .. }
                 | Cons::NotBuffer { .. }
+                | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
                 | Cons::NotError { .. }
                 | Cons::NotRegExp { .. }
@@ -1293,10 +1299,12 @@ impl Cons {
             Cons::MapEntryAt { .. } => "mapentryat",
             Cons::OwnKeys { .. } => "ownkeys",
             Cons::OwnNames { .. } => "ownnames",
-            Cons::OwnDescValues { .. } => "owndescvalues",
+            Cons::OwnDescriptor { .. } => "owndescriptor",
             Cons::IndexHole => "indexhole",
             Cons::IndexHoleIn { .. } => "indexholein",
             Cons::IndexKept => "indexkept",
+            Cons::ClassBindingGet { .. } => "classbindingget",
+            Cons::ClassBindingSet { .. } => "classbindingset",
             Cons::CjsPublish { .. } => "cjspublish",
             Cons::Store { .. } => "store",
             Cons::Call { .. } => "call",
@@ -1321,6 +1329,7 @@ impl Cons {
             Cons::OverrideThis { .. } => "overridethis",
             Cons::TopIfAny { .. } => "topifany",
             Cons::RequireSpec { .. } => "requirespec",
+            Cons::ImportSpec { .. } => "importspec",
             Cons::TopIfTop { .. } => "topiftop",
             Cons::Guard { .. } => "guard",
             Cons::Defined { .. } => "defined",
@@ -1337,6 +1346,7 @@ impl Cons {
             Cons::SpreadForeign { .. } => "spreadforeign",
             Cons::TypeIs { .. } => "typeis",
             Cons::NotBuffer { .. } => "notbuffer",
+            Cons::StackOverride { .. } => "stackoverride",
             Cons::NotObjectProto { .. } => "notobjectproto",
             Cons::NotError { .. } => "noterror",
             Cons::NotRegExp { .. } => "notregexp",
@@ -1361,7 +1371,7 @@ impl Cons {
             Cons::EnumChain { .. } => "enumchain",
             Cons::EnumLoad { .. } => "enumload",
             Cons::ForInAcc { .. } => "forinacc",
-            Cons::OwnDescAcc { .. } => "owndescacc",
+            Cons::DescriptorKey { .. } => "descriptorkey",
             Cons::ForInMeet { .. } => "forinmeet",
             Cons::ProtoGiven { .. } => "protogiven",
             Cons::ParentGiven { .. } => "parentgiven",
@@ -1383,6 +1393,7 @@ impl Cons {
             Cons::BirthField { .. } => "birthfield",
             Cons::Accessor { .. } => "accessor",
             Cons::AccessorInstall { .. } => "accinstall",
+            Cons::CaptureStack { .. } => "capturestack",
             Cons::AnnexBDefine { .. } => "annexbdefine",
             Cons::AnnexBLookup { .. } => "annexblookup",
             Cons::ProtoFrom { .. } => "protofrom",
@@ -1490,6 +1501,7 @@ impl Cons {
             | Cons::IndexHoleIn { .. }
             | Cons::IndexKept
             | Cons::ArrayLenArg { .. }
+            | Cons::StackOverride { .. }
             | Cons::NotObjectProto { .. }
             | Cons::NotError { .. }
             | Cons::ObjTagProbe { .. }
@@ -1529,6 +1541,8 @@ impl Cons {
             | Cons::ProtoMethods { .. }
             | Cons::AnyAccessors { .. }
             | Cons::StoreTopProto { .. }
+            | Cons::ClassBindingGet { .. }
+            | Cons::ClassBindingSet { .. }
             | Cons::BirthField { .. }
             | Cons::EnumKeyAny { .. } => ProxyOperand::Value,
             // Rule PX-VIEW: the argument of a TypedArray / DataView / Buffer.from
@@ -1574,7 +1588,7 @@ impl Cons {
             // (OwnComputedKey) records the key for a later copy of that object; a copy of
             // a Proxy source is its ownKeys / getOwnPropertyDescriptor / get traps
             // (`SpreadFrom`), so the record runs no internal method.
-            Cons::ProtoKeySet { .. } | Cons::OwnComputedKey { .. } => ProxyOperand::Value,
+            Cons::DescriptorKey { .. } | Cons::ProtoKeySet { .. } | Cons::OwnComputedKey { .. } => ProxyOperand::Value,
             // A for-in body's function values (ForInBody): the rule runs each Func token
             // per value of the subject; a Proxy is none (its [[Call]] is no body run).
             Cons::ForInBody { .. } => ProxyOperand::Value,
@@ -1585,7 +1599,7 @@ impl Cons {
             | Cons::OwnValues { .. }
             | Cons::OwnKeys { .. }
             | Cons::OwnNames { .. }
-            | Cons::OwnDescValues { .. }
+            | Cons::OwnDescriptor { .. }
             | Cons::Store { .. }
             | Cons::Call { .. }
             | Cons::CallThis { .. }
@@ -1610,7 +1624,6 @@ impl Cons {
             | Cons::HasInstance { .. }
             | Cons::ChainUnion { .. }
             | Cons::EnumChain { .. }
-            | Cons::OwnDescAcc { .. }
             | Cons::ProtoClosure { .. }
             | Cons::ChainSet { .. }
             | Cons::ChainRecv { .. }
@@ -1660,6 +1673,7 @@ impl Cons {
             | Cons::StoreKeyed { .. }
             | Cons::AccessorKeyed { .. }
             | Cons::EnumKeyStore { .. }
+            | Cons::CaptureStack { .. }
             | Cons::AnnexBDefine { .. }
             | Cons::AnnexBLookup { .. } => ProxyOperand::Trap,
             // An internal method of the Proxy runs and no PX model of it is built
@@ -1670,6 +1684,7 @@ impl Cons {
             // that hold for a Proxy `this`, `Object.prototype`'s methods among them,
             // run in `proxy_apply`).
             // RequireSpec: perry-runtime's non-string specifier error
+            // (ImportSpec: the fallback's ToString of the specifier)
             // (`describe_received_js`) reads `constructor` and its `name` through the
             // get trap. CjsPublish: `registerPathModule` reads `__perry_cjs_record`
             // and `exports` (`cjs_record_exports`: `js_object_get_field_by_name`, the
@@ -1682,6 +1697,7 @@ impl Cons {
             | Cons::SuperCtorParent { .. }
             | Cons::NativeThis { .. }
             | Cons::RequireSpec { .. }
+            | Cons::ImportSpec { .. }
             | Cons::CjsPublish { .. } => ProxyOperand::Trap,
             // The operand reaches code the solve does not see (a bound target called
             // with unknown arguments, another unit's method or constructor, another

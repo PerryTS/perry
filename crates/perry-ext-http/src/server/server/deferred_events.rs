@@ -12,21 +12,23 @@ struct DeferredCallbacksCall {
 }
 
 unsafe extern "C" fn call_deferred_callbacks(data: *mut std::ffi::c_void) -> f64 {
-    let call = &*(data as *const DeferredCallbacksCall);
-    let callbacks = std::slice::from_raw_parts(call.callbacks, call.len);
-    let mut fired = 0;
-    for callback in callbacks {
-        let callback = callback.get();
-        if callback == 0 {
-            continue;
+    unsafe {
+        let call = &*(data as *const DeferredCallbacksCall);
+        let callbacks = std::slice::from_raw_parts(call.callbacks, call.len);
+        let mut fired = 0;
+        for callback in callbacks {
+            let callback = callback.get();
+            if callback == 0 {
+                continue;
+            }
+            let closure = JsClosure::from_raw(callback as *const RawClosureHeader);
+            if !closure.is_null() {
+                let _ = closure.call0(perry_ffi::JsThis::from_f64((*call.this_value).get()));
+                fired += 1;
+            }
         }
-        let closure = JsClosure::from_raw(callback as *const RawClosureHeader);
-        if !closure.is_null() {
-            let _ = closure.call0(perry_ffi::JsThis::from_f64((*call.this_value).get()));
-            fired += 1;
-        }
+        fired as f64
     }
-    fired as f64
 }
 
 /// #4903 — record a pending `'listening'` emit on a server (http / https /
@@ -289,37 +291,39 @@ struct DeferredErrorCall {
 }
 
 unsafe extern "C" fn call_deferred_error_callbacks(data: *mut std::ffi::c_void) -> f64 {
-    let call = &*(data as *const DeferredErrorCall);
-    let callbacks = std::slice::from_raw_parts(call.callbacks, call.len);
-    // The error value is built and rooted HERE, not by the caller: each
-    // `call1` can run arbitrary JS and collect, so the value is re-read from
-    // its root slot for every listener rather than carried in a bare local.
-    let roots = perry_ffi::TransientRootScope::enter();
-    let failed = &*call.error;
-    let error = roots.root_nanbox(perry_ext_net::listen_error_value(
-        &failed.code,
-        failed.errno,
-        &failed.syscall,
-        &failed.address,
-        i32::from(failed.port),
-    ));
-    if callbacks.is_empty() {
-        perry_ext_net::native_transport::uncaught(error.get());
-    }
-    let mut fired = 0;
-    for callback in callbacks {
-        let callback = callback.get();
-        if callback == 0 {
-            continue;
+    unsafe {
+        let call = &*(data as *const DeferredErrorCall);
+        let callbacks = std::slice::from_raw_parts(call.callbacks, call.len);
+        // The error value is built and rooted HERE, not by the caller: each
+        // `call1` can run arbitrary JS and collect, so the value is re-read from
+        // its root slot for every listener rather than carried in a bare local.
+        let roots = perry_ffi::TransientRootScope::enter();
+        let failed = &*call.error;
+        let error = roots.root_nanbox(perry_ext_net::listen_error_value(
+            &failed.code,
+            failed.errno,
+            &failed.syscall,
+            &failed.address,
+            i32::from(failed.port),
+        ));
+        if callbacks.is_empty() {
+            perry_ext_net::native_transport::uncaught(error.get());
         }
-        let closure = JsClosure::from_raw(callback as *const RawClosureHeader);
-        if !closure.is_null() {
-            let this = perry_ffi::JsThis::from_f64((*call.this_value).get());
-            let _ = closure.call1(this, error.get());
-            fired += 1;
+        let mut fired = 0;
+        for callback in callbacks {
+            let callback = callback.get();
+            if callback == 0 {
+                continue;
+            }
+            let closure = JsClosure::from_raw(callback as *const RawClosureHeader);
+            if !closure.is_null() {
+                let this = perry_ffi::JsThis::from_f64((*call.this_value).get());
+                let _ = closure.call1(this, error.get());
+                fired += 1;
+            }
         }
+        fired as f64
     }
-    fired as f64
 }
 
 /// Record a failed `listen()` for the pump to emit as `'error'`.

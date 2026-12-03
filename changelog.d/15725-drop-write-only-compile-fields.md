@@ -1,0 +1,1 @@
+Compiler internals drop fields nothing read: the imported-async set (and its object-cache key input, so caches rebuild once), the unused cache-stats copies on the compile result, and unread wpfacts regex-tail fields.

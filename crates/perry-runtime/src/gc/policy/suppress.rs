@@ -14,6 +14,8 @@ pub fn gc_suppress() {
     // window's parse growth and gate the bytes-trigger bump on it.
     GC_PRE_SUPPRESS_BYTES.with(|c| c.set(crate::arena::arena_total_bytes()));
     GC_FLAGS.with(|f| f.set(f.get() | GC_FLAG_SUPPRESSED));
+    #[cfg(feature = "external-gc")]
+    super::external::collection_suppression_changed();
 }
 
 /// Resume GC triggers after suppression.
@@ -29,6 +31,8 @@ pub fn gc_unsuppress() {
         return;
     }
     GC_FLAGS.with(|f| f.set(f.get() & !(GC_FLAG_SUPPRESSED | GC_FLAG_TRIGGER_OWED)));
+    #[cfg(feature = "external-gc")]
+    super::external::collection_suppression_changed();
 }
 
 /// True while GC triggers are suppressed (see [`gc_suppress`]).
@@ -67,6 +71,8 @@ impl GcSuppressScope {
         let was_suppressed = gc_is_suppressed();
         if !was_suppressed {
             GC_FLAGS.with(|f| f.set(f.get() | GC_FLAG_SUPPRESSED));
+            #[cfg(feature = "external-gc")]
+            super::external::collection_suppression_changed();
             #[cfg(test)]
             window_exit_probe::COLLECTIONS_AT_WINDOW_ENTRY
                 .with(|c| c.set(super::progress::gc_total_collection_count()));
@@ -114,6 +120,8 @@ impl Drop for GcSuppressScope {
                 f.set(flags & !(GC_FLAG_SUPPRESSED | GC_FLAG_TRIGGER_OWED));
                 flags
             });
+            #[cfg(feature = "external-gc")]
+            super::external::collection_suppression_changed();
             if flags & GC_FLAG_TRIGGER_OWED != 0 {
                 run_owed_trigger_check();
             }

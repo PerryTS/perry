@@ -288,9 +288,7 @@ struct StreamState {
     status: u8, // 0=connecting, 1=streaming, 2=done, 3=error
     pending_lines: Vec<String>,
     partial: String,
-    #[allow(dead_code)]
     http_status: u16,
-    #[allow(dead_code)]
     error: String,
 }
 

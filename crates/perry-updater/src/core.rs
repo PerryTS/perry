@@ -46,14 +46,16 @@ fn verify_ed25519(payload: &[u8], sig_bytes: &[u8], pk_bytes: &[u8]) -> bool {
 /// `js_get_string_pointer_unified` on the codegen side, so SSO is already
 /// materialized to a heap StringHeader by the time we read it here.
 unsafe fn extract_str(ptr_val: i64) -> Option<String> {
-    if ptr_val == 0 || (ptr_val as usize) < 0x1000 {
-        return None;
+    unsafe {
+        if ptr_val == 0 || (ptr_val as usize) < 0x1000 {
+            return None;
+        }
+        let ptr = ptr_val as *const StringHeader;
+        let len = (*ptr).byte_len as usize;
+        let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
+        let bytes = std::slice::from_raw_parts(data, len);
+        std::str::from_utf8(bytes).ok().map(|s| s.to_string())
     }
-    let ptr = ptr_val as *const StringHeader;
-    let len = (*ptr).byte_len as usize;
-    let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-    let bytes = std::slice::from_raw_parts(data, len);
-    std::str::from_utf8(bytes).ok().map(|s| s.to_string())
 }
 
 fn alloc_string(s: &str) -> *mut StringHeader {

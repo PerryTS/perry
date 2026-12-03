@@ -5,6 +5,8 @@ use crate::r#gen::{Fx, Gen, ReadSite};
 use crate::model::*;
 use perry_hir::{Expr, Stmt};
 
+mod class_binding;
+
 impl<'a> Gen<'a> {
     pub(crate) fn fn_by_id(&mut self, mi: u32, id: u32) -> FnIdx {
         if let Some(&f) = self.mods[mi as usize].funcs.get(&id) {
@@ -195,6 +197,33 @@ impl<'a> Gen<'a> {
                         call,
                     },
                 );
+                self.raise_on(o);
+                ret
+            }
+            // A computed key on a Proxy local, `p[k]( ... )`: codegen lowers
+            // it as any computed-key call (`lower_computed_key_call`):
+            // ToPropertyKey( k ), p.[[Get]]( k ), then Call( f, p, args ),
+            // with `this` = the Proxy (ECMA-262 13.3.6.1).
+            Expr::ProxyGet { proxy, key } => {
+                let o = self.expr(fx, proxy);
+                let i = self.expr(fx, key);
+                self.to_property_key(i);
+                let (call, ret) = self.new_call(ThisArg::Node(o), args, spread);
+                match self.read_key(fx.module, key) {
+                    Key::Named(a) => {
+                        self.m.cons(
+                            o,
+                            Cons::MCall {
+                                key: Key::Named(a),
+                                call,
+                            },
+                        );
+                    }
+                    Key::Any(_) => {
+                        let shape = self.key_shape(fx.module, key);
+                        self.m.cons(o, Cons::IdxMCall { idx: i, call, shape });
+                    }
+                }
                 self.raise_on(o);
                 ret
             }
@@ -956,54 +985,6 @@ impl<'a> Gen<'a> {
         n
     }
 
-    pub(crate) fn computed_accessor(
-        &mut self,
-        mi: u32,
-        tm: TmplId,
-        is_static: bool,
-        getter: &Option<String>,
-        setter: &Option<String>,
-    ) {
-        let holder = if is_static {
-            self.m.tok(TokKind::ClassObj(tm))
-        } else {
-            self.m.tok(TokKind::Proto(tm))
-        };
-        let find = |r#gen: &Self, n: &str| -> Option<FnIdx> {
-            let module = r#gen.modules[mi as usize].1;
-            let TmplKind::Class { name, .. } = &r#gen.m.tmpls[tm as usize].kind else {
-                return None;
-            };
-            let c = module.classes.iter().find(|c| &c.name == name)?;
-            c.methods
-                .iter()
-                .chain(c.static_methods.iter())
-                .chain(c.getters.iter().map(|(_, f)| f))
-                .chain(c.setters.iter().map(|(_, f)| f))
-                .chain(c.computed_members.iter().map(|m| &m.function))
-                .find(|f| f.name == n)
-                .and_then(|f| r#gen.mods[mi as usize].funcs.get(&f.id).copied())
-        };
-        // A computed-key accessor may answer any key: it runs as unknown
-        // code, and any key read through the holder may yield anything (the
-        // derivation kills the templates whose chain reaches it).
-        let r = self.m.reason("accessor under a computed key");
-        for name in [getter, setter].into_iter().flatten() {
-            if let Some(f) = find(self, name) {
-                let ft = self.m.funcs[f as usize].token;
-                self.m.escape(ft, r);
-            }
-        }
-        let fa = self.m.field_any(holder);
-        self.m
-            .add_top(fa, |_| "computed-key accessor on a class".into());
-        self.m.add_prim(fa, prim::ALL);
-        let star = self.m.atom(crate::STAR_KEY);
-        crate::r#gen::push_unique(self.m.accessor_keys.entry(holder).or_default(), star);
-        self.m.rel(|| format!("accstar {holder}"));
-        self.m.tmpls[tm as usize].has_computed_members = true;
-    }
-
     /// The home objects of a `super` access in a method of `fx`'s class:
     /// its prototype and its class object (`Fx` does not say whether the
     /// method is static); ⊤ outside a known class.
@@ -1090,6 +1071,13 @@ impl<'a> Gen<'a> {
         // Is the first argument the parameter of an object-literal IIFE?
         let birth_tm = self.iife_param_template(fx, &args);
         match name {
+            "js_class_lexical_binding_get" if args.len() == 1 => self.class_binding_get(args[0]),
+            "js_iterator_result_validate" if args.len() == 1 => {
+                self.iterator_result_validate(args[0])
+            }
+            "js_class_lexical_binding_set" if args.len() == 2 => {
+                self.class_binding_set(args[0], args[1])
+            }
             "js_object_literal_define"
             | "js_object_set_method_by_name"
             | "js_object_set_symbol_method"

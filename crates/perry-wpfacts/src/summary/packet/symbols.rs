@@ -42,7 +42,7 @@ impl Model {
             Cons::MapEntryAt { value, dst } => format!("MapEntryAt value={value} dst={dst:?}"),
             Cons::OwnKeys { dst } => format!("OwnKeys dst={:?}", dst),
             Cons::OwnNames { dst } => format!("OwnNames dst={:?}", dst),
-            Cons::OwnDescValues { dst, key } => format!("OwnDescValues dst={dst:?} key={key:?}"),
+            Cons::OwnDescriptor { key, fields } => format!("owndescriptor {key:?} {fields:?}"),
             Cons::IndexHole => format!("IndexHole"),
             Cons::IndexHoleIn { key } => format!("IndexHoleIn {key}"),
             Cons::IndexKept => format!("IndexKept"),
@@ -58,6 +58,8 @@ impl Model {
             Cons::Meta { op, reason } => format!("Meta {op:?} reason={reason}"),
             Cons::LenIndex { lo, hi } => format!("LenIndex {lo} {hi}"),
             Cons::LenPermuted { t } => format!("LenPermuted {t}"),
+            Cons::ClassBindingGet { dst } => format!("ClassBindingGet dst={dst:?}"),
+            Cons::ClassBindingSet { src } => format!("ClassBindingSet src={src:?}"),
             Cons::CjsPublish { dst } => format!("CjsPublish dst={:?}", dst),
             Cons::Store { key, src, site, .. } => format!(
                 "Store key={:?} src={:?} site={:?}",
@@ -150,6 +152,9 @@ impl Model {
                 reason.and_then(|r| self.reasons.get(r as usize))
             ),
             Cons::RequireSpec { call } => format!("RequireSpec call={:?}", call),
+            Cons::ImportSpec { call, loaders } => {
+                format!("ImportSpec call={:?} loaders={}", call, loaders)
+            }
             Cons::TopIfTop { dst, reason } => format!(
                 "TopIfTop dst={:?} reason={:?}",
                 dst,
@@ -177,6 +182,7 @@ impl Model {
             Cons::TypeIs { mask, dst } => format!("TypeIs mask={mask:#x} dst={:?}", dst),
             Cons::ProtoObjects { dst } => format!("ProtoObjects dst={:?}", dst),
             Cons::NotRegExp { dst } => format!("NotRegExp dst={:?}", dst),
+            Cons::StackOverride { dst } => format!("StackOverride dst={dst:?}"),
             Cons::NotObjectProto { dst } => format!("NotObjectProto dst={:?}", dst),
             Cons::NotError { hook, dst } => format!("NotError hook={:?} dst={:?}", hook, dst),
             Cons::NotBuffer { shared, dst } => {
@@ -372,6 +378,7 @@ impl Model {
                 self.packet_token(f, packet),
                 setter
             ),
+            Cons::CaptureStack { call } => format!("CaptureStack call={call:?}"),
             Cons::AnnexBDefine { call, setter } => {
                 format!("AnnexBDefine call={:?} setter={:?}", call, setter)
             }
@@ -419,7 +426,7 @@ impl Model {
             Cons::ForInAcc { key, setter, probe } => {
                 format!("ForInAcc key={key:?} setter={setter} probe={probe:?}")
             }
-            Cons::OwnDescAcc { setter, dst } => format!("OwnDescAcc setter={setter} dst={dst:?}"),
+            Cons::DescriptorKey { object, fields } => format!("descriptorkey {object} {fields:?}"),
             Cons::ForInMeet { other, src, gate } => {
                 format!("ForInMeet other={other:?} src={src:?} gate={gate:?}")
             }

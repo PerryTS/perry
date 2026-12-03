@@ -1,0 +1,1 @@
+- wpfacts models the iterator-result object check (js_iterator_result_validate) instead of treating it as an unmodeled runtime entry.

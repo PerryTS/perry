@@ -60,6 +60,23 @@ impl Model {
         self.solver_call_raw(by, cs)
     }
 
+    /// Trace a synthesized call back to text. Generation records its own
+    /// calls in call_place. An implicit call with no textual origin shares
+    /// the intrinsic birth role.
+    pub(crate) fn fallback_origin(&self, mut call: CallId) -> CallId {
+        loop {
+            if self.call_place.contains_key(&call) {
+                return call;
+            }
+            let parent = self.sum.tmpl_of.get(&call).or_else(|| self.made_root.get(&call)).copied()
+                .or_else(|| self.calls.get(call as usize).map(|c| c.site));
+            match parent {
+                Some(earlier) if earlier < call => call = earlier,
+                _ => return BORN,
+            }
+        }
+    }
+
     /// The one call a native model makes at its code position while it
     /// runs for `by`, with `solver_call_keyed`'s contract: its callee is
     /// resolved once. Key: (the chain's root program call, `made_root[by]`
@@ -79,6 +96,17 @@ impl Model {
     /// `ret`. The key is made before `callee` runs, so a run the callee
     /// starts synchronously (`Model::cons` applies at once) that reaches
     /// this key again joins it.
+    ///
+    /// ROOTKEY: a run for a program call (`by` under no root) makes its
+    /// own call, with the run's own nodes, as a program call site makes
+    /// one call per callee it reaches; it is the root of the calls made
+    /// below it. Key: (`by`, code position, disc, counts, `this`
+    /// undefined, the TARGET node): a later run of the same program call
+    /// at that position on the same target node (the next receiver token
+    /// of a native that runs per (call, function, receiver), or a re-run)
+    /// joins it with edges only, instead of making one call and one root
+    /// per run. A run's calls on distinct target nodes (one per item of
+    /// `Promise.all`'s list) stay distinct calls.
     ///
     /// TERMINATES (no cap, no depth limit): keys are (root program call,
     /// code position, finite discriminator, counts): a finite set (a root
@@ -100,6 +128,7 @@ impl Model {
     ) -> CallId {
         let loc = std::panic::Location::caller();
         let root = match self.chain_root.get(&by) {
+            _ if self.finite_fallback => self.fallback_origin(by),
             Some(&root) => root,
             // A protocol touch of a token a native model bore: one shared
             // root per code position (`touch_of_solver_born`).
@@ -116,11 +145,27 @@ impl Model {
             // there (FRESHSITE R1, `made_site_root`).
             None if self.made_root.contains_key(&by) => self.made_root[&by],
             None => {
-                // A program calls native run: its call is the runs own
-                // (its own this, arguments, result and callee), as a program
-                // call site makes one call per callee it reaches; only the
-                // calls made below it share keys.
+                // A program call's native run (ROOTKEY): its call is the
+                // run's own (its own this, arguments, result and callee),
+                // keyed by the program call and the target node. A native
+                // runs once per (call, function, receiver token)
+                // (`bind_done`): the runs on one target node join one call.
+                let undef = matches!(cs.this, crate::model::ThisArg::Undef);
+                let k = (
+                    by,
+                    loc,
+                    disc,
+                    cs.args.len() as u32,
+                    cs.spread.len() as u32,
+                    undef,
+                    target,
+                );
+                if let Some(&(c, tg)) = self.chain_calls.get(&k) {
+                    self.chain_join(c, tg, target, &cs);
+                    return c;
+                }
                 let id = self.solver_call_raw(by, cs);
+                self.chain_calls.insert(k, (id, target));
                 self.chain_root.insert(id, id);
                 callee(self, target, id);
                 return id;
@@ -134,6 +179,7 @@ impl Model {
             cs.args.len() as u32,
             cs.spread.len() as u32,
             undef,
+            crate::model::NO_NODE,
         );
         let (c, tg, made) = match self.chain_calls.get(&k) {
             Some(&(c, tg)) => (c, tg, false),
@@ -163,6 +209,7 @@ impl Model {
                 self.solver_call_raw(
                     by,
                     CallSite {
+                        ordered_spreads: Vec::new(),
                         first_arg_fixed: cs.first_arg_fixed,
                         spread_pos: None,
                         this,
@@ -182,6 +229,17 @@ impl Model {
                 (id, tg, true)
             }
         };
+        self.chain_join(c, tg, target, &cs);
+        if made {
+            callee(self, tg, c);
+        }
+        c
+    }
+
+    /// `chain_call`'s JOIN: the caller's `this`, arguments, spreads and
+    /// `target` into the shared call `c`'s (target `tg`), the shared result
+    /// and throw node into the caller's.
+    fn chain_join(&mut self, c: CallId, tg: NodeId, target: NodeId, cs: &CallSite) {
         let sc = self.calls[c as usize].clone();
         if let crate::model::ThisArg::Node(th) = sc.this {
             match cs.this {
@@ -207,10 +265,6 @@ impl Model {
         if target != tg {
             self.edge(target, tg);
         }
-        if made {
-            callee(self, tg, c);
-        }
-        c
     }
 
     /// Is `by` a protocol touch (`Model::implicit`), or a call made for one
@@ -362,7 +416,12 @@ impl Model {
         target: Option<NodeId>,
         cs: CallSite,
     ) -> Option<CallId> {
+        let cs = if self.finite_fallback { self.finite_call_list(by, cs) } else { cs };
         let root = self.made_root.get(&by).copied().unwrap_or(by);
+        // Finite fallback: one made call per (source call, maker, aux,
+        // capped arity): a root a direct push minted (a Proxy forward, a
+        // protocol touch) is keyed by the program call it descends from.
+        let root = if self.finite_fallback { self.fallback_origin(root) } else { root };
         let k = (
             root,
             key.0,
@@ -413,6 +472,50 @@ impl Model {
         Some(id)
     }
 
+    /// Finite fallback: a made call keeps at most `A` explicit positions
+    /// (`A`: the longest explicit argument list of a program call) and at
+    /// most one spread. Its later operands and all of its spreads join one
+    /// spread node; the operands are the elements of one list born at the
+    /// source site (`site_tmpl_born`, keyed by `fallback_origin`). The call
+    /// carries no ordering metadata, so every reader admits each shift
+    /// (`CallSite::has_shifted_args`): a value a position or a rest/arguments
+    /// suffix can receive in ECMA-262 13.3.8.1 order is still received.
+    /// The made-call key (`solver_call_keyed`) then ranges over
+    /// `args <= A`, `spread <= 1`, so a bound value rebound by its own
+    /// calls (`y = y(f, f)` with `y` bound to `bind`) names no new arity.
+    pub(crate) fn finite_call_list(&mut self, by: CallId, mut cs: CallSite) -> CallSite {
+        let cap = match self.finite_arity {
+            Some(a) => a,
+            None => {
+                let n = self.sum.n_prog.min(self.calls.len());
+                let a = self.calls[..n].iter().map(|c| c.args.len()).max().unwrap_or(0);
+                self.finite_arity = Some(a);
+                a
+            }
+        };
+        if cs.args.len() <= cap && cs.spread.len() <= 1 {
+            return cs;
+        }
+        let over = cs.args.split_off(cap.min(cs.args.len()));
+        let joined = self.node_l("finite-call-list");
+        for s in std::mem::take(&mut cs.spread) {
+            self.edge(s, joined);
+        }
+        if !over.is_empty() {
+            let list = crate::builtins::site_tmpl_born(self, by, "finite argument list", true, false);
+            let elements = self.field_any(list);
+            for a in over {
+                self.edge(a, elements);
+            }
+            self.add_tok(joined, list);
+        }
+        cs.spread = vec![joined];
+        cs.ordered_spreads.clear();
+        cs.spread_pos = None;
+        cs.first_arg_fixed = false;
+        cs
+    }
+
     /// Is `call` a protocol touch of a token (`Model::implicit`: the
     /// runtime calling a protocol method on a value), not a program site?
     pub(crate) fn protocol_touch(&self, call: CallId) -> bool {
@@ -429,6 +532,9 @@ impl Model {
     /// container's method makes is that container's), or `BORN` when no
     /// program site is behind it (a protocol touch).
     pub(crate) fn birth_ctx(&mut self, call: CallId) -> CallId {
+        if self.finite_fallback {
+            return self.fallback_origin(call);
+        }
         // A protocol touch the solver runs on a token (`Model::implicit`)
         // has no program site, before the summaries as after: one call per
         // touched token, so a birth per call would make the touch of what

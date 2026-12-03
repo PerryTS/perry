@@ -29,6 +29,7 @@ pub(super) fn array_from(m: &mut Model, call: CallId, name: &str) {
             (crate::summary::MK_FROM_MAP, 0, 0),
             Some(f),
             CallSite {
+                ordered_spreads: Vec::new(),
                 first_arg_fixed: false,
                 spread_pos: None,
                 this: ThisArg::Undef,
@@ -69,6 +70,7 @@ pub(super) fn array_from(m: &mut Model, call: CallId, name: &str) {
             (crate::summary::MK_FROM_CONSTRUCT, 0, 0),
             Some(this),
             CallSite {
+                ordered_spreads: Vec::new(),
                 first_arg_fixed: false,
                 spread_pos: None,
                 this: ThisArg::Undef,

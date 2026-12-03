@@ -151,6 +151,7 @@ pub(crate) unsafe fn establish(obj: usize) {
         return;
     }
     let _no_gc = crate::gc::GcSuppressScope::new();
+    realm_default_first(o);
     // The bag's own store sizes it; the slot word takes the desc's tagged
     // address at the node's first publication (the rebuild below).
     crate::object::owned_state_bag::store(obj, SLOT, 0.0);
@@ -180,6 +181,27 @@ pub(crate) unsafe fn establish(obj: usize) {
         m = next;
     }
     rebuild(n);
+}
+
+/// A node whose [[Prototype]] link is the realm default links under the node
+/// of the complete, sealed `%Object.prototype%`: build it first (its seal
+/// marks it, and that mark establishes its node, complete up to its null
+/// link), so the new node's desc is complete too (boundary null) and a miss
+/// below it proves absence. Once per agent, at a 0 -> 1 prototype mark; no
+/// read or store asks it. Marks made by the build itself find the build in
+/// progress (`ensure_object_intrinsics` answers null) and link as before.
+/// The caller suppresses collection, so the build moves nothing it holds.
+unsafe fn realm_default_first(o: *const ObjectHeader) {
+    if crate::object::OBJECT_INTRINSIC_PTR.load(std::sync::atomic::Ordering::Acquire) != 0 {
+        return;
+    }
+    let r = record_of(
+        super::super::ordinary_dir_addr(),
+        LayoutWord((*o).parent_class_id),
+    );
+    if !r.is_null() && inherited::realm_default_link(o, r) {
+        let _ = crate::object::global_this::ensure_object_intrinsics();
+    }
 }
 
 /// Rebuild `n`'s subtree, publishing each fresh desc.
@@ -1016,3 +1038,7 @@ mod tests {
 #[cfg(test)]
 #[path = "store_desc_tests.rs"]
 mod store_desc_tests;
+
+#[cfg(test)]
+#[path = "store_clear_tests.rs"]
+mod store_clear_tests;

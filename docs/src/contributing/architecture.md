@@ -35,6 +35,7 @@ Native Executable
 | `perry-codegen-js` | Legacy JavaScript code generator (still present for the JS minifier; the JS-emit `--target web` path was consolidated into `perry-codegen-wasm`) |
 | `perry-codegen-swiftui` | SwiftUI code generation for WidgetKit extensions |
 | `perry-runtime` | Runtime library: NaN-boxed values, GC, arena allocator, objects, arrays, strings |
+| `perry-wasm-host-native` | WebAssembly engine linked by native renderers that enable `perry-runtime/native-host-wasm`. The runtime uses host jobs for asynchronous operations and keeps engine-owned memory alive through ArrayBuffer leases. |
 | `perry-ffi` | Stable interface used by native binding crates |
 | `perry-stdlib` | Runtime-coupled Node.js and Perry standard-library implementations |
 | `perry-ext-*` | Independently linked native bindings selected per program |
@@ -86,3 +87,10 @@ A new widget touches four places:
 
 - [Building from Source](building.md)
 - See `AGENTS.md` in the repository root for implementation traps
+
+### Optional Intl data
+
+The runtime feature `intl-collation` enables ICU4X string collation, including CLDR search
+tailorings. The independent `intl-full-data` feature enables full locale formatting and ICU
+dictionary word segmentation. Both select data from the `perry-intl-data` workspace member.
+Its README describes the Unicode data versions and regeneration commands.

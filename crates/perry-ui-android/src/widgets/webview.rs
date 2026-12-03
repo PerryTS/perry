@@ -660,7 +660,6 @@ pub fn set_on_error(handle: i64, closure: f64) {
     });
 }
 
-#[allow(dead_code)]
 fn _ref_globalref() {
     let _ = std::marker::PhantomData::<GlobalRef>;
 }

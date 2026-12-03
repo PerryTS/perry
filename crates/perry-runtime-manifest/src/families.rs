@@ -350,8 +350,10 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
         holders: &[
             "AbortController",
             "AbortSignal",
+            "CloseEvent",
             "CustomEvent",
             "DOMException",
+            "ErrorEvent",
             "Event",
             "EventTarget",
             "MessageEvent",

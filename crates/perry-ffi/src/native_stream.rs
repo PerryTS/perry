@@ -154,7 +154,9 @@ pub struct PayloadVTable {
 unsafe impl Sync for PayloadVTable {}
 
 unsafe extern "C" fn drop_box<T>(resource: *mut c_void, _hint: *mut c_void) {
-    drop(Box::from_raw(resource as *mut T));
+    unsafe {
+        drop(Box::from_raw(resource as *mut T));
+    }
 }
 
 /// The vtable of a payload type `T`, for a `static`:

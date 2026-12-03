@@ -216,7 +216,7 @@ pub fn alloc_closure(info: &'static JsFunctionInfo, capture_count: u32) -> *mut 
 /// # Safety
 /// `closure` must point to a live closure with an allocated `index` slot.
 pub unsafe fn closure_capture_f64(closure: *const ClosureHeader, index: u32) -> f64 {
-    js_closure_get_capture_f64(closure, index)
+    unsafe { js_closure_get_capture_f64(closure, index) }
 }
 
 /// Write an f64 capture slot in a native closure.
@@ -224,7 +224,7 @@ pub unsafe fn closure_capture_f64(closure: *const ClosureHeader, index: u32) -> 
 /// # Safety
 /// `closure` must point to a live closure with an allocated `index` slot.
 pub unsafe fn set_closure_capture_f64(closure: *mut ClosureHeader, index: u32, value: f64) {
-    js_closure_set_capture_f64(closure, index, value)
+    unsafe { js_closure_set_capture_f64(closure, index, value) }
 }
 
 /// Call any JS value as a function with receiver `this`
@@ -234,7 +234,7 @@ pub unsafe fn set_closure_capture_f64(closure: *mut ClosureHeader, index: u32, v
 /// # Safety
 /// As [`JsClosure::call0`]; `args` must stay valid for the call.
 pub unsafe fn call_value(func: f64, this: JsThis, args: &[f64]) -> f64 {
-    js_native_call_value(func, this, args.as_ptr(), args.len())
+    unsafe { js_native_call_value(func, this, args.as_ptr(), args.len()) }
 }
 
 /// Opaque handle to a JS closure (a `*const ClosureHeader`).
@@ -289,32 +289,32 @@ impl JsClosure {
     /// references that would alias with allocations the closure
     /// may make.
     pub unsafe fn call0(self, this: JsThis) -> f64 {
-        js_closure_call0(self.0, this)
+        unsafe { js_closure_call0(self.0, this) }
     }
 
     /// Invoke with one argument. See [`Self::call0`].
     pub unsafe fn call1(self, this: JsThis, arg0: f64) -> f64 {
-        js_closure_call1(self.0, this, arg0)
+        unsafe { js_closure_call1(self.0, this, arg0) }
     }
 
     /// Invoke with two arguments. See [`Self::call0`].
     pub unsafe fn call2(self, this: JsThis, arg0: f64, arg1: f64) -> f64 {
-        js_closure_call2(self.0, this, arg0, arg1)
+        unsafe { js_closure_call2(self.0, this, arg0, arg1) }
     }
 
     /// Invoke with three arguments. See [`Self::call0`].
     pub unsafe fn call3(self, this: JsThis, arg0: f64, arg1: f64, arg2: f64) -> f64 {
-        js_closure_call3(self.0, this, arg0, arg1, arg2)
+        unsafe { js_closure_call3(self.0, this, arg0, arg1, arg2) }
     }
 
     /// Invoke with four arguments. See [`Self::call0`].
     pub unsafe fn call4(self, this: JsThis, arg0: f64, arg1: f64, arg2: f64, arg3: f64) -> f64 {
-        js_closure_call4(self.0, this, arg0, arg1, arg2, arg3)
+        unsafe { js_closure_call4(self.0, this, arg0, arg1, arg2, arg3) }
     }
 
     /// Invoke with any number of arguments. See [`Self::call0`].
     pub unsafe fn call_slice(self, this: JsThis, args: &[f64]) -> f64 {
-        js_closure_call_array(self.0 as i64, this, args.as_ptr(), args.len() as i64)
+        unsafe { js_closure_call_array(self.0 as i64, this, args.as_ptr(), args.len() as i64) }
     }
 }
 

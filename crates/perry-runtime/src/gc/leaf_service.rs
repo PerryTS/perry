@@ -266,7 +266,7 @@ thread_local! {
 }
 
 /// Leaf-only services this thread has run.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn leaf_services_run() -> u64 {
     LEAF_SERVICES.with(|c| c.get())
 }

@@ -59,13 +59,16 @@ pub(crate) use shapes_branded_birth::branded_birth_layout;
 #[path = "shapes_birth_width.rs"]
 mod shapes_birth_width;
 #[path = "shapes_last_key_rollback.rs"]
-mod shapes_last_key_rollback;
+pub(super) mod shapes_last_key_rollback;
 #[path = "shapes_runtime_base.rs"]
 mod shapes_runtime_base;
+#[path = "shapes_fill_last.rs"]
+mod shapes_fill_last;
+pub(crate) use shapes_fill_last::fill_last;
 pub(crate) use shapes_last_key_rollback::{
     note_last_key_parent, publish_object_shape_last_key_rollback,
 };
-pub(crate) use shapes_runtime_base::runtime_base_of_word;
+pub(crate) use shapes_runtime_base::{payload_slot_of_word, runtime_base_of_word};
 #[path = "shapes_linked_birth.rs"]
 mod shapes_linked_birth;
 #[path = "shapes_prototype.rs"]
@@ -84,7 +87,7 @@ mod shapes_evaluation_brand;
 #[path = "shapes_slot_list.rs"]
 mod shapes_slot_list;
 #[path = "shapes_store.rs"]
-mod shapes_store;
+pub(crate) mod shapes_store;
 pub(crate) use shapes_evaluation_brand::{
     evaluation_copy_birth_edges, evaluation_holder_slot, object_evaluation_brand,
     prepare_evaluation_holder, stamp_evaluation_holder, EVALUATION_HOLDER_BRAND,
@@ -114,11 +117,16 @@ pub(crate) use shapes_slot_list::{
     try_update_stable_tombstone_shape, try_update_stable_tombstone_shape_cached, SlotIndex,
 };
 pub(crate) use shapes_store::ConstFnSlotInfo;
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
+use shapes_store::DYNAMIC_BASE_ROWS;
 pub(crate) use shapes_store::PERRY_EMPTY_SHAPE_DIR;
 use shapes_store::{
-    IdList, ShapeRecord, ShapeSlab, DYNAMIC_BASE_ROWS, RECORD_FLAG_BIRTH_OWNER,
-    RECORD_FLAG_CACHE_CARRIER, RECORD_FLAG_CARRIED_SEEN, RECORD_FLAG_EXTERNAL_CARRIER,
-    RECORD_FLAG_FACTS_INDEXED, RECORD_FLAG_OLD_CARRIER, RECORD_FLAG_OLD_CARRIER_SEEN,
+    IdList, ShapeRecord, ShapeSlab, RECORD_FLAG_BIRTH_OWNER, RECORD_FLAG_CACHE_CARRIER,
+    RECORD_FLAG_CARRIED_SEEN, RECORD_FLAG_EXTERNAL_CARRIER, RECORD_FLAG_FACTS_INDEXED,
+    RECORD_FLAG_OLD_CARRIER, RECORD_FLAG_OLD_CARRIER_SEEN,
 };
 pub(crate) use shapes_worker_seed::{install_worker_shape_seed, worker_shape_seed};
 
@@ -558,7 +566,7 @@ impl ShapeRecordRef {
     /// (`shapes_linked_birth::evaluation_family_desc_index_plus_one`).
     #[inline]
     pub(crate) fn family_desc_index_plus_one(self) -> u32 {
-        unsafe { (*self.0.as_ptr()).family_desc_index_plus_one }
+        unsafe { (*self.0.as_ptr()).family_desc_index_plus_one() }
     }
 
     pub(crate) fn summary(self) -> u8 {
@@ -747,13 +755,6 @@ impl ShapeRecordRef {
         true
     }
 
-    /// Stable representation-word address. A persistent borrower must own
-    /// this ShapeId as a cache carrier so full-trace pruning retains its slab.
-    #[allow(dead_code)] // complete ShapeRecordRef accessor set
-    pub(crate) fn rep_address(self) -> usize {
-        self.rep_word() as *const std::sync::atomic::AtomicU64 as usize
-    }
-
     #[inline]
     fn rep_word(self) -> &'static std::sync::atomic::AtomicU64 {
         // SAFETY: a live slab record (type docs); `rep` is an 8-aligned u64
@@ -927,8 +928,8 @@ mod shapes_ordinary_dir;
 #[cfg(test)]
 pub(crate) use shapes_ordinary_dir::slot_guess_confirmed;
 pub(crate) use shapes_ordinary_dir::{
-    dir_atoms, ordinary_dir_addr, plain_positional_key_words, publish_agent_atoms,
-    retract_agent_atoms,
+    coloured_intrinsic_member, dir_atoms, ordinary_dir_addr, plain_positional_key_words,
+    publish_agent_atoms, retract_agent_atoms,
 };
 
 /// Byte equality without a libc call for the short keys property names are.
@@ -973,7 +974,9 @@ impl PartialEq for ShapeDescriptor {
 
 impl Eq for ShapeDescriptor {}
 
-perry_abi::define_shape_object_kind!(pub(crate));
+// Embedder kinds (perry-abi `extra`): NativeHost is ObjectHeader storage whose internal
+// methods a traced native peer supplies (`host_objects`); never admitted by shape alone.
+perry_abi::define_shape_object_kind!(pub(crate), extra { #[cfg(feature = "native-host-objects")] NativeHost = 16 });
 
 struct ShapeTableInner {
     /// Slot indices of OWNED keys arrays, keyed by heap address. A canonical
@@ -7319,13 +7322,26 @@ pub(crate) mod snap22;
 /// Image run: the shape state at one point, for the exact begin-to-cut accounting
 /// (`snap_image_shape_delta`): every present record's identity and state bytes in id
 /// order, and the id and generation counters.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) struct SnapShapeState {
     records: Vec<(u32, Vec<u8>)>,
     next: [u32; 4],
     exotic: [u32; 4],
     semantic: u64,
     /// The counters of the unique prototype identities and of the prototype serials.
+    /// Only the image capture reads them.
+    #[cfg_attr(
+        not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")),
+        allow(dead_code) // read only by the linux x86_64 gnu image capture
+    )]
     unique: u64,
+    #[cfg_attr(
+        not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")),
+        allow(dead_code) // read only by the linux x86_64 gnu image capture
+    )]
     serial: u64,
 }
 
@@ -7333,6 +7349,10 @@ pub(crate) struct SnapShapeState {
 /// when its id is absent at begin, changed when it exists at both and its state bytes
 /// differ, retired when it is absent at the cut.
 #[cfg_attr(test, derive(Clone, Copy, Default, PartialEq, Eq, Debug))]
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) struct SnapShapeDelta {
     /// Minted records by id band: static (compile-time ids), ordinary, dictionary, exotic.
     pub minted: [u32; 4],
@@ -7344,11 +7364,19 @@ pub(crate) struct SnapShapeDelta {
     pub generations: u32,
 }
 
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn snap_image_delta_minted_total(d: &SnapShapeDelta) -> u32 {
     d.minted.iter().sum()
 }
 
 /// Any shape state changed: the image has no form for it.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn snap_image_delta_any(d: &SnapShapeDelta) -> bool {
     snap_image_delta_minted_total(d) != 0
         || d.changed != 0
@@ -7357,6 +7385,10 @@ pub(crate) fn snap_image_delta_any(d: &SnapShapeDelta) -> bool {
         || d.generations != 0
 }
 
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 fn snap_image_id_band(id: u32) -> usize {
     if id < STATIC_SHAPE_ID_END {
         0
@@ -7369,6 +7401,10 @@ fn snap_image_id_band(id: u32) -> usize {
     }
 }
 
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn snap_image_shape_state() -> SnapShapeState {
     use std::sync::atomic::Ordering::Relaxed;
     let slab = crate::state::state().shapes.slab();
@@ -7389,6 +7425,10 @@ pub(crate) fn snap_image_shape_state() -> SnapShapeState {
 }
 
 /// How a minted record was born, from its id band, its row and whether its word is a runtime layout's.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn snap_image_mint_route_of(id: u32, row: u32, runtime: bool) -> u8 {
     use crate::snap_image::format as f;
     if snap_image_id_band(id) == 0 {
@@ -7403,6 +7443,10 @@ pub(crate) fn snap_image_mint_route_of(id: u32, row: u32, runtime: bool) -> u8 {
     f::MINT_ROUTE_LAZY
 }
 
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn snap_image_mint_route(id: u32, word: u32) -> u8 {
     snap_image_mint_route_of(
         id,
@@ -7413,6 +7457,10 @@ pub(crate) fn snap_image_mint_route(id: u32, word: u32) -> u8 {
 
 /// Whether two dynamic rows in mint order leave a gap: the next row follows, or a chunk ended
 /// (rows are claimed in chunks that start at multiples of the chunk size from the first dynamic row).
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn snap_image_mint_row_jumps(prev: u32, row: u32) -> bool {
     row != prev + 1
         && !(row > prev
@@ -7422,12 +7470,20 @@ pub(crate) fn snap_image_mint_row_jumps(prev: u32, row: u32) -> bool {
 
 /// A record minted by a slot-list successor: it has holes, or the family of its key list is not
 /// exactly the set of records that carry the keys (both sorted).
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn snap_image_mint_successor(holes: u32, family: &[u32], carriers: &[u32]) -> bool {
     holes != 0 || family != carriers
 }
 
 /// Per record of the mint record (`MINT_FLAG_*`): minted by a successor, keys a canonical list,
 /// leaves a row gap behind the dynamic row before it.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn snap_image_mint_replay_flags(recs: &[crate::snap_image::format::MintRec]) -> Vec<u8> {
     use crate::snap_image::format as f;
     let table = &crate::state::state().shapes;
@@ -7477,6 +7533,10 @@ pub(crate) fn snap_image_mint_replay_flags(recs: &[crate::snap_image::format::Mi
 /// The words of the family of the list (node, keys), appended to out. A free function
 /// beside ShapeTableInner::family_ids, so that method keeps its two callers.
 #[inline(never)]
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 fn snap_image_family_words(inner: &ShapeTableInner, node: u32, keys: u64, out: &mut Vec<u32>) {
     if node != NO_NODE {
         if keys == 0 {
@@ -7502,11 +7562,13 @@ fn snap_image_family_words(inner: &ShapeTableInner, node: u32, keys: u64, out: &
 }
 
 /// How far the unique-prototype and prototype-serial counters moved since `a`.
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) fn snap_image_mint_counters_moved(a: &SnapShapeState) -> (u64, u64) {
     let now = snap_image_shape_state_counters();
     (now.0.wrapping_sub(a.unique), now.1.wrapping_sub(a.serial))
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 fn snap_image_shape_state_counters() -> (u64, u64) {
     (
         PROTO_ID_UNIQUE_NEXT.load(std::sync::atomic::Ordering::Relaxed),
@@ -7519,6 +7581,10 @@ fn snap_image_shape_state_counters() -> (u64, u64) {
 /// a vectorised form leaves 16-byte constants in the constant section of every binary that
 /// links the runtime.
 #[inline(never)]
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 fn snap_image_id_steps(old: u32, new: u32) -> u32 {
     if old >> SHAPE_ID_KIND_SHIFT == new >> SHAPE_ID_KIND_SHIFT {
         new.wrapping_sub(old)
@@ -7527,6 +7593,10 @@ fn snap_image_id_steps(old: u32, new: u32) -> u32 {
     }
 }
 
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn snap_image_shape_delta(a: &SnapShapeState, b: &SnapShapeState) -> SnapShapeDelta {
     let mut d = SnapShapeDelta {
         minted: [0; 4],
@@ -7574,6 +7644,10 @@ pub(crate) fn snap_image_shape_delta(a: &SnapShapeState, b: &SnapShapeState) -> 
 
 /// The records minted since `a`, in mint order: dynamic rows by row (rows only grow, so row
 /// order is mint order), then static records by id.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn snap_image_mint_collect(
     a: &SnapShapeState,
 ) -> Vec<crate::snap_image::format::MintRec> {
@@ -7601,6 +7675,10 @@ pub(crate) fn snap_image_mint_collect(
 }
 
 /// The counter family of a non-static id: the ordinary kinds, then the exotic kinds.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 fn snap_image_mint_family(id: u32) -> usize {
     (id & SHAPE_ID_KIND_MASK) as usize >> SHAPE_ID_KIND_SHIFT
         | usize::from(snap_image_id_band(id) == 3) << 2
@@ -7611,6 +7689,10 @@ fn snap_image_mint_family(id: u32) -> usize {
 /// (a lower row, taken from its descriptor) is placed by its draw: directly before the
 /// first dynamic record of its own counter family with a larger id, or at the end of the
 /// non-static records. Static-id records come last, by id.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 fn snap_image_mint_order(keys: &[(u32, u32)]) -> Vec<usize> {
     let mut dynamic: Vec<usize> = Vec::new();
     let mut lazy: [Vec<usize>; 8] = Default::default();
@@ -7653,6 +7735,10 @@ fn snap_image_mint_order(keys: &[(u32, u32)]) -> Vec<usize> {
 /// sequence: ids strictly increase within a counter family over every non-static record,
 /// rows strictly increase over the dynamic-row records only, and a lazy image row's
 /// descriptor must name its word. Returns the index and the reason.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 fn snap_image_mint_sequence_bad(seq: &[(u32, u32, bool)]) -> Option<(usize, u32)> {
     use crate::snap_image::format as f;
     let mut last_row = 0u32;
@@ -7683,6 +7769,10 @@ fn snap_image_mint_sequence_bad(seq: &[(u32, u32, bool)]) -> Option<(usize, u32)
 /// differs and why (`format::MINT_BAD_*`), or `None`. A record is rebuilt through the
 /// runtime's own identity lookup (the probe half of the mint: its facts reach the recorded
 /// word) and its recorded state is read against the live record's.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn snap_image_mint_check(
     recs: &[crate::snap_image::format::MintRec],
 ) -> Option<(usize, u32)> {
@@ -8093,7 +8183,7 @@ mod snap_image_delta_tests {
 }
 
 /// Image replay (R1): position the id counter of `id`'s family so that its next draw is `id`.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn snap_image_set_id_next(id: u32) -> bool {
     let f = snap_image_mint_family(id);
     let c = match f.checked_sub(4) {
@@ -8105,20 +8195,20 @@ pub(crate) fn snap_image_set_id_next(id: u32) -> bool {
 }
 
 /// Image replay (R1): position the semantic-generation counter so that its next draw is `generation`.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn snap_image_set_semantic_next(generation: u64) {
     SHAPE_SEMANTIC_NEXT.store(generation, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Image replay (R1): whether this agent's table holds a record with id `id`.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn snap_image_id_present(id: u32) -> bool {
     shape_descriptor_by_id(ShapeId(id)).is_some()
 }
 
 /// Image replay (R1): mint the dynamic (or, `requested`, static-id) record `r` on the key list at
 /// `keys` through the runtime's mint; the word it returns.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn snap_image_mint_dynamic(
     r: &crate::snap_image::format::MintRec,
     keys: usize,
@@ -8168,7 +8258,7 @@ pub(crate) fn snap_image_mint_dynamic(
 }
 
 /// Image replay (R1): the live record of `word` as a mint-record entry.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn snap_image_mint_of_word(word: u32) -> Option<crate::snap_image::format::MintRec> {
     let rec = shape_record_for_word(LayoutWord(word))?;
     // SAFETY: a live record of this agent's slab.
@@ -8176,7 +8266,7 @@ pub(crate) fn snap_image_mint_of_word(word: u32) -> Option<crate::snap_image::fo
 }
 
 /// Image replay (R1, pass 2): set the six handles of the record of `word`; false when it is gone.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn snap_image_set_handles(word: u32, handles: [u32; 6]) -> bool {
     let Some(rec) = shape_record_for_word(LayoutWord(word)) else {
         return false;
@@ -8187,14 +8277,14 @@ pub(crate) fn snap_image_set_handles(word: u32, handles: [u32; 6]) -> bool {
 }
 
 /// Image replay (R1): write the prototype identity word of `proto_id`.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn snap_image_write_identity_word(proto_id: u64, bits: u64) {
     shapes_prototype::write_identity_word(proto_id, bits);
 }
 
 /// Image replay (R1): the process counters the shape mints draw from, as (name, address, bytes).
 /// The image's changed data words hold their values at the cut.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn snap_image_counter_cells() -> Vec<(String, usize, usize)> {
     let mut v = Vec::new();
     for (i, c) in SHAPE_ID_NEXT.iter().enumerate() {

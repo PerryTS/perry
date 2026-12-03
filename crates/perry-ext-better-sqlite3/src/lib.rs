@@ -12,6 +12,7 @@
 //! port) — `perryts/tursodb-bindings` will look almost identical
 //! once it lands, with `rusqlite::Connection` swapped for
 //! `tursodb::Connection`.
+#![deny(unsafe_op_in_unsafe_fn)]
 
 mod dispatch_ext;
 
@@ -120,8 +121,10 @@ pub struct SqliteStmtHandle {
 }
 
 unsafe fn read_str(ptr: *const StringHeader) -> Option<String> {
-    let handle = JsString::from_raw(ptr as *mut StringHeader);
-    read_string(handle).map(String::from)
+    unsafe {
+        let handle = JsString::from_raw(ptr as *mut StringHeader);
+        read_string(handle).map(String::from)
+    }
 }
 
 /// Convert a SQLite column value to a perry-ffi `JsValue`.
@@ -168,44 +171,46 @@ fn sqlite_value_to_jsvalue_with(value: &SqliteValue, safe_integers: bool) -> JsV
 /// upper-16 bits as "no params" (matches perry-stdlib's existing
 /// behavior).
 unsafe fn params_from_array(arr_ptr: *const ArrayHeader) -> Vec<Box<dyn rusqlite::ToSql>> {
-    if arr_ptr.is_null() {
-        return vec![];
-    }
-    let upper16 = (arr_ptr as usize as u64) >> 48;
-    if upper16 != 0 {
-        return vec![];
-    }
-    let len = (*arr_ptr).length as usize;
-    let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::with_capacity(len);
+    unsafe {
+        if arr_ptr.is_null() {
+            return vec![];
+        }
+        let upper16 = (arr_ptr as usize as u64) >> 48;
+        if upper16 != 0 {
+            return vec![];
+        }
+        let len = (*arr_ptr).length as usize;
+        let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::with_capacity(len);
 
-    for i in 0..len {
-        let bits = perry_ffi::js_array_get(arr_ptr, i as u32).bits();
-        let val = JsValue::from_bits(bits);
+        for i in 0..len {
+            let bits = perry_ffi::js_array_get(arr_ptr, i as u32).bits();
+            let val = JsValue::from_bits(bits);
 
-        if val.is_null() || val.is_undefined() {
-            params.push(Box::new(rusqlite::types::Null));
-        } else if val.is_bool() {
-            params.push(Box::new(if val.to_bool() { 1i64 } else { 0i64 }));
-        } else if val.is_string() {
-            let ptr = val.as_string_ptr();
-            if let Some(s) = read_str(ptr) {
-                params.push(Box::new(s));
-            } else {
+            if val.is_null() || val.is_undefined() {
                 params.push(Box::new(rusqlite::types::Null));
-            }
-        } else {
-            // Real f64 number — coerce to int64 if it's a whole
-            // number in range, else pass through as f64.
-            let n = val.to_number();
-            if n.fract() == 0.0 && n >= i64::MIN as f64 && n <= i64::MAX as f64 {
-                params.push(Box::new(n as i64));
+            } else if val.is_bool() {
+                params.push(Box::new(if val.to_bool() { 1i64 } else { 0i64 }));
+            } else if val.is_string() {
+                let ptr = val.as_string_ptr();
+                if let Some(s) = read_str(ptr) {
+                    params.push(Box::new(s));
+                } else {
+                    params.push(Box::new(rusqlite::types::Null));
+                }
             } else {
-                params.push(Box::new(n));
+                // Real f64 number — coerce to int64 if it's a whole
+                // number in range, else pass through as f64.
+                let n = val.to_number();
+                if n.fract() == 0.0 && n >= i64::MIN as f64 && n <= i64::MAX as f64 {
+                    params.push(Box::new(n as i64));
+                } else {
+                    params.push(Box::new(n));
+                }
             }
         }
-    }
 
-    params
+        params
+    }
 }
 
 /// `new Database(filename)` — open or create a SQLite database.
@@ -216,29 +221,31 @@ unsafe fn params_from_array(arr_ptr: *const ArrayHeader) -> Vec<Box<dyn rusqlite
 /// `filename_ptr` must be null or a Perry-runtime `StringHeader`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_open(filename_ptr: *const StringHeader) -> Handle {
-    let Some(filename) = read_str(filename_ptr) else {
-        return -1;
-    };
+    unsafe {
+        let Some(filename) = read_str(filename_ptr) else {
+            return -1;
+        };
 
-    let conn = if filename == ":memory:" {
-        Connection::open_in_memory()
-    } else {
-        // Mobile-platform path resolution (sandboxed CWD on iOS)
-        // is intentionally NOT replicated here — that's
-        // Phase 5-batch UI work and lives in the perry-ext-ios
-        // wrapper. CLI / server programs work fine with absolute
-        // paths or paths relative to a writable CWD.
-        Connection::open(&filename)
-    };
+        let conn = if filename == ":memory:" {
+            Connection::open_in_memory()
+        } else {
+            // Mobile-platform path resolution (sandboxed CWD on iOS)
+            // is intentionally NOT replicated here — that's
+            // Phase 5-batch UI work and lives in the perry-ext-ios
+            // wrapper. CLI / server programs work fine with absolute
+            // paths or paths relative to a writable CWD.
+            Connection::open(&filename)
+        };
 
-    match conn {
-        Ok(c) => {
-            dispatch_ext::ensure_registered();
-            register_handle(SqliteDbHandle {
-                conn: Mutex::new(c),
-            })
+        match conn {
+            Ok(c) => {
+                dispatch_ext::ensure_registered();
+                register_handle(SqliteDbHandle {
+                    conn: Mutex::new(c),
+                })
+            }
+            Err(_) => -1,
         }
-        Err(_) => -1,
     }
 }
 
@@ -250,18 +257,20 @@ pub unsafe extern "C" fn js_sqlite_open(filename_ptr: *const StringHeader) -> Ha
 /// `sql_ptr` must be null or a Perry-runtime `StringHeader`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_exec(db_handle: Handle, sql_ptr: *const StringHeader) -> i32 {
-    let Some(sql) = read_str(sql_ptr) else {
-        return 0;
-    };
-    require_database_open(db_handle);
-    perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| {
-        db.conn
-            .lock()
-            .ok()
-            .map(|conn| i32::from(conn.execute_batch(&sql).is_ok()))
-    })
-    .flatten()
-    .unwrap_or(0)
+    unsafe {
+        let Some(sql) = read_str(sql_ptr) else {
+            return 0;
+        };
+        require_database_open(db_handle);
+        perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| {
+            db.conn
+                .lock()
+                .ok()
+                .map(|conn| i32::from(conn.execute_batch(&sql).is_ok()))
+        })
+        .flatten()
+        .unwrap_or(0)
+    }
 }
 
 /// `db.prepare(sql)` — prepare a statement. Returns a Handle to
@@ -275,26 +284,28 @@ pub unsafe extern "C" fn js_sqlite_prepare(
     db_handle: Handle,
     sql_ptr: *const StringHeader,
 ) -> Handle {
-    let Some(sql) = read_str(sql_ptr) else {
-        return -1;
-    };
-    require_database_open(db_handle);
-    let valid = perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| {
-        db.conn
-            .lock()
-            .ok()
-            .is_some_and(|conn| prepare_statement(&conn, &sql).is_ok())
-    })
-    .unwrap_or(false);
-    if valid {
-        register_handle(SqliteStmtHandle {
-            sql,
-            db_handle,
-            raw_mode: AtomicBool::new(false),
-            safe_integers: AtomicBool::new(false),
+    unsafe {
+        let Some(sql) = read_str(sql_ptr) else {
+            return -1;
+        };
+        require_database_open(db_handle);
+        let valid = perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| {
+            db.conn
+                .lock()
+                .ok()
+                .is_some_and(|conn| prepare_statement(&conn, &sql).is_ok())
         })
-    } else {
-        -1
+        .unwrap_or(false);
+        if valid {
+            register_handle(SqliteStmtHandle {
+                sql,
+                db_handle,
+                raw_mode: AtomicBool::new(false),
+                safe_integers: AtomicBool::new(false),
+            })
+        } else {
+            -1
+        }
     }
 }
 
@@ -360,69 +371,71 @@ pub unsafe extern "C" fn js_sqlite_stmt_safe_integers(stmt_handle: Handle, toggl
 /// empty array.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_stmt_columns(stmt_handle: Handle) -> *mut ArrayHeader {
-    require_statement_database_open(stmt_handle);
-    let Some((sql, db_handle, _, _)) = statement_snapshot(stmt_handle) else {
-        return js_array_alloc(0);
-    };
-    let metadata = perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| {
-        let conn = db.conn.lock().ok()?;
-        let prepared = conn.prepare(&sql).ok()?;
-        let decl_types: Vec<Option<String>> = prepared
-            .columns()
-            .map(|c| c.decl_type().map(str::to_string))
-            .collect();
-        let origins: Vec<(String, Option<String>, Option<String>, Option<String>)> = prepared
-            .columns_with_metadata()
-            .map(|c| {
-                (
-                    c.name().to_string(),
-                    c.database_name().map(str::to_string),
-                    c.table_name().map(str::to_string),
-                    c.origin_name().map(str::to_string),
-                )
-            })
-            .collect();
-        Some((decl_types, origins))
-    })
-    .flatten();
-    let Some((decl_types, origins)) = metadata else {
-        return js_array_alloc(0);
-    };
-
-    let shape = build_object_shape(&COLUMN_KEYS);
-    let records_scope = TransientRootScope::enter();
-    let records: Vec<TransientRootedNanbox> = origins
-        .iter()
-        .enumerate()
-        .map(|(idx, (name, database, table, column))| {
-            let decl_type = decl_types.get(idx).cloned().flatten();
-            let scope = TransientRootScope::enter();
-            // Slot order matches COLUMN_KEYS. Each string is rooted before
-            // the next allocation, and the record is born after all five.
-            let values: Vec<TransientRootedNanbox> = [
-                Some(name.as_str()),
-                column.as_deref(),
-                table.as_deref(),
-                database.as_deref(),
-                decl_type.as_deref(),
-            ]
-            .into_iter()
-            .map(|value| {
-                scope.root_nanbox(bits(match value {
-                    // better-sqlite3 reports an absent origin as null, not
-                    // as undefined or an empty string.
-                    None => JsValue::NULL,
-                    Some(text) => JsValue::from_string_ptr(alloc_string(text).as_raw()),
-                }))
-            })
-            .collect();
-            let record = record_from_rooted(&scope, &shape, &values);
-            drop(scope);
-            // Nothing allocates between the inner scope's exit and this root.
-            records_scope.root_nanbox(bits(JsValue::from_object_ptr(record)))
+    unsafe {
+        require_statement_database_open(stmt_handle);
+        let Some((sql, db_handle, _, _)) = statement_snapshot(stmt_handle) else {
+            return js_array_alloc(0);
+        };
+        let metadata = perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| {
+            let conn = db.conn.lock().ok()?;
+            let prepared = conn.prepare(&sql).ok()?;
+            let decl_types: Vec<Option<String>> = prepared
+                .columns()
+                .map(|c| c.decl_type().map(str::to_string))
+                .collect();
+            let origins: Vec<(String, Option<String>, Option<String>, Option<String>)> = prepared
+                .columns_with_metadata()
+                .map(|c| {
+                    (
+                        c.name().to_string(),
+                        c.database_name().map(str::to_string),
+                        c.table_name().map(str::to_string),
+                        c.origin_name().map(str::to_string),
+                    )
+                })
+                .collect();
+            Some((decl_types, origins))
         })
-        .collect();
-    array_from_rooted(&records)
+        .flatten();
+        let Some((decl_types, origins)) = metadata else {
+            return js_array_alloc(0);
+        };
+
+        let shape = build_object_shape(&COLUMN_KEYS);
+        let records_scope = TransientRootScope::enter();
+        let records: Vec<TransientRootedNanbox> = origins
+            .iter()
+            .enumerate()
+            .map(|(idx, (name, database, table, column))| {
+                let decl_type = decl_types.get(idx).cloned().flatten();
+                let scope = TransientRootScope::enter();
+                // Slot order matches COLUMN_KEYS. Each string is rooted before
+                // the next allocation, and the record is born after all five.
+                let values: Vec<TransientRootedNanbox> = [
+                    Some(name.as_str()),
+                    column.as_deref(),
+                    table.as_deref(),
+                    database.as_deref(),
+                    decl_type.as_deref(),
+                ]
+                .into_iter()
+                .map(|value| {
+                    scope.root_nanbox(bits(match value {
+                        // better-sqlite3 reports an absent origin as null, not
+                        // as undefined or an empty string.
+                        None => JsValue::NULL,
+                        Some(text) => JsValue::from_string_ptr(alloc_string(text).as_raw()),
+                    }))
+                })
+                .collect();
+                let record = record_from_rooted(&scope, &shape, &values);
+                drop(scope);
+                // Nothing allocates between the inner scope's exit and this root.
+                records_scope.root_nanbox(bits(JsValue::from_object_ptr(record)))
+            })
+            .collect();
+        array_from_rooted(&records)
+    }
 }
 
 fn bits(value: JsValue) -> f64 {
@@ -437,20 +450,22 @@ unsafe fn record_from_rooted(
     (packed_keys, shape_id): &(Vec<u8>, u32),
     values: &[TransientRootedNanbox],
 ) -> *mut ObjectHeader {
-    let record = scope.root_addr(js_object_alloc_with_shape(
-        *shape_id,
-        values.len() as u32,
-        packed_keys.as_ptr(),
-        packed_keys.len() as u32,
-    ) as i64);
-    for (field, value) in values.iter().enumerate() {
-        js_object_set_field(
-            record.get() as *mut ObjectHeader,
-            field as u32,
-            JsValue::from_bits(value.get().to_bits()),
-        );
+    unsafe {
+        let record = scope.root_addr(js_object_alloc_with_shape(
+            *shape_id,
+            values.len() as u32,
+            packed_keys.as_ptr(),
+            packed_keys.len() as u32,
+        ) as i64);
+        for (field, value) in values.iter().enumerate() {
+            js_object_set_field(
+                record.get() as *mut ObjectHeader,
+                field as u32,
+                JsValue::from_bits(value.get().to_bits()),
+            );
+        }
+        record.get() as *mut ObjectHeader
     }
-    record.get() as *mut ObjectHeader
 }
 
 /// One result row as JS values, each rooted before the next conversion (a
@@ -468,11 +483,13 @@ fn rooted_row_values(
 /// An array of rooted values in order. Each push returns the array to use
 /// next and nothing else is held, so no earlier pointer outlives a push.
 unsafe fn array_from_rooted(values: &[TransientRootedNanbox]) -> *mut ArrayHeader {
-    values
-        .iter()
-        .fold(js_array_alloc(values.len() as u32), |arr, v| {
-            js_array_push(arr, JsValue::from_bits(v.get().to_bits()))
-        })
+    unsafe {
+        values
+            .iter()
+            .fold(js_array_alloc(values.len() as u32), |arr, v| {
+                js_array_push(arr, JsValue::from_bits(v.get().to_bits()))
+            })
+    }
 }
 
 /// One row as better-sqlite3 returns it: an array in raw mode, else a record
@@ -482,11 +499,13 @@ unsafe fn row_value(
     raw_or_shape: Option<&(Vec<u8>, u32)>,
     safe_ints: bool,
 ) -> JsValue {
-    let scope = TransientRootScope::enter();
-    let values = rooted_row_values(&scope, row, safe_ints);
-    match raw_or_shape {
-        None => JsValue::from_object_ptr(array_from_rooted(&values)),
-        Some(shape) => JsValue::from_object_ptr(record_from_rooted(&scope, shape, &values)),
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let values = rooted_row_values(&scope, row, safe_ints);
+        match raw_or_shape {
+            None => JsValue::from_object_ptr(array_from_rooted(&values)),
+            Some(shape) => JsValue::from_object_ptr(record_from_rooted(&scope, shape, &values)),
+        }
     }
 }
 
@@ -502,14 +521,14 @@ const COLUMN_KEYS: [&str; 5] = ["name", "column", "table", "database", "type"];
 
 /// Build better-sqlite3's `RunResult` — `{ changes, lastInsertRowid }`.
 unsafe fn run_result(changes: f64, last_id: i64) -> *mut ObjectHeader {
-    let result = unsafe {
-        perry_ffi::runtime_layouts::alloc_runtime_record(
+    unsafe {
+        let result = perry_ffi::runtime_layouts::alloc_runtime_record(
             perry_ffi::runtime_layouts::RECORD_F0_0::desc(),
-        )
-    };
-    js_object_set_field(result, 0, JsValue::from_number(changes));
-    js_object_set_field(result, 1, JsValue::from_number(last_id as f64));
-    result
+        );
+        js_object_set_field(result, 0, JsValue::from_number(changes));
+        js_object_set_field(result, 1, JsValue::from_number(last_id as f64));
+        result
+    }
 }
 
 /// `stmt.run(...params)` — run the statement and report
@@ -532,33 +551,35 @@ pub unsafe extern "C" fn js_sqlite_stmt_run(
     stmt_handle: Handle,
     params_arr: *const ArrayHeader,
 ) -> *mut ObjectHeader {
-    let sqlite_params = params_from_array(params_arr);
-    require_statement_database_open(stmt_handle);
-    let Some((sql, db_handle, _, _)) = statement_snapshot(stmt_handle) else {
-        return std::ptr::null_mut();
-    };
-    let result = perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| {
-        let conn = db.conn.lock().ok()?;
-        let params = sqlite_params.iter().map(|p| p.as_ref()).collect::<Vec<_>>();
-        let before = conn.total_changes();
-        let mut prepared = prepare_statement(&conn, &sql).ok()?;
-        if prepared.column_count() == 0 {
-            prepared.execute(params.as_slice()).ok()?;
-        } else {
-            let mut rows = prepared.query(params.as_slice()).ok()?;
-            // A step error must not be reported as a completed run: a
-            // `INSERT ... RETURNING` can fail after the row count moved.
-            while rows.next().ok()?.is_some() {}
-        }
-        Some((
-            conn.total_changes().saturating_sub(before),
-            conn.last_insert_rowid(),
-        ))
-    })
-    .flatten();
-    result
-        .map(|(changes, last_id)| run_result(changes as f64, last_id))
-        .unwrap_or(std::ptr::null_mut())
+    unsafe {
+        let sqlite_params = params_from_array(params_arr);
+        require_statement_database_open(stmt_handle);
+        let Some((sql, db_handle, _, _)) = statement_snapshot(stmt_handle) else {
+            return std::ptr::null_mut();
+        };
+        let result = perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| {
+            let conn = db.conn.lock().ok()?;
+            let params = sqlite_params.iter().map(|p| p.as_ref()).collect::<Vec<_>>();
+            let before = conn.total_changes();
+            let mut prepared = prepare_statement(&conn, &sql).ok()?;
+            if prepared.column_count() == 0 {
+                prepared.execute(params.as_slice()).ok()?;
+            } else {
+                let mut rows = prepared.query(params.as_slice()).ok()?;
+                // A step error must not be reported as a completed run: a
+                // `INSERT ... RETURNING` can fail after the row count moved.
+                while rows.next().ok()?.is_some() {}
+            }
+            Some((
+                conn.total_changes().saturating_sub(before),
+                conn.last_insert_rowid(),
+            ))
+        })
+        .flatten();
+        result
+            .map(|(changes, last_id)| run_result(changes as f64, last_id))
+            .unwrap_or(std::ptr::null_mut())
+    }
 }
 
 fn query_owned_rows(
@@ -614,17 +635,20 @@ pub unsafe extern "C" fn js_sqlite_stmt_get(
     stmt_handle: Handle,
     params_arr: *const ArrayHeader,
 ) -> f64 {
-    let sqlite_params = params_from_array(params_arr);
-    require_statement_database_open(stmt_handle);
-    if let Some((names, rows, raw, safe_ints)) = query_owned_rows(stmt_handle, &sqlite_params, true)
-    {
-        if let Some(row) = rows.first() {
-            let refs = names.iter().map(String::as_str).collect::<Vec<_>>();
-            let shape = (!raw).then(|| build_object_shape(&refs));
-            return bits(row_value(row, shape.as_ref(), safe_ints));
+    unsafe {
+        let sqlite_params = params_from_array(params_arr);
+        require_statement_database_open(stmt_handle);
+        if let Some((names, rows, raw, safe_ints)) =
+            query_owned_rows(stmt_handle, &sqlite_params, true)
+        {
+            if let Some(row) = rows.first() {
+                let refs = names.iter().map(String::as_str).collect::<Vec<_>>();
+                let shape = (!raw).then(|| build_object_shape(&refs));
+                return bits(row_value(row, shape.as_ref(), safe_ints));
+            }
         }
+        f64::from_bits(JsValue::UNDEFINED.bits())
     }
-    f64::from_bits(JsValue::UNDEFINED.bits())
 }
 
 /// `stmt.all(...params)` — return every row as an array of
@@ -638,20 +662,22 @@ pub unsafe extern "C" fn js_sqlite_stmt_all(
     stmt_handle: Handle,
     params_arr: *const ArrayHeader,
 ) -> *mut ArrayHeader {
-    let sqlite_params = params_from_array(params_arr);
-    require_statement_database_open(stmt_handle);
-    let scope = TransientRootScope::enter();
-    let mut built = Vec::new();
-    if let Some((names, rows, raw, safe_ints)) =
-        query_owned_rows(stmt_handle, &sqlite_params, false)
-    {
-        let refs = names.iter().map(String::as_str).collect::<Vec<_>>();
-        let shape = (!raw).then(|| build_object_shape(&refs));
-        for row in &rows {
-            built.push(scope.root_nanbox(bits(row_value(row, shape.as_ref(), safe_ints))));
+    unsafe {
+        let sqlite_params = params_from_array(params_arr);
+        require_statement_database_open(stmt_handle);
+        let scope = TransientRootScope::enter();
+        let mut built = Vec::new();
+        if let Some((names, rows, raw, safe_ints)) =
+            query_owned_rows(stmt_handle, &sqlite_params, false)
+        {
+            let refs = names.iter().map(String::as_str).collect::<Vec<_>>();
+            let shape = (!raw).then(|| build_object_shape(&refs));
+            for row in &rows {
+                built.push(scope.root_nanbox(bits(row_value(row, shape.as_ref(), safe_ints))));
+            }
         }
+        array_from_rooted(&built)
     }
-    array_from_rooted(&built)
 }
 
 /// `db.pragma(name, value?)` — execute a `PRAGMA` and return the
@@ -666,29 +692,31 @@ pub unsafe extern "C" fn js_sqlite_pragma(
     pragma_ptr: *const StringHeader,
     value_ptr: *const StringHeader,
 ) -> *mut StringHeader {
-    let Some(pragma) = read_str(pragma_ptr) else {
-        return std::ptr::null_mut();
-    };
-    require_database_open(db_handle);
-    let value = read_str(value_ptr);
-
-    let text = perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| {
-        let conn = db.conn.lock().ok()?;
-        let sql = match value {
-            Some(v) => format!("PRAGMA {} = {}", pragma, v),
-            None => format!("PRAGMA {}", pragma),
+    unsafe {
+        let Some(pragma) = read_str(pragma_ptr) else {
+            return std::ptr::null_mut();
         };
-        let mut stmt = conn.prepare(&sql).ok()?;
-        let mut rows = stmt.query([]).ok()?;
-        let row = rows.next().ok()??;
-        row.get::<_, String>(0)
-            .ok()
-            .or_else(|| row.get::<_, i64>(0).ok().map(|n| n.to_string()))
-            .or_else(|| row.get::<_, f64>(0).ok().map(|n| n.to_string()))
-    })
-    .flatten();
-    text.map(|s| alloc_string(&s).as_raw())
-        .unwrap_or(std::ptr::null_mut())
+        require_database_open(db_handle);
+        let value = read_str(value_ptr);
+
+        let text = perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| {
+            let conn = db.conn.lock().ok()?;
+            let sql = match value {
+                Some(v) => format!("PRAGMA {} = {}", pragma, v),
+                None => format!("PRAGMA {}", pragma),
+            };
+            let mut stmt = conn.prepare(&sql).ok()?;
+            let mut rows = stmt.query([]).ok()?;
+            let row = rows.next().ok()??;
+            row.get::<_, String>(0)
+                .ok()
+                .or_else(|| row.get::<_, i64>(0).ok().map(|n| n.to_string()))
+                .or_else(|| row.get::<_, f64>(0).ok().map(|n| n.to_string()))
+        })
+        .flatten();
+        text.map(|s| alloc_string(&s).as_raw())
+            .unwrap_or(std::ptr::null_mut())
+    }
 }
 
 #[unsafe(no_mangle)]

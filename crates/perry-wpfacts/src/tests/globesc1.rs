@@ -2,7 +2,6 @@
 //! (`g["globalThis"] = globalThis`, web/src/browser.ts:229) hands to
 //! unknown code. Each case runs with and without the self store; the
 //! test asserts that none escapes (R-GLOBAL-SELF).
-use super::*;
 
 fn escaped(src: &str) -> (Vec<String>, bool) {
     let ast = Box::leak(Box::new(

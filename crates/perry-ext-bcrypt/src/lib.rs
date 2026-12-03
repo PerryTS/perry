@@ -14,6 +14,7 @@
 //!
 //! The bundled stdlib build re-exports this crate (`perry-stdlib/src/bcrypt.rs`),
 //! so both link modes share one provider per symbol.
+#![deny(unsafe_op_in_unsafe_fn)]
 
 use perry_ffi::{
     alloc_string, pool, read_string, JsPromise, JsString, JsValue, Promise, StringHeader,
@@ -44,28 +45,30 @@ pub unsafe extern "C" fn js_bcrypt_hash(
     password_ptr: *const StringHeader,
     salt_or_rounds: i64,
 ) -> *mut Promise {
-    let promise = JsPromise::new();
-    let raw = promise.as_raw();
+    unsafe {
+        let promise = JsPromise::new();
+        let raw = promise.as_raw();
 
-    let password_handle = JsString::from_raw(password_ptr as *mut StringHeader);
-    let Some(password) = read_string(password_handle).map(String::from) else {
-        promise.reject_string("Password is null or invalid UTF-8");
-        return raw;
-    };
+        let password_handle = JsString::from_raw(password_ptr as *mut StringHeader);
+        let Some(password) = read_string(password_handle).map(String::from) else {
+            promise.reject_string("Password is null or invalid UTF-8");
+            return raw;
+        };
 
-    let Some(salt_or_rounds) = SaltOrRounds::read(salt_or_rounds) else {
-        promise.reject_string("data and salt arguments required");
-        return raw;
-    };
-    pool::submit_or_run_inline(
-        move || {
-            salt_or_rounds
-                .hash(&password)
-                .ok_or_else(|| "Invalid salt".to_string())
-        },
-        move |outcome| settle_string(promise, outcome, "bcrypt.hash"),
-    );
-    raw
+        let Some(salt_or_rounds) = SaltOrRounds::read(salt_or_rounds) else {
+            promise.reject_string("data and salt arguments required");
+            return raw;
+        };
+        pool::submit_or_run_inline(
+            move || {
+                salt_or_rounds
+                    .hash(&password)
+                    .ok_or_else(|| "Invalid salt".to_string())
+            },
+            move |outcome| settle_string(promise, outcome, "bcrypt.hash"),
+        );
+        raw
+    }
 }
 
 /// `bcrypt.compare(password, hash) -> Promise<boolean>`.
@@ -78,30 +81,34 @@ pub unsafe extern "C" fn js_bcrypt_compare(
     password_ptr: *const StringHeader,
     hash_ptr: *const StringHeader,
 ) -> *mut Promise {
-    let promise = JsPromise::new();
-    let raw = promise.as_raw();
+    unsafe {
+        let promise = JsPromise::new();
+        let raw = promise.as_raw();
 
-    let password_handle = JsString::from_raw(password_ptr as *mut StringHeader);
-    let Some(password) = read_string(password_handle).map(String::from) else {
-        promise.reject_string("Password is null or invalid UTF-8");
-        return raw;
-    };
-    let hash_handle = JsString::from_raw(hash_ptr as *mut StringHeader);
-    let Some(hash) = read_string(hash_handle).map(String::from) else {
-        promise.reject_string("Hash is null or invalid UTF-8");
-        return raw;
-    };
+        let password_handle = JsString::from_raw(password_ptr as *mut StringHeader);
+        let Some(password) = read_string(password_handle).map(String::from) else {
+            promise.reject_string("Password is null or invalid UTF-8");
+            return raw;
+        };
+        let hash_handle = JsString::from_raw(hash_ptr as *mut StringHeader);
+        let Some(hash) = read_string(hash_handle).map(String::from) else {
+            promise.reject_string("Hash is null or invalid UTF-8");
+            return raw;
+        };
 
-    pool::submit_or_run_inline(
-        move || bcrypt::verify(&password, &hash).map_err(|e| format!("Bcrypt verify error: {}", e)),
-        move |outcome| match outcome {
-            pool::Outcome::Done(Ok(matches)) => promise.resolve_bool(matches),
-            pool::Outcome::Done(Err(message)) => promise.reject_string(&message),
-            pool::Outcome::Cancelled => promise.reject_string("bcrypt.compare was cancelled"),
-            pool::Outcome::Failed => promise.reject_string("bcrypt.compare failed"),
-        },
-    );
-    raw
+        pool::submit_or_run_inline(
+            move || {
+                bcrypt::verify(&password, &hash).map_err(|e| format!("Bcrypt verify error: {}", e))
+            },
+            move |outcome| match outcome {
+                pool::Outcome::Done(Ok(matches)) => promise.resolve_bool(matches),
+                pool::Outcome::Done(Err(message)) => promise.reject_string(&message),
+                pool::Outcome::Cancelled => promise.reject_string("bcrypt.compare was cancelled"),
+                pool::Outcome::Failed => promise.reject_string("bcrypt.compare failed"),
+            },
+        );
+        raw
+    }
 }
 
 /// The cost a `rounds` argument names, as node's `genSaltSync` normalizes it:
@@ -207,13 +214,15 @@ pub unsafe extern "C" fn js_bcrypt_hash_sync(
     password_ptr: *const StringHeader,
     salt_or_rounds: i64,
 ) -> *mut StringHeader {
-    let handle = JsString::from_raw(password_ptr as *mut StringHeader);
-    let Some(password) = read_string(handle) else {
-        return std::ptr::null_mut();
-    };
-    match SaltOrRounds::read(salt_or_rounds).and_then(|arg| arg.hash(password)) {
-        Some(hash) => alloc_string(&hash).as_raw(),
-        None => std::ptr::null_mut(),
+    unsafe {
+        let handle = JsString::from_raw(password_ptr as *mut StringHeader);
+        let Some(password) = read_string(handle) else {
+            return std::ptr::null_mut();
+        };
+        match SaltOrRounds::read(salt_or_rounds).and_then(|arg| arg.hash(password)) {
+            Some(hash) => alloc_string(&hash).as_raw(),
+            None => std::ptr::null_mut(),
+        }
     }
 }
 
@@ -228,11 +237,13 @@ pub unsafe extern "C" fn js_bcrypt_compare_sync(
     password_ptr: *const StringHeader,
     hash_ptr: *const StringHeader,
 ) -> f64 {
-    let pw_handle = JsString::from_raw(password_ptr as *mut StringHeader);
-    let hash_handle = JsString::from_raw(hash_ptr as *mut StringHeader);
-    let matches = match (read_string(pw_handle), read_string(hash_handle)) {
-        (Some(password), Some(hash)) => bcrypt::verify(password, hash).unwrap_or(false),
-        _ => false,
-    };
-    f64::from_bits(JsValue::from_bool(matches).bits())
+    unsafe {
+        let pw_handle = JsString::from_raw(password_ptr as *mut StringHeader);
+        let hash_handle = JsString::from_raw(hash_ptr as *mut StringHeader);
+        let matches = match (read_string(pw_handle), read_string(hash_handle)) {
+            (Some(password), Some(hash)) => bcrypt::verify(password, hash).unwrap_or(false),
+            _ => false,
+        };
+        f64::from_bits(JsValue::from_bool(matches).bits())
+    }
 }

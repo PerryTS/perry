@@ -150,6 +150,8 @@ pub mod color_parse;
 #[cfg(perry_contract_checks)]
 pub(crate) mod contracts;
 pub mod date;
+#[cfg(feature = "native-host-objects")]
+pub mod host_timezone;
 #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 pub mod dgram;
 #[cfg(not(target_arch = "wasm32"))]
@@ -171,6 +173,9 @@ pub mod eh;
 pub(crate) mod eh_lsda;
 #[cfg(not(windows))]
 pub(crate) mod eh_walker;
+/// Mach-O `__unwind_info` searched in place (the walker's Apple index).
+#[cfg(not(windows))]
+pub(crate) mod eh_unwind_info;
 pub mod embedded;
 pub mod entry_contracts;
 pub mod error;
@@ -200,6 +205,10 @@ pub mod module_require;
 pub mod native_abi;
 pub mod native_arena;
 pub mod native_handle;
+#[cfg(feature = "native-host-wasm")]
+pub(crate) mod native_wasm_v2;
+#[cfg(all(test, feature = "native-host-wasm"))]
+extern crate perry_wasm_host_native;
 pub mod native_payload;
 pub mod native_payload_abi;
 pub mod native_payload_buffer;
@@ -244,6 +253,8 @@ pub mod dyn_eval;
 pub use node_submodules::{
     js_zlib_resolve_level, js_zlib_validate_buffer_arg, js_zlib_validate_options,
 };
+#[cfg(feature = "external-gc")]
+pub mod frontend_module;
 pub mod object;
 pub mod os;
 pub mod path;
@@ -576,8 +587,7 @@ pub(crate) mod stdlib_pump {
         fn drop(&mut self) {
             // A landing pad may already have popped this level (its frame was
             // abandoned and a later system-unwinder cleanup runs this drop):
-            // then it must not pop an enclosing level a second time. This
-            // mirrors CallMethodDepthGuard.
+            // then it must not pop an enclosing level a second time.
             let popped = PUMP_DEPTH.with(|depth| {
                 let mut depth = depth.borrow_mut();
                 let popped = depth.len() > self.depth_before;
@@ -1474,4 +1484,8 @@ mod interp_proto_guard;
 mod family_never;
 pub mod snap_census;
 
+#[cfg_attr(
+    not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")),
+    allow(unused_imports)
+)]
 mod snap_image;

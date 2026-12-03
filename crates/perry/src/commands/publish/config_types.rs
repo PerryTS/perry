@@ -3,7 +3,6 @@ use super::*;
 // --- Config types matching perry.toml ---
 
 // #854: deserialized perry.toml table; not every key is read on every path.
-#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 pub(super) struct PerryToml {
     pub(super) project: Option<ProjectConfig>,
@@ -30,7 +29,6 @@ pub(super) struct PerryToml {
 /// project-relative path to the vendored optional-framework search dir
 /// (e.g. the GoogleSignIn SDK); publish must force it into the upload
 /// tarball so the worker can link the real SDK. See issue #1303.
-#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 pub(super) struct GoogleAuthConfig {
     pub(super) framework_dir: Option<String>,
@@ -54,7 +52,6 @@ pub(super) struct ProjectConfig {
 }
 
 // #854: deserialized [app] table; not every key is read.
-#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 pub(super) struct AppConfig {
     pub(super) name: Option<String>,
@@ -72,7 +69,6 @@ pub(super) struct IconsConfig {
 }
 
 // #854: deserialized [macos] table; not every key is read.
-#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 pub(super) struct MacosConfig {
     pub(super) bundle_id: Option<String>,

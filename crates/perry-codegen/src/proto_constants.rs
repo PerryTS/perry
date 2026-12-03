@@ -90,25 +90,7 @@ pub fn program_shadow_writes_key() -> String {
         .unwrap_or_default()
 }
 
-#[cfg(test)]
-thread_local! {
-    static TEST_SHADOW_WRITES: std::cell::RefCell<Option<std::sync::Arc<ShadowWritesMap>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-#[cfg(test)]
-pub(crate) fn with_test_shadow_writes<R>(writes: ShadowWritesMap, f: impl FnOnce() -> R) -> R {
-    let was = TEST_SHADOW_WRITES.with(|c| c.replace(Some(std::sync::Arc::new(writes))));
-    let out = f();
-    TEST_SHADOW_WRITES.with(|c| *c.borrow_mut() = was);
-    out
-}
-
 fn shadow_writes() -> Option<std::sync::Arc<ShadowWritesMap>> {
-    #[cfg(test)]
-    if let Some(w) = TEST_SHADOW_WRITES.with(|c| c.borrow().clone()) {
-        return Some(w);
-    }
     PROGRAM_SHADOW_WRITES.read().unwrap().as_ref().map(|(w, _)| w.clone())
 }
 

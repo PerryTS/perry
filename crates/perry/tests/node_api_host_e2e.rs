@@ -12,6 +12,18 @@
 mod addon_imports;
 
 use object::Object;
+
+/// Names of the exports made by name; ordinal-only exports are skipped.
+fn named_exports(file: &object::File<'_>, context: &str) -> Vec<Vec<u8>> {
+    file.exports()
+        .expect(context)
+        .map(|export| export.expect(context))
+        .filter_map(|export| match export.name() {
+            object::NameOrOrdinal::Name(name) => Some(name.to_vec()),
+            object::NameOrOrdinal::Ordinal(_) => None,
+        })
+        .collect()
+}
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -332,12 +344,10 @@ console.log("node-api-cache", direct.exports === addon)
 
     let host_bytes = std::fs::read(&executable).expect("read host executable");
     let host = object::File::parse(&*host_bytes).expect("parse host executable");
-    let exported = host
-        .exports()
-        .expect("read host exports")
+    let exported = named_exports(&host, "read host exports")
         .into_iter()
         .map(|export| {
-            String::from_utf8_lossy(export.name())
+            String::from_utf8_lossy(&export)
                 .trim_start_matches('_')
                 .to_string()
         })
@@ -377,16 +387,14 @@ module.exports = addon
     );
     let control_bytes = std::fs::read(&control_executable).expect("read no-addon control");
     let control = object::File::parse(&*control_bytes).expect("parse no-addon control");
-    let control_node_exports = control
-        .exports()
-        .expect("read no-addon exports")
+    let control_node_exports = named_exports(&control, "read no-addon exports")
         .into_iter()
         .filter(|export| {
-            let name = String::from_utf8_lossy(export.name());
+            let name = String::from_utf8_lossy(&export);
             let name = name.trim_start_matches('_');
             name.starts_with("napi_") || name.starts_with("node_api_")
         })
-        .map(|export| String::from_utf8_lossy(export.name()).to_string())
+        .map(|export| String::from_utf8_lossy(&export).to_string())
         .collect::<Vec<_>>();
     assert!(
         control_node_exports.is_empty(),
@@ -512,7 +520,9 @@ module.exports = addon
     );
     #[cfg(windows)]
     for import in addon.imports().expect("read PE import libraries") {
-        if String::from_utf8_lossy(import.name()).starts_with("napi_") {
+        let import = import.expect("read PE import");
+        if matches!(import.name(), object::NameOrOrdinal::Name(name) if name.starts_with(b"napi_"))
+        {
             assert_eq!(
                 String::from_utf8_lossy(import.library()).to_ascii_lowercase(),
                 "app.exe",
@@ -1018,12 +1028,10 @@ fn open_addon_reaches_function_and_builtin_modules() {
     // its whole inventory.
     let host_bytes = std::fs::read(&executable).expect("read open addon host");
     let host = object::File::parse(&*host_bytes).expect("parse open addon host");
-    let exported = host
-        .exports()
-        .expect("read open addon host exports")
+    let exported = named_exports(&host, "read open addon host exports")
         .into_iter()
         .map(|export| {
-            String::from_utf8_lossy(export.name())
+            String::from_utf8_lossy(&export)
                 .trim_start_matches('_')
                 .to_string()
         })
@@ -1744,11 +1752,9 @@ watcher.writeSnapshot(root, snapshot, {{ backend: "brute-force" }}).then(() => {
     );
     let executable_bytes = std::fs::read(&executable).expect("read watcher facade executable");
     let object = object::File::parse(&*executable_bytes).expect("parse watcher facade executable");
-    let leaked_node_api = object
-        .exports()
-        .expect("read watcher facade exports")
+    let leaked_node_api = named_exports(&object, "read watcher facade exports")
         .into_iter()
-        .map(|export| String::from_utf8_lossy(export.name()).to_string())
+        .map(|export| String::from_utf8_lossy(&export).to_string())
         .filter(|name| {
             let name = name.trim_start_matches('_');
             name.starts_with("napi_") || name.starts_with("node_api_")

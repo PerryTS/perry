@@ -41,3 +41,18 @@ pub(super) fn namespace_local_function_wrapper_symbol(
         perry_codegen::user_function_symbol(module_name, function_name)
     )
 }
+
+#[cfg(test)]
+mod namespace_local_function_symbol_tests {
+    use super::namespace_local_function_wrapper_symbol;
+
+    #[test]
+    fn uses_injective_function_component_for_dynamic_namespace_entries() {
+        let dollar = namespace_local_function_wrapper_symbol("chunk.js", "$a");
+        let underscore = namespace_local_function_wrapper_symbol("chunk.js", "_a");
+
+        assert_eq!(dollar, "__perry_wrap_perry_fn_chunk_js__.u24a");
+        assert_eq!(underscore, "__perry_wrap_perry_fn_chunk_js___a");
+        assert_ne!(dollar, underscore);
+    }
+}

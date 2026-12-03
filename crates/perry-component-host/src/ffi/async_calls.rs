@@ -209,52 +209,54 @@ pub unsafe extern "C" fn perry_component_host_call_async_start(
     agent: u64,
     out: *mut Buffer,
 ) -> i32 {
-    if !out.is_null() {
-        *out = Buffer::default();
-    }
-    let result = (|| -> Result<i32> {
-        let interface = std::str::from_utf8(bytes(interface, interface_len)?)?.to_owned();
-        let function = std::str::from_utf8(bytes(function, function_len)?)?.to_owned();
-        let args: Vec<serde_json::Value> = serde_json::from_slice(bytes(args, args_len)?)?;
-        let wake = wake.context("async call requires a native wake callback")?;
-        let bridge = bridge(handle)?;
-        bridge.entered(context, cleanup_context, || {
-            ensure!(
-                bridge.driver.is_none(),
-                "operation requires a legacy component handle"
-            );
-            ensure!(
-                (&*bridge.pending.get()).is_none(),
-                "component has a pending async call"
-            );
-            let original = &mut *bridge.host.get();
-            ensure!(original.live.is_some(), "component is disposed");
-            let mut host = Host {
-                engine: original.engine.clone(),
-                live: original.live.take(),
-                dispatcher: original.dispatcher.clone(),
-            };
-            let current = bridge.context.clone();
-            let cleanup = bridge.cleanup_context.clone();
-            *bridge.pending.get() = Some(PendingCall {
-                http: false,
-                future: Box::pin(async move {
-                    let result = host
-                        .call_async_with_retirement(&interface, &function, &args, move || {
-                            current.store(cleanup.load(Ordering::Acquire), Ordering::Release);
-                        })
-                        .await;
-                    (host, result)
-                }),
-            });
-            // A stored future has always been polled: cancellation then takes
-            // the hard Store-retirement path rather than normal guest disposal.
-            poll_call(bridge, wake, agent, out)
-        })
-    })();
-    match result {
-        Ok(status) => status,
-        Err(error) => respond(out, Err(error)),
+    unsafe {
+        if !out.is_null() {
+            *out = Buffer::default();
+        }
+        let result = (|| -> Result<i32> {
+            let interface = std::str::from_utf8(bytes(interface, interface_len)?)?.to_owned();
+            let function = std::str::from_utf8(bytes(function, function_len)?)?.to_owned();
+            let args: Vec<serde_json::Value> = serde_json::from_slice(bytes(args, args_len)?)?;
+            let wake = wake.context("async call requires a native wake callback")?;
+            let bridge = bridge(handle)?;
+            bridge.entered(context, cleanup_context, || {
+                ensure!(
+                    bridge.driver.is_none(),
+                    "operation requires a legacy component handle"
+                );
+                ensure!(
+                    (&*bridge.pending.get()).is_none(),
+                    "component has a pending async call"
+                );
+                let original = &mut *bridge.host.get();
+                ensure!(original.live.is_some(), "component is disposed");
+                let mut host = Host {
+                    engine: original.engine.clone(),
+                    live: original.live.take(),
+                    dispatcher: original.dispatcher.clone(),
+                };
+                let current = bridge.context.clone();
+                let cleanup = bridge.cleanup_context.clone();
+                *bridge.pending.get() = Some(PendingCall {
+                    http: false,
+                    future: Box::pin(async move {
+                        let result = host
+                            .call_async_with_retirement(&interface, &function, &args, move || {
+                                current.store(cleanup.load(Ordering::Acquire), Ordering::Release);
+                            })
+                            .await;
+                        (host, result)
+                    }),
+                });
+                // A stored future has always been polled: cancellation then takes
+                // the hard Store-retirement path rather than normal guest disposal.
+                poll_call(bridge, wake, agent, out)
+            })
+        })();
+        match result {
+            Ok(status) => status,
+            Err(error) => respond(out, Err(error)),
+        }
     }
 }
 /// Resume one pending call under fresh callback frames, without blocking.
@@ -269,19 +271,21 @@ pub unsafe extern "C" fn perry_component_host_call_async_poll(
     agent: u64,
     out: *mut Buffer,
 ) -> i32 {
-    if !out.is_null() {
-        *out = Buffer::default();
-    }
-    let result = (|| -> Result<i32> {
-        let bridge = bridge(handle)?;
-        let wake = wake.context("async call requires a native wake callback")?;
-        bridge.entered(context, cleanup_context, || {
-            poll_call(bridge, wake, agent, out)
-        })
-    })();
-    match result {
-        Ok(status) => status,
-        Err(error) => respond(out, Err(error)),
+    unsafe {
+        if !out.is_null() {
+            *out = Buffer::default();
+        }
+        let result = (|| -> Result<i32> {
+            let bridge = bridge(handle)?;
+            let wake = wake.context("async call requires a native wake callback")?;
+            bridge.entered(context, cleanup_context, || {
+                poll_call(bridge, wake, agent, out)
+            })
+        })();
+        match result {
+            Ok(status) => status,
+            Err(error) => respond(out, Err(error)),
+        }
     }
 }
 /// Deliver an owned JSON import result; this never executes guest or JS code.
@@ -297,37 +301,41 @@ pub unsafe extern "C" fn perry_component_host_async_import_resolve(
     value_len: usize,
     out: *mut Buffer,
 ) -> i32 {
-    respond(
-        out,
-        (|| -> Result<Vec<u8>> {
-            let bridge = bridge(handle)?;
-            ensure!(
-                !bridge.busy.get(),
-                "async import resolution cannot re-enter a component poll"
-            );
-            let value = bytes(value, value_len)?;
-            let result = if success {
-                Ok(Some(serde_json::from_slice(value)?))
-            } else {
-                Err(anyhow::anyhow!(
-                    "JavaScript async component import rejected: {}",
-                    String::from_utf8_lossy(value)
-                ))
-            };
-            let send = bridge
-                .async_replies
-                .entries
-                .lock()
-                .unwrap()
-                .remove(&request)
-                .context("async import is cancelled, complete, or belongs to another component")?;
-            if !success {
-                bridge.async_replies.failed(send.origin);
-            }
-            send.send
-                .send(result)
-                .map_err(|_| anyhow::anyhow!("async import was cancelled"))?;
-            Ok(Vec::new())
-        })(),
-    )
+    unsafe {
+        respond(
+            out,
+            (|| -> Result<Vec<u8>> {
+                let bridge = bridge(handle)?;
+                ensure!(
+                    !bridge.busy.get(),
+                    "async import resolution cannot re-enter a component poll"
+                );
+                let value = bytes(value, value_len)?;
+                let result = if success {
+                    Ok(Some(serde_json::from_slice(value)?))
+                } else {
+                    Err(anyhow::anyhow!(
+                        "JavaScript async component import rejected: {}",
+                        String::from_utf8_lossy(value)
+                    ))
+                };
+                let send = bridge
+                    .async_replies
+                    .entries
+                    .lock()
+                    .unwrap()
+                    .remove(&request)
+                    .context(
+                        "async import is cancelled, complete, or belongs to another component",
+                    )?;
+                if !success {
+                    bridge.async_replies.failed(send.origin);
+                }
+                send.send
+                    .send(result)
+                    .map_err(|_| anyhow::anyhow!("async import was cancelled"))?;
+                Ok(Vec::new())
+            })(),
+        )
+    }
 }

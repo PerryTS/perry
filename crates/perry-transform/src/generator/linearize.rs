@@ -832,7 +832,7 @@ pub fn linearize_body(
                     },
                 });
                 // Resumed value (the settled await result) arrives via __sent.
-                current.push(Stmt::Let {
+                current.push(Stmt::Let { lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id: *id,
                     init: Some(Expr::LocalGet(sent_id)),
@@ -1012,7 +1012,7 @@ pub fn linearize_body(
                 if super::hoist_yields::expr_contains_yield(condition) =>
             {
                 let t = alloc_local(next_local_id);
-                let mut prefix = vec![Stmt::Let {
+                let mut prefix = vec![Stmt::Let { lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id: t,
                     name: format!("__loop_cond_yield_{}", t),
@@ -1119,7 +1119,7 @@ pub fn linearize_body(
                 let mut new_body = Vec::with_capacity(body.len() + 3);
                 if cond_yields {
                     let t = alloc_local(next_local_id);
-                    let mut prefix = vec![Stmt::Let {
+                    let mut prefix = vec![Stmt::Let { lexical: false,
                         byte_offset: 0, /*HPOS*/
                         id: t,
                         name: format!("__loop_cond_yield_{}", t),
@@ -1858,7 +1858,7 @@ pub fn linearize_body(
 
                 // The iterator's final `value` (read once by `emit_yield_star_loop`
                 // as spec `IteratorValue`) becomes the value of `yield* expr`.
-                current.push(Stmt::Let {
+                current.push(Stmt::Let { lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id: *id,
                     init: Some(Expr::LocalGet(del_value_id)),
@@ -1899,7 +1899,7 @@ pub fn linearize_body(
                     },
                 });
                 // Assign __sent (the value from next(val)) to the target local
-                current.push(Stmt::Let {
+                current.push(Stmt::Let { lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id: *id,
                     init: Some(Expr::LocalGet(sent_id)),

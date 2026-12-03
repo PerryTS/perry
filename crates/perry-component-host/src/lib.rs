@@ -1,5 +1,6 @@
 //! Optional native Component Model engine. A host owns its Store, resource
 //! handles and limits. No Perry heap pointer crosses this crate boundary.
+#![deny(unsafe_op_in_unsafe_fn)]
 mod async_values;
 mod asynchronous;
 mod driver;

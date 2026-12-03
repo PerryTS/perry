@@ -50,7 +50,7 @@ pub(crate) fn sink_from_env(name: &str) -> Option<Sink> {
 /// `HOT_DIAG_KNOBS` in the compiler's `optimized_libs/freshness.rs` (pinned by
 /// `hot_diag_knobs_match_the_runtime`).
 // Read only by the feature-off startup check below.
-#[cfg_attr(perry_hot_diag, allow(dead_code))]
+#[cfg(not(perry_hot_diag))]
 pub(crate) const HOT_DIAG_KNOBS: &[&str] = &[
     "PERRY_REGEX_DIAG",
     "PERRY_ENUM_DIAG",

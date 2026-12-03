@@ -535,6 +535,28 @@ pub extern "C" fn js_node_http_im_raw_body(handle: i64) -> f64 {
     }
 }
 
+/// The body reader perry-ext-http registers with the runtime
+/// (`js_register_http_incoming_body_reader`) for fetch's `new Request(url,
+/// { body: req })`: a server request's buffered body as a Buffer, or
+/// `undefined` for any other value. The body stays buffered for the request's
+/// own readers.
+pub(crate) unsafe extern "C" fn incoming_body_reader(value: f64) -> f64 {
+    let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
+    if !JsValue::from_bits(value.to_bits()).is_pointer() {
+        return undefined;
+    }
+    let handle = (value.to_bits() & crate::server::types::PTR_MASK) as i64;
+    let Some(im) = message(handle) else {
+        return undefined;
+    };
+    let buf = alloc_buffer(&im.body_bytes);
+    if buf.is_null() {
+        undefined
+    } else {
+        f64::from_bits(perry_ffi::JsValue::from_object_ptr(buf as usize as *mut u8).bits())
+    }
+}
+
 /// `req.signal` — lazily-created AbortSignal for the request lifetime.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_signal(handle: i64) -> f64 {
@@ -692,46 +714,48 @@ pub extern "C" fn js_node_http_im_destroy(handle: i64) {
 /// `dest` and `options` are NaN-boxed JS values; `handle` names a live
 /// `IncomingMessage`.
 pub unsafe fn js_node_http_im_pipe(handle: i64, dest: f64, options: f64) -> f64 {
-    let scope = perry_ffi::TransientRootScope::enter();
-    let dest = scope.root_nanbox(dest);
-    let options = scope.root_nanbox(options);
-    let (body, encoding) = match message_mut(handle) {
-        Some(im) if !im.body_taken => {
-            im.body_taken = true;
-            im.data_emitted = true;
-            im.end_emitted = true;
-            im.complete = true;
-            (Some(im.body_bytes.clone()), im.encoding.clone())
+    unsafe {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let dest = scope.root_nanbox(dest);
+        let options = scope.root_nanbox(options);
+        let (body, encoding) = match message_mut(handle) {
+            Some(im) if !im.body_taken => {
+                im.body_taken = true;
+                im.data_emitted = true;
+                im.end_emitted = true;
+                im.complete = true;
+                (Some(im.body_bytes.clone()), im.encoding.clone())
+            }
+            _ => (None, None),
+        };
+        let end_dest = if JsValue::from_bits(options.get().to_bits()).is_pointer() {
+            unsafe extern "C" {
+                fn js_object_get_field_by_name(
+                    obj: *const perry_ffi::ObjectHeader,
+                    key: *const StringHeader,
+                ) -> JsValue;
+            }
+            let key = alloc_string("end");
+            let value = js_object_get_field_by_name(
+                (options.get().to_bits() & PTR_MASK) as *const perry_ffi::ObjectHeader,
+                key.as_raw(),
+            );
+            value.bits() != crate::server::types::TAG_FALSE
+        } else {
+            true
+        };
+        if let Some(body) = body {
+            if !body.is_empty() {
+                let chunk = crate::client_surface::body_chunk_value(&body, encoding.as_deref());
+                let chunk = scope.root_nanbox(chunk);
+                crate::client_events::forward_pipe_write_value(dest.get(), chunk.get());
+            }
+            if end_dest {
+                crate::client_events::forward_pipe_end(dest.get().to_bits());
+            }
         }
-        _ => (None, None),
-    };
-    let end_dest = if JsValue::from_bits(options.get().to_bits()).is_pointer() {
-        unsafe extern "C" {
-            fn js_object_get_field_by_name(
-                obj: *const perry_ffi::ObjectHeader,
-                key: *const StringHeader,
-            ) -> JsValue;
-        }
-        let key = alloc_string("end");
-        let value = js_object_get_field_by_name(
-            (options.get().to_bits() & PTR_MASK) as *const perry_ffi::ObjectHeader,
-            key.as_raw(),
-        );
-        value.bits() != crate::server::types::TAG_FALSE
-    } else {
-        true
-    };
-    if let Some(body) = body {
-        if !body.is_empty() {
-            let chunk = crate::client_surface::body_chunk_value(&body, encoding.as_deref());
-            let chunk = scope.root_nanbox(chunk);
-            crate::client_events::forward_pipe_write_value(dest.get(), chunk.get());
-        }
-        if end_dest {
-            crate::client_events::forward_pipe_end(dest.get().to_bits());
-        }
+        dest.get()
     }
-    dest.get()
 }
 
 /// `req.on(event, cb)` — register a listener. For `'data'` and `'end'`
@@ -745,159 +769,161 @@ pub unsafe extern "C" fn js_node_http_im_on(
     event_name_ptr: *const StringHeader,
     callback: i64,
 ) -> f64 {
-    if let Some(v) = crate::server::request_payload::call(
-        handle,
-        b"on",
-        &[
-            crate::server::request_payload::string_arg(event_name_ptr),
-            crate::server::request_payload::closure_arg(callback),
-        ],
-    ) {
-        return v;
-    }
-    let event = read_string_header(event_name_ptr as *mut _).unwrap_or_default();
-    let body_to_emit;
-    let encoding_to_emit;
-    let should_emit_end;
-    // `'end'` listeners registered before the body was delivered: they fire
-    // right after the `'data'` emit, as Node's flowing stream emits `'end'`
-    // only once the buffered chunks are consumed.
-    let mut deferred_end: Vec<i64> = Vec::new();
-    let mut schedule_readable = false;
-    {
-        let im = match message_mut(handle) {
-            Some(im) => im,
-            None => {
-                // Issue #1124 followup — the same `("http",
-                // "IncomingMessage", "on")` dispatch row services
-                // BOTH the server-side IncomingMessage (registered
-                // here in perry-ext-http) and the client-side
-                // IncomingMessage that `http.get(url, (res) => …)`'s
-                // callback receives from perry-ext-http. The
-                // codegen can't distinguish them at compile time
-                // (the HIR pre-scan tags the param as
-                // `("http", "IncomingMessage")` regardless of
-                // factory), so we cross-route here on a miss:
-                // forward to perry-ext-http's `js_http_on` which
-                // checks its own registry and registers the
-                // listener under the client-side `IncomingMessageHandle`.
-                // Without this, client `res.on('end', cb)` was a
-                // silent no-op and the `'end'` event never fired,
-                // even with the new Buffer-shaped data dispatch.
-                unsafe extern "C" {
-                    fn js_http_on(
-                        handle: i64,
-                        event_ptr: *const StringHeader,
-                        callback: i64,
-                    ) -> i64;
+    unsafe {
+        if let Some(v) = crate::server::request_payload::call(
+            handle,
+            b"on",
+            &[
+                crate::server::request_payload::string_arg(event_name_ptr),
+                crate::server::request_payload::closure_arg(callback),
+            ],
+        ) {
+            return v;
+        }
+        let event = read_string_header(event_name_ptr as *mut _).unwrap_or_default();
+        let body_to_emit;
+        let encoding_to_emit;
+        let should_emit_end;
+        // `'end'` listeners registered before the body was delivered: they fire
+        // right after the `'data'` emit, as Node's flowing stream emits `'end'`
+        // only once the buffered chunks are consumed.
+        let mut deferred_end: Vec<i64> = Vec::new();
+        let mut schedule_readable = false;
+        {
+            let im = match message_mut(handle) {
+                Some(im) => im,
+                None => {
+                    // Issue #1124 followup — the same `("http",
+                    // "IncomingMessage", "on")` dispatch row services
+                    // BOTH the server-side IncomingMessage (registered
+                    // here in perry-ext-http) and the client-side
+                    // IncomingMessage that `http.get(url, (res) => …)`'s
+                    // callback receives from perry-ext-http. The
+                    // codegen can't distinguish them at compile time
+                    // (the HIR pre-scan tags the param as
+                    // `("http", "IncomingMessage")` regardless of
+                    // factory), so we cross-route here on a miss:
+                    // forward to perry-ext-http's `js_http_on` which
+                    // checks its own registry and registers the
+                    // listener under the client-side `IncomingMessageHandle`.
+                    // Without this, client `res.on('end', cb)` was a
+                    // silent no-op and the `'end'` event never fired,
+                    // even with the new Buffer-shaped data dispatch.
+                    unsafe extern "C" {
+                        fn js_http_on(
+                            handle: i64,
+                            event_ptr: *const StringHeader,
+                            callback: i64,
+                        ) -> i64;
+                    }
+                    let _ = js_http_on(handle, event_name_ptr, callback);
+                    // Node's `.on()` returns the receiver — re-NaN-box
+                    // the handle so chained calls still work.
+                    return f64::from_bits(
+                        perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits(),
+                    );
                 }
-                let _ = js_http_on(handle, event_name_ptr, callback);
-                // Node's `.on()` returns the receiver — re-NaN-box
-                // the handle so chained calls still work.
+            };
+            if im.retired {
                 return f64::from_bits(
                     perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits(),
                 );
             }
-        };
-        if im.retired {
-            return f64::from_bits(
-                perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits(),
-            );
-        }
-        im.listeners
-            .entry(event.clone())
-            .or_default()
-            .push(callback);
+            im.listeners
+                .entry(event.clone())
+                .or_default()
+                .push(callback);
 
-        // Synchronous emit semantics for the Readable-stream surface.
-        match event.as_str() {
-            "data" if !im.paused && !im.data_emitted && !im.body_bytes.is_empty() => {
-                im.data_emitted = true;
-                body_to_emit = Some(im.body_bytes.clone());
-                encoding_to_emit = im.encoding.clone();
-                should_emit_end = false;
-                if !im.end_emitted {
-                    deferred_end = im.listeners.get("end").cloned().unwrap_or_default();
-                    if !deferred_end.is_empty() {
-                        im.end_emitted = true;
-                        im.complete = true;
+            // Synchronous emit semantics for the Readable-stream surface.
+            match event.as_str() {
+                "data" if !im.paused && !im.data_emitted && !im.body_bytes.is_empty() => {
+                    im.data_emitted = true;
+                    body_to_emit = Some(im.body_bytes.clone());
+                    encoding_to_emit = im.encoding.clone();
+                    should_emit_end = false;
+                    if !im.end_emitted {
+                        deferred_end = im.listeners.get("end").cloned().unwrap_or_default();
+                        if !deferred_end.is_empty() {
+                            im.end_emitted = true;
+                            im.complete = true;
+                        }
                     }
                 }
-            }
-            // Node fires `'end'` at every registered listener; the one-shot
-            // `!im.end_emitted` guard fired only the FIRST `req.on('end', …)`
-            // and silently dropped every later one (stored but never invoked).
-            // A single request stream routinely carries multiple `'end'`
-            // listeners — e.g. Next.js `getCloneableBody` (body-streams.js)
-            // attaches its body-drain `endPromise` resolver as a *second*
-            // `'end'` listener, so on routes that clone the request body that
-            // promise never resolved and the request hung. Fire the
-            // just-registered callback on every non-paused registration; the
-            // buffered request body is already complete when the handler runs,
-            // so each late listener observes `'end'` exactly once. `end_emitted`
-            // still latches so the bulk `resume()`/reaper emit paths (which gate
-            // on it) never double-fire an already-invoked listener.
-            // A body that is still waiting for its `'data'` listener holds
-            // `'end'` back (`req.once('end', …); req.on('data', …)`, the order
-            // effect's NodeStream.toArrayBuffer registers in): firing it here
-            // ran the end handler before any chunk and lost the body.
-            "end" if !im.paused && !im.data_emitted && !im.body_bytes.is_empty() => {
-                body_to_emit = None;
-                encoding_to_emit = None;
-                should_emit_end = false;
-            }
-            // Paused-mode consumption (`req.on('readable', () => { while
-            // (req.read() !== null) … })`, effect's NodeStream): Node emits
-            // 'readable' on a later turn, the listener drains `read()`, and
-            // 'end' follows once the body has been read. Registering it
-            // emitted nothing, so such a reader waited forever (an upload
-            // POST never got its response).
-            "readable" if !im.end_emitted => {
-                if !im.readable_scheduled {
-                    im.readable_scheduled = true;
-                    schedule_readable = true;
+                // Node fires `'end'` at every registered listener; the one-shot
+                // `!im.end_emitted` guard fired only the FIRST `req.on('end', …)`
+                // and silently dropped every later one (stored but never invoked).
+                // A single request stream routinely carries multiple `'end'`
+                // listeners — e.g. Next.js `getCloneableBody` (body-streams.js)
+                // attaches its body-drain `endPromise` resolver as a *second*
+                // `'end'` listener, so on routes that clone the request body that
+                // promise never resolved and the request hung. Fire the
+                // just-registered callback on every non-paused registration; the
+                // buffered request body is already complete when the handler runs,
+                // so each late listener observes `'end'` exactly once. `end_emitted`
+                // still latches so the bulk `resume()`/reaper emit paths (which gate
+                // on it) never double-fire an already-invoked listener.
+                // A body that is still waiting for its `'data'` listener holds
+                // `'end'` back (`req.once('end', …); req.on('data', …)`, the order
+                // effect's NodeStream.toArrayBuffer registers in): firing it here
+                // ran the end handler before any chunk and lost the body.
+                "end" if !im.paused && !im.data_emitted && !im.body_bytes.is_empty() => {
+                    body_to_emit = None;
+                    encoding_to_emit = None;
+                    should_emit_end = false;
                 }
-                body_to_emit = None;
-                encoding_to_emit = None;
-                should_emit_end = false;
-            }
-            "end" if !im.paused => {
-                im.end_emitted = true;
-                im.complete = true;
-                body_to_emit = None;
-                encoding_to_emit = None;
-                should_emit_end = true;
-            }
-            _ => {
-                body_to_emit = None;
-                encoding_to_emit = None;
-                should_emit_end = false;
+                // Paused-mode consumption (`req.on('readable', () => { while
+                // (req.read() !== null) … })`, effect's NodeStream): Node emits
+                // 'readable' on a later turn, the listener drains `read()`, and
+                // 'end' follows once the body has been read. Registering it
+                // emitted nothing, so such a reader waited forever (an upload
+                // POST never got its response).
+                "readable" if !im.end_emitted => {
+                    if !im.readable_scheduled {
+                        im.readable_scheduled = true;
+                        schedule_readable = true;
+                    }
+                    body_to_emit = None;
+                    encoding_to_emit = None;
+                    should_emit_end = false;
+                }
+                "end" if !im.paused => {
+                    im.end_emitted = true;
+                    im.complete = true;
+                    body_to_emit = None;
+                    encoding_to_emit = None;
+                    should_emit_end = true;
+                }
+                _ => {
+                    body_to_emit = None;
+                    encoding_to_emit = None;
+                    should_emit_end = false;
+                }
             }
         }
-    }
 
-    // The deferred `'end'` snapshot crosses the `'data'` emit, which runs JS
-    // and can move it: root it and re-read at use.
-    let scope = perry_ffi::TransientRootScope::enter();
-    let deferred_end = scope.root_addrs(&deferred_end);
-    if let Some(bytes) = body_to_emit {
-        let cbs = vec![callback];
-        emit_data_to_listeners(&cbs, &bytes, encoding_to_emit.as_deref());
+        // The deferred `'end'` snapshot crosses the `'data'` emit, which runs JS
+        // and can move it: root it and re-read at use.
+        let scope = perry_ffi::TransientRootScope::enter();
+        let deferred_end = scope.root_addrs(&deferred_end);
+        if let Some(bytes) = body_to_emit {
+            let cbs = vec![callback];
+            emit_data_to_listeners(&cbs, &bytes, encoding_to_emit.as_deref());
+        }
+        if !deferred_end.is_empty() {
+            let end_listeners: Vec<i64> = deferred_end.iter().map(|cb| cb.get()).collect();
+            emit_end_to_listeners(&end_listeners);
+        }
+        if should_emit_end {
+            let cbs = vec![callback];
+            emit_end_to_listeners(&cbs);
+        }
+        if schedule_readable {
+            schedule_readable_turn(handle);
+        }
+        // Node's `req.on` returns the IncomingMessage itself for chaining.
+        // Return the same handle re-NaN-boxed so `req.on().on()` works.
+        f64::from_bits(perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits())
     }
-    if !deferred_end.is_empty() {
-        let end_listeners: Vec<i64> = deferred_end.iter().map(|cb| cb.get()).collect();
-        emit_end_to_listeners(&end_listeners);
-    }
-    if should_emit_end {
-        let cbs = vec![callback];
-        emit_end_to_listeners(&cbs);
-    }
-    if schedule_readable {
-        schedule_readable_turn(handle);
-    }
-    // Node's `req.on` returns the IncomingMessage itself for chaining.
-    // Return the same handle re-NaN-boxed so `req.on().on()` works.
-    f64::from_bits(perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits())
 }
 
 /// `IncomingMessage#once` for both server requests and client responses.
@@ -907,33 +933,35 @@ pub unsafe extern "C" fn js_node_http_im_once(
     event_name_ptr: *const StringHeader,
     callback: i64,
 ) -> f64 {
-    if let Some(v) = crate::server::request_payload::call(
-        handle,
-        b"once",
-        &[
-            crate::server::request_payload::string_arg(event_name_ptr),
-            crate::server::request_payload::closure_arg(callback),
-        ],
-    ) {
-        return v;
-    }
-    if message_mut(handle).is_none() {
-        unsafe extern "C" {
-            fn js_http_once(handle: i64, event_ptr: *const StringHeader, callback: i64) -> i64;
+    unsafe {
+        if let Some(v) = crate::server::request_payload::call(
+            handle,
+            b"once",
+            &[
+                crate::server::request_payload::string_arg(event_name_ptr),
+                crate::server::request_payload::closure_arg(callback),
+            ],
+        ) {
+            return v;
         }
-        let _ = js_http_once(handle, event_name_ptr, callback);
-        return f64::from_bits(
-            perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits(),
-        );
+        if message_mut(handle).is_none() {
+            unsafe extern "C" {
+                fn js_http_once(handle: i64, event_ptr: *const StringHeader, callback: i64) -> i64;
+            }
+            let _ = js_http_once(handle, event_name_ptr, callback);
+            return f64::from_bits(
+                perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits(),
+            );
+        }
+        let event = read_string_header(event_name_ptr as *mut _).unwrap_or_default();
+        if event.is_empty() || callback == 0 {
+            return f64::from_bits(
+                perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits(),
+            );
+        }
+        let wrapper = create_im_once_wrapper(handle, &event, callback);
+        js_node_http_im_on(handle, event_name_ptr, wrapper)
     }
-    let event = read_string_header(event_name_ptr as *mut _).unwrap_or_default();
-    if event.is_empty() || callback == 0 {
-        return f64::from_bits(
-            perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits(),
-        );
-    }
-    let wrapper = create_im_once_wrapper(handle, &event, callback);
-    js_node_http_im_on(handle, event_name_ptr, wrapper)
 }
 
 /// A server request's `once` listener: a one-argument closure that removes
@@ -1179,27 +1207,29 @@ unsafe extern "C" fn readable_turn(
     closure: *const perry_ffi::RawClosureHeader,
     _: perry_ffi::JsThis,
 ) -> f64 {
-    let handle = perry_ffi::closure_capture_f64(closure, 0) as i64;
-    let listeners = match message_mut(handle) {
-        Some(im) => {
-            im.readable_scheduled = false;
-            im.listeners.get("readable").cloned().unwrap_or_default()
-        }
-        None => return f64::from_bits(crate::server::types::TAG_UNDEFINED),
-    };
-    emit_no_arg_to_listeners(&listeners);
-    // The body is one chunk: once it was read (or there was none), the
-    // stream is at its end.
-    let end = match message_mut(handle) {
-        Some(im) if !im.end_emitted && (im.data_emitted || im.body_bytes.is_empty()) => {
-            im.end_emitted = true;
-            im.complete = true;
-            im.listeners.get("end").cloned().unwrap_or_default()
-        }
-        _ => Vec::new(),
-    };
-    emit_end_to_listeners(&end);
-    f64::from_bits(crate::server::types::TAG_UNDEFINED)
+    unsafe {
+        let handle = perry_ffi::closure_capture_f64(closure, 0) as i64;
+        let listeners = match message_mut(handle) {
+            Some(im) => {
+                im.readable_scheduled = false;
+                im.listeners.get("readable").cloned().unwrap_or_default()
+            }
+            None => return f64::from_bits(crate::server::types::TAG_UNDEFINED),
+        };
+        emit_no_arg_to_listeners(&listeners);
+        // The body is one chunk: once it was read (or there was none), the
+        // stream is at its end.
+        let end = match message_mut(handle) {
+            Some(im) if !im.end_emitted && (im.data_emitted || im.body_bytes.is_empty()) => {
+                im.end_emitted = true;
+                im.complete = true;
+                im.listeners.get("end").cloned().unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
+        emit_end_to_listeners(&end);
+        f64::from_bits(crate::server::types::TAG_UNDEFINED)
+    }
 }
 
 pub(crate) fn emit_end_to_listeners(listeners: &[i64]) {
@@ -1478,86 +1508,87 @@ pub unsafe extern "C" fn js_node_http_im_add_header_line(
     value: f64,
     dest: f64,
 ) {
-    unsafe extern "C" {
-        fn js_object_get_field_by_name(
-            obj: *const perry_ffi::ObjectHeader,
-            key: *const StringHeader,
-        ) -> JsValue;
-        fn js_object_set_field_by_name(
-            obj: *mut perry_ffi::ObjectHeader,
-            key: *const StringHeader,
-            value: f64,
-        );
-    }
-    if !JsValue::from_bits(dest.to_bits()).is_pointer() {
-        return;
-    }
-    let dest_ptr = (dest.to_bits() & PTR_MASK) as *mut perry_ffi::ObjectHeader;
-    let field_name = jsvalue_to_owned_string(field).unwrap_or_default();
-    let (kind, name) = match_known_fields(&field_name);
-    let key = alloc_string(&name);
-    let existing = js_object_get_field_by_name(dest_ptr as *const _, key.as_raw());
-    let existing_f64 = f64::from_bits(existing.bits());
-    match kind {
-        HeaderFieldKind::List | HeaderFieldKind::Cookie => {
-            let existing_js = JsValue::from_bits(existing.bits());
-            if existing_js.is_string() || existing_js.is_short_string() {
-                let sep = if matches!(kind, HeaderFieldKind::Cookie) {
-                    "; "
-                } else {
-                    ", "
-                };
-                let merged = format!(
-                    "{}{}{}",
-                    jsvalue_to_owned_string(existing_f64).unwrap_or_default(),
-                    sep,
-                    header_value_to_string(value),
-                );
-                let merged_str = alloc_string(&merged);
-                js_object_set_field_by_name(
-                    dest_ptr,
-                    key.as_raw(),
-                    f64::from_bits(STRING_TAG | (merged_str.as_raw() as u64 & PTR_MASK)),
-                );
-            } else {
-                js_object_set_field_by_name(dest_ptr, key.as_raw(), value);
-            }
+    unsafe {
+        unsafe extern "C" {
+            fn js_object_get_field_by_name(
+                obj: *const perry_ffi::ObjectHeader,
+                key: *const StringHeader,
+            ) -> JsValue;
+            fn js_object_set_field_by_name(
+                obj: *mut perry_ffi::ObjectHeader,
+                key: *const StringHeader,
+                value: f64,
+            );
         }
-        HeaderFieldKind::SetCookie => {
-            if JsValue::from_bits(existing.bits()).is_undefined() {
-                let mut arr = perry_ffi::js_array_alloc(1);
-                arr = perry_ffi::js_array_push(arr, JsValue::from_bits(value.to_bits()));
-                js_object_set_field_by_name(
-                    dest_ptr,
-                    key.as_raw(),
-                    f64::from_bits(JsValue::from_object_ptr(arr as *mut _).bits()),
-                );
-            } else if JsValue::from_bits(existing.bits()).is_pointer() {
-                let arr = (existing.bits() & PTR_MASK) as *mut perry_ffi::ArrayHeader;
-                let new_arr = perry_ffi::js_array_push(arr, JsValue::from_bits(value.to_bits()));
-                if new_arr != arr {
+        if !JsValue::from_bits(dest.to_bits()).is_pointer() {
+            return;
+        }
+        let dest_ptr = (dest.to_bits() & PTR_MASK) as *mut perry_ffi::ObjectHeader;
+        let field_name = jsvalue_to_owned_string(field).unwrap_or_default();
+        let (kind, name) = match_known_fields(&field_name);
+        let key = alloc_string(&name);
+        let existing = js_object_get_field_by_name(dest_ptr as *const _, key.as_raw());
+        let existing_f64 = f64::from_bits(existing.bits());
+        match kind {
+            HeaderFieldKind::List | HeaderFieldKind::Cookie => {
+                let existing_js = JsValue::from_bits(existing.bits());
+                if existing_js.is_string() || existing_js.is_short_string() {
+                    let sep = if matches!(kind, HeaderFieldKind::Cookie) {
+                        "; "
+                    } else {
+                        ", "
+                    };
+                    let merged = format!(
+                        "{}{}{}",
+                        jsvalue_to_owned_string(existing_f64).unwrap_or_default(),
+                        sep,
+                        header_value_to_string(value),
+                    );
+                    let merged_str = alloc_string(&merged);
                     js_object_set_field_by_name(
                         dest_ptr,
                         key.as_raw(),
-                        f64::from_bits(JsValue::from_object_ptr(new_arr as *mut _).bits()),
+                        f64::from_bits(STRING_TAG | (merged_str.as_raw() as u64 & PTR_MASK)),
                     );
+                } else {
+                    js_object_set_field_by_name(dest_ptr, key.as_raw(), value);
                 }
             }
-        }
-        HeaderFieldKind::Single => {
-            if JsValue::from_bits(existing.bits()).is_undefined() {
-                js_object_set_field_by_name(dest_ptr, key.as_raw(), value);
+            HeaderFieldKind::SetCookie => {
+                if JsValue::from_bits(existing.bits()).is_undefined() {
+                    let mut arr = perry_ffi::js_array_alloc(1);
+                    arr = perry_ffi::js_array_push(arr, JsValue::from_bits(value.to_bits()));
+                    js_object_set_field_by_name(
+                        dest_ptr,
+                        key.as_raw(),
+                        f64::from_bits(JsValue::from_object_ptr(arr as *mut _).bits()),
+                    );
+                } else if JsValue::from_bits(existing.bits()).is_pointer() {
+                    let arr = (existing.bits() & PTR_MASK) as *mut perry_ffi::ArrayHeader;
+                    let new_arr =
+                        perry_ffi::js_array_push(arr, JsValue::from_bits(value.to_bits()));
+                    if new_arr != arr {
+                        js_object_set_field_by_name(
+                            dest_ptr,
+                            key.as_raw(),
+                            f64::from_bits(JsValue::from_object_ptr(new_arr as *mut _).bits()),
+                        );
+                    }
+                }
+            }
+            HeaderFieldKind::Single => {
+                if JsValue::from_bits(existing.bits()).is_undefined() {
+                    js_object_set_field_by_name(dest_ptr, key.as_raw(), value);
+                }
             }
         }
     }
 }
 
-#[allow(dead_code)]
 pub(crate) fn _force_jsvalue_link(v: f64) -> Option<String> {
     jsvalue_to_owned_string(v)
 }
 
-#[allow(dead_code)]
 pub(crate) fn _force_jsvalue_extract(v: f64) -> bool {
     JsValue::from_bits(v.to_bits()).is_pointer()
 }

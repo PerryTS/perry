@@ -79,7 +79,7 @@ fn native_parent(module: &str, name: &str) -> Option<fn() -> f64> {
         ("fs", "WriteStream") | ("crypto", "Sign" | "Verify") => {
             || super::static_exports::js_native_export_73747265616d_5772697461626c65(0)
         }
-        ("crypto", "Cipheriv" | "Decipheriv" | "#Hash" | "#Hmac") => || {
+        ("crypto", "Cipheriv" | "Decipheriv" | "#Hash" | "#Hmac" | "#Mac") => || {
             private_parent_value("crypto", crate::realm_decl! { native_key "#LazyTransform"; realm { "node:crypto.Cipheriv.<prototype>", receiver = "%NativeNamespace:crypto%", kind = prototype, instance = "node:crypto.Cipheriv.prototype.<prototype>", extends = "node:stream.Transform"; } })
         },
         ("crypto", "Hash") => || {
@@ -296,8 +296,8 @@ pub(crate) fn link_parent(value: f64, parent: f64) -> f64 {
         }
         link_parent(ctor.get_nanbox_f64(), parent.get_nanbox_f64());
     }
-    if module == "crypto" && matches!(name, "#Hash" | "#Hmac") {
-        // The internal Hash / Hmac constructors own the family prototype:
+    if module == "crypto" && matches!(name, "#Hash" | "#Hmac" | "#Mac") {
+        // The internal Hash / Hmac / Mac constructors own the family prototype:
         // install its methods when the constructor is created, so reading
         // `crypto.Hash.prototype` before any `createHash` sees them.
         let proto = scope.root_nanbox_f64(prototype(ctor.get_nanbox_f64()));
@@ -305,10 +305,10 @@ pub(crate) fn link_parent(value: f64, parent: f64) -> f64 {
         if !ptr.is_null() {
             let dispatch: crate::value::JsNativeCryptoDispatchFn = std::mem::transmute(ptr);
             let args = [proto.get_nanbox_f64()];
-            let method: &[u8] = if name == "#Hash" {
-                b"__adopt_hash_prototype"
-            } else {
-                b"__adopt_hmac_prototype"
+            let method: &[u8] = match name {
+                "#Hash" => b"__adopt_hash_prototype",
+                "#Hmac" => b"__adopt_hmac_prototype",
+                _ => b"__adopt_mac_prototype",
             };
             dispatch(method.as_ptr(), method.len(), args.as_ptr(), args.len());
         }

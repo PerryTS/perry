@@ -6,7 +6,6 @@
 //! realm is not handed to unknown code. Next.js: get-supported-browsers.js
 //! eagerly requires `next/dist/compiled/browserslist`, absent from the
 //! standalone tree; on base every `globalThis` read was then ⊤.
-use super::*;
 use crate::model::{prim, TokKind};
 
 struct Solved {

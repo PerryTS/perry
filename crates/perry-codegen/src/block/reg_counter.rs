@@ -98,6 +98,17 @@ pub struct RegCounter {
 }
 
 impl RegCounter {
+    /// After finalized body text and precise-root repair are sealed, only the
+    /// shared function-info/call-convention/effect authorities remain needed.
+    pub(crate) fn release_completed_storage(&self) {
+        *self.byte_owner_root_slots.borrow_mut() = Vec::new();
+        *self.eh_scopes.borrow_mut() = Vec::new();
+        *self.shadow_slot_allocas.borrow_mut() = HashSet::new();
+        *self.stable_packed_revalidation_slots.borrow_mut() = Vec::new();
+        *self.byte_access_dirty_slots.borrow_mut() = Vec::new();
+        *self.guard_memo_slots.borrow_mut() = Vec::new();
+    }
+
     pub fn new() -> Self {
         Self {
             value: Cell::new(0),
@@ -211,6 +222,15 @@ impl RegCounter {
     /// render time, both after the specialization plan is final.
     pub(crate) fn set_preserve_none_fns(&self, fns: Rc<RefCell<HashSet<String>>>) {
         *self.preserve_none_fns.borrow_mut() = Some(fns);
+    }
+
+    /// Install `from`'s module-wide registries on this counter, as
+    /// `LlModule::define_function` installs them.
+    pub(crate) fn share_module_state(&self, from: &RegCounter) {
+        *self.preserve_none_fns.borrow_mut() = from.preserve_none_fns.borrow().clone();
+        *self.fn_infos.borrow_mut() = from.fn_infos.borrow().clone();
+        *self.null_guard_symbol.borrow_mut() = from.null_guard_symbol.borrow().clone();
+        *self.gc_effects.borrow_mut() = from.gc_effects.borrow().clone();
     }
 
     /// Install the module's `JsFunctionInfo` state (`crate::fn_info`).

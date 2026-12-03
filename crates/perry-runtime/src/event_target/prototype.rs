@@ -365,6 +365,8 @@ pub(super) fn install(name: &str, proto: *mut ObjectHeader) {
     };
     match name {
         "MessageEvent" => super::message_event::install(proto),
+        "CloseEvent" => super::close_event::install(proto),
+        "ErrorEvent" => super::error_event::install(proto),
         "BroadcastChannel" => {
             accessor(proto, "onmessage", crate::fn_info!(#[realm("BroadcastChannel.prototype.onmessage.<get>", effects = { returns(islot(this, onmessage) | prim(null)) })] export crate::event_target::prototype::get_onmessage, 0; with_name("get onmessage")),
                 Some(crate::fn_info!(#[realm("BroadcastChannel.prototype.onmessage.<set>")] export crate::event_target::prototype::set_onmessage, 1; with_name("set onmessage"))), true);

@@ -362,7 +362,7 @@ fn lower_for_in_region(
             // The split copy: the region is registered while it lowers.
             if region.is_some_and(|t| super::region_loop::is_registered(ctx, t)) {
                 if let Some((id, guard)) = &prepared_counter {
-                    i32_counter::lower_proven(ctx, *id, guard, init, condition, update, body)
+                    i32_counter::lower_proven(ctx, *id, guard, &[], init, condition, update, body)
                 } else if i32_counter::lower(ctx, init, condition, update, body)? {
                     Ok(())
                 } else {

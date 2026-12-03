@@ -1162,9 +1162,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             .get(&(name.clone(), property.to_string()))
                             .cloned()
                         {
-                            return Ok(crate::expr::dyn_extern_i18n::namespace_value_for_prefix(
-                                ctx, &prefix,
-                            ));
+                            return Ok(
+                                crate::expr::dyn_extern_i18n::static_namespace_value_for_prefix(
+                                    ctx, &prefix,
+                                ),
+                            );
                         }
                     }
                     // Issue #841: namespace member access for the five

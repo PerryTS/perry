@@ -315,9 +315,6 @@ pub struct CompileOptions {
     /// Imported enum member lists, keyed by the local name under which
     /// the enum is visible in this module.
     pub imported_enums: Vec<(String, Vec<(String, perry_hir::EnumValue)>)>,
-    /// Names of imported functions that are async. Codegen needs this to
-    /// wrap calls in the promise machinery.
-    pub imported_async_funcs: std::collections::HashSet<String>,
     /// Type alias map (name → Type) aggregated from all modules. Codegen
     /// uses this to resolve `Named` types in function signatures.
     pub type_aliases: std::sync::Arc<std::collections::HashMap<String, perry_hir::types::Type>>,
@@ -362,6 +359,9 @@ pub struct CompileOptions {
     /// Output type. "executable" emits a `main`, "dylib" emits a shared
     /// library plugin with no entrypoint.
     pub output_type: String,
+    /// A staticlib its host may unload (`--unloadable-image`); see
+    /// [`CompileOptions::permanent_image`].
+    pub unloadable_image: bool,
     /// `PERRY_CONSTFN_SHAPE=0` (A/B knob): build no ConstFn lanes and mark no
     /// body permanent, even in an executable. The driver reads the variable
     /// once; codegen reads only this field, so one compile decides from its
@@ -568,6 +568,18 @@ pub struct CompileOptions {
     /// table that proves nothing ([`crate::GcEffects::all_unsafe`]); the
     /// compiler installs the verified sidecar table of the archive it links.
     pub gc_effects: std::sync::Arc<crate::GcEffects>,
+}
+
+impl CompileOptions {
+    /// Whether the emitted image stays mapped for the life of the process, so
+    /// the runtime reads its function names and retained sources in place.
+    /// An executable does. A staticlib does too: its host links it into the
+    /// host's own image, unless that image can be unloaded
+    /// (`--unloadable-image`). A dylib plugin can be `dlclose`d
+    /// (`perry_plugin_unload`), so its metadata is copied at registration.
+    pub fn permanent_image(&self) -> bool {
+        self.output_type != "dylib" && !self.unloadable_image
+    }
 }
 
 /// Issue #100: one entry in a module's namespace-population list.
@@ -931,7 +943,6 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// Issue #5924: per-namespace origin-name resolution. See doc on
     /// `CompileOptions::namespace_member_origin_names`.
     pub namespace_member_origin_names: std::collections::HashMap<(String, String), String>,
-    pub imported_async_funcs: std::collections::HashSet<String>,
     pub object_literal_method_candidates:
         std::sync::Arc<std::collections::HashMap<String, Vec<ObjectLiteralMethodCandidate>>>,
     /// FuncIds of locally-defined async functions in this module. Populated

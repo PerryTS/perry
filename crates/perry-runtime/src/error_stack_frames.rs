@@ -177,7 +177,7 @@ mod walk {
     /// A frame record is two words and must be word-aligned; anything else is
     /// a corrupt chain and abandons the walk, exactly as the collector's
     /// `fp_chain::visit` does.
-    #[cfg_attr(all(target_arch = "x86_64", target_os = "linux"), allow(dead_code))]
+    #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
     const FRAME_RECORD_ALIGN_MASK: usize = 0x7;
 
     #[cfg(target_arch = "aarch64")]

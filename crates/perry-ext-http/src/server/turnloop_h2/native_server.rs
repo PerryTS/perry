@@ -86,33 +86,33 @@ unsafe fn release(owner: f64) {
 }
 
 unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner: f64) -> f64 {
-    let socket = RootedSocket::new(owner);
-    let server_handle = perry_ffi::closure_capture_f64(closure, 0) as i64;
-    let Some((settings, allow_http1, secure)) = perry_ffi::get_handle::<
-        crate::server::http2_server::Http2SecureServer,
-    >(server_handle)
-    .map(|server| {
-        (
-            server.settings.clone(),
-            server.allow_http1,
-            !server.plaintext,
-        )
-    }) else {
-        net::destroy(socket.value());
-        return undefined();
-    };
-    let peer = net::endpoint(socket.value(), true);
-    let session = crate::server::http2_server::register_turnloop_server_session(
-        server_handle,
-        socket.value(),
-        peer.as_ref().map(|peer| peer.port).unwrap_or(0),
-        secure,
-        if secure { "h2" } else { "h2c" },
-        conn::advertised_settings(&settings, turnloop_http::http2::Role::Server),
-    );
-    let scope = TransientRootScope::enter();
-    let codec = scope.root_nanbox(unsafe {
-        np::alloc_in(
+    unsafe {
+        let socket = RootedSocket::new(owner);
+        let server_handle = perry_ffi::closure_capture_f64(closure, 0) as i64;
+        let Some((settings, allow_http1, secure)) =
+            perry_ffi::get_handle::<crate::server::http2_server::Http2SecureServer>(server_handle)
+                .map(|server| {
+                    (
+                        server.settings.clone(),
+                        server.allow_http1,
+                        !server.plaintext,
+                    )
+                })
+        else {
+            net::destroy(socket.value());
+            return undefined();
+        };
+        let peer = net::endpoint(socket.value(), true);
+        let session = crate::server::http2_server::register_turnloop_server_session(
+            server_handle,
+            socket.value(),
+            peer.as_ref().map(|peer| peer.port).unwrap_or(0),
+            secure,
+            if secure { "h2" } else { "h2c" },
+            conn::advertised_settings(&settings, turnloop_http::http2::Role::Server),
+        );
+        let scope = TransientRootScope::enter();
+        let codec = scope.root_nanbox(np::alloc_in(
             &FAMILY,
             "",
             H2Conn {
@@ -155,100 +155,108 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
             },
             std::mem::size_of::<H2Conn>() + 16 * 1024,
             &[],
-        )
-    });
-    net::set_codec(socket.value(), "h2", codec.get(), release);
-    if net::set_route(socket.value(), LINK_SUBSYSTEM).is_err() {
-        net::destroy(socket.value());
-        return undefined();
-    }
-    if secure {
-        let callback = scope.root_addr(perry_ffi::alloc_closure(
-            perry_ffi::js_function_info!(secure_ready, 0; with_flags(perry_ffi::FN_BUILTIN)),
+        ));
+        net::set_codec(socket.value(), "h2", codec.get(), release);
+        if net::set_route(socket.value(), LINK_SUBSYSTEM).is_err() {
+            net::destroy(socket.value());
+            return undefined();
+        }
+        if secure {
+            let callback = scope.root_addr(perry_ffi::alloc_closure(
+                perry_ffi::js_function_info!(secure_ready, 0; with_flags(perry_ffi::FN_BUILTIN)),
+                1,
+            ) as i64);
+            perry_ffi::set_closure_capture_f64(
+                callback.get() as *mut RawClosureHeader,
+                0,
+                session as f64,
+            );
+            net::once(
+                socket.value(),
+                "secure",
+                f64::from_bits(JsValue::from_object_ptr(callback.get() as *mut u8).bits()),
+            );
+        } else {
+            with_session(session, |codec| {
+                conn::start_core(codec);
+            });
+        }
+        let on_close = scope.root_addr(perry_ffi::alloc_closure(
+            perry_ffi::js_function_info!(socket_closed, 0; with_flags(perry_ffi::FN_BUILTIN)),
             1,
         ) as i64);
         perry_ffi::set_closure_capture_f64(
-            callback.get() as *mut RawClosureHeader,
+            on_close.get() as *mut RawClosureHeader,
             0,
             session as f64,
         );
         net::once(
             socket.value(),
-            "secure",
-            f64::from_bits(JsValue::from_object_ptr(callback.get() as *mut u8).bits()),
+            "close",
+            f64::from_bits(JsValue::from_object_ptr(on_close.get() as *mut u8).bits()),
         );
-    } else {
-        with_session(session, |codec| {
-            conn::start_core(codec);
-        });
+        crate::server::server::emit_connection(server_handle, socket.value());
+        if !secure {
+            // Node sends the session's first SETTINGS from a scheduled write, after
+            // every 'connection' listener has run: a listener that destroys the
+            // socket leaves nothing on the wire. A socket write goes to the kernel
+            // at once, so the preface waits for the listeners here.
+            with_session(session, |codec| {
+                if !codec.destroyed {
+                    conn::flush(codec);
+                }
+            });
+        }
+        undefined()
     }
-    let on_close = scope.root_addr(perry_ffi::alloc_closure(
-        perry_ffi::js_function_info!(socket_closed, 0; with_flags(perry_ffi::FN_BUILTIN)),
-        1,
-    ) as i64);
-    perry_ffi::set_closure_capture_f64(on_close.get() as *mut RawClosureHeader, 0, session as f64);
-    net::once(
-        socket.value(),
-        "close",
-        f64::from_bits(JsValue::from_object_ptr(on_close.get() as *mut u8).bits()),
-    );
-    crate::server::server::emit_connection(server_handle, socket.value());
-    if !secure {
-        // Node sends the session's first SETTINGS from a scheduled write, after
-        // every 'connection' listener has run: a listener that destroys the
-        // socket leaves nothing on the wire. A socket write goes to the kernel
-        // at once, so the preface waits for the listeners here.
-        with_session(session, |codec| {
-            if !codec.destroyed {
-                conn::flush(codec);
-            }
-        });
-    }
-    undefined()
 }
 
 /// Node emits a server session's `'close'` from its socket's `'close'`.
 unsafe extern "C" fn socket_closed(closure: *const RawClosureHeader, _: JsThis) -> f64 {
-    let session = perry_ffi::closure_capture_f64(closure, 0) as i64;
-    crate::server::http2_server::emit_session_close(session);
-    undefined()
+    unsafe {
+        let session = perry_ffi::closure_capture_f64(closure, 0) as i64;
+        crate::server::http2_server::emit_session_close(session);
+        undefined()
+    }
 }
 
 unsafe extern "C" fn secure_ready(closure: *const RawClosureHeader, _: JsThis) -> f64 {
-    let session = perry_ffi::closure_capture_f64(closure, 0) as i64;
-    let Some(socket) = Target::Session(session).socket() else {
-        return undefined();
-    };
-    let scope = TransientRootScope::enter();
-    let state = scope.root_nanbox(net::state(socket.value()));
-    let alpn = net::record_get(state.get(), "alpnProtocol");
-    let alpn = crate::server::types::jsvalue_to_owned_string(alpn);
-    let choice = with_codec(&socket, |codec| {
-        codec.handshaking = false;
-        match alpn.as_deref() {
-            Some("http/1.1" | "http/1.0") if codec.allow_http1 => {
-                Some((codec.server_handle, std::mem::take(&mut codec.input)))
+    unsafe {
+        let session = perry_ffi::closure_capture_f64(closure, 0) as i64;
+        let Some(socket) = Target::Session(session).socket() else {
+            return undefined();
+        };
+        let scope = TransientRootScope::enter();
+        let state = scope.root_nanbox(net::state(socket.value()));
+        let alpn = net::record_get(state.get(), "alpnProtocol");
+        let alpn = crate::server::types::jsvalue_to_owned_string(alpn);
+        let choice = with_codec(&socket, |codec| {
+            codec.handshaking = false;
+            match alpn.as_deref() {
+                Some("http/1.1" | "http/1.0") if codec.allow_http1 => {
+                    Some((codec.server_handle, std::mem::take(&mut codec.input)))
+                }
+                Some("h2") | None => {
+                    conn::start_core(codec);
+                    None
+                }
+                _ => {
+                    codec.destroyed = true;
+                    None
+                }
             }
-            Some("h2") | None => {
-                conn::start_core(codec);
-                None
-            }
-            _ => {
-                codec.destroyed = true;
-                None
-            }
+        });
+        if let Some(Some((server, leftover))) = choice {
+            release(socket.value());
+            // The HTTP/1 initializer performs the single route store. No read is resubmitted.
+            crate::server::turnloop_serve::adopt_alpn_http1(socket.value(), server, leftover);
+        } else if with_codec(&socket, |codec| codec.destroyed).unwrap_or(true) {
+            net::destroy(socket.value());
+        } else {
+            conn::flush_id(Target::Session(session));
         }
-    });
-    if let Some(Some((server, leftover))) = choice {
-        release(socket.value());
-        // The HTTP/1 initializer performs the single route store. No read is resubmitted.
-        crate::server::turnloop_serve::adopt_alpn_http1(socket.value(), server, leftover);
-    } else if with_codec(&socket, |codec| codec.destroyed).unwrap_or(true) {
-        net::destroy(socket.value());
-    } else {
-        conn::flush_id(Target::Session(session));
+        undefined()
     }
-    undefined()
 }
 
 extern "C" fn sink(event: *const tl::NetCompletion) {

@@ -1,0 +1,1 @@
+- **`fetch` bodies from a server request.** `new Request(url, { body: req })` and `new Response(req)`, with `req` an `http` server `IncomingMessage` (the bridge Next.js's App Router uses), carry the request's body again instead of an empty one.

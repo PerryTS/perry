@@ -1227,6 +1227,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     // the f64 response handle.
     module.declare_function("js_response_get_headers", DOUBLE, &[DOUBLE]);
     module.declare_function("js_response_clone", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_response_text_stream", DOUBLE, &[DOUBLE]);
     module.declare_function("js_response_array_buffer", I64, &[DOUBLE]);
     module.declare_function("js_response_blob", I64, &[DOUBLE]);
     module.declare_function("js_response_bytes", I64, &[DOUBLE]);
@@ -1530,4 +1531,5 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_message_port_constructor_error", DOUBLE, &[]);
     module.declare_function("js_broadcast_channel_new", DOUBLE, &[DOUBLE]);
     module.declare_function("js_broadcast_channel_new_counted", DOUBLE, &[DOUBLE, I32]);
+    module.declare_function("js_web_socket_new", DOUBLE, &[DOUBLE, DOUBLE, I32]);
 }

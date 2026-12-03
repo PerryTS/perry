@@ -148,11 +148,13 @@ pub unsafe extern "C" fn js_net_socket_get_readable_ended(handle: i64) -> f64 {
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_writable_state(handle: i64) -> *mut StringHeader {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let handle_root = scope.root_addr(handle);
 
-    let value = socket::get(owner(handle_root.get()), "_writableState");
-    js_json_stringify(value, 0)
+        let value = socket::get(owner(handle_root.get()), "_writableState");
+        js_json_stringify(value, 0)
+    }
 }
 
 /// # Safety
@@ -160,11 +162,13 @@ pub unsafe extern "C" fn js_net_socket_get_writable_state(handle: i64) -> *mut S
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_readable_state(handle: i64) -> *mut StringHeader {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let handle_root = scope.root_addr(handle);
 
-    let value = socket::get(owner(handle_root.get()), "_readableState");
-    js_json_stringify(value, 0)
+        let value = socket::get(owner(handle_root.get()), "_readableState");
+        js_json_stringify(value, 0)
+    }
 }
 
 /// # Safety
@@ -172,11 +176,13 @@ pub unsafe extern "C" fn js_net_socket_get_readable_state(handle: i64) -> *mut S
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_get_ready_state(handle: i64) -> *mut StringHeader {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let handle_root = scope.root_addr(handle);
 
-    let value = socket::get(owner(handle_root.get()), "readyState");
-    alloc_string(&jsvalue_to_owned_string(value).unwrap_or_default()).as_raw()
+        let value = socket::get(owner(handle_root.get()), "readyState");
+        alloc_string(&jsvalue_to_owned_string(value).unwrap_or_default()).as_raw()
+    }
 }
 
 /// # Safety
@@ -457,14 +463,16 @@ pub unsafe extern "C" fn js_ext_net_destroy_socket(handle: i64) {
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_address(handle: i64) -> *mut StringHeader {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let handle_root = scope.root_addr(handle);
 
-    let value = {
-        let args = [];
-        call(handle_root.get(), "address", &args)
-    };
-    js_json_stringify(value, 0)
+        let value = {
+            let args = [];
+            call(handle_root.get(), "address", &args)
+        };
+        js_json_stringify(value, 0)
+    }
 }
 
 /// # Safety
@@ -631,14 +639,16 @@ pub unsafe extern "C" fn js_ext_net_socket_set_max_listeners(handle: i64, n: f64
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_event_names(handle: i64) -> *mut StringHeader {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let handle_root = scope.root_addr(handle);
 
-    let value = {
-        let args = [];
-        call(handle_root.get(), "eventNames", &args)
-    };
-    js_json_stringify(value, 0)
+        let value = {
+            let args = [];
+            call(handle_root.get(), "eventNames", &args)
+        };
+        js_json_stringify(value, 0)
+    }
 }
 
 /// # Safety
@@ -824,14 +834,16 @@ pub unsafe extern "C" fn js_net_server_listener_count(handle: i64, event_ptr: i6
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_event_names(handle: i64) -> *mut StringHeader {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let handle_root = scope.root_addr(handle);
 
-    let value = {
-        let args = [];
-        call(handle_root.get(), "eventNames", &args)
-    };
-    js_json_stringify(value, 0)
+        let value = {
+            let args = [];
+            call(handle_root.get(), "eventNames", &args)
+        };
+        js_json_stringify(value, 0)
+    }
 }
 
 /// # Safety
@@ -1314,20 +1326,22 @@ pub unsafe extern "C" fn js_ext_net_socket_emit(
     args: *const f64,
     count: usize,
 ) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(owner(raw));
-    let args: Vec<_> = if args.is_null() {
-        Vec::new()
-    } else {
-        std::slice::from_raw_parts(args, count)
-            .iter()
-            .map(|arg| scope.root_nanbox(*arg))
-            .collect()
-    };
-    let name = scope.root_nanbox(event_value(event_ptr));
-    let mut values = vec![name.get()];
-    values.extend(args.iter().map(|arg| arg.get()));
-    call(p::raw_owner(owner.get()), "emit", &values)
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(owner(raw));
+        let args: Vec<_> = if args.is_null() {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(args, count)
+                .iter()
+                .map(|arg| scope.root_nanbox(*arg))
+                .collect()
+        };
+        let name = scope.root_nanbox(event_value(event_ptr));
+        let mut values = vec![name.get()];
+        values.extend(args.iter().map(|arg| arg.get()));
+        call(p::raw_owner(owner.get()), "emit", &values)
+    }
 }
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
@@ -1351,20 +1365,22 @@ pub unsafe extern "C" fn js_net_socket_upgrade_tls(
     servername_ptr: i64,
     verify: f64,
 ) -> *mut perry_ffi::Promise {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(owner(raw));
-    socket::link(owner.get());
-    let name = string_from_header_i64(servername_ptr).unwrap_or_default();
-    let promise = scope.root_addr(perry_ffi::JsPromise::new().as_raw() as i64);
-    let state = scope.root_nanbox(socket::state(owner.get()));
-    p::record_set(state.get(), "upgradePromise", p::boxed_addr(promise.get()));
-    if let Err(message) = super::payload_tls::install_client(
-        owner.get(),
-        name,
-        verify != 0.0,
-        super::TlsClientConfigData::default(),
-    ) {
-        super::payload_tls::settle_upgrade(owner.get(), Some(&message));
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(owner(raw));
+        socket::link(owner.get());
+        let name = string_from_header_i64(servername_ptr).unwrap_or_default();
+        let promise = scope.root_addr(perry_ffi::JsPromise::new().as_raw() as i64);
+        let state = scope.root_nanbox(socket::state(owner.get()));
+        p::record_set(state.get(), "upgradePromise", p::boxed_addr(promise.get()));
+        if let Err(message) = super::payload_tls::install_client(
+            owner.get(),
+            name,
+            verify != 0.0,
+            super::TlsClientConfigData::default(),
+        ) {
+            super::payload_tls::settle_upgrade(owner.get(), Some(&message));
+        }
+        promise.get() as *mut perry_ffi::Promise
     }
-    promise.get() as *mut perry_ffi::Promise
 }

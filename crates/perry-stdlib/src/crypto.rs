@@ -18,6 +18,8 @@ mod hash_chain;
 mod hash_handles;
 mod kdf;
 mod keys;
+mod mac;
+mod pkcs12;
 mod prime;
 mod random;
 pub(crate) mod rsa_keygen;

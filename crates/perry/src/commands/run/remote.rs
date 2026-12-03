@@ -263,6 +263,7 @@ pub fn remote_build_and_launch(
         },
         Stage {
             #[allow(dead_code)]
+            // field of the server's Stage message; deserialized and ignored
             stage: String,
             message: String,
         },
@@ -281,8 +282,10 @@ pub fn remote_build_and_launch(
         },
         Published {
             #[allow(dead_code)]
+            // field of the server's Published message; deserialized and ignored
             platform: String,
             #[allow(dead_code)]
+            // field of the server's Published message; deserialized and ignored
             message: String,
         },
         Error {

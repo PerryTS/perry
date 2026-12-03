@@ -82,9 +82,8 @@ pub const NATIVE_MODULES: &[&str] = &[
     // #2875: internal module backing DisposableStack/AsyncDisposableStack
     // instance-method dispatch (no JS import surface).
     "__disposable__",
-    // Internal module backing the global `WebSocket` client's instance-method
-    // dispatch (perry-ext-ws; no JS import surface). npm `ws` compiles from
-    // source.
+    // Internal module backing the upgrade-path `Client` handle's instance
+    // methods (perry-ext-ws; no JS import surface).
     "__websocket__",
     "readline",       // line-by-line stdin reading
     "repl",           // REPL surface

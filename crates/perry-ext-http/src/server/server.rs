@@ -30,8 +30,8 @@ mod in_flight;
 #[cfg(test)]
 pub(crate) use in_flight::InFlightRequest;
 pub(crate) use in_flight::{
-    finalize_or_park_request, finalize_request_handles_deferred, has_in_flight_requests,
-    reap_in_flight_requests, response_writable_ended, retire_response,
+    abort_disconnected_requests, finalize_or_park_request, finalize_request_handles_deferred,
+    has_in_flight_requests, reap_in_flight_requests, response_writable_ended, retire_response,
 };
 pub(crate) mod deferred_events;
 pub use deferred_events::ListenError;
@@ -405,30 +405,32 @@ pub unsafe extern "C" fn js_node_http_create_server_with_options(
     first_arg: f64,
     second_arg: f64,
 ) -> i64 {
-    ensure_gc_scanner_registered();
-    let first_bits = first_arg.to_bits();
-    let second_bits = second_arg.to_bits();
-    let first_is_closure = js_value_is_closure(first_bits as i64) != 0;
-    let second_is_closure = js_value_is_closure(second_bits as i64) != 0;
-    let first_is_options = (first_bits & !PTR_MASK) == POINTER_TAG && !first_is_closure;
-    let second_is_options = (second_bits & !PTR_MASK) == POINTER_TAG && !second_is_closure;
-    let handler = if first_is_closure {
-        (first_bits & PTR_MASK) as i64
-    } else if second_is_closure {
-        (second_bits & PTR_MASK) as i64
-    } else {
-        0
-    };
-    let options_f64 = if first_is_options {
-        first_arg
-    } else if second_is_options {
-        second_arg
-    } else {
-        f64::from_bits(TAG_UNDEFINED)
-    };
-    let mut server = HttpServer::with_handler(handler);
-    apply_server_options(&mut server, options_f64);
-    register_handle(server)
+    unsafe {
+        ensure_gc_scanner_registered();
+        let first_bits = first_arg.to_bits();
+        let second_bits = second_arg.to_bits();
+        let first_is_closure = js_value_is_closure(first_bits as i64) != 0;
+        let second_is_closure = js_value_is_closure(second_bits as i64) != 0;
+        let first_is_options = (first_bits & !PTR_MASK) == POINTER_TAG && !first_is_closure;
+        let second_is_options = (second_bits & !PTR_MASK) == POINTER_TAG && !second_is_closure;
+        let handler = if first_is_closure {
+            (first_bits & PTR_MASK) as i64
+        } else if second_is_closure {
+            (second_bits & PTR_MASK) as i64
+        } else {
+            0
+        };
+        let options_f64 = if first_is_options {
+            first_arg
+        } else if second_is_options {
+            second_arg
+        } else {
+            f64::from_bits(TAG_UNDEFINED)
+        };
+        let mut server = HttpServer::with_handler(handler);
+        apply_server_options(&mut server, options_f64);
+        register_handle(server)
+    }
 }
 
 /// Largest `requestTimeout` Node accepts, mirroring its
@@ -684,98 +686,102 @@ pub extern "C" fn js_node_http_server_unref(handle: i64) -> i64 {
 /// and the (single) function callback wherever it lands. Issue #2041.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_listen(server_handle: i64, args_array: i64) -> i64 {
-    listen_http_server(
-        server_handle,
-        crate::server::types::parse_listen_args(args_array),
-    )
+    unsafe {
+        listen_http_server(
+            server_handle,
+            crate::server::types::parse_listen_args(args_array),
+        )
+    }
 }
 
 pub(super) unsafe fn listen_http_server(
     server_handle: i64,
     parsed: crate::server::types::ListenArgs,
 ) -> i64 {
-    // Returns `server_handle` so `createServer(...).listen(...).on(...)` chains
-    // correctly. Pre-#2129 this was `-> ()` and chained sites broke at runtime
-    // with `undefined.on is not a function`.
-    let crate::server::types::ListenTarget { port, host } = parsed.settle(
-        |callback| {
-            if let Some(s) = get_handle_mut::<HttpServer>(server_handle) {
-                register_listen_callback(s, callback);
-            }
-        },
-        3000,
-    );
+    unsafe {
+        // Returns `server_handle` so `createServer(...).listen(...).on(...)` chains
+        // correctly. Pre-#2129 this was `-> ()` and chained sites broke at runtime
+        // with `undefined.on is not a function`.
+        let crate::server::types::ListenTarget { port, host } = parsed.settle(
+            |callback| {
+                if let Some(s) = get_handle_mut::<HttpServer>(server_handle) {
+                    register_listen_callback(s, callback);
+                }
+            },
+            3000,
+        );
 
-    // #4962 — cluster workers coordinate the bind with the primary. Under
-    // SCHED_RR the primary owns the socket and passes accepted fds to this
-    // worker (no local bind); otherwise (SCHED_NONE, or off-cluster) the
-    // worker binds the primary-resolved port itself with SO_REUSEPORT so
-    // `listen(0)` still shares one ephemeral port (#4914).
-    let address_type: i32 = if host.contains(':') { 6 } else { 4 };
-    let is_worker = crate::server::cluster_bind::is_cluster_worker();
-    let rr = is_worker && crate::server::cluster_bind::worker_sched_is_rr();
-    let resolved = if is_worker {
-        crate::server::cluster_bind::worker_query_listen(&host, port as i32, address_type, rr)
-    } else {
-        None
-    };
-    let plan = ListenPlan {
-        server_handle,
-        host,
-        port,
-        resolved,
-        rr_inject: cfg!(unix) && rr && resolved.is_some(),
-        address_type,
-    };
-
-    // The bind happens on the thread that owns this agent's turnloop loop.
-    // That is this thread in every ordinary program. A thread acting for an
-    // agent another thread owns (an embedder's pump thread) posts the bind to
-    // the owner — which serves the same JS heap — instead of running a second
-    // transport of its own; see `turnloop_serve::post_to_owner`.
-    if crate::server::turnloop_serve::enabled() {
-        if plan.bind() {
-            finish_listen(server_handle);
-        } else if let Some(s) = get_handle_mut::<HttpServer>(server_handle) {
-            withdraw_listen_callbacks(s);
-        }
-        return server_handle;
-    }
-
-    // Posted: the `listen(cb)` callback is already on the server, rooted by
-    // this crate's scanner; only the `'listening'` emit waits for the bind to
-    // land on the owner's turn.
-    let (host, port) = (plan.host.clone(), plan.port);
-    let posted = crate::server::turnloop_serve::post_to_owner(Box::new(move || {
-        let server_handle = plan.server_handle;
-        if crate::server::turnloop_serve::enabled() && plan.bind() {
-            finish_listen(server_handle);
+        // #4962 — cluster workers coordinate the bind with the primary. Under
+        // SCHED_RR the primary owns the socket and passes accepted fds to this
+        // worker (no local bind); otherwise (SCHED_NONE, or off-cluster) the
+        // worker binds the primary-resolved port itself with SO_REUSEPORT so
+        // `listen(0)` still shares one ephemeral port (#4914).
+        let address_type: i32 = if host.contains(':') { 6 } else { 4 };
+        let is_worker = crate::server::cluster_bind::is_cluster_worker();
+        let rr = is_worker && crate::server::cluster_bind::worker_sched_is_rr();
+        let resolved = if is_worker {
+            crate::server::cluster_bind::worker_query_listen(&host, port as i32, address_type, rr)
         } else {
-            if !crate::server::turnloop_serve::enabled() {
-                queue_listen_error_parts(
-                    server_handle,
-                    &plan.host,
-                    plan.port,
-                    crate::server::turnloop_serve::NO_LOOP_CODE,
-                    0,
-                    "listen",
-                );
+            None
+        };
+        let plan = ListenPlan {
+            server_handle,
+            host,
+            port,
+            resolved,
+            rr_inject: cfg!(unix) && rr && resolved.is_some(),
+            address_type,
+        };
+
+        // The bind happens on the thread that owns this agent's turnloop loop.
+        // That is this thread in every ordinary program. A thread acting for an
+        // agent another thread owns (an embedder's pump thread) posts the bind to
+        // the owner — which serves the same JS heap — instead of running a second
+        // transport of its own; see `turnloop_serve::post_to_owner`.
+        if crate::server::turnloop_serve::enabled() {
+            if plan.bind() {
+                finish_listen(server_handle);
+            } else if let Some(s) = get_handle_mut::<HttpServer>(server_handle) {
+                withdraw_listen_callbacks(s);
             }
+            return server_handle;
+        }
+
+        // Posted: the `listen(cb)` callback is already on the server, rooted by
+        // this crate's scanner; only the `'listening'` emit waits for the bind to
+        // land on the owner's turn.
+        let (host, port) = (plan.host.clone(), plan.port);
+        let posted = crate::server::turnloop_serve::post_to_owner(Box::new(move || {
+            let server_handle = plan.server_handle;
+            if crate::server::turnloop_serve::enabled() && plan.bind() {
+                finish_listen(server_handle);
+            } else {
+                if !crate::server::turnloop_serve::enabled() {
+                    queue_listen_error_parts(
+                        server_handle,
+                        &plan.host,
+                        plan.port,
+                        crate::server::turnloop_serve::NO_LOOP_CODE,
+                        0,
+                        "listen",
+                    );
+                }
+                if let Some(s) = get_handle_mut::<HttpServer>(server_handle) {
+                    withdraw_listen_callbacks(s);
+                }
+            }
+        }));
+        if let Some(code) = posted.error_code() {
+            // No loop exists for this agent anywhere (a host where `Loop::new`
+            // failed), or the owner's postbox refused every retry: report it
+            // where Node reports a failed listen.
+            queue_listen_error_parts(server_handle, &host, port, code, 0, "listen");
             if let Some(s) = get_handle_mut::<HttpServer>(server_handle) {
                 withdraw_listen_callbacks(s);
             }
         }
-    }));
-    if let Some(code) = posted.error_code() {
-        // No loop exists for this agent anywhere (a host where `Loop::new`
-        // failed), or the owner's postbox refused every retry: report it
-        // where Node reports a failed listen.
-        queue_listen_error_parts(server_handle, &host, port, code, 0, "listen");
-        if let Some(s) = get_handle_mut::<HttpServer>(server_handle) {
-            withdraw_listen_callbacks(s);
-        }
+        server_handle
     }
-    server_handle
 }
 
 /// Everything `listen()` needs on the loop's owner thread, owned so it can be
@@ -1575,17 +1581,16 @@ pub(crate) fn synthesize_default_response_if_needed(response_handle: i64) {
     }
 }
 
-#[allow(dead_code)]
 fn _force_link_helpers(v: f64) -> Option<String> {
     jsvalue_to_owned_string(v)
 }
 
+// _force_*_link: references js_promise_state to force its link; nothing calls it
 #[allow(dead_code)]
 fn _force_promise_link(p: *mut Promise) -> i32 {
     unsafe { js_promise_state(p) }
 }
 
-#[allow(dead_code)]
 fn _force_tag_link() -> u64 {
     TAG_NULL | (POINTER_TAG & PTR_MASK)
 }

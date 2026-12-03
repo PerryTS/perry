@@ -199,6 +199,13 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         if min_capacity <= old_capacity {
             return arr;
         }
+        #[cfg(feature = "external-gc")]
+        if gc::host_active() {
+            if !MAY_COLLECT {
+                return ptr::null_mut();
+            }
+            gc::host_array_growth_prepare(arr as usize);
+        }
         // A sparse Array's far elements live in its named layout. A store
         // that grows over them must take them in (`adopt_sparse_indices`),
         // which the no-collect form does not do: it declines.
@@ -433,7 +440,10 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         // not a workload threshold. Smaller ranges contain no releasable page
         // and need no OS page-size query during small-array startup work.
         let stub_bytes = std::mem::size_of::<u64>();
-        if old_size - stub_bytes >= crate::arena::GENERATION_PAGE_SIZE {
+        let discard_pages = old_size - stub_bytes >= crate::arena::GENERATION_PAGE_SIZE;
+        #[cfg(feature = "external-gc")]
+        let discard_pages = discard_pages && !gc::host_active();
+        if discard_pages {
             crate::arena::discard_dead_payload_pages(
                 (arr as *mut u8).add(stub_bytes),
                 old_size - stub_bytes,

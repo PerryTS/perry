@@ -40,10 +40,12 @@ pub(crate) fn is_request(handle: i64) -> bool {
         && payload::has_attached(value(handle), &VTABLE)
 }
 pub(crate) unsafe fn state(handle: i64) -> Option<&'static mut IncomingMessage> {
-    if (handle as usize) < perry_ffi::RECEIVER_HANDLE_FLOOR {
-        return None;
+    unsafe {
+        if (handle as usize) < perry_ffi::RECEIVER_HANDLE_FLOOR {
+            return None;
+        }
+        payload::get_attached(value(handle), &VTABLE)
     }
-    payload::get_attached(value(handle), &VTABLE)
 }
 fn string_value(text: &str) -> f64 {
     f64::from_bits(JsValue::from_string_ptr(perry_ffi::alloc_string(text).as_raw()).bits())
@@ -53,54 +55,56 @@ fn string_value(text: &str) -> f64 {
 /// the payload. Returns the object word. Allocates and runs the constructor:
 /// the caller holds no borrow and roots what it keeps.
 pub(crate) unsafe fn alloc(im: IncomingMessage, socket: f64, class: f64) -> f64 {
-    let roots = TransientRootScope::enter();
-    let socket = roots.root_nanbox(socket);
-    let proto = roots.root_nanbox(if JsValue::from_bits(class.to_bits()).is_pointer() {
-        perry_ffi::runtime_get(class, b"prototype")
-    } else {
-        f64::from_bits(TAG_UNDEFINED)
-    });
-    let mut raw = roots.root_nanbox(f64::from_bits(
-        JsValue::from_object_ptr(
-            perry_ffi::js_array_alloc((im.raw_headers.len() * 2) as u32).cast::<u8>(),
-        )
-        .bits(),
-    ));
-    for (name, v) in &im.raw_headers {
-        for text in [name, v] {
-            let s = roots.root_nanbox(string_value(text));
-            let arr = perry_ffi::js_array_push(
-                (raw.get().to_bits() & PTR_MASK) as *mut perry_ffi::ArrayHeader,
-                JsValue::from_bits(s.get().to_bits()),
-            );
-            raw = roots.root_nanbox(f64::from_bits(
-                JsValue::from_object_ptr(arr.cast::<u8>()).bits(),
-            ));
+    unsafe {
+        let roots = TransientRootScope::enter();
+        let socket = roots.root_nanbox(socket);
+        let proto = roots.root_nanbox(if JsValue::from_bits(class.to_bits()).is_pointer() {
+            perry_ffi::runtime_get(class, b"prototype")
+        } else {
+            f64::from_bits(TAG_UNDEFINED)
+        });
+        let mut raw = roots.root_nanbox(f64::from_bits(
+            JsValue::from_object_ptr(
+                perry_ffi::js_array_alloc((im.raw_headers.len() * 2) as u32).cast::<u8>(),
+            )
+            .bits(),
+        ));
+        for (name, v) in &im.raw_headers {
+            for text in [name, v] {
+                let s = roots.root_nanbox(string_value(text));
+                let arr = perry_ffi::js_array_push(
+                    (raw.get().to_bits() & PTR_MASK) as *mut perry_ffi::ArrayHeader,
+                    JsValue::from_bits(s.get().to_bits()),
+                );
+                raw = roots.root_nanbox(f64::from_bits(
+                    JsValue::from_object_ptr(arr.cast::<u8>()).bits(),
+                ));
+            }
         }
+        let (major, minor) = match im.http_version.split_once('.') {
+            Some((a, b)) => (a.parse().unwrap_or(1.0), b.parse().unwrap_or(1.0)),
+            None => (1.0, 1.0),
+        };
+        let version = roots.root_nanbox(string_value(&im.http_version));
+        let url = roots.root_nanbox(string_value(&im.url));
+        let method = roots.root_nanbox(string_value(&im.method));
+        let owner = roots.root_nanbox(js_node_http_incoming_message_create(proto.get()));
+        let bytes = retained_bytes(&im);
+        if !payload::attach(owner.get(), &FAMILY, im, bytes) {
+            return f64::from_bits(TAG_UNDEFINED);
+        }
+        js_node_http_incoming_message_birth(
+            owner.get(),
+            socket.get(),
+            raw.get(),
+            major,
+            minor,
+            version.get(),
+            url.get(),
+            method.get(),
+        );
+        owner.get()
     }
-    let (major, minor) = match im.http_version.split_once('.') {
-        Some((a, b)) => (a.parse().unwrap_or(1.0), b.parse().unwrap_or(1.0)),
-        None => (1.0, 1.0),
-    };
-    let version = roots.root_nanbox(string_value(&im.http_version));
-    let url = roots.root_nanbox(string_value(&im.url));
-    let method = roots.root_nanbox(string_value(&im.method));
-    let owner = roots.root_nanbox(js_node_http_incoming_message_create(proto.get()));
-    let bytes = retained_bytes(&im);
-    if !payload::attach(owner.get(), &FAMILY, im, bytes) {
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    js_node_http_incoming_message_birth(
-        owner.get(),
-        socket.get(),
-        raw.get(),
-        major,
-        minor,
-        version.get(),
-        url.get(),
-        method.get(),
-    );
-    owner.get()
 }
 fn retained_bytes(im: &IncomingMessage) -> usize {
     std::mem::size_of::<IncomingMessage>()
@@ -187,33 +191,35 @@ pub(crate) fn abort_incoming(handle: i64) {
 }
 /// node's `IncomingMessage.prototype` methods on a heap request.
 pub(crate) unsafe fn method(handle: i64, name: &str, args: &[f64]) -> Option<f64> {
-    let roots = TransientRootScope::enter();
-    let owner = roots.root_nanbox(value(handle));
-    let undef = f64::from_bits(TAG_UNDEFINED);
-    match name {
-        // `_read`, `_destroy` and `_dump` are perry-runtime's own bodies
-        // (`node_stream::http_incoming`); `_dumpAndCloseReadable` is `_dump`.
-        // `_dump`: drop the body without a reader.
-        "_dump" | "_dumpAndCloseReadable" => {
-            if !truthy(perry_ffi::runtime_get(owner.get(), b"_dumped")) {
-                perry_ffi::runtime_set(owner.get(), b"_dumped", bool_value(true));
-                let data = roots.root_nanbox(string_value("data"));
-                perry_ffi::runtime_call(owner.get(), b"removeAllListeners", &[data.get()]);
-                perry_ffi::runtime_call(owner.get(), b"resume", &[]);
+    unsafe {
+        let roots = TransientRootScope::enter();
+        let owner = roots.root_nanbox(value(handle));
+        let undef = f64::from_bits(TAG_UNDEFINED);
+        match name {
+            // `_read`, `_destroy` and `_dump` are perry-runtime's own bodies
+            // (`node_stream::http_incoming`); `_dumpAndCloseReadable` is `_dump`.
+            // `_dump`: drop the body without a reader.
+            "_dump" | "_dumpAndCloseReadable" => {
+                if !truthy(perry_ffi::runtime_get(owner.get(), b"_dumped")) {
+                    perry_ffi::runtime_set(owner.get(), b"_dumped", bool_value(true));
+                    let data = roots.root_nanbox(string_value("data"));
+                    perry_ffi::runtime_call(owner.get(), b"removeAllListeners", &[data.get()]);
+                    perry_ffi::runtime_call(owner.get(), b"resume", &[]);
+                }
+                Some(undef)
             }
-            Some(undef)
-        }
-        // `setTimeout(msecs, cb)`: the socket's, then `this`.
-        "setTimeout" => {
-            let socket = roots.root_nanbox(perry_ffi::runtime_get(owner.get(), b"socket"));
-            if JsValue::from_bits(socket.get().to_bits()).is_pointer() {
-                let a = roots.root_nanbox(args.first().copied().unwrap_or(undef));
-                let b = roots.root_nanbox(args.get(1).copied().unwrap_or(undef));
-                perry_ffi::runtime_call(socket.get(), b"setTimeout", &[a.get(), b.get()]);
+            // `setTimeout(msecs, cb)`: the socket's, then `this`.
+            "setTimeout" => {
+                let socket = roots.root_nanbox(perry_ffi::runtime_get(owner.get(), b"socket"));
+                if JsValue::from_bits(socket.get().to_bits()).is_pointer() {
+                    let a = roots.root_nanbox(args.first().copied().unwrap_or(undef));
+                    let b = roots.root_nanbox(args.get(1).copied().unwrap_or(undef));
+                    perry_ffi::runtime_call(socket.get(), b"setTimeout", &[a.get(), b.get()]);
+                }
+                Some(owner.get())
             }
-            Some(owner.get())
+            _ => None,
         }
-        _ => None,
     }
 }
 // ---------------------------------------------------------------------------

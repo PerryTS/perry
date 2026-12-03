@@ -56,32 +56,8 @@ pub(super) fn resolve_exports_with_conditions(
     }
 }
 
-/// Resolve exports field from package.json for executable module entries.
-///
-/// `node` is ranked ABOVE `default` (and above `import`/`module`) because perry
-/// compiles a Node target: a package whose `exports` offers a `{ node, default }`
-/// conditional pair ships its full Node API under `node` and a reduced
-/// browser/edge build under `default`. Picking `default` drops Node-only
-/// exports — e.g. `unicorn-magic` exposes `toPath`/`traversePathUp` only in its
-/// `node` entry (`./node.js`); resolving `./default.js` left them undefined, so
-/// `npm-run-path` (→ execa) failed to LINK (`undefined symbol
-/// perry_fn_…unicorn_magic…__toPath`). Matches the `resolve_subpath_import`
-/// condition order (chalk's `#supports-color` `{ node, default }`); the two
-/// resolvers must agree.
-// First-match convenience wrapper. Current call sites use
-// `resolve_exports_candidates` / `resolve_exports_with_conditions` directly, so
-// this has no non-test caller and would trip `-D dead-code`; kept as the
-// documented single-result entry point (mirrors `resolve_subpath_import`).
-#[allow(dead_code)]
-pub(in crate::commands::compile) fn resolve_exports(
-    exports: &serde_json::Value,
-    subpath: &str,
-) -> Option<String> {
-    resolve_exports_with_conditions(exports, subpath, subpath_imports::default_conditions())
-}
-
-/// Like [`resolve_exports`], but returns EVERY condition branch's resolution
-/// in priority order instead of only the first. Callers that check disk
+/// Resolve a package `exports` map for `subpath`, returning EVERY condition
+/// branch's resolution in priority order. Callers that check disk
 /// existence (`resolve_package_entry`) walk the list so a pruned target
 /// (Next.js standalone file tracing) falls through to the next condition.
 pub(in crate::commands::compile) fn resolve_exports_candidates(
@@ -94,8 +70,8 @@ pub(in crate::commands::compile) fn resolve_exports_candidates(
     // and the caller picks the first that exists on disk, so listing `node`
     // first makes the Node entry win. (unicorn-magic exposes toPath/
     // traversePathUp only in `./node.js`; resolving `./default.js` left them
-    // undefined → npm-run-path → execa LINK failure.) Mirrors `resolve_exports`
-    // / `resolve_subpath_import`.
+    // undefined → npm-run-path → execa LINK failure.) Mirrors
+    // `resolve_subpath_import`.
 
     fn collect(value: &serde_json::Value, subpath: &str, out: &mut Vec<String>) {
         match value {

@@ -28,47 +28,51 @@ pub unsafe extern "C" fn js_ext_net_set_tls_metadata(
     session_id: u64,
     session_reused: i32,
 ) {
-    let scope = perry_ffi::TransientRootScope::enter();
-    let owner = scope.root_nanbox(owner(handle));
-    if crate::payload_transport::socket_link(owner.get()).is_err() {
-        return;
-    }
-    let state = scope.root_nanbox(crate::payload_socket::state(owner.get()));
-    let string = |ptr: *const u8, len: usize| {
-        if ptr.is_null() {
-            crate::payload_transport::undefined()
-        } else {
-            crate::payload_events::string(&String::from_utf8_lossy(std::slice::from_raw_parts(
-                ptr, len,
-            )))
+    unsafe {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let owner = scope.root_nanbox(owner(handle));
+        if crate::payload_transport::socket_link(owner.get()).is_err() {
+            return;
         }
-    };
-    for (key, value) in [
-        ("encrypted", true),
-        ("authorized", authorized != 0),
-        ("sessionReused", session_reused != 0),
-    ] {
+        let state = scope.root_nanbox(crate::payload_socket::state(owner.get()));
+        let string = |ptr: *const u8, len: usize| {
+            if ptr.is_null() {
+                crate::payload_transport::undefined()
+            } else {
+                crate::payload_events::string(&String::from_utf8_lossy(std::slice::from_raw_parts(
+                    ptr, len,
+                )))
+            }
+        };
+        for (key, value) in [
+            ("encrypted", true),
+            ("authorized", authorized != 0),
+            ("sessionReused", session_reused != 0),
+        ] {
+            crate::payload_transport::own_set(
+                state.get(),
+                key,
+                f64::from_bits(JsValue::from_bool(value).bits()),
+            );
+        }
         crate::payload_transport::own_set(
             state.get(),
-            key,
-            f64::from_bits(JsValue::from_bool(value).bits()),
+            "servername",
+            string(servername_ptr, servername_len),
+        );
+        crate::payload_transport::own_set(
+            state.get(),
+            "peerCertificateCn",
+            string(peer_certificate_cn_ptr, peer_certificate_cn_len),
+        );
+        crate::payload_transport::own_set(
+            state.get(),
+            "session",
+            f64::from_bits(
+                JsValue::from_object_ptr(alloc_buffer(&session_id.to_be_bytes())).bits(),
+            ),
         );
     }
-    crate::payload_transport::own_set(
-        state.get(),
-        "servername",
-        string(servername_ptr, servername_len),
-    );
-    crate::payload_transport::own_set(
-        state.get(),
-        "peerCertificateCn",
-        string(peer_certificate_cn_ptr, peer_certificate_cn_len),
-    );
-    crate::payload_transport::own_set(
-        state.get(),
-        "session",
-        f64::from_bits(JsValue::from_object_ptr(alloc_buffer(&session_id.to_be_bytes())).bits()),
-    );
 }
 
 /// # Safety
@@ -103,8 +107,11 @@ pub unsafe extern "C" fn js_ext_net_socket_tls_servername(handle: i64) -> f64 {
 pub unsafe extern "C" fn js_ext_net_socket_tls_session(
     handle: i64,
 ) -> *mut perry_ffi::BufferHeader {
-    let bytes = crate::jsvalue_to_socket_bytes(tls_field(handle, "session")).unwrap_or_default();
-    alloc_buffer(&bytes)
+    unsafe {
+        let bytes =
+            crate::jsvalue_to_socket_bytes(tls_field(handle, "session")).unwrap_or_default();
+        alloc_buffer(&bytes)
+    }
 }
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,
@@ -120,11 +127,13 @@ pub unsafe extern "C" fn js_ext_net_socket_tls_session_reused(handle: i64) -> f6
 /// Non-null byte pointers must be readable for their paired length.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_socket_peer_certificate_json(handle: i64) -> *mut StringHeader {
-    let cn = crate::jsvalue_to_owned_string(tls_field(handle, "peerCertificateCn"));
-    let value = cn
-        .map(|cn| serde_json::json!({"subject":{"CN":cn}}))
-        .unwrap_or_else(|| serde_json::json!({}));
-    alloc_string(&value.to_string()).as_raw()
+    unsafe {
+        let cn = crate::jsvalue_to_owned_string(tls_field(handle, "peerCertificateCn"));
+        let value = cn
+            .map(|cn| serde_json::json!({"subject":{"CN":cn}}))
+            .unwrap_or_else(|| serde_json::json!({}));
+        alloc_string(&value.to_string()).as_raw()
+    }
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_ext_net_is_socket_handle(handle: i64) -> i32 {

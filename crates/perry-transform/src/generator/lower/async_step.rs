@@ -103,7 +103,7 @@ pub fn build_async_step_driver_direct(
     // `__val` parameter of the next closure). After fusion that ID
     // becomes a local of step; we initialize it from value_param_id
     // before running the body.
-    let next_value_let = Stmt::Let {
+    let next_value_let = Stmt::Let { lexical: false,
         byte_offset: 0, /*HPOS*/
         id: next_param_id,
         name: "__val".to_string(),
@@ -129,7 +129,7 @@ pub fn build_async_step_driver_direct(
     let direct_routes_enabled = throw_routing.is_some();
     let throw_arm: Vec<Stmt> = if let Some(mut routing) = throw_routing {
         rewrite_returns_to_labeled_break(&mut routing, &step_done_label);
-        let mut body = vec![Stmt::Let {
+        let mut body = vec![Stmt::Let { lexical: false,
             byte_offset: 0, /*HPOS*/
             id: throw_param_id,
             name: "__throw_val".to_string(),
@@ -236,7 +236,7 @@ pub fn build_async_step_driver_direct(
     // result) to the next resume. The probe returns the TDZ sentinel on a
     // decline, which `AsyncStepDeclined` tests.
     let continue_in_place = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0, /*HPOS*/
             id: awaited_id,
             name: "__step_awaited".to_string(),
@@ -244,7 +244,7 @@ pub fn build_async_step_driver_direct(
             mutable: false,
             init: Some(Expr::IterResultGetValue),
         },
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0, /*HPOS*/
             id: resumed_id,
             name: "__step_resumed".to_string(),
@@ -318,7 +318,7 @@ pub fn build_async_step_driver_direct(
         body: resume_body,
     };
     let step_body: Vec<Stmt> = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0, /*HPOS*/
             id: step_self_id,
             name: "__step_self".to_string(),
@@ -385,7 +385,7 @@ pub fn build_async_step_driver_direct(
     //                                    //   step(undefined, false)
     let mut wrapper: Vec<Stmt> = Vec::with_capacity(2);
     wrapper.extend([
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0, /*HPOS*/
             id: step_id,
             name: "__async_step".to_string(),

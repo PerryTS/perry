@@ -98,7 +98,7 @@ fn call(local: u32, arity: usize) -> Stmt {
 
 fn alias_then_call() -> Vec<Stmt> {
     vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: CALLBACK_ALIAS,
             name: "cb".to_string(),
@@ -118,6 +118,7 @@ fn emit(method: Function) -> String {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     String::from_utf8(compile_module(&module, opts).expect("fixture compiles"))

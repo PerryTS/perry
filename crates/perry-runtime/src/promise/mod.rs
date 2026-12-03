@@ -28,9 +28,24 @@ pub(crate) use job_queue::eligible_guest_jobs_pending;
 use job_queue::EnqueuePromiseJob;
 #[cfg(test)]
 mod cross_thread_pin_tests;
+pub(crate) mod host_calls;
+#[cfg(feature = "native-host-jobs")]
+mod host_jobs;
+#[cfg(feature = "native-host-rejections")]
+mod host_rejections;
 #[cfg(test)]
 mod iter_result_number_tests;
 pub mod microtasks;
+#[cfg(feature = "native-host-jobs")]
+pub use host_jobs::{
+    perry_discard_pending_promise_jobs_v1, perry_enqueue_host_microtask_v1,
+    perry_install_host_job_exception_reporter_v1, perry_promise_resolve_value_v1,
+};
+#[cfg(feature = "native-host-rejections")]
+pub use host_rejections::{
+    perry_install_promise_tracker_v1, perry_promise_has_handler_v1,
+    perry_remove_promise_tracker_v1, HostPromiseTrackerV1,
+};
 pub mod native_async;
 pub(crate) mod operation_owner;
 mod owned_state;
@@ -647,6 +662,9 @@ impl Promise {
 /// primitive value, which is the steady-state pattern for the async-to-
 /// generator transform.
 pub(crate) enum Task {
+    /// Opaque host context: managed captures are rooted by Blink, never decoded as Perry words.
+    #[cfg(feature = "native-host-jobs")]
+    Host(std::rc::Rc<host_jobs::HostJob>),
     Promise(*mut Promise, f64, bool, AsyncContextSnapshot),
     PromiseAll(
         combinators::PromiseAllState,
@@ -746,14 +764,8 @@ pub(crate) static TASK_QUEUE: RefCell<std::collections::VecDeque<Task>>
 }
 
 /// SNAPK2b census: the promise jobs queued and not yet run (None while the
-/// queue is being changed).
-/// Non-test readers exist only in the linux-x86_64 census runner; kept for
-/// the `cfg(all(test, perry_gc_instruments))` unit tests elsewhere.
-#[cfg(perry_gc_instruments)]
-#[cfg_attr(
-    not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")),
-    allow(dead_code)
-)]
+/// queue is being changed). Its only reader is the linux-x86_64 census runner.
+#[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) fn snap_pending_jobs() -> Option<usize> {
     TASK_QUEUE.with(|q| q.try_borrow().ok().map(|q| q.len()))
 }
@@ -762,13 +774,12 @@ pub(crate) fn snap_pending_jobs() -> Option<usize> {
 /// itself: its kind, its callback's code address (`JsFunctionInfo::code`; 0
 /// for a reaction with no callback, which only settles its `next`) and the
 /// init that queued it (`AsyncContextSnapshot::snap_init`, set at enqueue).
-/// Non-test readers exist only in the linux-x86_64 census runner; kept for
-/// the `cfg(all(test, perry_gc_instruments))` unit tests elsewhere.
-#[cfg(perry_gc_instruments)]
-#[cfg_attr(
-    not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")),
-    allow(dead_code)
-)]
+/// Non-test readers exist only in the linux-x86_64 census runner; the others
+/// are the `cfg(all(test, perry_gc_instruments))` unit tests elsewhere.
+#[cfg(all(
+    perry_gc_instruments,
+    any(test, all(target_os = "linux", target_arch = "x86_64"))
+))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SnapPendingJob {
     pub kind: &'static str,
@@ -778,13 +789,12 @@ pub(crate) struct SnapPendingJob {
 
 /// SNAPK3c census: the queued jobs in queue order (None while the queue is
 /// being changed).
-/// Non-test readers exist only in the linux-x86_64 census runner; kept for
-/// the `cfg(all(test, perry_gc_instruments))` unit tests elsewhere.
-#[cfg(perry_gc_instruments)]
-#[cfg_attr(
-    not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")),
-    allow(dead_code)
-)]
+/// Non-test readers exist only in the linux-x86_64 census runner; the others
+/// are the `cfg(all(test, perry_gc_instruments))` unit tests elsewhere.
+#[cfg(all(
+    perry_gc_instruments,
+    any(test, all(target_os = "linux", target_arch = "x86_64"))
+))]
 pub(crate) fn snap_pending_job_list() -> Option<Vec<SnapPendingJob>> {
     TASK_QUEUE.with(|q| {
         q.try_borrow()
@@ -795,13 +805,12 @@ pub(crate) fn snap_pending_job_list() -> Option<Vec<SnapPendingJob>> {
 
 /// SNAPK3c/K4 census: a callback's code address (`JsFunctionInfo::code`), 0
 /// for no callback.
-/// Non-test readers exist only in the linux-x86_64 census runner; kept for
-/// the `cfg(all(test, perry_gc_instruments))` unit tests elsewhere.
-#[cfg(perry_gc_instruments)]
-#[cfg_attr(
-    not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")),
-    allow(dead_code)
-)]
+/// Non-test readers exist only in the linux-x86_64 census runner; the others
+/// are the `cfg(all(test, perry_gc_instruments))` unit tests elsewhere.
+#[cfg(all(
+    perry_gc_instruments,
+    any(test, all(target_os = "linux", target_arch = "x86_64"))
+))]
 pub(crate) fn snap_closure_code(callback: ClosurePtr) -> usize {
     if callback.is_null() {
         return 0;
@@ -817,13 +826,12 @@ pub(crate) fn snap_closure_code(callback: ClosurePtr) -> usize {
 /// SNAPK4 census: the scheduled resolutions in queue order, one
 /// `(owner, code)` per entry: the init that queued it and 0 (a resolution runs
 /// no callback; it settles its promise). None while the queue is borrowed.
-/// Non-test readers exist only in the linux-x86_64 census runner; kept for
-/// the `cfg(all(test, perry_gc_instruments))` unit tests elsewhere.
-#[cfg(perry_gc_instruments)]
-#[cfg_attr(
-    not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")),
-    allow(dead_code)
-)]
+/// Non-test readers exist only in the linux-x86_64 census runner; the others
+/// are the `cfg(all(test, perry_gc_instruments))` unit tests elsewhere.
+#[cfg(all(
+    perry_gc_instruments,
+    any(test, all(target_os = "linux", target_arch = "x86_64"))
+))]
 pub(crate) fn snap_scheduled_resolves() -> Option<Vec<(u32, usize)>> {
     combinators::SCHEDULED_RESOLVES.with(|q| {
         q.try_borrow()
@@ -832,14 +840,15 @@ pub(crate) fn snap_scheduled_resolves() -> Option<Vec<(u32, usize)>> {
     })
 }
 
-#[cfg(perry_gc_instruments)]
-#[cfg_attr(
-    not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")),
-    allow(dead_code)
-)]
+#[cfg(all(
+    perry_gc_instruments,
+    any(test, all(target_os = "linux", target_arch = "x86_64"))
+))]
 fn snap_pending_job(task: &Task) -> SnapPendingJob {
     let code = snap_closure_code;
     let (kind, callback, owner) = match task {
+        #[cfg(feature = "native-host-jobs")]
+        Task::Host(_) => ("host", ptr::null(), 0),
         Task::Promise(promise, _, is_fulfilled, context) => {
             let callback = if promise.is_null() {
                 ptr::null()
@@ -1048,6 +1057,10 @@ pub(crate) fn unwind_async_box_execution_refs(depth: usize) {
 /// microtask drain runs.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_microtasks_pending() -> i32 {
+    #[cfg(feature = "native-host-jobs")]
+    if host_jobs::active() {
+        return TASK_QUEUE.with(|q| i32::from(!q.borrow().is_empty()));
+    }
     if crate::thread_hook_slots::diagnostics_channel_has_pending_publishes() {
         return 1;
     }

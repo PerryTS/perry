@@ -49,29 +49,35 @@ fn is_ipv6_str(s: &str) -> bool {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_is_ip(s_ptr: i64) -> f64 {
-    let kind = match string_from_header_i64(s_ptr) {
-        Some(s) => classify_ip(&s),
-        None => 0,
-    };
-    f64::from_bits(JsValue::from_number(kind as f64).0)
+    unsafe {
+        let kind = match string_from_header_i64(s_ptr) {
+            Some(s) => classify_ip(&s),
+            None => 0,
+        };
+        f64::from_bits(JsValue::from_number(kind as f64).0)
+    }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_is_ipv4(s_ptr: i64) -> f64 {
-    let is = match string_from_header_i64(s_ptr) {
-        Some(s) => is_ipv4_str(&s),
-        None => false,
-    };
-    f64::from_bits(JsValue::from_bool(is).0)
+    unsafe {
+        let is = match string_from_header_i64(s_ptr) {
+            Some(s) => is_ipv4_str(&s),
+            None => false,
+        };
+        f64::from_bits(JsValue::from_bool(is).0)
+    }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_is_ipv6(s_ptr: i64) -> f64 {
-    let is = match string_from_header_i64(s_ptr) {
-        Some(s) => is_ipv6_str(&s),
-        None => false,
-    };
-    f64::from_bits(JsValue::from_bool(is).0)
+    unsafe {
+        let is = match string_from_header_i64(s_ptr) {
+            Some(s) => is_ipv6_str(&s),
+            None => false,
+        };
+        f64::from_bits(JsValue::from_bool(is).0)
+    }
 }
 
 // Happy-Eyeballs (auto-select-family) defaults. Process-wide globals

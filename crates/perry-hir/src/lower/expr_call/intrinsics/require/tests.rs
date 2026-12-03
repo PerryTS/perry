@@ -7,6 +7,7 @@ fn lower(source: &str) -> crate::Module {
     hir
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn import_meta_require_spellings_use_synchronous_dispatch() {
     let hir = lower(
@@ -44,6 +45,7 @@ fn import_meta_require_spellings_use_synchronous_dispatch() {
     assert!(!matches!(args[3], Expr::Undefined));
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn import_meta_require_native_literal_uses_the_existing_namespace() {
     let hir = lower("const os = import.meta.require('node:os');");

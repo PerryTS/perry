@@ -523,6 +523,7 @@ const FFI_REGISTRY: &[(&str, OwnerKind)] = &[
     // duplicate-symbol risk.
     ("js_ws_connect",                               OwnerKind::WellKnown("perry/websocket")),
     ("js_ws_connect_start",                         OwnerKind::WellKnown("perry/websocket")),
+    ("js_ws_install",                               OwnerKind::WellKnown("perry/websocket")),
     ("js_ws_send",                                  OwnerKind::WellKnown("perry/websocket")),
     ("js_ws_send_value",                            OwnerKind::WellKnown("perry/websocket")),
     ("js_ws_send_value_client_i64",                 OwnerKind::WellKnown("perry/websocket")),

@@ -114,6 +114,10 @@ static PROTOTYPE_SERIAL_NEXT: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(FIRST_DYNAMIC_PROTOTYPE_SERIAL);
 
 /// Image run: the next prototype serial now.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) fn snap_image_prototype_serial_next() -> u64 {
     PROTOTYPE_SERIAL_NEXT.load(Ordering::Relaxed)
 }
@@ -573,13 +577,13 @@ pub(crate) unsafe fn note_object_own_keys_changed(obj: usize) {
 mod tests;
 
 /// Image replay (R1): position the prototype-serial counter so that the next draw is `next`.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn snap_image_set_prototype_serial_next(next: u64) {
     PROTOTYPE_SERIAL_NEXT.store(next, Ordering::Relaxed);
 }
 
 /// Image replay (R1): the address of the prototype-serial counter.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn snap_image_prototype_serial_cell() -> usize {
     PROTOTYPE_SERIAL_NEXT.as_ptr() as usize
 }

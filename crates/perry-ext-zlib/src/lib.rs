@@ -5,6 +5,7 @@
 //! strings/Buffers and returns registered runtime Buffers. Compressed payloads
 //! aren't valid UTF-8, so the wrapper can't go through the standard
 //! `read_string` / `alloc_string` path.
+#![deny(unsafe_op_in_unsafe_fn)]
 
 use flate2::read::{DeflateEncoder, ZlibEncoder};
 use flate2::{Compression, GzBuilder};
@@ -136,12 +137,14 @@ fn crc32_bytes_with_seed(data: &[u8], seed: u32) -> u32 {
 /// `{ level }` throws `RangeError` before any compression runs (#2935).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_gzip_sync(data_bits: i64, opts: f64) -> f64 {
-    stream::js_zlib_validate_options(opts, 9); // gzip needs windowBits >= 9 (#3662)
-    stream::js_zlib_validate_buffer_arg(data_bits); // options validate before the buffer
-    let level = stream::compression_from_opts(opts);
-    match stream::read_input_from_bits(data_bits).map(|d| gzip_bytes_with(&d, level)) {
-        Some(Ok(out)) => stream::value_bytes(&out),
-        _ => f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
+    unsafe {
+        stream::js_zlib_validate_options(opts, 9); // gzip needs windowBits >= 9 (#3662)
+        stream::js_zlib_validate_buffer_arg(data_bits); // options validate before the buffer
+        let level = stream::compression_from_opts(opts);
+        match stream::read_input_from_bits(data_bits).map(|d| gzip_bytes_with(&d, level)) {
+            Some(Ok(out)) => stream::value_bytes(&out),
+            _ => f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
+        }
     }
 }
 
@@ -152,10 +155,12 @@ pub unsafe extern "C" fn js_zlib_gzip_sync(data_bits: i64, opts: f64) -> f64 {
 /// See `js_zlib_gunzip_sync_options` for the data argument contract.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_gunzip_sync(data_bits: i64) -> f64 {
-    js_zlib_gunzip_sync_options(
-        data_bits,
-        f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
-    )
+    unsafe {
+        js_zlib_gunzip_sync_options(
+            data_bits,
+            f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
+        )
+    }
 }
 
 /// `zlib.gunzipSync(data, options?)`.
@@ -165,17 +170,19 @@ pub unsafe extern "C" fn js_zlib_gunzip_sync(data_bits: i64) -> f64 {
 /// `data_bits` is the raw NaN-box bit pattern of the data argument (#2935).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_gunzip_sync_options(data_bits: i64, opts: f64) -> f64 {
-    let roots = perry_ffi::TransientRootScope::enter();
-    let data = roots.root_nanbox(f64::from_bits(data_bits as u64));
-    let opts = roots.root_nanbox(opts);
-    stream::js_zlib_validate_buffer_arg(data.get().to_bits() as i64); // #3662
-    let policy = stream::completion_options(opts.get());
-    match stream::read_input_from_bits(data.get().to_bits() as i64)
-        .map(|d| stream::decode_options_bytes(&d, stream::Codec::Gunzip, None, policy))
-    {
-        Some(Ok(out)) => stream::value_bytes(&out),
-        Some(Err(err)) => throw_deflate_decode_error(err),
-        _ => f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
+    unsafe {
+        let roots = perry_ffi::TransientRootScope::enter();
+        let data = roots.root_nanbox(f64::from_bits(data_bits as u64));
+        let opts = roots.root_nanbox(opts);
+        stream::js_zlib_validate_buffer_arg(data.get().to_bits() as i64); // #3662
+        let policy = stream::completion_options(opts.get());
+        match stream::read_input_from_bits(data.get().to_bits() as i64)
+            .map(|d| stream::decode_options_bytes(&d, stream::Codec::Gunzip, None, policy))
+        {
+            Some(Ok(out)) => stream::value_bytes(&out),
+            Some(Err(err)) => throw_deflate_decode_error(err),
+            _ => f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
+        }
     }
 }
 
@@ -188,26 +195,28 @@ pub unsafe extern "C" fn js_zlib_gunzip_sync_options(data_bits: i64, opts: f64) 
 /// `RangeError` before any compression runs (#2935).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_deflate_sync(data_bits: i64, opts: f64) -> f64 {
-    let roots = perry_ffi::TransientRootScope::enter();
-    let data = roots.root_nanbox(f64::from_bits(data_bits as u64));
-    let opts = roots.root_nanbox(opts);
-    let (captured, dictionary) = stream::sync_options(opts.get(), 8);
-    let opts = roots.root_nanbox(captured);
-    stream::js_zlib_validate_buffer_arg(data.get().to_bits() as i64);
-    let level = stream::compression_from_opts(opts.get());
-    if stream::sync_info(opts.get()) {
-        let input = stream::read_input_from_bits(data.get().to_bits() as i64).unwrap();
-        return stream::sync_info_result(input, opts.get(), stream::Codec::Deflate, dictionary);
-    }
-    match stream::read_input_from_bits(data.get().to_bits() as i64).map(|d| {
-        if let Some(dictionary) = dictionary {
-            stream::deflate_dictionary_bytes(&d, level, &dictionary)
-        } else {
-            deflate_bytes_with(&d, level)
+    unsafe {
+        let roots = perry_ffi::TransientRootScope::enter();
+        let data = roots.root_nanbox(f64::from_bits(data_bits as u64));
+        let opts = roots.root_nanbox(opts);
+        let (captured, dictionary) = stream::sync_options(opts.get(), 8);
+        let opts = roots.root_nanbox(captured);
+        stream::js_zlib_validate_buffer_arg(data.get().to_bits() as i64);
+        let level = stream::compression_from_opts(opts.get());
+        if stream::sync_info(opts.get()) {
+            let input = stream::read_input_from_bits(data.get().to_bits() as i64).unwrap();
+            return stream::sync_info_result(input, opts.get(), stream::Codec::Deflate, dictionary);
         }
-    }) {
-        Some(Ok(out)) => stream::value_bytes(&out),
-        _ => f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
+        match stream::read_input_from_bits(data.get().to_bits() as i64).map(|d| {
+            if let Some(dictionary) = dictionary {
+                stream::deflate_dictionary_bytes(&d, level, &dictionary)
+            } else {
+                deflate_bytes_with(&d, level)
+            }
+        }) {
+            Some(Ok(out)) => stream::value_bytes(&out),
+            _ => f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
+        }
     }
 }
 
@@ -218,23 +227,25 @@ pub unsafe extern "C" fn js_zlib_deflate_sync(data_bits: i64, opts: f64) -> f64 
 /// `data_bits` is the raw NaN-box bit pattern of the data argument (#2935).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_inflate_sync(data_bits: i64, opts: f64) -> f64 {
-    let roots = perry_ffi::TransientRootScope::enter();
-    let data = roots.root_nanbox(f64::from_bits(data_bits as u64));
-    let opts = roots.root_nanbox(opts);
-    let (captured, dictionary) = stream::sync_options(opts.get(), 0);
-    let opts = roots.root_nanbox(captured);
-    stream::js_zlib_validate_buffer_arg(data.get().to_bits() as i64);
-    if stream::sync_info(opts.get()) {
-        let input = stream::read_input_from_bits(data.get().to_bits() as i64).unwrap();
-        return stream::sync_info_result(input, opts.get(), stream::Codec::Inflate, dictionary);
-    }
-    let policy = stream::completion_options(opts.get());
-    match stream::read_input_from_bits(data.get().to_bits() as i64)
-        .map(|d| stream::decode_options_bytes(&d, stream::Codec::Inflate, dictionary, policy))
-    {
-        Some(Ok(out)) => stream::value_bytes(&out),
-        Some(Err(err)) => throw_deflate_decode_error(err),
-        _ => f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
+    unsafe {
+        let roots = perry_ffi::TransientRootScope::enter();
+        let data = roots.root_nanbox(f64::from_bits(data_bits as u64));
+        let opts = roots.root_nanbox(opts);
+        let (captured, dictionary) = stream::sync_options(opts.get(), 0);
+        let opts = roots.root_nanbox(captured);
+        stream::js_zlib_validate_buffer_arg(data.get().to_bits() as i64);
+        if stream::sync_info(opts.get()) {
+            let input = stream::read_input_from_bits(data.get().to_bits() as i64).unwrap();
+            return stream::sync_info_result(input, opts.get(), stream::Codec::Inflate, dictionary);
+        }
+        let policy = stream::completion_options(opts.get());
+        match stream::read_input_from_bits(data.get().to_bits() as i64)
+            .map(|d| stream::decode_options_bytes(&d, stream::Codec::Inflate, dictionary, policy))
+        {
+            Some(Ok(out)) => stream::value_bytes(&out),
+            Some(Err(err)) => throw_deflate_decode_error(err),
+            _ => f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
+        }
     }
 }
 
@@ -252,13 +263,15 @@ pub unsafe extern "C" fn js_zlib_inflate_sync(data_bits: i64, opts: f64) -> f64 
 /// #4917: honor `options.level`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_deflate_raw_sync(data_value: f64, opts: f64) -> f64 {
-    stream::js_zlib_validate_options(opts, 8);
-    let data_bits = data_value.to_bits() as i64;
-    stream::js_zlib_validate_buffer_arg(data_bits);
-    let level = stream::compression_from_opts(opts);
-    match stream::read_input_from_bits(data_bits).map(|d| deflate_raw_bytes_with(&d, level)) {
-        Some(Ok(out)) => stream::value_bytes(&out),
-        _ => f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
+    unsafe {
+        stream::js_zlib_validate_options(opts, 8);
+        let data_bits = data_value.to_bits() as i64;
+        stream::js_zlib_validate_buffer_arg(data_bits);
+        let level = stream::compression_from_opts(opts);
+        match stream::read_input_from_bits(data_bits).map(|d| deflate_raw_bytes_with(&d, level)) {
+            Some(Ok(out)) => stream::value_bytes(&out),
+            _ => f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
+        }
     }
 }
 
@@ -269,10 +282,12 @@ pub unsafe extern "C" fn js_zlib_deflate_raw_sync(data_value: f64, opts: f64) ->
 /// See `js_zlib_inflate_raw_sync_options` for the data argument contract.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_inflate_raw_sync(data_value: f64) -> f64 {
-    js_zlib_inflate_raw_sync_options(
-        data_value,
-        f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
-    )
+    unsafe {
+        js_zlib_inflate_raw_sync_options(
+            data_value,
+            f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
+        )
+    }
 }
 
 /// `zlib.inflateRawSync(data, options?)` — raw inflate, no zlib wrapper.
@@ -282,17 +297,19 @@ pub unsafe extern "C" fn js_zlib_inflate_raw_sync(data_value: f64) -> f64 {
 /// See `js_zlib_deflate_raw_sync` on the `DOUBLE` ABI.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_inflate_raw_sync_options(data_value: f64, opts: f64) -> f64 {
-    let roots = perry_ffi::TransientRootScope::enter();
-    let data = roots.root_nanbox(data_value);
-    let opts = roots.root_nanbox(opts);
-    stream::js_zlib_validate_buffer_arg(data.get().to_bits() as i64);
-    let policy = stream::completion_options(opts.get());
-    match stream::read_input_from_bits(data.get().to_bits() as i64)
-        .map(|d| stream::decode_options_bytes(&d, stream::Codec::InflateRaw, None, policy))
-    {
-        Some(Ok(out)) => stream::value_bytes(&out),
-        Some(Err(err)) => throw_deflate_decode_error(err),
-        None => f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
+    unsafe {
+        let roots = perry_ffi::TransientRootScope::enter();
+        let data = roots.root_nanbox(data_value);
+        let opts = roots.root_nanbox(opts);
+        stream::js_zlib_validate_buffer_arg(data.get().to_bits() as i64);
+        let policy = stream::completion_options(opts.get());
+        match stream::read_input_from_bits(data.get().to_bits() as i64)
+            .map(|d| stream::decode_options_bytes(&d, stream::Codec::InflateRaw, None, policy))
+        {
+            Some(Ok(out)) => stream::value_bytes(&out),
+            Some(Err(err)) => throw_deflate_decode_error(err),
+            None => f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
+        }
     }
 }
 
@@ -303,12 +320,14 @@ pub unsafe extern "C" fn js_zlib_inflate_raw_sync_options(data_value: f64, opts:
 /// `data_value` must be a valid NaN-boxed string, Buffer, or TypedArray value.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_unzip_sync(data_value: f64) -> f64 {
-    let data_bits = data_value.to_bits() as i64;
-    stream::js_zlib_validate_buffer_arg(data_bits);
-    match stream::read_input_from_bits(data_bits).map(|data| unzip_bytes(&data)) {
-        Some(Ok(out)) => stream::value_bytes(&out),
-        Some(Err(err)) => throw_deflate_decode_error(err),
-        None => f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
+    unsafe {
+        let data_bits = data_value.to_bits() as i64;
+        stream::js_zlib_validate_buffer_arg(data_bits);
+        match stream::read_input_from_bits(data_bits).map(|data| unzip_bytes(&data)) {
+            Some(Ok(out)) => stream::value_bytes(&out),
+            Some(Err(err)) => throw_deflate_decode_error(err),
+            None => f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
+        }
     }
 }
 
@@ -319,17 +338,19 @@ pub unsafe extern "C" fn js_zlib_unzip_sync(data_value: f64) -> f64 {
 /// Both arguments must be valid NaN-boxed JavaScript values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_crc32(data_value: f64, seed: f64) -> f64 {
-    unsafe extern "C" {
-        fn js_zlib_validate_crc32_args(data: f64, seed: f64) -> u32;
-    }
-    let roots = perry_ffi::TransientRootScope::enter();
-    let data = roots.root_nanbox(data_value);
-    let seed = roots.root_nanbox(seed);
-    // Validate before owning copied bytes: a JS throw skips Rust cleanup.
-    let seed = js_zlib_validate_crc32_args(data.get(), seed.get());
-    match stream::read_input_from_bits(data.get().to_bits() as i64) {
-        Some(data) => f64::from(crc32_bytes_with_seed(&data, seed)),
-        None => 0.0,
+    unsafe {
+        unsafe extern "C" {
+            fn js_zlib_validate_crc32_args(data: f64, seed: f64) -> u32;
+        }
+        let roots = perry_ffi::TransientRootScope::enter();
+        let data = roots.root_nanbox(data_value);
+        let seed = roots.root_nanbox(seed);
+        // Validate before owning copied bytes: a JS throw skips Rust cleanup.
+        let seed = js_zlib_validate_crc32_args(data.get(), seed.get());
+        match stream::read_input_from_bits(data.get().to_bits() as i64) {
+            Some(data) => f64::from(crc32_bytes_with_seed(&data, seed)),
+            None => 0.0,
+        }
     }
 }
 
@@ -344,7 +365,9 @@ pub unsafe extern "C" fn js_zlib_crc32(data_value: f64, seed: f64) -> f64 {
 /// `data_value` and `callback_value` are raw NaN-boxed JS values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_gzip(data_value: f64, options: f64, callback_value: f64) {
-    stream::queue_one_shot_callback(data_value, options, callback_value, stream::Codec::Gzip);
+    unsafe {
+        stream::queue_one_shot_callback(data_value, options, callback_value, stream::Codec::Gzip);
+    }
 }
 
 /// `zlib.gunzip(data, options?, callback) -> undefined`.
@@ -353,7 +376,9 @@ pub unsafe extern "C" fn js_zlib_gzip(data_value: f64, options: f64, callback_va
 /// `data_value` and `callback_value` are raw NaN-boxed JS values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_gunzip(data_value: f64, options: f64, callback_value: f64) {
-    stream::queue_one_shot_callback(data_value, options, callback_value, stream::Codec::Gunzip);
+    unsafe {
+        stream::queue_one_shot_callback(data_value, options, callback_value, stream::Codec::Gunzip);
+    }
 }
 
 /// `zlib.deflate(data, options?, callback) -> undefined`.
@@ -362,7 +387,14 @@ pub unsafe extern "C" fn js_zlib_gunzip(data_value: f64, options: f64, callback_
 /// `data_value` and `callback_value` are raw NaN-boxed JS values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_deflate(data_value: f64, options: f64, callback_value: f64) {
-    stream::queue_one_shot_callback(data_value, options, callback_value, stream::Codec::Deflate);
+    unsafe {
+        stream::queue_one_shot_callback(
+            data_value,
+            options,
+            callback_value,
+            stream::Codec::Deflate,
+        );
+    }
 }
 
 /// `zlib.inflate(data, options?, callback) -> undefined`.
@@ -371,7 +403,14 @@ pub unsafe extern "C" fn js_zlib_deflate(data_value: f64, options: f64, callback
 /// `data_value` and `callback_value` are raw NaN-boxed JS values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_inflate(data_value: f64, options: f64, callback_value: f64) {
-    stream::queue_one_shot_callback(data_value, options, callback_value, stream::Codec::Inflate);
+    unsafe {
+        stream::queue_one_shot_callback(
+            data_value,
+            options,
+            callback_value,
+            stream::Codec::Inflate,
+        );
+    }
 }
 
 /// `zlib.deflateRaw(data, options?, callback) -> undefined`.
@@ -380,12 +419,14 @@ pub unsafe extern "C" fn js_zlib_inflate(data_value: f64, options: f64, callback
 /// `data_value` and `callback_value` are raw NaN-boxed JS values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_deflate_raw(data_value: f64, options: f64, callback_value: f64) {
-    stream::queue_one_shot_callback(
-        data_value,
-        options,
-        callback_value,
-        stream::Codec::DeflateRaw,
-    );
+    unsafe {
+        stream::queue_one_shot_callback(
+            data_value,
+            options,
+            callback_value,
+            stream::Codec::DeflateRaw,
+        );
+    }
 }
 
 /// `zlib.inflateRaw(data, options?, callback) -> undefined`.
@@ -394,12 +435,14 @@ pub unsafe extern "C" fn js_zlib_deflate_raw(data_value: f64, options: f64, call
 /// `data_value` and `callback_value` are raw NaN-boxed JS values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_inflate_raw(data_value: f64, options: f64, callback_value: f64) {
-    stream::queue_one_shot_callback(
-        data_value,
-        options,
-        callback_value,
-        stream::Codec::InflateRaw,
-    );
+    unsafe {
+        stream::queue_one_shot_callback(
+            data_value,
+            options,
+            callback_value,
+            stream::Codec::InflateRaw,
+        );
+    }
 }
 
 /// `zlib.unzip(data, options?, callback) -> undefined`.
@@ -408,7 +451,9 @@ pub unsafe extern "C" fn js_zlib_inflate_raw(data_value: f64, options: f64, call
 /// `data_value` and `callback_value` are raw NaN-boxed JS values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_zlib_unzip(data_value: f64, options: f64, callback_value: f64) {
-    stream::queue_one_shot_callback(data_value, options, callback_value, stream::Codec::Unzip);
+    unsafe {
+        stream::queue_one_shot_callback(data_value, options, callback_value, stream::Codec::Unzip);
+    }
 }
 
 /// Run the node:zlib codec constructor `name` on an existing receiver: the
@@ -427,26 +472,28 @@ pub unsafe extern "C" fn js_ext_zlib_subclass_init(
     owner: f64,
     opts: f64,
 ) -> f64 {
-    let undefined = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
-    if name.is_null() {
-        return undefined;
+    unsafe {
+        let undefined = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
+        if name.is_null() {
+            return undefined;
+        }
+        let name = std::str::from_utf8(std::slice::from_raw_parts(name, name_len)).unwrap_or("");
+        let init: unsafe extern "C" fn(f64, f64) -> f64 = match name {
+            "Gzip" => js_zlib_gzip_init,
+            "Gunzip" => js_zlib_gunzip_init,
+            "Deflate" => js_zlib_deflate_init,
+            "Inflate" => js_zlib_inflate_init,
+            "DeflateRaw" => js_zlib_deflate_raw_init,
+            "InflateRaw" => js_zlib_inflate_raw_init,
+            "Unzip" => js_zlib_unzip_init,
+            "BrotliCompress" => js_zlib_brotli_compress_init,
+            "BrotliDecompress" => js_zlib_brotli_decompress_init,
+            "ZstdCompress" => js_zlib_zstd_compress_init,
+            "ZstdDecompress" => js_zlib_zstd_decompress_init,
+            _ => return undefined,
+        };
+        init(owner, opts)
     }
-    let name = std::str::from_utf8(std::slice::from_raw_parts(name, name_len)).unwrap_or("");
-    let init: unsafe extern "C" fn(f64, f64) -> f64 = match name {
-        "Gzip" => js_zlib_gzip_init,
-        "Gunzip" => js_zlib_gunzip_init,
-        "Deflate" => js_zlib_deflate_init,
-        "Inflate" => js_zlib_inflate_init,
-        "DeflateRaw" => js_zlib_deflate_raw_init,
-        "InflateRaw" => js_zlib_inflate_raw_init,
-        "Unzip" => js_zlib_unzip_init,
-        "BrotliCompress" => js_zlib_brotli_compress_init,
-        "BrotliDecompress" => js_zlib_brotli_decompress_init,
-        "ZstdCompress" => js_zlib_zstd_compress_init,
-        "ZstdDecompress" => js_zlib_zstd_decompress_init,
-        _ => return undefined,
-    };
-    init(owner, opts)
 }
 
 /// Dispatch a captured `node:zlib` export through the external zlib archive.
@@ -468,88 +515,95 @@ pub unsafe extern "C" fn js_ext_zlib_native_dispatch(
     args: *const f64,
     args_len: usize,
 ) -> f64 {
-    let undefined = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
-    if method.is_null() || method_len == 0 {
-        return undefined;
-    }
-    let name = std::str::from_utf8(std::slice::from_raw_parts(method, method_len)).unwrap_or("");
-    let arg = |index: usize| -> f64 {
-        if index < args_len && !args.is_null() {
-            *args.add(index)
-        } else {
-            undefined
+    unsafe {
+        let undefined = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
+        if method.is_null() || method_len == 0 {
+            return undefined;
         }
-    };
+        let name =
+            std::str::from_utf8(std::slice::from_raw_parts(method, method_len)).unwrap_or("");
+        let arg = |index: usize| -> f64 {
+            if index < args_len && !args.is_null() {
+                *args.add(index)
+            } else {
+                undefined
+            }
+        };
 
-    match name {
-        "gzipSync" => js_zlib_gzip_sync(arg(0).to_bits() as i64, arg(1)),
-        "gunzipSync" => js_zlib_gunzip_sync_options(arg(0).to_bits() as i64, arg(1)),
-        "deflateSync" => js_zlib_deflate_sync(arg(0).to_bits() as i64, arg(1)),
-        "inflateSync" => js_zlib_inflate_sync(arg(0).to_bits() as i64, arg(1)),
-        "deflateRawSync" => js_zlib_deflate_raw_sync(arg(0), arg(1)),
-        "inflateRawSync" => js_zlib_inflate_raw_sync_options(arg(0), arg(1)),
-        "unzipSync" => js_zlib_unzip_sync(arg(0)),
-        "brotliCompressSync" => js_zlib_brotli_compress_sync(arg(0).to_bits() as i64, arg(1)),
-        "brotliDecompressSync" => js_zlib_brotli_decompress_sync(arg(0).to_bits() as i64, arg(1)),
-        "zstdCompressSync" => js_zlib_zstd_compress_sync(arg(0), arg(1)),
-        "zstdDecompressSync" => js_zlib_zstd_decompress_sync(arg(0), arg(1)),
-        "crc32" => js_zlib_crc32(arg(0), if args_len >= 2 { arg(1) } else { 0.0 }),
-        "gzip" => {
-            js_zlib_gzip(arg(0), arg(1), arg(2));
-            undefined
+        match name {
+            "gzipSync" => js_zlib_gzip_sync(arg(0).to_bits() as i64, arg(1)),
+            "gunzipSync" => js_zlib_gunzip_sync_options(arg(0).to_bits() as i64, arg(1)),
+            "deflateSync" => js_zlib_deflate_sync(arg(0).to_bits() as i64, arg(1)),
+            "inflateSync" => js_zlib_inflate_sync(arg(0).to_bits() as i64, arg(1)),
+            "deflateRawSync" => js_zlib_deflate_raw_sync(arg(0), arg(1)),
+            "inflateRawSync" => js_zlib_inflate_raw_sync_options(arg(0), arg(1)),
+            "unzipSync" => js_zlib_unzip_sync(arg(0)),
+            "brotliCompressSync" => js_zlib_brotli_compress_sync(arg(0).to_bits() as i64, arg(1)),
+            "brotliDecompressSync" => {
+                js_zlib_brotli_decompress_sync(arg(0).to_bits() as i64, arg(1))
+            }
+            "zstdCompressSync" => js_zlib_zstd_compress_sync(arg(0), arg(1)),
+            "zstdDecompressSync" => js_zlib_zstd_decompress_sync(arg(0), arg(1)),
+            "crc32" => js_zlib_crc32(arg(0), if args_len >= 2 { arg(1) } else { 0.0 }),
+            "gzip" => {
+                js_zlib_gzip(arg(0), arg(1), arg(2));
+                undefined
+            }
+            "gunzip" => {
+                js_zlib_gunzip(arg(0), arg(1), arg(2));
+                undefined
+            }
+            "deflate" => {
+                js_zlib_deflate(arg(0), arg(1), arg(2));
+                undefined
+            }
+            "inflate" => {
+                js_zlib_inflate(arg(0), arg(1), arg(2));
+                undefined
+            }
+            "deflateRaw" => {
+                js_zlib_deflate_raw(arg(0), arg(1), arg(2));
+                undefined
+            }
+            "inflateRaw" => {
+                js_zlib_inflate_raw(arg(0), arg(1), arg(2));
+                undefined
+            }
+            "unzip" => {
+                js_zlib_unzip(arg(0), arg(1), arg(2));
+                undefined
+            }
+            "brotliCompress" => {
+                js_zlib_brotli_compress(arg(0), arg(1), arg(2));
+                undefined
+            }
+            "brotliDecompress" => {
+                js_zlib_brotli_decompress(arg(0), arg(1), arg(2));
+                undefined
+            }
+            "zstdCompress" => {
+                js_zlib_zstd_compress(arg(0), arg(1), arg(2));
+                undefined
+            }
+            "zstdDecompress" => {
+                js_zlib_zstd_decompress(arg(0), arg(1), arg(2));
+                undefined
+            }
+            "createGzip" | "Gzip" => js_zlib_create_gzip(arg(0)),
+            "createGunzip" | "Gunzip" => js_zlib_create_gunzip(arg(0)),
+            "createDeflate" | "Deflate" => js_zlib_create_deflate(arg(0)),
+            "createInflate" | "Inflate" => js_zlib_create_inflate(arg(0)),
+            "createDeflateRaw" | "DeflateRaw" => js_zlib_create_deflate_raw(arg(0)),
+            "createInflateRaw" | "InflateRaw" => js_zlib_create_inflate_raw(arg(0)),
+            "createUnzip" | "Unzip" => js_zlib_create_unzip(arg(0)),
+            "createBrotliCompress" | "BrotliCompress" => js_zlib_create_brotli_compress(arg(0)),
+            "createBrotliDecompress" | "BrotliDecompress" => {
+                js_zlib_create_brotli_decompress(arg(0))
+            }
+            "createZstdCompress" | "ZstdCompress" => js_zlib_create_zstd_compress(arg(0)),
+            "createZstdDecompress" | "ZstdDecompress" => js_zlib_create_zstd_decompress(arg(0)),
+            _ => undefined,
         }
-        "gunzip" => {
-            js_zlib_gunzip(arg(0), arg(1), arg(2));
-            undefined
-        }
-        "deflate" => {
-            js_zlib_deflate(arg(0), arg(1), arg(2));
-            undefined
-        }
-        "inflate" => {
-            js_zlib_inflate(arg(0), arg(1), arg(2));
-            undefined
-        }
-        "deflateRaw" => {
-            js_zlib_deflate_raw(arg(0), arg(1), arg(2));
-            undefined
-        }
-        "inflateRaw" => {
-            js_zlib_inflate_raw(arg(0), arg(1), arg(2));
-            undefined
-        }
-        "unzip" => {
-            js_zlib_unzip(arg(0), arg(1), arg(2));
-            undefined
-        }
-        "brotliCompress" => {
-            js_zlib_brotli_compress(arg(0), arg(1), arg(2));
-            undefined
-        }
-        "brotliDecompress" => {
-            js_zlib_brotli_decompress(arg(0), arg(1), arg(2));
-            undefined
-        }
-        "zstdCompress" => {
-            js_zlib_zstd_compress(arg(0), arg(1), arg(2));
-            undefined
-        }
-        "zstdDecompress" => {
-            js_zlib_zstd_decompress(arg(0), arg(1), arg(2));
-            undefined
-        }
-        "createGzip" | "Gzip" => js_zlib_create_gzip(arg(0)),
-        "createGunzip" | "Gunzip" => js_zlib_create_gunzip(arg(0)),
-        "createDeflate" | "Deflate" => js_zlib_create_deflate(arg(0)),
-        "createInflate" | "Inflate" => js_zlib_create_inflate(arg(0)),
-        "createDeflateRaw" | "DeflateRaw" => js_zlib_create_deflate_raw(arg(0)),
-        "createInflateRaw" | "InflateRaw" => js_zlib_create_inflate_raw(arg(0)),
-        "createUnzip" | "Unzip" => js_zlib_create_unzip(arg(0)),
-        "createBrotliCompress" | "BrotliCompress" => js_zlib_create_brotli_compress(arg(0)),
-        "createBrotliDecompress" | "BrotliDecompress" => js_zlib_create_brotli_decompress(arg(0)),
-        "createZstdCompress" | "ZstdCompress" => js_zlib_create_zstd_compress(arg(0)),
-        "createZstdDecompress" | "ZstdDecompress" => js_zlib_create_zstd_decompress(arg(0)),
-        _ => undefined,
     }
 }
 

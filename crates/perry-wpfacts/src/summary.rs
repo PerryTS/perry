@@ -542,6 +542,7 @@ impl Model {
                 | Cons::Fulfil { dst }
                 | Cons::Falsy { dst }
                 | Cons::NotBuffer { dst, .. }
+                | Cons::StackOverride { dst }
                 | Cons::NotObjectProto { dst }
                 | Cons::NotError { dst, .. }
                 | Cons::NotRegExp { dst }
@@ -585,6 +586,7 @@ impl Model {
             | Cons::SuperCtorParent { call, .. }
             | Cons::CallArgs { call }
             | Cons::RequireSpec { call }
+            | Cons::ImportSpec { call, .. }
             | Cons::ForInBody { call, .. }
             | Cons::ForInKeys { call, .. } => call,
             Cons::Chain {

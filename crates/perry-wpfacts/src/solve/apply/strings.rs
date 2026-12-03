@@ -36,6 +36,22 @@ impl Model {
                 if prim & prim::STR != 0 {
                     s |= prim::STR;
                 }
+                // The pair's strings are computed by whichever operand is
+                // reached last: a value arriving here after a String (or an
+                // object, ToPrimitive) on the other side makes the result a
+                // String too, whatever this side holds. A marker there is no
+                // value (as on this side, above).
+                if other != NO_NODE && (prim != 0 || !toks.is_empty()) {
+                    let o = &self.nodes[other as usize];
+                    if o.prim & prim::STR != 0
+                        || o.pts
+                            .to_sorted()
+                            .into_iter()
+                            .any(|t| !self.beside_values(t))
+                    {
+                        s |= prim::STR;
+                    }
+                }
                 if prim & prim::BIGINT != 0 {
                     k |= big;
                 }
@@ -65,7 +81,7 @@ impl Model {
                         self.realm_str_dsts.push(str);
                     }
                     if strs != STRS_NONE {
-                        let strs = self.run_born(strs);
+                        let strs = self.generated_strs(strs);
                         self.add_s(str, &[], s, strs);
                     }
                 }
@@ -116,7 +132,7 @@ impl Model {
                 repl,
             } => {
                 if let Some(s) = self.replace_strs(recv, search, repl) {
-                    let s = self.run_born(s);
+                    let s = self.generated_strs(s);
                     self.add_s(dst, &[], prim::STR, s);
                 }
             }
@@ -141,7 +157,7 @@ impl Model {
                     if s != STRS_TOP {
                         self.realm_str_dsts.push(dst);
                     }
-                    let s = self.run_born(s);
+                    let s = self.generated_strs(s);
                     self.add_s(dst, &[], prim::STR, s);
                 }
             }

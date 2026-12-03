@@ -13,7 +13,7 @@ use super::get_raw_string_ptr;
 use crate::expr::{lower_expr, nanbox_pointer_inline, nanbox_string_inline, FnCtx};
 use crate::nanbox::double_literal;
 use crate::rooting::{any_operand_may_collect, with_rooted_group};
-use crate::types::{DOUBLE, I1, I64};
+use crate::types::{DOUBLE, I64};
 
 /// Dispatch for the Web Fetch API family: Response/Headers/Request
 /// methods and property getters. Called before the generic
@@ -418,6 +418,24 @@ pub(in crate::lower_call) fn lower_fetch_native_method(
                 let out = ctx
                     .block()
                     .call(DOUBLE, "js_response_clone", &[(DOUBLE, &recv_handle)]);
+                return Ok(Some(out));
+            }
+            "textStream" => {
+                // `textStream` takes no arguments, but their side effects still
+                // run, with the receiver rooted across them.
+                let out = with_rooted_group(ctx, 1, |ctx, roots| {
+                    let receiver = roots.adopt(ctx, recv, &recv_value, !args.is_empty());
+                    for arg in args {
+                        lower_expr(ctx, arg)?;
+                    }
+                    let receiver = roots.reread(ctx, receiver)?;
+                    let handle =
+                        ctx.block()
+                            .call(DOUBLE, "js_fetch_unwrap_handle", &[(DOUBLE, &receiver)]);
+                    Ok(ctx
+                        .block()
+                        .call(DOUBLE, "js_response_text_stream", &[(DOUBLE, &handle)]))
+                })?;
                 return Ok(Some(out));
             }
             "arrayBuffer" => {

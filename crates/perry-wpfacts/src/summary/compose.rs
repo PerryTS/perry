@@ -129,6 +129,11 @@ pub(super) fn compose(
                     if m.sum.scc[&g] == m.sum.scc[&f] {
                         continue;
                     }
+                    // A mixed list needs the iterator and length facts of this
+                    // instance. Keep the call for its ordinary per-run binding.
+                    if s.calls[*ci].1.has_shifted_args() {
+                        continue;
+                    }
                     s.expanded.push((*ci as u32, g));
                     let sg = own_of[&g].clone();
                     let caps: Vec<Option<NodeId>> = (0..m.funcs[g as usize].params.len())

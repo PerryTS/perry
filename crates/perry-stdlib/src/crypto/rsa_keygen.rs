@@ -59,10 +59,11 @@ pub(crate) fn generate_rsa_key(
     public_exponent: u32,
 ) -> Result<RsaPrivateKey, RsaKeygenError> {
     let bits = checked_modulus_bits(modulus_bits, public_exponent)?;
-    RsaPrivateKey::new_with_exp(
-        &mut rand_core_06::OsRng,
+    // Node generates moduli below 1024 bits, which `new_with_exp` refuses.
+    RsaPrivateKey::new_with_exp_unchecked(
+        &mut rand::rngs::SysRng,
         bits as usize,
-        &RsaBigUint::from(public_exponent),
+        BoxedUint::from(u64::from(public_exponent)),
     )
     .map_err(|_| JOB_FAILED)
 }
@@ -169,7 +170,6 @@ fn received_number(number: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rsa::traits::PublicKeyParts;
 
     #[test]
     fn generates_the_requested_size_and_exponent() {
@@ -181,10 +181,39 @@ mod tests {
             (3072, 65537),
         ] {
             let key = generate_rsa_key(bits, exponent).unwrap();
-            assert_eq!(key.n().bits(), bits as usize);
-            assert_eq!(key.e(), &RsaBigUint::from(exponent));
+            assert_eq!(rsa_n(&key).bits() as usize, bits as usize);
+            assert_eq!(rsa_e(&key), RsaBigUint::from(exponent));
             key.validate().unwrap();
         }
+    }
+
+    #[test]
+    fn a_512_bit_key_round_trips_through_every_encoding() {
+        use rsa::pkcs1::{DecodeRsaPublicKey, EncodeRsaPrivateKey, EncodeRsaPublicKey};
+        let key = generate_rsa_key(512, 65537).unwrap();
+        let public = RsaPublicKey::from(&key);
+
+        let pkcs8 = rsa_private_key_to_pem(&key).unwrap();
+        assert!(parse_rsa_private_key_pem(&pkcs8).unwrap() == key);
+        let pkcs1 = key.to_pkcs1_pem(Default::default()).unwrap();
+        assert!(parse_rsa_private_key_pem(&pkcs1).unwrap() == key);
+
+        let spki = rsa_public_key_to_pem(&public).unwrap();
+        assert!(parse_rsa_public_key_pem(&spki).unwrap() == public);
+        let pkcs1_public = public.to_pkcs1_pem(Default::default()).unwrap();
+        assert!(parse_rsa_public_key_pem(&pkcs1_public).unwrap() == public);
+        assert!(RsaPublicKey::from_pkcs1_pem(&pkcs1_public).is_err());
+
+        let parts = rsa_private_jwk_parts(&key).unwrap();
+        let rebuilt = rsa_private_key_from_components(
+            &rsa_n(&key),
+            &rsa_e(&key),
+            &parts.d,
+            &[&parts.p, &parts.q],
+        )
+        .unwrap();
+        assert!(rebuilt == key);
+        assert!(rsa_public_key(rsa_n(&key), rsa_e(&key)).unwrap() == public);
     }
 
     #[test]

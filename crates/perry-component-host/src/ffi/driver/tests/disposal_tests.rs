@@ -1,13 +1,17 @@
 use super::*;
 const NS: &str = "perry:resources/counters@1.0.0";
 unsafe fn guest(state: &mut State, value: u32) -> Value {
-    completed(
-        state,
-        json!({"op":"call","interface":NS,"function":"[constructor]counter","args":[value]}),
-    )
+    unsafe {
+        completed(
+            state,
+            json!({"op":"call","interface":NS,"function":"[constructor]counter","args":[value]}),
+        )
+    }
 }
 unsafe fn collect(state: &mut State, request: Value) {
-    completed(state, json!({"op":"resource-collect","request":request}));
+    unsafe {
+        completed(state, json!({"op":"resource-collect","request":request}));
+    }
 }
 #[test]
 fn ffi_driver_resource_disposal_preserves_nominal_identity_and_ignores_transferred_collectors() {
@@ -104,15 +108,17 @@ fn ffi_driver_disposal_runs_each_live_owned_guest_destructor_once_in_the_dispose
     }
 }
 unsafe fn dispose(state: &mut State, marker: u64) -> i32 {
-    let frame = Frame { state, marker };
-    let mut out = Buffer::default();
-    let status = perry_component_host_dispose(
-        (*frame.state).host,
-        &frame as *const Frame as usize as u64,
-        &mut out,
-    );
-    perry_component_host_buffer_drop(out);
-    status
+    unsafe {
+        let frame = Frame { state, marker };
+        let mut out = Buffer::default();
+        let status = perry_component_host_dispose(
+            (*frame.state).host,
+            &frame as *const Frame as usize as u64,
+            &mut out,
+        );
+        perry_component_host_buffer_drop(out);
+        status
+    }
 }
 #[test]
 fn ffi_driver_disposal_destroys_live_owners_while_a_guest_call_is_suspended() {
@@ -448,17 +454,19 @@ fn ffi_driver_typed_resource_disposal_separates_colliding_guest_and_host_tokens(
 }
 
 unsafe fn void_pair(state: &mut State) -> Value {
-    let mut out = Buffer::default();
-    let status = perry_component_driver_types(state.host, &mut out);
-    let types = reply(status, out).unwrap();
-    let index = types
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|t| t["schema"]["kind"] == "future" && t["schema"]["value"].is_null())
-        .unwrap()["index"]
-        .clone();
-    completed(state, json!({"op":"create","index":index}))
+    unsafe {
+        let mut out = Buffer::default();
+        let status = perry_component_driver_types(state.host, &mut out);
+        let types = reply(status, out).unwrap();
+        let index = types
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["schema"]["kind"] == "future" && t["schema"]["value"].is_null())
+            .unwrap()["index"]
+            .clone();
+        completed(state, json!({"op":"create","index":index}))
+    }
 }
 #[test]
 fn ffi_driver_async_collectors_ignore_transferred_and_consumed_readable_tokens() {
@@ -588,10 +596,11 @@ fn ffi_writer_collect_rejects_malformed_tokens_ignores_stale_and_executes_withou
 }
 
 unsafe fn borrowed_fixture(state: &mut State, early: bool) -> Value {
-    let (source, text) = fixture_text(early);
-    let source=source.replace("world plugin {","interface tokens { resource token; } world plugin { import tokens; use tokens.{token}; export echo: func(value: own<token>) -> own<token>;")
+    unsafe {
+        let (source, text) = fixture_text(early);
+        let source=source.replace("world plugin {","interface tokens { resource token; } world plugin { import tokens; use tokens.{token}; export echo: func(value: own<token>) -> own<token>;")
         .replace("export run: async func(value: u64)","export run: async func(loan: borrow<token>, value: u64)");
-    let mut text=text.replacen("(component",r#"(component
+        let mut text=text.replacen("(component",r#"(component
         (import "test:driver/tokens" (instance $tokens (export "token" (type $token (sub resource)))))
         (alias export $tokens "token" (type $token))
         (core func $drop-loan (canon resource.drop $token))
@@ -605,26 +614,27 @@ unsafe fn borrowed_fixture(state: &mut State, early: bool) -> Value {
         .replace("(export \"get\" (func $get))","(export \"drop-loan\" (func $drop-loan)) (export \"get\" (func $get))")
         .replace("(call $alloc (i32.const 16))","(call $alloc (i32.const 24))")
         .replace("(i64.store (local.get $frame) (local.get $value))","(i64.store (local.get $frame) (local.get $value)) (i32.store offset=16 (local.get $frame) (local.get $loan))");
-    if early {
-        text = text.replace(
-            "(call $return (local.get $value))",
-            "(call $drop-loan (local.get $loan)) (call $return (local.get $value))",
-        );
-    } else {
-        text=text.replace("(call $return (i64.load (local.get $frame)))","(call $drop-loan (i32.load offset=16 (local.get $frame))) (call $return (i64.load (local.get $frame)))");
+        if early {
+            text = text.replace(
+                "(call $return (local.get $value))",
+                "(call $drop-loan (local.get $loan)) (call $return (local.get $value))",
+            );
+        } else {
+            text=text.replace("(call $return (i64.load (local.get $frame)))","(call $drop-loan (i32.load offset=16 (local.get $frame))) (call $return (i64.load (local.get $frame)))");
+        }
+        new(state, &source, &text);
+        let world = perry_wit::parse(&source, None).unwrap();
+        let key = &world
+            .imports
+            .iter()
+            .find(|i| i.name.ends_with("/tokens"))
+            .unwrap()
+            .resources["token"];
+        completed(
+            state,
+            json!({"op":"call","interface":"","function":"echo","args":[{"$hostResource":"borrowed","type":key,"generation":1,"owned":true,"new":true}]}),
+        )
     }
-    new(state, &source, &text);
-    let world = perry_wit::parse(&source, None).unwrap();
-    let key = &world
-        .imports
-        .iter()
-        .find(|i| i.name.ends_with("/tokens"))
-        .unwrap()
-        .resources["token"];
-    completed(
-        state,
-        json!({"op":"call","interface":"","function":"echo","args":[{"$hostResource":"borrowed","type":key,"generation":1,"owned":true,"new":true}]}),
-    )
 }
 fn borrow_call(resource: &Value, value: u64) -> Value {
     json!({"op":"call","interface":"","function":"run","args":[resource,{"$bigint":value.to_string()}]})

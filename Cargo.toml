@@ -16,6 +16,7 @@ members = [
     "crates/perry-runtime-manifest",
     "crates/perry-abi",
     "crates/perry-runtime",
+    "crates/perry-intl-data",
     "crates/perry-ffi",
     "crates/perry-tls-session",
     "crates/perry-http-client",
@@ -40,6 +41,7 @@ members = [
     "crates/perry-component-host",
     "crates/perry-component-io",
     "crates/perry-wasi",
+    "crates/perry-wasm-host-native",
 
     "crates/perry-container-compose",
     "crates/perry-container-e2e",
@@ -87,6 +89,7 @@ members = [
 # `exclude` entry could remove them. Keeping them out of `crates/` also keeps
 # them out of the `crates/perry-ui*` globs used by the GC/lint census gates.
 exclude = [
+    "third_party/perry-wasmi/*",
     "third_party/windows-winui",
     "third_party/wac-graph",
     "third_party/url",
@@ -386,8 +389,10 @@ repository = "https://github.com/PerryTS/perry"
 [workspace.lints.rust]
 non_ascii_idents = "deny"
 # Edition 2024 warns on unsafe operations in an `unsafe fn` body without an
-# inner `unsafe {}`. The workspace has ~22k such sites; they migrate crate by
-# crate, each lifting this allow in its own `[lints]` once it is clean.
+# inner `unsafe {}`. Crates migrate one at a time: a clean crate declares
+# `#![deny(unsafe_op_in_unsafe_fn)]` at its root (Cargo does not allow a crate
+# to add entries next to `[lints] workspace = true`), and this allow goes once
+# every crate is clean.
 unsafe_op_in_unsafe_fn = "allow"
 
 [workspace.lints.clippy]
@@ -405,16 +410,16 @@ not_unsafe_ptr_arg_deref = "allow"
 perry-hex = { path = "crates/perry-hex" }
 perry-base64 = { path = "crates/perry-base64" }
 # SWC for TypeScript parsing
-swc_ecma_parser = "45.1"
-swc_ecma_ast = "29.0"
-swc_ecma_visit = "29.0"
-swc_common = "26.0"
-swc_ecma_codegen = "32.0"
-swc_bundler = "56.0"
-swc_ecma_loader = "27.0"
-swc_ecma_transforms_base = "49.0"
-swc_ecma_transforms_react = "55.0"
-swc_ecma_transforms_typescript = "55.0"
+swc_ecma_parser = "48.0"
+swc_ecma_ast = "31.0"
+swc_ecma_visit = "31.0"
+swc_common = "28.0"
+swc_ecma_codegen = "34.0"
+swc_bundler = "59.0"
+swc_ecma_loader = "29.0"
+swc_ecma_transforms_base = "52.0"
+swc_ecma_transforms_react = "58.0"
+swc_ecma_transforms_typescript = "58.0"
 
 # Runtime dependencies
 # bdwgc for garbage collection (Boehm GC)
@@ -609,25 +614,15 @@ perry-http-client = { path = "crates/perry-http-client" }
 perry-http-server = { path = "crates/perry-http-server" }
 perry-native-registration = { path = "crates/perry-native-registration", version = "0.5.1534" }
 perry-ext-bcrypt = { path = "crates/perry-ext-bcrypt" }
-perry-ext-argon2 = { path = "crates/perry-ext-argon2" }
 perry-perex = { path = "crates/perry-perex" }
 # The sidecar format only (no analyzer): see crates/perry-gc-effects/Cargo.toml.
 perry-gc-effects = { path = "crates/perry-gc-effects", default-features = false }
-perry-ext-better-sqlite3 = { path = "crates/perry-ext-better-sqlite3" }
 perry-ext-zlib = { path = "crates/perry-ext-zlib" }
-perry-ext-sharp = { path = "crates/perry-ext-sharp" }
 
 perry-ext-ws = { path = "crates/perry-ext-ws" }
 perry-ext-net = { path = "crates/perry-ext-net" }
-perry-ext-http = { path = "crates/perry-ext-http" }
-perry-ext-pdf = { path = "crates/perry-ext-pdf" }
-perry-ext-ads = { path = "crates/perry-ext-ads" }
-perry-ext-parcel-watcher = { path = "crates/perry-ext-parcel-watcher" }
-perry-ext-bun = { path = "crates/perry-ext-bun" }
-perry-stdlib = { path = "crates/perry-stdlib" }
 perry-diagnostics = { path = "crates/perry-diagnostics" }
 perry-ui-model = { path = "crates/perry-ui-model" }
-perry-wasm-host = { path = "crates/perry-wasm-host" }
 perry-codegen-js = { path = "crates/perry-codegen-js" }
 perry-codegen-swiftui = { path = "crates/perry-codegen-swiftui" }
 perry-codegen-arkts = { path = "crates/perry-codegen-arkts" }

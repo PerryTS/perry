@@ -175,13 +175,14 @@ pub(crate) fn read_only(m: &mut Model, recv: NodeId, key: &str) {
 fn method_call(m: &mut Model, by: CallId, recv: NodeId, key: &str, args: Vec<NodeId>) -> NodeId {
     let a = m.atom(key);
     let ret = m.node_l("builtin-ret");
-    m.nodes[ret as usize].frame = m.call_run(by);
+    m.set_native_frame(ret, m.call_run(by));
     let call = m.calls.len() as CallId;
     let _call = m.chain_call(
         by,
         0,
         recv,
         CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
             this: ThisArg::Node(recv),
@@ -314,6 +315,11 @@ fn positions(m: &mut Model, c: &CallSite) -> Vec<NodeId> {
         .collect()
 }
 
+fn generated_string_result(m: &mut Model, call: CallId) {
+    let dst = m.calls[call as usize].ret;
+    m.add_s(dst, &[], prim::STR, STRS_ALL);
+}
+
 pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
     let c = m.calls[call as usize].clone();
     // The members that read no operand, or only coerce every operand: the
@@ -337,7 +343,7 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
         "toLowerCase" | "toUpperCase" | "toWellFormed" | "trim" | "trimStart" | "trimEnd"
         | "trimLeft" | "trimRight" | "big" | "blink" | "bold" | "fixed" | "italics" | "small"
         | "strike" | "sub" | "sup" => {
-            ret_prim(m, call, prim::STR);
+            generated_string_result(m, call);
             return true;
         }
         // B.2.2.2 CreateHTML with an attribute (`anchor` name, `fontcolor`
@@ -347,7 +353,7 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
             if let Some(&v) = positions(m, &c).first() {
                 to_prim(m, v, "CreateHTML attribute value ToString");
             }
-            ret_prim(m, call, prim::STR);
+            generated_string_result(m, call);
             return true;
         }
         "isWellFormed" => {
@@ -428,7 +434,11 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
                     frac: index_len.is_none() && !code_unit,
                 })
             });
-            ret_prim(m, call, r);
+            if r == prim::STR && !one_unit {
+                generated_string_result(m, call);
+            } else {
+                ret_prim(m, call, r);
+            }
             if let Some(saved) = saved {
                 m.cur_range = saved;
             }
@@ -459,7 +469,7 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
                 for &a in &ops {
                     to_prim(m, a, "String.prototype.replace operand");
                 }
-                ret_prim(m, call, prim::STR);
+                generated_string_result(m, call);
                 return true;
             };
             to_prim(m, p, "replace searchValue ToString");
@@ -484,7 +494,7 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
                         m.cons(x, k);
                     }
                 }
-                _ => ret_prim(m, call, prim::STR),
+                _ => generated_string_result(m, call),
             }
             return true;
         }
@@ -594,15 +604,11 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
                     ],
                 );
             }
-            ret_prim(
-                m,
-                call,
-                if name == "localeCompare" {
-                    prim::NUM
-                } else {
-                    prim::STR
-                },
-            );
+            if name == "localeCompare" {
+                ret_prim(m, call, prim::NUM);
+            } else {
+                generated_string_result(m, call);
+            }
             return true;
         }
         _ => return false,
@@ -861,13 +867,14 @@ fn split(m: &mut Model, call: CallId, recv: NodeId) {
 #[track_caller]
 fn construct(m: &mut Model, by: CallId, ctor: NodeId, args: Vec<NodeId>) -> NodeId {
     let ret = m.node_l("builtin-new");
-    m.nodes[ret as usize].frame = m.call_run(by);
+    m.set_native_frame(ret, m.call_run(by));
     let call = m.calls.len() as CallId;
     let _call = m.chain_call(
         by,
         0,
         ctor,
         CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
             this: ThisArg::Undef,

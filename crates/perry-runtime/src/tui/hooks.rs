@@ -52,7 +52,6 @@ enum HookSlot {
     Effect {
         last_deps_hash: u64,
         ran_once: bool,
-        #[allow(dead_code)]
         cleanup: i64, // NaN-boxed POINTER to cleanup closure, or 0
     },
     /// `useMemo(fn, deps)` — cached value + last-deps fingerprint.

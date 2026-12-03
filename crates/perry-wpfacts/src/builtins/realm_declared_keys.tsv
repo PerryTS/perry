@@ -102,6 +102,12 @@ accessor	Buffer	arguments	Function.prototype.arguments.<get>	Function.prototype.
 accessor	Buffer	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
 accessor	Buffer.prototype	offset	Buffer.prototype.offset.<get>
 accessor	Buffer.prototype	parent	Buffer.prototype.parent.<get>
+accessor	CloseEvent	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	CloseEvent	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
+accessor	CloseEvent	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	CloseEvent.prototype	code	CloseEvent.prototype.code.<get>
+accessor	CloseEvent.prototype	reason	CloseEvent.prototype.reason.<get>
+accessor	CloseEvent.prototype	wasClean	CloseEvent.prototype.wasClean.<get>
 accessor	CompressionStream	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	CompressionStream	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	CompressionStream	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
@@ -145,6 +151,14 @@ accessor	DisposableStack.prototype	disposed	DisposableStack.prototype.disposed.<
 accessor	Error	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	Error	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	Error	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	ErrorEvent	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	ErrorEvent	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
+accessor	ErrorEvent	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	ErrorEvent.prototype	colno	ErrorEvent.prototype.colno.<get>
+accessor	ErrorEvent.prototype	error	ErrorEvent.prototype.error.<get>
+accessor	ErrorEvent.prototype	filename	ErrorEvent.prototype.filename.<get>
+accessor	ErrorEvent.prototype	lineno	ErrorEvent.prototype.lineno.<get>
+accessor	ErrorEvent.prototype	message	ErrorEvent.prototype.message.<get>
 accessor	EvalError	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	EvalError	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	EvalError	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
@@ -591,6 +605,16 @@ accessor	WebAssembly.Table.prototype	length	WebAssembly.Table.prototype.length.<
 accessor	WebSocket	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	WebSocket	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	WebSocket	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	WebSocket.prototype	binaryType	WebSocket.prototype.binaryType.<get>	WebSocket.prototype.binaryType.<set>
+accessor	WebSocket.prototype	bufferedAmount	WebSocket.prototype.bufferedAmount.<get>
+accessor	WebSocket.prototype	extensions	WebSocket.prototype.extensions.<get>
+accessor	WebSocket.prototype	onclose	WebSocket.prototype.onclose.<get>	WebSocket.prototype.onclose.<set>
+accessor	WebSocket.prototype	onerror	WebSocket.prototype.onerror.<get>	WebSocket.prototype.onerror.<set>
+accessor	WebSocket.prototype	onmessage	WebSocket.prototype.onmessage.<get>	WebSocket.prototype.onmessage.<set>
+accessor	WebSocket.prototype	onopen	WebSocket.prototype.onopen.<get>	WebSocket.prototype.onopen.<set>
+accessor	WebSocket.prototype	protocol	WebSocket.prototype.protocol.<get>
+accessor	WebSocket.prototype	readyState	WebSocket.prototype.readyState.<get>
+accessor	WebSocket.prototype	url	WebSocket.prototype.url.<get>
 accessor	WritableStream	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	WritableStream	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	WritableStream	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
@@ -929,6 +953,7 @@ global	%Global%	Blob
 global	%Global%	Boolean
 global	%Global%	BroadcastChannel
 global	%Global%	Buffer
+global	%Global%	CloseEvent
 global	%Global%	CompressionStream
 global	%Global%	Crypto
 global	%Global%	CryptoKey
@@ -939,6 +964,7 @@ global	%Global%	Date
 global	%Global%	DecompressionStream
 global	%Global%	DisposableStack
 global	%Global%	Error
+global	%Global%	ErrorEvent
 global	%Global%	EvalError
 global	%Global%	Event
 global	%Global%	EventTarget
@@ -1144,6 +1170,7 @@ native	%Global%	Blob	Blob
 native	%Global%	Boolean	Boolean
 native	%Global%	BroadcastChannel	BroadcastChannel
 native	%Global%	Buffer	Buffer
+native	%Global%	CloseEvent	CloseEvent
 native	%Global%	CompressionStream	CompressionStream
 native	%Global%	Crypto	Crypto
 native	%Global%	CryptoKey	CryptoKey
@@ -1154,6 +1181,7 @@ native	%Global%	Date	Date
 native	%Global%	DecompressionStream	DecompressionStream
 native	%Global%	DisposableStack	DisposableStack
 native	%Global%	Error	Error
+native	%Global%	ErrorEvent	ErrorEvent
 native	%Global%	EvalError	EvalError
 native	%Global%	Event	Event
 native	%Global%	EventTarget	EventTarget
@@ -1729,6 +1757,22 @@ native	Buffer.prototype	writeUint32LE	Buffer.prototype.writeUint32LE
 native	Buffer.prototype	writeUint8	Buffer.prototype.writeUint8
 native	Buffer.prototype	writeUintBE	Buffer.prototype.writeUintBE
 native	Buffer.prototype	writeUintLE	Buffer.prototype.writeUintLE
+native	CloseEvent	@@hasInstance	Function.prototype["@@hasInstance"]
+native	CloseEvent	__defineGetter__	Object.prototype.__defineGetter__
+native	CloseEvent	__defineSetter__	Object.prototype.__defineSetter__
+native	CloseEvent	__lookupGetter__	Object.prototype.__lookupGetter__
+native	CloseEvent	__lookupSetter__	Object.prototype.__lookupSetter__
+native	CloseEvent	apply	Function.prototype.apply
+native	CloseEvent	bind	Function.prototype.bind
+native	CloseEvent	call	Function.prototype.call
+native	CloseEvent	constructor	Function
+native	CloseEvent	hasOwnProperty	Object.prototype.hasOwnProperty
+native	CloseEvent	isPrototypeOf	Object.prototype.isPrototypeOf
+native	CloseEvent	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	CloseEvent	toLocaleString	Object.prototype.toLocaleString
+native	CloseEvent	toString	Function.prototype.toString
+native	CloseEvent	valueOf	Object.prototype.valueOf
+native	CloseEvent.prototype	constructor	CloseEvent
 native	CompressionStream	@@hasInstance	Function.prototype["@@hasInstance"]
 native	CompressionStream	__defineGetter__	Object.prototype.__defineGetter__
 native	CompressionStream	__defineSetter__	Object.prototype.__defineSetter__
@@ -1974,6 +2018,22 @@ native	Error	toString	Function.prototype.toString
 native	Error	valueOf	Object.prototype.valueOf
 native	Error.prototype	constructor	Error
 native	Error.prototype	toString	Error.prototype.toString
+native	ErrorEvent	@@hasInstance	Function.prototype["@@hasInstance"]
+native	ErrorEvent	__defineGetter__	Object.prototype.__defineGetter__
+native	ErrorEvent	__defineSetter__	Object.prototype.__defineSetter__
+native	ErrorEvent	__lookupGetter__	Object.prototype.__lookupGetter__
+native	ErrorEvent	__lookupSetter__	Object.prototype.__lookupSetter__
+native	ErrorEvent	apply	Function.prototype.apply
+native	ErrorEvent	bind	Function.prototype.bind
+native	ErrorEvent	call	Function.prototype.call
+native	ErrorEvent	constructor	Function
+native	ErrorEvent	hasOwnProperty	Object.prototype.hasOwnProperty
+native	ErrorEvent	isPrototypeOf	Object.prototype.isPrototypeOf
+native	ErrorEvent	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	ErrorEvent	toLocaleString	Object.prototype.toLocaleString
+native	ErrorEvent	toString	Function.prototype.toString
+native	ErrorEvent	valueOf	Object.prototype.valueOf
+native	ErrorEvent.prototype	constructor	ErrorEvent
 native	EvalError	@@hasInstance	Function.prototype["@@hasInstance"]
 native	EvalError	__defineGetter__	Object.prototype.__defineGetter__
 native	EvalError	__defineSetter__	Object.prototype.__defineSetter__
@@ -2994,6 +3054,7 @@ native	Response.prototype	constructor	Response
 native	Response.prototype	formData	Response.prototype.formData
 native	Response.prototype	json	Response.prototype.json
 native	Response.prototype	text	Response.prototype.text
+native	Response.prototype	textStream	Response.prototype.textStream
 native	Set	@@hasInstance	Function.prototype["@@hasInstance"]
 native	Set	__defineGetter__	Object.prototype.__defineGetter__
 native	Set	__defineSetter__	Object.prototype.__defineSetter__
@@ -3147,8 +3208,21 @@ native	SubtleCrypto	valueOf	Object.prototype.valueOf
 native	SubtleCrypto.prototype	constructor	SubtleCrypto
 native	SubtleCrypto.prototype	decapsulateBits	SubtleCrypto.prototype.decapsulateBits
 native	SubtleCrypto.prototype	decapsulateKey	SubtleCrypto.prototype.decapsulateKey
+native	SubtleCrypto.prototype	decrypt	SubtleCrypto.prototype.decrypt
+native	SubtleCrypto.prototype	deriveBits	SubtleCrypto.prototype.deriveBits
+native	SubtleCrypto.prototype	deriveKey	SubtleCrypto.prototype.deriveKey
+native	SubtleCrypto.prototype	digest	SubtleCrypto.prototype.digest
 native	SubtleCrypto.prototype	encapsulateBits	SubtleCrypto.prototype.encapsulateBits
 native	SubtleCrypto.prototype	encapsulateKey	SubtleCrypto.prototype.encapsulateKey
+native	SubtleCrypto.prototype	encrypt	SubtleCrypto.prototype.encrypt
+native	SubtleCrypto.prototype	exportKey	SubtleCrypto.prototype.exportKey
+native	SubtleCrypto.prototype	generateKey	SubtleCrypto.prototype.generateKey
+native	SubtleCrypto.prototype	getPublicKey	SubtleCrypto.prototype.getPublicKey
+native	SubtleCrypto.prototype	importKey	SubtleCrypto.prototype.importKey
+native	SubtleCrypto.prototype	sign	SubtleCrypto.prototype.sign
+native	SubtleCrypto.prototype	unwrapKey	SubtleCrypto.prototype.unwrapKey
+native	SubtleCrypto.prototype	verify	SubtleCrypto.prototype.verify
+native	SubtleCrypto.prototype	wrapKey	SubtleCrypto.prototype.wrapKey
 native	SuppressedError	@@hasInstance	Function.prototype["@@hasInstance"]
 native	SuppressedError	__defineGetter__	Object.prototype.__defineGetter__
 native	SuppressedError	__defineSetter__	Object.prototype.__defineSetter__
@@ -4200,6 +4274,7 @@ native	node:crypto	createDiffieHellmanGroup	node:crypto.createDiffieHellmanGroup
 native	node:crypto	createECDH	node:crypto.createECDH
 native	node:crypto	createHash	node:crypto.createHash
 native	node:crypto	createHmac	node:crypto.createHmac
+native	node:crypto	createMac	node:crypto.createMac
 native	node:crypto	createPrivateKey	node:crypto.createPrivateKey
 native	node:crypto	createPublicKey	node:crypto.createPublicKey
 native	node:crypto	createSecretKey	node:crypto.createSecretKey
@@ -4220,10 +4295,12 @@ native	node:crypto	getCurves	node:crypto.getCurves
 native	node:crypto	getDiffieHellman	node:crypto.getDiffieHellman
 native	node:crypto	getFips	node:crypto.getFips
 native	node:crypto	getHashes	node:crypto.getHashes
+native	node:crypto	getMacs	node:crypto.getMacs
 native	node:crypto	getRandomValues	node:crypto.getRandomValues
 native	node:crypto	hash	node:crypto.hash
 native	node:crypto	hkdf	node:crypto.hkdf
 native	node:crypto	hkdfSync	node:crypto.hkdfSync
+native	node:crypto	parsePKCS12	node:crypto.parsePKCS12
 native	node:crypto	pbkdf2	node:crypto.pbkdf2
 native	node:crypto	pbkdf2Sync	node:crypto.pbkdf2Sync
 native	node:crypto	privateDecrypt	node:crypto.privateDecrypt
@@ -4299,6 +4376,7 @@ native	node:crypto.default	createDiffieHellmanGroup	node:crypto.createDiffieHell
 native	node:crypto.default	createECDH	node:crypto.createECDH
 native	node:crypto.default	createHash	node:crypto.createHash
 native	node:crypto.default	createHmac	node:crypto.createHmac
+native	node:crypto.default	createMac	node:crypto.createMac
 native	node:crypto.default	createPrivateKey	node:crypto.createPrivateKey
 native	node:crypto.default	createPublicKey	node:crypto.createPublicKey
 native	node:crypto.default	createSecretKey	node:crypto.createSecretKey
@@ -4319,12 +4397,14 @@ native	node:crypto.default	getCurves	node:crypto.getCurves
 native	node:crypto.default	getDiffieHellman	node:crypto.getDiffieHellman
 native	node:crypto.default	getFips	node:crypto.getFips
 native	node:crypto.default	getHashes	node:crypto.getHashes
+native	node:crypto.default	getMacs	node:crypto.getMacs
 native	node:crypto.default	getRandomValues	node:crypto.getRandomValues
 native	node:crypto.default	hasOwnProperty	Object.prototype.hasOwnProperty
 native	node:crypto.default	hash	node:crypto.hash
 native	node:crypto.default	hkdf	node:crypto.hkdf
 native	node:crypto.default	hkdfSync	node:crypto.hkdfSync
 native	node:crypto.default	isPrototypeOf	Object.prototype.isPrototypeOf
+native	node:crypto.default	parsePKCS12	node:crypto.parsePKCS12
 native	node:crypto.default	pbkdf2	node:crypto.pbkdf2
 native	node:crypto.default	pbkdf2Sync	node:crypto.pbkdf2Sync
 native	node:crypto.default	privateDecrypt	node:crypto.privateDecrypt
@@ -4377,14 +4457,27 @@ native	node:crypto.subtle	__lookupSetter__	Object.prototype.__lookupSetter__
 native	node:crypto.subtle	constructor	SubtleCrypto
 native	node:crypto.subtle	decapsulateBits	SubtleCrypto.prototype.decapsulateBits
 native	node:crypto.subtle	decapsulateKey	SubtleCrypto.prototype.decapsulateKey
+native	node:crypto.subtle	decrypt	SubtleCrypto.prototype.decrypt
+native	node:crypto.subtle	deriveBits	SubtleCrypto.prototype.deriveBits
+native	node:crypto.subtle	deriveKey	SubtleCrypto.prototype.deriveKey
+native	node:crypto.subtle	digest	SubtleCrypto.prototype.digest
 native	node:crypto.subtle	encapsulateBits	SubtleCrypto.prototype.encapsulateBits
 native	node:crypto.subtle	encapsulateKey	SubtleCrypto.prototype.encapsulateKey
+native	node:crypto.subtle	encrypt	SubtleCrypto.prototype.encrypt
+native	node:crypto.subtle	exportKey	SubtleCrypto.prototype.exportKey
+native	node:crypto.subtle	generateKey	SubtleCrypto.prototype.generateKey
+native	node:crypto.subtle	getPublicKey	SubtleCrypto.prototype.getPublicKey
 native	node:crypto.subtle	hasOwnProperty	Object.prototype.hasOwnProperty
+native	node:crypto.subtle	importKey	SubtleCrypto.prototype.importKey
 native	node:crypto.subtle	isPrototypeOf	Object.prototype.isPrototypeOf
 native	node:crypto.subtle	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	node:crypto.subtle	sign	SubtleCrypto.prototype.sign
 native	node:crypto.subtle	toLocaleString	Object.prototype.toLocaleString
 native	node:crypto.subtle	toString	Object.prototype.toString
+native	node:crypto.subtle	unwrapKey	SubtleCrypto.prototype.unwrapKey
 native	node:crypto.subtle	valueOf	Object.prototype.valueOf
+native	node:crypto.subtle	verify	SubtleCrypto.prototype.verify
+native	node:crypto.subtle	wrapKey	SubtleCrypto.prototype.wrapKey
 native	node:crypto.webcrypto	__defineGetter__	Object.prototype.__defineGetter__
 native	node:crypto.webcrypto	__defineSetter__	Object.prototype.__defineSetter__
 native	node:crypto.webcrypto	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -4761,6 +4854,7 @@ native	node:fs	mkdtempDisposableSync	node:fs.mkdtempDisposableSync
 native	node:fs	mkdtempSync	node:fs.mkdtempSync
 native	node:fs	open	node:fs.open
 native	node:fs	openAsBlob	node:fs.openAsBlob
+native	node:fs	openAsBlobSync	node:fs.openAsBlobSync
 native	node:fs	openSync	node:fs.openSync
 native	node:fs	opendir	node:fs.opendir
 native	node:fs	opendirSync	node:fs.opendirSync
@@ -4877,6 +4971,7 @@ native	node:fs.default	mkdtempDisposableSync	node:fs.mkdtempDisposableSync
 native	node:fs.default	mkdtempSync	node:fs.mkdtempSync
 native	node:fs.default	open	node:fs.open
 native	node:fs.default	openAsBlob	node:fs.openAsBlob
+native	node:fs.default	openAsBlobSync	node:fs.openAsBlobSync
 native	node:fs.default	openSync	node:fs.openSync
 native	node:fs.default	opendir	node:fs.opendir
 native	node:fs.default	opendirSync	node:fs.opendirSync
@@ -10370,6 +10465,9 @@ ns	Buffer	name
 ns	Buffer	of
 ns	Buffer	poolSize
 ns	Buffer	prototype
+ns	CloseEvent	length
+ns	CloseEvent	name
+ns	CloseEvent	prototype
 ns	CompressionStream	length
 ns	CompressionStream	name
 ns	CompressionStream	prototype
@@ -10432,6 +10530,9 @@ ns	Error	name
 ns	Error	prepareStackTrace
 ns	Error	prototype
 ns	Error	stackTraceLimit
+ns	ErrorEvent	length
+ns	ErrorEvent	name
+ns	ErrorEvent	prototype
 ns	EvalError	length
 ns	EvalError	name
 ns	EvalError	prototype
@@ -11124,6 +11225,8 @@ ns	node:crypto.createHash	length
 ns	node:crypto.createHash	name
 ns	node:crypto.createHmac	length
 ns	node:crypto.createHmac	name
+ns	node:crypto.createMac	length
+ns	node:crypto.createMac	name
 ns	node:crypto.createPrivateKey	length
 ns	node:crypto.createPrivateKey	name
 ns	node:crypto.createPublicKey	length
@@ -11166,6 +11269,8 @@ ns	node:crypto.getFips	length
 ns	node:crypto.getFips	name
 ns	node:crypto.getHashes	length
 ns	node:crypto.getHashes	name
+ns	node:crypto.getMacs	length
+ns	node:crypto.getMacs	name
 ns	node:crypto.getRandomValues	length
 ns	node:crypto.getRandomValues	name
 ns	node:crypto.hash	length
@@ -11174,6 +11279,8 @@ ns	node:crypto.hkdf	length
 ns	node:crypto.hkdf	name
 ns	node:crypto.hkdfSync	length
 ns	node:crypto.hkdfSync	name
+ns	node:crypto.parsePKCS12	length
+ns	node:crypto.parsePKCS12	name
 ns	node:crypto.pbkdf2	length
 ns	node:crypto.pbkdf2	name
 ns	node:crypto.pbkdf2Sync	length
@@ -11476,6 +11583,8 @@ ns	node:fs.open	length
 ns	node:fs.open	name
 ns	node:fs.openAsBlob	length
 ns	node:fs.openAsBlob	name
+ns	node:fs.openAsBlobSync	length
+ns	node:fs.openAsBlobSync	name
 ns	node:fs.openSync	length
 ns	node:fs.openSync	name
 ns	node:fs.opendir	length

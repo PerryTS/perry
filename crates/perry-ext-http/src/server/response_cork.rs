@@ -149,9 +149,11 @@ unsafe extern "C" fn connection_cork_tick(
     closure: *const RawClosureHeader,
     _: perry_ffi::JsThis,
 ) -> f64 {
-    let handle = (perry_ffi::closure_capture_f64(closure, 0).to_bits() & PTR_MASK) as i64;
-    if response_state(handle).is_some_and(|sr| sr.corked != 0) {
-        js_node_http_res_uncork(handle);
+    unsafe {
+        let handle = (perry_ffi::closure_capture_f64(closure, 0).to_bits() & PTR_MASK) as i64;
+        if response_state(handle).is_some_and(|sr| sr.corked != 0) {
+            js_node_http_res_uncork(handle);
+        }
+        f64::from_bits(TAG_UNDEFINED)
     }
-    f64::from_bits(TAG_UNDEFINED)
 }

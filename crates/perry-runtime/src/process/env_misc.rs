@@ -203,6 +203,7 @@ pub(crate) fn exit_after_current_thread_collection_teardown(code: i32) -> ! {
     // `process.exit()` (or throws) re-enters harmlessly, and a caller that
     // already ran the sequence pays nothing.
     let code = run_process_exit_sequence(Some(code));
+    crate::fs::perform_parked_at_exit();
     crate::gc::js_gc_release_current_thread_collection_side_allocations();
     terminate_without_atexit(code)
 }
@@ -799,6 +800,9 @@ pub extern "C" fn js_process_emit_warning(warning: f64, type_name: f64, code: f6
 /// process.availableMemory() -> number. Free system memory available to
 /// the process in bytes. Delegates to `js_os_freemem`'s host-statistics
 /// path on macOS/iOS, sysinfo on Linux, GlobalMemoryStatusEx on Windows.
+// `process.availableMemory` (dispatch ("process", "availableMemory")): reads the host memory statistics;
+// no argument and no `this` is read, nothing is thrown.
+crate::realm_decl! { "node:process.availableMemory", effects = { returns(prim(num)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_available_memory() -> f64 {
     crate::os::js_os_freemem()
@@ -809,6 +813,9 @@ pub extern "C" fn js_process_available_memory() -> f64 {
 /// effective limit applies — Node also returns 0 in that case. macOS and
 /// Windows have no per-process equivalent we read here, so they always
 /// return 0.
+// `process.constrainedMemory` (dispatch ("process", "constrainedMemory")): reads the cgroup limit files;
+// no argument and no `this` is read, nothing is thrown.
+crate::realm_decl! { "node:process.constrainedMemory", effects = { returns(prim(num)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_constrained_memory() -> f64 {
     #[cfg(target_os = "linux")]
@@ -1607,6 +1614,11 @@ pub extern "C" fn js_process_thread_cpu_usage(prior: f64) -> f64 {
     f64::from_bits(JSValue::pointer(obj.finish() as *const u8).bits())
 }
 
+// `process.memoryUsage` (dispatch ("process", "memoryUsage")): a fresh
+// object of five numbers (RECORD_Q439_0, prototype Object.prototype) from
+// the host and heap statistics; no argument and no `this` is read, nothing
+// is thrown.
+crate::realm_decl! { "process.memoryUsage", effects = { returns(fresh(Object.prototype, fields = {rss: prim(num), heapTotal: prim(num), heapUsed: prim(num), external: prim(num), arrayBuffers: prim(num)})) } }
 /// process.memoryUsage() -> object { rss, heapTotal, heapUsed, external, arrayBuffers }
 /// Returns memory usage information matching Node.js API
 #[unsafe(no_mangle)]

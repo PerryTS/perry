@@ -54,7 +54,7 @@ struct SocketAddressState {
 // The static native-call ABI passes a raw object address. State is reached
 // through that ordinary object's class-checked cell, never through an id.
 unsafe fn block_list<'a>(handle: i64) -> &'a mut BlockListState {
-    np::payload_mut(boxed_handle(handle), &BLOCK_LIST).unwrap_or_else(throw_miss)
+    unsafe { np::payload_mut(boxed_handle(handle), &BLOCK_LIST).unwrap_or_else(throw_miss) }
 }
 
 fn throw_miss<T>(miss: PayloadMiss) -> T {
@@ -407,10 +407,12 @@ pub unsafe extern "C" fn js_net_block_list_add_address(
     address_ptr: i64,
     family_ptr: i64,
 ) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_addr(handle);
-    let ip = parse_ip(address_ptr, family_ptr);
-    block_list_insert(owner.get(), BlockRule::Address(ip))
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_addr(handle);
+        let ip = parse_ip(address_ptr, family_ptr);
+        block_list_insert(owner.get(), BlockRule::Address(ip))
+    }
 }
 
 /// # Safety
@@ -423,11 +425,13 @@ pub unsafe extern "C" fn js_net_block_list_add_range(
     end_ptr: i64,
     family_ptr: i64,
 ) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_addr(handle);
-    let start = parse_ip(start_ptr, family_ptr);
-    let end = parse_ip(end_ptr, family_ptr);
-    block_list_add_range_ip(owner.get(), start, end)
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_addr(handle);
+        let start = parse_ip(start_ptr, family_ptr);
+        let end = parse_ip(end_ptr, family_ptr);
+        block_list_add_range_ip(owner.get(), start, end)
+    }
 }
 
 /// # Safety
@@ -440,33 +444,41 @@ pub unsafe extern "C" fn js_net_block_list_add_subnet(
     prefix: f64,
     family_ptr: i64,
 ) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_addr(handle);
-    let ip = parse_ip(address_ptr, family_ptr);
-    block_list_add_subnet_ip(owner.get(), ip, prefix)
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_addr(handle);
+        let ip = parse_ip(address_ptr, family_ptr);
+        block_list_add_subnet_ip(owner.get(), ip, prefix)
+    }
 }
 
 unsafe fn block_list_insert(handle: i64, rule: BlockRule) -> f64 {
-    let state = block_list(handle);
-    state.rules.push(rule);
-    let bytes = state.rules.capacity() * std::mem::size_of::<BlockRule>();
-    np::set_external_bytes(boxed_handle(handle), &BLOCK_LIST_VTABLE, bytes);
-    undefined()
+    unsafe {
+        let state = block_list(handle);
+        state.rules.push(rule);
+        let bytes = state.rules.capacity() * std::mem::size_of::<BlockRule>();
+        np::set_external_bytes(boxed_handle(handle), &BLOCK_LIST_VTABLE, bytes);
+        undefined()
+    }
 }
 
 unsafe fn block_list_add_range_ip(handle: i64, start: IpAddr, end: IpAddr) -> f64 {
-    if !same_family(start, end) {
-        js_net_throw_invalid_address();
+    unsafe {
+        if !same_family(start, end) {
+            js_net_throw_invalid_address();
+        }
+        block_list_insert(handle, BlockRule::Range(start, end))
     }
-    block_list_insert(handle, BlockRule::Range(start, end))
 }
 
 unsafe fn block_list_add_subnet_ip(handle: i64, ip: IpAddr, prefix: f64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_addr(handle);
-    let max = if ip.is_ipv4() { 32.0 } else { 128.0 };
-    let prefix = js_net_validate_block_list_prefix(prefix, max) as u8;
-    block_list_insert(owner.get(), BlockRule::Subnet(ip, prefix))
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_addr(handle);
+        let max = if ip.is_ipv4() { 32.0 } else { 128.0 };
+        let prefix = js_net_validate_block_list_prefix(prefix, max) as u8;
+        block_list_insert(owner.get(), BlockRule::Subnet(ip, prefix))
+    }
 }
 
 unsafe fn socket_address_ip(value: f64) -> Option<IpAddr> {
@@ -489,69 +501,75 @@ pub unsafe extern "C" fn js_net_block_list_check(
     address_ptr: i64,
     family_ptr: i64,
 ) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_addr(handle);
-    let Some(address) = optional_string(address_ptr) else {
-        js_net_throw_invalid_address()
-    };
-    let family = optional_string(family_ptr).map(|s| s.to_ascii_lowercase());
-    let ip = match address.parse::<IpAddr>() {
-        Ok(ip) => ip,
-        Err(_) if matches!(family.as_deref(), None | Some("ipv4") | Some("ipv6")) => {
-            return js_bool(false);
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_addr(handle);
+        let Some(address) = optional_string(address_ptr) else {
+            js_net_throw_invalid_address()
+        };
+        let family = optional_string(family_ptr).map(|s| s.to_ascii_lowercase());
+        let ip = match address.parse::<IpAddr>() {
+            Ok(ip) => ip,
+            Err(_) if matches!(family.as_deref(), None | Some("ipv4") | Some("ipv6")) => {
+                return js_bool(false);
+            }
+            Err(_) => js_net_throw_invalid_address(),
+        };
+        if !family_matches(&ip, family.as_deref()) {
+            js_net_throw_invalid_address();
         }
-        Err(_) => js_net_throw_invalid_address(),
-    };
-    if !family_matches(&ip, family.as_deref()) {
-        js_net_throw_invalid_address();
+        block_list_check_ip(owner.get(), ip)
     }
-    block_list_check_ip(owner.get(), ip)
 }
 
 unsafe fn block_list_check_ip(handle: i64, ip: IpAddr) -> f64 {
-    let contains = block_list(handle)
-        .rules
-        .iter()
-        .any(|rule| rule_contains(rule, ip));
-    js_bool(contains)
+    unsafe {
+        let contains = block_list(handle)
+            .rules
+            .iter()
+            .any(|rule| rule_contains(rule, ip));
+        js_bool(contains)
+    }
 }
 
 unsafe fn block_list_check_boxed(receiver: f64, address: f64, family: f64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let receiver = scope.root_nanbox(receiver);
-    let address = scope.root_nanbox(address);
-    let family = scope.root_nanbox(family);
-    let ip = if let Some(ip) = socket_address_ip(address.get()) {
-        ip
-    } else {
-        js_runtime_validate_string_arg(address.get(), b"address".as_ptr(), 7);
-        let default_family = JsValue::from_bits(family.get().to_bits()).is_undefined();
-        if !default_family {
-            js_runtime_validate_string_arg(family.get(), b"family".as_ptr(), 6);
-        }
-        let Some(address) = crate::jsvalue_to_owned_string(address.get()) else {
-            return js_bool(false);
-        };
-        let family = if default_family {
-            "ipv4".to_owned()
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let receiver = scope.root_nanbox(receiver);
+        let address = scope.root_nanbox(address);
+        let family = scope.root_nanbox(family);
+        let ip = if let Some(ip) = socket_address_ip(address.get()) {
+            ip
         } else {
-            let Some(family) = crate::jsvalue_to_owned_string(family.get()) else {
+            js_runtime_validate_string_arg(address.get(), b"address".as_ptr(), 7);
+            let default_family = JsValue::from_bits(family.get().to_bits()).is_undefined();
+            if !default_family {
+                js_runtime_validate_string_arg(family.get(), b"family".as_ptr(), 6);
+            }
+            let Some(address) = crate::jsvalue_to_owned_string(address.get()) else {
                 return js_bool(false);
             };
-            family.to_ascii_lowercase()
+            let family = if default_family {
+                "ipv4".to_owned()
+            } else {
+                let Some(family) = crate::jsvalue_to_owned_string(family.get()) else {
+                    return js_bool(false);
+                };
+                family.to_ascii_lowercase()
+            };
+            let Ok(ip) = address.parse::<IpAddr>() else {
+                return js_bool(false);
+            };
+            if !matches!(
+                (family.as_str(), ip),
+                ("ipv4", IpAddr::V4(_)) | ("ipv6", IpAddr::V6(_))
+            ) {
+                return js_bool(false);
+            }
+            ip
         };
-        let Ok(ip) = address.parse::<IpAddr>() else {
-            return js_bool(false);
-        };
-        if !matches!(
-            (family.as_str(), ip),
-            ("ipv4", IpAddr::V4(_)) | ("ipv6", IpAddr::V6(_))
-        ) {
-            return js_bool(false);
-        }
-        ip
-    };
-    block_list_check_ip(handle_from_value(receiver.get()).unwrap_or(0), ip)
+        block_list_check_ip(handle_from_value(receiver.get()).unwrap_or(0), ip)
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -569,65 +587,70 @@ pub extern "C" fn js_net_block_list_rules(handle: i64) -> *mut ArrayHeader {
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_block_list_from_json(handle: i64, value: f64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let receiver = scope.root_addr(handle);
-    let mut data = scope.root_nanbox(value);
-    if !JsValue::from_bits(js_array_is_array(data.get()).to_bits()).to_bool() {
-        if !JsValue::from_bits(data.get().to_bits()).is_any_string() {
-            throw_json_data(data.get());
-        }
-        let text = scope.root_addr(js_get_string_pointer_unified(data.get()));
-        data = scope.root_nanbox(f64::from_bits(
-            js_json_parse(text.get() as *const StringHeader).bits(),
-        ));
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let receiver = scope.root_addr(handle);
+        let mut data = scope.root_nanbox(value);
         if !JsValue::from_bits(js_array_is_array(data.get()).to_bits()).to_bool() {
-            throw_json_data(data.get());
-        }
-    }
-    // Array.isArray includes proxies, lazy JSON arrays and Array subclasses.
-    // Use the existing boxed property path, never cast their carrier to an
-    // ArrayHeader. Every receiver/key is rooted across getters and allocation.
-    let length_key = scope.root_nanbox(f64::from_bits(
-        JsValue::from_string_ptr(alloc_string("length").as_raw()).bits(),
-    ));
-    let length = || {
-        let value =
-            JsValue::from_bits(js_object_get_property_key(data.get(), length_key.get()).to_bits());
-        value.to_number() as u32
-    };
-    let element = |index: u32| js_object_get_property_key(data.get(), index as f64);
-    let mut index = 0;
-    while index < length() {
-        if !JsValue::from_bits(element(index).to_bits()).is_any_string() {
-            throw_json_data(data.get());
-        }
-        index += 1;
-    }
-    // Node validates input before checking its private receiver brand. Once
-    // admitted, rules append in order, and an invalid later rule leaves earlier
-    // insertions visible; element-type rejection above leaves state untouched.
-    block_list(receiver.get());
-    let mut index = 0;
-    while index < length() {
-        let value = scope.root_nanbox(element(index));
-        if let Some(text) = JsValue::from_bits(value.get().to_bits()).to_owned_string() {
-            if let Some(rule) = parse_rule_string(&text) {
-                block_list_insert(receiver.get(), rule);
+            if !JsValue::from_bits(data.get().to_bits()).is_any_string() {
+                throw_json_data(data.get());
+            }
+            let text = scope.root_addr(js_get_string_pointer_unified(data.get()));
+            data = scope.root_nanbox(f64::from_bits(
+                js_json_parse(text.get() as *const StringHeader).bits(),
+            ));
+            if !JsValue::from_bits(js_array_is_array(data.get()).to_bits()).to_bool() {
+                throw_json_data(data.get());
             }
         }
-        index += 1;
+        // Array.isArray includes proxies, lazy JSON arrays and Array subclasses.
+        // Use the existing boxed property path, never cast their carrier to an
+        // ArrayHeader. Every receiver/key is rooted across getters and allocation.
+        let length_key = scope.root_nanbox(f64::from_bits(
+            JsValue::from_string_ptr(alloc_string("length").as_raw()).bits(),
+        ));
+        let length = || {
+            let value = JsValue::from_bits(
+                js_object_get_property_key(data.get(), length_key.get()).to_bits(),
+            );
+            value.to_number() as u32
+        };
+        let element = |index: u32| js_object_get_property_key(data.get(), index as f64);
+        let mut index = 0;
+        while index < length() {
+            if !JsValue::from_bits(element(index).to_bits()).is_any_string() {
+                throw_json_data(data.get());
+            }
+            index += 1;
+        }
+        // Node validates input before checking its private receiver brand. Once
+        // admitted, rules append in order, and an invalid later rule leaves earlier
+        // insertions visible; element-type rejection above leaves state untouched.
+        block_list(receiver.get());
+        let mut index = 0;
+        while index < length() {
+            let value = scope.root_nanbox(element(index));
+            if let Some(text) = JsValue::from_bits(value.get().to_bits()).to_owned_string() {
+                if let Some(rule) = parse_rule_string(&text) {
+                    block_list_insert(receiver.get(), rule);
+                }
+            }
+            index += 1;
+        }
+        undefined()
     }
-    undefined()
 }
 
 unsafe fn throw_json_data(value: f64) -> ! {
-    let received = JsValue::from_bits(js_runtime_describe_received(value).to_bits())
-        .to_owned_string()
-        .unwrap_or_default();
-    perry_ffi::throw_with_code(
+    unsafe {
+        let received = JsValue::from_bits(js_runtime_describe_received(value).to_bits())
+            .to_owned_string()
+            .unwrap_or_default();
+        perry_ffi::throw_with_code(
         &format!("The \"data\" argument must be of type string or an instance of string[]. Received {received}"),
         "ERR_INVALID_ARG_TYPE", perry_ffi::ErrorKind::TypeError,
     )
+    }
 }
 
 fn socket_address_new(address: IpAddr, port: u16, flowlabel: u32) -> f64 {
@@ -651,53 +674,57 @@ fn socket_address_new(address: IpAddr, port: u16, flowlabel: u32) -> f64 {
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_address_new(options: f64) -> i64 {
-    let scope = TransientRootScope::enter();
-    let options = scope.root_nanbox(options);
-    js_net_validate_socket_address_options(options.get());
-    // Destructure once, in Node's order, before validating any field. Each
-    // getter may allocate, so retain raw values in moving-GC-aware roots.
-    let family = scope
-        .root_nanbox(get_object_value_field(options.get(), "family").unwrap_or_else(undefined));
-    let address = scope
-        .root_nanbox(get_object_value_field(options.get(), "address").unwrap_or_else(undefined));
-    let port =
-        scope.root_nanbox(get_object_value_field(options.get(), "port").unwrap_or_else(undefined));
-    let flowlabel = scope
-        .root_nanbox(get_object_value_field(options.get(), "flowlabel").unwrap_or_else(undefined));
-    let family_text = jsvalue_to_owned_string(family.get());
-    // Node chooses the default BEFORE lowercasing the family.
-    let default_address = if JsValue::from_bits(family.get().to_bits()).is_undefined()
-        || family_text.as_deref() == Some("ipv4")
-    {
-        "127.0.0.1"
-    } else {
-        "::"
-    };
-    let ipv6 = js_net_validate_socket_address_family(family.get()) != 0;
-    let address_text = if JsValue::from_bits(address.get().to_bits()).is_undefined() {
-        default_address.to_owned()
-    } else {
-        js_runtime_validate_string_arg(address.get(), b"options.address".as_ptr(), 15);
-        jsvalue_to_owned_string(address.get()).unwrap()
-    };
-    // Keep the existing numeric/string port acceptance without rereading it.
-    let port_value = JsValue::from_bits(port.get().to_bits());
-    let port = if port_value.is_number() {
-        port_value.to_number()
-    } else {
-        jsvalue_to_owned_string(port.get())
-            .and_then(|text| text.parse::<f64>().ok())
-            .unwrap_or(0.0)
-    };
-    js_net_validate_listen_port(port);
-    let flowlabel = js_net_validate_socket_address_flowlabel(flowlabel.get());
-    let Ok(ip) = address_text.parse::<IpAddr>() else {
-        js_net_throw_invalid_address()
-    };
-    if ip.is_ipv6() != ipv6 {
-        js_net_throw_invalid_address();
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let options = scope.root_nanbox(options);
+        js_net_validate_socket_address_options(options.get());
+        // Destructure once, in Node's order, before validating any field. Each
+        // getter may allocate, so retain raw values in moving-GC-aware roots.
+        let family = scope
+            .root_nanbox(get_object_value_field(options.get(), "family").unwrap_or_else(undefined));
+        let address = scope.root_nanbox(
+            get_object_value_field(options.get(), "address").unwrap_or_else(undefined),
+        );
+        let port = scope
+            .root_nanbox(get_object_value_field(options.get(), "port").unwrap_or_else(undefined));
+        let flowlabel = scope.root_nanbox(
+            get_object_value_field(options.get(), "flowlabel").unwrap_or_else(undefined),
+        );
+        let family_text = jsvalue_to_owned_string(family.get());
+        // Node chooses the default BEFORE lowercasing the family.
+        let default_address = if JsValue::from_bits(family.get().to_bits()).is_undefined()
+            || family_text.as_deref() == Some("ipv4")
+        {
+            "127.0.0.1"
+        } else {
+            "::"
+        };
+        let ipv6 = js_net_validate_socket_address_family(family.get()) != 0;
+        let address_text = if JsValue::from_bits(address.get().to_bits()).is_undefined() {
+            default_address.to_owned()
+        } else {
+            js_runtime_validate_string_arg(address.get(), b"options.address".as_ptr(), 15);
+            jsvalue_to_owned_string(address.get()).unwrap()
+        };
+        // Keep the existing numeric/string port acceptance without rereading it.
+        let port_value = JsValue::from_bits(port.get().to_bits());
+        let port = if port_value.is_number() {
+            port_value.to_number()
+        } else {
+            jsvalue_to_owned_string(port.get())
+                .and_then(|text| text.parse::<f64>().ok())
+                .unwrap_or(0.0)
+        };
+        js_net_validate_listen_port(port);
+        let flowlabel = js_net_validate_socket_address_flowlabel(flowlabel.get());
+        let Ok(ip) = address_text.parse::<IpAddr>() else {
+            js_net_throw_invalid_address()
+        };
+        if ip.is_ipv6() != ipv6 {
+            js_net_throw_invalid_address();
+        }
+        handle_from_value(socket_address_new(ip, port as u16, flowlabel)).unwrap_or(0)
     }
-    handle_from_value(socket_address_new(ip, port as u16, flowlabel)).unwrap_or(0)
 }
 
 // Check the boxed JS value before touching its payload; numbers must never
@@ -718,41 +745,43 @@ pub extern "C" fn js_ext_net_is_socket_address_handle(handle: i64) -> i32 {
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_address_parse(input_ptr: i64) -> f64 {
-    let Some(input) = string_from_header_i64(input_ptr) else {
-        return undefined();
-    };
-    let parsed = if let Some(rest) = input.strip_prefix('[') {
-        let Some((addr, port_part)) = rest.split_once("]:") else {
+    unsafe {
+        let Some(input) = string_from_header_i64(input_ptr) else {
             return undefined();
         };
-        let Ok(ip) = addr.parse::<Ipv6Addr>() else {
-            return undefined();
+        let parsed = if let Some(rest) = input.strip_prefix('[') {
+            let Some((addr, port_part)) = rest.split_once("]:") else {
+                return undefined();
+            };
+            let Ok(ip) = addr.parse::<Ipv6Addr>() else {
+                return undefined();
+            };
+            port_part
+                .parse::<u16>()
+                .ok()
+                .map(|port| (IpAddr::V6(ip), port))
+        } else {
+            let Some((addr, port_part)) = input.rsplit_once(':') else {
+                return undefined();
+            };
+            if addr.contains(':') {
+                return undefined();
+            }
+            let Ok(ip) = addr.parse::<Ipv4Addr>() else {
+                return undefined();
+            };
+            port_part
+                .parse::<u16>()
+                .ok()
+                .map(|port| (IpAddr::V4(ip), port))
         };
-        port_part
-            .parse::<u16>()
-            .ok()
-            .map(|port| (IpAddr::V6(ip), port))
-    } else {
-        let Some((addr, port_part)) = input.rsplit_once(':') else {
-            return undefined();
-        };
-        if addr.contains(':') {
-            return undefined();
+        match parsed {
+            Some((ip, port)) => {
+                let port = if port == 80 { 0 } else { port };
+                socket_address_new(ip, port, 0)
+            }
+            None => undefined(),
         }
-        let Ok(ip) = addr.parse::<Ipv4Addr>() else {
-            return undefined();
-        };
-        port_part
-            .parse::<u16>()
-            .ok()
-            .map(|port| (IpAddr::V4(ip), port))
-    };
-    match parsed {
-        Some((ip, port)) => {
-            let port = if port == 80 { 0 } else { port };
-            socket_address_new(ip, port, 0)
-        }
-        None => undefined(),
     }
 }
 
@@ -798,10 +827,12 @@ pub extern "C" fn js_net_socket_address_get_flowlabel(handle: i64) -> f64 {
 /// rooted allocations in that realm; NaN-boxed arguments must be valid JS values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_address_parse_value(input: f64) -> f64 {
-    unsafe extern "C" {
-        fn js_net_validate_socket_address_parse_input(input: f64) -> i64;
+    unsafe {
+        unsafe extern "C" {
+            fn js_net_validate_socket_address_parse_input(input: f64) -> i64;
+        }
+        js_net_socket_address_parse(js_net_validate_socket_address_parse_input(input))
     }
-    js_net_socket_address_parse(js_net_validate_socket_address_parse_input(input))
 }
 
 #[unsafe(no_mangle)]

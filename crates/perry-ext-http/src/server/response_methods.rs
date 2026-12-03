@@ -78,11 +78,13 @@ method!(flush_headers_body, flush_headers, 0, false);
 /// Whether `value` is the intrinsic `ServerResponse.prototype.writeHead` body
 /// (a closure whose info is [`WRITE_HEAD`]), not a program's replacement.
 pub(super) unsafe fn is_intrinsic_write_head(value: f64) -> bool {
-    if super::types::js_value_is_closure(value.to_bits() as i64) == 0 {
-        return false;
+    unsafe {
+        if super::types::js_value_is_closure(value.to_bits() as i64) == 0 {
+            return false;
+        }
+        let closure = (value.to_bits() & super::types::PTR_MASK) as *const perry_ffi::ClosureHeader;
+        (*closure).info as usize == &WRITE_HEAD as *const JsFunctionInfo as usize
     }
-    let closure = (value.to_bits() & super::types::PTR_MASK) as *const perry_ffi::ClosureHeader;
-    (*closure).info as usize == &WRITE_HEAD as *const JsFunctionInfo as usize
 }
 
 /// Cold prototype construction protocol of the existing HTTP export provider.
@@ -122,21 +124,23 @@ pub(super) fn info(name: &str) -> f64 {
 }
 
 pub(super) unsafe fn set_header(handle: i64, args: &[f64]) -> f64 {
-    let response_scope = TransientRootScope::enter();
-    let response_root = response_scope.root_addr(handle);
+    unsafe {
+        let response_scope = TransientRootScope::enter();
+        let response_root = response_scope.root_addr(handle);
 
-    let value = response_scope.root_nanbox(
-        args.get(1)
-            .copied()
-            .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
-    );
-    let name = string_value_arg(args[0]);
-    if !name.is_null() {
-        // Pass the raw JSValue so array values (Set-Cookie) keep their
-        // per-element structure for one-line-per-element wire output.
-        super::response::js_node_http_res_set_header(response_root.get(), name, value.get());
+        let value = response_scope.root_nanbox(
+            args.get(1)
+                .copied()
+                .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
+        );
+        let name = string_value_arg(args[0]);
+        if !name.is_null() {
+            // Pass the raw JSValue so array values (Set-Cookie) keep their
+            // per-element structure for one-line-per-element wire output.
+            super::response::js_node_http_res_set_header(response_root.get(), name, value.get());
+        }
+        handle_to_pointer_f64(response_root.get())
     }
-    handle_to_pointer_f64(response_root.get())
 }
 
 /// The header name argument as the string the header store reads; `None`
@@ -147,38 +151,47 @@ unsafe fn header_name(name: f64) -> Option<*const perry_ffi::StringHeader> {
 }
 
 pub(super) unsafe fn get_header(handle: i64, args: &[f64]) -> f64 {
-    match header_name(args[0]) {
-        Some(name) => super::response::js_node_http_res_get_header(handle, name),
-        None => f64::from_bits(TAG_UNDEFINED),
+    unsafe {
+        match header_name(args[0]) {
+            Some(name) => super::response::js_node_http_res_get_header(handle, name),
+            None => f64::from_bits(TAG_UNDEFINED),
+        }
     }
 }
 
 pub(super) unsafe fn has_header(handle: i64, args: &[f64]) -> f64 {
-    bool_value(
-        header_name(args[0])
-            .is_some_and(|name| super::response::js_node_http_res_has_header(handle, name) != 0),
-    )
+    unsafe {
+        bool_value(
+            header_name(args[0]).is_some_and(|name| {
+                super::response::js_node_http_res_has_header(handle, name) != 0
+            }),
+        )
+    }
 }
 
 pub(super) unsafe fn remove_header(handle: i64, args: &[f64]) -> f64 {
-    if let Some(name) = header_name(args[0]) {
-        super::response::js_node_http_res_remove_header(handle, name);
+    unsafe {
+        if let Some(name) = header_name(args[0]) {
+            super::response::js_node_http_res_remove_header(handle, name);
+        }
+        f64::from_bits(TAG_UNDEFINED)
     }
-    f64::from_bits(TAG_UNDEFINED)
 }
 
 pub(super) unsafe fn append_header(handle: i64, args: &[f64]) -> f64 {
-    let response_scope = TransientRootScope::enter();
-    let response_root = response_scope.root_addr(handle);
-    let value = response_scope.root_nanbox(
-        args.get(1)
-            .copied()
-            .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
-    );
-    if let Some(name) = header_name(args[0]) {
-        super::response::js_node_http_res_append_header(response_root.get(), name, value.get());
+    unsafe {
+        let response_scope = TransientRootScope::enter();
+        let response_root = response_scope.root_addr(handle);
+        let value = response_scope.root_nanbox(
+            args.get(1)
+                .copied()
+                .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
+        );
+        if let Some(name) = header_name(args[0]) {
+            super::response::js_node_http_res_append_header(response_root.get(), name, value.get());
+        }
+        handle_to_pointer_f64(response_root.get())
     }
-    handle_to_pointer_f64(response_root.get())
 }
 
 pub(super) unsafe fn get_headers(handle: i64, _args: &[f64]) -> f64 {
@@ -202,16 +215,18 @@ pub(super) unsafe fn flush_headers(handle: i64, _args: &[f64]) -> f64 {
 }
 
 pub(super) unsafe fn write_head(handle: i64, args: &[f64]) -> f64 {
-    let response_scope = TransientRootScope::enter();
-    let response_root = response_scope.root_addr(handle);
+    unsafe {
+        let response_scope = TransientRootScope::enter();
+        let response_root = response_scope.root_addr(handle);
 
-    super::response::js_node_http_res_write_head(
-        response_root.get(),
-        number_arg(Some(args[0]), 200.0),
-        raw_arg(args.get(1).copied()),
-        raw_arg(args.get(2).copied()),
-    );
-    handle_to_pointer_f64(response_root.get())
+        super::response::js_node_http_res_write_head(
+            response_root.get(),
+            number_arg(Some(args[0]), 200.0),
+            raw_arg(args.get(1).copied()),
+            raw_arg(args.get(2).copied()),
+        );
+        handle_to_pointer_f64(response_root.get())
+    }
 }
 
 pub(super) unsafe fn write(handle: i64, args: &[f64]) -> f64 {
@@ -240,29 +255,31 @@ pub(super) unsafe fn write(handle: i64, args: &[f64]) -> f64 {
 }
 
 pub(super) unsafe fn end(handle: i64, args: &[f64]) -> f64 {
-    let response_scope = TransientRootScope::enter();
-    let response_root = response_scope.root_addr(handle);
-    let undef = f64::from_bits(TAG_UNDEFINED);
+    unsafe {
+        let response_scope = TransientRootScope::enter();
+        let response_root = response_scope.root_addr(handle);
+        let undef = f64::from_bits(TAG_UNDEFINED);
 
-    // `end([chunk][, encoding][, callback])` — `end(cb)` passes the
-    // callback first (#4904).
-    let first = args.first().copied().unwrap_or(undef);
-    let first_cb = closure_arg(Some(first));
-    let (chunk, cb) = if first_cb != 0 {
-        (undef, first_cb)
-    } else {
-        let cb = args
-            .get(1..)
-            .unwrap_or(&[])
-            .iter()
-            .rev()
-            .map(|a| closure_arg(Some(*a)))
-            .find(|c| *c != 0)
-            .unwrap_or(0);
-        (first, cb)
-    };
-    crate::server::response_end::js_node_http_res_end_with_cb(response_root.get(), chunk, cb);
-    handle_to_pointer_f64(response_root.get())
+        // `end([chunk][, encoding][, callback])` — `end(cb)` passes the
+        // callback first (#4904).
+        let first = args.first().copied().unwrap_or(undef);
+        let first_cb = closure_arg(Some(first));
+        let (chunk, cb) = if first_cb != 0 {
+            (undef, first_cb)
+        } else {
+            let cb = args
+                .get(1..)
+                .unwrap_or(&[])
+                .iter()
+                .rev()
+                .map(|a| closure_arg(Some(*a)))
+                .find(|c| *c != 0)
+                .unwrap_or(0);
+            (first, cb)
+        };
+        crate::server::response_end::js_node_http_res_end_with_cb(response_root.get(), chunk, cb);
+        handle_to_pointer_f64(response_root.get())
+    }
 }
 
 #[cfg(test)]

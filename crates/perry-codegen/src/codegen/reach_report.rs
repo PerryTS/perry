@@ -459,6 +459,7 @@ impl Census {
             let prefix = sanitize(&m.name);
             b.bases
                 .insert(format!("__perry_namespace_observed_{prefix}"), namespace);
+            b.bases.insert(format!("{prefix}__ns_populate"), namespace);
             for suffix in ["__init", "__init_body", "__init_evaluate"] {
                 b.bases.insert(format!("{prefix}{suffix}"), init);
             }

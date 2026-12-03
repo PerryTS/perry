@@ -133,7 +133,6 @@ pub struct StopTop {
 pub(crate) struct FlowArrival {
     pub class: u8,
     pub node: NodeId,
-    pub tok: Tok,
     pub rule: Option<(NodeId, Cons)>,
     pub what: String,
     pub at: &'static Location<'static>,
@@ -672,7 +671,7 @@ impl Model {
                 Some(t) => format!("{rule_name} ({t})"),
                 None => rule_name,
             };
-            f.push(FlowArrival { class, node: n, tok: TOP, rule: rule_any, what, at });
+            f.push(FlowArrival { class, node: n, rule: rule_any, what, at });
             return;
         }
         if s.class & class == 0 {
@@ -1038,7 +1037,7 @@ impl Model {
         #[cfg(test)]
         if let Some(f) = s.flow.as_mut() {
             let rule = s.rule;
-            f.push(FlowArrival { class: 4, node: NO_NODE, tok: t, rule, what: what.to_string(), at });
+            f.push(FlowArrival { class: 4, node: NO_NODE, rule, what: what.to_string(), at });
             return;
         }
         if s.done || s.class & 4 == 0 {

@@ -155,14 +155,11 @@ fn utf16le_bytes_to_string(bytes: &[u8]) -> *mut StringHeader {
 /// Invalid UTF-8 sequences are replaced with U+FFFD per the WHATWG / Node
 /// `Buffer.toString('utf8')` contract. Issue #609.
 ///
-/// v0.5.772 perf: hot path on networking/transcode workloads is ASCII-only
-/// payloads (HTTP bodies, JSON, base64-decoded text). A single `is_ascii`
-/// scan (vectorisable, ~1 ns/byte on AArch64) lets us bypass the
-/// `from_utf8_lossy` validation pass + the downstream `compute_utf16_len`
-/// scan in `js_string_from_bytes` (which itself does an ASCII scan, then
-/// walks the bytes again for utf16 counting on non-ASCII). For pure-ASCII
-/// inputs we land on `js_string_from_ascii_bytes` directly — one byte scan
-/// total. Non-ASCII falls through to the spec-correct lossy path.
+/// ASCII input (HTTP bodies, most JSON) takes one `is_ascii` scan into
+/// `js_string_from_ascii_bytes`. Well-formed non-ASCII input takes one SIMD
+/// validation and one UTF-16 count (`js_string_from_utf8_if_valid`); std's
+/// scalar `from_utf8_lossy` scan runs only for ill-formed input, where it
+/// inserts the U+FFFD replacements.
 pub(crate) fn buf_bytes_to_utf8_string(bytes: &[u8]) -> *mut StringHeader {
     try_utf8_string(bytes).unwrap_or_else(|StringTooLong| crate::string::throw_string_too_long())
 }
@@ -178,6 +175,11 @@ pub(crate) fn try_utf8_string(bytes: &[u8]) -> Result<*mut StringHeader, StringT
             bytes.as_ptr(),
             bytes.len() as u32,
         ));
+    }
+    match crate::string::js_string_from_utf8_if_valid(bytes, crate::string::MAX_STRING_LENGTH) {
+        Some(Ok(s)) => return Ok(s),
+        Some(Err(())) => return Err(StringTooLong),
+        None => {}
     }
     let cow = String::from_utf8_lossy(bytes);
     if crate::string::decoded_text_over_limit(&cow) {

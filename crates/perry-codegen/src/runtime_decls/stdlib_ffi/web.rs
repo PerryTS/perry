@@ -109,6 +109,7 @@ pub(crate) fn declare_web(module: &mut LlModule) {
     module.declare_function("js_ws_close", VOID, &[I64]);
     module.declare_function("js_ws_connect", I64, &[I64]);
     module.declare_function("js_ws_connect_start", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_ws_install", VOID, &[]);
     module.declare_function("js_ws_handle_to_i64", I64, &[DOUBLE]);
     module.declare_function("js_ws_is_open", DOUBLE, &[I64]);
     module.declare_function("js_ws_message_count", DOUBLE, &[I64]);

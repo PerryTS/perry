@@ -101,6 +101,17 @@ pub extern "C" fn js_response_body_init_ptr(value: f64) -> i64 {
                 return 0;
             }
         }
+        // A heap `IncomingMessage` (every server request): its body is still
+        // buffered in perry-ext-http, and reading it as an async iterable here
+        // would need the event loop the constructor cannot run.
+        if jsval.is_pointer() {
+            if let Some(bytes) = perry_runtime::object::http_incoming_body(value)
+                .and_then(|body| unsafe { body_value_buffer_bytes(body) })
+            {
+                set_pending_fetch_body_bytes(Some(bytes));
+                return 0;
+            }
+        }
     }
     // A heap-object body — a boxed `String` (hono's `raw()` / JSX `c.html()`
     // returns `new String(value)` with an `isEscaped` expando), an array, or a
@@ -514,7 +525,7 @@ pub fn dispatch_response_property(resp_id: usize, prop: &str) -> Option<f64> {
     }
     if matches!(
         prop,
-        "text" | "json" | "arrayBuffer" | "blob" | "bytes" | "formData" | "clone"
+        "text" | "json" | "arrayBuffer" | "blob" | "bytes" | "formData" | "clone" | "textStream"
     ) {
         FETCH_RESPONSES.lock().unwrap().get(&resp_id)?;
         unsafe extern "C" {
@@ -532,6 +543,7 @@ pub fn dispatch_response_property(resp_id: usize, prop: &str) -> Option<f64> {
             "bytes" => b"bytes",
             "formData" => b"formData",
             "clone" => b"clone",
+            "textStream" => b"textStream",
             _ => unreachable!(),
         };
         return Some(unsafe {
@@ -630,6 +642,7 @@ pub fn dispatch_response_method(resp_id: usize, method: &str, _args: &[f64]) -> 
                 Some(f64::from_bits(JSValue::pointer(promise as *mut u8).bits()))
             }
             "clone" => Some(js_response_clone(resp_f64)),
+            "textStream" => Some(js_response_text_stream(resp_f64)),
             _ => None,
         }
     }

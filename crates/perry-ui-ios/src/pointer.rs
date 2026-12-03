@@ -198,7 +198,6 @@ pub fn set_on_mouse_move(handle: i64, callback: f64) {
 }
 
 /// Quiet the "unused class" lint on the recognizer until callers exist.
-#[allow(dead_code)]
 fn _ref_class() -> Option<&'static AnyClass> {
     AnyClass::get(c"PerryPointerRecognizer")
 }

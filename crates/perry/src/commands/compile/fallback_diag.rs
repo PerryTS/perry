@@ -62,6 +62,12 @@ pub(super) fn facts_for(pf: &perry_wpfacts::ProgramFacts, path: &str) -> Arc<Fac
             perry_wpfacts::Verdict::NativeMember => {
                 "native member proof recorded (builtin family); generic guard/path emitted".into()
             }
+            perry_wpfacts::Verdict::HostMember { .. }
+            | perry_wpfacts::Verdict::HostGet { .. }
+            | perry_wpfacts::Verdict::HostSet { .. } => {
+                "host member proof recorded (host-surface manifest); generic guard/path emitted"
+                    .into()
+            }
             perry_wpfacts::Verdict::T0Mono => {
                 "whole-program monomorphic proof recorded; generic guard/path emitted".into()
             }

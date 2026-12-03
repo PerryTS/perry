@@ -33,12 +33,7 @@ pub struct FixableIssue {
 #[derive(Debug, Clone)]
 pub enum FixableKind {
     /// `any` type that should be replaced
-    AnyType {
-        /// Inferred type if available, otherwise None (will use `unknown`)
-        // #854: carried on the AnyType fix variant; not read on the current path.
-        #[allow(dead_code)]
-        inferred: Option<String>,
-    },
+    AnyType,
     /// Template literal that needs conversion to concatenation
     TemplateLiteral,
 }
@@ -413,7 +408,7 @@ impl Fixer {
 
                 self.issues.push(FixableIssue {
                     span,
-                    kind: FixableKind::AnyType { inferred },
+                    kind: FixableKind::AnyType,
                     original,
                     replacement: replacement.clone(),
                     confidence: if has_inferred {
@@ -663,7 +658,7 @@ mod tests {
     fn test_any_type_detection() {
         let issues = analyze_code("let x: any = 5;");
         assert_eq!(issues.len(), 1);
-        assert!(matches!(issues[0].kind, FixableKind::AnyType { .. }));
+        assert!(matches!(issues[0].kind, FixableKind::AnyType));
         assert_eq!(issues[0].replacement, "unknown");
     }
 
@@ -671,7 +666,7 @@ mod tests {
     fn test_any_type_in_this_parameter() {
         let issues = analyze_code("function callback(this: any, value: number) { return value; }");
         assert_eq!(issues.len(), 1);
-        assert!(matches!(issues[0].kind, FixableKind::AnyType { .. }));
+        assert!(matches!(issues[0].kind, FixableKind::AnyType));
         assert_eq!(issues[0].replacement, "unknown");
     }
 

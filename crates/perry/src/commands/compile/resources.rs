@@ -443,7 +443,6 @@ mod native_resource_tests {
         let mut ctx = CompilationContext::new(dir.path().to_path_buf());
         ctx.native_libraries.push(NativeLibraryManifest {
             module: "@scope/demo".to_string(),
-            package_dir: package_dir.clone(),
             abi_version: None,
             functions: Vec::new(),
             target_config: Some(TargetNativeConfig {
@@ -496,6 +495,7 @@ mod native_resource_tests {
                 ],
                 swift_sources: Vec::new(),
                 metal_sources: Vec::new(),
+                host_surface: None,
             }),
         });
 
@@ -564,7 +564,6 @@ mod native_resource_tests {
         let mut ctx = CompilationContext::new(dir.path().to_path_buf());
         ctx.native_libraries.push(NativeLibraryManifest {
             module: "@scope/demo".to_string(),
-            package_dir: package_dir.clone(),
             abi_version: None,
             functions: Vec::new(),
             target_config: Some(TargetNativeConfig {
@@ -613,6 +612,7 @@ mod native_resource_tests {
                 ],
                 swift_sources: Vec::new(),
                 metal_sources: Vec::new(),
+                host_surface: None,
             }),
         });
 

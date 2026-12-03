@@ -17,12 +17,12 @@ use crate::builtins::*;
 /// no program store left a value in a global-object field under the key or
 /// under any key. Then
 /// 10.1.8.1 OrdinaryGet finds that own property, the realm's value. No
-/// namespace object is a lock holder, so interpreted code or an unseen
-/// module, which may write any global, refuse. Whole-program solves only.
+/// namespace object is a lock holder, so an unseen module, which may write
+/// any global, refuses. Interpreted code writes no realm-declared global
+/// (owner rule 2026-11-29, `PROGRAM_GLOBAL_KEY`). Whole-program solves only.
 pub(crate) fn global_declared_unwritten(m: &Model, t: Tok, a: Atom) -> bool {
     use perry_hir::realm_manifest::RealmOwnValue;
     if m.unit_mode
-        || m.interp_runs
         || m.unseen_module_runs
         || m.is_private_atom(a)
         || !global_object(m, t)

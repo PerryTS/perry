@@ -116,6 +116,10 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
     // runtime "X is not a constructor" TypeError. Mirrors `Call.byte_offset`
     // (#5247). `_byte_offset` because not every arm below builds a New variant.
     let new_byte_offset = new_expr.span.lo.0;
+    #[cfg(feature = "native-frontend-host")]
+    if let Some(expr) = super::native_host::lower_new(ctx, new_expr)? {
+        return Ok(expr);
+    }
 
     // `new <callee>(...args)` — spread arguments. Every per-constructor branch
     // below collapses spreads into a plain array argument (they map over

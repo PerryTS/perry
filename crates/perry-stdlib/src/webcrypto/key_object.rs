@@ -324,16 +324,17 @@ pub(super) unsafe fn js_webcrypto_key_object_from_crypto_key(key_bits: f64) -> f
 fn rsa_modulus_bits_and_exponent(kind: KeyKind, der: &[u8]) -> Option<(usize, Vec<u8>)> {
     use rsa::pkcs1::UintRef;
     let parts = |n: UintRef<'_>, e: UintRef<'_>| {
-        let bits = RsaBigUint::from_bytes_be(n.as_bytes()).bits();
+        let bits = RsaBigUint::from_bytes_be(n.as_bytes()).bits() as usize;
         (bits, e.as_bytes().to_vec())
     };
     if kind == KeyKind::Public {
         let spki = rsa::pkcs8::SubjectPublicKeyInfoRef::try_from(der).ok()?;
-        let key = rsa::pkcs1::RsaPublicKey::try_from(spki.subject_public_key.as_bytes()?).ok()?;
+        let key =
+            rsa::pkcs1::RsaPublicKeyRef::try_from(spki.subject_public_key.as_bytes()?).ok()?;
         Some(parts(key.modulus, key.public_exponent))
     } else {
-        let info = rsa::pkcs8::PrivateKeyInfo::try_from(der).ok()?;
-        let key = rsa::pkcs1::RsaPrivateKey::try_from(info.private_key).ok()?;
+        let info = rsa::pkcs8::PrivateKeyInfoRef::try_from(der).ok()?;
+        let key = rsa::pkcs1::RsaPrivateKeyRef::try_from(info.private_key).ok()?;
         Some(parts(key.modulus, key.public_exponent))
     }
 }

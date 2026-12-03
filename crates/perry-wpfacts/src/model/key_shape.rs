@@ -17,6 +17,24 @@
 use super::*;
 use perry_hir::{BinaryOp, Expr, Stmt};
 
+/// The spelling prefix of a `Symbol.for(s)` key (`KeyShape::symbol_for`).
+pub const SF_PREFIX: &str = "@@__perry_sf_";
+
+/// Rule KEY-SYM: the spelling of the any-Symbol shape (`any_symbol_shape`),
+/// the key of a computed store whose key is a Symbol and nothing else.
+pub const SYM_ANY: &str = "@@__perry_sym_any";
+
+fn symbol_glob(parts: &[String]) -> bool {
+    matches!(parts, [name] if name == SYM_ANY
+        || name.starts_with(crate::builtins::WK_PREFIX)
+        || name.starts_with(SF_PREFIX))
+}
+
+/// The key `Symbol.for("nodejs.util.inspect.custom")` (`SF_PREFIX` +
+/// its string): the `[util.inspect.custom]` hook's key, which a class
+/// method under `INSPECT_CUSTOM_METHOD` also carries.
+pub const INSPECT_CUSTOM_SF: &str = "@@__perry_sf_nodejs.util.inspect.custom";
+
 /// A union of globs, each glob's pieces `p0*p1*...*pn` (`""` where a
 /// substitution stands first or last); one piece is an exact name. Beside
 /// them the free forms (`free`, rule EXCL-KEY): `(E, s)` is every String
@@ -106,6 +124,12 @@ impl KeyShape {
                 numeric: false,
             });
         }
+        if let Expr::SymbolFor(k) = e {
+            return match k.as_ref() {
+                Expr::String(s) => Some(KeyShape::symbol_for(s)),
+                _ => None,
+            };
+        }
         let mut parts = Vec::new();
         if !str_parts(e, &mut parts) {
             return None;
@@ -165,6 +189,22 @@ impl KeyShape {
             except: Vec::new(),
             numeric: false,
         })
+    }
+
+    /// Rule SYMKEY: the key `Symbol.for(s)`, the one registry symbol for
+    /// `s` (ECMA-262 20.4.2.2): the exact name `@@__perry_sf_<s>`
+    /// (`SF_PREFIX`), beside the well-known symbols' `@@__perry_wk_<name>`.
+    /// A symbol, no String: a store under it writes only that symbol-keyed
+    /// property (10.1.9 OrdinarySet), which no String name spells
+    /// (`Model::key_may_name_str`), a global binding read's among them
+    /// (9.1.1.2), while a key of no shape may name it.
+    pub fn symbol_for(s: &str) -> KeyShape {
+        KeyShape {
+            globs: vec![vec![format!("{SF_PREFIX}{s}")]],
+            free: Vec::new(),
+            except: Vec::new(),
+            numeric: false,
+        }
     }
 
     /// Does a glob of the union match `name`?
@@ -476,6 +516,48 @@ impl Model {
         id
     }
 
+    /// Every alternative of this shape is a Symbol (an exact well-known
+    /// or registry Symbol, or the whole Symbol domain). Native global
+    /// lookups by String name cannot observe stores under such a key.
+    pub(crate) fn symbol_only_shape(&self, id: KeyShapeId) -> bool {
+        self.key_shapes.get(id as usize).is_some_and(|shape| {
+            !shape.globs.is_empty()
+                && shape.free.is_empty()
+                && shape.except.is_empty()
+                && !shape.numeric
+                && shape.globs.iter().all(|parts| symbol_glob(parts))
+        })
+    }
+
+    /// Rule KEY-SYM: the shape of a key that is a Symbol and nothing else
+    /// (ECMA-262 7.1.19 ToPropertyKey keeps a Symbol): it may name every
+    /// Symbol-keyed property (a well-known symbol's, a registry symbol's:
+    /// `key_may_name_str`) and no String name, so no global binding read
+    /// (9.1.1.2) and no named String member. Interned once.
+    pub fn any_symbol_shape(&mut self) -> KeyShapeId {
+        if self.key_shapes.is_empty() {
+            self.key_shapes.push(KeyShape {
+                globs: Vec::new(),
+                free: Vec::new(),
+                except: Vec::new(),
+                numeric: false,
+            });
+        }
+        let s = KeyShape {
+            globs: vec![vec![SYM_ANY.to_string()]],
+            free: Vec::new(),
+            except: Vec::new(),
+            numeric: false,
+        };
+        if let Some(&id) = self.key_shape_ids.get(&s) {
+            return id;
+        }
+        let id = self.key_shapes.len() as KeyShapeId;
+        self.key_shapes.push(s.clone());
+        self.key_shape_ids.insert(s, id);
+        id
+    }
+
     /// Rule K7: the shape of a key that is a String containing `c` (the
     /// glob `*c*`), interned as `any_string_shape` is: it may spell a
     /// Number key, and with `c` no IdentifierPart it spells no built-in
@@ -535,15 +617,21 @@ impl Model {
             Key::Any(s) => match name {
                 ELEM | NUM_KEY => self.key_shapes[s as usize].may_be_numeric(),
                 n if n.starts_with('#') || n.starts_with('\u{1}') => true,
-                n if n.starts_with(crate::builtins::WK_PREFIX) => self.key_shapes[s as usize]
+                n if n.starts_with(crate::builtins::WK_PREFIX) || n.starts_with(SF_PREFIX) => self.key_shapes[s as usize]
                     .globs
                     .iter()
-                    .any(|g| g.len() == 1 && g[0] == n),
+                    .any(|g| g.len() == 1 && (g[0] == n || g[0] == SYM_ANY)),
                 // The `[util.inspect.custom]` hook is a Symbol-keyed entry
                 // or a class method HIR names `INSPECT_CUSTOM_METHOD` (the
                 // class vtable slot perry-runtime formatting.rs reads); a
-                // String key never installs it.
-                crate::model::INSPECT_CUSTOM_METHOD => false,
+                // String key never installs it. Its key is
+                // `Symbol.for("nodejs.util.inspect.custom")` (node's own
+                // definition, HIR lowers `inspect.custom` to it), so the one
+                // shape naming it is that symbol's (`INSPECT_CUSTOM_SF`).
+                crate::model::INSPECT_CUSTOM_METHOD => self.key_shapes[s as usize]
+                    .globs
+                    .iter()
+                    .any(|g| g.len() == 1 && (g[0] == INSPECT_CUSTOM_SF || g[0] == SYM_ANY)),
                 n => self.key_shapes[s as usize].admits(n),
             },
         }
@@ -561,10 +649,18 @@ impl Model {
 
     /// May a string of shape `a` equal one of shape `b`? (0: any key.)
     pub fn shapes_meet(&self, a: KeyShapeId, b: KeyShapeId) -> bool {
-        a == b
-            || a == 0
-            || b == 0
-            || self.key_shapes[a as usize].meets(&self.key_shapes[b as usize])
+        if a == b || a == 0 || b == 0 {
+            return true;
+        }
+        // Rule KEY-SYM: the any-Symbol shape meets a shape that may be a
+        // Symbol (a well-known or registry symbol's exact name), never a
+        // String glob.
+        let sym = |x: KeyShapeId| self.key_shapes[x as usize].globs.iter().any(|g| g.len() == 1 && g[0] == SYM_ANY);
+        if sym(a) || sym(b) {
+            let o = if sym(a) { b } else { a };
+            return self.key_shapes[o as usize].globs.iter().any(|g| symbol_glob(g));
+        }
+        self.key_shapes[a as usize].meets(&self.key_shapes[b as usize])
     }
 
     pub fn key_may_name(&self, key: Key, a: Atom) -> bool {

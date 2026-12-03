@@ -843,7 +843,7 @@ pub(super) fn find_windows_sdk_mt_dir() -> Option<PathBuf> {
 /// The newest-version pick mirrors the descending file-name sort
 /// `find_msvc_lib_paths` uses for `Lib\<ver>`. Host-independent so the
 /// selection logic can be unit-tested off-Windows (`windows_link_tests`).
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(any(test, target_os = "windows"))]
 pub(super) fn newest_mt_dir_under(bin_root: &Path) -> Option<PathBuf> {
     let mut version_dirs: Vec<PathBuf> = match std::fs::read_dir(bin_root) {
         Ok(entries) => entries.filter_map(|e| e.ok()).map(|e| e.path()).collect(),

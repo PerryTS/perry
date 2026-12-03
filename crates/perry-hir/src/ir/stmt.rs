@@ -18,6 +18,12 @@ pub enum Stmt {
         /// belongs to; a compiler-built binding takes the offset of the
         /// construct it is made for.
         byte_offset: u32,
+        /// A `let` / `const` declarator's binding (or a temp its lowering
+        /// makes): a read before the initializer has run throws (TDZ,
+        /// ECMA-262 9.1.1.1.6 GetBindingValue), so every read sees a value
+        /// of `init`. False for `var` (a read before it is `undefined`) and
+        /// for every other compiler-built binding (not known lexical).
+        lexical: bool,
     },
     /// Expression statement
     Expr(Expr),

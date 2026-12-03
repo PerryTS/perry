@@ -12,32 +12,34 @@ pub unsafe extern "C" fn js_http_incoming_message_set_encoding(
     handle: Handle,
     encoding_ptr: *const StringHeader,
 ) -> Handle {
-    if let Some(v) = crate::server::request_payload::call(
-        handle,
-        b"setEncoding",
-        &[crate::server::request_payload::string_arg(encoding_ptr)],
-    ) {
-        return (v.to_bits() & crate::server::request_payload::PTR_MASK) as i64;
-    }
-    let encoding = read_str(encoding_ptr).unwrap_or_else(|| "utf8".to_string());
-    let mut matched = false;
-    with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {
-        res.encoding = Some(encoding.clone());
-        res.decoder_pending.clear();
-        matched = true;
-    });
-    if matched {
-        return handle;
-    }
+    unsafe {
+        if let Some(v) = crate::server::request_payload::call(
+            handle,
+            b"setEncoding",
+            &[crate::server::request_payload::string_arg(encoding_ptr)],
+        ) {
+            return (v.to_bits() & crate::server::request_payload::PTR_MASK) as i64;
+        }
+        let encoding = read_str(encoding_ptr).unwrap_or_else(|| "utf8".to_string());
+        let mut matched = false;
+        with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {
+            res.encoding = Some(encoding.clone());
+            res.decoder_pending.clear();
+            matched = true;
+        });
+        if matched {
+            return handle;
+        }
 
-    unsafe extern "C" {
-        fn js_ext_http_incoming_message_is_handle(handle: i64) -> i32;
-        fn js_node_http_im_set_encoding(handle: i64, encoding_ptr: *const StringHeader) -> i64;
+        unsafe extern "C" {
+            fn js_ext_http_incoming_message_is_handle(handle: i64) -> i32;
+            fn js_node_http_im_set_encoding(handle: i64, encoding_ptr: *const StringHeader) -> i64;
+        }
+        if js_ext_http_incoming_message_is_handle(handle) != 0 {
+            js_node_http_im_set_encoding(handle, encoding_ptr);
+        }
+        handle
     }
-    if js_ext_http_incoming_message_is_handle(handle) != 0 {
-        js_node_http_im_set_encoding(handle, encoding_ptr);
-    }
-    handle
 }
 
 /// `res.pipe(dest)` for a client `IncomingMessage`: remember the destination
@@ -62,12 +64,14 @@ pub unsafe extern "C" fn js_ext_http_client_incoming_message_set_encoding(
     handle: Handle,
     encoding_ptr: *const StringHeader,
 ) -> Handle {
-    let encoding = read_str(encoding_ptr).unwrap_or_else(|| "utf8".to_string());
-    with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {
-        res.encoding = Some(encoding);
-        res.decoder_pending.clear();
-    });
-    handle
+    unsafe {
+        let encoding = read_str(encoding_ptr).unwrap_or_else(|| "utf8".to_string());
+        with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {
+            res.encoding = Some(encoding);
+            res.decoder_pending.clear();
+        });
+        handle
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -126,20 +130,22 @@ pub unsafe extern "C" fn js_http_client_request_listener_count(
     handle: Handle,
     event_ptr: *const StringHeader,
 ) -> f64 {
-    let event = match read_str(event_ptr) {
-        Some(e) => e,
-        None => return 0.0,
-    };
-    with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-        let explicit = req.listeners.get(&event).map(|v| v.len()).unwrap_or(0);
-        let implicit_response = if event == "response" && req.response_callback != 0 {
-            1
-        } else {
-            0
+    unsafe {
+        let event = match read_str(event_ptr) {
+            Some(e) => e,
+            None => return 0.0,
         };
-        (explicit + implicit_response) as f64
-    })
-    .unwrap_or(0.0)
+        with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+            let explicit = req.listeners.get(&event).map(|v| v.len()).unwrap_or(0);
+            let implicit_response = if event == "response" && req.response_callback != 0 {
+                1
+            } else {
+                0
+            };
+            (explicit + implicit_response) as f64
+        })
+        .unwrap_or(0.0)
+    }
 }
 
 // ------------------------------------------------------------------

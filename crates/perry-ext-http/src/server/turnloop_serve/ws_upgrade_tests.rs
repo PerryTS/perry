@@ -20,11 +20,13 @@ fn closure(info: &'static perry_ffi::JsFunctionInfo, holder: f64) -> i64 {
     callback as i64
 }
 unsafe extern "C" fn connection(c: *const RawClosureHeader, _: JsThis, socket: f64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let socket = scope.root_nanbox(socket);
-    let holder = scope.root_nanbox(perry_ffi::closure_capture_f64(c, 0));
-    net::own_set(holder.get(), "acceptedSocket", socket.get());
-    undefined()
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let socket = scope.root_nanbox(socket);
+        let holder = scope.root_nanbox(perry_ffi::closure_capture_f64(c, 0));
+        net::own_set(holder.get(), "acceptedSocket", socket.get());
+        undefined()
+    }
 }
 unsafe extern "C" fn upgrade(
     c: *const RawClosureHeader,
@@ -33,36 +35,42 @@ unsafe extern "C" fn upgrade(
     socket: f64,
     head: f64,
 ) -> f64 {
-    let scope = TransientRootScope::enter();
-    let req = scope.root_nanbox(req);
-    let socket = scope.root_nanbox(socket);
-    let head = scope.root_nanbox(head);
-    let holder = scope.root_nanbox(perry_ffi::closure_capture_f64(c, 0));
-    net::own_set(holder.get(), "req", req.get());
-    net::own_set(holder.get(), "socket", socket.get());
-    net::own_set(holder.get(), "head", head.get());
-    undefined()
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let req = scope.root_nanbox(req);
+        let socket = scope.root_nanbox(socket);
+        let head = scope.root_nanbox(head);
+        let holder = scope.root_nanbox(perry_ffi::closure_capture_f64(c, 0));
+        net::own_set(holder.get(), "req", req.get());
+        net::own_set(holder.get(), "socket", socket.get());
+        net::own_set(holder.get(), "head", head.get());
+        undefined()
+    }
 }
 unsafe extern "C" fn message(c: *const RawClosureHeader, _: JsThis, data: f64, _: f64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let data = scope.root_nanbox(data);
-    let holder = scope.root_nanbox(perry_ffi::closure_capture_f64(c, 0));
-    let ws = net::own_get(holder.get(), "ws") as i64;
-    perry_ext_ws::js_ws_send_value(ws, data.get(), undefined());
-    undefined()
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let data = scope.root_nanbox(data);
+        let holder = scope.root_nanbox(perry_ffi::closure_capture_f64(c, 0));
+        let ws = net::own_get(holder.get(), "ws") as i64;
+        perry_ext_ws::js_ws_send_value(ws, data.get(), undefined());
+        undefined()
+    }
 }
 unsafe extern "C" fn accepted(c: *const RawClosureHeader, _: JsThis, ws: f64, _: f64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let holder = scope.root_nanbox(perry_ffi::closure_capture_f64(c, 0));
-    let id = (ws.to_bits() & 0x0000_FFFF_FFFF_FFFF) as i64;
-    net::own_set(holder.get(), "ws", id as f64);
-    let cb = scope.root_addr(closure(
-        perry_ffi::js_function_info!(message, 2; with_flags(perry_ffi::FN_BUILTIN)),
-        holder.get(),
-    ));
-    let name = perry_ffi::alloc_string("message");
-    perry_ext_ws::js_ws_on(id, name.as_raw(), cb.get());
-    undefined()
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let holder = scope.root_nanbox(perry_ffi::closure_capture_f64(c, 0));
+        let id = (ws.to_bits() & 0x0000_FFFF_FFFF_FFFF) as i64;
+        net::own_set(holder.get(), "ws", id as f64);
+        let cb = scope.root_addr(closure(
+            perry_ffi::js_function_info!(message, 2; with_flags(perry_ffi::FN_BUILTIN)),
+            holder.get(),
+        ));
+        let name = perry_ffi::alloc_string("message");
+        perry_ext_ws::js_ws_on(id, name.as_raw(), cb.get());
+        undefined()
+    }
 }
 unsafe extern "C" {
     fn js_run_agent_pumps() -> i32;

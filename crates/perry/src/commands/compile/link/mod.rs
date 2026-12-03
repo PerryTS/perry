@@ -56,6 +56,7 @@ mod link_cache;
 mod linux_dylib_libs;
 mod linux_ui_libs;
 mod macos_libs;
+mod mobile_system_libs;
 mod native_features;
 mod pkg_config;
 mod platform_cmd;
@@ -243,7 +244,7 @@ mod node_api_symbol_inventory_tests {
         ]
         .join("\n");
         let export_re = perry_perex::tooling::Regex::new(
-            r#"(?s)#\[no_mangle\]\s*pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+((?:napi|node_api)_[A-Za-z0-9_]+)"#,
+            r#"(?s)#\[unsafe\(no_mangle\)\]\s*pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+((?:napi|node_api)_[A-Za-z0-9_]+)"#,
         )
         .unwrap();
         let source_exports = export_re
@@ -260,7 +261,7 @@ mod node_api_symbol_inventory_tests {
     fn perry_c_inventory_matches_exported_runtime_functions() {
         let source = include_str!("../../../../../perry-runtime/src/embedded.rs");
         let export_re = perry_perex::tooling::Regex::new(
-            r#"(?s)#\[no_mangle\]\s*pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+(perry_[A-Za-z0-9_]+)"#,
+            r#"(?s)#\[unsafe\(no_mangle\)\]\s*pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+(perry_[A-Za-z0-9_]+)"#,
         )
         .unwrap();
         let source_exports = export_re
@@ -367,6 +368,7 @@ mod native_package_selection_tests {
             backends: Vec::new(),
             swift_sources: Vec::new(),
             metal_sources: vec![PathBuf::from("shaders/default.metal")],
+            host_surface: None,
         }
     }
 

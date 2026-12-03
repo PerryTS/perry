@@ -337,10 +337,12 @@ fn is_h2_stream_member(name: &str) -> bool {
 
 #[inline]
 unsafe fn name_str<'a>(ptr: *const u8, len: usize) -> &'a str {
-    if ptr.is_null() || len == 0 {
-        ""
-    } else {
-        std::str::from_utf8(std::slice::from_raw_parts(ptr, len)).unwrap_or("")
+    unsafe {
+        if ptr.is_null() || len == 0 {
+            ""
+        } else {
+            std::str::from_utf8(std::slice::from_raw_parts(ptr, len)).unwrap_or("")
+        }
     }
 }
 
@@ -356,79 +358,81 @@ unsafe extern "C" fn http_server_method_dispatch_ext(
     args_len: usize,
     out: *mut f64,
 ) -> i32 {
-    let name = name_str(method_ptr, method_len);
-    if name.is_empty() {
-        return 0;
-    }
-    // A heap request reaches here only for node's own prototype methods
-    // (`_read`, `_destroy`, `_dump`, `setTimeout`, ...): the object
-    // carries every other member itself.
-    let heap_request = crate::server::request_payload::is_request(handle);
-    let value = if heap_request {
-        let args = if args_ptr.is_null() || args_len == 0 {
-            &[][..]
-        } else {
-            std::slice::from_raw_parts(args_ptr, args_len)
-        };
-        crate::server::request_payload::method(handle, name, args).or_else(|| {
+    unsafe {
+        let name = name_str(method_ptr, method_len);
+        if name.is_empty() {
+            return 0;
+        }
+        // A heap request reaches here only for node's own prototype methods
+        // (`_read`, `_destroy`, `_dump`, `setTimeout`, ...): the object
+        // carries every other member itself.
+        let heap_request = crate::server::request_payload::is_request(handle);
+        let value = if heap_request {
+            let args = if args_ptr.is_null() || args_len == 0 {
+                &[][..]
+            } else {
+                std::slice::from_raw_parts(args_ptr, args_len)
+            };
+            crate::server::request_payload::method(handle, name, args).or_else(|| {
+                Some(
+                    crate::server::handle_dispatch::js_ext_http_incoming_message_dispatch_method(
+                        handle, method_ptr, method_len, args_ptr, args_len,
+                    ),
+                )
+            })
+        } else if crate::server::handle_dispatch::js_ext_http_server_is_handle(handle) != 0
+            && (is_http_server_method(name)
+                || (is_bun_server_method(name) && crate::server::bun_server::is_bun_server(handle)))
+        {
+            Some(
+                crate::server::handle_dispatch::js_ext_http_server_dispatch_method(
+                    handle, method_ptr, method_len, args_ptr, args_len,
+                ),
+            )
+        } else if is_incoming_message_member(name)
+            && crate::server::handle_dispatch::js_ext_http_incoming_message_is_handle(handle) != 0
+        {
             Some(
                 crate::server::handle_dispatch::js_ext_http_incoming_message_dispatch_method(
                     handle, method_ptr, method_len, args_ptr, args_len,
                 ),
             )
-        })
-    } else if crate::server::handle_dispatch::js_ext_http_server_is_handle(handle) != 0
-        && (is_http_server_method(name)
-            || (is_bun_server_method(name) && crate::server::bun_server::is_bun_server(handle)))
-    {
-        Some(
-            crate::server::handle_dispatch::js_ext_http_server_dispatch_method(
-                handle, method_ptr, method_len, args_ptr, args_len,
-            ),
-        )
-    } else if is_incoming_message_member(name)
-        && crate::server::handle_dispatch::js_ext_http_incoming_message_is_handle(handle) != 0
-    {
-        Some(
-            crate::server::handle_dispatch::js_ext_http_incoming_message_dispatch_method(
-                handle, method_ptr, method_len, args_ptr, args_len,
-            ),
-        )
-    } else if is_server_response_member(name)
-        && crate::server::handle_dispatch::js_ext_http_server_response_is_handle(handle) != 0
-    {
-        Some(
-            crate::server::handle_dispatch::js_ext_http_server_response_dispatch_method(
-                handle, method_ptr, method_len, args_ptr, args_len,
-            ),
-        )
-    } else if is_h2_session_member(name)
-        && crate::server::http2_server::dispatch::js_ext_http2_session_is_handle(handle) != 0
-    {
-        Some(
-            crate::server::http2_server::dispatch::js_ext_http2_session_dispatch_method(
-                handle, method_ptr, method_len, args_ptr, args_len,
-            ),
-        )
-    } else if is_h2_stream_member(name)
-        && crate::server::http2_server::dispatch::js_ext_http2_stream_is_handle(handle) != 0
-    {
-        Some(
-            crate::server::http2_server::dispatch::js_ext_http2_stream_dispatch_method(
-                handle, method_ptr, method_len, args_ptr, args_len,
-            ),
-        )
-    } else {
-        None
-    };
-    match value {
-        Some(v) => {
-            if !out.is_null() {
-                *out = v;
+        } else if is_server_response_member(name)
+            && crate::server::handle_dispatch::js_ext_http_server_response_is_handle(handle) != 0
+        {
+            Some(
+                crate::server::handle_dispatch::js_ext_http_server_response_dispatch_method(
+                    handle, method_ptr, method_len, args_ptr, args_len,
+                ),
+            )
+        } else if is_h2_session_member(name)
+            && crate::server::http2_server::dispatch::js_ext_http2_session_is_handle(handle) != 0
+        {
+            Some(
+                crate::server::http2_server::dispatch::js_ext_http2_session_dispatch_method(
+                    handle, method_ptr, method_len, args_ptr, args_len,
+                ),
+            )
+        } else if is_h2_stream_member(name)
+            && crate::server::http2_server::dispatch::js_ext_http2_stream_is_handle(handle) != 0
+        {
+            Some(
+                crate::server::http2_server::dispatch::js_ext_http2_stream_dispatch_method(
+                    handle, method_ptr, method_len, args_ptr, args_len,
+                ),
+            )
+        } else {
+            None
+        };
+        match value {
+            Some(v) => {
+                if !out.is_null() {
+                    *out = v;
+                }
+                1
             }
-            1
+            None => 0,
         }
-        None => 0,
     }
 }
 
@@ -439,72 +443,75 @@ unsafe extern "C" fn http_server_property_dispatch_ext(
     property_len: usize,
     out: *mut f64,
 ) -> i32 {
-    let name = name_str(property_ptr, property_len);
-    if name.is_empty() {
-        return 0;
-    }
-    let value = if crate::server::handle_dispatch::js_ext_http_server_is_handle(handle) != 0
-        && (is_http_server_property(name)
-            || (is_bun_server_property(name) && crate::server::bun_server::is_bun_server(handle)))
-    {
-        Some(
-            crate::server::handle_dispatch::js_ext_http_server_dispatch_property(
-                handle,
-                property_ptr,
-                property_len,
-            ),
-        )
-    } else if is_incoming_message_member(name)
-        && crate::server::handle_dispatch::js_ext_http_incoming_message_is_handle(handle) != 0
-    {
-        Some(
-            crate::server::handle_dispatch::js_ext_http_incoming_message_dispatch_property(
-                handle,
-                property_ptr,
-                property_len,
-            ),
-        )
-    } else if is_server_response_member(name)
-        && crate::server::handle_dispatch::js_ext_http_server_response_is_handle(handle) != 0
-    {
-        Some(
-            crate::server::handle_dispatch::js_ext_http_server_response_dispatch_property(
-                handle,
-                property_ptr,
-                property_len,
-            ),
-        )
-    } else if is_h2_session_member(name)
-        && crate::server::http2_server::dispatch::js_ext_http2_session_is_handle(handle) != 0
-    {
-        Some(
-            crate::server::http2_server::dispatch::js_ext_http2_session_dispatch_property(
-                handle,
-                property_ptr,
-                property_len,
-            ),
-        )
-    } else if is_h2_stream_member(name)
-        && crate::server::http2_server::dispatch::js_ext_http2_stream_is_handle(handle) != 0
-    {
-        Some(
-            crate::server::http2_stream_props::js_ext_http2_stream_dispatch_property(
-                handle,
-                property_ptr,
-                property_len,
-            ),
-        )
-    } else {
-        None
-    };
-    match value {
-        Some(v) => {
-            if !out.is_null() {
-                *out = v;
-            }
-            1
+    unsafe {
+        let name = name_str(property_ptr, property_len);
+        if name.is_empty() {
+            return 0;
         }
-        None => 0,
+        let value = if crate::server::handle_dispatch::js_ext_http_server_is_handle(handle) != 0
+            && (is_http_server_property(name)
+                || (is_bun_server_property(name)
+                    && crate::server::bun_server::is_bun_server(handle)))
+        {
+            Some(
+                crate::server::handle_dispatch::js_ext_http_server_dispatch_property(
+                    handle,
+                    property_ptr,
+                    property_len,
+                ),
+            )
+        } else if is_incoming_message_member(name)
+            && crate::server::handle_dispatch::js_ext_http_incoming_message_is_handle(handle) != 0
+        {
+            Some(
+                crate::server::handle_dispatch::js_ext_http_incoming_message_dispatch_property(
+                    handle,
+                    property_ptr,
+                    property_len,
+                ),
+            )
+        } else if is_server_response_member(name)
+            && crate::server::handle_dispatch::js_ext_http_server_response_is_handle(handle) != 0
+        {
+            Some(
+                crate::server::handle_dispatch::js_ext_http_server_response_dispatch_property(
+                    handle,
+                    property_ptr,
+                    property_len,
+                ),
+            )
+        } else if is_h2_session_member(name)
+            && crate::server::http2_server::dispatch::js_ext_http2_session_is_handle(handle) != 0
+        {
+            Some(
+                crate::server::http2_server::dispatch::js_ext_http2_session_dispatch_property(
+                    handle,
+                    property_ptr,
+                    property_len,
+                ),
+            )
+        } else if is_h2_stream_member(name)
+            && crate::server::http2_server::dispatch::js_ext_http2_stream_is_handle(handle) != 0
+        {
+            Some(
+                crate::server::http2_stream_props::js_ext_http2_stream_dispatch_property(
+                    handle,
+                    property_ptr,
+                    property_len,
+                ),
+            )
+        } else {
+            None
+        };
+        match value {
+            Some(v) => {
+                if !out.is_null() {
+                    *out = v;
+                }
+                1
+            }
+            None => 0,
+        }
     }
 }
 
@@ -524,36 +531,38 @@ unsafe extern "C" fn http_server_property_set_dispatch_ext(
     property_len: usize,
     value: f64,
 ) -> i32 {
-    let name = name_str(property_ptr, property_len);
-    if matches!(
-        name,
-        "destroyed"
-            | "statusCode"
-            | "statusMessage"
-            | "sendDate"
-            | "strictContentLength"
-            | "socket"
-            | "connection"
-    ) && crate::server::handle_dispatch::js_ext_http_server_response_is_handle(handle) != 0
-    {
-        return crate::server::handle_dispatch::js_ext_http_server_response_dispatch_property_set(
+    unsafe {
+        let name = name_str(property_ptr, property_len);
+        if matches!(
+            name,
+            "destroyed"
+                | "statusCode"
+                | "statusMessage"
+                | "sendDate"
+                | "strictContentLength"
+                | "socket"
+                | "connection"
+        ) && crate::server::handle_dispatch::js_ext_http_server_response_is_handle(handle) != 0
+        {
+            return crate::server::handle_dispatch::js_ext_http_server_response_dispatch_property_set(
             handle,
             property_ptr,
             property_len,
             value,
         );
-    }
-    if matches!(name, "socket" | "connection")
-        && crate::server::handle_dispatch::js_ext_http_incoming_message_is_handle(handle) != 0
-    {
-        return crate::server::handle_dispatch::js_ext_http_incoming_message_dispatch_property_set(
+        }
+        if matches!(name, "socket" | "connection")
+            && crate::server::handle_dispatch::js_ext_http_incoming_message_is_handle(handle) != 0
+        {
+            return crate::server::handle_dispatch::js_ext_http_incoming_message_dispatch_property_set(
             handle,
             property_ptr,
             property_len,
             value,
         );
+        }
+        0
     }
-    0
 }
 
 #[cfg(test)]

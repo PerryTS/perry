@@ -43,7 +43,19 @@ pub(crate) fn collect_assigned_deep_expr(expr: &Expr, out: &mut HashSet<LocalId>
         // real mutation — every captured param/local carries one, so counting
         // it would mark every capture "mutable". Exclude it; real writes
         // (`= expr`, `+= 1`, `++`) still count.
-        Expr::LocalSet(id, value) if !matches!(value.as_ref(), Expr::ClassCaptureValue { .. }) => {
+        //
+        // A class evaluation's store into its own self-binding
+        // (`owner = ClassExprFresh { evaluation_owner: owner }`) is likewise the
+        // binding's initialization, not a mutation: the inner class binding is
+        // immutable, each evaluation binds its own class, and every capture of
+        // it (the environment publish and the refreshes) is taken after that
+        // store. Counting it made the self-binding a one-element cell on the
+        // member side, while codegen stores the evaluated class into the owner
+        // binding itself before the static initializers run.
+        Expr::LocalSet(id, value)
+            if !matches!(value.as_ref(), Expr::ClassCaptureValue { .. })
+                && !is_evaluation_owner_init(*id, value) =>
+        {
             out.insert(*id);
         }
         Expr::Update { id, .. } => {
@@ -57,6 +69,11 @@ pub(crate) fn collect_assigned_deep_expr(expr: &Expr, out: &mut HashSet<LocalId>
         _ => {}
     }
     walk_expr_children(expr, &mut |e| collect_assigned_deep_expr(e, out));
+}
+
+/// Is `value` the class evaluation whose self-binding is `id`?
+fn is_evaluation_owner_init(id: LocalId, value: &Expr) -> bool {
+    matches!(value, Expr::ClassExprFresh { evaluation_owner: Some(owner), .. } if *owner == id)
 }
 
 /// Detect shared-mutable class captures and rewrite them to one-element array

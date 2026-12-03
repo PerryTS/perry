@@ -33,7 +33,6 @@ use crate::codegen_abi::LayoutWord;
 /// its `Ordinary` twin. A birth site that marks before its first stamp
 /// (`shapes::store_kind::premark_plain_ordinary`) mints `Ordinary` directly.
 #[inline]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) unsafe fn mark_object_plain_ordinary(obj: *mut ObjectHeader) {
     crate::object::shapes::store_kind::mark_plain_ordinary(obj);
 }

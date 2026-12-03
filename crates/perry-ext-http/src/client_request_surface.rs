@@ -349,10 +349,12 @@ pub unsafe extern "C" fn js_http_client_request_get_header(
     handle: Handle,
     name_ptr: *const StringHeader,
 ) -> f64 {
-    read_str(name_ptr)
-        .and_then(|name| get_header_by_name(handle, &name))
-        .map(|value| string_value(&value))
-        .unwrap_or_else(undefined_value)
+    unsafe {
+        read_str(name_ptr)
+            .and_then(|name| get_header_by_name(handle, &name))
+            .map(|value| string_value(&value))
+            .unwrap_or_else(undefined_value)
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -360,10 +362,12 @@ pub unsafe extern "C" fn js_http_client_request_has_header(
     handle: Handle,
     name_ptr: *const StringHeader,
 ) -> f64 {
-    let has = read_str(name_ptr)
-        .and_then(|name| get_header_by_name(handle, &name))
-        .is_some();
-    bool_value(has)
+    unsafe {
+        let has = read_str(name_ptr)
+            .and_then(|name| get_header_by_name(handle, &name))
+            .is_some();
+        bool_value(has)
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -371,10 +375,12 @@ pub unsafe extern "C" fn js_http_client_request_remove_header(
     handle: Handle,
     name_ptr: *const StringHeader,
 ) -> f64 {
-    if let Some(name) = read_str(name_ptr) {
-        remove_header_by_name(handle, &name);
+    unsafe {
+        if let Some(name) = read_str(name_ptr) {
+            remove_header_by_name(handle, &name);
+        }
+        undefined_value()
     }
-    undefined_value()
 }
 
 #[unsafe(no_mangle)]
@@ -507,8 +513,10 @@ pub unsafe extern "C" fn js_http_client_request_flush_headers(
     _arg0: f64,
     _arg1: f64,
 ) -> f64 {
-    crate::client_request_flush_headers(handle);
-    undefined_value()
+    unsafe {
+        crate::client_request_flush_headers(handle);
+        undefined_value()
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -863,11 +871,14 @@ pub unsafe extern "C" fn js_ext_http_client_request_dispatch_property(
     property_ptr: *const u8,
     property_len: usize,
 ) -> f64 {
-    if property_ptr.is_null() || property_len == 0 {
-        return undefined_value();
+    unsafe {
+        if property_ptr.is_null() || property_len == 0 {
+            return undefined_value();
+        }
+        let property =
+            String::from_utf8_lossy(std::slice::from_raw_parts(property_ptr, property_len));
+        dispatch_property(handle, &property).unwrap_or_else(undefined_value)
     }
-    let property = String::from_utf8_lossy(std::slice::from_raw_parts(property_ptr, property_len));
-    dispatch_property(handle, &property).unwrap_or_else(undefined_value)
 }
 
 #[unsafe(no_mangle)]
@@ -878,16 +889,18 @@ pub unsafe extern "C" fn js_ext_http_client_request_dispatch_method(
     args_ptr: *const f64,
     args_len: usize,
 ) -> f64 {
-    if method_ptr.is_null() || method_len == 0 {
-        return undefined_value();
+    unsafe {
+        if method_ptr.is_null() || method_len == 0 {
+            return undefined_value();
+        }
+        let method = String::from_utf8_lossy(std::slice::from_raw_parts(method_ptr, method_len));
+        let args = if args_len > 0 && !args_ptr.is_null() {
+            std::slice::from_raw_parts(args_ptr, args_len)
+        } else {
+            &[]
+        };
+        dispatch_method(handle, &method, args).unwrap_or_else(undefined_value)
     }
-    let method = String::from_utf8_lossy(std::slice::from_raw_parts(method_ptr, method_len));
-    let args = if args_len > 0 && !args_ptr.is_null() {
-        std::slice::from_raw_parts(args_ptr, args_len)
-    } else {
-        &[]
-    };
-    dispatch_method(handle, &method, args).unwrap_or_else(undefined_value)
 }
 
 static CLIENT_ONCE_WRAPPER_INFO: perry_ffi::JsFunctionInfo =

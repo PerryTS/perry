@@ -15,7 +15,11 @@ pub(crate) enum Prototype {
     Object,
     Null,
     Serial(u64),
-    Image { serial: u64, cell: String },
+    #[allow(dead_code)] // image-resident prototype case of the layout model; never constructed
+    Image {
+        serial: u64,
+        cell: String,
+    },
 }
 
 pub(crate) struct LayoutFacts {
@@ -37,6 +41,7 @@ pub(crate) struct LayoutFacts {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SymbolKeys {
     /// The realm's image symbol cells (the realm owns the symbols).
+    #[allow(dead_code)] // realm-owned symbol cells case of the key model; never constructed
     Realm,
     /// The runtime's own symbol atoms: the well-known atoms by index and
     /// node's library symbols by number. The image list holds `undefined` in
@@ -269,6 +274,7 @@ fn descriptor(
 
 /// Emit the one descriptor span selected by the whole-image ordinal plan.
 /// Every row owns its keys and list; aliases add no pointer cells to the image.
+#[cfg(test)]
 pub(crate) fn emit_layouts(
     module: &mut LlModule,
     first: u32,

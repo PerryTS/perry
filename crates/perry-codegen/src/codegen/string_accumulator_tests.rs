@@ -23,6 +23,7 @@ fn ir_opts() -> CompileOptions {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     }
 }
@@ -53,6 +54,12 @@ fn probe(body: Vec<Stmt>) -> Function {
 /// binding, like a closure capture or a box).
 fn module(init: Expr, body: Vec<Stmt>) -> Module {
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: "string_accumulator.ts".to_string(),
         imports: Vec::new(),
@@ -69,7 +76,7 @@ fn module(init: Expr, body: Vec<Stmt>) -> Module {
         references_global_this: false,
         annexb_global_undefined_names: Vec::new(),
         init_is_strict: false,
-        init: vec![Stmt::Let {
+        init: vec![Stmt::Let { lexical: false,
             byte_offset: 0,
             id: ACC,
             name: "output".to_string(),

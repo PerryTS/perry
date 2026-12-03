@@ -73,6 +73,9 @@ mod chw4_has_instance;
 mod cjs_require;
 mod class_call_throws;
 mod class_capture_forwarding;
+mod class_lexical_binding;
+mod iterator_result_validate;
+mod for_await_values;
 mod class_statics;
 mod closed_marker_load;
 mod closed_methods;
@@ -106,6 +109,24 @@ mod descriptor_reads;
 mod diagnostics;
 mod dynamic_code;
 mod dynamic_import;
+mod dynimp_fallback;
+mod edgeget1;
+mod nexttick1;
+mod respjson1;
+mod respget1;
+mod creq1;
+mod clsenv1;
+mod clsanon1;
+mod finreg1;
+mod als1;
+mod procon1;
+mod procon2;
+mod procon3;
+mod procon8;
+mod procon4;
+mod procon4_emit;
+mod procon7;
+mod procon9;
 mod dynamic_import_options;
 mod e20g2_self_store;
 mod globesc1;
@@ -166,6 +187,7 @@ mod gopd_key;
 mod held_lengths;
 mod hold_once;
 mod host_objects;
+mod host_surface;
 mod hub_tokens;
 mod hub_wrap;
 mod decls;
@@ -209,6 +231,7 @@ mod locked_store;
 mod locked_top_define;
 mod locked_top_store;
 mod logical_and;
+mod loop_condition_write;
 mod made_root_calls;
 mod map_entry_pairs;
 mod map_identity_ops;
@@ -255,6 +278,7 @@ mod own_guarded_read;
 mod own_helper_guard;
 mod own_key_shadow;
 mod own_keys_loop;
+mod string_own_keys;
 mod apply_positions;
 mod own_length;
 mod own_prop_trap;
@@ -338,6 +362,7 @@ mod spread_root;
 mod rest_per_call_site;
 mod st2;
 mod stop_native_report;
+mod stop_dump_names;
 mod static_call_value;
 mod step_done;
 mod storestab1;
@@ -751,7 +776,9 @@ fn bounds_hold_during_generation() {
     }
     let full = facts(&src);
     assert!(!full.stats.aborted);
-    // A node bound (max_pts / 8) far below what generation creates.
+    // A node bound (max_pts / 8) far below what generation creates: the
+    // precise generation stops at it and the finite fallback (no size bound)
+    // solves the program instead; it does not abort.
     let bounded = facts_with(
         &src,
         FactsConfig {
@@ -759,14 +786,8 @@ fn bounds_hold_during_generation() {
             ..Default::default()
         },
     );
-    assert!(bounded.stats.aborted);
-    assert!(bounded.templates.is_empty() && bounded.sites.is_empty());
-    assert!(
-        bounded.stats.nodes * 2 < full.stats.nodes,
-        "generation went on past the bound: {} of {} nodes",
-        bounded.stats.nodes,
-        full.stats.nodes
-    );
+    assert!(!bounded.stats.aborted && bounded.stats.widened);
+    assert!(!bounded.templates.is_empty() && !bounded.sites.is_empty());
 }
 
 /// Re-binding a bound function (`f = f.bind(x)` in a loop) and calling or
@@ -1721,6 +1742,7 @@ mod host_stream_effects;
 mod native_fs_effects;
 mod native_fs_watch;
 mod native_module_ref;
+mod builtin_load_identity;
 mod native_process;
 mod native_util_types_effects;
 mod number_bigint_ns;
@@ -1759,6 +1781,8 @@ mod cliffd;
 mod cover3;
 mod create_require_members;
 mod d1;
+mod d3accessor;
+mod keysym;
 mod date_then;
 mod elems1;
 mod env1;
@@ -1772,6 +1796,7 @@ mod getter_producer_slots;
 mod evteff;
 mod getter_result_decls;
 mod url_setter_decls;
+mod realm_ctor_value_new;
 mod given_proto_census;
 mod given_proto_members;
 mod global_define_navigator;
@@ -1883,6 +1908,8 @@ mod w3k;
 mod nsprim;
 mod hostchain;
 mod wbound;
+mod widened_births;
+mod native_site;
 mod widened_finite_keys;
 mod w3l;
 mod whyhold1;
@@ -1891,3 +1918,12 @@ mod worker_then;
 mod oproto_red;
 mod unres_import;
 mod static_species_accessor;
+mod rootkey;
+mod getv1;
+mod f3native;
+mod f4native;
+mod f5fpcall;
+mod symkey1;
+#[cfg(feature = "native-frontend-host")]
+mod native_language_apply;
+mod native_stdin_handle;

@@ -472,10 +472,12 @@ pub unsafe extern "C" fn js_node_http_res_set_header_self(
     name_ptr: *const StringHeader,
     value: f64,
 ) -> i64 {
-    let response_scope = perry_ffi::TransientRootScope::enter();
-    let response_root = response_scope.root_addr(handle);
-    js_node_http_res_set_header(response_root.get(), name_ptr, value);
-    response_root.get()
+    unsafe {
+        let response_scope = perry_ffi::TransientRootScope::enter();
+        let response_root = response_scope.root_addr(handle);
+        js_node_http_res_set_header(response_root.get(), name_ptr, value);
+        response_root.get()
+    }
 }
 
 /// Case-insensitive lookup of the original JS value, or undefined.
@@ -549,11 +551,14 @@ pub unsafe extern "C" fn js_node_http_res_has_header_value(
     handle: i64,
     name_ptr: *const StringHeader,
 ) -> f64 {
-    let response_scope = perry_ffi::TransientRootScope::enter();
-    let response_root = response_scope.root_addr(handle);
-    f64::from_bits(
-        JsValue::from_bool(js_node_http_res_has_header(response_root.get(), name_ptr) != 0).bits(),
-    )
+    unsafe {
+        let response_scope = perry_ffi::TransientRootScope::enter();
+        let response_root = response_scope.root_addr(handle);
+        f64::from_bits(
+            JsValue::from_bool(js_node_http_res_has_header(response_root.get(), name_ptr) != 0)
+                .bits(),
+        )
+    }
 }
 
 /// Append originals, mutating an existing header array in place.
@@ -1500,47 +1505,49 @@ pub unsafe extern "C" fn js_node_http_res_write_early_hints(
     hints: f64,
     _callback: i64,
 ) {
-    // Serialize the hints object and inspect it. Node requires `typeof hints
-    // === 'object'` (and non-null); a string / number / null throws
-    // `ERR_INVALID_ARG_TYPE`.
-    let json = {
-        let ptr = js_json_stringify(hints, 0);
-        if ptr.is_null() {
-            None
-        } else {
-            read_string_header(ptr)
-        }
-    };
-    let value: Option<serde_json::Value> = json.and_then(|j| serde_json::from_str(&j).ok());
-    match value {
-        // Arrays are objects in JS — `hints.link` is simply undefined, so no
-        // validation fires.
-        Some(serde_json::Value::Object(map)) => {
-            if let Some(link) = map.get("link") {
-                let invalid = match link {
-                    serde_json::Value::Null => false,
-                    serde_json::Value::String(s) => !is_valid_link_header(s),
-                    serde_json::Value::Array(items) => items
-                        .iter()
-                        .any(|i| i.as_str().map(|s| !is_valid_link_header(s)).unwrap_or(true)),
-                    _ => true,
-                };
-                if invalid {
-                    perry_ffi::throw_with_code(
+    unsafe {
+        // Serialize the hints object and inspect it. Node requires `typeof hints
+        // === 'object'` (and non-null); a string / number / null throws
+        // `ERR_INVALID_ARG_TYPE`.
+        let json = {
+            let ptr = js_json_stringify(hints, 0);
+            if ptr.is_null() {
+                None
+            } else {
+                read_string_header(ptr)
+            }
+        };
+        let value: Option<serde_json::Value> = json.and_then(|j| serde_json::from_str(&j).ok());
+        match value {
+            // Arrays are objects in JS — `hints.link` is simply undefined, so no
+            // validation fires.
+            Some(serde_json::Value::Object(map)) => {
+                if let Some(link) = map.get("link") {
+                    let invalid = match link {
+                        serde_json::Value::Null => false,
+                        serde_json::Value::String(s) => !is_valid_link_header(s),
+                        serde_json::Value::Array(items) => items
+                            .iter()
+                            .any(|i| i.as_str().map(|s| !is_valid_link_header(s)).unwrap_or(true)),
+                        _ => true,
+                    };
+                    if invalid {
+                        perry_ffi::throw_with_code(
                         "The property 'hints.link' must be an array or string of format \"</styles.css>; rel=preload; as=style\".",
                         "ERR_INVALID_ARG_VALUE",
                         perry_ffi::ErrorKind::TypeError,
                     );
+                    }
                 }
             }
-        }
-        Some(serde_json::Value::Array(_)) => {}
-        _ => {
-            perry_ffi::throw_with_code(
-                "The \"hints\" argument must be of type object.",
-                "ERR_INVALID_ARG_TYPE",
-                perry_ffi::ErrorKind::TypeError,
-            );
+            Some(serde_json::Value::Array(_)) => {}
+            _ => {
+                perry_ffi::throw_with_code(
+                    "The \"hints\" argument must be of type object.",
+                    "ERR_INVALID_ARG_TYPE",
+                    perry_ffi::ErrorKind::TypeError,
+                );
+            }
         }
     }
 }
@@ -1552,41 +1559,43 @@ pub unsafe extern "C" fn js_node_http_res_on(
     event_name_ptr: *const StringHeader,
     callback: i64,
 ) -> f64 {
-    let callback_scope = perry_ffi::TransientRootScope::enter();
-    let callback_root = callback_scope.root_addr(callback);
-    let response_scope = perry_ffi::TransientRootScope::enter();
-    let response_root = response_scope.root_addr(handle);
-    let event = read_string_header(event_name_ptr as *mut _).unwrap_or_default();
-    if heap::is_response(response_root.get()) {
-        // A heap response is node's emitter: its listeners live in its
-        // `_events`, through `EventEmitter.prototype.on`.
-        return heap::add_listener(response_root.get(), b"on", &event, callback_root.get());
-    }
-    let mut should_fire_now = false;
-    if let Some(sr) = get_handle_mut::<ServerResponse>(response_root.get()) {
-        sr.listeners
-            .entry(event.clone())
-            .or_default()
-            .push(callback_root.get());
-        // If `.end()` already fired, late listeners for `'finish'` /
-        // `'close'` should still see them (Node fires them
-        // asynchronously, so a late `on` registration is racy but
-        // observed; our synchronous emit means we fire on
-        // registration if already done).
-        if sr.writable_finished && (event == "finish" || event == "close") {
-            should_fire_now = true;
+    unsafe {
+        let callback_scope = perry_ffi::TransientRootScope::enter();
+        let callback_root = callback_scope.root_addr(callback);
+        let response_scope = perry_ffi::TransientRootScope::enter();
+        let response_root = response_scope.root_addr(handle);
+        let event = read_string_header(event_name_ptr as *mut _).unwrap_or_default();
+        if heap::is_response(response_root.get()) {
+            // A heap response is node's emitter: its listeners live in its
+            // `_events`, through `EventEmitter.prototype.on`.
+            return heap::add_listener(response_root.get(), b"on", &event, callback_root.get());
         }
-    } else {
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    if should_fire_now && callback_root.get() != 0 {
-        let raw = callback_root.get() as *const RawClosureHeader;
-        let closure = JsClosure::from_raw(raw);
-        if !closure.is_null() {
-            let _ = closure.call0(perry_ffi::JsThis::UNDEFINED);
+        let mut should_fire_now = false;
+        if let Some(sr) = get_handle_mut::<ServerResponse>(response_root.get()) {
+            sr.listeners
+                .entry(event.clone())
+                .or_default()
+                .push(callback_root.get());
+            // If `.end()` already fired, late listeners for `'finish'` /
+            // `'close'` should still see them (Node fires them
+            // asynchronously, so a late `on` registration is racy but
+            // observed; our synchronous emit means we fire on
+            // registration if already done).
+            if sr.writable_finished && (event == "finish" || event == "close") {
+                should_fire_now = true;
+            }
+        } else {
+            return f64::from_bits(TAG_UNDEFINED);
         }
+        if should_fire_now && callback_root.get() != 0 {
+            let raw = callback_root.get() as *const RawClosureHeader;
+            let closure = JsClosure::from_raw(raw);
+            if !closure.is_null() {
+                let _ = closure.call0(perry_ffi::JsThis::UNDEFINED);
+            }
+        }
+        handle_to_pointer_f64(response_root.get())
     }
-    handle_to_pointer_f64(response_root.get())
 }
 
 /// `res.once(event, cb)` — register a one-shot listener. Mirrors
@@ -1608,39 +1617,41 @@ pub unsafe extern "C" fn js_node_http_res_once(
     event_name_ptr: *const StringHeader,
     callback: i64,
 ) -> f64 {
-    let callback_scope = perry_ffi::TransientRootScope::enter();
-    let callback_root = callback_scope.root_addr(callback);
-    let response_scope = perry_ffi::TransientRootScope::enter();
-    let response_root = response_scope.root_addr(handle);
-    let event = read_string_header(event_name_ptr as *mut _).unwrap_or_default();
-    if heap::is_response(response_root.get()) {
-        // A heap response is node's emitter: its listeners live in its
-        // `_events`, through `EventEmitter.prototype.once`.
-        return heap::add_listener(response_root.get(), b"once", &event, callback_root.get());
-    }
-    let mut should_fire_now = false;
-    if let Some(sr) = get_handle_mut::<ServerResponse>(response_root.get()) {
-        // `finish`/`close` already fired: run immediately without storing,
-        // matching the late-registration behavior of `js_node_http_res_on`.
-        if sr.writable_finished && (event == "finish" || event == "close") {
-            should_fire_now = true;
+    unsafe {
+        let callback_scope = perry_ffi::TransientRootScope::enter();
+        let callback_root = callback_scope.root_addr(callback);
+        let response_scope = perry_ffi::TransientRootScope::enter();
+        let response_root = response_scope.root_addr(handle);
+        let event = read_string_header(event_name_ptr as *mut _).unwrap_or_default();
+        if heap::is_response(response_root.get()) {
+            // A heap response is node's emitter: its listeners live in its
+            // `_events`, through `EventEmitter.prototype.once`.
+            return heap::add_listener(response_root.get(), b"once", &event, callback_root.get());
+        }
+        let mut should_fire_now = false;
+        if let Some(sr) = get_handle_mut::<ServerResponse>(response_root.get()) {
+            // `finish`/`close` already fired: run immediately without storing,
+            // matching the late-registration behavior of `js_node_http_res_on`.
+            if sr.writable_finished && (event == "finish" || event == "close") {
+                should_fire_now = true;
+            } else {
+                sr.once_listeners
+                    .entry(event)
+                    .or_default()
+                    .push(callback_root.get());
+            }
         } else {
-            sr.once_listeners
-                .entry(event)
-                .or_default()
-                .push(callback_root.get());
+            return f64::from_bits(TAG_UNDEFINED);
         }
-    } else {
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    if should_fire_now && callback_root.get() != 0 {
-        let raw = callback_root.get() as *const RawClosureHeader;
-        let closure = JsClosure::from_raw(raw);
-        if !closure.is_null() {
-            let _ = closure.call0(perry_ffi::JsThis::UNDEFINED);
+        if should_fire_now && callback_root.get() != 0 {
+            let raw = callback_root.get() as *const RawClosureHeader;
+            let closure = JsClosure::from_raw(raw);
+            if !closure.is_null() {
+                let _ = closure.call0(perry_ffi::JsThis::UNDEFINED);
+            }
         }
+        handle_to_pointer_f64(response_root.get())
     }
-    handle_to_pointer_f64(response_root.get())
 }
 
 /// Listeners to fire for `event`: persistent `on` listeners (cloned, retained)
@@ -1673,12 +1684,14 @@ pub extern "C" fn js_node_http_outgoing_message_new() -> i64 {
 /// flushes through the socket assigned via `res.assignSocket(socket)`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_response_standalone_new(req: f64) -> i64 {
-    // Dispatch registration is independent of transport roots and pumps.
-    // A response can be the program's first HTTP object.
-    super::dispatch_ext::ensure_dispatch_extensions_registered();
-    let scope = perry_ffi::TransientRootScope::enter();
-    let req = scope.root_nanbox(req);
-    heap::alloc(standalone_state(req.get()), req.get())
+    unsafe {
+        // Dispatch registration is independent of transport roots and pumps.
+        // A response can be the program's first HTTP object.
+        super::dispatch_ext::ensure_dispatch_extensions_registered();
+        let scope = perry_ffi::TransientRootScope::enter();
+        let req = scope.root_nanbox(req);
+        heap::alloc(standalone_state(req.get()), req.get())
+    }
 }
 
 /// `ServerResponse.call(this, req)` / `super(req)`: the response is `this`
@@ -1688,14 +1701,16 @@ pub unsafe extern "C" fn js_node_http_server_response_standalone_new(req: f64) -
 /// # Safety
 /// FFI entry; `this` and `req` are live JS values.
 pub(crate) unsafe fn server_response_construct_this(this: f64, req: f64) -> i64 {
-    super::dispatch_ext::ensure_dispatch_extensions_registered();
-    let scope = perry_ffi::TransientRootScope::enter();
-    let this = scope.root_nanbox(this);
-    let req = scope.root_nanbox(req);
-    if !heap::attach_to(this.get(), standalone_state(req.get()), req.get()) {
-        return 0;
+    unsafe {
+        super::dispatch_ext::ensure_dispatch_extensions_registered();
+        let scope = perry_ffi::TransientRootScope::enter();
+        let this = scope.root_nanbox(this);
+        let req = scope.root_nanbox(req);
+        if !heap::attach_to(this.get(), standalone_state(req.get()), req.get()) {
+            return 0;
+        }
+        (this.get().to_bits() & PTR_MASK) as i64
     }
-    (this.get().to_bits() & PTR_MASK) as i64
 }
 
 /// `OutgoingMessage.call(this)` / `super()`: node's constructor fields on
@@ -1705,29 +1720,33 @@ pub(crate) unsafe fn server_response_construct_this(this: f64, req: f64) -> i64 
 /// # Safety
 /// FFI entry; `this` is a live JS value.
 pub(crate) unsafe fn outgoing_message_construct_this(this: f64) -> i64 {
-    unsafe extern "C" {
-        fn js_node_http_outgoing_message_init(this: f64);
+    unsafe {
+        unsafe extern "C" {
+            fn js_node_http_outgoing_message_init(this: f64);
+        }
+        let scope = perry_ffi::TransientRootScope::enter();
+        let this = scope.root_nanbox(this);
+        js_node_http_outgoing_message_init(this.get());
+        (this.get().to_bits() & PTR_MASK) as i64
     }
-    let scope = perry_ffi::TransientRootScope::enter();
-    let this = scope.root_nanbox(this);
-    js_node_http_outgoing_message_init(this.get());
-    (this.get().to_bits() & PTR_MASK) as i64
 }
 
 /// The native state of a response not bound to a live connection. `req`
 /// contributes only the method (a HEAD response has no body on flush).
 unsafe fn standalone_state(req: f64) -> ResponseState {
-    let mut sr = ResponseState::new();
-    sr.standalone = true;
-    sr.send_date = false;
-    if JsValue::from_bits(req.to_bits()).is_pointer() {
-        let m = perry_ffi::runtime_get(req, b"method");
-        // Heap or inline SSO (`"GET"`, `"POST"` built at runtime, #11519).
-        if let Some(method) = JsValue::from_bits(m.to_bits()).to_owned_string() {
-            sr.standalone_req_method = Some(method);
+    unsafe {
+        let mut sr = ResponseState::new();
+        sr.standalone = true;
+        sr.send_date = false;
+        if JsValue::from_bits(req.to_bits()).is_pointer() {
+            let m = perry_ffi::runtime_get(req, b"method");
+            // Heap or inline SSO (`"GET"`, `"POST"` built at runtime, #11519).
+            if let Some(method) = JsValue::from_bits(m.to_bits()).to_owned_string() {
+                sr.standalone_req_method = Some(method);
+            }
         }
+        sr
     }
-    sr
 }
 
 /// `res.assignSocket(socket)` — wire a (possibly userland) Writable as the
@@ -1854,11 +1873,14 @@ pub extern "C" fn js_node_http_res_write_with_cb(handle: i64, chunk: f64, callba
 /// Invoke `socket.write(chunk)` on an arbitrary JS value through the
 /// runtime's dynamic method-call path.
 pub(crate) unsafe fn socket_write_str(socket: f64, chunk: &str) {
-    let scope = perry_ffi::TransientRootScope::enter();
-    let socket = scope.root_nanbox(socket);
-    let chunk_val = f64::from_bits(JsValue::from_string_ptr(alloc_string(chunk).as_raw()).bits());
-    let args = [chunk_val];
-    let _ = perry_ffi::runtime_call(socket.get(), b"write", &args);
+    unsafe {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let socket = scope.root_nanbox(socket);
+        let chunk_val =
+            f64::from_bits(JsValue::from_string_ptr(alloc_string(chunk).as_raw()).bits());
+        let args = [chunk_val];
+        let _ = perry_ffi::runtime_call(socket.get(), b"write", &args);
+    }
 }
 
 fn jsvalue_truthy(value: f64) -> bool {
@@ -1874,7 +1896,6 @@ fn jsvalue_truthy(value: f64) -> bool {
     }
 }
 
-#[allow(dead_code)]
 pub(crate) fn _force_link_helpers(v: f64) -> bool {
     f64::from_bits(TAG_NULL) == v
 }

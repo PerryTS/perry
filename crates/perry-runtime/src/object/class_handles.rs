@@ -97,6 +97,9 @@ pub type FetchHandleKindProbeFn = unsafe extern "C" fn(id: usize) -> u8;
 pub type NetSocketHandleProbeFn = unsafe extern "C" fn(handle: i64) -> bool;
 /// Probe for external `http.Agent` / `https.Agent` registry handles.
 pub type HttpAgentHandleProbeFn = unsafe extern "C" fn(handle: i64) -> bool;
+/// perry-ext-http's reader of a server request's buffered body: a Buffer, or
+/// `undefined` when the value is not one of its `IncomingMessage`s.
+pub type HttpIncomingBodyFn = unsafe extern "C" fn(value: f64) -> f64;
 /// Classify stdlib TLS handles for `instanceof tls.Server` / `TLSSocket`.
 /// Returns 0 = not TLS, 1 = Server, 2 = TLSSocket.
 pub type TlsHandleKindProbeFn = unsafe extern "C" fn(handle: i64) -> u8;
@@ -186,6 +189,7 @@ static STREAM_HANDLE_KIND_PROBE_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mu
 static FETCH_HANDLE_KIND_PROBE_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 static NET_SOCKET_HANDLE_PROBE_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 static HTTP_AGENT_HANDLE_PROBE_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
+static HTTP_INCOMING_BODY_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 static TLS_HANDLE_KIND_PROBE_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 static HTTP_SERVER_HANDLE_KIND_PROBE_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 static FFI_HANDLE_EXISTS_PROBE_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
@@ -643,6 +647,23 @@ pub fn tls_handle_kind_probe() -> Option<TlsHandleKindProbeFn> {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_http_agent_handle_probe(f: HttpAgentHandleProbeFn) {
     HTTP_AGENT_HANDLE_PROBE_PTR.store(f as *mut (), Ordering::Release);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_register_http_incoming_body_reader(f: HttpIncomingBodyFn) {
+    HTTP_INCOMING_BODY_PTR.store(f as *mut (), Ordering::Release);
+}
+
+/// The buffered body of a server `IncomingMessage`, as a Buffer; `None` for
+/// any other value or when perry-ext-http is not linked.
+pub fn http_incoming_body(value: f64) -> Option<f64> {
+    let p = HTTP_INCOMING_BODY_PTR.load(Ordering::Acquire);
+    if p.is_null() {
+        return None;
+    }
+    let read = unsafe { std::mem::transmute::<*mut (), HttpIncomingBodyFn>(p) };
+    let body = unsafe { read(value) };
+    (body.to_bits() != crate::value::TAG_UNDEFINED).then_some(body)
 }
 
 #[inline]

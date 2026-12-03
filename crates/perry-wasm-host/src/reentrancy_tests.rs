@@ -77,31 +77,33 @@ unsafe extern "C" fn reenters_wasm(
     result_bits: *mut u64,
     result_count: usize,
 ) -> i32 {
-    assert_eq!(result_count, 1);
-    let inst = INSTANCE.with(Cell::get);
-    let nested = match MODE.with(Cell::get) {
-        Nested::Export => match call_export(&mut *inst, "inner", &[]) {
-            Ok(values) => match values.as_slice() {
-                [WasmVal::F64(value)] => Some(*value),
-                _ => None,
+    unsafe {
+        assert_eq!(result_count, 1);
+        let inst = INSTANCE.with(Cell::get);
+        let nested = match MODE.with(Cell::get) {
+            Nested::Export => match call_export(&mut *inst, "inner", &[]) {
+                Ok(values) => match values.as_slice() {
+                    [WasmVal::F64(value)] => Some(*value),
+                    _ => None,
+                },
+                Err(_) => None,
             },
-            Err(_) => None,
-        },
-        Nested::TableFunction => nested_table_function_call(inst),
-        Nested::StandaloneGlobal => {
-            let global =
-                externals::perry_wasm_host_global_new(WASM_VAL_KIND_F64, 0, 5.0f64.to_bits());
-            let mut kind = 0u8;
-            let mut bits = 0u64;
-            let read = !global.is_null()
-                && externals::perry_wasm_host_global_get(global, &mut kind, &mut bits) != 0;
-            perry_wasm_host_extern_drop(global);
-            read.then(|| f64::from_bits(bits))
-        }
-    };
-    NESTED.with(|slot| slot.set(nested));
-    *result_bits = (nested.unwrap_or(-100.0) + 1.0).to_bits();
-    1
+            Nested::TableFunction => nested_table_function_call(inst),
+            Nested::StandaloneGlobal => {
+                let global =
+                    externals::perry_wasm_host_global_new(WASM_VAL_KIND_F64, 0, 5.0f64.to_bits());
+                let mut kind = 0u8;
+                let mut bits = 0u64;
+                let read = !global.is_null()
+                    && externals::perry_wasm_host_global_get(global, &mut kind, &mut bits) != 0;
+                perry_wasm_host_extern_drop(global);
+                read.then(|| f64::from_bits(bits))
+            }
+        };
+        NESTED.with(|slot| slot.set(nested));
+        *result_bits = (nested.unwrap_or(-100.0) + 1.0).to_bits();
+        1
+    }
 }
 
 fn outer_call_with(mode: Nested) -> (Option<f64>, Vec<WasmVal>) {

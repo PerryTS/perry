@@ -1,0 +1,1 @@
+The global `WebSocket` has `binaryType` (binary messages arrive as a `Blob`, or as an `ArrayBuffer` after `binaryType = "arraybuffer"`) and `bufferedAmount` (the payload bytes `send` accepted that the socket has not written), as in Node 26.12.1.

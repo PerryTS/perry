@@ -56,19 +56,76 @@ pub(crate) fn process_listener_registered(m: &mut Model, call: CallId) {
     let pe = m.process_event;
     m.edge(pe, e);
     // The listener itself runs with them (os_process_emitter.rs
-    // `emit_process_uncaught_exception`: listener(err, origin), this =
-    // process); another event name, or a computed one, may be any of
-    // them. Its own throw is the host's to report.
+    // `emit_process_uncaught_exception`: listener(err, origin)); another
+    // event name, or a computed one, may be any of them. Every call of a
+    // process listener, the host's and `emit`'s, has `this` undefined
+    // (`emit_process_event` and the host events: `plain_call_receiver`). Its
+    // own throw is the host's to report.
     let c = m.calls[call as usize].clone();
     if let Some(&cb) = c.arg(1) {
         let arg = m.node_l("process-listener-arg");
         m.edge(h, arg);
         m.edge(pe, arg);
-        let p = m.tok(TokKind::Builtin(BuiltinNs::Process));
-        let this = m.node_l("process-listener-this");
-        m.add_tok(this, p);
-        let _ = collections::cb_call_in(m, call, cb, ThisArg::Node(this), vec![arg], h);
+        let _ = collections::cb_call_in(m, call, cb, ThisArg::Undef, vec![arg], h);
     }
+}
+
+/// C5 on the one process object: the realm's `process` is an EventEmitter
+/// whose emitter methods are bound to it (os_process_emitter.rs: each
+/// ignores `this`; a registration, a removal and `setMaxListeners` return
+/// the process object, `process_namespace_value`). A call of such a member,
+/// by name or as its function value, runs the EventEmitter contract with
+/// the process object as the emitter and `this` undefined for its listeners
+/// (`event_emitter_method`); the host's calls of a registered listener are
+/// `process_listener_registered`. The event name is ToString'd
+/// (`coerce_event_name`).
+/// `false`: a member the realm does not declare on `process`, or no method
+/// of the contract.
+pub(crate) fn process_emitter_call(m: &mut Model, name: &str, call: CallId) -> bool {
+    if m.unit_mode || members::realm_entry(&format!("process.{name}")).is_none() {
+        return false;
+    }
+    process_emitter(m, name, call, true)
+}
+
+/// `process.emit(e, ..args)` as the HIR names it, receiver-less (codegen
+/// lowers it to perry-runtime `js_process_emit`; the realm declares no
+/// `process.emit` property and the runtime's process object owns none): the
+/// contract's `emit` on the process object (`emit_process_event`).
+/// `event_may_be_error`: false when the event name is a string literal other
+/// than `"error"` (`emit_process_event` throws only for an `error` event
+/// with no listener: `throw_unhandled_error_event`).
+pub(crate) fn process_emit(m: &mut Model, call: CallId, event_may_be_error: bool) {
+    let handled = process_emitter(m, "emit", call, event_may_be_error);
+    debug_assert!(handled);
+}
+
+/// The EventEmitter contract on the process object: the event name of a
+/// method that takes one is ToString'd (os_process_emitter.rs
+/// `coerce_event_name`), the listeners run with `this` undefined.
+fn process_emitter(m: &mut Model, name: &str, call: CallId, event_may_be_error: bool) -> bool {
+    if !matches!(name, "setMaxListeners" | "getMaxListeners" | "eventNames") {
+        if let Some(&e) = m.calls[call as usize].arg(0) {
+            string_methods::to_prim(m, e, "process event name");
+        }
+    }
+    let p = m.tok(TokKind::Builtin(BuiltinNs::Process));
+    native_protocol::event_emitter_method(m, p, ThisArg::Undef, event_may_be_error, name, call)
+}
+
+/// The declaration of what a call of the process object's own method `name`
+/// does: the realm entry its property names (`process.cwd`; a member the
+/// realm declares under the module, `node:process.availableMemory`), when
+/// the runtime declares its effects at that body.
+fn process_declared(
+    m: &Model,
+    name: &str,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    if m.unit_mode {
+        return None;
+    }
+    let identity = m.namespace_property(BuiltinNs::Process, name)?.native?;
+    effects::declared_member(identity)
 }
 
 pub(in crate::builtins) fn ns_method_inner(
@@ -78,6 +135,23 @@ pub(in crate::builtins) fn ns_method_inner(
     call: CallId,
     identified: bool,
 ) {
+    if ns == BuiltinNs::ReadlineStdinHandle {
+        return unknown_method(m, call, "registered native handle method");
+    }
+    // HOSTSURF: a global a provider declares is called as the provider's
+    // member (`host::effects::global_call`), not by perry's model of it.
+    if let (BuiltinNs::Other | BuiltinNs::GlobalThis, Some(n)) = (ns, name) {
+        if crate::host::effects::global_call(m, n, call) {
+            return;
+        }
+    }
+    // A provider's `console` (it replaces perry's): `console.log(x)`, lowered
+    // as `log` on the global sentinel, calls the provider's member.
+    if let (BuiltinNs::Other, Some(n)) = (ns, name) {
+        if crate::host::effects::console_call(m, n, call) {
+            return;
+        }
+    }
     // The step driver of an async function (perry-transform
     // generator/lower/async_step.rs, resume.rs) settles its promise with
     // `GlobalGet(0).reject(e)`. Codegen lowers a `resolve` / `reject` call on
@@ -153,16 +227,35 @@ pub(in crate::builtins) fn ns_method_inner(
     // namespace (`native_protocol::realm_replaced`, the one write predicate).
     // The call is the realm's function below or unknown code, now or when
     // the realm comes to be held later in the solve (the replay). Every
-    // namespace member call passes here, method and value call alike.
+    // namespace member call passes here, method and value call alike. The
+    // member is its holder's: `console.log(x)` lowers to a call on the
+    // global sentinel (`host_of`), and `log` there is a member of `console`,
+    // not a key of the global object, which interpreted code writes only
+    // under the program's global keys (`PROGRAM_GLOBAL_KEY`; it replaces no
+    // builtin namespace member, owner rule 2026-11-29). Through the sentinel
+    // the call reads the holder's global binding first (`console`, the one
+    // host `host_of` gives the sentinel): a write of that key (a program
+    // store, unseen code; not interpreted code, which rebinds no
+    // realm-declared global) may have replaced the whole object.
     {
-        let t = m.tok(TokKind::Builtin(ns));
+        let holder = host_of(ns, name, true).unwrap_or(ns);
+        let t = m.tok(TokKind::Builtin(holder));
         let a = m.atom(name);
-        if !builtin_function(m, t) && opaque_written(m, t, a, NativeMiss::Call(t, call)) {
+        let rebound = holder != ns && {
+            let g = m.tok(TokKind::Builtin(ns));
+            let b = m.atom("console");
+            opaque_written(m, g, b, NativeMiss::Call(g, call))
+        };
+        let replaced =
+            !builtin_function(m, t) && opaque_written(m, t, a, NativeMiss::Call(t, call));
+        if rebound || replaced {
             let prev = m.cur_this.replace(t);
             unknown_method(
                 m,
                 call,
-                &format!("argument of builtin {ns:?}.{name} (unknown code may have replaced it)"),
+                &format!(
+                    "argument of builtin {holder:?}.{name} (unknown code may have replaced it)"
+                ),
             );
             m.cur_this = prev;
         }
@@ -174,6 +267,27 @@ pub(in crate::builtins) fn ns_method_inner(
     if m.ns_pair_of(call)
         .is_some_and(|(pns, k)| pns == ns && m.atoms[k as usize] == name)
     {
+        return;
+    }
+    if identified && ns == BuiltinNs::Process && name == "getBuiltinModule" {
+        if let Some(atom) = m.call_lit.get(&call).copied() {
+            let specifier = m.atoms[atom as usize].clone();
+            let ret = m.calls[call as usize].ret;
+            if builtin_resolver_result(m, &specifier, ret) {
+                return;
+            }
+            // Any other supported builtin: process.rs builtin_module_value
+            // gives cjs_default.rs native_module_get_builtin_module_value,
+            // the module's namespace object (`builtin_module_tok`, as a
+            // `require` of the literal names it).
+            let name = perry_realm_table::supported_builtin_module_name(&specifier);
+            if let Some(t) = name.and_then(|n| builtin_module_tok(m, n)) {
+                m.add_tok(ret, t);
+                return;
+            }
+        }
+    }
+    if ns == BuiltinNs::Process && process_emitter_call(m, name, call) {
         return;
     }
     // VALUE-CALL-MODELS: the eight Object statics run the direct call's steps.
@@ -237,14 +351,14 @@ pub(in crate::builtins) fn ns_method_inner(
             }
         }
         // A process method whose effects the runtime declares at the body its
-        // dispatch arm calls (`process.cwd`), reached through its function
-        // value (`process.cwd?.()`, `const f = process.cwd; f()`): the
-        // native is the bound method of the one process object, so the
-        // declaration runs whatever `this` is, as the direct call does.
-        (BuiltinNs::Process, n)
-            if !m.unit_mode && effects::declared_member(&format!("process.{n}")).is_some() =>
-        {
-            let e = effects::declared_member(&format!("process.{n}")).expect("the guard found it");
+        // dispatch arm calls (`process.cwd`, `node:process.availableMemory`),
+        // reached through its function value (`process.cwd?.()`,
+        // `const f = process.cwd; f()`): the native is the bound method of
+        // the one process object, so the declaration runs whatever `this`
+        // is, as the direct call does. The declaration is the one the
+        // process object's own property names (`process_declared`).
+        (BuiltinNs::Process, n) if process_declared(m, n).is_some() => {
+            let e = process_declared(m, n).expect("the guard found it");
             effects::run_function(m, e, call);
         }
         // WGPOST: `postMessage(v, t)`, a bare call on the global sentinel.
@@ -565,32 +679,11 @@ pub(in crate::builtins) fn ns_method_inner(
             BuiltinNs::Error | BuiltinNs::NativeError(_) | BuiltinNs::AggregateError,
             "captureStackTrace",
         ) => {
-            // E21: a writer of `stack` on the target. The runtime installs a
-            // lazy `stack` GETTER (`install_lazy_stack_accessor`), an
-            // accessor definition like `defineProperty` (E5): the slot no
-            // longer holds the value, so the target is HARD.
-            if let Some(o) = arg(m, call, 0) {
-                let r = m.reason("E21 Error.captureStackTrace installs a stack accessor");
-                m.cons(
-                    o,
-                    Cons::Hard {
-                        kind: Hard::E5DefineProperty,
-                        reason: r,
-                    },
-                );
-                let a = m.atom("stack");
-                let s = m.node_l("stack");
-                m.add_prim(s, prim::STR);
-                let site = m.anon_post_site("Error.captureStackTrace");
-                m.cons(
-                    o,
-                    Cons::Store {
-                        key: Key::Named(a),
-                        src: s,
-                        site,
-                        region: m.thrown,
-                    },
-                );
+            if let Some(target) = arg(m, call, 0) {
+                m.cons(target, Cons::CaptureStack { call });
+            } else {
+                let err = m.runtime_error();
+                m.add_tok(m.calls[call as usize].region, err);
             }
             ret_prim(m, call, prim::UNDEF);
         }
@@ -628,6 +721,22 @@ pub(in crate::builtins) fn ns_method_inner(
         // declares absent is no method (TypeError); one the program added
         // is the receiver's own field or chain value (`method_on`).
         (_, n) if members::ns_member(ns, n) == Some(None) => {}
+        // The realm's own `node:module.createRequire` called as its value
+        // (`import { createRequire as cr } from "node:module"; cr(p)`, the
+        // perry-cjs support module's `__perry_cjs_support_create_require`;
+        // `const c = M.createRequire; c(p)`): perry-runtime
+        // `module_require.rs` `js_module_create_require`. It reads its
+        // argument as a string or a URL object's own slots (no conversion
+        // protocol runs; any other value throws), ignores `this`, and returns
+        // the require function `make_require` builds over that base: the
+        // program's `require`, the token the HIR's direct call and the devirt
+        // entry give (`gen_rest.rs`, `gen_call.rs`). A call of it resolves
+        // per specifier (`require_by_spec`); its `resolve`, `cache`,
+        // `extensions` and `main` are the loader's (`loads::tok_load`).
+        (BuiltinNs::Module(n), "createRequire") if identified && same_builtin(n, "module") => {
+            let t = m.tok(TokKind::Builtin(BuiltinNs::Require));
+            ret_tok(m, call, t);
+        }
         // A reached call of the native `createHook`: the hook it makes may
         // be enabled, and its `init` (unknown code: createHook is otherwise
         // undeclared) gets every value declared `async_resource`.
@@ -647,6 +756,13 @@ pub(in crate::builtins) fn ns_method_inner(
         // runs, nothing is handed on, the realm is not held.
         (BuiltinNs::TypedArray | BuiltinNs::TypedArrayKind(_), "from" | "of")
             if this_no_constructor(m, call) => {}
+        // `process.nextTick` called as its function value (`const nt =
+        // process.nextTick; nt(cb, x)`, a member call the HIR does not lower
+        // to `Expr::ProcessNextTick`): the native's contract, the job
+        // scheduler rule of `timer_call`. A call by name on a process token
+        // is the [[Get]] of the key first (the arm below), which reads this
+        // value or what the program stored there.
+        (BuiltinNs::Process, "nextTick") if identified => timer_call(m, call, "nextTick"),
         // A host object no namespace model describes (`ns_statics` lists no
         // members: the global object, `process`, `require`, a host namespace
         // or node module object such as `Atomics`, `Intl`, `node:fs`), under

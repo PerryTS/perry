@@ -6,7 +6,6 @@
 //! Next.js: `class ex extends Promise { static get [Symbol.species]() {
 //! return Promise } }` ran as unknown code on base, escaped, and gave the
 //! class object's any-key field ⊤ (escaped_beside_top, the first ⊤).
-use super::*;
 use crate::model::TokKind;
 
 struct Solved {

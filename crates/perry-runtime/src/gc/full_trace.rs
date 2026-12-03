@@ -288,3 +288,17 @@ pub extern "C" fn perry_ffi_gc_request_handle_collection() {
     super::policy::GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
     super::policy::set_safepoint_pending(true);
 }
+
+// Experimental adapter admission: provider callbacks require a separate host
+// mark/ephemeron adapter and must never run against standalone ValidPointerSet.
+#[cfg(feature = "external-gc")]
+pub(super) fn external_foundation_begin() {
+    assert!(FETCH_TRACE.with(Cell::get).is_none() && POOL_TRACE.with(Cell::get).is_none(),
+        "external-GC foundation: native handle trace providers are not ported");
+    begin_full_trace();
+}
+
+#[cfg(feature = "external-gc")]
+pub(super) fn external_foundation_supported() -> bool {
+    FETCH_TRACE.with(Cell::get).is_none() && POOL_TRACE.with(Cell::get).is_none()
+}

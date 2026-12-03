@@ -17,7 +17,6 @@ per_test_global! {
 }
 
 mod unused {
-    #![allow(dead_code)]
     macro_rules! entries {
         ($($name:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {
             $(pub unsafe extern "C" fn $name($($arg:$ty),*) -> $ret {
