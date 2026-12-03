@@ -16,6 +16,80 @@ pub fn native_parent_summarized(name: &str) -> bool {
     )
 }
 
+/// One object, one token: the name the native prototype of constructor
+/// `name` is held under. A summarized native parent a node module declares
+/// (`node:events.EventEmitter`, read as `require("node:events")
+/// .EventEmitter.prototype`) is the object a subclass's chain holds
+/// (`extends EventEmitter`: `native_proto` of the parent's name), so its
+/// prototype is that token, and a lookup passing it runs the parent's
+/// summary (`native_skips`, `event_emitter_method`) however the program
+/// reached it.
+pub fn canonical_native_proto(name: &str) -> &str {
+    if let Some((module, n)) = name.rsplit_once('.') {
+        if native_parent_summarized(n)
+            && node_module_ns(module).is_some()
+            && members::static_realm_entry(name)
+                .is_some_and(|e| e.kind == perry_hir::realm_manifest::RealmKind::Constructor)
+        {
+            return n;
+        }
+    }
+    name
+}
+
+/// The realm-born prototype `canonical_native_proto` holds under the
+/// summarized parent's name `name` (`EventEmitter`:
+/// `node:events.EventEmitter.prototype`): one object, so the token keeps
+/// that declaration's chain, accessors and descriptors
+/// (`realm_proto_named`), while a lookup passing it runs the parent's
+/// summary first (`native_skips`, `native_method`).
+pub fn merged_realm_proto(name: &str) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    if !native_parent_summarized(name) {
+        return None;
+    }
+    static MERGED: std::sync::OnceLock<
+        Vec<(&'static str, &'static perry_hir::realm_manifest::RealmEntry)>,
+    > = std::sync::OnceLock::new();
+    MERGED
+        .get_or_init(|| {
+            crate::native_effects::realm()
+                .iter()
+                .filter_map(|e| {
+                    let ctor = e.name.strip_suffix(".prototype")?;
+                    let n = canonical_native_proto(ctor);
+                    (n != ctor).then_some(n)?;
+                    let born = members::realm_born(e.name)?;
+                    Some((n, born))
+                })
+                .collect()
+        })
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|&(_, e)| e)
+}
+
+/// A call with receiver `origin` of realm member `t` of a summarized
+/// parent's prototype (`node:events.EventEmitter.prototype.addListener`,
+/// read off `require("node:events").EventEmitter.prototype` or a chain
+/// passing it: `merged_realm_proto`) runs the parent's summary
+/// (`native_method`), as the method call on the prototype's token does.
+/// `false`: `t` is no such member, or the summary has no arm for it.
+pub fn summarized_member_call(m: &mut Model, t: Tok, origin: Tok, call: CallId) -> bool {
+    let TokKind::BuiltinFn(Native::Member { identity, .. }) = m.toks[t as usize] else {
+        return false;
+    };
+    let Some((proto, key)) = identity.rsplit_once(".prototype.") else {
+        return false;
+    };
+    let native = canonical_native_proto(proto);
+    if native == proto || !native_proto_keys(native).contains(&key) {
+        return false;
+    }
+    let np = native_proto(m, native);
+    native_method(m, np, native, origin, key, call);
+    true
+}
+
 /// Keys the native parent constructor defines on the instance.
 pub fn native_parent_keys(name: &str) -> &'static [&'static str] {
     match name {

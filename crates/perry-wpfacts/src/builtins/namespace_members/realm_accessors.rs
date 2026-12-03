@@ -67,7 +67,7 @@ pub(crate) fn realm_proto_named(
     what: &str,
 ) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
     let base = what.strip_suffix(".prototype").unwrap_or(what);
-    members::realm_born(&format!("{base}.prototype"))
+    members::realm_born(&format!("{base}.prototype")).or_else(|| merged_realm_proto(base))
 }
 
 /// The declared getter of own property `o` when the lookup of its key on

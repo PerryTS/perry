@@ -127,6 +127,13 @@ impl Model {
         } else {
             call
         };
+        // A summarized parent's realm member called on a receiver: the
+        // parent's summary (`summarized_member_call`).
+        if let Some(o) = this_tok {
+            if self.with_b(|m| builtins::summarized_member_call(m, t, o, call)) {
+                return;
+            }
+        }
         let native = self.native_frame(call, Some(t), this_tok, |m| {
             m.native_call(call, t, this_tok)
         });
