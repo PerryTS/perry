@@ -8,6 +8,10 @@
 //! Each program's marker function `hit` runs only through a member of the
 //! new target's `prototype`; the control is the same solve without the rule
 //! (`noreachnewtarget`, what `PERRY_FACTS_REACH_NEW_TARGET=0` gives).
+//! A built-in target with a program function or class as new target is no
+//! ⊤ any more (rule NEWTB, `reflect_construct`): its object has the new
+//! target's prototype as its own [[Prototype]], so the members run without
+//! the rule too (`EXACT`).
 
 use super::*;
 
@@ -40,7 +44,9 @@ fn hit_runs(src: &str, rule: bool) -> bool {
 
 const HEAD: &str = "function hit(...a: any[]): any { return 1; }\n";
 
-const HOLES: &[(&str, &str)] = &[
+/// A built-in target, a program function or class new target: rule NEWTB
+/// gives the object the new target's prototype, with or without the rule.
+const EXACT: &[(&str, &str)] = &[
     (
         "a built-in target, a function new target with a replaced prototype",
         "function NT() {} NT.prototype = { has: () => hit() }; const o: any = Reflect.construct(WeakMap, [], NT); console.log(o.has({}));",
@@ -58,16 +64,19 @@ const HOLES: &[(&str, &str)] = &[
         "function NT() {} NT.prototype = { extra: () => hit() }; const o: any = Reflect.construct(Array, [], NT); console.log(o.extra());",
     ),
     (
+        "a getter on the new target's prototype",
+        "function NT() {} NT.prototype = { get extra() { return hit(); } }; const o: any = Reflect.construct(WeakSet, [], NT); console.log(o.extra);",
+    ),
+];
+
+const HOLES: &[(&str, &str)] = &[
+    (
         "a program function target, a function new target",
         "function T(this: any) { this.x = 1; } function NT() {} NT.prototype = { extra: () => hit() }; const o: any = Reflect.construct(T, [], NT); console.log(o.extra());",
     ),
     (
         "a program class target, a function new target",
         "class T { x = 1; } function NT() {} NT.prototype = { extra: () => hit() }; const o: any = Reflect.construct(T, [], NT); console.log(o.extra());",
-    ),
-    (
-        "a getter on the new target's prototype",
-        "function NT() {} NT.prototype = { get extra() { return hit(); } }; const o: any = Reflect.construct(WeakSet, [], NT); console.log(o.extra);",
     ),
 ];
 
@@ -98,7 +107,8 @@ fn table(list: &[(&str, &str)]) -> Vec<(String, bool, bool)> {
 
 #[test]
 fn the_new_targets_prototype_members_run() {
-    let t = table(HOLES);
+    let mut t = table(HOLES);
+    t.extend(table(EXACT));
     let bad: Vec<_> = t.iter().filter(|(_, on, _)| !on).collect();
     assert!(
         bad.is_empty(),
@@ -114,6 +124,15 @@ fn without_the_rule_the_new_target_was_dropped() {
         bad.is_empty(),
         "reached without the rule (no control): {bad:?}\nall: {t:?}"
     );
+}
+
+/// Rule NEWTB: a built-in target's object has the new target's prototype
+/// on its chain, the unknown-object rule aside.
+#[test]
+fn a_builtin_target_with_a_program_new_target_needs_no_unknown_rule() {
+    let t = table(EXACT);
+    let bad: Vec<_> = t.iter().filter(|(_, on, off)| !on || !off).collect();
+    assert!(bad.is_empty(), "lost: {bad:?}\nall: {t:?}");
 }
 
 #[test]

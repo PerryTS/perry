@@ -117,3 +117,26 @@ fn keep_skinforin1_unknown_key_wide() {
         pf.dump_text()
     );
 }
+
+/// A computed-key read of a `JSON.parse` record whose prototype the program
+/// set to a builtin function walks that function's chain (OrdinaryGet,
+/// ECMA-262 10.1.8.1): `Function.prototype.call` may be read, and
+/// `f.call(unknown, kept)` calls `unknown` with `this` = `kept`. The read
+/// once stopped at the record's birth chain (`load_from`, the builtin-box
+/// arm read the program-given links' program values only).
+#[test]
+fn json_record_with_a_builtin_fn_prototype_reads_its_chain() {
+    let pf = whole(
+        "const unknown: any = (globalThis as any)[process.argv[2]];
+         const kept = { keptmark: 1 };
+         const e: any = JSON.parse(process.argv[3]);
+         Object.setPrototypeOf(e, Object.prototype.valueOf);
+         const f: any = e[process.argv[4]];
+         try { f.call(unknown, kept); } catch (x) { console.log(\"t\"); }",
+    );
+    assert!(
+        escape_with_field(&pf, "keptmark").is_some(),
+        "{}",
+        pf.dump_text()
+    );
+}
