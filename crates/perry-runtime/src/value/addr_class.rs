@@ -590,9 +590,11 @@ unsafe fn tracked_gc_header_admitting(
             Some(header) => header,
             // A final-liveness Unknown cannot authorize any header read.
             None if crate::gc::host_liveness(addr).is_some() => return None,
-            // Outside collection, the immutable image registry remains a
-            // valid attribution source for executable string literals.
-            None => image::header(addr)?,
+            // Outside collection, the immutable images remain a valid
+            // attribution source: executable string literals, and the cells
+            // of the realm image (a static seed's key list, an image object),
+            // which no host heap owns.
+            None => image::header(addr).or_else(|| realm::header(addr))?,
         };
         return admit((*header.as_ptr()).obj_type).then_some(header);
     }
