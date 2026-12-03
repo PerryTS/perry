@@ -660,6 +660,11 @@ pub(crate) const SET_ITERATOR: &str = "SetIterator";
 /// `%StringIteratorPrototype%` (22.1.5.1), what `String.prototype[@@iterator]`
 /// (22.1.3.36) gives its iterator.
 pub(crate) const STRING_ITERATOR: &str = "StringIterator";
+/// `%AsyncFromSyncIteratorPrototype%` (27.1.6.2), the wrapper
+/// CreateAsyncFromSyncIterator (27.1.6.1) makes for a `for await` over a
+/// sync iterable (perry-runtime `async_from_sync_wrap_iterator`): `next`,
+/// `return` and `throw` settle promises of iterator results.
+pub(crate) const ASYNC_FROM_SYNC_ITERATOR: &str = "AsyncFromSyncIterator";
 
 /// The intrinsic prototype of builtin object kind `what` whose image members
 /// the runtime locks while it takes adds: `%MapIteratorPrototype%`,
@@ -695,7 +700,8 @@ pub(super) fn collection_iterator(what: &str) -> &'static str {
 pub(super) fn bobj_family(what: &str) -> Family {
     match what {
         "Map" | "Set" | "WeakMap" | "WeakSet" => Family::Collection,
-        ANY_ITERATOR | ARRAY_ITERATOR | MAP_ITERATOR | SET_ITERATOR | STRING_ITERATOR => {
+        ANY_ITERATOR | ARRAY_ITERATOR | MAP_ITERATOR | SET_ITERATOR | STRING_ITERATOR
+        | ASYNC_FROM_SYNC_ITERATOR => {
             Family::Iterator
         }
         "Promise" => Family::Promise,

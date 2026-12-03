@@ -196,3 +196,30 @@ pub use undeclared::{
 
 /// The template kind of an array iterator (`%ArrayIteratorPrototype%`).
 pub(crate) const ARRAY_ITERATOR_KIND: &str = members::ARRAY_ITERATOR;
+pub(crate) use gen_members::{is_protocol_identity, protocol_call, protocol_call_undefined_this};
+
+/// Is `identity` the realm member of a generator's protocol or a
+/// CreateAsyncFromSyncIterator wrapper's own closure, read as a value
+/// (`gen_members::load`, `collections::async_from_sync_member`)?
+pub(crate) fn is_protocol_native(identity: &str) -> bool {
+    is_protocol_identity(identity) || collections::ASYNC_FROM_SYNC_MEMBERS.contains(&identity)
+}
+
+/// A call of protocol native `identity` (`is_protocol_native`): a wrapper's
+/// closure steps its `holder`; a generator member runs per receiver `r`.
+pub(crate) fn protocol_native_call(
+    m: &mut Model,
+    identity: &str,
+    holder: Option<Tok>,
+    r: Option<Tok>,
+    call: CallId,
+) {
+    match (holder, r) {
+        (Some(h), _) => collections::async_from_sync_call(m, identity, h, call),
+        (None, Some(r)) => protocol_call(m, identity, r, call),
+        (None, None) => protocol_call_undefined_this(m, identity, call),
+    }
+}
+/// The template kind of a CreateAsyncFromSyncIterator wrapper
+/// (`%AsyncFromSyncIteratorPrototype%`).
+pub(crate) const ASYNC_FROM_SYNC_ITERATOR_KIND: &str = members::ASYNC_FROM_SYNC_ITERATOR;

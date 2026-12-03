@@ -326,7 +326,11 @@ impl<'a> Gen<'a> {
                 let ret = self.call_value(f, this, vec![it, num], vec![]);
                 self.new_arr_from(mi, "fromMapped", &[ret])
             }
-            Expr::IteratorFrom(x) | Expr::GetIterator(x) | Expr::GetAsyncIterator(x) => {
+            Expr::GetAsyncIterator(x) => {
+                let v = self.expr(fx, x);
+                self.async_iterator_of(mi, v)
+            }
+            Expr::IteratorFrom(x) | Expr::GetIterator(x) => {
                 let v = self.expr(fx, x);
                 // Rule RP2: the GetIterator of a guarded record's protocol
                 // arm never sees an Array the runtime takes the array arm for.
