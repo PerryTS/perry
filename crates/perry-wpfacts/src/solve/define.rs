@@ -535,7 +535,7 @@ impl Model {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             first_arg_fixed: false, spread_pos: None, this: ThisArg::Tok(origin),
-            args, spread: vec![], ret, site: call, region, fwd_of: None,
+            args, spread: vec![], ordered_spreads: Vec::new(), ret, site: call, region, fwd_of: None,
         });
         self.why_mint(call, Some(origin), u32::MAX);
         self.cons(callee, Cons::Call { call });
@@ -554,6 +554,7 @@ impl Model {
         self.edge(ret, gd);
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
             this: ThisArg::Tok(g),
@@ -622,6 +623,7 @@ impl Model {
                 self.global_key_def_ret.insert(d.id(), ret);
                 let call = self.calls.len() as CallId;
                 self.calls.push(CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this: ThisArg::Tok(g),

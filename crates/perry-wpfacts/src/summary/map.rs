@@ -164,6 +164,7 @@ pub fn map_cons(
             shared,
             dst: n(dst),
         },
+        StackOverride { dst } => StackOverride { dst: n(dst) },
         NotObjectProto { dst } => NotObjectProto { dst: n(dst) },
         NotError { hook, dst } => NotError {
             hook: n(hook),
@@ -350,6 +351,7 @@ pub fn map_cons(
             setter,
             from: if from == NO_NODE { NO_NODE } else { n(from) },
         },
+        CaptureStack { call } => CaptureStack { call: k(call) },
         AnnexBDefine { call, setter } => AnnexBDefine {
             call: k(call),
             setter,
@@ -698,6 +700,11 @@ pub fn map_cons(
 
 pub fn map_call(c: &CallSite, mut n: impl FnMut(NodeId) -> NodeId) -> CallSite {
     CallSite {
+        ordered_spreads: c.ordered_spreads.iter().map(|operand| crate::model::SpreadOperand {
+            before: operand.before,
+            source: n(operand.source),
+            literal: operand.literal.as_ref().map(|values| values.iter().map(|&v| n(v)).collect()),
+        }).collect(),
         first_arg_fixed: c.first_arg_fixed,
         spread_pos: c.spread_pos.map(|sp| crate::model::SpreadPosArgs { src: n(sp.src), joined: n(sp.joined), ..sp }),
         this: match c.this {
@@ -784,6 +791,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | Fulfil { .. }
             | Falsy { .. }
             | NotBuffer { .. }
+            | StackOverride { .. }
             | NotObjectProto { .. }
             | NotError { .. }
             | NotRegExp { .. }
@@ -857,6 +865,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | RegExpPattern { .. }
             | ViewedBuffer { .. }
             | BoundCall { .. }
+            | CaptureStack { .. }
             | AnnexBDefine { .. }
             | AnnexBLookup { .. }
             | Accessor { .. }

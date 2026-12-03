@@ -99,6 +99,10 @@ pub fn native_parent_ctor_named(m: &mut Model, name: &str, call: CallId, inst: T
     }
     let site = m.anon_birth_site(&format!("{name} constructor"));
     if error_family {
+        // The subclass initializer also installs a formatter-reading getter.
+        // Its runtime reads can reach the hook independently of captureStackTrace.
+        let reason = m.reason("Error subclass stack accessor may invoke the formatter");
+        stack_hook_escape(m, reason);
         error_parent_args(m, call, inst, site);
     }
     for k in native_parent_keys(name) {
@@ -1621,6 +1625,7 @@ pub(super) fn answer_stored(m: &mut Model, np: Tok, a: Atom, miss: NativeMiss) -
                 (crate::summary::MK_WRITTEN_PRIM, a, p as u32),
                 Some(w),
                 crate::model::CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this: crate::model::ThisArg::Node(this),
@@ -2659,6 +2664,7 @@ pub(crate) fn event_emitter_method(
                 0,
                 fl,
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this: listener_this,

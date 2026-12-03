@@ -191,6 +191,7 @@ impl Model {
                 self.solver_call_raw(
                     by,
                     CallSite {
+                        ordered_spreads: Vec::new(),
                         first_arg_fixed: cs.first_arg_fixed,
                         spread_pos: None,
                         this,

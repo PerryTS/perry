@@ -182,6 +182,7 @@ impl Model {
             Cons::TypeIs { mask, dst } => format!("TypeIs mask={mask:#x} dst={:?}", dst),
             Cons::ProtoObjects { dst } => format!("ProtoObjects dst={:?}", dst),
             Cons::NotRegExp { dst } => format!("NotRegExp dst={:?}", dst),
+            Cons::StackOverride { dst } => format!("StackOverride dst={dst:?}"),
             Cons::NotObjectProto { dst } => format!("NotObjectProto dst={:?}", dst),
             Cons::NotError { hook, dst } => format!("NotError hook={:?} dst={:?}", hook, dst),
             Cons::NotBuffer { shared, dst } => {
@@ -377,6 +378,7 @@ impl Model {
                 self.packet_token(f, packet),
                 setter
             ),
+            Cons::CaptureStack { call } => format!("CaptureStack call={call:?}"),
             Cons::AnnexBDefine { call, setter } => {
                 format!("AnnexBDefine call={:?} setter={:?}", call, setter)
             }

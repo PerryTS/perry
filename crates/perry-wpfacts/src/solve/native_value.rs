@@ -16,7 +16,7 @@ impl Model {
     pub(super) fn per_receiver_callee(&self, t: Tok) -> bool {
         matches!(
             self.toks[t as usize],
-            TokKind::Builtin(_) | TokKind::BuiltinFn(Native::Member { .. })
+            TokKind::Builtin(_) | TokKind::BuiltinFn(Native::Member { .. } | Native::StackGetter(_) | Native::StackFrameMethod(_))
         )
     }
 
@@ -24,6 +24,19 @@ impl Model {
     /// call's own `this`). `false`: not a named native, or a receiver its
     /// model does not cover: the caller runs the unknown callee's arm.
     pub(super) fn native_call(&mut self, call: CallId, t: Tok, this_tok: Option<Tok>) -> bool {
+        match self.toks[t as usize] {
+            TokKind::BuiltinFn(Native::StackGetter(_)) => {
+                if self.bind_done.insert((call, t, this_tok.unwrap_or(NO_CTX))) {
+                    self.with_native(call, |m, c| builtins::stack_get(m, c, this_tok));
+                }
+                return true;
+            }
+            TokKind::BuiltinFn(Native::StackFrameMethod(i)) => {
+                builtins::stack_frame_result(self, call, i);
+                return true;
+            }
+            _ => {}
+        }
         let TokKind::BuiltinFn(Native::Member { identity, .. }) = self.toks[t as usize] else {
             return false;
         };
@@ -33,6 +46,44 @@ impl Model {
             if self.bind_done.insert((call, t, u32::MAX - 7)) {
                 self.diagnostic_callee(call, t);
                 self.with_native(call, |m, call| builtins::worker_global_call(m, n, call));
+            }
+            return true;
+        }
+        // A generator's protocol member or a CreateAsyncFromSyncIterator
+        // wrapper's own closure, read as a value and called (the `for
+        // await` close: GetMethod(iterator, "return"), then
+        // Call(return, iterator)): the wrapper's closure steps the wrapper
+        // that holds it, whatever `this`; a generator member runs on each
+        // receiver (`builtins::protocol_native_call`). A ⊤ receiver is
+        // unknown code's object: the unknown callee's arm.
+        if builtins::is_protocol_native(identity) {
+            let TokKind::BuiltinFn(Native::Member { holder, .. }) = self.toks[t as usize] else {
+                unreachable!("a protocol native is a member native")
+            };
+            let r = match (holder, this_tok, &self.calls[call as usize].this) {
+                (Some(_), _, _) => None,
+                (None, Some(r), _) | (None, None, &ThisArg::Tok(r)) => Some(r),
+                (None, None, &ThisArg::Node(n)) => {
+                    if self.bind_done.insert((call, t, u32::MAX - 5)) {
+                        self.cons(n, Cons::NativeThis { call, f: t });
+                    }
+                    return true;
+                }
+                (None, None, ThisArg::Undef) => None,
+            };
+            if r == Some(TOP) {
+                return false;
+            }
+            let key = match (holder, r) {
+                (Some(_), _) => u32::MAX - 7,
+                (None, Some(r)) => r,
+                (None, None) => u32::MAX - 8,
+            };
+            if self.bind_done.insert((call, t, key)) {
+                self.diagnostic_callee(call, t);
+                self.with_native(call, |m, call| {
+                    builtins::protocol_native_call(m, identity, holder, r, call)
+                });
             }
             return true;
         }
@@ -394,6 +445,9 @@ impl Model {
     /// method (generic `ToObject(this)`) the primitive is an unknown
     /// callee's call.
     pub(super) fn native_this(&mut self, call: CallId, f: Tok, toks: Tokens<'_>, prim: u16) {
+        if prim != 0 && matches!(self.toks[f as usize], TokKind::BuiltinFn(Native::StackGetter(_) | Native::StackFrameMethod(_))) {
+            self.call_tok(call, f, None);
+        }
         for &r in toks {
             self.call_tok(call, f, Some(r));
         }

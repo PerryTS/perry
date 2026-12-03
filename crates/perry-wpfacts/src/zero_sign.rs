@@ -125,6 +125,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::Fulfil { dst }
         | Cons::Falsy { dst }
         | Cons::NotBuffer { dst, .. }
+        | Cons::StackOverride { dst }
         | Cons::NotObjectProto { dst }
         | Cons::NotError { dst, .. }
         | Cons::NotRegExp { dst }
@@ -231,6 +232,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::SuperCtorParent { .. }
         | Cons::Accessor { .. }
         | Cons::AccessorInstall { .. }
+        | Cons::CaptureStack { .. }
         | Cons::AnnexBDefine { .. }
         | Cons::ProtoFrom { .. }
         | Cons::ProtoOf { .. }

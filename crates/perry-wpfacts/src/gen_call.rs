@@ -1045,6 +1045,9 @@ impl<'a> Gen<'a> {
         let birth_tm = self.iife_param_template(fx, &args);
         match name {
             "js_class_lexical_binding_get" if args.len() == 1 => self.class_binding_get(args[0]),
+            "js_iterator_result_validate" if args.len() == 1 => {
+                self.iterator_result_validate(args[0])
+            }
             "js_class_lexical_binding_set" if args.len() == 2 => {
                 self.class_binding_set(args[0], args[1])
             }

@@ -71,6 +71,7 @@ fn pulled(m: &mut Model, t: Tok, call: CallId) -> NodeId {
         let c2 = m.solver_call(
             call,
             CallSite {
+                ordered_spreads: Vec::new(),
                 first_arg_fixed: false,
                 spread_pos: None,
                 this: ThisArg::Node(recv),
@@ -134,6 +135,56 @@ pub(super) fn call(m: &mut Model, t: Tok, name: Option<&str>, call: CallId) -> b
     }
 }
 
+/// The realm identity of generator protocol member `name`
+/// (`%GeneratorPrototype%.next` ..., `%AsyncGeneratorPrototype%.next` ...).
+fn protocol_identity(asynchronous: bool, name: &str) -> Option<&'static str> {
+    Some(match (asynchronous, name) {
+        (false, "next") => "%GeneratorPrototype%.next",
+        (false, "return") => "%GeneratorPrototype%.return",
+        (false, "throw") => "%GeneratorPrototype%.throw",
+        (true, "next") => "%AsyncGeneratorPrototype%.next",
+        (true, "return") => "%AsyncGeneratorPrototype%.return",
+        (true, "throw") => "%AsyncGeneratorPrototype%.throw",
+        _ => return None,
+    })
+}
+
+/// Is `identity` a generator protocol member (`protocol_identity`)?
+pub(crate) fn is_protocol_identity(identity: &str) -> bool {
+    [false, true].into_iter().any(|a| {
+        ["next", "return", "throw"]
+            .into_iter()
+            .any(|n| protocol_identity(a, n) == Some(identity))
+    })
+}
+
+/// A call of generator protocol member `identity` with receiver `r`
+/// (`f.call(g)`, the `for await` close's `Call(return, iterator)`): on a
+/// generator object of its kind, that generator's step, as the method call
+/// `g.return()` runs it (`function_method`; 27.5.3.2-4, 27.6.1.2-4).
+/// Any other receiver fails the brand check: GeneratorValidate throws a
+/// TypeError (27.5.3.2), AsyncGeneratorValidate rejects the promise the
+/// call returns (27.6.3.x, `IfAbruptRejectPromise`).
+pub(crate) fn protocol_call(m: &mut Model, identity: &str, r: Tok, call: CallId) {
+    let asynchronous = identity.starts_with("%AsyncGeneratorPrototype%.");
+    let name = identity.rsplit_once('.').map(|(_, k)| k);
+    if generator(m, r) == Some(asynchronous) {
+        super::collections::function_method(m, r, name, call);
+    } else if asynchronous {
+        let p = site_tmpl(m, call, "Promise");
+        ret_tok(m, call, p);
+    }
+}
+
+/// A call of generator protocol member `identity` with `this` undefined
+/// (a bare call of the value): the brand check fails (`protocol_call`).
+pub(crate) fn protocol_call_undefined_this(m: &mut Model, identity: &str, call: CallId) {
+    if identity.starts_with("%AsyncGeneratorPrototype%.") {
+        let p = site_tmpl(m, call, "Promise");
+        ret_tok(m, call, p);
+    }
+}
+
 /// A read of member `name` of generator object `t` as a value
 /// (`const f = g[Symbol.iterator]`, `g.next`), when the intrinsic chain
 /// holds it: the function value there, which the model does not name (a
@@ -150,13 +201,18 @@ pub(super) fn load(m: &mut Model, t: Tok, name: &str, dst: NodeId) -> bool {
         return false;
     }
     let a = m.atom(name);
-    // Imprecise on purpose: the generic built-in function token, with no
-    // identity. A value read of `g.next` / `g[Symbol.iterator]` is an
-    // opaque builtin function, so `f.call(g)` lets `g` escape and returns
-    // ⊤. A member-identity token (`Native::Member { identity }` of the
-    // `%GeneratorPrototype%` / `%IteratorPrototype%` member) belongs here
-    // once the realm names these members.
-    let bf = builtin_fn(m, "generator object member");
+    // `next`, `return`, `throw`: the realm's member of `%GeneratorPrototype%`
+    // / `%AsyncGeneratorPrototype%` (its declaration names them), called
+    // per receiver (`protocol_call`). The self-iterator and the helpers are
+    // the generic built-in function token, with no identity: a call of one
+    // with `g` as `this` lets `g` escape and returns ⊤.
+    let bf = match protocol_identity(asynchronous, name) {
+        Some(identity) => m.tok(TokKind::BuiltinFn(Native::Member {
+            identity,
+            holder: None,
+        })),
+        None => builtin_fn(m, "generator object member"),
+    };
     m.add_tok(dst, bf);
     // A key a store into ⊤ may have written onto the chain reads what was
     // stored too, unless the read is final (DEC 250).

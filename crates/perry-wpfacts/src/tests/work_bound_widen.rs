@@ -155,3 +155,72 @@ fn widened_solve_stops_at_its_own_bound_and_claims_nothing() {
         .iter()
         .all(|s| matches!(s.verdict, Verdict::No(_))));
 }
+
+fn bound_marker(source: &str, expected: Verdict) {
+    let facts = run(source, 0);
+    assert!(!facts.stats.aborted);
+    let marker = facts.sites.iter().find(|s| s.key == "marker" && s.is_call)
+        .expect("reachable marker must have a site record");
+    assert_eq!(marker.verdict, expected, "targets {:?}", marker.targets);
+    if expected == Verdict::T0Mono {
+        assert_eq!(marker.target_fns.len(), 1);
+        assert!(marker.targets[0].contains("Only::marker"), "targets {:?}", marker.targets);
+    }
+}
+
+#[test]
+fn captured_spread_dispatch() { bound_marker(include_str!("dispatch.js"), Verdict::T0Mono); }
+#[test]
+fn captured_explicit_dispatch() { bound_marker(include_str!("dispatch-fixed.js"), Verdict::T0Mono); }
+#[test]
+fn captured_spread_receiver() { bound_marker(include_str!("spread.js"), Verdict::T0Mono); }
+#[test]
+fn captured_spread_mixed() { bound_marker(include_str!("mixed.js"), Verdict::T0Mono); }
+#[test]
+fn captured_spread_absent_receiver() { bound_marker(include_str!("empty.js"), Verdict::Throws); }
+
+
+#[test]
+fn explicit_mixed_order_control() {
+    bound_marker(include_str!("mixed.js").replace("...[new Earlier()]", "new Earlier()").as_str(), Verdict::T0Mono);
+}
+
+#[test]
+fn ordinary_spread_mixed_order_control() {
+    let source = include_str!("mixed.js").replace("const make = choose.bind(null, new Earlier(), ...[new Earlier()], new Only());", "")
+        .replace("make(new Later())", "choose(new Earlier(), ...[new Earlier()], new Only(), new Later())");
+    bound_marker(&source, Verdict::T0Mono);
+}
+
+#[test]
+fn selected_bound_spread() { bound_marker(include_str!("select-bound.js"), Verdict::T0Mono); }
+#[test]
+fn selected_bound_spread_fixed_selector() { bound_marker(include_str!("select-fixed.js"), Verdict::T0Mono); }
+#[test]
+fn selected_bound_explicit_capture() { bound_marker(include_str!("select-explicit-bind.js"), Verdict::T0Mono); }
+#[test]
+fn aliased_bound_spread() { bound_marker(include_str!("aliased.js"), Verdict::T0Mono); }
+
+#[test]
+fn captured_spread_operand_order() { bound_marker(include_str!("source-operand.js"), Verdict::T0Mono); }
+#[test]
+fn captured_explicit_operand_order() { bound_marker(include_str!("source-operand-explicit.js"), Verdict::T0Mono); }
+#[test]
+fn captured_spread_operand_fixed() { bound_marker(include_str!("source-operand-fixed.js"), Verdict::T0Mono); }
+
+#[test]
+fn ordinary_mixed_arguments_activate_the_selected_method() {
+    bound_marker(include_str!("ordinary-dispatch.js"), Verdict::T0Mono);
+}
+
+#[test]
+fn ordered_argument_activates_selected_callback() {
+    bound_marker(include_str!("ordered-activation.js"), Verdict::T0Mono);
+}
+
+#[test]
+fn ordered_moved_argument_keeps_callback_dormant() {
+    let facts = run(include_str!("ordered-activation-moved.js"), 0);
+    assert!(!facts.stats.aborted);
+    assert!(!facts.sites.iter().any(|s| s.key == "marker" && s.is_call));
+}

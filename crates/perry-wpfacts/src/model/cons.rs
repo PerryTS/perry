@@ -435,6 +435,8 @@ pub enum Cons {
     /// primitive pass. The binding's other values pass all (a `Guard`,
     /// `guard::NOT_OBJECT_CTOR`, on the read of the global).
     NotObjectProto { dst: NodeId },
+    /// Values accepted by the runtime stack formatter closure check.
+    StackOverride { dst: NodeId },
     /// Rule NOT-ERROR: `x instanceof Error` false of the intrinsic binding:
     /// the values but the ones whose prototype chain surely reaches
     /// `%Error.prototype%` (a native Error, an instance of a program class
@@ -686,6 +688,8 @@ pub enum Cons {
     },
     /// A direct Annex B runtime entry, dispatched per receiver token.
     AnnexBDefine { call: CallId, setter: bool },
+    /// Install the runtime lazy stack accessor on a possible target.
+    CaptureStack { call: CallId },
     /// Reflect an accessor descriptor after ToPropertyKey.
     AnnexBLookup { call: CallId, setter: bool },
     /// The node holds objects whose prototype set includes `src`'s values.
@@ -1234,6 +1238,7 @@ impl Cons {
                 | Cons::FieldTruthy { .. }
                 | Cons::Fulfil { .. }
                 | Cons::NotBuffer { .. }
+                | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
                 | Cons::NotError { .. }
                 | Cons::NotRegExp { .. }
@@ -1267,6 +1272,7 @@ impl Cons {
                 | Cons::FieldTruthy { .. }
                 | Cons::Fulfil { .. }
                 | Cons::NotBuffer { .. }
+                | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
                 | Cons::NotError { .. }
                 | Cons::NotRegExp { .. }
@@ -1340,6 +1346,7 @@ impl Cons {
             Cons::SpreadForeign { .. } => "spreadforeign",
             Cons::TypeIs { .. } => "typeis",
             Cons::NotBuffer { .. } => "notbuffer",
+            Cons::StackOverride { .. } => "stackoverride",
             Cons::NotObjectProto { .. } => "notobjectproto",
             Cons::NotError { .. } => "noterror",
             Cons::NotRegExp { .. } => "notregexp",
@@ -1386,6 +1393,7 @@ impl Cons {
             Cons::BirthField { .. } => "birthfield",
             Cons::Accessor { .. } => "accessor",
             Cons::AccessorInstall { .. } => "accinstall",
+            Cons::CaptureStack { .. } => "capturestack",
             Cons::AnnexBDefine { .. } => "annexbdefine",
             Cons::AnnexBLookup { .. } => "annexblookup",
             Cons::ProtoFrom { .. } => "protofrom",
@@ -1493,6 +1501,7 @@ impl Cons {
             | Cons::IndexHoleIn { .. }
             | Cons::IndexKept
             | Cons::ArrayLenArg { .. }
+            | Cons::StackOverride { .. }
             | Cons::NotObjectProto { .. }
             | Cons::NotError { .. }
             | Cons::ObjTagProbe { .. }
@@ -1664,6 +1673,7 @@ impl Cons {
             | Cons::StoreKeyed { .. }
             | Cons::AccessorKeyed { .. }
             | Cons::EnumKeyStore { .. }
+            | Cons::CaptureStack { .. }
             | Cons::AnnexBDefine { .. }
             | Cons::AnnexBLookup { .. } => ProxyOperand::Trap,
             // An internal method of the Proxy runs and no PX model of it is built

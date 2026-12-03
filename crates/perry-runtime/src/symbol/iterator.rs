@@ -10,8 +10,21 @@ use crate::string::js_string_from_bytes;
 ///
 /// Returns a raw `*mut ArrayHeader` as i64 (unboxed). Callers should NaN-box
 /// with POINTER_TAG before handing the result to user code.
+#[cfg(not(feature = "native-host-objects"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_get_own_property_symbols(obj_f64: f64) -> i64 {
+    object_get_own_property_symbols_impl(obj_f64)
+}
+
+// Host callback exceptions may cross this generated-code entry.
+#[cfg(feature = "native-host-objects")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_object_get_own_property_symbols(obj_f64: f64) -> i64 {
+    object_get_own_property_symbols_impl(obj_f64)
+}
+
+#[inline(always)]
+unsafe fn object_get_own_property_symbols_impl(obj_f64: f64) -> i64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(obj_f64);
     if let Some(result) =
@@ -36,12 +49,19 @@ unsafe fn get_own_symbols_ordinary(obj_f64: f64) -> i64 {
         {
             let object = addr as *const crate::object::ObjectHeader;
             if !crate::object::overflow::shadowed(object)
-                && crate::object::shapes::shape_record_of_receiver(
+                && let Some(record) = crate::object::shapes::shape_record_of_receiver(
                     (crate::object::shapes::object_shape_stamp(object)).0,
                 )
-                .is_some_and(|record| record.proves_no_symbols())
             {
-                return crate::array::js_array_alloc(0) as i64;
+                if record.proves_no_symbols() {
+                    return crate::array::js_array_alloc(0) as i64;
+                }
+                #[cfg(feature = "native-host-objects")]
+                if record.object_kind() == crate::object::shapes::ShapeObjectKind::NativeHost
+                    && let Some(keys) = crate::object::host_objects::own_keys(obj_f64, 2)
+                {
+                    return (keys.to_bits() & POINTER_MASK) as i64;
+                }
             }
         }
     }

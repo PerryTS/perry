@@ -7,7 +7,39 @@ use crate::builtins::*;
 /// BoundFunctionCreate(target `t`, `arg(0)`, `rest(1)`) for `call`, into
 /// its result (the declared `bound` operand of `Function.prototype.bind`).
 pub(in crate::builtins) fn bound_into_result(m: &mut Model, t: Tok, call: CallId) {
-    let c = m.calls[call as usize].clone();
+    let raw = m.spread_view_source.get(&call).copied().unwrap_or(call);
+    let mut c = m.calls[call as usize].clone();
+    if !m.calls[raw as usize].ordered_spreads.is_empty() {
+        let shape = m.bound_spread_shape(raw);
+        if shape != SpreadShape::Variable {
+            let lengths = match shape {
+                SpreadShape::Pending => {
+                    m.bound_literal_guards.insert((call, t), None);
+                    return;
+                }
+                SpreadShape::Fixed(lengths) => lengths,
+                SpreadShape::Variable => unreachable!(),
+            };
+            c.args = m.expanded_arguments(raw, &lengths);
+            m.bound_literal_guards.insert((call, t), Some(lengths));
+            c.spread.clear();
+        }
+    }
+    // A variable-length list has a fixed prefix, followed by the
+    // remaining iterator yields and any displaced explicit arguments.
+    let mut tail = None;
+    if !c.spread.is_empty() {
+        let source = &m.calls[raw as usize];
+        let first = source.ordered_spreads.first().map_or_else(
+            || source.spread_pos.map_or(source.first_arg_fixed as usize, |p| p.fixed as usize),
+            |op| op.before,
+        );
+        c.args = source.args[..first].to_vec();
+        if first == 0 {
+            c.args.push(m.argument_projection(raw, 0, false));
+        }
+        tail = Some(m.argument_projection(raw, first.max(1), true));
+    }
     // One bound value per (birth site, target): a bound value is a
     // birth, so every instance's copy of the bind call makes the
     // same one. Every bound target of a site with one root target
@@ -23,7 +55,7 @@ pub(in crate::builtins) fn bound_into_result(m: &mut Model, t: Tok, call: CallId
     // carries its caller's values.
     let rebind = matches!(m.toks[t as usize], TokKind::Bound(_));
     let root = crate::builtins::bound_root(m, t);
-    let key = (m.birth_ctx(call), root, rebind);
+    let key = (m.birth_ctx(call), root, rebind, c.args.len().saturating_sub(1), !c.spread.is_empty());
     let b = match m.bound_index.get(&key) {
         Some(&b) => b,
         None => {
@@ -52,12 +84,22 @@ pub(in crate::builtins) fn bound_into_result(m: &mut Model, t: Tok, call: CallId
         Some(&n) => m.edge(n, bthis),
         None => m.add_prim(bthis, prim::UNDEF),
     }
-    let mut extra = Vec::new();
-    for (i, &a) in c.args_from(1).iter().enumerate() {
-        match bargs.get(i) {
-            Some(&p) => m.edge(a, p),
-            None => extra.push(a),
-        }
+    for (&a, &p) in c.args_from(1).iter().zip(&bargs) {
+        m.edge(a, p);
+    }
+    if let Some(tail) = tail {
+        let list = site_tmpl_born(m, raw, "bound argument list", true, false);
+        let elements = m.field_any(list);
+        m.edge(tail, elements);
+        let captured = match m.bound_list_spread.get(&b) {
+            Some(&n) => n,
+            None => {
+                let n = m.node_l("bound-spread-list");
+                m.bound_list_spread.insert(b, n);
+                n
+            }
+        };
+        m.add_tok(captured, list);
     }
     let bt = m.tok(TokKind::Bound(b));
     // A Proxy target's [[GetPrototypeOf]] runs its `getPrototypeOf` trap
@@ -67,12 +109,165 @@ pub(in crate::builtins) fn bound_into_result(m: &mut Model, t: Tok, call: CallId
         m.proto_node(bt);
     }
     m.add_tok(c.ret, bt);
-    // bind(...spread), or more bound args than the bound value's
-    // first maker had (a call the solver made for the site): the
-    // extra bound args land anywhere.
-    for s in c.spread.iter().copied().chain(extra) {
-        let r = m.reason("bind with spread arguments");
-        m.sink_node(s, r);
+
+}
+
+#[derive(PartialEq)]
+enum SpreadShape {
+    Pending,
+    Fixed(Vec<usize>),
+    Variable,
+}
+
+impl Model {
+    fn bound_spread_read(&mut self, source: NodeId, index: u32) -> NodeId {
+        if let Some(&read) = self.bound_spread_reads.get(&(source, index)) {
+            return read;
+        }
+        let dst = self.node_l("bound-spread-arg");
+        let idx = self.index_literal(index);
+        self.cons(source, Cons::IdxLoad { idx, dst, shape: 0, enumerable: false, kept: false });
+        self.bound_spread_reads.insert((source, index), dst);
+        dst
+    }
+
+    fn expanded_arguments(&mut self, call: CallId, lengths: &[usize]) -> Vec<NodeId> {
+        let c = self.calls[call as usize].clone();
+        let mut args = Vec::new();
+        let mut plain = 0;
+        for (op, &len) in c.ordered_spreads.iter().zip(lengths) {
+            args.extend_from_slice(&c.args[plain..op.before]);
+            if let Some(values) = &op.literal {
+                args.extend_from_slice(values);
+            } else {
+                for k in 0..len {
+                    args.push(self.bound_spread_read(op.source, k as u32));
+                }
+            }
+            plain = op.before;
+        }
+        args.extend_from_slice(&c.args[plain..]);
+        args
+    }
+
+    /// The value at an argument position, or all values in the suffix
+    /// starting there (rest). The relay survives loss of a width proof.
+    pub(crate) fn argument_projection(&mut self, call: CallId, pos: usize, rest: bool) -> NodeId {
+        let key = (call, pos, rest);
+        if let Some(&node) = self.argument_projections.get(&key) {
+            return node;
+        }
+        let node = self.node_l("ordered-argument");
+        self.argument_projections.insert(key, node);
+        let shape = self.bound_spread_shape(call);
+        self.wire_projection(key, shape);
+        node
+    }
+
+    fn wire_projection(&mut self, key: (CallId, usize, bool), shape: SpreadShape) {
+        let (call, pos, rest) = key;
+        let dst = self.argument_projections[&key];
+        match shape {
+            SpreadShape::Pending => { self.argument_guards.insert(key, None); }
+            SpreadShape::Fixed(widths) => {
+                let args = self.expanded_arguments(call, &widths);
+                if rest {
+                    for &arg in args.iter().skip(pos) { self.edge(arg, dst); }
+                } else if let Some(&arg) = args.get(pos) {
+                    self.edge(arg, dst);
+                } else {
+                    self.add_prim(dst, prim::UNDEF);
+                }
+                self.argument_guards.insert(key, Some(widths));
+            }
+            SpreadShape::Variable => {
+                let c = self.calls[call as usize].clone();
+                let first = c.ordered_spreads.first().map_or(c.first_arg_fixed as usize, |op| op.before);
+                for (i, &arg) in c.args.iter().enumerate() {
+                    let may_reach = if rest { i >= pos || i >= first }
+                        else { i == pos || (first <= i && i < pos) };
+                    if may_reach { self.edge(arg, dst); }
+                }
+                for (j, &s) in c.spread.iter().enumerate() {
+                    let before = c.ordered_spreads.get(j).map_or(first, |op| op.before);
+                    if rest || before <= pos {
+                        let elems = self.spread_elems_of(s);
+                        self.edge(elems, dst);
+                    }
+                }
+                if !rest && pos >= c.args.len() { self.add_prim(dst, prim::UNDEF); }
+            }
+        }
+    }
+
+    pub(crate) fn settle_argument_projections(&mut self) -> bool {
+        for (key, previous) in std::mem::take(&mut self.argument_guards) {
+            let shape = self.bound_spread_shape(key.0);
+            let unchanged = match (&shape, &previous) {
+                (SpreadShape::Fixed(new), Some(old)) => new == old,
+                (SpreadShape::Pending, None) => true,
+                _ => false,
+            };
+            if unchanged { self.argument_guards.insert(key, previous); }
+            else { self.wire_projection(key, shape); }
+        }
+        !self.wl.is_empty()
+    }
+
+    fn bound_spread_shape(&mut self, raw: CallId) -> SpreadShape {
+        let ops = self.calls[raw as usize].ordered_spreads.clone();
+        if ops.is_empty() { return SpreadShape::Variable; }
+        let mut lengths = Vec::with_capacity(ops.len());
+        for op in ops {
+            let node = &self.nodes[op.source as usize];
+            if node.prim != 0 { return SpreadShape::Variable; }
+            let tokens = node.pts.to_sorted();
+            if tokens.is_empty() { return SpreadShape::Pending; }
+            let mut length = None;
+            for t in tokens {
+                if !self.spread_positional(t) { return SpreadShape::Variable; }
+                let TokKind::Obj(tm, _) = self.toks[t as usize] else {
+                    return SpreadShape::Variable;
+                };
+                // Materialize positions only for a length witnessed by an actual
+                // list of source initializers. A numeric allocation length can be
+                // arbitrarily larger than the program that constructs the array.
+                let Some(&birth) = self.literal_width.get(&tm) else {
+                    return SpreadShape::Variable;
+                };
+                let n = self.arr_len(t);
+                let iv = self.rg(n).num;
+                if iv.lo != birth || iv.hi != birth || length.is_some_and(|k| k != birth) {
+                    return SpreadShape::Variable;
+                }
+                length = Some(birth);
+            }
+            let count = length.unwrap() as usize;
+            if op.literal.as_ref().is_some_and(|els| els.len() != count) {
+                return SpreadShape::Variable;
+            }
+            lengths.push(count);
+        }
+        SpreadShape::Fixed(lengths)
+    }
+
+    pub(crate) fn settle_bound_literals(&mut self) -> bool {
+        let guards = std::mem::take(&mut self.bound_literal_guards);
+        for ((call, t), previous) in guards {
+            let raw = self.spread_view_source.get(&call).copied().unwrap_or(call);
+            let shape = self.bound_spread_shape(raw);
+            let same = match (&shape, &previous) {
+                (SpreadShape::Fixed(new), Some(old)) => new == old,
+                (SpreadShape::Pending, None) => true,
+                _ => false,
+            };
+            if same {
+                self.bound_literal_guards.insert((call, t), previous);
+            } else {
+                bound_into_result(self, t, call);
+            }
+        }
+        !self.wl.is_empty()
     }
 }
 
@@ -181,6 +376,7 @@ pub(in crate::builtins) fn function_method(
                     None => ThisArg::Undef,
                 };
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this,
@@ -218,6 +414,7 @@ pub(in crate::builtins) fn function_method(
                     })
                     .collect();
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: true,
                     spread_pos: None,
                     this,
@@ -259,6 +456,7 @@ pub(in crate::builtins) fn function_method(
                     }
                 };
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this,
@@ -365,6 +563,7 @@ pub(in crate::builtins) fn function_method(
             let call2 = m.solver_call(
                 call,
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this: c.this.clone(),

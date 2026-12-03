@@ -77,6 +77,7 @@ impl Model {
             | Cons::TypeIs { .. }
             | Cons::ProtoObjects { .. }
             | Cons::NotBuffer { .. }
+            | Cons::StackOverride { .. }
             | Cons::NotObjectProto { .. }
             | Cons::NotError { .. }
             | Cons::NotRegExp { .. } => self.apply_narrow(n, c, toks, prim),
@@ -115,6 +116,7 @@ impl Model {
             | Cons::BirthField { .. }
             | Cons::ThisFrom { .. } => self.apply_super_ctor(c, toks),
             Cons::Accessor { .. }
+            | Cons::CaptureStack { .. }
             | Cons::AnnexBDefine { .. }
             | Cons::AnnexBLookup { .. }
             | Cons::AccessorInstall { .. } => self.apply_accessor(n, c, toks, prim),

@@ -914,6 +914,11 @@ pub extern "C" fn js_string_locale_compare(a: *const StringHeader, b: *const Str
     // SAFETY: both pointers were just validated; the borrows do not outlive
     // the comparison, which allocates only its own scratch buffers.
     let (a, b) = unsafe { (Wtf8Str::from_header(a), Wtf8Str::from_header(b)) };
+    #[cfg(feature = "intl-collation")]
+    {
+        return crate::intl::locale_compare_with_config(0, a.bytes(), b.bytes());
+    }
+    #[allow(unreachable_code)]
     locale_compare_canonical(a, b, locale_compare_default)
 }
 
@@ -998,6 +1003,12 @@ pub extern "C" fn js_string_locale_compare_resolved(
     b: *const StringHeader,
     numeric: i32,
 ) -> f64 {
+    #[cfg(feature = "intl-collation")]
+    if is_valid_string_ptr(a) && is_valid_string_ptr(b) {
+        // `numeric` is the interned Collator configuration id here.
+        let (a, b) = unsafe { (Wtf8Str::from_header(a), Wtf8Str::from_header(b)) };
+        return crate::intl::locale_compare_with_config(numeric, a.bytes(), b.bytes());
+    }
     if numeric == 0 || !is_valid_string_ptr(a) || !is_valid_string_ptr(b) {
         // Invalid operands take the validity edge-cases of the default path.
         return js_string_locale_compare(a, b);

@@ -87,3 +87,10 @@ A new widget touches four places:
 
 - [Building from Source](building.md)
 - See `AGENTS.md` in the repository root for implementation traps
+
+### Optional Intl data
+
+The runtime feature `intl-collation` enables ICU4X string collation, including CLDR search
+tailorings. The independent `intl-full-data` feature enables full locale formatting and ICU
+dictionary word segmentation. Both select data from the `perry-intl-data` workspace member.
+Its README describes the Unicode data versions and regeneration commands.

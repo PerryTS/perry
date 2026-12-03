@@ -73,6 +73,9 @@ pub(super) fn family_load(
     if super::effects::is_internal_key(&name) {
         return;
     }
+    if fam == Family::Iterator && super::collections::async_from_sync_member(m, t, &name, dst) {
+        return;
+    }
     if fam == Family::Opaque && member_native(m, fam, what, &name).is_none() {
         if buffer_member_absent(m, what, &name)
             || inherited_member_absent(what, &name)
