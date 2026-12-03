@@ -41,6 +41,12 @@ pub(super) fn prototype(expression: &str, entry: &[Token<'_>]) -> Result<Value, 
             include_str!("../../perry-runtime/src/object/runtime_layouts/node_prototypes.rs"),
             name,
         )
+    })
+    .or_else(|_| {
+        descriptor(
+            include_str!("../../perry-runtime/src/object/runtime_layouts/stream_prototypes.rs"),
+            name,
+        )
     })?;
     // A seventh field names the realm cells that own the layout (`realm = [..]`).
     let owned = fields.len() == 7 && fields[6].starts_with("realm=");

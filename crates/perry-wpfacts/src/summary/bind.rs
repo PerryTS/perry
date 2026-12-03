@@ -256,7 +256,11 @@ impl Model {
             }
             _ => (1, lay, ft),
         };
+        // Preserve only contexts already distinguished by the precise
+        // key and statically named by program text. All others share the
+        // function's ordinary run and receive its arguments and receiver.
         let key = match widened {
+            true if self.finite_fallback && !self.text_key(key) => (1, LAY_NONE, ft),
             true => self.widened_key(key),
             false => key,
         };

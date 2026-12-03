@@ -67,9 +67,40 @@ pub struct FunctionSourceMetadata {
     pub is_non_strict_ordinary: bool,
 }
 
+/// Facts captured from the original parsed module before source specialization.
+/// Counters describe authored syntax, including unreachable dynamic imports.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NativeModuleFacts {
+    /// Original AST goal facts, before any extension policy or explicit browser goal.
+    pub original_syntax_flags: u32,
+    pub flags: u32,
+    pub requests: u32,
+    pub exports: u32,
+    pub dynamic: u32,
+}
+
+/// Explicit browser parser/evaluation goal. Never inferred from URL or extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum BrowserCodeType {
+    Script = 1,
+    Module = 2,
+}
+
 /// A complete HIR module (corresponds to one TypeScript file)
 #[derive(Debug, Clone)]
 pub struct Module {
+    /// Optional compiler-owned image interval (start, exclusive limit, actual used end).
+    /// Installed after transforms and hashed because it changes immutable output metadata.
+    pub native_class_image: Option<(u32, u32, u32)>,
+    /// Original syntax/context facts for native package admission.
+    pub native_module_facts: Option<NativeModuleFacts>,
+    pub browser_code_type: Option<BrowserCodeType>,
+    pub native_script_completion_local: Option<crate::types::LocalId>,
+    /// Authenticated original source + exact transform lineage, keyed by current FuncId.
+    pub native_function_sources: std::collections::HashMap<FuncId, NativeFunctionSource>,
+    /// AST callable kind remains available even without retained source.
+    pub native_function_kinds: std::collections::HashMap<FuncId, u32>,
     /// Module name/path
     pub name: String,
     pub class_family_syntax: Option<ClassFamilySyntax>,
@@ -371,6 +402,12 @@ impl Module {
 
     pub fn new(name: impl Into<String>) -> Self {
         Self {
+            native_class_image: None,
+            native_module_facts: None,
+            browser_code_type: None,
+            native_script_completion_local: None,
+            native_function_sources: std::collections::HashMap::new(),
+            native_function_kinds: std::collections::HashMap::new(),
             name: name.into(),
             imports: Vec::new(),
             exports: Vec::new(),

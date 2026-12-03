@@ -590,6 +590,33 @@ pub(crate) unsafe fn keys_have_slots(keys: *const ArrayHeader, count: u32) -> bo
     !attrs.is_null() && prefix_word(attrs, count).summary & SUMMARY_SLOTS != 0
 }
 
+/// Is every one of the first `count` positions of `keys` its own storage
+/// slot and no entry private? One header load and the cumulative attribute
+/// word: a list without attributes answers yes, an ordered overflow table
+/// (it names each entry's slot and may hold private entries) no.
+///
+/// # Safety
+/// As [`keys_attrs`].
+#[inline]
+pub(crate) unsafe fn keys_plain_slots(keys: *const ArrayHeader, count: u32) -> bool {
+    if count == 0 || (keys as usize) < perry_abi::RECEIVER_HANDLE_FLOOR || (keys as u64) >> 48 != 0
+    {
+        return true;
+    }
+    let header = &*crate::gc::header_from_trusted_user_ptr(keys.cast());
+    if header.obj_type == crate::gc::GC_TYPE_OVERFLOW {
+        return false;
+    }
+    if header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
+        && (crate::gc_type_is_not_array!(header.obj_type)
+            || header._reserved & crate::gc::GC_ARRAY_KEY_ATTRS == 0)
+    {
+        return true;
+    }
+    let attrs = keys_attrs(keys);
+    attrs.is_null() || prefix_word(attrs, count).summary & (SUMMARY_SLOTS | SUMMARY_PRIVATE) == 0
+}
+
 /// Must a list extending the first `count` keys carry an attributes array:
 /// does some key carry an entry or its own storage slot?
 ///

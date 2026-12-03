@@ -108,6 +108,7 @@ fn cps_mark_async_fn(func: &mut Function, next_local_id: &mut LocalId) {
 
 /// Run the pre-pass on every async function in the module.
 pub fn transform_async_to_generator(module: &mut Module) {
+    let provenance = crate::native_function_provenance::Session::start();
     // NOTE: previously bailed the ENTIRE module (incl. every top-level async
     // fn) to block-wait when any class had `__perry_cap_*` fields (v0.5.323
     // issue #212 capture rewrite), because the async-step driver's fresh
@@ -275,6 +276,7 @@ pub fn transform_async_to_generator(module: &mut Module) {
             }
         }
     }
+    provenance.finish(module);
 }
 
 fn rewrite_async_closures_in_stmts(
@@ -390,6 +392,7 @@ fn rewrite_async_closures_in_expr(
     };
     if should_rewrite {
         if let Expr::Closure {
+            func_id,
             params,
             body,
             captures,
@@ -429,6 +432,12 @@ fn rewrite_async_closures_in_expr(
                 let owned_captures_this = *captures_this;
                 let owned_captures_new_target = *captures_new_target;
                 let owned_enclosing_class = enclosing_class.clone();
+                let synth_id = *next_func_id;
+                crate::native_function_provenance::derive(
+                    perry_hir::NativeFunctionTransform::Async,
+                    *func_id,
+                    synth_id,
+                );
                 let new_body = crate::generator::transform_plain_async_closure_body(
                     owned_body,
                     &owned_params,
@@ -577,7 +586,7 @@ fn hoist_awaits_in_stmt(mut stmt: Stmt, next_id: &mut LocalId, hoisted: &mut Vec
                 //     <body>
                 //   }
                 let first = alloc_local(next_id);
-                hoisted.push(Stmt::Let {
+                hoisted.push(Stmt::Let { lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id: first,
                     name: format!("__dw_first_{}", first),
@@ -640,7 +649,7 @@ fn hoist_awaits_in_stmt(mut stmt: Stmt, next_id: &mut LocalId, hoisted: &mut Vec
                 let mut new_body = Vec::with_capacity(body.len() + 3);
                 if let Some(c) = cond_taken {
                     let t = alloc_local(next_id);
-                    new_body.push(Stmt::Let {
+                    new_body.push(Stmt::Let { lexical: false,
                         byte_offset: 0, /*HPOS*/
                         id: t,
                         name: format!("__loop_cond_await_{}", t),
@@ -750,7 +759,7 @@ fn lift_scoped_temp_with_await(
     let Expr::ScopedTemp { id, value, body } = std::mem::replace(expr, Expr::Undefined) else {
         unreachable!()
     };
-    let mut declaration = vec![Stmt::Let {
+    let mut declaration = vec![Stmt::Let { lexical: false,
         byte_offset: 0, /*HPOS*/
         id,
         name: format!("__optional_base_{id}"),
@@ -829,7 +838,7 @@ fn hoist_awaits_in_expr_full(expr: &mut Expr, next_id: &mut LocalId, hoisted: &m
         // out of the await BEFORE we push the hoisted let. See the
         // longer comment in `hoist_awaits_avoiding_top_level`.
         hoist_fetch_with_auth_inside_await(&mut original, next_id, hoisted);
-        hoisted.push(Stmt::Let {
+        hoisted.push(Stmt::Let { lexical: false,
             byte_offset: 0, /*HPOS*/
             id,
             name: format!("__await_{}", id),
@@ -902,7 +911,7 @@ fn hoist_fetch_with_auth_inside_await(
     }
     let id = alloc_local(next_id);
     let original = std::mem::replace(inner.as_mut(), Expr::LocalGet(id));
-    hoisted.push(Stmt::Let {
+    hoisted.push(Stmt::Let { lexical: false,
         byte_offset: 0, /*HPOS*/
         id,
         name: format!("__await_fetch_{}", id),
@@ -1056,7 +1065,7 @@ fn expr_contains_await(expr: &Expr) -> bool {
 fn restructure_awaited_loop_cond(cond: Expr, body: Vec<Stmt>, next_id: &mut LocalId) -> Stmt {
     let t = alloc_local(next_id);
     let mut new_body = Vec::with_capacity(body.len() + 2);
-    new_body.push(Stmt::Let {
+    new_body.push(Stmt::Let { lexical: false,
         byte_offset: 0, /*HPOS*/
         id: t,
         name: format!("__loop_cond_await_{}", t),
@@ -1103,7 +1112,7 @@ fn lift_conditional_with_await_branches(
         ..
     } = owned
     {
-        hoisted.push(Stmt::Let {
+        hoisted.push(Stmt::Let { lexical: false,
             byte_offset: 0, /*HPOS*/
             id: temp_id,
             name: format!("__cond_await_{}", temp_id),
@@ -1166,7 +1175,7 @@ fn lift_logical_with_await_rhs(expr: &mut Expr, next_id: &mut LocalId, hoisted: 
         byte_offset,
     } = owned
     {
-        hoisted.push(Stmt::Let {
+        hoisted.push(Stmt::Let { lexical: false,
             byte_offset: 0, /*HPOS*/
             id: temp_id,
             name: format!("__logic_await_{}", temp_id),

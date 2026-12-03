@@ -151,7 +151,7 @@ pub(super) fn lower_iterator_protocol_for_of(
         let iter_id = ctx.fresh_local();
         ctx.locals
             .push((format!("__iter_{}", iter_id), iter_id, Type::Any));
-        result.push(Stmt::Let {
+        result.push(Stmt::Let { lexical: false,
             byte_offset: stmt.span().lo.0,
             id: iter_id,
             name: format!("__iter_{}", iter_id),
@@ -181,7 +181,7 @@ pub(super) fn lower_iterator_protocol_for_of(
             raw_next_call
         };
         if needs_await {
-            result.push(Stmt::Let {
+            result.push(Stmt::Let { lexical: false,
                 byte_offset: stmt.span().lo.0,
                 id: result_id,
                 name: format!("__result_{}", result_id),
@@ -211,7 +211,7 @@ pub(super) fn lower_iterator_protocol_for_of(
         let value_id = ctx.fresh_local();
         ctx.locals
             .push((format!("__gen_value_{value_id}"), value_id, Type::Any));
-        let value_stmt = Stmt::Let {
+        let value_stmt = Stmt::Let { lexical: false,
             byte_offset: stmt.span().lo.0,
             id: value_id,
             name: format!("__gen_value_{value_id}"),
@@ -230,7 +230,7 @@ pub(super) fn lower_iterator_protocol_for_of(
             Some(ast::Pat::Ident(ident)) => {
                 let name = ident.id.sym.to_string();
                 let id = ctx.define_local(name.clone(), Type::Any);
-                body_stmts.push(Stmt::Let {
+                body_stmts.push(Stmt::Let { lexical: false,
                     byte_offset: stmt.span().lo.0,
                     id,
                     name,
@@ -254,7 +254,7 @@ pub(super) fn lower_iterator_protocol_for_of(
             }
             None => {
                 let item_id = ctx.define_local("__gen_item".to_string(), Type::Any);
-                body_stmts.push(Stmt::Let {
+                body_stmts.push(Stmt::Let { lexical: false,
                     byte_offset: stmt.span().lo.0,
                     id: item_id,
                     name: "__gen_item".to_string(),

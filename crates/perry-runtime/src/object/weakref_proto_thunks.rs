@@ -305,13 +305,13 @@ pub(super) fn install_weakref_proto_methods(
             ipm(
                 proto_obj,
                 "register",
-                crate::fn_info!(#[realm(FinalizationRegistry.prototype.register)] export crate::object::weakref_proto_thunks::finreg_proto_register_thunk, 3; with_declared(2), with_flags(crate::closure::FN_BUILTIN)),
+                crate::fn_info!(#[realm(FinalizationRegistry.prototype.register, effects = { identity(arg(0)); stores(arg(1) -> islot(this, held)); identity(arg(2)); returns(prim(undefined)) })] export crate::object::weakref_proto_thunks::finreg_proto_register_thunk, 3; with_declared(2), with_flags(crate::closure::FN_BUILTIN)),
                 2,
             );
             ipm(
                 proto_obj,
                 "unregister",
-                crate::fn_info!(#[realm(FinalizationRegistry.prototype.unregister)] export crate::object::weakref_proto_thunks::finreg_proto_unregister_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)),
+                crate::fn_info!(#[realm(FinalizationRegistry.prototype.unregister, effects = { identity(arg(0)); returns(prim(bool)) })] export crate::object::weakref_proto_thunks::finreg_proto_unregister_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)),
                 1,
             );
         }

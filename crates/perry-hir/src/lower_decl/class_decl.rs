@@ -418,7 +418,7 @@ pub fn lower_class_decl(
         Some(ast::Expr::Ident(ident))
             if self_binding_wanted
                 && !decl_self_binding::class_body_has_private_names(&class_decl.class)
-                && !decl_self_binding::class_body_has_computed_keys(&class_decl.class)
+                && !decl_self_binding::class_body_has_computed_field_keys(&class_decl.class)
                 && !ctx.class_definition_runs_once(class_decl.class.span) =>
         {
             ctx.lookup_local(ident.sym.as_ref())
@@ -710,15 +710,11 @@ pub fn lower_class_decl(
     // fresh class expression uses: the first evaluation's instances carry no
     // capture fields and read the environment directly while the class has
     // had one evaluation.
-    let evaluates_repeatedly = may_evaluate_repeatedly(
-        ctx,
-        class_decl.class.span,
-        extends_expr.is_some(),
-        native_extends.is_some(),
-    );
+    let evaluates_repeatedly =
+        may_evaluate_repeatedly(ctx, class_decl.class.span, native_extends.is_some());
     let later_evaluations_fresh = self_binding_wanted
         && !decl_self_binding::class_body_has_private_names(&class_decl.class)
-        && !decl_self_binding::class_body_has_computed_keys(&class_decl.class)
+        && !decl_self_binding::class_body_has_computed_field_keys(&class_decl.class)
         && evaluates_repeatedly;
     // #13965: a computed-key declaration that may run more than once is a
     // fresh class object too (its captures or its shared-first evaluation make

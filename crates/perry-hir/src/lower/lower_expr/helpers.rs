@@ -261,7 +261,7 @@ pub(crate) fn wrap_with_gets(property: &str, fallback: Expr, envs: Vec<LocalId>)
 /// The HOLE-sentinel `Stmt::Let` for a with-fallback implicit global,
 /// emitted just ahead of the with statement that minted it.
 pub(crate) fn with_implicit_unset_let(id: LocalId, name: String) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0, /*HPOS*/
         id,
         name,

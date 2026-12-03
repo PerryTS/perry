@@ -14,10 +14,13 @@
 //!   against them;
 //! - `PERRY_FACTS_REPORT=1` prints the pass statistics and wall time;
 //! - `PERRY_FACTS_MAX_WORK` (default `DEFAULT_MAX_WORK`): a deterministic
-//!   work bound on the solve (token propagations); past it the solve stops
-//!   and the program gets no facts at all (the sound fallback). 0 = none;
-//! - `PERRY_FACTS_BUDGET_SECS` (default off): an optional wall-clock bound
-//!   with the same fallback (machine-dependent, so never the default);
+//!   work bound on the precise solve (token propagations); past it the
+//!   program is solved in the finite fallback domain instead. 0 = none;
+//! - `PERRY_FACTS_MAX_PTS` (default 256M): the same switch on points-to
+//!   entries (and nodes = entries / 8) of the precise solve;
+//! - `PERRY_FACTS_BUDGET_SECS` (default off): an optional wall-clock bound;
+//!   past it the program gets no facts (machine-dependent, so never the
+//!   default);
 //! - `PERRY_FACTS_PROFILE=1`: per-constraint-kind solve profile in the dump;
 //! - `PERRY_FACTS_EXPLAIN=1`: diagnostics — each ⊤ site verdict names
 //!   where ⊤ first entered (the precision report groups by it);
@@ -232,6 +235,7 @@ pub(crate) fn run(
     activation: Option<perry_wpfacts::Activation>,
     native_externs: BTreeMap<String, perry_wpfacts::NativeResult>,
     node_addons: bool,
+    host: Option<&'static perry_wpfacts::host::HostTable>,
 ) -> Option<Arc<perry_wpfacts::ProgramFacts>> {
     if !perry_wpfacts::enabled_from_env() {
         return None;
@@ -310,15 +314,18 @@ pub(crate) fn run(
         optimistic_json_key: std::env::var("PERRY_FACTS_OPTIMISTIC_JSON_KEY").as_deref() == Ok("1"),
         json_positions: std::env::var("PERRY_FACTS_JSON_POSITIONS").as_deref() == Ok("1"),
         node_addons,
+        host,
         sabotage: std::env::var("PERRY_FACTS_SABOTAGE")
             .ok()
             .filter(|s| !s.is_empty()),
-        // Past either bound the program simply gets no facts (sound).
+        // Past the wall budget the program gets no facts (sound).
         budget_secs: env_count("PERRY_FACTS_BUDGET_SECS").filter(|&s| s != 0),
         max_work: Some(env_count("PERRY_FACTS_MAX_WORK").unwrap_or(DEFAULT_MAX_WORK)),
         profile: std::env::var("PERRY_FACTS_PROFILE").is_ok_and(|v| v == "1"),
-        // Points-to entries bound (memory); past it the program gets no facts.
-        max_pts: Some(env_count("PERRY_FACTS_MAX_PTS").unwrap_or(2_000_000_000)),
+        // Points-to entries bound (memory) of the precise solve.
+        // 256M entries (32M nodes): past it the precise solve does not fit a
+        // 40 GB build host; the finite fallback takes over (WIDEN24).
+        max_pts: Some(env_count("PERRY_FACTS_MAX_PTS").unwrap_or(256_000_000)),
         export_sources,
         explain: std::env::var("PERRY_FACTS_EXPLAIN").is_ok_and(|v| v == "1")
             || perry_codegen::fallback_diag::enabled(),
@@ -1802,6 +1809,8 @@ fn verification_sites(
             let verdict = match site.verdict {
                 perry_wpfacts::Verdict::OwnLength => SiteVerdict::OwnLength,
                 perry_wpfacts::Verdict::NativeMember => SiteVerdict::NativeMember,
+                perry_wpfacts::Verdict::HostMember { .. }
+                | perry_wpfacts::Verdict::HostGet { .. } => SiteVerdict::HostMember,
                 perry_wpfacts::Verdict::T0Mono => SiteVerdict::T0Mono,
                 perry_wpfacts::Verdict::T0Set => SiteVerdict::T0Set,
                 perry_wpfacts::Verdict::E0 => SiteVerdict::E0,
@@ -1814,6 +1823,7 @@ fn verification_sites(
                 | perry_wpfacts::Verdict::AccessorSet
                 | perry_wpfacts::Verdict::AddsKey
                 | perry_wpfacts::Verdict::KnownObjectStore
+                | perry_wpfacts::Verdict::HostSet { .. }
                 | perry_wpfacts::Verdict::PerKind
                 | perry_wpfacts::Verdict::ProxyTrap
                 | perry_wpfacts::Verdict::No(_) => return None,

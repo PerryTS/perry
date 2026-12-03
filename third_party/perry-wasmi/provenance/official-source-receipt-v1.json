@@ -1,0 +1,44 @@
+{
+  "status": "downloaded official crate bytes, checksum verified against exact current workspace lock; no Cargo executed",
+  "lock": "upstream\\perry-main-upgrade\\Cargo.lock",
+  "lockSha256": "9b4cd977587182c0fa2a6cbdfb0d9dd65d9c067d51c3d41d852c57f60d108fa6",
+  "retrievedUtc": "2026-10-18T15:53:07.851554+00:00",
+  "crates": [
+    {
+      "name": "wasmi",
+      "version": "1.1.0",
+      "url": "https://static.crates.io/crates/wasmi/wasmi-1.1.0.crate",
+      "bytes": 240220,
+      "sha256": "2300d0f78cba12f14e29e8dd157ea64050c0a688179aefdb2050105805594a0c",
+      "cargoLockChecksum": "2300d0f78cba12f14e29e8dd157ea64050c0a688179aefdb2050105805594a0c",
+      "verified": true
+    },
+    {
+      "name": "wasmi_core",
+      "version": "1.1.0",
+      "url": "https://static.crates.io/crates/wasmi_core/wasmi_core-1.1.0.crate",
+      "bytes": 51063,
+      "sha256": "9013136083d988725953390bf668b64b7a218fabf26f8b913bbc59546b97ee27",
+      "cargoLockChecksum": "9013136083d988725953390bf668b64b7a218fabf26f8b913bbc59546b97ee27",
+      "verified": true
+    },
+    {
+      "name": "wasmi_collections",
+      "version": "1.1.0",
+      "url": "https://static.crates.io/crates/wasmi_collections/wasmi_collections-1.1.0.crate",
+      "bytes": 19392,
+      "sha256": "f8a8c42a2a76148d43097b1d7cc2a5bf33d5c23bd4dd69015fc887e311767884",
+      "cargoLockChecksum": "f8a8c42a2a76148d43097b1d7cc2a5bf33d5c23bd4dd69015fc887e311767884",
+      "verified": true
+    },
+    {
+      "name": "wasmi_ir",
+      "version": "1.1.0",
+      "url": "https://static.crates.io/crates/wasmi_ir/wasmi_ir-1.1.0.crate",
+      "bytes": 33606,
+      "sha256": "ba1fa003f79156f406d62ef0e1464dc03e11ace37170e9fa7524299a75ad8f68",
+      "cargoLockChecksum": "ba1fa003f79156f406d62ef0e1464dc03e11ace37170e9fa7524299a75ad8f68",
+      "verified": true
+    }
+  ]
+}

@@ -50,7 +50,7 @@ fn alias_call_ir(mutable: bool) -> String {
         "caller",
         Vec::new(),
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 20,
                 name: "idf".to_string(),

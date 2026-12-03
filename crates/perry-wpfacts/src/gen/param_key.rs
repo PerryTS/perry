@@ -169,8 +169,13 @@ impl<'a> Gen<'a> {
             Expr::LocalGet(id) if self.view.is_none() && self.is_call_param(mi, *id) => {
                 self.param_key_shape(mi, *id, seen)
             }
-            // A constant binding (`Gen::const_key_set`) is its strings.
+            // A constant binding (`Gen::const_key_set`) is its strings; one
+            // holding `Symbol.for(s)` is that symbol (rule SYMKEY,
+            // `KeyShape::symbol_for`).
             Expr::LocalGet(_) | Expr::GlobalGet(_) => {
+                if let Some(s) = self.const_symbol_for(mi, e) {
+                    return Some(KeyShape::symbol_for(&s));
+                }
                 self.const_key_set(mi, e).map(|ks| KeyShape {
                     globs: ks.into_iter().map(|k| vec![k]).collect(),
                     free: Vec::new(),

@@ -99,6 +99,10 @@ pub fn native_parent_ctor_named(m: &mut Model, name: &str, call: CallId, inst: T
     }
     let site = m.anon_birth_site(&format!("{name} constructor"));
     if error_family {
+        // The subclass initializer also installs a formatter-reading getter.
+        // Its runtime reads can reach the hook independently of captureStackTrace.
+        let reason = m.reason("Error subclass stack accessor may invoke the formatter");
+        stack_hook_escape(m, reason);
         error_parent_args(m, call, inst, site);
     }
     for k in native_parent_keys(name) {
@@ -327,6 +331,68 @@ pub fn native_accessor_known(m: &mut Model, np: Tok, a: Atom, dst: NodeId, sette
     }
 }
 
+/// Native replay is indexed by the wildcard atom. Inspect only write
+/// entries whose keys can reach this particular computed lookup.
+pub(super) fn shaped_accessor_writes(
+    m: &mut Model, holder: Tok, star: Atom, shape: KeyShapeId, dst: NodeId, setter: bool,
+) -> bool {
+    if realm_replaced(m, holder, star) {
+        return true;
+    }
+    for entry in written_entries(m, holder, star, false) {
+        if entry.1.is_some_and(|a| a != star && !m.key_may_name(Key::Any(shape), a)) {
+            continue;
+        }
+        let write = &m.native_writes[&entry];
+        if write.accessor {
+            return true;
+        }
+        let functions = if setter { write.setters.clone() } else { write.getters.clone() };
+        for f in functions {
+            m.add_tok(dst, f);
+        }
+    }
+    false
+}
+
+/// A descriptor's data field observes writes of values through either
+/// global alias or an unknown receiver. A known accessor supplies no value.
+fn descriptor_data_writes(m: &mut Model, t: Tok, a: Atom, key: Key, dst: NodeId) -> bool {
+    if realm_replaced(m, t, a) {
+        return true;
+    }
+    for entry in written_entries(m, t, a, false) {
+        if entry.1.is_some_and(|k| m.atoms[k as usize] != crate::STAR_KEY && !m.key_may_name(key, k)
+            && m.atoms[k as usize] != crate::PROGRAM_GLOBAL_KEY && m.atoms[k as usize] != crate::model::NUM_KEY) {
+            continue;
+        }
+        let write = &m.native_writes[&entry];
+        if write.opaque {
+            return true;
+        }
+        for src in write.stored.clone() {
+            m.edge(src, dst);
+        }
+    }
+    false
+}
+
+pub(super) fn global_descriptor_data(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
+    for ns in [BuiltinNs::GlobalThis, BuiltinNs::Other] {
+        let g = m.tok(TokKind::Builtin(ns));
+        let f = m.key_fields(g, key);
+        m.edge(f, dst);
+    }
+    global_any_read_key(m, key, dst);
+    let a = match key { Key::Named(a) => a, Key::Any(_) => m.atom(crate::STAR_KEY) };
+    let miss = NativeMiss::OwnData(dst, key);
+    if descriptor_data_writes(m, t, a, key, dst) {
+        answer_opaque(m, t, a, miss);
+    } else {
+        m.native_missing.push((t, a, miss));
+    }
+}
+
 /// May the global object's key `a` (`np` the global object or the HIR
 /// global sentinel) hold a value its field ([`global_field`]) does not
 /// carry? A program store under the named key puts its value in that
@@ -384,11 +450,24 @@ fn written_by(
     field_carries_stores: bool,
     counts: &dyn Fn(&crate::model::NativeWrite) -> bool,
 ) -> (bool, bool) {
-    let has = |t: Tok, k: Option<Atom>| m.native_writes.get(&(t, k)).is_some_and(counts);
-    let any_on = |t: Tok, keyed: &dyn Fn(Option<Atom>) -> bool| {
+    // PROCON7: `direct` takes an `ObjectProto` entry only where the write
+    // may land on `%Object.prototype%` itself (`Model::objproto_direct`);
+    // one made only through another builtin prototype (the collapsed
+    // model's alias, `solve::native_proto_alias`) changed that prototype
+    // alone (ECMA-262 10.1.9.2 step 2.c-e, 10.1.6, 10.1.10), which a chain
+    // that reaches `%Object.prototype%` without it never passes.
+    let lands = |t: Tok, k: Option<Atom>, direct: bool| {
+        !direct
+            || !matches!(m.toks[t as usize], TokKind::ObjectProto)
+            || m.objproto_direct.contains_key(&k)
+    };
+    let has_on = |t: Tok, k: Option<Atom>, direct: bool| {
+        m.native_writes.get(&(t, k)).is_some_and(counts) && lands(t, k, direct)
+    };
+    let any_on_d = |t: Tok, keyed: &dyn Fn(Option<Atom>) -> bool, direct: bool| {
         m.native_writes
             .range((t, None)..=(t, Some(Atom::MAX)))
-            .any(|(&(_, k), x)| counts(x) && keyed(k))
+            .any(|(&(_, k), x)| counts(x) && keyed(k) && lands(t, k, direct))
     };
     // An element store's write (`NUM_KEY`) is one of every numeric key and
     // of `length` (`push` on an array-like moves it).
@@ -440,23 +519,44 @@ fn written_by(
                 && stored_key(t, k)
         })
     };
-    let program_key = m.atom_index.get(crate::PROGRAM_GLOBAL_KEY).copied();
-    let hit = |t: Tok| {
-        has(t, None)
-            || program_key.is_some_and(|p| {
-                has(t, Some(p)) && super::global_object(m, t) && program_key_reads(m, a)
+    // PROCON8: a computed read of the global object reads each program key
+    // it may name as a named read of that key does (`global_shaped_read`
+    // takes every global field; ECMA-262 10.1.8.1 OrdinaryGet): under a key
+    // where the program installed its accessor (`note_native_accessor`,
+    // which names the key's field), that named read runs the getter with
+    // the receiver and takes what the key's writes stored, so an entry
+    // made of the program's accessor and plain writes (no value the solver
+    // does not name: not opaque, no unknown accessor) is no write the
+    // computed read misses. The entry alone decides: it is recorded before
+    // the install joins `Model::accessors`, and the replay it starts must
+    // see it as a read made after the install does.
+    let program_accessor = |t: Tok, k: Option<Atom>| {
+        field_carries_stores
+            && k.is_some_and(|k| {
+                super::program_global_key(m, t, k)
+                    && m.native_writes.get(&(t, Some(k))).is_some_and(|w| {
+                        !w.opaque && !w.accessor && !(w.getters.is_empty() && w.setters.is_empty())
+                    })
             })
-            || (has(t, Some(a)) && !stored(t))
+    };
+    let program_key = m.atom_index.get(crate::PROGRAM_GLOBAL_KEY).copied();
+    let hit_d = |t: Tok, d: bool| {
+        has_on(t, None, d)
+            || program_key.is_some_and(|p| {
+                has_on(t, Some(p), d) && super::global_object(m, t) && program_key_reads(m, a)
+            })
+            || (has_on(t, Some(a), d) && !stored(t))
             || (stored(t) && gone(t, Some(a)))
             || (any
                 && gone_counts
                 && m.native_writes
                     .range((t, None)..=(t, Some(Atom::MAX)))
-                    .any(|(&(_, k), x)| x.absent && field_named(t, k)))
-            || num.is_some_and(|n| has(t, Some(n)))
-            || (any && any_on(t, &|k| !field_named(t, k)))
-            || (num_read && any_on(t, &|k| k.is_some_and(|k| m.numeric_atom(k))))
+                    .any(|(&(_, k), x)| x.absent && field_named(t, k) && lands(t, k, d)))
+            || num.is_some_and(|n| has_on(t, Some(n), d))
+            || (any && any_on_d(t, &|k| !field_named(t, k) && !program_accessor(t, k), d))
+            || (num_read && any_on_d(t, &|k| k.is_some_and(|k| m.numeric_atom(k)), d))
     };
+    let hit = |t: Tok| hit_d(t, false);
     // The HIR global sentinel (`Other`, what a bare global name is read
     // off) is the global object: a write through either token is a write
     // of the one object.
@@ -492,7 +592,7 @@ fn written_by(
             // the namespace's own hit above and its TOP reachability.
             || (m.tok_index
                 .get(&TokKind::ObjectProto)
-                .is_some_and(|&op| hit(op))
+                .is_some_and(|&op| hit_d(op, true))
                 && global()
                 && !locked_chain_read(m, np, a)),
     )
@@ -762,28 +862,46 @@ pub fn note_native_write(m: &mut Model, t: Tok, key: Option<Key>, what: &str) {
 
 /// What a write onto a native prototype stored
 /// ([`crate::model::NativeWrite`]): a program node's values (a plain store,
-/// ECMA-262 10.1.9.2), nothing (a delete: the key may be missing), or a
-/// value the solver does not name (every other writer).
+/// ECMA-262 10.1.9.2), nothing (a delete: the key may be missing), the
+/// program's own accessor that the holder's lookups run themselves
+/// (`Accessor`: [`note_native_accessor`] on the global object), or a value
+/// the solver does not name (every other writer).
 #[derive(Clone, Copy, Debug)]
 pub enum WriteValue {
     Opaque,
     Value(NodeId),
     Absent,
+    Accessor,
 }
 
 /// [`note_native_write`] for a known getter (setter if `setter`) `f`
 /// installed by a definition through ⊤ (ECMA-262 10.1.6.3): an accessor
 /// query that may reach it returns `f`, not an unknown value.
+///
+/// PROCON3: under a key of the global object (9.1.1.4, an ordinary object)
+/// only program code reads (`program_global_key`), the accessor replaces
+/// the realm's own property (20.1.2.4 Object.defineProperty -> 10.1.6.3
+/// ValidateAndApplyPropertyDescriptor), and every read of the key there is
+/// a program lookup of that holder: it runs the getter with the receiver
+/// (10.1.8.1 OrdinaryGet; the holder's accessor group,
+/// `Model::accessor_installed`) and a store runs the setter (10.1.9.2). So
+/// the write stores no value the solver does not name: it is the program's
+/// accessor, and what the realm held stays for a read made before the
+/// definition.
 pub fn note_native_accessor(m: &mut Model, t: Tok, key: Option<Key>, f: Tok, setter: bool) {
-    note_write(
-        m,
-        t,
-        key,
-        "accessor",
-        false,
-        Some((f, setter)),
-        WriteValue::Opaque,
-    )
+    let value = if let Some(Key::Named(a)) = key.filter(|k| {
+        matches!(k, Key::Named(a) if super::program_global_key(m, t, *a))
+    }) {
+        // PROCON8: the key's field, so a computed read of the global object
+        // that may name the key reads it by name (`global_field` replays the
+        // shaped reads made before; `written_by`'s `program_accessor`).
+        let g = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
+        global_field(m, g, a);
+        WriteValue::Accessor
+    } else {
+        WriteValue::Opaque
+    };
+    note_write(m, t, key, "accessor", false, Some((f, setter)), value)
 }
 
 /// [`note_native_write`] for a plain store ([[Set]], ECMA-262 10.1.9.2) or a
@@ -807,14 +925,14 @@ pub fn note_native_data_write(
 /// write (`settle_native_given`) ask this before they report a change;
 /// without it each pass of the fixpoint found the same write new again.
 fn write_covered(m: &Model, t: Tok, k: Option<Atom>, accessor: bool, value: WriteValue) -> bool {
-    if t == TOP && !m.top_may_be_intrinsic() {
+    if t == TOP && !m.foreign_code() {
         return true;
     }
     let covers = |x: &crate::model::NativeWrite| {
         (x.accessor || !accessor)
             && (x.opaque
                 || match value {
-                    WriteValue::Opaque => false,
+                    WriteValue::Opaque | WriteValue::Accessor => false,
                     WriteValue::Value(n) => x.stored.contains(&n),
                     WriteValue::Absent => x.absent,
                 })
@@ -822,25 +940,6 @@ fn write_covered(m: &Model, t: Tok, k: Option<Atom>, accessor: bool, value: Writ
     [(t, None), (t, k)]
         .iter()
         .any(|w| m.native_writes.get(w).is_some_and(covers))
-}
-
-/// Note again the program writes onto ⊤ that waited for interpreted code
-/// to run (`Model::top_may_be_intrinsic`): now one may reach an intrinsic.
-pub(crate) fn note_top_writes_before_interp(m: &mut Model) {
-    for w in std::mem::take(&mut m.top_writes_before_interp) {
-        match w {
-            crate::model::TopWrite::Native {
-                key,
-                what,
-                accessor,
-                known,
-                value,
-            } => note_write(m, TOP, key, &what, accessor, known, value),
-            crate::model::TopWrite::FnProto { key, what } => {
-                m.note_fnproto_write(TOP, key, &what)
-            }
-        }
-    }
 }
 
 fn note_write(
@@ -853,19 +952,9 @@ fn note_write(
     value: WriteValue,
 ) {
     // P-N1 (owner 2026-11-23): whole program, a value the analysis does not
-    // model is no intrinsic, so a write onto ⊤ writes none of them. Unless
-    // interpreted code may have handed the program one: a program write
-    // onto ⊤ then stays exact (`Model::top_may_be_intrinsic`).
-    if t == TOP && !m.top_may_be_intrinsic() {
-        if m.interp_linked {
-            m.top_writes_before_interp.push(crate::model::TopWrite::Native {
-                key,
-                what: what.to_string(),
-                accessor,
-                known,
-                value,
-            });
-        }
+    // model is no intrinsic, so a write onto ⊤ writes none of them, also
+    // when interpreted code may run (`Model::foreign_code`).
+    if t == TOP && !m.foreign_code() {
         return;
     }
     if t != TOP
@@ -951,6 +1040,7 @@ fn note_write(
             }
         }
         WriteValue::Absent => w.absent = true,
+        WriteValue::Accessor => {}
     }
     if let Some((f, setter)) = known {
         let fns = if setter {
@@ -1374,6 +1464,8 @@ fn replay_pending(m: &mut Model, by: Option<(Tok, Option<Atom>)>) {
                     stored
                 }
                 NativeMiss::New(_) => native_value_written(m, np, a),
+                NativeMiss::OwnData(dst, key) => descriptor_data_writes(m, np, a, key, dst),
+                NativeMiss::ShapedLookup(dst, setter, shape) => shaped_accessor_writes(m, np, a, shape, dst, setter),
                 NativeMiss::Lookup(dst, setter) => {
                     let unknown = native_accessor_written(m, np, a);
                     if !unknown {
@@ -1447,7 +1539,7 @@ fn feed_answered(m: &mut Model, entry: (Tok, Option<Atom>), value: WriteValue) {
             match value {
                 WriteValue::Value(n) => m.edge(n, w),
                 WriteValue::Absent => m.add_prim(w, prim::UNDEF),
-                WriteValue::Opaque => unreachable!(),
+                WriteValue::Opaque | WriteValue::Accessor => unreachable!(),
             }
         }
     });
@@ -1533,6 +1625,7 @@ pub(super) fn answer_stored(m: &mut Model, np: Tok, a: Atom, miss: NativeMiss) -
                 (crate::summary::MK_WRITTEN_PRIM, a, p as u32),
                 Some(w),
                 crate::model::CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this: crate::model::ThisArg::Node(this),
@@ -1576,10 +1669,14 @@ fn answer_opaque(m: &mut Model, np: Tok, a: Atom, miss: NativeMiss) {
             old
         });
     match miss {
-        NativeMiss::Lookup(dst, _) => {
+        NativeMiss::Lookup(dst, _) | NativeMiss::ShapedLookup(dst, _, _) => {
             m.add_top(dst, |_| {
                 "accessor descriptor of a written intrinsic key".into()
             });
+        }
+        NativeMiss::OwnData(dst, _) => {
+            m.add_top(dst, |_| "own descriptor value of a written global key".into());
+            m.add_prim(dst, prim::ALL);
         }
         NativeMiss::Load(dst) => {
             if cliffc_diag() && !m.shared_replay {
@@ -1800,7 +1897,17 @@ pub fn cjs_linked(m: &mut Model) -> NodeId {
     linked
 }
 
-pub(super) fn anon_tmpl(m: &mut Model, what: &'static str) -> Tok {
+/// Every successful null_stub_value reads the same realm slot.
+pub(crate) fn unresolved_namespace(m: &mut Model) -> Tok {
+    if let Some(t) = m.unresolved_namespace {
+        return t;
+    }
+    let t = anon_tmpl(m, "unresolved namespace");
+    m.unresolved_namespace = Some(t);
+    t
+}
+
+pub(crate) fn anon_tmpl(m: &mut Model, what: &'static str) -> Tok {
     anon_tmpl_kind(m, what, false)
 }
 
@@ -1903,6 +2010,7 @@ pub fn sentinel_user_global(m: &Model, name: &str) -> bool {
     global_user_key(m, name)
         && !matches!(name, "resolve" | "reject" | "fromAsync")
         && super::host_of(BuiltinNs::Other, name, true).is_none()
+        && !crate::host::effects::console_sentinel(name)
 }
 
 /// A global function the realm declares (`fetch`, `setTimeout`), stored
@@ -2296,67 +2404,11 @@ pub(super) fn native_method(
     if native_skips(m, np, Key::Named(a), NativeMiss::Call(origin, call)) {
         return;
     }
+    if native == "EventEmitter" && event_emitter_method(m, origin, ThisArg::Tok(origin), true, name, call) {
+        return;
+    }
     let c = m.calls[call as usize].clone();
     match (native, name) {
-        (
-            "EventEmitter",
-            "on" | "addListener" | "once" | "prependListener" | "prependOnceListener",
-        ) => {
-            if let Some(&f) = c.arg(1) {
-                let a = m.atom("#listeners");
-                let fl = m.field(origin, a);
-                m.edge(f, fl);
-            }
-            ret_tok(m, call, origin);
-        }
-        ("EventEmitter", "emit") => {
-            // `emit("error", er)` with no `error` listener throws `er` itself
-            // when it is an Error (`event_emitter_error.rs`); otherwise a
-            // runtime error (always in `thrown`).
-            let thrown = m.calls[call as usize].region;
-            if let Some(&er) = c.arg(1) {
-                m.edge(er, thrown);
-            }
-            for &s in &c.spread {
-                let key = m.elem_key();
-                m.cons(s, Cons::Load { key, dst: thrown });
-            }
-            let a = m.atom("#listeners");
-            let fl = m.field(origin, a);
-            let ret = m.node_l("emit-ret");
-            let call2 = m.calls.len() as CallId;
-            let _call2 = m.chain_call(
-                call,
-                0,
-                fl,
-                CallSite {
-                    first_arg_fixed: false,
-                    spread_pos: None,
-                    this: ThisArg::Tok(origin),
-                    args: c.args_from(1).iter().copied().collect(),
-                    spread: c.spread.clone(),
-                    ret,
-                    site: call2,
-                    region: m.calls[call as usize].region,
-                    fwd_of: None,
-                },
-                move |m, tg, call2| m.cons(tg, Cons::Call { call: call2 }),
-            );
-            ret_prim(m, call, prim::BOOL);
-        }
-        ("EventEmitter", "off" | "removeListener" | "removeAllListeners" | "setMaxListeners") => {
-            ret_tok(m, call, origin)
-        }
-        ("EventEmitter", "listenerCount" | "getMaxListeners") => ret_prim(m, call, prim::NUM),
-        ("EventEmitter", "listeners" | "rawListeners" | "eventNames") => {
-            let a = m.atom("#listeners");
-            let fl = m.field(origin, a);
-            let arr = site_tmpl(m, call, "Array");
-            let fa = m.field_any(arr);
-            m.edge(fl, fa);
-            m.add_prim(fa, prim::STR);
-            ret_tok(m, call, arr);
-        }
         // `Array.prototype` taken as a value (`Object.create(Array.prototype)`,
         // a prototype given to an array): the runtime refuses to replace its
         // image methods (DEC 250), so the method found is the intrinsic one,
@@ -2558,4 +2610,89 @@ fn chain_writes(
         .iter()
         .find(|&&(t, _)| holder(t))
         .map(|&(t, _)| format!("E6 prototype given to {}", m.tok_name(t)))
+}
+
+/// C5: the runtime's EventEmitter contract (node_stream_event_emitter.rs)
+/// for method `name` run on emitter `origin`: a registration keeps the
+/// listener in the emitter's `#listeners` and returns the emitter, `emit`
+/// calls the kept listeners with this = `listener_this` (an EventEmitter's
+/// listener runs on the emitter; the process object's with `undefined`,
+/// os_process_emitter.rs `emit_process_event`: `plain_call_receiver`) and
+/// the arguments after the event name, a removal or the max-listeners setter returns the
+/// emitter, a count is a Number, a listener list is an Array of the kept
+/// listeners (event names: Strings). `false`: no method of the contract.
+pub(crate) fn event_emitter_method(
+    m: &mut Model,
+    origin: Tok,
+    listener_this: ThisArg,
+    event_may_be_error: bool,
+    name: &str,
+    call: CallId,
+) -> bool {
+    let c = m.calls[call as usize].clone();
+    match name {
+        "on" | "addListener" | "once" | "prependListener" | "prependOnceListener" => {
+            if let Some(&f) = c.arg(1) {
+                let a = m.atom("#listeners");
+                let fl = m.field(origin, a);
+                m.edge(f, fl);
+            }
+            ret_tok(m, call, origin);
+        }
+        "emit" => {
+            // `emit("error", er)` with no `error` listener throws `er` itself
+            // when it is an Error (`event_emitter_error.rs`); otherwise a
+            // runtime error (always in `thrown`). An event name that is a
+            // string literal other than `"error"` (`event_may_be_error`
+            // false) throws no argument.
+            let thrown = m.calls[call as usize].region;
+            if event_may_be_error {
+                if let Some(&er) = c.arg(1) {
+                    m.edge(er, thrown);
+                }
+                for &s in &c.spread {
+                    let key = m.elem_key();
+                    m.cons(s, Cons::Load { key, dst: thrown });
+                }
+            }
+            let a = m.atom("#listeners");
+            let fl = m.field(origin, a);
+            let ret = m.node_l("emit-ret");
+            let call2 = m.calls.len() as CallId;
+            let _call2 = m.chain_call(
+                call,
+                0,
+                fl,
+                CallSite {
+                    ordered_spreads: Vec::new(),
+                    first_arg_fixed: false,
+                    spread_pos: None,
+                    this: listener_this,
+                    args: c.args_from(1).iter().copied().collect(),
+                    spread: c.spread.clone(),
+                    ret,
+                    site: call2,
+                    region: m.calls[call as usize].region,
+                    fwd_of: None,
+                },
+                move |m, tg, call2| m.cons(tg, Cons::Call { call: call2 }),
+            );
+            ret_prim(m, call, prim::BOOL);
+        }
+        "off" | "removeListener" | "removeAllListeners" | "setMaxListeners" => {
+            ret_tok(m, call, origin)
+        }
+        "listenerCount" | "getMaxListeners" => ret_prim(m, call, prim::NUM),
+        "listeners" | "rawListeners" | "eventNames" => {
+            let a = m.atom("#listeners");
+            let fl = m.field(origin, a);
+            let arr = site_tmpl(m, call, "Array");
+            let fa = m.field_any(arr);
+            m.edge(fl, fa);
+            m.add_prim(fa, prim::STR);
+            ret_tok(m, call, arr);
+        }
+        _ => return false,
+    }
+    true
 }

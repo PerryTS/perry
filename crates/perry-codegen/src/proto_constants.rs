@@ -928,7 +928,7 @@ pub(crate) fn lower_class_holder_read(
     if (crate::target_layout::target_is_ilp32(ctx.target_triple)
         && !crate::target_layout::wasm32_lowering(ctx.target_triple))
         || property == "__proto__"
-        || !crate::layout_desc::layouts_enabled("executable", ctx.target_triple)
+        || !crate::layout_desc::layouts_enabled(true, ctx.target_triple)
     {
         return None;
     }
@@ -1155,7 +1155,7 @@ pub(crate) fn iterator_member_site(
 ) -> Option<IteratorMemberSite> {
     if crate::target_layout::target_is_ilp32(ctx.target_triple)
         || ctx.target_triple.contains("wasm")
-        || !crate::layout_desc::layouts_enabled("executable", ctx.target_triple)
+        || !crate::layout_desc::layouts_enabled(true, ctx.target_triple)
     {
         return None;
     }
@@ -1591,7 +1591,7 @@ pub(crate) fn emit_family_run_proof(
 ) -> Option<(usize, usize)> {
     if crate::target_layout::target_is_ilp32(ctx.target_triple)
         || ctx.target_triple.contains("wasm")
-        || !crate::layout_desc::layouts_enabled("executable", ctx.target_triple)
+        || !crate::layout_desc::layouts_enabled(true, ctx.target_triple)
     {
         return None;
     }

@@ -246,10 +246,53 @@ pub fn get_parking_hwnd() -> HWND {
                 None,
             )
             .unwrap();
+            // EDIT, COMBOBOX and LISTBOX controls remember the parent they were
+            // created under and keep sending it their notifications after
+            // SetParent moves them into the layout. Every control here is
+            // born under this window, so TextField/SecureField/TextArea
+            // EN_CHANGE, Picker CBN_SELCHANGE and their WM_CTLCOLOR* requests
+            // all landed on a STATIC that drops them (typing and picking did
+            // nothing). Relay them to the control's current parent, which
+            // passes them up the container chain as for every other control.
+            let _ = windows::Win32::UI::Shell::SetWindowSubclass(
+                hwnd,
+                Some(parking_subclass_proc),
+                PARKING_SUBCLASS_ID,
+                0,
+            );
             *opt = Some(hwnd);
             hwnd
         }
     })
+}
+
+#[cfg(target_os = "windows")]
+const PARKING_SUBCLASS_ID: usize = 0x9A2C_0001;
+
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn parking_subclass_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _refdata: usize,
+) -> LRESULT {
+    const WM_CTLCOLOREDIT: u32 = 0x0133;
+    let control = match msg {
+        WM_COMMAND | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
+            HWND(lparam.0 as *mut _)
+        }
+        _ => HWND(std::ptr::null_mut()),
+    };
+    if !control.0.is_null() {
+        if let Ok(parent) = unsafe { GetParent(control) } {
+            if !parent.0.is_null() && parent != hwnd {
+                return unsafe { SendMessageW(parent, msg, Some(wparam), Some(lparam)) };
+            }
+        }
+    }
+    unsafe { windows::Win32::UI::Shell::DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
 
 /// Allocate a new control ID.
@@ -876,6 +919,9 @@ pub fn handle_command(control_id: u16, notify_code: u16, _lparam: LPARAM) {
                     let _ = bottom_nav::handle_click(control_id);
                 }
             }
+        } else {
+            // Item buttons are not registered widgets (handle 0).
+            let _ = bottom_nav::handle_click(control_id);
         }
     }
     // CBN_SELCHANGE = 1

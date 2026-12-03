@@ -152,7 +152,7 @@ fn is_this_arrow(expr: &Expr) -> bool {
 }
 
 fn cell_decl(cell: LocalId) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0, /*HPOS*/
         id: cell,
         name: format!("__perry_super_this_{cell}"),

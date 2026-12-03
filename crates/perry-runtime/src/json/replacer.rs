@@ -482,6 +482,19 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
         {
             continue;
         }
+        // The replacer is user code and may have deleted a sibling: read the
+        // member where its key is now (`member_position`), skip it if gone.
+        let at = match super::member_position::keys_if_moved(obj, keys_elements) {
+            None => f,
+            Some(now) => match super::member_position::member_position_now(
+                now,
+                (*keys_elements.add(f as usize)).to_bits(),
+                f,
+            ) {
+                Some(at) => at,
+                None => continue,
+            },
+        };
         // #11232: physical class capture/private slots are not JS properties.
         // Filter before reading the value or invoking getters/replacers.
         if hide_private
@@ -527,10 +540,10 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
         // resolve toJSON, then apply the replacer. Overflow slots (f >=
         // alloc_limit) route through js_object_get_field's OVERFLOW_FIELDS
         // lookup.
-        let mut field_val = if f < alloc_limit && !slotted {
-            *fields_ptr.add(f as usize)
+        let mut field_val = if at < alloc_limit && !slotted {
+            *fields_ptr.add(at as usize)
         } else {
-            f64::from_bits(crate::object::field_get_set::js_object_get_key_field(obj, f).bits())
+            f64::from_bits(crate::object::field_get_set::js_object_get_key_field(obj, at).bits())
         };
         if filter_non_enum && f < keys_len {
             if let Some(gv) =

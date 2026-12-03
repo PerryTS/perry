@@ -48,7 +48,7 @@ fn const_literal_length_local_routes_float64array_helper_to_raw_specialized_entr
         params: vec![param(100, "values"), param(101, "nodes")],
         return_type: Type::Number,
         body: vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 102,
                 name: "index".to_string(),
@@ -84,7 +84,7 @@ fn const_literal_length_local_routes_float64array_helper_to_raw_specialized_entr
         construct_only: false,
     });
     module.init = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1,
             name: "nodes".to_string(),
@@ -92,7 +92,7 @@ fn const_literal_length_local_routes_float64array_helper_to_raw_specialized_entr
             mutable: false,
             init: Some(Expr::Integer(10_000)),
         },
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 2,
             name: "values".to_string(),

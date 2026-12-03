@@ -22,14 +22,12 @@ mod imul;
 mod numeric_loop;
 mod substitute;
 mod super_detect;
-
 // Public re-exports (explicit named — globs don't propagate transitively
 // through `pub(crate) use crate::inline::*` consumers).
 pub use cross_module::{
     gather_cross_module_anon_classes, gather_cross_module_functions, gather_cross_module_methods,
     gather_cross_module_methods_with_extern_imports, is_cross_module_safe,
 };
-
 // Internal-to-crate re-exports for cross-sibling access via `use super::*;`.
 pub(crate) use analysis::{
     find_max_local_id_in_module, is_inlinable, is_inlinable_method, method_lookup_is_unshadowed,
@@ -48,9 +46,7 @@ pub(crate) use exact_receivers::{
     collect_module_prototype_facts, intersect_exact_receiver_facts,
     invalidate_exact_receivers_for_expr, kill_referenced_exact_receivers,
 };
-pub(crate) use factory_specialize::{
-    fresh_export_dynamic_heritage_factories, specialize_captured_class_factories,
-};
+pub(crate) use factory_specialize::fresh_export_dynamic_heritage_factories;
 pub(crate) use imul::{detect_math_imul_polyfill, rewrite_imul_calls_in_stmts};
 pub(crate) use substitute::{
     collect_body_local_ids, substitute_locals, substitute_locals_in_stmts, substitute_this,
@@ -90,7 +86,6 @@ pub struct MethodCandidate {
     /// this body (#11244; see `extern_imports`).
     pub required_extern_imports: Vec<(String, String)>,
 }
-
 /// One named import used by a cross-module function candidate.
 ///
 /// Keeping both names matters for aliased imports: the candidate body refers
@@ -102,13 +97,16 @@ pub struct RequiredExternImport {
     pub imported: String,
     pub resolved_path: String,
 }
-
 /// A small exported function plus the bounded same-module helper graph it
 /// needs. The graph is localized into an importing module under fresh IDs,
 /// which gives the ordinary inliner a valid fallback call if a particular
 /// call site cannot be expanded.
 #[derive(Clone, Debug)]
 pub struct FunctionCandidate {
+    pub source_module: String,
+    pub native_function_kinds: HashMap<FuncId, u32>,
+    pub native_function_sources: HashMap<FuncId, perry_hir::NativeFunctionSource>,
+    pub source_texts: HashMap<FuncId, perry_hir::FunctionSourceMetadata>,
     pub root_id: FuncId,
     pub functions: Vec<Function>,
     pub required_extern_imports: Vec<RequiredExternImport>,
@@ -138,6 +136,28 @@ pub fn inline_functions(
     extra_class_fields: &HashMap<(String, String), String>,
     extra_anon_classes: &HashMap<String, &Class>,
 ) {
+    let mut next_class_id = module.classes.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+    inline_functions_with_class_ids(
+        module,
+        extra_methods,
+        extra_functions,
+        extra_class_fields,
+        extra_anon_classes,
+        &mut next_class_id,
+    );
+}
+
+/// Inline using the collection driver's program-wide class identity allocator.
+/// Copied shape definitions are local implementations with fresh ownership;
+/// references to those closed shapes resolve by name in the destination module.
+pub fn inline_functions_with_class_ids(
+    module: &mut Module,
+    extra_methods: &HashMap<(String, String), MethodCandidate>,
+    extra_functions: &HashMap<(String, String), FunctionCandidate>,
+    extra_class_fields: &HashMap<(String, String), String>,
+    extra_anon_classes: &HashMap<String, &Class>,
+    next_class_id: &mut u32,
+) {
     cross_module::localize_cross_module_functions(module, extra_functions);
     let first_fresh_id = find_max_local_id_in_module(module).saturating_add(1);
     let span_remaps = crate::source_spans::RemapSession::start(first_fresh_id);
@@ -147,6 +167,7 @@ pub fn inline_functions(
         extra_methods,
         extra_class_fields,
         extra_anon_classes,
+        next_class_id,
     );
     span_remaps.finish(&mut module.local_source_spans);
 }
@@ -290,6 +311,7 @@ fn inline_functions_inner(
     extra_methods: &HashMap<(String, String), MethodCandidate>,
     extra_class_fields: &HashMap<(String, String), String>,
     extra_anon_classes: &HashMap<String, &Class>,
+    next_class_id: &mut u32,
 ) {
     // ── Cross-module anon-class propagation ──
     // Anon-shape classes (`__AnonShape_<hash>`) are content-addressed by
@@ -453,6 +475,10 @@ fn inline_functions_inner(
             }
             if let Some(src_cls) = extra_anon_classes.get(&name) {
                 let mut cloned = (**src_cls).clone();
+                cloned.id = *next_class_id;
+                *next_class_id = next_class_id
+                    .checked_add(1)
+                    .expect("class identity overflow");
                 if let Some(ctor) = &mut cloned.constructor {
                     let mut remap: HashMap<LocalId, Expr> = HashMap::new();
                     for p in ctor.params.iter_mut() {
@@ -506,12 +532,7 @@ fn inline_functions_inner(
     // The standalone `new Cls()` then works with no args because Cls is now
     // bound to a class with no captures left to bind.
     //
-    // Runs BEFORE the main inliner so the regular pass sees the rewritten
-    // (non-factory-Call) inits. Note that the factory function itself may
-    // still be eligible for normal inlining — that's fine: with the rewrite
-    // above the Let's init is no longer a Call, so the regular path is a
-    // no-op for the rewritten sites.
-    specialize_captured_class_factories(module);
+    factory_specialize::specialize_captured_class_factories(module, next_class_id);
 
     // #10455: same-module call sites above are cloned per call site;
     // an EXPORTED factory also needs real per-evaluation identity for
@@ -1118,7 +1139,7 @@ mod tests {
     fn cross_module_inlined_candidate_adds_its_import() {
         let mut module = Module::new("dest");
         module.init = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "p".to_string(),
@@ -1133,7 +1154,7 @@ mod tests {
                     cap_args_appended: 0,
                 }),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "r".to_string(),
@@ -1206,7 +1227,7 @@ mod tests {
     }
 
     #[test]
-    fn cross_module_anon_classes_are_appended_in_name_order() {
+    fn cross_module_anon_classes_receive_program_owned_ids_in_name_order() {
         let mut module = Module::new("dest");
         let mut extra_methods = HashMap::new();
         extra_methods.insert(
@@ -1223,16 +1244,92 @@ mod tests {
         extra_anon_classes.insert("__AnonShape_bbb".to_string(), &anon_bbb);
         extra_anon_classes.insert("__AnonShape_aaa".to_string(), &anon_aaa);
 
-        inline_functions(
+        let mut next_class_id = 91;
+        inline_functions_with_class_ids(
             &mut module,
             &extra_methods,
             &HashMap::new(),
             &HashMap::new(),
             &extra_anon_classes,
+            &mut next_class_id,
         );
 
         let class_names: Vec<&str> = module.classes.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(class_names, vec!["__AnonShape_aaa", "__AnonShape_bbb"]);
+        assert_eq!(
+            module.classes.iter().map(|c| c.id).collect::<Vec<_>>(),
+            vec![91, 92]
+        );
+        assert_eq!(next_class_id, 93);
+        assert_eq!(
+            (anon_aaa.id, anon_bbb.id),
+            (1, 2),
+            "source ownership remains distinct"
+        );
+        let mut second = Module::new("second");
+        inline_functions_with_class_ids(
+            &mut second,
+            &extra_methods,
+            &HashMap::new(),
+            &HashMap::new(),
+            &extra_anon_classes,
+            &mut next_class_id,
+        );
+        assert_eq!(
+            second.classes.iter().map(|c| c.id).collect::<Vec<_>>(),
+            vec![93, 94]
+        );
+    }
+
+    #[test]
+    fn factory_specializations_use_the_program_allocator() {
+        fn fixture() -> Module {
+            let mut module = Module::new("factory");
+            let mut template = anon_class(1, "Inner");
+            template.extends_expr = Some(Box::new(Expr::LocalGet(10)));
+            module.classes = vec![template, anon_class(2, "Base")];
+            let mut factory = function(
+                1,
+                vec![Stmt::Return(Some(Expr::ClassRef("Inner".into())), 0)],
+            );
+            factory.params.push(Param {
+                id: 10,
+                name: "base".into(),
+                ty: Type::Any,
+                default: None,
+                decorators: Vec::new(),
+                is_rest: false,
+                arguments_object: None,
+                byte_offset: 0,
+            });
+            module.functions.push(factory);
+            module.init.push(Stmt::Let {
+                byte_offset: 0,
+                id: 11,
+                name: "Result".into(),
+                ty: Type::Any,
+                mutable: false,
+                init: Some(Expr::Call {
+                    callee: Box::new(Expr::FuncRef(1)),
+                    args: vec![Expr::ClassRef("Base".into())],
+                    type_args: Vec::new(),
+                    byte_offset: 0,
+                    byte_end: 0,
+                }),
+            });
+            module
+        }
+        let mut next = 91;
+        for expected in [91, 92] {
+            let mut module = fixture();
+            factory_specialize::specialize_captured_class_factories(&mut module, &mut next);
+            assert_eq!(module.classes.len(), 3, "factory specialization must run");
+            let specialized = module.classes.last().unwrap();
+            assert_eq!(specialized.id, expected);
+            assert_eq!(specialized.extends, Some(2));
+            assert_eq!(specialized.extends_name.as_deref(), Some("Base"));
+        }
+        assert_eq!(next, 93);
     }
 
     #[test]
@@ -1340,7 +1437,7 @@ mod tests {
             is_deferred_require: false,
             is_adopted_require: false,
         });
-        let call = Stmt::Let {
+        let call = Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1,
             name: "result".to_string(),
@@ -1741,6 +1838,10 @@ mod tests {
         );
         root.name = "operation".to_string();
         let candidate = FunctionCandidate {
+            source_module: "source".into(),
+            native_function_kinds: HashMap::new(),
+            native_function_sources: HashMap::new(),
+            source_texts: HashMap::new(),
             root_id: 1,
             functions: vec![root],
             required_extern_imports: vec![RequiredExternImport {
@@ -1853,7 +1954,7 @@ mod tests {
             ],
         };
         let mut method_body = vec![Stmt::Expr(Expr::Integer(0)); MAX_INLINE_STMTS + 1];
-        method_body.push(Stmt::Let {
+        method_body.push(Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1,
             name: "__destruct_1".to_string(),
@@ -1909,7 +2010,7 @@ mod tests {
         let mut method = function(
             2,
             vec![
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 10,
                     name: "result".to_string(),
@@ -1961,7 +2062,7 @@ mod tests {
         let original_id = 7;
         let span = perry_hir::LocalSourceSpan { start: 30, end: 35 };
         let body = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: original_id,
                 name: "boxed".into(),

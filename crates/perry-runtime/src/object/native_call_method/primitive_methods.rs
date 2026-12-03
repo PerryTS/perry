@@ -493,6 +493,25 @@ pub(super) unsafe fn dispatch_primitive(
     // `invoke-then.js`). A callable own override wins here; a promise without
     // one falls through to the intrinsic then/catch/finally block below.
     if crate::promise::js_value_is_promise(object_handle.get_nanbox_f64()) != 0 {
+        #[cfg(feature = "native-host-objects")]
+        if crate::gc::host_active() {
+            let method = super::global_this::host_promise_intrinsics::property(
+                object_handle.get_nanbox_f64(),
+                method_name,
+            );
+            if !crate::promise::spec_combinators::is_callable_value(method) {
+                crate::object::object_ops::throw_object_type_error(
+                    b"Promise property is not callable",
+                );
+            }
+            let args = refreshed_args();
+            return Some(crate::closure::native_call_value_this(
+                method,
+                crate::closure::JsThis::from_f64(object_handle.get_nanbox_f64()),
+                args.as_ptr(),
+                args.len(),
+            ));
+        }
         let recv = object_handle.get_nanbox_f64();
         let raw = (recv.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
         if let Some(v) = super::exotic_expando::exotic_get_own_property(

@@ -9,6 +9,7 @@ description = "LLVM code generation backend for Perry"
 workspace = true
 
 [features]
+native-frontend-host = ["perry-hir/native-frontend-host"]
 # Compile `.ll -> .o` through the LLVM C API inside this process instead of
 # shelling out to a user-supplied `clang -c`.
 #

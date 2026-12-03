@@ -37,6 +37,7 @@ pub(super) struct ModuleOptionsEnv<'a> {
     pub(super) exported_func_param_counts: &'a BTreeMap<(String, String), usize>,
     pub(super) exported_func_return_types: &'a BTreeMap<(String, String), perry_hir::types::Type>,
     pub(super) exported_func_synthetic_arguments: &'a BTreeSet<(String, String)>,
+    pub(super) exported_func_rest_and_arguments: &'a BTreeSet<(String, String)>,
     pub(super) exported_object_literals:
         &'a BTreeMap<(String, String), perry_codegen::ExportedObjectLiteralCapability>,
     pub(super) exported_return_shapes: &'a BTreeMap<(String, String), &'a perry_hir::Class>,
@@ -90,6 +91,14 @@ pub(super) fn prepare_module(
 
     class_closure::close(env, &mut routes.imported_classes);
 
+    if env.args.native_class_id_start.is_some()
+        && routes
+            .imported_classes
+            .iter()
+            .any(|class| class.source_class_id.is_none())
+    {
+        return Err("Native class image import is missing source class identity".to_string());
+    }
     if contracts_only {
         return Ok(perry_codegen::CompileOptions {
             imported_classes: routes.imported_classes,

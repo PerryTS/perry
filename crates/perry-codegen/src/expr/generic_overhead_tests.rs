@@ -20,7 +20,7 @@ fn param(id: u32, ty: Type) -> Param {
 
 fn probe_ir(params: Vec<Param>, body: Vec<Stmt>) -> String {
     let mut module = Module::new("cost_test");
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 99,
         name: "sink".into(),
@@ -137,7 +137,7 @@ fn every_registered_global_store_omits_redundant_root_shading() {
 fn capture_store_ir() -> String {
     let mut module = Module::new("capture_cost");
     let mut body = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1,
             name: "captured".into(),
@@ -145,7 +145,7 @@ fn capture_store_ir() -> String {
             mutable: true,
             init: Some(Expr::String("before".into())),
         },
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 2,
             name: "write".into(),

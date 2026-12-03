@@ -30,7 +30,7 @@ fn throw_invalid_length(message: &str) -> ! {
 
 /// AllocateArrayBuffer with a `maxByteLength`: reserve `max` bytes, expose
 /// `len`. The caller has already established `len <= max`.
-pub(crate) fn alloc_resizable_array_buffer(len: i32, max: i32) -> *mut BufferHeader {
+pub fn alloc_resizable_array_buffer(len: i32, max: i32) -> *mut BufferHeader {
     let len = len.max(0) as u32;
     let max = (max.max(0) as u32).max(len);
     let buf = super::store::store_alloc(

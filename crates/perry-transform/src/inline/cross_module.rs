@@ -252,6 +252,10 @@ pub fn gather_cross_module_functions(module: &Module) -> HashMap<String, Functio
         out.insert(
             exported_name.clone(),
             FunctionCandidate {
+                source_module: module.name.clone(),
+                native_function_kinds: module.native_function_kinds.clone(),
+                native_function_sources: module.native_function_sources.clone(),
+                source_texts: module.closure_source_text.clone(),
                 root_id: *root_id,
                 functions: graph,
                 required_extern_imports: required,
@@ -720,6 +724,9 @@ pub(crate) fn localize_cross_module_functions(
     let mut next_func_id = crate::generator::compute_max_func_id(module).saturating_add(1);
     let mut call_rewrites: HashMap<String, FuncId> = HashMap::new();
     let mut localized_functions = Vec::new();
+    let mut localized_sources = Vec::new();
+    let mut localized_kinds = Vec::new();
+    let mut localized_texts = Vec::new();
 
     for key in selected {
         let Some(candidate) = candidates.get(&key) else {
@@ -785,6 +792,26 @@ pub(crate) fn localize_cross_module_functions(
             );
             localized_functions.push(function);
         }
+        for (&parent, &child) in func_id_remap.iter().chain(closure_func_remap.iter()) {
+            if let Some(&kind) = candidate.native_function_kinds.get(&parent) {
+                localized_kinds.push((child, kind));
+            }
+            if let Some(source) = candidate.native_function_sources.get(&parent) {
+                localized_sources.push((
+                    child,
+                    source.derived(
+                        &candidate.source_module,
+                        parent,
+                        &module.name,
+                        child,
+                        perry_hir::NativeFunctionTransform::CrossModule,
+                    ),
+                ));
+            }
+            if let Some(text) = candidate.source_texts.get(&parent) {
+                localized_texts.push((child, text.clone()));
+            }
+        }
     }
 
     let mut frame_ids = perry_hir::lexical_frames::FrameIds::new(module);
@@ -795,6 +822,9 @@ pub(crate) fn localize_cross_module_functions(
         perry_hir::lexical_frames::relocated_function(function, &mut frame_ids);
     }
     module.functions.extend(localized_functions);
+    module.native_function_sources.extend(localized_sources);
+    module.native_function_kinds.extend(localized_kinds);
+    module.closure_source_text.extend(localized_texts);
     rewrite_direct_extern_calls_in_module(module, &call_rewrites);
 }
 
@@ -1398,3 +1428,126 @@ pub fn body_references_class_in_set(stmts: &[Stmt], set: &HashSet<String>) -> bo
 #[cfg(test)]
 #[path = "cross_module_tests.rs"]
 mod graph_budget_tests;
+
+#[cfg(test)]
+mod native_lineage_tests {
+    use super::*;
+    use perry_hir::{
+        types::Type, Expr, Function, FunctionSourceLocation, NativeFunctionSource,
+        NativeFunctionTransform, Stmt,
+    };
+    fn function(id: u32, is_async: bool, is_generator: bool) -> Function {
+        Function {
+            id,
+            byte_offset: 0,
+            name: format!("authored{id}"),
+            type_params: vec![],
+            params: vec![],
+            return_type: Type::Any,
+            body: vec![Stmt::Return(
+                Some(if is_async && !is_generator {
+                    Expr::Await(Box::new(Expr::Number(1.0)), 0)
+                } else {
+                    Expr::Yield {
+                        value: Some(Box::new(Expr::Number(1.0))),
+                        delegate: false,
+                        byte_offset: 0,
+                    }
+                }),
+                0,
+            )],
+            is_strict: true,
+            is_async,
+            is_generator,
+            construct_only: false,
+            is_exported: false,
+            captures: vec![],
+            decorators: vec![],
+            was_plain_async: false,
+            was_unrolled: false,
+        }
+    }
+
+    #[test]
+    fn native_lineage_cross_module_function_and_closure_ids_keep_source_identity() {
+        let mut root = function(1, false, false);
+        root.body = vec![Stmt::Return(
+            Some(Expr::Closure {
+                func_id: 2,
+                byte_offset: 0,
+                params: vec![],
+                type_params: vec![],
+                return_type: Type::Any,
+                body: vec![Stmt::Return(Some(Expr::Number(7.0)), 0)],
+                captures: vec![],
+                mutable_captures: vec![],
+                captures_this: false,
+                captures_new_target: false,
+                enclosing_class: None,
+                is_arrow: true,
+                is_async: false,
+                is_generator: false,
+                is_strict: true,
+                construct_only: false,
+            }),
+            0,
+        )];
+        let source = |line| NativeFunctionSource {
+            module: "source.mjs".into(),
+            location: FunctionSourceLocation {
+                start: line * 10,
+                end: line * 10 + 8,
+                line,
+                column: 1,
+                character_position: line * 10 - 1,
+            },
+            kind: 0,
+            derivations: vec![],
+        };
+        let candidate = FunctionCandidate {
+            source_module: "source.mjs".into(),
+            native_function_sources: HashMap::from([(1, source(1)), (2, source(2))]),
+            native_function_kinds: HashMap::from([(1, 0), (2, 1)]),
+            source_texts: HashMap::new(),
+            root_id: 1,
+            functions: vec![root],
+            required_extern_imports: vec![],
+        };
+        let mut destination = Module::new("destination.mjs");
+        destination.imports.push(perry_hir::Import {
+            source: "./source.mjs".into(),
+            specifiers: vec![perry_hir::ImportSpecifier::Named {
+                imported: "factory".into(),
+                local: "factory".into(),
+            }],
+            is_native: false,
+            module_kind: perry_hir::ModuleKind::NativeCompiled,
+            resolved_path: Some("source.mjs".into()),
+            type_only: false,
+            runtime_erased: false,
+            is_dynamic: false,
+            is_deferred: false,
+            is_dynamic_target: false,
+            is_deferred_require: false,
+            is_adopted_require: false,
+        });
+        localize_cross_module_functions(
+            &mut destination,
+            &HashMap::from([(("source.mjs".into(), "factory".into()), candidate)]),
+        );
+        assert_eq!(destination.native_function_sources.len(), 2);
+        for (&id, origin) in &destination.native_function_sources {
+            assert_eq!(origin.module, "source.mjs");
+            let edge = origin.derivations.last().unwrap();
+            assert_eq!(edge.transform, NativeFunctionTransform::CrossModule);
+            assert_eq!(edge.parent_module, "source.mjs");
+            assert_eq!(edge.child_module, "destination.mjs");
+            assert_eq!(edge.child, id);
+            assert_eq!(origin.location.line, edge.parent);
+        }
+        assert!(destination
+            .native_function_kinds
+            .values()
+            .any(|&kind| kind == 1));
+    }
+}

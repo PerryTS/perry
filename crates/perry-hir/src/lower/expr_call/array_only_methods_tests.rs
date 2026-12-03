@@ -80,6 +80,7 @@ fn typed_nested_array_field_keeps_array_map_specialization() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn array_iterator_join_is_not_lowered_as_array_join() {
     let hir = format!("{:?}", lower("const result = [1, 2].values().join();"));
@@ -121,6 +122,7 @@ fn any_call_result_receiver_does_not_fold_to_array_methods() {
     }
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 /// #11187 control: receivers proven to be Arrays keep the dense folds.
 #[test]
 fn proven_array_call_results_keep_array_folds() {

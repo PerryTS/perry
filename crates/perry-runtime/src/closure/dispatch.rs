@@ -27,7 +27,7 @@ mod validate;
 mod value_call;
 
 pub(crate) use bound::{
-    bound_function_args, bound_function_lazy_name, bound_function_length,
+    bound_function_args, bound_function_lazy_name, bound_function_length, bound_length_of,
     bound_method_source_func_ptr, callee_boxes_primitive_this, coerce_call_this,
     rebind_explicit_this, rebind_explicit_this_allocates, reify_function_method_value,
 };

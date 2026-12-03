@@ -1,0 +1,1 @@
+Native static-library manifests include target system libraries, including the 3 libraries Linux C hosts need for the runtime. ArrayBuffer property reads honor a custom constructor prototype while the intrinsic getter still reports all 8 bytes of an 8-byte buffer. Mapping a Uint8Array subclass returns the subclass selected by its species constructor.

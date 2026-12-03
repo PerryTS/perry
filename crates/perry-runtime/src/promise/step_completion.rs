@@ -53,7 +53,7 @@ unsafe fn run_completion(promise: *mut Promise, fulfilled: bool) {
         (*promise).reason
     });
     store_promise_jsvalue_slot(promise, slot, 0.0);
-    crate::closure::js_closure_call2(
+    crate::promise::host_calls::call2(
         crate::value::js_nanbox_get_pointer(completion.get_nanbox_f64()) as ClosurePtr,
         crate::closure::plain_call_receiver(),
         value.get_nanbox_f64(),

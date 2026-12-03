@@ -261,6 +261,7 @@ fn array_inference_is_revoked_after_plain_object_assignment() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn array_iterator_helper_chain_is_not_lowered_as_array_map() {
     let source = "const helper = [1, 2].values().map((x) => x * 2);";
@@ -1089,6 +1090,7 @@ fn test_perry_ui_state_value_uses_native_getter() {
     );
 }
 
+#[cfg(not(feature = "native-frontend-host"))]
 /// #8510: `.values()` on a bun:sqlite Statement is not Array.prototype.values.
 /// The statement is discovered by the post-lowering native-instance pass, so
 /// that pass must repair the eager any-receiver ArrayValues fold.

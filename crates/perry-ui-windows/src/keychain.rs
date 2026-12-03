@@ -1,4 +1,4 @@
-//! Keychain — file-based key-value store in %APPDATA%/Perry/keychain (Win32)
+//! Keychain — DPAPI-encrypted key-value store in %APPDATA%/Perry/<exe name>/keychain.dat (Win32)
 //! Delegates to the existing keychain implementation in system.rs.
 
 /// Save a value to the keychain.

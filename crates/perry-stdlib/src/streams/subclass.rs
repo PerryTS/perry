@@ -8,24 +8,24 @@ use super::*;
 // Subclass support (issue #562)
 //
 // User classes extending `WritableStream` / `ReadableStream` /
-// `TransformStream` get an underlying-stream registry handle allocated
-// at `super({ ... })` time and stashed on `this` under the hidden field
-// `__perry_stream_handle__`. The dispatch arms in `lower_call.rs` route
-// the receiver / destination through `js_stream_unwrap_handle` before
-// the FFI call so subclass instances and bare handles are
-// interchangeable.
+// `TransformStream` (and the constructible reader/writer families) get an
+// underlying-stream registry handle allocated at `super(...)` time and held
+// by `this` in the runtime's stream-subclass private element (not a
+// property: no key listing, descriptor or `in` sees it). The dispatch arms
+// in `lower_call.rs` and the prototype members route the receiver /
+// destination through `js_stream_unwrap_handle` before the FFI call so
+// subclass instances and bare handles are interchangeable.
 // ─────────────────────────────────────────────────────────────────────
 
-/// Hidden field name used to stash the underlying-stream registry id on
-/// a subclass instance. Read by `js_stream_unwrap_handle`, written by
-/// the three `*_subclass_init` helpers below.
-const SUBCLASS_HANDLE_FIELD: &[u8] = b"__perry_stream_handle__";
+unsafe extern "C" {
+    fn js_stream_subclass_handle_set(owner: f64, handle: f64) -> bool;
+    fn js_stream_subclass_handle_get(owner: f64) -> f64;
+}
 
-unsafe fn subclass_handle_key() -> *const perry_runtime::StringHeader {
-    js_string_from_bytes(
-        SUBCLASS_HANDLE_FIELD.as_ptr(),
-        SUBCLASS_HANDLE_FIELD.len() as u32,
-    )
+/// The handle subclass instance `value` holds, `None` when it holds none.
+unsafe fn held_handle(value: f64) -> Option<f64> {
+    let held = js_stream_subclass_handle_get(value);
+    (held.to_bits() != TAG_UNDEFINED).then_some(held)
 }
 
 unsafe fn this_object_ptr(this_bits: f64) -> Option<*mut ObjectHeader> {
@@ -41,12 +41,11 @@ unsafe fn this_object_ptr(this_bits: f64) -> Option<*mut ObjectHeader> {
     Some(raw)
 }
 
-unsafe fn attach_handle_to_this(this_bits: f64, handle_id: usize) {
-    if let Some(obj) = this_object_ptr(this_bits) {
-        let key = subclass_handle_key();
-        // Stored as the handle's JS value; `js_stream_unwrap_handle` reads
-        // it back.
-        js_object_set_field_by_name(obj, key, stream_value(handle_id));
+pub(super) unsafe fn attach_handle_to_this(this_bits: f64, handle_id: usize) {
+    if this_object_ptr(this_bits).is_some() {
+        // Held as the handle's JS value; `js_stream_unwrap_handle` reads it
+        // back.
+        js_stream_subclass_handle_set(this_bits, stream_value(handle_id));
     }
 }
 
@@ -54,9 +53,8 @@ unsafe fn attach_handle_to_this(this_bits: f64, handle_id: usize) {
 ///
 /// For stream handles (the value `js_writable_stream_new` etc. return) the
 /// input is returned unchanged. For NaN-boxed pointer-tagged
-/// JS objects (subclass instances), reads the hidden
-/// `__perry_stream_handle__` field. Falls back to the input when the
-/// field is missing — caller's downstream FFI will then no-op on a
+/// JS objects (subclass instances), reads the handle the instance holds.
+/// Falls back to the input when it holds none — caller's downstream FFI will then no-op on a
 /// 0-or-bogus handle exactly as it did pre-#562.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_stream_unwrap_handle(value: f64) -> f64 {
@@ -65,9 +63,9 @@ pub unsafe extern "C" fn js_stream_unwrap_handle(value: f64) -> f64 {
     if top16 != 0x7FFD {
         return value;
     }
-    let Some(obj) = this_object_ptr(value) else {
+    if this_object_ptr(value).is_none() {
         return value;
-    };
+    }
     // A readable-family object is its own handle, and so is a subclass
     // `this`, which carries the ReadableStream payload itself (its payload
     // slot answers without a key lookup).
@@ -79,13 +77,7 @@ pub unsafe extern "C" fn js_stream_unwrap_handle(value: f64) -> f64 {
     {
         return value;
     }
-    let key = subclass_handle_key();
-    let result = js_object_get_field_by_name(obj, key);
-    let result_bits = result.bits();
-    if result_bits == TAG_UNDEFINED || result_bits == TAG_NULL {
-        return value;
-    }
-    f64::from_bits(result_bits)
+    held_handle(value).unwrap_or(value)
 }
 
 // Pair conversion can call user getters and allocate its hidden-field key.
@@ -110,14 +102,7 @@ pub(super) unsafe fn unwrap_rooted_pair_stream_handle(
     if this_object_ptr(receiver.get_nanbox_f64()).is_none() {
         return receiver.get_nanbox_f64();
     }
-    let key = subclass_handle_key();
-    let obj = js_nanbox_get_pointer(receiver.get_nanbox_f64()) as *const ObjectHeader;
-    let result = js_object_get_field_by_name(obj, key);
-    let result_bits = result.bits();
-    if result_bits == TAG_UNDEFINED || result_bits == TAG_NULL {
-        return receiver.get_nanbox_f64();
-    }
-    f64::from_bits(result_bits)
+    held_handle(receiver.get_nanbox_f64()).unwrap_or(receiver.get_nanbox_f64())
 }
 
 #[inline]
@@ -141,7 +126,9 @@ pub extern "C" fn js_stream_handle_is_registered(id: usize) -> bool {
 /// 6 = ReadableStreamDefaultController, 7 = TransformStreamDefaultController
 /// (the readable side of a TransformStream), 8 = ReadableByteStreamController;
 /// 9 = ReadableStreamBYOBReader; a byte stream's BYOB request (`stream id |
-/// STREAM_BYOB_REQUEST_BIT`) is 10 = ReadableStreamBYOBRequest.
+/// STREAM_BYOB_REQUEST_BIT`) is 10 = ReadableStreamBYOBRequest; a writable
+/// stream's controller (`stream id | STREAM_CONTROLLER_BIT`) is
+/// 11 = WritableStreamDefaultController.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_stream_handle_kind(id: usize) -> u8 {
     if !(STREAM_HANDLE_ID_START..STREAM_HANDLE_ID_END).contains(&id) {
@@ -149,7 +136,13 @@ pub extern "C" fn js_stream_handle_kind(id: usize) -> u8 {
     }
     let transform = state::transform_controller_transform(id);
     if transform != 0 {
-        return if ts_exists(TsRef(transform)) { 7 } else { 0 };
+        return if ts_exists(TsRef(transform)) {
+            7
+        } else if ws_exists(WsRef(transform)) {
+            11
+        } else {
+            0
+        };
     }
     if ws_exists(WsRef(id)) {
         return 2;
@@ -290,6 +283,14 @@ pub(crate) unsafe fn dispatch_stream_method(
             _ => return None,
         }
     }
+    // A writable stream's controller answers `error(e)` only.
+    let written = state::writable_controller_stream(handle);
+    if written != 0 {
+        return match method {
+            "error" => Some(super::writable::writable_controller_error(written, arg0)),
+            _ => None,
+        };
+    }
     // RSTREAM R3: a controller (start/pull/transform/flush callbacks receive
     // it) is its own handle; its methods never answer on the stream itself.
     let controlled = controller_stream_id(handle);
@@ -362,6 +363,11 @@ pub(crate) unsafe fn dispatch_stream_property(handle: f64, name: &str) -> f64 {
         (4, "desiredSize") => return js_writer_desired_size(handle),
         (5, "readable") => return js_transform_stream_readable(handle),
         (5, "writable") => return js_transform_stream_writable(handle),
+        (11, "signal") => {
+            return super::writable::writable_controller_signal(state::writable_controller_stream(
+                handle,
+            ))
+        }
         _ => {}
     }
     // #5437: expando properties stored via `stream.prop = v` (React's
@@ -391,6 +397,7 @@ pub(crate) unsafe fn dispatch_stream_property(handle: f64, name: &str) -> f64 {
         (7 | 8, "error") => Some(b"error"),
         (8, "close") => Some(b"close"),
         (7, "terminate") => Some(b"terminate"),
+        (11, "error") => Some(b"error"),
         _ => None,
     };
     if let Some(name_bytes) = method {

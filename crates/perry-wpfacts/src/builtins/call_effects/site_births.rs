@@ -145,7 +145,7 @@ pub(in crate::builtins) fn site_new_array(m: &mut Model, call: CallId) -> Tok {
 /// (`const f = c ? Array : JSON.parse; f(s)`) births one template per
 /// kind, so a lazy JSON array never shares the plain `Array` birth's
 /// template, and only a plain birth ever makes or finds a plain template.
-pub(in crate::builtins) fn site_tmpl_born(
+pub(crate) fn site_tmpl_born(
     m: &mut Model,
     call: CallId,
     what: &'static str,
@@ -168,6 +168,7 @@ fn site_template(
     hole_free: bool,
     plain: bool,
 ) -> TmplId {
+    let site = if m.finite_fallback { m.fallback_origin(site) } else { site };
     let key = (site, what, plain);
     if let Some(&t) = m.site_tmpls.get(&key) {
         return m.tmpl_of(t).expect("site template");
