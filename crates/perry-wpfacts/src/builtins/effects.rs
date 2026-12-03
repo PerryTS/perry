@@ -340,6 +340,11 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
                 steps: Cow::Borrowed(&[]),
             }),
             RealmOperand::Global => false,
+            // The key argument.
+            RealmOperand::Interned { .. } => slot(&RealmSlot {
+                root: RealmSlotRoot::Arg(0),
+                steps: Cow::Borrowed(&[]),
+            }),
         }
     }
     let operand = |o: &RealmOperand| operand(o, slot, this_tok);
@@ -597,8 +602,11 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
     fn slot(s: &RealmSlot) -> bool {
         // A provider pool (HOSTSURF §1.4.1): the pool's node, under the
         // compile's host table.
-        if matches!(s.root, RealmSlotRoot::Pool(_)) {
-            return s.steps.is_empty() && crate::host::current().is_some();
+        // Or the runtime realm's own pool (`node:<module>:<what>`).
+        if let RealmSlotRoot::Pool(p) = s.root {
+            return s.steps.is_empty()
+                && (crate::host::current().is_some()
+                    || perry_hir::realm_manifest::runtime_pool(p.0));
         }
         matches!(
             (s.root, &s.steps[..]),
@@ -653,6 +661,10 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
             RealmOperand::Namespace(path) => super::members::realm_entry(path)
                 .is_some_and(|d| d.kind == perry_hir::realm_manifest::RealmKind::Namespace),
             RealmOperand::Species { .. } | RealmOperand::Bound => false,
+            // The object kept for the key: its fields as a fresh object's.
+            RealmOperand::Interned { fields, .. } => {
+                fields.iter().all(|f| operand_in(&f.value, true))
+            }
             RealmOperand::Union(us) => us.iter().all(|u| operand_in(u, field)),
             RealmOperand::Json | RealmOperand::Unknown => true,
             // No value at all: a whole result only (the manifest's check).
@@ -791,6 +803,10 @@ impl Run {
                 None => v.nodes.push(self.c.ret),
             },
             RealmSlotRoot::Returned(n) => v.nodes.extend(self.returned.get(n as usize)),
+            // What a declared call threw: throws are program-wide (a
+            // callback's throws stay in `m.thrown`, `Calls`), so every
+            // thrown value stands for it.
+            RealmSlotRoot::Thrown(_) => v.nodes.push(m.thrown),
             RealmSlotRoot::Callee => {
                 let f = self
                     .callee
@@ -1139,6 +1155,12 @@ impl Run {
                 out
             }
             RealmOperand::Global => crate::host::effects::global_node(m),
+            RealmOperand::Interned {
+                family,
+                prefix,
+                suffix,
+                fields,
+            } => self.interned(m, family, prefix, suffix, fields),
             RealmOperand::Spread(_) => unreachable!("a spread is a calls argument only"),
             // What JSON.parse makes (`builtins::json_value`).
             RealmOperand::Json => {
@@ -1286,6 +1308,65 @@ impl Run {
         }
     }
 
+    /// `interned(family, prefix, suffix, fields)` at this call: the one
+    /// object of the key `prefix + arg(0) + suffix` when the call's first
+    /// argument is a constant (`call_lit`), else the family's node: every
+    /// object of the family, the shared one of the keys no constant names
+    /// among them.
+    fn interned(
+        &mut self,
+        m: &mut Model,
+        family: &str,
+        prefix: &str,
+        suffix: &str,
+        fields: &[RealmField],
+    ) -> NodeId {
+        let all = match m.interned_all.get(family) {
+            Some(&n) => n,
+            None => {
+                let n = m.node_l("interned-family");
+                m.interned_all.insert(family.to_owned(), n);
+                n
+            }
+        };
+        let key = m.call_lit.get(&self.call).copied().map(|a| {
+            let k = format!("{prefix}{}{suffix}", m.atoms[a as usize]);
+            m.atom(&k)
+        });
+        let t = self.interned_tok(m, family, key, fields, all);
+        if key.is_none() {
+            return all;
+        }
+        let n = m.node_l("native-interned");
+        m.add_tok(n, t);
+        n
+    }
+
+    /// The object `interned` keeps for `key` in `family`, made on first use
+    /// with its declared fields, and held by the family's node `all`.
+    fn interned_tok(
+        &mut self,
+        m: &mut Model,
+        family: &str,
+        key: Option<Atom>,
+        fields: &[RealmField],
+        all: NodeId,
+    ) -> Tok {
+        if let Some(&t) = m.interned.get(&(family.to_owned(), key)) {
+            return t;
+        }
+        let t = anon_tmpl(m, "hostrecord");
+        m.interned.insert((family.to_owned(), key), t);
+        for f in fields {
+            let a = m.atom(&f.key);
+            let at = m.field(t, a);
+            let v = self.held(m, &f.value, t);
+            m.edge(v, at);
+        }
+        m.add_tok(all, t);
+        t
+    }
+
     /// The internal slots of fresh object `out`: one field each, under a
     /// key no program property names (`internal_key`).
     fn slots(&mut self, m: &mut Model, out: Tok, slots: &[RealmField]) {
@@ -1408,6 +1489,7 @@ impl Run {
             }
             RealmOperand::Native(_)
             | RealmOperand::Namespace(_)
+            | RealmOperand::Interned { .. }
             | RealmOperand::Json
             | RealmOperand::Unknown => {
                 let n = self.operand(m, o);
@@ -2010,6 +2092,7 @@ fn slot_text(s: &RealmSlot) -> String {
         RealmSlotRoot::Rest(i) => format!("rest({i})"),
         RealmSlotRoot::Result => "result".to_string(),
         RealmSlotRoot::Returned(i) => format!("returned({i})"),
+        RealmSlotRoot::Thrown(i) => format!("thrown({i})"),
         RealmSlotRoot::Callee => "callee".to_string(),
         RealmSlotRoot::Pool(p) => format!("pool({})", p.0),
     };

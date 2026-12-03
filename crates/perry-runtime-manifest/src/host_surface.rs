@@ -471,6 +471,10 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
                 name(interface, q);
             }
             RealmOperand::FreshByTag { relation, .. } => name(relation, q),
+            RealmOperand::Interned { fields, .. } => fields
+                .to_mut()
+                .iter_mut()
+                .for_each(|f| operand(&mut f.value, q)),
             RealmOperand::Global => {}
             RealmOperand::Spread(s) => slot(s, q),
         }

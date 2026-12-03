@@ -3462,6 +3462,12 @@ pub struct Model {
     /// HOSTSURF: each provider pool's node and each birth's tokens
     /// (`host::effects`), made on first use.
     pub host_pools: Vec<(&'static str, NodeId)>,
+    /// `interned(family, ..)`: the one object of each constant key
+    /// (`None`: every other key's shared object), and each family's node,
+    /// which holds every object of the family (a key no constant names may
+    /// equal any of them at run time).
+    pub interned: FxHashMap<(String, Option<Atom>), Tok>,
+    pub interned_all: FxHashMap<String, NodeId>,
     pub host_births: Vec<(&'static str, Vec<Tok>)>,
     /// What `require.cache` / `require.extensions` / `require.main` are at
     /// run time: the support module's cache and the extensions the runtime

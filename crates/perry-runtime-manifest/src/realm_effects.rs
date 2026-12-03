@@ -7,11 +7,13 @@
 //! effect   := reads(slot, ...) | coerce(slot, Protocol) | stores(slot -> slot) | stores(fresh)
 //!           | calls(slot, this = operand, args = [operand, ...])
 //!           | returns(operand) | identity(slot) | open | path(slot)
-//! slot     := this | result | arg(N) | rest(N) | returned(N) | elems(slot) | field(slot, key)
+//! slot     := this | result | arg(N) | rest(N) | returned(N) | thrown(N) | pool("node:m:what")
+//!           | elems(slot) | field(slot, key)
 //! operand  := value ("|" value)*
 //! value    := slot | prim(kind | kind ...) | native(Realm.path)
 //!           | fresh(Realm.path, elems = [operand, ...], fields = {key: operand, ...})
 //!           | species(slot, args = [operand, ...], elems = [slot, ...])
+//!           | interned("family", prefix = "..", suffix = "..", fields = {key: operand, ...})
 //!
 //! `returned(N)`: the value the N-th `calls` of this declaration (0-based)
 //! returned; a value only: an operand, a store source or a coerced slot
@@ -67,8 +69,12 @@ fn slot(ts: &[Token<'_>]) -> Result<Value, String> {
         ("this", None) => (Value::String("this".into()), Vec::new()),
         ("result", None) => (Value::String("result".into()), Vec::new()),
         ("callee", None) => (Value::String("callee".into()), Vec::new()),
-        ("arg" | "rest" | "returned", Some(_)) => {
+        ("arg" | "rest" | "returned" | "thrown", Some(_)) => {
             (tagged(name, index(name, inner)?), Vec::new())
+        }
+        ("pool", Some(inner)) => {
+            let name = string(inner).ok_or("pool(\"node:<module>:<what>\") takes one string")?;
+            (tagged("pool", Value::String(name)), Vec::new())
         }
         (step @ ("elems" | "iterated" | "values" | "proto"), Some(inner)) => {
             let Value::Object(mut base) = slot(inner)? else { unreachable!() };
@@ -103,12 +109,20 @@ fn slot(ts: &[Token<'_>]) -> Result<Value, String> {
         }
         _ => {
             return Err(format!(
-                "unknown effect slot `{}` (this, result, callee, arg(N), rest(N), returned(N), elems(slot), iterated(slot), values(slot), proto(slot), strkey(slot), field(slot, key), islot(slot, name))",
+                "unknown effect slot `{}` (this, result, callee, arg(N), rest(N), returned(N), thrown(N), pool(\"name\"), elems(slot), iterated(slot), values(slot), proto(slot), strkey(slot), field(slot, key), islot(slot, name))",
                 info::text(ts)
             ))
         }
     };
     Ok(object(vec![("root", root), ("steps", Value::Array(steps))]))
+}
+
+/// One string token's text (`"node:diagnostics_channel:subscribers"`).
+fn string(ts: &[Token<'_>]) -> Option<String> {
+    match ts {
+        [t] => t.string.clone().filter(|s| !s.is_empty()),
+        _ => None,
+    }
 }
 
 fn slots(ts: &[Token<'_>]) -> Result<Vec<Value>, String> {
@@ -268,6 +282,52 @@ fn value(ts: &[Token<'_>]) -> Result<Value, String> {
                     ),
                 ]),
             ))
+        }
+        ("interned", Some(inner)) => {
+            let usage = "interned(\"family\", prefix = \"..\", suffix = \"..\", fields = {key: operand, ...})";
+            let parts = info::split(inner, ",");
+            let [family, rest @ ..] = parts.as_slice() else {
+                return Err(format!("{usage} takes a family"));
+            };
+            let family = string(family).ok_or_else(|| format!("{usage}: the family is a string"))?;
+            let mut out = vec![("family", Value::String(family))];
+            for part in rest {
+                match part.first().map(|t| t.text) {
+                    Some(k @ ("prefix" | "suffix")) if !out.iter().any(|(o, _)| *o == k) => {
+                        let v = string(keyword(k, part)?)
+                            .ok_or_else(|| format!("{usage}: {k} is a string"))?;
+                        out.push((if k == "prefix" { "prefix" } else { "suffix" }, Value::String(v)));
+                    }
+                    Some("fields") if !out.iter().any(|(o, _)| *o == "fields") => {
+                        let block = match keyword("fields", part)? {
+                            [open, inner @ .., close] if open.text == "{" && close.text == "}" => inner,
+                            _ => return Err(format!("{usage}: fields must be a {{key: operand, ...}} block")),
+                        };
+                        let mut keys: Vec<String> = Vec::new();
+                        let mut list = Vec::new();
+                        for field in info::split(block, ",") {
+                            let [key, colon, value @ ..] = field else {
+                                return Err(format!("malformed interned field `{}`", info::text(field)));
+                            };
+                            if colon.text != ":" || value.is_empty() {
+                                return Err(format!("malformed interned field `{}`", info::text(field)));
+                            }
+                            let key = key.text.trim_matches('"').to_string();
+                            if keys.contains(&key) {
+                                return Err(format!("interned field `{key}` declared twice"));
+                            }
+                            list.push(object(vec![
+                                ("key", Value::String(key.clone())),
+                                ("value", operand(value)?),
+                            ]));
+                            keys.push(key);
+                        }
+                        out.push(("fields", Value::Array(list)));
+                    }
+                    _ => return Err(format!("{usage}: unexpected `{}`", info::text(part))),
+                }
+            }
+            Ok(tagged("interned", object(out)))
         }
         ("native", Some(inner)) => Ok(tagged("native", Value::String(super::facts::path(inner)?))),
         ("namespace", Some(inner)) => Ok(tagged(
