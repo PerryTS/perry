@@ -17,9 +17,17 @@ pub(crate) fn capture_stack_on(m: &mut Model, call: CallId, t: Tok) {
     if !known {
         // The token does not establish a pointer accepted by is_valid_obj_ptr.
         // Join the abrupt completion and keep its existing property alternatives.
+        //
+        // CASCADE F1: whatever the target is, the runtime
+        // (`js_error_capture_stack_trace` -> `install_lazy_stack_accessor`)
+        // throws or changes its own `stack` alone: `ensure_key_in_keys_array`
+        // and `set_builtin_accessor_descriptor` of that one key, and it holds
+        // no reference to the target. That is the `DefineKey` of `stack` with
+        // its `AccessorInstall` below, applied per token kind (rules D1 / D3,
+        // `solve/apply/define.rs`): no definition under any key, which on a
+        // builtin namespace or prototype was a write of every member.
         let error = m.runtime_error();
         m.add_tok(m.calls[call as usize].region, error);
-        m.mark_hard(t, Hard::E5DefineProperty, reason);
         // Unknown-code reads of the possible descriptor may invoke its getter.
         stack_hook_escape(m, reason);
     }
