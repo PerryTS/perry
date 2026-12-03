@@ -1,6 +1,6 @@
 use super::*;
 fn init() -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 2,
         name: "m".into(),
@@ -80,7 +80,7 @@ fn rejects_escapes_metadata_aliases_writes_and_multiple_captures() {
             property: "index".into(),
             byte_offset: 0,
         }),
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 3,
             name: "alias".into(),

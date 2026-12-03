@@ -75,9 +75,13 @@ extern "C" fn dataview_byte_length_getter_thunk(
 ) -> f64 {
     let addr = require_dataview_receiver(this);
     let buf = addr as *const crate::buffer::BufferHeader;
-    f64::from_bits(
-        crate::value::JSValue::number(crate::buffer::js_buffer_length(buf) as f64).bits(),
-    )
+    let len = crate::buffer::js_buffer_length(buf);
+    if len == 0 && crate::buffer::is_out_of_bounds_data_view(addr) {
+        crate::collection_iter::throw_type_error(
+            "Cannot perform DataView.prototype.byteLength on an out-of-bounds view",
+        );
+    }
+    len as f64
 }
 
 extern "C" fn dataview_byte_offset_getter_thunk(

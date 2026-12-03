@@ -1,0 +1,20 @@
+// process.argv is one array: identity holds and a mutation is seen by the next read.
+console.log("identity:", process.argv === process.argv);
+const before = process.argv.length;
+process.argv.push("extra");
+console.log("push seen:", process.argv.length === before + 1, process.argv[before]);
+const a = process.argv;
+a.splice(before, 1);
+console.log("splice seen:", process.argv.length === before, process.argv === a);
+process.argv[2] = "x";
+console.log("index store seen:", process.argv[2]);
+let n = 0;
+for (let i = 0; i < 1000; i++) n += process.argv.length > 0 ? 1 : 0;
+console.log("loop reads:", n);
+const keep = process.argv;
+const junk: string[][] = [];
+for (let i = 0; i < 20000; i++) junk.push(["g" + i, "h" + i]);
+console.log("identity after gc pressure:", keep === process.argv, junk.length);
+process.argv = ["a", "b", "c"];
+console.log("assigned:", process.argv.length, process.argv.join(","));
+console.log("assigned identity:", process.argv === process.argv);

@@ -1146,6 +1146,7 @@ mod native_shader_tool_tests {
             }],
             swift_sources: Vec::new(),
             metal_sources: Vec::new(),
+            host_surface: None,
         }
     }
 

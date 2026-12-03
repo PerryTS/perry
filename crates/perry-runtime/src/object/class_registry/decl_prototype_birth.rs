@@ -5,11 +5,12 @@
 //! of the class: `constructor`, then each ClassBody method in definition
 //! order, every one `{ writable, !enumerable, configurable }`, each method
 //! slot a function object of the method's own body (its closure-convention
-//! entry, a ConstFn lane), linked to the parent's prototype. So the shape it
-//! ends in is known before the object exists, exactly as a per-evaluation
-//! class's prototype template is (`field_get_set/class_object_template.rs`),
-//! except that a declared class needs no first build to record it: its
-//! static declaration already holds every fact.
+//! entry; a ConstFn lane when that body is a permanent image), linked to the
+//! parent's prototype. So the shape it ends in is known before the object
+//! exists, exactly as a per-evaluation class's prototype template is
+//! (`field_get_set/class_object_template.rs`), except that a declared class
+//! needs no first build to record it: its static declaration already holds
+//! every fact.
 //!
 //! The birth is therefore one allocation, N slot stores and ONE stamp of the
 //! final property shape, which names the link. Publishing the class link then
@@ -102,7 +103,7 @@ pub(super) fn decl_prototype_born_final(class_id: u32, parent_bits: u64) -> Opti
     // final builder: it can still derive a shape from the actual parent bits,
     // as it did before a static candidate existed. Preserve that allocation
     // path instead of rebuilding every member through transient key shapes.
-    let requested = super::declarations::class_birth_layout_request(class_id)
+    let mut requested = super::declarations::class_birth_layout_request(class_id)
         .filter(|r| static_parent_matches(class_id, r.identity, parent_bits));
     let members = class_prototype_member_names(class_id);
     if members.iter().any(|m| {
@@ -160,9 +161,7 @@ pub(super) fn decl_prototype_born_final(class_id: u32, parent_bits: u64) -> Opti
             continue;
         }
         let f = class_prototype_method_value_at(class_id, name, member.at.method_index());
-        if unsafe { crate::object::field_rep_store::constfn_store_info(f.to_bits()) }.is_none() {
-            return None;
-        }
+        drop_request_without_lane(&mut requested, f);
         values.push(scope.root_nanbox_f64(f));
         entries.push(METHOD_ENTRY);
     }
@@ -187,10 +186,7 @@ pub(super) fn decl_prototype_born_final(class_id: u32, parent_bits: u64) -> Opti
                 m.entry as usize,
                 false,
             );
-            if unsafe { crate::object::field_rep_store::constfn_store_info(f.to_bits()) }.is_none()
-            {
-                return None;
-            }
+            drop_request_without_lane(&mut requested, f);
             values.push(scope.root_nanbox_f64(f));
             symbol_entries.push(METHOD_ENTRY);
         }
@@ -282,7 +278,8 @@ pub(super) fn decl_prototype_born_final(class_id: u32, parent_bits: u64) -> Opti
                 proto_id,
                 parent_bits,
                 // Slot 0 is `constructor` (a class function object, no lane);
-                // every method slot names its body.
+                // a method slot names its body when that body is a permanent
+                // image (the stamp asks each slot).
                 |slot| {
                     let i = slot as usize;
                     slot != 0
@@ -311,6 +308,23 @@ pub(super) fn decl_prototype_born_final(class_id: u32, parent_bits: u64) -> Opti
     #[cfg(test)]
     BORN_FINAL_BUILDS.with(|n| n.set(n.get() + 1));
     Some(proto.with_mut_ptr::<ObjectHeader, _>(|p| crate::value::js_nanbox_pointer(p as i64)))
+}
+
+/// A method body that is not a permanent image (a staticlib or dylib, or
+/// `PERRY_CONSTFN_SHAPE=0`) gets no ConstFn lane: the stamp asks each slot,
+/// as the general path's lane learning does, so both end in the same shape.
+/// The compiler's static identity may name a lane on that slot, so the
+/// builder then derives the identity from the actual parent bits instead.
+fn drop_request_without_lane(
+    requested: &mut Option<crate::codegen_abi::PublishedShape>,
+    method: f64,
+) {
+    // SAFETY: `method` is a live value; reading its info allocates nothing.
+    if requested.is_some()
+        && unsafe { crate::object::field_rep_store::constfn_store_info(method.to_bits()) }.is_none()
+    {
+        *requested = None;
+    }
 }
 
 /// The accessor pair value of the declared halves at `at`, named `name`,

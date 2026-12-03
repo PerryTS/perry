@@ -170,13 +170,14 @@ pub unsafe extern "C" fn js_crypto_certificate_verify_spkac(input: f64) -> f64 {
 }
 
 fn verify_md5_rsa_pkcs1v15(public_key: &RsaPublicKey, data: &[u8], signature: &[u8]) -> bool {
-    let k = public_key.n().bits().div_ceil(8);
+    let n = rsa_n(public_key);
+    let k = n.bits().div_ceil(8) as usize;
     if signature.len() != k {
         return false;
     }
 
     let sig = RsaBigUint::from_bytes_be(signature);
-    let decoded = sig.modpow(public_key.e(), public_key.n()).to_bytes_be();
+    let decoded = sig.modpow(&rsa_e(public_key), &n).to_bytes_be();
     if decoded.len() > k {
         return false;
     }

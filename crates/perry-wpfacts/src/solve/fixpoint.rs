@@ -188,6 +188,13 @@ impl Model {
 
     pub(super) fn solve_fixpoint(&mut self) {
         self.rel_phase = b'S';
+        if self.spelled_atoms.is_none() {
+            // A Number key's names that are no digit string are spelled
+            // names (`strs::NUMBER_KEY_NAMES`): a program writes them.
+            for name in strs::NUMBER_KEY_NAMES {
+                self.atom(name);
+            }
+        }
         self.spelled_atoms.get_or_insert(self.atoms.len());
         self.mark_params();
         self.members_settled.get_mut().clear();
@@ -217,6 +224,8 @@ impl Model {
                     && !self.settle_realm_set()
                     && !self.settle_record_entry()
                     && !self.settle_spread_other()
+                    && !self.settle_argument_projections()
+                    && !self.settle_bound_literals()
                     && !self.settle_not_error()
                     && !self.settle_ta_len()
                     && !self.settle_has_prop()

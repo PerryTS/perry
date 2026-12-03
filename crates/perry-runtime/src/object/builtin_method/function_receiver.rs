@@ -17,6 +17,45 @@ pub(in crate::object) unsafe fn function_ok(v: f64, name: &[u8]) -> bool {
         && pristine(BuiltinProto::Function)
 }
 
+/// The lookup half of a named `call` or `apply` site. A described function
+/// with neither key continues on the prototype its shape names. Reading
+/// the live data slot here captures the callee before its arguments run.
+///
+/// # Safety
+/// As for [`super::js_bm_lookup`]. The emitted colour and slot describe
+/// `key_bits` in this image.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_function_member_lookup(
+    dir: *const u8,
+    recv: f64,
+    key_bits: u64,
+    hash: u64,
+    method_id: i64,
+    colour: u32,
+    slot: u32,
+) -> f64 {
+    if let Some(header) = heap_cell(recv)
+        && (*header).obj_type == crate::gc::GC_TYPE_CLOSURE
+    {
+        let closure = raw(recv).cast::<crate::closure::ClosureHeader>();
+        let word = (*closure).shape_id.0;
+        if !perry_abi::is_function_differs_word(word)
+            && let Some(record) = crate::object::shapes::shape_record_of_function_receiver(word)
+            && record.object_kind().is_function_layout()
+            && record.proto_id() == crate::closure::shape::INTRINSIC_SERIAL_FUNCTION
+            && record.proves_no_function_method_keys()
+        {
+            let proto = crate::agent_ptrs::intrinsic_proto(BuiltinProto::Function as usize);
+            if let Some(value) =
+                crate::object::shapes::coloured_intrinsic_member(dir, proto, colour, slot)
+            {
+                return value;
+            }
+        }
+    }
+    super::js_bm_lookup(dir, recv, key_bits, hash, method_id, super::FAMILY_FUNCTION)
+}
+
 /// Does function `closure` inherit `name` from `Function.prototype`, directly
 /// or through its kind's unwritten intrinsic prototype (an async, generator
 /// or async-generator function without an own `name`: its kind's prototype
@@ -71,9 +110,9 @@ pub(super) unsafe fn lookup_value(recv: f64, name: &[u8], direct: f64) -> Option
     }
     // The static FUNCTION_PROTOTYPE layout's apply/bind/call positions.
     let slot = match name {
-        b"apply" => 5,
-        b"bind" => 6,
-        b"call" => 7,
+        b"apply" => perry_abi::FUNCTION_PROTO_APPLY_SLOT,
+        b"bind" => perry_abi::FUNCTION_PROTO_BIND_SLOT,
+        b"call" => perry_abi::FUNCTION_PROTO_CALL_SLOT,
         _ => return None,
     };
     // The realm's `Function.prototype`, born now when no code has named it

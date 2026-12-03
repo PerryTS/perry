@@ -604,6 +604,7 @@ mod tests {
 
 #[cfg(test)]
 mod messaging_property_tests {
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn messaging_heap_objects_use_property_values_and_receiver_calls() {
         for class in ["MessagePort", "BroadcastChannel"] {

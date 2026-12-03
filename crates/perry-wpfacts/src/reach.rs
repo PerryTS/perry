@@ -225,6 +225,7 @@ impl Model {
             self.solver_call(
                 call,
                 CallSite {
+                    ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
                     this,

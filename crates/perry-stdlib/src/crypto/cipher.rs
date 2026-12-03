@@ -66,16 +66,16 @@ impl CipherKind {
 }
 
 // CBC type aliases (Aes256CbcEnc/Dec already exist above for aes-256-cbc).
-pub(super) type Aes128CbcEnc = Encryptor<Aes128CbcCipher>;
-pub(super) type Aes128CbcDec = Decryptor<Aes128CbcCipher>;
-pub(super) type Aes192CbcEnc = Encryptor<Aes192CbcCipher>;
-pub(super) type Aes192CbcDec = Decryptor<Aes192CbcCipher>;
-pub(super) type Aes128EcbEnc = ecb::Encryptor<Aes128CbcCipher>;
-pub(super) type Aes128EcbDec = ecb::Decryptor<Aes128CbcCipher>;
-pub(super) type Aes192EcbEnc = ecb::Encryptor<Aes192CbcCipher>;
-pub(super) type Aes192EcbDec = ecb::Decryptor<Aes192CbcCipher>;
-pub(super) type Aes256EcbEnc = ecb::Encryptor<Aes256CbcCipher>;
-pub(super) type Aes256EcbDec = ecb::Decryptor<Aes256CbcCipher>;
+pub(super) type Aes128CbcEnc = Encryptor<Aes128>;
+pub(super) type Aes128CbcDec = Decryptor<Aes128>;
+pub(super) type Aes192CbcEnc = Encryptor<Aes192>;
+pub(super) type Aes192CbcDec = Decryptor<Aes192>;
+pub(super) type Aes128EcbEnc = ecb::Encryptor<Aes128>;
+pub(super) type Aes128EcbDec = ecb::Decryptor<Aes128>;
+pub(super) type Aes192EcbEnc = ecb::Encryptor<Aes192>;
+pub(super) type Aes192EcbDec = ecb::Decryptor<Aes192>;
+pub(super) type Aes256EcbEnc = ecb::Encryptor<Aes256>;
+pub(super) type Aes256EcbDec = ecb::Decryptor<Aes256>;
 pub(super) type Aes192Gcm = aes_gcm::AesGcm<Aes192, aes::cipher::consts::U12>;
 pub(super) type Aes128Gcm12 =
     aes_gcm::AesGcm<Aes128, aes::cipher::consts::U12, aes::cipher::consts::U12>;
@@ -108,10 +108,10 @@ pub(super) type Aes256Ctr32Be = ctr::Ctr32BE<Aes256>;
 
 pub(super) fn aes_encrypt_block<C>(key: &[u8], block: [u8; 16]) -> Option<[u8; 16]>
 where
-    C: aes::cipher::BlockEncrypt + aes::cipher::KeyInit,
+    C: aes::cipher::BlockCipherEncrypt + aes::cipher::KeyInit,
 {
     let cipher = <C as aes::cipher::KeyInit>::new_from_slice(key).ok()?;
-    let mut block = aes::cipher::generic_array::GenericArray::clone_from_slice(&block);
+    let mut block = aes::cipher::Array::try_from(&block[..]).ok()?;
     cipher.encrypt_block(&mut block);
     let mut out = [0u8; 16];
     out.copy_from_slice(&block);
@@ -120,7 +120,7 @@ where
 
 pub(super) fn gcm_ghash<C>(key: &[u8], aad: &[u8], ciphertext: &[u8]) -> Option<[u8; 16]>
 where
-    C: aes::cipher::BlockEncrypt + aes::cipher::KeyInit,
+    C: aes::cipher::BlockCipherEncrypt + aes::cipher::KeyInit,
 {
     use ghash::universal_hash::UniversalHash;
 
@@ -146,7 +146,7 @@ where
 
 pub(super) fn gcm_j0<C>(key: &[u8], iv: &[u8]) -> Option<[u8; 16]>
 where
-    C: aes::cipher::BlockEncrypt + aes::cipher::KeyInit,
+    C: aes::cipher::BlockCipherEncrypt + aes::cipher::KeyInit,
 {
     if iv.len() == 12 {
         let mut j0 = [0u8; 16];
@@ -174,7 +174,7 @@ pub(super) fn gcm_tag<C>(
     ciphertext: &[u8],
 ) -> Option<[u8; 16]>
 where
-    C: aes::cipher::BlockEncrypt + aes::cipher::KeyInit,
+    C: aes::cipher::BlockCipherEncrypt + aes::cipher::KeyInit,
 {
     let mut tag = gcm_ghash::<C>(key, aad, ciphertext)?;
     let mask = aes_encrypt_block::<C>(key, j0)?;
@@ -209,7 +209,7 @@ pub(super) fn encrypt_gcm<C, S>(
     plaintext: &[u8],
 ) -> Option<(Vec<u8>, [u8; 16])>
 where
-    C: aes::cipher::BlockEncrypt + aes::cipher::KeyInit,
+    C: aes::cipher::BlockCipherEncrypt + aes::cipher::KeyInit,
     S: aes::cipher::KeyIvInit + aes::cipher::StreamCipher,
 {
     let j0 = gcm_j0::<C>(key, iv)?;
@@ -230,7 +230,7 @@ pub(super) fn decrypt_gcm_short_tag<C, S>(
     tag: &[u8],
 ) -> Option<Vec<u8>>
 where
-    C: aes::cipher::BlockEncrypt + aes::cipher::KeyInit,
+    C: aes::cipher::BlockCipherEncrypt + aes::cipher::KeyInit,
     S: aes::cipher::KeyIvInit + aes::cipher::StreamCipher,
 {
     let j0 = gcm_j0::<C>(key, iv)?;
@@ -259,7 +259,7 @@ pub(super) fn decrypt_gcm128_with_tag_len(
     if matches!(tag.len(), 4 | 8) || iv.len() != 12 {
         return decrypt_gcm_short_tag::<Aes128, Aes128Ctr32Be>(key, iv, aad, ciphertext, tag);
     }
-    let nonce = Nonce::from_slice(iv);
+    let nonce = &Nonce::try_from(iv).ok()?;
     let mut combined = ciphertext.to_vec();
     combined.extend_from_slice(tag);
     match tag.len() {
@@ -329,7 +329,7 @@ pub(super) fn decrypt_gcm192_with_tag_len(
     if matches!(tag.len(), 4 | 8) || iv.len() != 12 {
         return decrypt_gcm_short_tag::<Aes192, Aes192Ctr32Be>(key, iv, aad, ciphertext, tag);
     }
-    let nonce = Nonce::from_slice(iv);
+    let nonce = &Nonce::try_from(iv).ok()?;
     let mut combined = ciphertext.to_vec();
     combined.extend_from_slice(tag);
     match tag.len() {
@@ -399,7 +399,7 @@ pub(super) fn decrypt_gcm256_with_tag_len(
     if matches!(tag.len(), 4 | 8) || iv.len() != 12 {
         return decrypt_gcm_short_tag::<Aes256, Aes256Ctr32Be>(key, iv, aad, ciphertext, tag);
     }
-    let nonce = Nonce::from_slice(iv);
+    let nonce = &Nonce::try_from(iv).ok()?;
     let mut combined = ciphertext.to_vec();
     combined.extend_from_slice(tag);
     match tag.len() {
@@ -465,7 +465,7 @@ fn encrypt_chacha20_poly1305(
     aad: &[u8],
     plaintext: &[u8],
 ) -> Option<(Vec<u8>, [u8; 16])> {
-    use chacha20poly1305::aead::{AeadInPlace, KeyInit};
+    use chacha20poly1305::aead::{AeadInOut, KeyInit};
     use chacha20poly1305::{ChaCha20Poly1305, Nonce};
     if iv.len() != 12 {
         return None;
@@ -473,7 +473,11 @@ fn encrypt_chacha20_poly1305(
     let cipher = ChaCha20Poly1305::new_from_slice(key).ok()?;
     let mut ciphertext = plaintext.to_vec();
     let tag = cipher
-        .encrypt_in_place_detached(Nonce::from_slice(iv), aad, &mut ciphertext)
+        .encrypt_inout_detached(
+            &Nonce::try_from(iv).ok()?,
+            aad,
+            ciphertext.as_mut_slice().into(),
+        )
         .ok()?;
     let mut full_tag = [0u8; 16];
     full_tag.copy_from_slice(&tag);

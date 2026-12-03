@@ -412,7 +412,7 @@ fn unrolled(ctx: &mut FnCtx<'_>, w: &Walk<'_>, consts: &[u64]) -> Result<()> {
         let next_label = ctx.block_label(next);
         ctx.loop_targets
             .push((next_label.clone(), exit_label.clone(), ctx.try_depth));
-        let bound = Stmt::Let {
+        let bound = Stmt::Let { lexical: false,
             byte_offset: 0, /*HPOS*/
             id: *id,
             name: name.clone(),

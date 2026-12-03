@@ -106,7 +106,7 @@ fn unregistered_writes_and_intrinsics_resolve_per_access() {
                 let class = if intrinsic { "Buffer" } else { "Uint8Array" };
                 let mut body = vec![];
                 if local {
-                    body.push(Stmt::Let {
+                    body.push(Stmt::Let { lexical: false,
                         byte_offset: 0,
                         id: 1,
                         name: "view".into(),
@@ -199,7 +199,7 @@ fn loop_writes_register_before_local_initializers_and_callbacks() {
             });
             let mut loop_stmts = vec![];
             if local {
-                loop_stmts.push(Stmt::Let {
+                loop_stmts.push(Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 1,
                     name: "view".into(),
@@ -381,7 +381,7 @@ fn shared_and_native_byte_views_take_the_runtime_arm() {
             };
             module.functions.push(function(
                 vec![
-                    Stmt::Let {
+                    Stmt::Let { lexical: false,
                         byte_offset: 0,
                         id: 4,
                         name: "owner".into(),
@@ -389,7 +389,7 @@ fn shared_and_native_byte_views_take_the_runtime_arm() {
                         mutable: false,
                         init: Some(owner),
                     },
-                    Stmt::Let {
+                    Stmt::Let { lexical: false,
                         byte_offset: 0,
                         id: 1,
                         name: "view".into(),
@@ -453,7 +453,7 @@ fn shared_and_native_byte_views_take_the_runtime_arm() {
 #[test]
 fn reassigned_module_table_cannot_get_a_fixed_receiver() {
     let mut module = Module::new("reassigned.ts");
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 1,
         name: "table".into(),

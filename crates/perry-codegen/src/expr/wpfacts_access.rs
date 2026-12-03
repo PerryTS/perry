@@ -603,6 +603,23 @@ pub(crate) fn family_slot(
     Ok(Some(idx))
 }
 
+/// `object` is the instance a constructor is initializing: `this` of the
+/// standalone constructor being lowered (`FnCtx::ctor_receiver`) or of an
+/// inlined `new C(...)` body (`FnCtx::inline_new_leaf`).
+fn constructor_receiver(ctx: &FnCtx<'_>, object: &Expr) -> bool {
+    if !matches!(object, Expr::This) {
+        return false;
+    }
+    let Some(top) = ctx.this_stack.last() else {
+        return false;
+    };
+    ctx.inline_new_leaf.iter().any(|(slot, _)| slot == top)
+        || ctx
+            .ctor_receiver
+            .as_ref()
+            .is_some_and(|(slot, _)| slot == top)
+}
+
 /// The zero-guard proof for `object.property`, if the facts give one.
 pub(crate) fn prove(
     ctx: &FnCtx<'_>,
@@ -775,6 +792,18 @@ pub(crate) fn prove(
         };
         if idx != f.slot {
             crate::fallback_diag::refuse("facts slot disagrees with codegen layout");
+            return None;
+        }
+        // A class without a family has no compiler-owned layout: it is born
+        // keyless (`allocate_class_instance`, `perry_birth_class`) and a key
+        // becomes an own property by the store that adds it, which a slot
+        // write is not. The constructor's stores of `this` are those adding
+        // stores (a birth key is stored there first); they take the checked
+        // route. A store elsewhere overwrites a present key in place.
+        if access != Access::Get && constructor_receiver(ctx, object) {
+            crate::fallback_diag::refuse(
+                "constructor store of a class without a family adds the key on the checked route",
+            );
             return None;
         }
         if super::property_get::class_has_evaluated_accessor(ctx, &name)

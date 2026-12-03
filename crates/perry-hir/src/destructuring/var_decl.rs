@@ -25,7 +25,25 @@ use type_infer::infer_decl_type;
 
 /// Lower a variable declaration, handling array destructuring patterns.
 /// Returns a vector of statements (multiple for destructuring, single for simple bindings).
+/// The bindings of a `let` / `const` declarator are `lexical` (`Stmt::Let`).
 pub(crate) fn lower_var_decl_with_destructuring(
+    ctx: &mut LoweringContext,
+    decl: &ast::VarDeclarator,
+    mutable: bool,
+    is_var_decl: bool,
+) -> Result<Vec<Stmt>> {
+    let mut stmts = lower_declarator(ctx, decl, mutable, is_var_decl)?;
+    if !is_var_decl {
+        for s in &mut stmts {
+            if let Stmt::Let { lexical, .. } = s {
+                *lexical = true;
+            }
+        }
+    }
+    Ok(stmts)
+}
+
+fn lower_declarator(
     ctx: &mut LoweringContext,
     decl: &ast::VarDeclarator,
     mutable: bool,
@@ -279,7 +297,7 @@ pub(crate) fn lower_var_decl_with_destructuring(
             // a WithSet for the assignment.
             if is_var_decl && init.is_some() {
                 if let Some(env_id) = ctx.active_with_envs_for_ident(&name).into_iter().next() {
-                    result.push(Stmt::Let {
+                    result.push(Stmt::Let { lexical: false,
                         byte_offset: decl.span.lo.0,
                         id,
                         name: name.clone(),
@@ -317,7 +335,7 @@ pub(crate) fn lower_var_decl_with_destructuring(
                     ..
                 }) if matches!(value.as_ref(), Expr::New { .. } | Expr::Object(_)) => {
                     let tmp_id = ctx.define_local("__nx_member_init".to_string(), Type::Any);
-                    result.push(Stmt::Let {
+                    result.push(Stmt::Let { lexical: false,
                         byte_offset: decl.span.lo.0,
                         id: tmp_id,
                         name: "__nx_member_init".to_string(),
@@ -335,7 +353,7 @@ pub(crate) fn lower_var_decl_with_destructuring(
                         byte_offset: 0,
                         byte_end: 0,
                     }));
-                    result.push(Stmt::Let {
+                    result.push(Stmt::Let { lexical: false,
                         byte_offset: decl.span.lo.0,
                         id,
                         name,
@@ -397,7 +415,7 @@ pub(crate) fn lower_var_decl_with_destructuring(
                     _ => {}
                 }
             }
-            result.push(Stmt::Let {
+            result.push(Stmt::Let { lexical: false,
                 byte_offset: decl.span.lo.0,
                 id,
                 name,
@@ -550,7 +568,7 @@ pub(crate) fn lower_var_decl_with_destructuring(
             if !mutable {
                 ctx.mark_local_immutable(id);
             }
-            result.push(Stmt::Let {
+            result.push(Stmt::Let { lexical: false,
                 byte_offset: decl.span.lo.0,
                 id,
                 name,

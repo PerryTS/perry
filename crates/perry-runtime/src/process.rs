@@ -12,6 +12,7 @@ use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
+pub(crate) mod argv_once;
 mod attributes;
 mod credentials;
 mod env_misc;

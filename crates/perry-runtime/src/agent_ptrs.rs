@@ -2,9 +2,10 @@
 //!
 //! Some runtime state is per agent (per thread) and read on hot emitted paths.
 //! This block is the one place such pointers live, at fixed slots, so emitted
-//! code can load one directly. No slot is published today: slot 1 held the
-//! implicit-`this` cell until this-as-a-parameter deleted it, and slot 0 is
-//! reserved for the megamorphic follow-up's shape-record directory.
+//! code can load one directly: the shape directory (slot 0), the realm global
+//! as the global binding object (slot 1 after phase A, the last slot once the
+//! realm is complete), the stack limit (2), the class value directory (3) and
+//! the intrinsic prototypes and namespaces (4..).
 //!
 //! * ELF executables (Linux, Android; x86-64 and aarch64): an `initialexec`
 //!   thread-local access to [`PERRY_AGENT_PTRS`] — `mov %fs:off` (or
@@ -34,6 +35,8 @@ pub use crate::codegen_abi::AGENT_PTR_SHAPE_DIR;
 pub use crate::codegen_abi::AGENT_PTR_SLOTS;
 /// Slot 2: this agent's stack limit (`stack_guard`, #10812).
 pub use crate::codegen_abi::AGENT_PTR_STACK_LIMIT;
+/// Slot 1 and the last slot: the realm global as the global binding object.
+pub use crate::codegen_abi::{AGENT_PTR_GLOBAL_CORE, AGENT_PTR_GLOBAL_WHOLE};
 
 #[repr(C)]
 pub struct AgentPtrs([Cell<*const u8>; AGENT_PTR_SLOTS]);
@@ -120,10 +123,45 @@ pub extern "C" fn perry_intrinsic_proto(family: u32) -> *const u8 {
     PERRY_AGENT_PTRS.0[AGENT_PTR_INTRINSIC_PROTO + family].get()
 }
 
+/// Publish this agent's realm global as its global binding object: in
+/// [`AGENT_PTR_GLOBAL_CORE`] once phase A has bound the core names, in
+/// [`AGENT_PTR_GLOBAL_WHOLE`] once every declared slot is bound
+/// (`object::global_this::fetch_globals`). A compiled read of a declared data
+/// global loads the name's declared slot from the object the slot names
+/// (DYNP2 step 5 rule 1).
+pub(crate) fn publish_global_binding(whole: bool, global: *const crate::object::ObjectHeader) {
+    let slot = if whole {
+        AGENT_PTR_GLOBAL_WHOLE
+    } else {
+        AGENT_PTR_GLOBAL_CORE
+    };
+    PERRY_AGENT_PTRS.0[slot].set(global as *const u8);
+}
+
+/// Rewrite the global binding slots when a collection moves the realm global
+/// (it is promoted at the first minor collection): a slot that kept the old
+/// address would read the from-space copy's slots.
+fn scan_global_binding_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
+    for slot in [AGENT_PTR_GLOBAL_CORE, AGENT_PTR_GLOBAL_WHOLE] {
+        let cell = &PERRY_AGENT_PTRS.0[slot];
+        let mut addr = cell.get() as usize;
+        if addr == 0 {
+            continue;
+        }
+        if visitor.visit_usize_slot(&mut addr) {
+            // GC_STORE_AUDIT(ROOT): the collector's own root rewrite of a
+            // registered slot, inside a root scan with the mutator stopped.
+            cell.set(addr as *const u8);
+        }
+    }
+}
+
 /// The registered root scanner of the intrinsic slots: a moving collection
 /// rewrites each slot that names a relocated prototype or namespace holder
-/// (the stand-ins are not heap objects and are skipped).
+/// (the stand-ins are not heap objects and are skipped), and the global
+/// binding slots.
 pub fn scan_intrinsic_proto_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
+    scan_global_binding_roots_mut(visitor);
     let standin = std::ptr::addr_of!(PERRY_PRISTINE_PROTO) as usize;
     let patched = std::ptr::addr_of!(PERRY_PATCHED_INTRINSIC) as usize;
     for family in 0..crate::codegen_abi::INTRINSIC_FAMILIES {

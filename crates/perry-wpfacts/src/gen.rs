@@ -367,6 +367,7 @@ pub struct Gen<'a> {
     /// argument no spread precedes (`CallSite::first_arg_fixed`): a call
     /// made with exactly these is fixed when it is made, before a builtin
     /// model (the console formatter, `builtin_args_view`) reads it.
+    pub(crate) spread_operand: std::collections::HashMap<NodeId, crate::model::SpreadOperand>,
     pub(crate) fixed_spreads: Option<Vec<NodeId>>,
     /// Rule SPREAD-POS: the positional reads of a last spread, by its
     /// spread node (`call_args`); `new_call` puts them on the call.
@@ -573,6 +574,10 @@ pub struct Gen<'a> {
     /// A keys local made by a namespace pair (`namespace_pair`): the node of
     /// its generic arm's result (what a replaced member returns).
     pub(crate) keys_generic: FxHashMap<(u32, u32), NodeId>,
+    /// Rule SF-PAIR (`Gen::symbol_for_pair`): a local bound to the pair
+    /// `NamespacePatched(Symbol) ? globalThis.Symbol.for(s) : Symbol.for(s)`
+    /// and the node of what its generic arm returns.
+    pub(crate) sf_pair_generic: FxHashMap<(u32, u32), NodeId>,
     /// The generic arm's result of the last namespace pair walked.
     pub(crate) last_ns_generic: Option<NodeId>,
     /// The for-in bodies being walked: (module, loop variable, key parameter).
@@ -694,7 +699,7 @@ impl<'a> Gen<'a> {
     }
 
     pub fn new(modules: Vec<(&'a str, &'a Module)>, relations: bool, explain: bool) -> Self {
-        Self::new_observed(modules, relations, explain, false)
+        Self::new_observed(modules, relations, explain, false, false)
     }
 
     pub(crate) fn new_observed(
@@ -702,8 +707,11 @@ impl<'a> Gen<'a> {
         relations: bool,
         explain: bool,
         birth_census: bool,
+        finite_fallback: bool,
     ) -> Self {
         let mut m = Model::default();
+        m.finite_fallback = finite_fallback;
+        m.widened = finite_fallback;
         m.cur_fn = NO_FN;
         m.explain = explain;
         if crate::hold_ledger::on() {
@@ -884,6 +892,7 @@ impl<'a> Gen<'a> {
             call_args_at: Vec::new(),
             call_results_at: Vec::new(),
             call_kinds_at: Vec::new(),
+            spread_operand: Default::default(),
             fixed_spreads: None,
             spread_pos_of: Default::default(),
             list_births: Vec::new(),
@@ -960,6 +969,7 @@ impl<'a> Gen<'a> {
             own_test_recv: None,
             for_in_keys_of: FxHashMap::default(),
             keys_generic: FxHashMap::default(),
+            sf_pair_generic: FxHashMap::default(),
             last_ns_generic: None,
             for_in_key: Vec::new(),
             for_in_reads: Vec::new(),

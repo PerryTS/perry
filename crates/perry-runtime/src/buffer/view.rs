@@ -1,6 +1,9 @@
 //! Sixteen-byte views resolve their one owner edge at access time.
 use super::*;
 
+#[cfg(feature = "native-host-objects")]
+pub(super) mod host;
+
 #[derive(Copy, Clone, Debug)]
 pub(crate) struct ViewInfo {
     pub backing: usize,

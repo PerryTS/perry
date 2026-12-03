@@ -24,18 +24,6 @@ use crate::types::LocalId;
 
 /// Syntactic private-element check: the class will report
 /// `has_private_elements()` once lowered.
-/// Syntactic computed-key check: a ClassBody member whose key is computed.
-pub(super) fn class_body_has_computed_keys(class: &ast::Class) -> bool {
-    class.body.iter().any(|member| match member {
-        ast::ClassMember::Method(m) => matches!(m.key, ast::PropName::Computed(_)),
-        ast::ClassMember::ClassProp(p) => matches!(p.key, ast::PropName::Computed(_)),
-        ast::ClassMember::AutoAccessor(a) => {
-            matches!(a.key, ast::Key::Public(ast::PropName::Computed(_)))
-        }
-        _ => false,
-    })
-}
-
 pub(super) fn class_body_has_private_names(class: &ast::Class) -> bool {
     class.body.iter().any(|member| match member {
         ast::ClassMember::PrivateMethod(_) | ast::ClassMember::PrivateProp(_) => true,
@@ -49,15 +37,28 @@ pub(super) fn class_body_has_private_names(class: &ast::Class) -> bool {
 /// #11759 (c′): whether a function-body or block class declaration may be
 /// evaluated more than once, so its later evaluations must be fresh class
 /// objects (its first one stays the shared class). `lower::run_once` decides;
-/// a native-module parent stays on the template (#10623), and a runtime
-/// heritage value already makes every evaluation fresh.
+/// a native-module parent stays on the template (#10623). A runtime heritage
+/// value is the first evaluation's on the shared class and each later
+/// evaluation's on its own class object.
 pub(crate) fn may_evaluate_repeatedly(
     ctx: &LoweringContext,
     span: swc_common::Span,
-    dynamic_heritage: bool,
     native_parent: bool,
 ) -> bool {
-    !dynamic_heritage && !native_parent && !ctx.class_definition_runs_once(span)
+    !native_parent && !ctx.class_definition_runs_once(span)
+}
+
+/// Syntactic computed FIELD name check: a field (instance or static) or an
+/// auto-accessor whose key is computed. Its key lives in a hidden slot of the
+/// class, read at every construction, so it belongs to each evaluation.
+pub(super) fn class_body_has_computed_field_keys(class: &ast::Class) -> bool {
+    class.body.iter().any(|member| match member {
+        ast::ClassMember::ClassProp(p) => matches!(p.key, ast::PropName::Computed(_)),
+        ast::ClassMember::AutoAccessor(a) => {
+            matches!(a.key, ast::Key::Public(ast::PropName::Computed(_)))
+        }
+        _ => false,
+    })
 }
 
 /// The names of `class`'s non-computed, non-private static fields.

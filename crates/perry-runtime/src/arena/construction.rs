@@ -66,6 +66,10 @@ impl ConstructionBatch {
     /// and finish every payload before leaving that window. Refuse active
     /// allocate-black phases: their ordinary birth seeding remains mandatory.
     pub(crate) unsafe fn new() -> Option<Self> {
+        #[cfg(feature = "external-gc")]
+        if crate::gc::host_active() {
+            return None;
+        }
         assert!(crate::gc::gc_is_suppressed());
         if crate::gc::gc_birth_extra_flags() != 0
             || !crate::gc::incremental_mark_barrier_globally_idle()

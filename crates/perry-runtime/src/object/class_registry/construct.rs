@@ -82,6 +82,24 @@ unsafe fn construct_function_impl(
     args_len: usize,
     site: *const std::sync::atomic::AtomicU64,
 ) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = super::super::global_this::host_core_intrinsics::try_construct(
+        func_value, args_ptr, args_len, func_value,
+    ) {
+        return value;
+    }
+    // #10507: an ordinary compiled function is none of the exotic callees
+    // below — a fact of its body, read once from its info. Decided first: a
+    // builtin constructor is no compiled body (`FN_COMPILED_BODY` is codegen's)
+    // and a class entry's value is an object, never a closure, so the order
+    // changes no answer.
+    if let Some(closure) = compiled_function::ordinary_compiled_function_at_site(func_value, site)
+        && let Some(result) = compiled_function::construct_ordinary_compiled_function(
+            func_value, closure, args_ptr, args_len, site,
+        )
+    {
+        return result;
+    }
     if let Some(identity) = super::super::global_this_tables::constructor_identity(func_value) {
         let args = if args_ptr.is_null() {
             &[][..]
@@ -101,15 +119,6 @@ unsafe fn construct_function_impl(
             Some(entry),
             site::capture_slot(site),
         );
-    }
-    // #10507: an ordinary compiled function is none of the exotic callees
-    // below — a fact of its body, read once from its info.
-    if let Some(closure) = compiled_function::ordinary_compiled_function_at_site(func_value, site) {
-        if let Some(result) = compiled_function::construct_ordinary_compiled_function(
-            func_value, closure, args_ptr, args_len, site,
-        ) {
-            return result;
-        }
     }
     // A class value (its function object, or the legacy immediate) constructs
     // its class: decided first, one closure probe, before the exotic arms.
@@ -863,8 +872,31 @@ fn constructor_prototype_bits(new_target: f64) -> Option<u64> {
     }
 }
 
+#[cfg(not(feature = "native-host-objects"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_new_function_construct_with_new_target(
+    func_value: f64,
+    args_ptr: *const f64,
+    args_len: usize,
+    new_target: f64,
+) -> f64 {
+    new_function_construct_with_new_target_impl(func_value, args_ptr, args_len, new_target)
+}
+
+// Host callback exceptions may cross this generated-code entry.
+#[cfg(feature = "native-host-objects")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_new_function_construct_with_new_target(
+    func_value: f64,
+    args_ptr: *const f64,
+    args_len: usize,
+    new_target: f64,
+) -> f64 {
+    new_function_construct_with_new_target_impl(func_value, args_ptr, args_len, new_target)
+}
+
+#[inline(always)]
+unsafe fn new_function_construct_with_new_target_impl(
     func_value: f64,
     args_ptr: *const f64,
     args_len: usize,
@@ -892,6 +924,12 @@ pub unsafe extern "C" fn js_new_function_construct_with_new_target(
             (combined_args.as_ptr(), combined_args.len())
         };
         return js_new_function_construct_with_new_target(target, ptr, len, resolved_nt);
+    }
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = super::super::global_this::host_core_intrinsics::try_construct(
+        func_value, args_ptr, args_len, nt,
+    ) {
+        return value;
     }
     if nt.to_bits() == func_value.to_bits() {
         return js_new_function_construct(func_value, args_ptr, args_len);

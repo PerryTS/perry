@@ -54,6 +54,13 @@ pub fn lower_fn_decl(ctx: &mut LoweringContext, fn_decl: &ast::FnDecl) -> Result
     // `async` keyword when the span starts at `function` (SWC's `Function.span`
     // excludes the leading `async` modifier).
     if fn_decl.function.body.is_some() {
+        crate::lower::capture_native_function_source(
+            ctx,
+            func_id,
+            &fn_decl.function.span,
+            (u32::from(fn_decl.function.is_async) << 1)
+                | (u32::from(fn_decl.function.is_generator) << 2),
+        );
         capture_function_source(
             ctx,
             func_id,

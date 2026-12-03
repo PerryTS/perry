@@ -87,6 +87,9 @@ impl<'a> Gen<'a> {
                         self.store(fx, l, Key::any(), cv, "owner[0]=".into(), None, false);
                     } else {
                         self.m.edge(cv, l);
+                        // The store happens before the statics run, so a
+                        // narrowed read of the binding in them sees the class.
+                        self.narrowed_write(mi, *id, cv);
                     }
                 }
                 for (name, v) in named_statics {
@@ -118,7 +121,13 @@ impl<'a> Gen<'a> {
                 // function directly (`js_static_this_arm_value`), no lookup.
                 self.fresh_static_blocks(fx, template, static_init_order, cv);
                 for (i, a) in captured_args.iter().enumerate() {
-                    let v = self.snapshot_read(fx, a);
+                    // The environment is published after the evaluation's
+                    // store into its self-binding, so the binding's capture
+                    // is the evaluated class.
+                    let v = match (evaluation_owner, a) {
+                        (Some(o), perry_hir::Expr::LocalGet(g)) if g == o => cv,
+                        _ => self.snapshot_read(fx, a),
+                    };
                     let env = self.class_env(mi, template, i);
                     self.m.edge(v, env);
                 }

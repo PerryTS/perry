@@ -97,6 +97,7 @@ fn ir_opts() -> CompileOptions {
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         program_has_worker: false,
         program_has_thread_agents: false,
         needs_stdlib: false,
@@ -238,7 +239,7 @@ fn module_with_tail(tail: Param) -> Module {
         specialized_from: None,
     }];
     m.init = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: RECV_ID,
             name: "t".to_string(),

@@ -527,7 +527,7 @@ fn scalarize_return_record_candidate(
         *next_local_id = next_local_id.saturating_add(1);
         source_span_remaps.push((record_id, id));
         field_locals.insert(field.clone(), id);
-        replacement_declarations.push(Stmt::Let {
+        replacement_declarations.push(Stmt::Let { lexical: false,
             byte_offset: 0, /*HPOS*/
             id,
             name: format!("__perry_return_record_{record_id}_{index}"),
@@ -1305,7 +1305,7 @@ fn scalarize_candidate(
             let id = *next_local_id;
             *next_local_id = next_local_id.saturating_add(1);
             source_span_remaps.push((array_id, id));
-            scalar_lets.push(Stmt::Let {
+            scalar_lets.push(Stmt::Let { lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id,
                 name: format!(
@@ -1774,7 +1774,7 @@ mod tests {
     pub(super) fn aggregate_fixture(observe_identity: bool) -> Module {
         let mut module = Module::new("aggregate-scalar.ts");
         module.init = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "values".to_string(),
@@ -1782,7 +1782,7 @@ mod tests {
                 mutable: false,
                 init: Some(Expr::Array(vec![object(10), object(20)], None)),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "first".to_string(),
@@ -1949,7 +1949,7 @@ mod tests {
             ]
         };
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "result".to_string(),

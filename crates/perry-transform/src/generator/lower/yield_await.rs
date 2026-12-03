@@ -98,7 +98,7 @@ pub(crate) fn await_async_generator_yield_operands(stmts: &mut Vec<Stmt>, next_i
             let operand = value.take().map(|b| *b).unwrap_or(Expr::Undefined);
             let tmp = alloc_local(next_id);
             *value = Some(Box::new(Expr::LocalGet(tmp)));
-            out.push(Stmt::Let {
+            out.push(Stmt::Let { lexical: false,
                 byte_offset: 0, /*HPOS*/
                 id: tmp,
                 name: format!("__ayield_{}", tmp),

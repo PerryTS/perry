@@ -184,9 +184,10 @@ pub(super) fn archive_sections(archive: &Path, out: &mut Vec<DataSection>) -> Op
 fn member_sections(object: &object::File, out: &mut Vec<DataSection>) {
     let mut targets: HashMap<object::SectionIndex, String> = HashMap::new();
     for section in object.sections() {
-        let SectionFlags::Elf { sh_flags } = section.flags() else {
+        let SectionFlags::Elf { sh_flags, .. } = section.flags() else {
             continue;
         };
+        let sh_flags = sh_flags.0;
         if sh_flags & SHF_ALLOC == 0 || sh_flags & SHF_MERGE != 0 {
             continue;
         }
@@ -227,7 +228,7 @@ fn member_sections(object: &object::File, out: &mut Vec<DataSection>) {
                 },
                 _ => Target::Section(String::new()),
             };
-            relocs.push((offset, r_type, reloc.addend(), target));
+            relocs.push((offset, r_type.0, reloc.addend(), target));
         }
         if let Some(key) = section_key(name, bytes, section.size(), &relocs) {
             out.push((key, name.to_string(), section.align()));

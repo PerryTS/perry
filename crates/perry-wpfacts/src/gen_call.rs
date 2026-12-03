@@ -5,6 +5,8 @@ use crate::r#gen::{Fx, Gen, ReadSite};
 use crate::model::*;
 use perry_hir::{Expr, Stmt};
 
+mod class_binding;
+
 impl<'a> Gen<'a> {
     pub(crate) fn fn_by_id(&mut self, mi: u32, id: u32) -> FnIdx {
         if let Some(&f) = self.mods[mi as usize].funcs.get(&id) {
@@ -195,6 +197,33 @@ impl<'a> Gen<'a> {
                         call,
                     },
                 );
+                self.raise_on(o);
+                ret
+            }
+            // A computed key on a Proxy local, `p[k]( ... )`: codegen lowers
+            // it as any computed-key call (`lower_computed_key_call`):
+            // ToPropertyKey( k ), p.[[Get]]( k ), then Call( f, p, args ),
+            // with `this` = the Proxy (ECMA-262 13.3.6.1).
+            Expr::ProxyGet { proxy, key } => {
+                let o = self.expr(fx, proxy);
+                let i = self.expr(fx, key);
+                self.to_property_key(i);
+                let (call, ret) = self.new_call(ThisArg::Node(o), args, spread);
+                match self.read_key(fx.module, key) {
+                    Key::Named(a) => {
+                        self.m.cons(
+                            o,
+                            Cons::MCall {
+                                key: Key::Named(a),
+                                call,
+                            },
+                        );
+                    }
+                    Key::Any(_) => {
+                        let shape = self.key_shape(fx.module, key);
+                        self.m.cons(o, Cons::IdxMCall { idx: i, call, shape });
+                    }
+                }
                 self.raise_on(o);
                 ret
             }
@@ -1042,6 +1071,13 @@ impl<'a> Gen<'a> {
         // Is the first argument the parameter of an object-literal IIFE?
         let birth_tm = self.iife_param_template(fx, &args);
         match name {
+            "js_class_lexical_binding_get" if args.len() == 1 => self.class_binding_get(args[0]),
+            "js_iterator_result_validate" if args.len() == 1 => {
+                self.iterator_result_validate(args[0])
+            }
+            "js_class_lexical_binding_set" if args.len() == 2 => {
+                self.class_binding_set(args[0], args[1])
+            }
             "js_object_literal_define"
             | "js_object_set_method_by_name"
             | "js_object_set_symbol_method"

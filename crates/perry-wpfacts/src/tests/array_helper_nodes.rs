@@ -52,6 +52,7 @@ fn one_array_used_by_fifty_calls_has_one_helper_node_of_each_kind() {
         None,
         None,
         crate::Hold::Midway,
+        false,
         std::time::Instant::now(),
     );
     g.m.solve();

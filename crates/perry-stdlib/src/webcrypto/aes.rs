@@ -88,7 +88,7 @@ pub(super) fn aes_gcm_encrypt(
     if iv.len() != 12 {
         return None;
     }
-    let nonce = Nonce::from_slice(iv);
+    let nonce = &Nonce::try_from(iv).ok()?;
     let payload = Payload {
         msg: plaintext,
         aad,
@@ -124,7 +124,7 @@ pub(super) fn aes_gcm_decrypt(
     if iv.len() != 12 {
         return None;
     }
-    let nonce = Nonce::from_slice(iv);
+    let nonce = &Nonce::try_from(iv).ok()?;
     let payload = Payload {
         msg: ciphertext,
         aad,
@@ -161,7 +161,7 @@ pub(super) fn chacha20_poly1305_encrypt(
     let cipher = ChaCha20Poly1305::new_from_slice(key).ok()?;
     cipher
         .encrypt(
-            Nonce::from_slice(iv),
+            &Nonce::try_from(iv).ok()?,
             Payload {
                 msg: plaintext,
                 aad,
@@ -185,7 +185,7 @@ pub(super) fn chacha20_poly1305_decrypt(
     let cipher = ChaCha20Poly1305::new_from_slice(key).ok()?;
     cipher
         .decrypt(
-            Nonce::from_slice(iv),
+            &Nonce::try_from(iv).ok()?,
             Payload {
                 msg: ciphertext,
                 aad,
@@ -202,7 +202,7 @@ struct AesOcbConstants {
 }
 
 impl AesOcbConstants {
-    fn new<C: BlockEncrypt>(cipher: &C) -> Self {
+    fn new<C: BlockCipherEncrypt>(cipher: &C) -> Self {
         let mut l_star = [0u8; 16];
         aes_ocb_encrypt_block(cipher, &mut l_star);
         let l_dollar = aes_ocb_double(&l_star);
@@ -223,14 +223,14 @@ impl AesOcbConstants {
     }
 }
 
-fn aes_ocb_encrypt_block<C: BlockEncrypt>(cipher: &C, block: &mut [u8; 16]) {
-    let mut block_arr = GenericArray::clone_from_slice(block);
+fn aes_ocb_encrypt_block<C: BlockCipherEncrypt>(cipher: &C, block: &mut [u8; 16]) {
+    let mut block_arr = Array::try_from(&block[..]).expect("AES block is 16 bytes");
     cipher.encrypt_block(&mut block_arr);
     block.copy_from_slice(&block_arr);
 }
 
-fn aes_ocb_decrypt_block<C: BlockDecrypt>(cipher: &C, block: &mut [u8; 16]) {
-    let mut block_arr = GenericArray::clone_from_slice(block);
+fn aes_ocb_decrypt_block<C: BlockCipherDecrypt>(cipher: &C, block: &mut [u8; 16]) {
+    let mut block_arr = Array::try_from(&block[..]).expect("AES block is 16 bytes");
     cipher.decrypt_block(&mut block_arr);
     block.copy_from_slice(&block_arr);
 }
@@ -268,7 +268,7 @@ pub(super) fn aes_ocb_tag_len_bytes(tag_len_bits: u32) -> Option<usize> {
     }
 }
 
-fn aes_ocb_initial_offset<C: BlockEncrypt>(
+fn aes_ocb_initial_offset<C: BlockCipherEncrypt>(
     cipher: &C,
     nonce: &[u8],
     tag_len_bytes: usize,
@@ -300,7 +300,7 @@ fn aes_ocb_initial_offset<C: BlockEncrypt>(
     Some(offset.to_be_bytes())
 }
 
-fn aes_ocb_hash<C: BlockEncrypt>(
+fn aes_ocb_hash<C: BlockCipherEncrypt>(
     cipher: &C,
     constants: &mut AesOcbConstants,
     associated_data: &[u8],
@@ -336,7 +336,7 @@ fn aes_ocb_hash<C: BlockEncrypt>(
     sum
 }
 
-fn aes_ocb_compute_tag<C: BlockEncrypt>(
+fn aes_ocb_compute_tag<C: BlockCipherEncrypt>(
     cipher: &C,
     constants: &mut AesOcbConstants,
     aad: &[u8],
@@ -353,7 +353,7 @@ fn aes_ocb_compute_tag<C: BlockEncrypt>(
     tag
 }
 
-fn aes_ocb_encrypt_with_cipher<C: BlockEncrypt>(
+fn aes_ocb_encrypt_with_cipher<C: BlockCipherEncrypt>(
     cipher: &C,
     iv: &[u8],
     aad: &[u8],
@@ -400,7 +400,7 @@ fn aes_ocb_encrypt_with_cipher<C: BlockEncrypt>(
     Some(out)
 }
 
-fn aes_ocb_decrypt_with_cipher<C: BlockDecrypt + BlockEncrypt>(
+fn aes_ocb_decrypt_with_cipher<C: BlockCipherDecrypt + BlockCipherEncrypt>(
     cipher: &C,
     iv: &[u8],
     aad: &[u8],
@@ -506,12 +506,12 @@ pub(super) fn aes_ocb_decrypt(
     }
 }
 
-pub(super) type Aes128CbcEnc = Encryptor<Aes128CbcCipher>;
-pub(super) type Aes192CbcEnc = Encryptor<Aes192CbcCipher>;
-pub(super) type Aes256CbcEnc = Encryptor<Aes256CbcCipher>;
-pub(super) type Aes128CbcDec = Decryptor<Aes128CbcCipher>;
-pub(super) type Aes192CbcDec = Decryptor<Aes192CbcCipher>;
-pub(super) type Aes256CbcDec = Decryptor<Aes256CbcCipher>;
+pub(super) type Aes128CbcEnc = Encryptor<Aes128>;
+pub(super) type Aes192CbcEnc = Encryptor<Aes192>;
+pub(super) type Aes256CbcEnc = Encryptor<Aes256>;
+pub(super) type Aes128CbcDec = Decryptor<Aes128>;
+pub(super) type Aes192CbcDec = Decryptor<Aes192>;
+pub(super) type Aes256CbcDec = Decryptor<Aes256>;
 
 pub(super) fn aes_cbc_encrypt(key: &[u8], iv: &[u8], plaintext: &[u8]) -> Option<Vec<u8>> {
     if iv.len() != 16 {
@@ -611,7 +611,7 @@ pub(super) fn aes_ctr_apply(
     ctr.copy_from_slice(counter);
     let mut out = Vec::with_capacity(data.len());
     for chunk in data.chunks(16) {
-        let mut block = GenericArray::clone_from_slice(&ctr);
+        let mut block = Array::from(ctr);
         match key.len() {
             16 => Aes128::new_from_slice(key).ok()?.encrypt_block(&mut block),
             24 => Aes192::new_from_slice(key).ok()?.encrypt_block(&mut block),

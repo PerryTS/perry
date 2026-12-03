@@ -137,10 +137,13 @@ impl LlModule {
             .extend(output.alias_scopes.into_iter().map(|id| id + metadata_base));
         self.next_metadata_id += output.metadata_count;
         self.string_counter += output.string_count;
-        for mut record in output.records {
+        let mut records = output.records;
+        for record in &mut records {
             reloc.text(&mut record.llvm_value);
-            self.native_rep_records.push(record);
         }
+        // The worker's bodies are complete: the owning module's retention
+        // policy decides whether their records are kept.
+        self.publish_native_rep_records(records);
         self.fn_infos
             .borrow_mut()
             .merge_callable(&input.infos, output.infos);

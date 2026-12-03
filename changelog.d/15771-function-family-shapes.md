@@ -1,0 +1,1 @@
+Compiled function objects read length, name and prototype from a fixed per-family shape word instead of the dictionary/slow path (fn own-prototype reads ~-40%, fn.name/length reads -34%); an anonymous function's empty name no longer takes the allocating slow path.

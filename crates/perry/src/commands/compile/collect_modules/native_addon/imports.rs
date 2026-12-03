@@ -85,18 +85,18 @@ fn links_foreign_library(file: &object::File<'_>) -> Result<bool> {
         _ => {
             // PE names the library of every import. The host is the library
             // the Node-API imports come from.
-            let imports = file.imports()?;
+            let imports = named_imports(file)?;
             let host = imports
                 .iter()
-                .filter(|import| {
-                    let name = String::from_utf8_lossy(import.name());
+                .filter(|(_, name)| {
+                    let name = String::from_utf8_lossy(name);
                     let name = name.trim_start_matches('_');
                     name.starts_with("napi_") || name.starts_with("node_api_")
                 })
-                .map(|import| import.library().to_ascii_lowercase())
+                .map(|(library, _)| library.to_ascii_lowercase())
                 .collect::<BTreeSet<_>>();
-            Ok(imports.iter().any(|import| {
-                let library = import.library().to_ascii_lowercase();
+            Ok(imports.iter().any(|(library, _)| {
+                let library = library.to_ascii_lowercase();
                 !host.contains(&library) && !windows_system_library(&library)
             }))
         }
@@ -115,7 +115,7 @@ fn elf_links_foreign_library<Elf: FileHeader<Endian = object::Endianness>>(
     };
     let strings = sections.strings(endian, file.data(), strings_index)?;
     for entry in dynamic {
-        if entry.tag32(endian) == Some(object::elf::DT_NEEDED) {
+        if entry.tag(endian) == object::elf::DT_NEEDED {
             let library = entry.string(endian, strings)?;
             if !elf_system_library(&String::from_utf8_lossy(library)) {
                 return Ok(true);
@@ -201,12 +201,23 @@ pub fn imported_symbol_names<'data>(file: &object::File<'data>) -> Result<Vec<&'
     match file {
         object::File::MachO32(file) => macho_import_names(file),
         object::File::MachO64(file) => macho_import_names(file),
-        _ => Ok(file
-            .imports()?
+        _ => Ok(named_imports(file)?
             .into_iter()
-            .map(|import| import.name())
+            .map(|(_, name)| name)
             .collect()),
     }
+}
+
+/// `(library, name)` of every import made by name; ordinal imports are skipped.
+fn named_imports<'data>(file: &object::File<'data>) -> Result<Vec<(&'data [u8], &'data [u8])>> {
+    let mut imports = Vec::new();
+    for import in file.imports()? {
+        let import = import?;
+        if let object::NameOrOrdinal::Name(name) = import.name() {
+            imports.push((import.library(), name));
+        }
+    }
+    Ok(imports)
 }
 
 fn macho_import_names<'data, M: MachHeader>(

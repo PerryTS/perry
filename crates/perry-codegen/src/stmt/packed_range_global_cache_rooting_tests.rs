@@ -33,7 +33,7 @@ const J: u32 = 1;
 
 fn counted_store_loop(target: u32, value: Expr) -> Stmt {
     Stmt::For {
-        init: Some(Box::new(Stmt::Let {
+        init: Some(Box::new(Stmt::Let { lexical: false,
             byte_offset: 0,
             id: J,
             name: "j".to_string(),
@@ -87,7 +87,7 @@ fn grown_global_module() -> Module {
         construct_only: false,
     });
     m.init = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: D,
             name: "d".to_string(),

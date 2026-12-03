@@ -153,6 +153,15 @@ impl<'a> Gen<'a> {
         }
     }
 
+    /// The stdlib boxes STDIN_READLINE_HANDLE on every normal return. The
+    /// runtime-only build supplies an undefined-returning implementation.
+    pub(super) fn stdin_readline_handle(&mut self) -> NodeId {
+        let handle = self.m.tok(TokKind::Builtin(BuiltinNs::ReadlineStdinHandle));
+        let result = self.tok_node(handle);
+        self.m.add_prim(result, prim::UNDEF);
+        result
+    }
+
     pub(super) fn prim_kids(
         &mut self,
         fx: &Fx,

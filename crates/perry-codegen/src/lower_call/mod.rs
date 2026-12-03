@@ -68,6 +68,7 @@ mod ctor_prologue_stores;
 mod ctor_return_publish_tests;
 mod dataview_intrinsic;
 mod early_branches;
+pub(crate) use early_branches::lower_computed_key_call;
 mod extern_func;
 mod extern_timers;
 mod field_init;
@@ -627,6 +628,11 @@ pub(crate) fn lower_call(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> R
         return Ok(value);
     }
     if let Some(value) = crate::lower_string_method::try_lower_certified_string(ctx, callee, args)?
+    {
+        return Ok(value);
+    }
+    if let Some(value) =
+        crate::lower_string_method::try_lower_loop_string_receiver(ctx, callee, args)?
     {
         return Ok(value);
     }

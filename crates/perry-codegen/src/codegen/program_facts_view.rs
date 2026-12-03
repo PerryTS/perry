@@ -827,10 +827,8 @@ pub(crate) fn emit_contract_section(llmod: &mut LlModule, module_prefix: &str, b
     llmod.add_raw_global(format!(
         "@{name}_ref = internal constant ptr @{CONTRACT_RUNTIME_SYMBOL}, section \"{ref_section}\", align 8"
     ));
-    llmod.add_raw_global(format!(
-        "@llvm.used = appending global [2 x ptr] [ptr @{name}, ptr @{name}_ref], \
-         section \"llvm.metadata\""
-    ));
+    llmod.add_used_global(&name);
+    llmod.add_used_global(&format!("{name}_ref"));
 }
 
 /// wpfacts `ElementRead`: every receiver of the read is a program Array of

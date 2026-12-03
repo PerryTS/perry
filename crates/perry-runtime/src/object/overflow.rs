@@ -395,6 +395,15 @@ pub(crate) unsafe fn ensure(obj: *mut ObjectHeader) -> *mut Table {
 /// `obj` is live with an empty layout; the caller holds no other raw heap
 /// pointer across the call (it allocates).
 pub(crate) unsafe fn start_empty(obj: *mut ObjectHeader, live: u32) -> *mut Table {
+    // The other creation point: a NativeHost object (empty layout) never
+    // gets a table (see `ensure_adding`). Asked only while none exists.
+    #[cfg(feature = "native-host-objects")]
+    assert!(
+        !table(obj).is_null()
+            || super::shapes::object_shape_descriptor(obj)
+                .is_none_or(|shape| shape.object_kind != super::shapes::ShapeObjectKind::NativeHost),
+        "an overflow table was requested for a NativeHost object"
+    );
     home::start_in::<false>(obj as usize, live)
 }
 
@@ -413,6 +422,15 @@ pub(crate) unsafe fn ensure_adding(obj: *mut ObjectHeader, adding: Option<u32>) 
     );
     let obj = owner.with_mut_ptr::<ObjectHeader, _>(|owner_ptr| owner_ptr);
     let shape = super::shapes::object_shape_descriptor(obj).unwrap();
+    // A NativeHost object's own keys are the host's: every add, delete and
+    // attribute change on it goes through the host's Set/Define hooks, so no
+    // creation path may reach it. The invariant is held here, at the one
+    // creation point, so the read paths need no per-read host check.
+    #[cfg(feature = "native-host-objects")]
+    assert!(
+        shape.object_kind != super::shapes::ShapeObjectKind::NativeHost,
+        "an overflow table was requested for a NativeHost object"
+    );
     let prefix = shape
         .logical_key_count
         .max(shape.live_inline_slot_count)
@@ -517,7 +535,7 @@ unsafe fn slot_holds_hole(obj: *const ObjectHeader, fixed: u32, live: u32) -> bo
     }
 }
 
-/// Insert's head (its only caller): inlined, so the insert body is one function.
+/// Insert's head: inlined, so the insert body is one function.
 #[inline(always)]
 unsafe fn reserve(obj: *mut ObjectHeader) -> *mut Table {
     home::reserve_in::<false>(obj as usize)
@@ -542,6 +560,37 @@ pub(crate) unsafe fn append_plain(t: *mut Table, key: u64, hash: u64, value: u64
     place_hashed(t, slot, key, hash);
     crate::gc::runtime_write_barrier_resolved_slot(t as usize, key_at(t, slot) as usize, key);
     crate::gc::runtime_write_barrier_resolved_slot(t as usize, value_at(t, slot) as usize, value);
+}
+
+/// [`append_plain`] into the full table of `obj`: the table grows (or
+/// compacts) first, then takes the entry. The caller proved the receiver
+/// admits the add (`layout_probe::table_append`); the allocation runs no
+/// program code, so that proof holds after it. Returns `value`, re-read from
+/// its root (the allocation can move it).
+///
+/// # Safety
+/// `obj` is a live ordinary object with a table that does not hold `key`, a
+/// property atom with hash `hash`.
+#[inline(never)]
+pub(crate) unsafe fn grow_append_plain(
+    obj: *mut ObjectHeader,
+    key: u64,
+    hash: u64,
+    value: f64,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let owner = scope.root_raw_mut_ptr(obj);
+    let value = scope.root_nanbox_f64(value);
+    let key = scope.root_nanbox_u64(key);
+    let t = owner.with_mut_ptr::<ObjectHeader, _>(|owner_ptr| reserve(owner_ptr));
+    let value = value.get_nanbox_f64();
+    append_plain(
+        t,
+        key.get_nanbox_u64(),
+        hash,
+        crate::object::layout_probe::store_bits(value),
+    );
+    value
 }
 
 pub(crate) unsafe fn insert(

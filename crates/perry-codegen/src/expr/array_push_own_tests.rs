@@ -42,7 +42,7 @@ fn push_ir_with(ty: Type, value: Expr, escape: bool) -> String {
         params: Vec::new(),
         return_type: Type::Any,
         body: vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 0,
                 name: "a".to_string(),

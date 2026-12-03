@@ -69,7 +69,7 @@ fn every_realm_section_input_is_link_ordered() {
                 .collect();
             let header = section.elf_section_header();
             let flags = header.sh_flags(endian);
-            if flags & u64::from(object::elf::SHF_LINK_ORDER) != 0 && header.sh_link(endian) != 0 {
+            if flags.0 & object::elf::SHF_LINK_ORDER.0 != 0 && header.sh_link(endian) != 0 {
                 ordered.extend(cells);
             } else {
                 untied.push(format!(
