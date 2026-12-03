@@ -105,7 +105,7 @@ mod tests {
     use perry_hir::types::Type;
 
     fn binding(id: u32, init: Expr) -> Stmt {
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id,
             name: format!("binding{id}"),

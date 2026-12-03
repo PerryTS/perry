@@ -30,6 +30,12 @@ use perry_hir::types::{FuncId, LocalId, Type};
 
 fn empty_module() -> Module {
     Module {
+        native_class_image: None,
+        native_module_facts: None,
+        browser_code_type: None,
+        native_script_completion_local: None,
+        native_function_sources: std::collections::HashMap::new(),
+        native_function_kinds: std::collections::HashMap::new(),
         byte_offset: 0,
         name: "test".to_string(),
         imports: vec![],
@@ -138,7 +144,7 @@ fn full_phase2_app_emits_canonical_arkui() {
     // --- Phase 2 v6: state<T>(0) for reactive counter ---
     // let counter = state(0);
     let counter_id: LocalId = 100;
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: counter_id,
         name: "counter".to_string(),
@@ -546,7 +552,7 @@ fn full_phase2_app_emits_canonical_arkui() {
 fn minimal_counter_app_emits_clean_page() {
     let mut m = empty_module();
     let counter_id: LocalId = 100;
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: counter_id,
         name: "c".to_string(),

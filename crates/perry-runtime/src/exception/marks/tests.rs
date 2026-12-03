@@ -174,15 +174,6 @@ fn runtime_handles_restore_to_the_trap_height() {
     assert_eq!(depth(), base);
 }
 
-pub(super) mod call_method {
-    pub(in super::super) fn depth() -> usize {
-        crate::object::call_method_depth() as usize
-    }
-    pub(in super::super) fn push(_: u32, mark: usize) {
-        crate::object::test_enter_catch_method(mark);
-    }
-}
-
 pub(super) mod pump {
     pub(in super::super) fn depth() -> usize {
         crate::stdlib_pump::pump_depth() as usize
@@ -344,7 +335,6 @@ fn each_skipped_unwind_turns_its_witness_red() {
     let mut cases: Vec<(String, String)> = [
         "async_context",
         "temp_roots",
-        "call_method",
         "pump",
         "set_foreach",
         "map_foreach",
@@ -518,16 +508,13 @@ fn wasm_checkpoint_restores_nonempty_async_contexts() {
 #[cfg(not(windows))]
 fn catch_stack_record_reads_each_stack_depth() {
     type Field = fn(&super::CatchStackDepths) -> usize;
-    let stacks: [(&str, fn() -> usize, fn(u32, usize), Field); 11] = [
+    let stacks: [(&str, fn() -> usize, fn(u32, usize), Field); 10] = [
         (
             "async_context",
             async_context::depth,
             async_context::push,
             |d| d.context_guards,
         ),
-        ("call_method", call_method::depth, call_method::push, |d| {
-            d.call_method
-        }),
         ("pump", pump::depth, pump::push, |d| d.pump),
         ("set_foreach", set_foreach::depth, set_foreach::push, |d| {
             d.set_foreach

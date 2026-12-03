@@ -100,6 +100,10 @@ pub(in crate::gc) fn external_side_parse_pressure_due() -> bool {
 /// Account for external storage at birth. Allocation entries never collect;
 /// pressure is consumed at the collector's safepoints.
 pub(crate) fn gc_note_external_side_alloc(bytes: usize) {
+    #[cfg(feature = "external-gc")]
+    if super::host_note_external_bytes(1, bytes) {
+        return;
+    }
     super::allocation_pacing::note_allocation(bytes, bytes >= 16 * 1024);
     GC_EXTERNAL_SIDE_LIVE_BYTES.with(|c| c.set(c.get().saturating_add(bytes)));
     let due = GC_EXTERNAL_SIDE_ALLOC_PENDING.with(|c| {
@@ -128,6 +132,10 @@ pub(crate) fn gc_note_external_side_alloc(bytes: usize) {
 
 /// Record released external side bytes, from either a collector or a mutator operation.
 pub(crate) fn gc_note_external_side_free(bytes: usize) {
+    #[cfg(feature = "external-gc")]
+    if super::host_note_external_bytes(2, bytes) {
+        return;
+    }
     GC_EXTERNAL_SIDE_LIVE_BYTES.with(|c| c.set(c.get().saturating_sub(bytes)));
     GC_EXTERNAL_SIDE_DRAINED_SINCE_FULL.with(|c| c.set(c.get().saturating_add(bytes)));
 }

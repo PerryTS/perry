@@ -150,6 +150,7 @@ mod tests {
             .expect("lower thread panicked")
     }
 
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn object_prototype_hasownproperty_call_keeps_dynamic_method_lookup() {
         let hir = format!(

@@ -86,7 +86,7 @@ fn native_owned_typed_array_fallback_reasons_are_explicit() {
                 int(0),
                 int(8),
             ),
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 3,
                 name: "alias".to_string(),
@@ -235,7 +235,7 @@ fn typed_array_alias_read_keeps_the_proven_view() {
             perry_hir::TYPED_ARRAY_KIND_UINT16,
             int(8),
         ),
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 2,
             name: "alias".to_string(),
@@ -286,7 +286,7 @@ fn alias_of_an_exposed_typed_array_records_runtime_fallback() {
             object: Box::new(local(1)),
             property: "buffer".to_string(),
         }),
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 2,
             name: "alias".to_string(),
@@ -317,7 +317,7 @@ fn alias_of_an_exposed_typed_array_records_runtime_fallback() {
 #[test]
 fn reassigned_typed_array_store_records_runtime_fallback() {
     let body = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 1,
             name: "array".to_string(),

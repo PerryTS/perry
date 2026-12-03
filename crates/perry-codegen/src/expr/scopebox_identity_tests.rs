@@ -6,7 +6,7 @@ fn comparison_ir(init: Expr) -> String {
     main_ir_for(
         "scopebox_identity",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "fixed".into(),
@@ -14,7 +14,7 @@ fn comparison_ir(init: Expr) -> String {
                 mutable: false,
                 init: Some(init),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 2,
                 name: "other".into(),
@@ -73,7 +73,7 @@ fn readonly_array_claim_selects_a_runtime_guarded_indexed_read() {
     let ir = main_ir_for(
         "scopebox_readonly",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "items".into(),
@@ -109,7 +109,7 @@ fn a_local_hole_fill_checks_capacity_length_and_prototype() {
     let ir = main_ir_for(
         "scopebox_hole_fill",
         vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 1,
                 name: "items".into(),

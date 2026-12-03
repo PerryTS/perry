@@ -104,7 +104,7 @@ fn lower_declared_keys_birth(ctx: &mut FnCtx<'_>, class_name: &str, null_proto: 
         .get(class_name)
         .copied()
         .filter(|cid| ctx.program_layouts.families.contains_key(cid))
-        .filter(|_| crate::layout_desc::layouts_enabled("executable", ctx.target_triple));
+        .filter(|_| crate::layout_desc::layouts_enabled(true, ctx.target_triple));
     let raw = match family {
         Some(cid) => {
             let desc = crate::layout_desc::note_family_desc_use(cid);

@@ -703,6 +703,21 @@ fn next_style(obj: *const ObjectHeader, idx: usize) -> String {
         .unwrap_or_default()
 }
 
+/// The locale's CLDR time separator (`:` in the default data).
+fn time_separator(locale: &str, numbering: &str) -> String {
+    #[cfg(feature = "intl-full-data")]
+    {
+        super::number_pattern::NumberData::new(locale, numbering)
+            .symbol("timeSeparator")
+            .to_string()
+    }
+    #[cfg(not(feature = "intl-full-data"))]
+    {
+        let _ = (locale, numbering);
+        ":".to_string()
+    }
+}
+
 /// `PartitionDurationFormatPattern`: render the validated duration to a flat part
 /// list. Routes every numeric value through [`super::number_parts_from_resolved`] and
 /// joins the per-unit strings with [`super::list_format_parts`].
@@ -779,33 +794,42 @@ fn partition(obj: *const ObjectHeader, vals: &[f64]) -> Vec<DfPart> {
 
             let nf_parts = super::number_parts_from_resolved(&r, value);
 
-            if !need_separator {
-                let list: Vec<DfPart> = nf_parts
-                    .into_iter()
-                    .map(|(ty, v)| DfPart {
-                        ty,
-                        value: v,
-                        unit: Some(nf_unit),
-                    })
-                    .collect();
-                if style == "2-digit" || style == "numeric" {
-                    need_separator = true;
-                }
-                result.push(list);
-            } else if let Some(list) = result.last_mut() {
-                list.push(DfPart {
-                    ty: "literal",
-                    value: ":".to_string(),
-                    unit: None,
-                });
-                for (ty, v) in nf_parts {
+            let separator = time_separator(&locale, &numbering);
+            match result.last_mut().filter(|_| need_separator) {
+                Some(list) => {
                     list.push(DfPart {
-                        ty,
-                        value: v,
-                        unit: Some(nf_unit),
+                        ty: "literal",
+                        value: separator,
+                        unit: None,
                     });
+                    for (ty, v) in nf_parts {
+                        list.push(DfPart {
+                            ty,
+                            value: v,
+                            unit: Some(nf_unit),
+                        });
+                    }
+                }
+                None => {
+                    let list: Vec<DfPart> = nf_parts
+                        .into_iter()
+                        .map(|(ty, v)| DfPart {
+                            ty,
+                            value: v,
+                            unit: Some(nf_unit),
+                        })
+                        .collect();
+                    result.push(list);
                 }
             }
+            if style == "2-digit" || style == "numeric" {
+                need_separator = true;
+            }
+        } else if cfg!(feature = "intl-full-data") && (style == "2-digit" || style == "numeric") {
+            // V8 (Electron 44): a numeric unit hidden by `<unit>Display: "auto"`
+            // still makes the next numeric unit join the previous element with
+            // the time separator (`1 day:00:00.005`).
+            need_separator = true;
         }
 
         if done {
@@ -821,10 +845,8 @@ fn partition(obj: *const ObjectHeader, vals: &[f64]) -> Vec<DfPart> {
         .iter()
         .map(|parts| parts.iter().map(|p| p.value.as_str()).collect())
         .collect();
-    // DurationFormat historically used the base (en-US) list separators; pass
-    // "en-US" explicitly to preserve that output (locale-specific duration list
-    // patterns are out of scope here).
-    let lf_parts = super::list_format_parts("en-US", &strings, "unit", &list_style);
+    let list_locale = if cfg!(feature = "intl-full-data") { &locale } else { "en-US" };
+    let lf_parts = super::list_format_parts(list_locale, &strings, "unit", &list_style);
 
     let mut flattened: Vec<DfPart> = Vec::new();
     let mut elem = 0usize;

@@ -40,7 +40,7 @@ fn sum_lengths() -> Function {
         params: vec![string_array_param()],
         return_type: Type::Number,
         body: vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: TOTAL,
                 name: "total".to_string(),
@@ -49,7 +49,7 @@ fn sum_lengths() -> Function {
                 init: Some(Expr::Integer(0)),
             },
             Stmt::For {
-                init: Some(Box::new(Stmt::Let {
+                init: Some(Box::new(Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: COUNTER,
                     name: "i".to_string(),

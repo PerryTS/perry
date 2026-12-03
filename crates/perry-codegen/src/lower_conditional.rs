@@ -299,6 +299,42 @@ pub(crate) fn lower_test(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             ],
         ));
     }
+    // The truthiness of `c ? a : b` is that of the arm `c` picks: each arm
+    // is tested where it is lowered, so an arm's own `i1` (a compare, the
+    // for-in deletion check) reaches the branch without a boxed value.
+    if let Expr::Conditional {
+        condition,
+        then_expr,
+        else_expr,
+        ..
+    } = expr
+    {
+        let c = lower_test(ctx, condition)?;
+        let then_b = ctx.new_block("test.then");
+        let else_b = ctx.new_block("test.else");
+        let merge = ctx.new_block("test.merge");
+        let then_label = ctx.block_label(then_b);
+        let else_label = ctx.block_label(else_b);
+        let merge_label = ctx.block_label(merge);
+        ctx.block().cond_br(&c, &then_label, &else_label);
+        ctx.current_block = then_b;
+        let t = lower_test(ctx, then_expr)?;
+        let t_pred = ctx.block().label.clone();
+        ctx.block().br(&merge_label);
+        ctx.current_block = else_b;
+        let e = lower_test(ctx, else_expr)?;
+        let e_pred = ctx.block().label.clone();
+        ctx.block().br(&merge_label);
+        ctx.current_block = merge;
+        return Ok(ctx.block().phi(I1, &[(&t, &t_pred), (&e, &e_pred)]));
+    }
+    if let Expr::In { property, object } = expr
+        && crate::expr::logical_collections::for_in_live::is_for_in_live(ctx, property, object)
+    {
+        return crate::expr::logical_collections::for_in_live::lower_for_in_live_test(
+            ctx, property, object,
+        );
+    }
     if let Expr::Unary {
         op: perry_hir::UnaryOp::Not,
         operand,

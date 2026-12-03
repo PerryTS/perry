@@ -5,10 +5,10 @@
 //! MySQL and RFC-1123 / IETF / month-name string grammars. `parse_date_string`
 //! is the only entry point the parent calls; the per-grammar helpers stay
 //! private here. Shared time math (`make_utc_ms`, `time_clip`,
-//! `timestamp_to_local_components`) lives in the parent and is reached via
+//! `local_wall_clock_to_utc`) lives in the parent and is reached via
 //! `super::` (a child module can see its ancestor's private items).
 
-use super::{make_utc_ms, time_clip, timestamp_to_local_components};
+use super::{make_utc_ms, time_clip, local_wall_clock_to_utc};
 
 /// Parse a date string into a millisecond timestamp (UTC). Returns NaN for
 /// unrecognized input. Implements the well-defined subset of the Date Time
@@ -290,18 +290,6 @@ fn parse_legacy_iso_tail(tail: &str) -> Option<(Option<ParsedClock>, Option<i64>
         };
     }
     Some((clock, tz_minutes_east))
-}
-
-/// Reinterpret an instant that was composed with `make_utc_ms` from
-/// wall-clock components as LOCAL time: subtract the host's UTC offset in
-/// effect at that instant. Shared by every grammar here that yields
-/// wall-clock components with no zone designator — the ISO date-TIME form
-/// (#9449), the RFC / month-name form and the numeric slash form (#9414).
-/// Mirrors the conversion in `js_date_new_local_components`.
-fn local_wall_clock_to_utc(base: f64) -> f64 {
-    let secs = (base as i64).div_euclid(1000);
-    let (_, _, _, _, _, _, tz_offset) = timestamp_to_local_components(secs);
-    base - (tz_offset * 1000) as f64
 }
 
 /// ISO 8601 / MySQL branch. Returns `Some(ms)` on success.

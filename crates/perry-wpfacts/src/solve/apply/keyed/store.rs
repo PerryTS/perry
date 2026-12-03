@@ -40,7 +40,7 @@ impl Model {
                 reason,
                 accessor,
             } => {
-                if let Some(k) = self.keyed_once(n, o, 0) {
+                for k in self.keyed_names(n, o, 0) {
                     let dk = k.unwrap_or_else(|| self.atom(crate::STAR_KEY));
                     self.define_on.insert((o, dk, !accessor));
                     match k {

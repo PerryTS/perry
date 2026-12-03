@@ -113,25 +113,19 @@ pub(crate) fn coloured_atoms() -> Vec<(&'static [u8], u64, u32, u32)> {
     out
 }
 
-/// Pre-seed the agent's atom table, then register every layout. Runs once per
-/// agent from `js_shape_run_static_seed`, after the hash-band literal seeds.
+/// Give the agent its atom table holding the program's names, then colour the
+/// coloured keys. Runs once per agent from `js_shape_run_static_seed`, after
+/// the hash-band literal seeds.
 pub(crate) fn seed_static_atoms() {
     #[cfg(target_family = "wasm")]
     assert!(
         image_atoms().next().is_some(),
         "Wasm image constructors did not run"
     );
-    crate::string::reserve_static_atoms(
-        super::super::runtime_layouts::PERRY_ASCII_CHARS.0.len() + image_atoms().count(),
-    );
-    super::super::runtime_layouts::seed_ascii_char_atoms();
-    unsafe {
-        for atom in image_atoms() {
-            if let Some(bytes) = atom_bytes(atom) {
-                crate::string::seed_static_atom(bytes, (*atom).hash, (*atom).string);
-            }
-        }
-    }
+    // The table is born holding every name (`string::intern` birth), whatever
+    // touches it first; touching it here gives this agent its table before
+    // any program code probes the directory.
+    crate::string::agent_atoms_born();
     crate::object::layout_probe::seed_colours();
     #[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
     wasm_program_image_checks::check_atoms();

@@ -516,6 +516,44 @@ fn note_text_effects(
     }
 }
 
+/// The call edges of a completed body, kept when the body is spooled to disk
+/// (`function/spooled_body.rs`) so the leaf analysis needs no re-read.
+#[derive(Default)]
+pub(crate) struct CallSummary {
+    direct: HashSet<String>,
+    opaque: bool,
+}
+
+fn summarize_text_call(summary: &mut CallSummary, line: &str) {
+    if line_is_call_like(line) && !line.contains("\"gc-leaf-function\"") && !line.contains(" asm ")
+    {
+        if let Some((callee, _)) = direct_callee_span(line) {
+            summary.direct.insert(callee.into());
+        } else {
+            summary.opaque = true;
+        }
+    }
+}
+
+pub(crate) fn summarize_calls(function: &LlFunction) -> CallSummary {
+    let mut summary = CallSummary::default();
+    function
+        .for_each_final_item::<std::convert::Infallible>(&mut |item| {
+            match item {
+                FinalItem::Inst(LlInst::Call { callee, .. }) => {
+                    summary.direct.insert(callee.clone());
+                }
+                FinalItem::Inst(LlInst::CallIndirect { .. }) => summary.opaque = true,
+                FinalItem::Inst(LlInst::Raw(line)) => summarize_text_call(&mut summary, line),
+                FinalItem::Text(line) => summarize_text_call(&mut summary, line),
+                _ => {}
+            }
+            Ok(())
+        })
+        .unwrap_or_else(|e| match e {});
+    summary
+}
+
 fn is_shadow_call_text(line: &str) -> bool {
     line.contains("@js_shadow_slot_bind(") || line.contains("@js_shadow_slot_set(")
 }
@@ -528,13 +566,31 @@ fn effects_of_ignoring(
     defined: &HashSet<&str>,
     ignored: Option<&str>,
 ) -> FunctionEffects {
+    let shadow_calls_vanish = function.shadow_slot_calls_vanish();
+    if let Some(summary) = function.spooled_call_summary() {
+        // The same edges as the walk below, read from the sealed summary.
+        let mut effects = FunctionEffects {
+            internal_callees: HashSet::new(),
+            has_collecting_edge: summary.opaque,
+        };
+        for callee in &summary.direct {
+            let vanished = shadow_calls_vanish
+                && matches!(
+                    callee.as_str(),
+                    "js_shadow_slot_bind" | "js_shadow_slot_set"
+                );
+            if !vanished && Some(callee.as_str()) != ignored {
+                note_direct_callee(gc, &mut effects, callee, defined);
+            }
+        }
+        return effects;
+    }
     let mut effects = FunctionEffects::default();
     // A body whose roots lower to native stack maps loses its shadow-slot
     // bookkeeping calls in that lowering (`lower_roots_for_rs4gc` drops every
     // `js_shadow_slot_bind`/`_set`): they are never executed, so they are no
     // edge at all. Counting them as unknown externals made every rooted body
     // "collecting". `PERRY_UNBOXED_CLASS_FIELDS=0` restores that.
-    let shadow_calls_vanish = function.shadow_slot_calls_vanish();
     function
         .for_each_final_item::<std::convert::Infallible>(&mut |item| {
             match item {

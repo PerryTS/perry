@@ -252,7 +252,7 @@ fn nested_vstack_in_hstack() {
 fn local_get_escape_follows_const_binding() {
     let mut m = empty_module();
     // Simulate: const t = Text("via let"); App({body: t});
-    m.init.push(Stmt::Let {
+    m.init.push(Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 7,
         name: "t".to_string(),

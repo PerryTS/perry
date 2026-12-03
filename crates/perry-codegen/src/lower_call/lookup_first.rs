@@ -38,7 +38,7 @@ pub(crate) enum Args<'a> {
 /// What the by-name half is handed: every value re-read below the arguments.
 pub(crate) struct Parts {
     pub(crate) recv: String,
-    /// The computed key (a `double`), for [`Key::Value`].
+    /// The computed key (a `double`) after ToPropertyKey, for [`Key::Value`].
     pub(crate) key: Option<String>,
     /// The argument buffer and its length ([`Args::List`]).
     pub(crate) args_ptr: String,
@@ -75,12 +75,30 @@ pub(crate) fn lower<'f>(
         Args::List(a) => a.len(),
         Args::Spread(_) => 0,
     };
-    with_rooted_group(ctx, 3 + list_len, |ctx, group| {
+    with_rooted_group(ctx, 4 + list_len, |ctx, group| {
         // The receiver is live across the read (which can run a getter) and
         // every argument; the key across the read and the arguments.
         let recv_i = group.lower(ctx, object, true)?;
         let key_i = match key {
             Key::Value(e) => Some(group.lower(ctx, e, true)?),
+            Key::Name(_) => None,
+        };
+        // A computed key: GetValue (ECMA-262 6.2.5.5) first throws for a
+        // nullish receiver, then performs ToPropertyKey, both before the
+        // [[Get]] and the arguments. `js_method_key` answers the key that the
+        // read and the by-name half both use, so a key's `Symbol.toPrimitive`
+        // or `toString` runs exactly once, here.
+        let key_root = match key {
+            Key::Value(_) => {
+                let recv = group.reread(ctx, recv_i)?;
+                let key_box = group.reread(ctx, key_i.expect("computed key"))?;
+                let property_key = ctx.block().call(
+                    DOUBLE,
+                    "js_method_key",
+                    &[(DOUBLE, &recv), (DOUBLE, &key_box)],
+                );
+                Some(group.adopt_emitted(ctx, Repr::Boxed, &property_key, true))
+            }
             Key::Name(_) => None,
         };
         let recv = group.reread(ctx, recv_i)?;
@@ -91,7 +109,7 @@ pub(crate) fn lower<'f>(
                 crate::strings::emit_static_dispatch_id(ctx.block(), &dispatch_global)
             }
             Key::Value(_) => {
-                let key_box = group.reread(ctx, key_i.expect("computed key"))?;
+                let key_box = group.reread_emitted(ctx, key_root.expect("computed key"));
                 ctx.block().bitcast_double_to_i64(&key_box)
             }
         };
@@ -125,7 +143,7 @@ pub(crate) fn lower<'f>(
                     idx.push(group.lower(ctx, a, collects[i + 1..].iter().any(|&c| c))?);
                 }
                 let recv = group.reread(ctx, recv_i)?;
-                let key = key_i.map(|k| group.reread(ctx, k)).transpose()?;
+                let key = key_root.map(|k| group.reread_emitted(ctx, k));
                 let value = group.reread_emitted(ctx, value_root);
                 let mut vals = Vec::with_capacity(idx.len());
                 for i in idx {
@@ -144,7 +162,7 @@ pub(crate) fn lower<'f>(
             Args::Spread(list) => {
                 crate::expr::call_spread::bundle_args_rooted(ctx, list, false, |ctx, acc| {
                     let recv = group.reread(ctx, recv_i)?;
-                    let key = key_i.map(|k| group.reread(ctx, k)).transpose()?;
+                    let key = key_root.map(|k| group.reread_emitted(ctx, k));
                     let value = group.reread_emitted(ctx, value_root);
                     let parts = Parts {
                         recv,

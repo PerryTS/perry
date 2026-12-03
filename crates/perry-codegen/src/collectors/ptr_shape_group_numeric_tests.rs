@@ -150,7 +150,7 @@ fn new_of(class_name: &str, args: Vec<Expr>) -> Expr {
 
 /// `const <id>: <C>[] = [];`
 fn let_arr(id: u32, class_name: &str) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: format!("a{id}"),
@@ -171,7 +171,7 @@ fn push(array_id: u32, value: Expr) -> Stmt {
 /// `for (let <idx> = 0; <idx> < <bound>; <idx>++) { body }`
 fn counted_loop(idx: u32, bound: Expr, body: Vec<Stmt>) -> Stmt {
     Stmt::For {
-        init: Some(Box::new(Stmt::Let {
+        init: Some(Box::new(Stmt::Let { lexical: false,
             byte_offset: 0,
             id: idx,
             name: format!("i{idx}"),
@@ -205,7 +205,7 @@ fn arr_len(arr: u32) -> Expr {
 
 /// `const <id> = <arr>[<idx>];` typed by the array's element class.
 fn let_elem(id: u32, arr: u32, idx: u32, class_name: &str) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id,
         name: format!("r{id}"),
@@ -472,7 +472,7 @@ fn producer_local_new_args_prove_numeric_fields() {
     let classes = classes_of(&cs);
     let stmts = vec![
         let_arr(1, "P"),
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 2,
             name: "p".to_string(),
@@ -584,7 +584,7 @@ fn producer_new_args_join_the_meet() {
     let classes = classes_of(&cs);
     let stmts = vec![
         let_arr(1, "P"),
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 2,
             name: "p".to_string(),
@@ -841,7 +841,7 @@ fn loop_counter_is_numeric_by_construction() {
 #[test]
 fn numeric_accumulator_is_numeric_by_construction() {
     let stmts = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 3,
             name: "acc".to_string(),
@@ -874,7 +874,7 @@ fn bigint_typed_view_addition_is_not_numeric_by_construction() {
         let view_id = 30 + offset as u32 * 2;
         let sum_id = view_id + 1;
         let stmts = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: view_id,
                 name: format!("bigint_view_{offset}"),
@@ -885,7 +885,7 @@ fn bigint_typed_view_addition_is_not_numeric_by_construction() {
                     arg: Some(Box::new(Expr::Integer(1))),
                 }),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: sum_id,
                 name: format!("mixed_sum_{offset}"),
@@ -915,7 +915,7 @@ fn bigint_typed_view_addition_is_not_numeric_by_construction() {
 #[test]
 fn non_numeric_writes_and_bindings_are_excluded() {
     let no_init = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 4,
             name: "u".to_string(),
@@ -931,7 +931,7 @@ fn non_numeric_writes_and_bindings_are_excluded() {
     );
 
     let string_write = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 5,
             name: "s".to_string(),
@@ -945,7 +945,7 @@ fn non_numeric_writes_and_bindings_are_excluded() {
 
     // A closure-body write is still a write against the enclosing id.
     let closure_write = vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 6,
             name: "c".to_string(),
@@ -981,7 +981,7 @@ fn non_numeric_writes_and_bindings_are_excluded() {
     );
 
     let boxed: HashSet<u32> = [7u32].into_iter().collect();
-    let boxed_local = vec![Stmt::Let {
+    let boxed_local = vec![Stmt::Let { lexical: false,
         byte_offset: 0,
         id: 7,
         name: "b".to_string(),
@@ -1014,7 +1014,7 @@ fn non_numeric_writes_and_bindings_are_excluded() {
 #[test]
 fn update_value_resolves_via_not_bigint() {
     let store_update_arg = |target: u32| {
-        vec![Stmt::Let {
+        vec![Stmt::Let { lexical: false,
             byte_offset: 0,
             id: target,
             name: "j".to_string(),
@@ -1062,7 +1062,7 @@ fn update_value_resolves_via_not_bigint() {
 fn literal_array_sum_loses_its_proof_to_an_element_store() {
     let program = |store: bool| {
         let mut stmts = vec![
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 40,
                 name: "a".to_string(),
@@ -1073,7 +1073,7 @@ fn literal_array_sum_loses_its_proof_to_an_element_store() {
                     None,
                 )),
             },
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: 41,
                 name: "t".to_string(),

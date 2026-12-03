@@ -42,6 +42,9 @@ fn monomorphize_with_context(module: &mut Module, ctx: &mut MonomorphizationCont
 
     // Process work queues until empty
     let mut new_functions = Vec::new();
+    let mut native_sources = Vec::new();
+    let mut native_kinds = Vec::new();
+    let mut function_texts = Vec::new();
     let mut new_classes = Vec::new();
     // #7632: (specialization class id, the JS-visible name of its origin).
     let mut new_display_names: Vec<(crate::ClassId, String)> = Vec::new();
@@ -81,6 +84,24 @@ fn monomorphize_with_context(module: &mut Module, ctx: &mut MonomorphizationCont
                 )
                 .metadata(module);
                 new_functions.push(specialized);
+                if let Some(&kind) = module.native_function_kinds.get(&request.original_id) {
+                    native_kinds.push((request.new_id, kind));
+                }
+                if let Some(source) = module.native_function_sources.get(&request.original_id) {
+                    native_sources.push((
+                        request.new_id,
+                        source.derived(
+                            &module.name,
+                            request.original_id,
+                            &module.name,
+                            request.new_id,
+                            crate::NativeFunctionTransform::Monomorph,
+                        ),
+                    ));
+                }
+                if let Some(source) = module.closure_source_text.get(&request.original_id) {
+                    function_texts.push((request.new_id, source.clone()));
+                }
             }
         }
 
@@ -145,6 +166,9 @@ fn monomorphize_with_context(module: &mut Module, ctx: &mut MonomorphizationCont
 
     // Add specialized functions and classes to the module
     module.functions.extend(new_functions);
+    module.native_function_sources.extend(native_sources);
+    module.native_function_kinds.extend(native_kinds);
+    module.closure_source_text.extend(function_texts);
     module.classes.extend(new_classes);
     // #7632: deferred out of the loop above, which holds `module` immutably.
     for (class_id, display_name) in new_display_names {

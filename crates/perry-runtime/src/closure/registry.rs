@@ -177,6 +177,16 @@ pub fn info_arity(info: &JsFunctionInfo) -> Option<u32> {
 /// (`builtin_closure_length`), else its body's `.length`, else its declared
 /// parameter count ([`closure_arity`]).
 pub fn closure_length(closure: *const ClosureHeader) -> Option<u32> {
+    // A compiled body on its family word owns no override and is no builtin:
+    // its `length` is its info's.
+    // SAFETY: a non-null closure is a live closure cell (the callers' contract).
+    if let Some(c) = unsafe { closure.as_ref() } {
+        if unsafe { super::shape::closure_on_compiled_family(c) } {
+            // SAFETY: a compiled family closure has a non-null static info.
+            let info = unsafe { &*c.info };
+            return Some(info_length(info).or_else(|| info_arity(info)).unwrap_or(0));
+        }
+    }
     if let Some(length) = crate::object::builtin_closure_length(closure as usize) {
         return Some(length);
     }

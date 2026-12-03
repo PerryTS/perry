@@ -125,6 +125,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::Fulfil { dst }
         | Cons::Falsy { dst }
         | Cons::NotBuffer { dst, .. }
+        | Cons::StackOverride { dst }
         | Cons::NotObjectProto { dst }
         | Cons::NotError { dst, .. }
         | Cons::NotRegExp { dst }
@@ -231,6 +232,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::SuperCtorParent { .. }
         | Cons::Accessor { .. }
         | Cons::AccessorInstall { .. }
+        | Cons::CaptureStack { .. }
         | Cons::AnnexBDefine { .. }
         | Cons::ProtoFrom { .. }
         | Cons::ProtoOf { .. }
@@ -258,6 +260,8 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         // A key list reads no Number (rule EK).
         | Cons::OwnKeys { .. }
         | Cons::OwnNames { .. }
+        | Cons::ClassBindingGet { .. }
+        | Cons::ClassBindingSet { .. }
         | Cons::CjsPublish { .. } => Use::Absorb,
         // A property read or a method call on a Number runs its prototype's
         // code with the Number as `this` (`(-0).toLocaleString()` is "-0");
@@ -267,12 +271,12 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::ProtoKey { .. }
         | Cons::OwnValues { .. }
         | Cons::MapEntryAt { .. }
-        | Cons::OwnDescValues { .. }
+        | Cons::OwnDescriptor { .. }
         | Cons::Chain { .. }
         | Cons::EnumChain { .. }
         | Cons::EnumLoad { .. }
         | Cons::ForInAcc { .. }
-        | Cons::OwnDescAcc { .. }
+        | Cons::DescriptorKey { .. }
         | Cons::ForInMeet { .. }
         | Cons::IdxLoad { .. }
         | Cons::IdxOwnLoad { .. }

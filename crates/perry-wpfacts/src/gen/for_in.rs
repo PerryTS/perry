@@ -11,10 +11,10 @@
 
 use super::*;
 use perry_hir::tdz_check::{
-    for_each_class_expr, for_each_expr_in, for_each_function_expr, for_each_stmt_deep,
-    for_each_stmt_shallow, for_each_stmts_expr, for_each_stmts_expr_shallow,
+    for_each_class_expr, for_each_expr_in, for_each_expr_stmt_deep, for_each_function_expr,
+    for_each_stmt_deep, for_each_stmt_shallow, for_each_stmts_expr, for_each_stmts_expr_shallow,
 };
-use perry_hir::{Class, Expr, Function, Stmt};
+use perry_hir::{BinaryOp, Class, Expr, Function, Stmt};
 
 /// A for-in loop as HIR lowers it.
 pub(crate) struct ForIn<'s> {
@@ -247,6 +247,23 @@ fn stmt_lists<'s>(body: &'s [Stmt], out: &mut Vec<&'s [Stmt]>) {
     }
 }
 
+/// `__n = __keys.length & 0x7fffffff`: the bound HIR gives a for-in over the
+/// keys Array `keys` (lower_decl/body_stmt/for_in.rs, DYNP E13/E18).
+fn bounds_by(e: &Expr, keys: u32) -> bool {
+    let Expr::Binary {
+        op: BinaryOp::BitAnd,
+        left,
+        right,
+        ..
+    } = e
+    else {
+        return false;
+    };
+    matches!(right.as_ref(), Expr::Integer(0x7fff_ffff))
+        && matches!(left.as_ref(), Expr::PropertyGet { object, property, .. }
+            if property == "length" && matches!(object.as_ref(), Expr::LocalGet(k) if *k == keys))
+}
+
 /// The for-in loops of `body` whose body defines a property under its key:
 /// (what `__obj` is initialized from, the loop).
 fn defining_loops<'s>(body: &'s [Stmt]) -> Vec<(&'s Expr, ForIn<'s>)> {
@@ -264,18 +281,13 @@ fn defining_loops<'s>(body: &'s [Stmt]) -> Vec<(&'s Expr, ForIn<'s>)> {
                 init: Some(Expr::ForInKeys(of)),
                 ..
             }, Stmt::Let {
-                init:
-                    Some(Expr::PropertyGet {
-                        object: bound_of, ..
-                    }),
+                init: Some(bound),
                 ..
             }, Stmt::For { body: fb, .. }] = w
             else {
                 continue;
             };
-            if !matches!(of.as_ref(), Expr::LocalGet(o) if o == obj)
-                || !matches!(bound_of.as_ref(), Expr::LocalGet(k) if k == keys)
-            {
+            if !matches!(of.as_ref(), Expr::LocalGet(o) if o == obj) || !bounds_by(bound, *keys) {
                 continue;
             }
             let Some(f) = for_in_shape(fb, |k| (k == *keys).then_some((*obj, KeyList::ForIn))) else {
@@ -1016,6 +1028,48 @@ impl<'a> Walked<'a> {
         }
         for e in &self.globals {
             for_each_expr_in(e, f);
+        }
+    }
+
+    /// Every statement, closure bodies included, each once: the bodies (and
+    /// parameter defaults) of `fns`, the class heads, fields and computed
+    /// keys, the init and the global initializers. A closure's body is
+    /// reached through the one list or expression that holds it.
+    pub(super) fn each_stmt(&self, f: &mut dyn FnMut(&Stmt)) {
+        for func in &self.fns {
+            for p in &func.params {
+                if let Some(d) = &p.default {
+                    for_each_expr_stmt_deep(d, f);
+                }
+            }
+            for_each_stmt_deep(&func.body, f);
+        }
+        for c in &self.classes {
+            for d in &c.decorators {
+                for a in &d.args {
+                    for_each_expr_stmt_deep(a, f);
+                }
+            }
+            if let Some(x) = &c.extends_expr {
+                for_each_expr_stmt_deep(x, f);
+            }
+            for m in &c.computed_members {
+                for_each_expr_stmt_deep(&m.key_expr, f);
+            }
+            for field in c.fields.iter().chain(&c.static_fields) {
+                if let Some(k) = &field.key_expr {
+                    for_each_expr_stmt_deep(k, f);
+                }
+                if let Some(i) = &field.init {
+                    for_each_expr_stmt_deep(i, f);
+                }
+            }
+        }
+        for s in &self.init {
+            for_each_stmt_deep(std::slice::from_ref(*s), f);
+        }
+        for e in &self.globals {
+            for_each_expr_stmt_deep(e, f);
         }
     }
 }

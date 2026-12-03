@@ -573,7 +573,7 @@ pub(crate) fn execute_rooted(
     reuse: Option<&Reuse<'_, '_>>,
 ) -> Result<Option<ExecMatch>, EngineError> {
     execute_rooted_output(
-        receiver, input, output, FullOutput, budget, memory, poll, reuse,
+        receiver, input, output, FullOutput, budget, memory, poll, reuse, None,
     )
 }
 
@@ -620,9 +620,27 @@ pub(crate) fn execute_capture_rooted(
         memory,
         poll,
         reuse,
+        None,
     )
 }
 
+/// [`execute_rooted`] that also records the legacy RegExp statics (`RegExp.$1`,
+/// `lastMatch`, ...) on `legacy`, the realm's RegExp constructor, when it is given.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn execute_rooted_observed(
+    receiver: &RuntimeHandle<'_>,
+    input: &RuntimeHandle<'_>,
+    output: ExecOutput,
+    budget: &mut Budget,
+    memory: &MemoryBudget,
+    poll: &mut impl FnMut() -> Result<(), EngineError>,
+    reuse: Option<&Reuse<'_, '_>>,
+    legacy: Option<&RuntimeHandle<'_>>,
+) -> Result<Option<ExecMatch>, EngineError> {
+    execute_rooted_output(receiver, input, output, FullOutput, budget, memory, poll, reuse, legacy)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn execute_rooted_output<P: OutputProjection>(
     receiver: &RuntimeHandle<'_>,
     input: &RuntimeHandle<'_>,
@@ -632,6 +650,7 @@ fn execute_rooted_output<P: OutputProjection>(
     memory: &MemoryBudget,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
     reuse: Option<&Reuse<'_, '_>>,
+    legacy: Option<&RuntimeHandle<'_>>,
 ) -> Result<Option<ExecMatch>, EngineError> {
     // The receiver's matcher data and `lastIndex` are read once. On the RegExp
     // birth layout (one header word, `instance::birth_layout`) both are that
@@ -659,7 +678,7 @@ fn execute_rooted_output<P: OutputProjection>(
             )
         },
     };
-    let mode = if matches!(output, ExecOutput::Test) {
+    let mode = if legacy.is_none() && matches!(output, ExecOutput::Test) {
         CaptureMode::Full
     } else {
         CaptureMode::All
@@ -724,6 +743,18 @@ fn execute_rooted_output<P: OutputProjection>(
             if found.1.is_some() {
                 reuse.near.set(found.1);
             }
+            #[cfg(feature = "native-host-objects")]
+            if let (Some(constructor), Some(full)) = (legacy, found.0) {
+                super::native_legacy::record(
+                    constructor,
+                    input,
+                    full,
+                    captures.as_deref().ok_or(EngineError::InvalidSpan)?,
+                    found.1,
+                    budget,
+                    poll,
+                )?;
+            }
             if stateful {
                 store_last_index(regexp(receiver), found.0.map_or(0, |full| full.end()))?;
             }
@@ -740,6 +771,7 @@ fn execute_rooted_output<P: OutputProjection>(
             memory,
             &mut captures,
             poll,
+            legacy.map(|constructor| (constructor, input, receiver)),
         )?,
     };
     let Some((full, position)) = found else {
@@ -854,6 +886,7 @@ pub(crate) fn search_builtin<'mem>(
         memory,
         captures,
         poll,
+        None,
     )
 }
 
@@ -873,6 +906,7 @@ fn search_from<'mem>(
     memory: &'mem MemoryBudget,
     captures: &mut Option<host::Captures<'mem>>,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
+    legacy: Option<(&RuntimeHandle<'_>, &RuntimeHandle<'_>, &RuntimeHandle<'_>)>,
 ) -> Result<Option<(Span, Option<Position>)>, EngineError> {
     let (found, position, re) = host::find_in_place(
         re, program, input, start,
@@ -880,6 +914,21 @@ fn search_from<'mem>(
         // gains nothing from finding or recording a position.
         stateful, mode, budget, memory, QUANTUM, captures, poll,
     )?;
+    #[cfg(feature = "native-host-objects")]
+    if let (Some((constructor, input, _)), Some(full)) = (legacy, found) {
+        super::native_legacy::record(
+            constructor,
+            input,
+            full,
+            captures.as_deref().ok_or(EngineError::InvalidSpan)?,
+            position,
+            budget,
+            poll,
+        )?;
+    }
+    // Publication can collect; use the explicit input owner to re-read the
+    // receiver, too, rather than retain find_in_place's raw result.
+    let re = legacy.map_or(re, |(_, _, receiver)| regexp(receiver));
     if stateful {
         store_last_index(re, found.map_or(0, |full| full.end()))?;
     }

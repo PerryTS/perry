@@ -1514,6 +1514,32 @@ pub(crate) unsafe fn gc_type_finalize_unmarked_payload(obj_type: u8, user_ptr: *
     }
 }
 
+/// The host collector's finalize (`perry_gc_finalize_object`, SW2 contract).
+/// The host may run it at any host allocation, inside a no-collect region, and
+/// after other dead objects of the same cycle were reclaimed and their memory
+/// reused (lazy or concurrent sweeping). So it touches only the dead payload
+/// and address-keyed side tables whose borrows never span a managed
+/// allocation, and runs no foreign code. Two hooks differ from the sweep's:
+/// - PromiseCleanup: the dead Promise does not reach its async resource state,
+///   another heap object that may already be reclaimed. The state is the
+///   Promise's own edge, and the state's own finalizer (AsyncResourceState)
+///   queues the Promise's destroy notification.
+/// - NativeHandle: the drop function is deferred to the next precise safepoint.
+#[cfg(feature = "external-gc")]
+pub(crate) unsafe fn gc_type_finalize_host_payload(obj_type: u8, user_ptr: *mut u8) {
+    match gc_type_info(obj_type).map_or(GcFinalizeHookKind::None, |info| info.finalize_hook_kind) {
+        GcFinalizeHookKind::PromiseCleanup => {
+            crate::promise::clear_promise_context_for_gc(user_ptr as *mut crate::promise::Promise);
+        }
+        GcFinalizeHookKind::NativeHandle => {
+            crate::native_handle::defer_native_handle_release_for_gc(
+                user_ptr as *mut crate::native_handle::NativeHandleHeader,
+            );
+        }
+        _ => gc_type_finalize_unmarked_payload(obj_type, user_ptr),
+    }
+}
+
 #[cfg(any(perry_diagnostics, test))]
 #[inline]
 pub(super) fn gc_type_name(obj_type: u8) -> &'static str {

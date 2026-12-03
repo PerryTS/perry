@@ -113,6 +113,8 @@ pub(crate) mod fn_metadata_owner;
 mod retained_source;
 pub(crate) use fn_metadata_owner::function_registries_census;
 mod formatting;
+mod function_definition;
+pub use function_definition::{perry_function_definition_copy_v2, PerryFunctionDefinitionV1};
 pub(crate) use formatting::install_json_format;
 mod globals;
 mod numbers;
@@ -170,6 +172,8 @@ pub use formatting::{
     js_util_strip_vt_control_characters,
 };
 
+#[cfg(feature = "native-host-objects")]
+pub(crate) use formatting::{native_number_object, native_string_object};
 #[cfg(test)]
 pub(crate) use formatting::test_boxed_primitive_allocation_count;
 pub(crate) use formatting::{

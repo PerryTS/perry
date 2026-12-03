@@ -1,0 +1,6 @@
+body_reach.complete=true
+aborted=false widened=false
+field t.ts:Target.obj definite=false post=2 top=true
+site witness top=true receivers=["TOP", "t.ts:First"]
+site lateWitness top=true receivers=["TOP"]
+site siblingWitness top=true receivers=["TOP"]

@@ -831,7 +831,10 @@ fn lower_fn_body_block_stmt_inner(
         for stmt in stmts {
             if let ast::Stmt::Decl(ast::Decl::Class(class_decl)) = stmt {
                 let cname = ctx.resolve_class_name(class_decl.ident.sym.as_str());
-                if let Some(captured) = ctx.lookup_class_captures(&cname) {
+                if let Some(captured) = ctx
+                    .lookup_class_captures(&cname)
+                    .map(<[crate::types::LocalId]>::to_vec)
+                {
                     if !captured.is_empty() {
                         let captures: Vec<Expr> =
                             captured.iter().map(|id| Expr::LocalGet(*id)).collect();
@@ -848,12 +851,14 @@ fn lower_fn_body_block_stmt_inner(
                         // ids — their tails don't match the raw ids, but
                         // they ALREADY carry appends; restrict this pass to
                         // non-member code by walking the lowered body only
-                        // (member bodies live in pending_classes, not here).
+                        // (member bodies live in pending_classes, not here;
+                        // a static field initializer is body code that also
+                        // stands in the pending class).
                         let cap_args: Vec<(crate::types::LocalId, crate::types::LocalId)> =
                             captured.iter().map(|id| (*id, *id)).collect();
-                        for s in body.iter_mut() {
-                            super::class_captures::append_new_args_stmt(s, &cname, &cap_args, true);
-                        }
+                        super::class_captures::append_new_args_in_declaring_body(
+                            ctx, &mut body, &cname, &cap_args,
+                        );
                         let re_reg = crate::lower_decl::guard_shared_first_capture_snapshot(
                             ctx,
                             &cname,
@@ -910,7 +915,7 @@ fn lower_fn_body_block_stmt_inner(
     // nested blocks (see predefine_var_bindings_in_function_body docs).
     let var_slot_lets: Vec<Stmt> = hoisted_var_slots
         .into_iter()
-        .map(|(name, id)| Stmt::Let {
+        .map(|(name, id)| Stmt::Let { lexical: false,
             byte_offset: span.lo.0,
             id,
             name,
@@ -1737,7 +1742,7 @@ fn lower_stmts_using_aware_inner(
                 };
 
                 wrapped = vec![
-                    Stmt::Let {
+                    Stmt::Let { lexical: false,
                         byte_offset: 0, /*HPOS*/
                         id: pending,
                         name: format!("__perry_pending_{level}"),
@@ -1745,7 +1750,7 @@ fn lower_stmts_using_aware_inner(
                         mutable: true,
                         init: Some(Expr::Undefined),
                     },
-                    Stmt::Let {
+                    Stmt::Let { lexical: false,
                         byte_offset: 0, /*HPOS*/
                         id: has,
                         name: format!("__perry_has_err_{level}"),

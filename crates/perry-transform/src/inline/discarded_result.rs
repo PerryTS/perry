@@ -404,7 +404,7 @@ mod tests {
             2,
             vec![2],
             vec![
-                Stmt::Let {
+                Stmt::Let { lexical: false,
                     byte_offset: 0,
                     id: 3,
                     name: "z".into(),

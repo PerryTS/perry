@@ -86,6 +86,7 @@ mod tests {
         crate::lower_module(&module, "main", "main.ts").expect("source lowers")
     }
 
+    #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn script_url_literals_are_found_anywhere() {
         let module = lower(

@@ -123,7 +123,7 @@ pub(crate) fn url_search_params_backing_of(object: f64) -> Option<*mut ObjectHea
     let backing = crate::value::JSValue::from_bits(backing.to_bits());
     if backing.is_pointer() {
         let ptr = backing.as_pointer::<ObjectHeader>() as *mut ObjectHeader;
-        if !ptr.is_null() {
+        if shape_is_url_search_params(ptr) {
             return Some(ptr);
         }
     }
@@ -463,7 +463,10 @@ fn stored_pairs(params: *mut ObjectHeader) -> Vec<(f64, f64)> {
 /// The stored `[name, value]` strings at `index` of the list of the native
 /// params `params` as it is now, or `None` past its end.
 pub(crate) fn stored_pair_at(params: *mut ObjectHeader, index: u32) -> Option<(f64, f64)> {
-    let entries = entries_array(params);
+    let entries = entries_array_of(crate::object::js_object_get_field_f64(
+        params,
+        URL_SEARCH_PARAMS_ENTRIES,
+    ));
     if entries.is_null() || index >= unsafe { (*entries).length } {
         return None;
     }
@@ -1025,6 +1028,11 @@ pub(crate) fn shape_is_url_search_params(obj: *const ObjectHeader) -> bool {
         }
         if (*obj).class_id != 0 {
             return false;
+        }
+        // A pristine instance names its private list directly. Derived shapes
+        // still prove the brand through the leading private key below.
+        if (*obj).parent_class_id == crate::object::runtime_layouts::URL_SEARCH_PARAMS::WORD {
+            return true;
         }
         let keys_arr_view = crate::object::object_keys(obj);
         let keys_arr = keys_arr_view.arr();

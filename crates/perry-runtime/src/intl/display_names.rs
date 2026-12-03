@@ -126,7 +126,7 @@ pub(super) fn configure(obj: *mut ObjectHeader, options_arg: f64) {
             }
             v
         }
-        None => throw_type_error("Intl.DisplayNames: options.type is required"),
+        None => throw_type_error(if cfg!(feature = "intl-full-data") { "invalid_argument" } else { "Intl.DisplayNames: options.type is required" }),
     };
     let fallback = dn_enum_option(
         current_options.get_nanbox_f64(),
@@ -304,36 +304,49 @@ fn canonical_code(type_: &str, code: &str) -> String {
     match type_ {
         "region" => {
             if !valid_region(code) {
+                #[cfg(feature = "intl-full-data")]                throw_range_error("invalid_argument");
+                #[cfg(not(feature = "intl-full-data"))]
                 throw_range_error(&format!("Invalid region code: {code}"));
             }
             code.to_ascii_uppercase()
         }
         "script" => {
             if code.len() != 4 || !is_alpha(code) {
+                #[cfg(feature = "intl-full-data")]                throw_range_error("invalid_argument");
+                #[cfg(not(feature = "intl-full-data"))]
                 throw_range_error(&format!("Invalid script code: {code}"));
             }
             titlecase_script(code)
         }
         "language" => {
             if !valid_language_id(code) {
+                #[cfg(feature = "intl-full-data")]                throw_range_error("invalid_argument");
+                #[cfg(not(feature = "intl-full-data"))]
                 throw_range_error(&format!("Invalid language code: {code}"));
             }
             canonicalize_language_tag(code).unwrap_or_else(|| code.to_string())
         }
         "currency" => {
             if code.len() != 3 || !is_alpha(code) {
+                #[cfg(feature = "intl-full-data")]                throw_range_error("invalid_argument");
+                #[cfg(not(feature = "intl-full-data"))]
                 throw_range_error(&format!("Invalid currency code: {code}"));
             }
             code.to_ascii_uppercase()
         }
         "calendar" => {
-            if !valid_type_id(code) {
+            // V8 maps `gregory`/`ethioaa` to ICU's legacy ids and rejects the legacy spellings.
+            if !valid_type_id(code) || code == "gregorian" || code == "ethiopic-amete-alem" {
+                #[cfg(feature = "intl-full-data")]                throw_range_error("invalid_argument");
+                #[cfg(not(feature = "intl-full-data"))]
                 throw_range_error(&format!("Invalid calendar code: {code}"));
             }
             code.to_ascii_lowercase()
         }
         "dateTimeField" => {
             if !DATE_TIME_FIELDS.contains(&code) {
+                #[cfg(feature = "intl-full-data")]                throw_range_error("invalid_argument");
+                #[cfg(not(feature = "intl-full-data"))]
                 throw_range_error(&format!("Invalid dateTimeField code: {code}"));
             }
             code.to_string()
@@ -349,10 +362,45 @@ fn of_value(obj: *const ObjectHeader, code_value: f64) -> f64 {
     // No CLDR name table is carried, so honour `fallback`: `"code"` returns the
     // canonical code, `"none"` returns undefined.
     let fallback = get_string_field(obj, KEY_DN_FALLBACK).unwrap_or_else(|| "code".to_string());
+    #[cfg(feature = "intl-full-data")]
+    {
+        let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
+        let style = get_string_field(obj, KEY_STYLE).unwrap_or_else(|| "long".to_string());
+        if let Some(name) =
+            full_data_name(&locale, &type_, &canonical, &style, obj, fallback != "none")
+        {
+            return string_value(&name);
+        }
+    }
     if fallback == "none" {
         undefined()
     } else {
         string_value(&canonical)
+    }
+}
+
+/// The CLDR name of `code` (`intl-full-data`), `None` when the locale data has none.
+#[cfg(feature = "intl-full-data")]
+fn full_data_name(
+    locale: &str,
+    type_: &str,
+    code: &str,
+    style: &str,
+    obj: *const ObjectHeader,
+    substitute: bool,
+) -> Option<String> {
+    use super::display_names_data as dn;
+    match type_ {
+        "region" => dn::region(locale, code, style),
+        "script" => dn::script(locale, code, style),
+        "language" => {
+            let dialect = get_string_field(obj, KEY_DN_LANG_DISPLAY).as_deref() != Some("standard");
+            dn::language(locale, code, style, dialect, substitute)
+        }
+        "currency" => super::currency_data::display_name(locale, code),
+        "calendar" => dn::calendar(locale, code),
+        "dateTimeField" => dn::date_time_field(locale, code, style),
+        _ => None,
     }
 }
 

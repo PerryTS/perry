@@ -66,6 +66,7 @@ fn function_ir(name: &str, params: Vec<Param>, body: Vec<Stmt>) -> String {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         ..Default::default()
     };
     let ir = String::from_utf8(compile_module(&module, opts).expect("module compiles"))
@@ -85,7 +86,7 @@ fn function_ir(name: &str, params: Vec<Param>, body: Vec<Stmt>) -> String {
 /// `const x = <init>; return x;`
 fn const_then_return(init: Expr, ty: Type) -> Vec<Stmt> {
     vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: X,
             name: "x".to_string(),

@@ -10,6 +10,7 @@ fn opts() -> CompileOptions {
         is_entry_module: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
+        unloadable_image: false,
         program_has_worker: false,
         program_has_thread_agents: false,
         app_metadata: AppMetadata::default(),
@@ -121,7 +122,7 @@ fn fixture() -> Module {
         .classes
         .push(class(2, "Registry", vec![], vec![read]));
     module.init.extend([
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 10,
             name: "registry".to_string(),
@@ -136,7 +137,7 @@ fn fixture() -> Module {
                 cap_args_appended: 0,
             }),
         },
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: 0,
             id: 11,
             name: "entity".to_string(),

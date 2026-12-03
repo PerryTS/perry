@@ -61,8 +61,8 @@ fn every_records_section_input_is_link_ordered() {
                 continue;
             }
             let header = section.elf_section_header();
-            let flags = header.sh_flags(endian);
-            if flags & u64::from(object::elf::SHF_LINK_ORDER) != 0 && header.sh_link(endian) != 0 {
+            let flags = header.sh_flags(endian).0;
+            if flags & object::elf::SHF_LINK_ORDER.0 != 0 && header.sh_link(endian) != 0 {
                 ordered += 1;
             } else {
                 untied.push(format!("{} section #{}", path.display(), section.index().0));

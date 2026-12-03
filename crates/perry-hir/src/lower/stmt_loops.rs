@@ -154,7 +154,7 @@ pub(crate) fn lazy_iter_for_stmts(
     ctx.locals
         .push((format!("__iter_next_{next_id}"), next_id, Type::Any));
     vec![
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset,
             id: next_id,
             name: format!("__iter_next_{next_id}"),
@@ -163,7 +163,7 @@ pub(crate) fn lazy_iter_for_stmts(
             init: Some(iterator_next_method_call(iter_id, byte_offset)),
         },
         Stmt::For {
-            init: Some(Box::new(Stmt::Let {
+            init: Some(Box::new(Stmt::Let { lexical: false,
                 byte_offset,
                 id: result_id,
                 name: format!("__result_{}", result_id),
@@ -236,7 +236,7 @@ pub(crate) fn wrap_lazy_for_of_body_close_on_throw(
     mark_iterator_completion_on_abrupt(ctx, &mut body, state_id, None, None, &[], &loop_labels);
     body.insert(
         0,
-        Stmt::Let {
+        Stmt::Let { lexical: false,
             byte_offset: loop_byte_offset,
             id: state_id,
             name: state_name,
@@ -305,7 +305,7 @@ fn iterator_completion_snapshot(
     let id = ctx.fresh_local();
     let name = format!("__forof_incoming_{}", id);
     ctx.locals.push((name.clone(), id, Type::Number));
-    stmts.push(Stmt::Let {
+    stmts.push(Stmt::Let { lexical: false,
         byte_offset: 0, /*HPOS*/
         id,
         name,
@@ -389,7 +389,7 @@ fn mark_iterator_completion_on_abrupt(
                     let id = ctx.fresh_local();
                     let name = format!("__forof_return_{}", id);
                     ctx.locals.push((name.clone(), id, Type::Any));
-                    rewritten.push(Stmt::Let {
+                    rewritten.push(Stmt::Let { lexical: false,
                         byte_offset: 0, /*HPOS*/
                         id,
                         name,
@@ -601,7 +601,7 @@ fn lower_runtime_for_await_iterator(
     let iter_id = ctx.fresh_local();
     ctx.locals
         .push((format!("__iter_{}", iter_id), iter_id, Type::Any));
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: for_of_stmt.span.lo.0,
         id: iter_id,
         name: format!("__iter_{}", iter_id),
@@ -626,7 +626,7 @@ fn lower_runtime_for_await_iterator(
         byte_offset: for_of_stmt.span.lo.0,
     };
     let next_call = Expr::Await(Box::new(raw_next_call), for_of_stmt.span.lo.0);
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: for_of_stmt.span.lo.0,
         id: result_id,
         name: format!("__result_{}", result_id),
@@ -860,7 +860,7 @@ pub(super) fn lower_stmt_for_of_inner(
         let iter_id = ctx.fresh_local();
         ctx.locals
             .push((format!("__iter_{}", iter_id), iter_id, Type::Any));
-        module.init.push(Stmt::Let {
+        module.init.push(Stmt::Let { lexical: false,
             byte_offset: for_of_stmt.span.lo.0,
             id: iter_id,
             name: format!("__iter_{}", iter_id),
@@ -894,7 +894,7 @@ pub(super) fn lower_stmt_for_of_inner(
             raw_next_call
         };
         if needs_await {
-            module.init.push(Stmt::Let {
+            module.init.push(Stmt::Let { lexical: false,
                 byte_offset: for_of_stmt.span.lo.0,
                 id: result_id,
                 name: format!("__result_{}", result_id),
@@ -929,7 +929,7 @@ pub(super) fn lower_stmt_for_of_inner(
         let value_id = ctx.fresh_local();
         ctx.locals
             .push((format!("__gen_value_{value_id}"), value_id, Type::Any));
-        let value_stmt = Stmt::Let {
+        let value_stmt = Stmt::Let { lexical: false,
             byte_offset: for_of_stmt.span.lo.0,
             id: value_id,
             name: format!("__gen_value_{value_id}"),
@@ -949,7 +949,7 @@ pub(super) fn lower_stmt_for_of_inner(
             Some(ast::Pat::Ident(ident)) => {
                 let name = ident.id.sym.to_string();
                 let id = ctx.define_local(name.clone(), Type::Any);
-                body_stmts.push(Stmt::Let {
+                body_stmts.push(Stmt::Let { lexical: false,
                     byte_offset: for_of_stmt.span.lo.0,
                     id,
                     name,
@@ -975,7 +975,7 @@ pub(super) fn lower_stmt_for_of_inner(
             }
             None => {
                 let id = ctx.define_local("__gen_item".to_string(), Type::Any);
-                body_stmts.push(Stmt::Let {
+                body_stmts.push(Stmt::Let { lexical: false,
                     byte_offset: for_of_stmt.span.lo.0,
                     id,
                     name: "__gen_item".to_string(),
@@ -1116,7 +1116,7 @@ pub(super) fn lower_stmt_for_of_inner(
                 "readable_stream_reader".to_string(),
                 "ReadableStreamDefaultReader".to_string(),
             );
-            module.init.push(Stmt::Let {
+            module.init.push(Stmt::Let { lexical: false,
                 byte_offset: for_of_stmt.span.lo.0,
                 id: reader_id,
                 name: format!("__reader_{}", reader_id),
@@ -1149,7 +1149,7 @@ pub(super) fn lower_stmt_for_of_inner(
             let res_id = ctx.fresh_local();
             ctx.locals
                 .push((format!("__res_{}", res_id), res_id, Type::Any));
-            module.init.push(Stmt::Let {
+            module.init.push(Stmt::Let { lexical: false,
                 byte_offset: for_of_stmt.span.lo.0,
                 id: res_id,
                 name: format!("__res_{}", res_id),
@@ -1174,7 +1174,7 @@ pub(super) fn lower_stmt_for_of_inner(
             let item_id = ctx.define_local(item_name.clone(), Type::Any);
 
             let mut body_stmts: Vec<Stmt> = Vec::new();
-            body_stmts.push(Stmt::Let {
+            body_stmts.push(Stmt::Let { lexical: false,
                 byte_offset: for_of_stmt.span.lo.0,
                 id: item_id,
                 name: item_name,
@@ -1524,7 +1524,7 @@ pub(super) fn lower_stmt_for_of_inner(
     let arr_expr = record
         .as_mut()
         .map_or(arr_expr, |r| r.guarded_get_iterator(arr_id));
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: for_of_stmt.span.lo.0,
         id: arr_id,
         name: format!("__arr_{}", arr_id),
@@ -1691,7 +1691,7 @@ pub(super) fn lower_stmt_for_of_inner(
                         } else {
                             item_expr
                         };
-                        vec![Stmt::Let {
+                        vec![Stmt::Let { lexical: false,
                             byte_offset: for_of_stmt.span.lo.0,
                             id,
                             name,
@@ -1734,7 +1734,7 @@ pub(super) fn lower_stmt_for_of_inner(
                                         },
                                     )
                                 };
-                                stmts.push(Stmt::Let {
+                                stmts.push(Stmt::Let { lexical: false,
                                     byte_offset: for_of_stmt.span.lo.0,
                                     id,
                                     name,
@@ -1782,7 +1782,7 @@ pub(super) fn lower_stmt_for_of_inner(
                     }
                     _ => {
                         let (name, id) = var_ids[0].clone();
-                        vec![Stmt::Let {
+                        vec![Stmt::Let { lexical: false,
                             byte_offset: for_of_stmt.span.lo.0,
                             id,
                             name,
@@ -1829,7 +1829,7 @@ pub(super) fn lower_stmt_for_of_inner(
         let mut full_body = Vec::new();
         let mut guarded_stmts = Vec::new();
         if let Some(id) = binding_value {
-            full_body.push(Stmt::Let {
+            full_body.push(Stmt::Let { lexical: false,
                 byte_offset: for_of_stmt.span.lo.0,
                 id,
                 name: format!("__forof_value_{id}"),
@@ -1904,7 +1904,7 @@ pub(super) fn lower_stmt_for_of_inner(
     // optimization — the element-shape versioned clone included — silently
     // declined the `for…of` spelling of a loop it served in indexed form.
     module.init.push(Stmt::For {
-        init: Some(Box::new(Stmt::Let {
+        init: Some(Box::new(Stmt::Let { lexical: false,
             byte_offset: for_of_stmt.span.lo.0,
             id: idx_id,
             name: format!("__idx_{}", idx_id),
@@ -1945,7 +1945,7 @@ pub(crate) fn lower_stmt_for_in(
     // receiver (for-in deletion semantics — see `guard_for_in_body`).
     let obj_expr = lower_expr(ctx, &for_in_stmt.right)?;
     let obj_id = ctx.fresh_local();
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: for_in_stmt.span.lo.0,
         id: obj_id,
         name: format!("__forin_obj_{}", obj_id),
@@ -1966,7 +1966,7 @@ pub(crate) fn lower_stmt_for_in(
     let idx_id = ctx.fresh_local();
 
     // Store keys array reference: let __keys = Object.keys(obj)
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: for_in_stmt.span.lo.0,
         id: keys_id,
         name: format!("__keys_{}", keys_id),
@@ -1981,7 +1981,7 @@ pub(crate) fn lower_stmt_for_in(
     // `& 0x7fffffff` is the identity here; it states the bound as an int
     // in [0, i32::MAX], the shape the integer-local, range and `i < n`
     // loop rules read, like the counter's integer literal (DYNP E18/E19).
-    module.init.push(Stmt::Let {
+    module.init.push(Stmt::Let { lexical: false,
         byte_offset: for_in_stmt.span.lo.0,
         id: len_id,
         name: format!("__n_{}", len_id),
@@ -2022,7 +2022,7 @@ pub(crate) fn lower_stmt_for_in(
     // Create the for loop:
     // for (let __i = 0; __i < __keys.length; __i++) { ... }
     module.init.push(Stmt::For {
-        init: Some(Box::new(Stmt::Let {
+        init: Some(Box::new(Stmt::Let { lexical: false,
             byte_offset: for_in_stmt.span.lo.0,
             id: idx_id,
             name: format!("__idx_{}", idx_id),

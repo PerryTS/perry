@@ -5,6 +5,10 @@ pub(crate) fn ensure_function_prototype_object(func_value: f64) -> *mut ObjectHe
     if !is_callable_function_value(func_value) {
         return std::ptr::null_mut();
     }
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return super::super::host_ordinary_prototype::ensure(func_value);
+    }
     let func_ptr = (func_value.to_bits() & crate::value::POINTER_MASK) as usize;
     let own_prototype = |func_ptr: usize| {
         let value = crate::closure::closure_get_own_dynamic_prop(func_ptr, "prototype")?;

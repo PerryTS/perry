@@ -29,32 +29,17 @@ use super::{emit_root_nanbox_store_for_expr, lower_expr, nanbox_pointer_inline, 
 /// class object itself: the binding read back a word of the class instead of
 /// the class (effect's `class e30 extends Class(...) { static unsupported =
 /// () => new e30() }` came out with no statics and no inherited `ast`).
+///
+/// The owner never holds a shared-mutable capture cell: the HIR's
+/// shared-mutable rewrite does not count the evaluation's own store into its
+/// self-binding as a mutation, so the binding holds the class itself on both
+/// the defining side and in every member that captures it.
 pub(crate) fn store_evaluation_owner(
     ctx: &mut FnCtx<'_>,
     owner: perry_hir::types::LocalId,
     class_box: &str,
     evaluation: &Expr,
 ) -> Result<()> {
-    if matches!(
-        ctx.local_type_hint(&owner),
-        Some(perry_hir::types::Type::Array(_))
-    ) {
-        // Shared-mutable capture rewriting turns a self binding captured by
-        // its own methods into a one-element cell. Initialize the cell's
-        // value; the binding keeps holding the cell. Read the cell through
-        // the ordinary local read, which also follows a boxed or captured
-        // binding.
-        let cell_box = lower_expr(ctx, &Expr::LocalGet(owner))?;
-        let cell_bits = ctx.block().bitcast_double_to_i64(&cell_box);
-        let cell = ctx
-            .block()
-            .and(I64, &cell_bits, crate::nanbox::POINTER_MASK_I64);
-        ctx.block().call_void(
-            "js_array_set_f64",
-            &[(I64, &cell), (I32, "0"), (DOUBLE, class_box)],
-        );
-        return Ok(());
-    }
     super::bind_lowered_value_to_local(ctx, owner, class_box, evaluation)
 }
 

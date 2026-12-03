@@ -10,7 +10,7 @@ const RESULT: u32 = 2;
 const LIAR: u32 = 3;
 
 fn proven_flag() -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id: FLAG,
         name: "flag".to_string(),
@@ -21,7 +21,7 @@ fn proven_flag() -> Stmt {
 }
 
 fn result(expr: Expr, ty: Type) -> Stmt {
-    Stmt::Let {
+    Stmt::Let { lexical: false,
         byte_offset: 0,
         id: RESULT,
         name: "result".to_string(),
@@ -97,7 +97,7 @@ fn proven_boolean_compare_rejects_declared_only_nested_add() {
         "bool_relational_declared_only_add",
         vec![
             proven_flag(),
-            Stmt::Let {
+            Stmt::Let { lexical: false,
                 byte_offset: 0,
                 id: LIAR,
                 name: "liar".to_string(),

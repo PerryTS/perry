@@ -151,6 +151,17 @@ impl Model {
                     self.cur_range = saved;
                 }
             }
+            Cons::StackOverride { dst } => {
+                for &t in toks {
+                    let k = &self.toks[t as usize];
+                    if !matches!(k, TokKind::BuiltinFn(Native::Member { identity: "Error.prepareStackTrace", .. }))
+                        && (t == TOP || self.is_marker(t) || builtins::accessor_callable(self, t)
+                            || matches!(k, TokKind::Proxy(_)))
+                    {
+                        self.add_tok(dst, t);
+                    }
+                }
+            }
             Cons::ProtoObjects { dst } => {
                 for &t in toks {
                     self.add_tok(dst, t);

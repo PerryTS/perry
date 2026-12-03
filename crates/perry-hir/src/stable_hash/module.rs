@@ -7,9 +7,25 @@ use crate::ir::*;
 
 // --- Module ----------------------------------------------------------------
 
+impl SH for NativeModuleFacts {
+    fn hash<H: StableHasher>(&self, h: &mut H) {
+        self.original_syntax_flags.hash(h);
+        self.flags.hash(h);
+        self.requests.hash(h);
+        self.exports.hash(h);
+        self.dynamic.hash(h);
+    }
+}
+
 impl SH for Module {
     fn hash<H: StableHasher>(&self, h: &mut H) {
         let Module {
+            native_class_image,
+            native_module_facts,
+            browser_code_type,
+            native_script_completion_local,
+            native_function_sources,
+            native_function_kinds,
             name,
             class_family_syntax,
             imports,
@@ -53,6 +69,24 @@ impl SH for Module {
             requested_modules,
             locally_redeclared_imports,
         } = self;
+        native_class_image.hash(h);
+        native_module_facts.hash(h);
+        browser_code_type.map(|kind| kind as u32).hash(h);
+        native_script_completion_local.hash(h);
+        let mut native_sources: Vec<_> = native_function_sources.iter().collect();
+        native_sources.sort_unstable_by_key(|(id, _)| **id);
+        let mut native_kinds: Vec<_> = native_function_kinds.iter().collect();
+        native_kinds.sort_unstable_by_key(|(id, _)| **id);
+        native_kinds.len().hash(h);
+        for (id, kind) in native_kinds {
+            id.hash(h);
+            kind.hash(h);
+        }
+        native_sources.len().hash(h);
+        for (id, source) in native_sources {
+            id.hash(h);
+            source.hash(h);
+        }
         name.hash(h);
         match class_family_syntax {
             None => tag(h, 0),
@@ -286,6 +320,40 @@ impl SH for Export {
                 name.hash(h);
             }
         }
+    }
+}
+
+impl SH for FunctionSourceLocation {
+    fn hash<H: StableHasher>(&self, h: &mut H) {
+        self.start.hash(h);
+        self.end.hash(h);
+        self.line.hash(h);
+        self.column.hash(h);
+        self.character_position.hash(h);
+    }
+}
+impl SH for NativeFunctionSource {
+    fn hash<H: StableHasher>(&self, h: &mut H) {
+        self.module.hash(h);
+        self.location.hash(h);
+        self.kind.hash(h);
+        self.derivations.hash(h);
+    }
+}
+impl SH for NativeFunctionDerivation {
+    fn hash<H: StableHasher>(&self, h: &mut H) {
+        let kind: u8 = match self.transform {
+            NativeFunctionTransform::Async => 0,
+            NativeFunctionTransform::Generator => 1,
+            NativeFunctionTransform::SplitRegion => 2,
+            NativeFunctionTransform::Monomorph => 3,
+            NativeFunctionTransform::CrossModule => 4,
+        };
+        kind.hash(h);
+        self.parent_module.hash(h);
+        self.parent.hash(h);
+        self.child_module.hash(h);
+        self.child.hash(h);
     }
 }
 

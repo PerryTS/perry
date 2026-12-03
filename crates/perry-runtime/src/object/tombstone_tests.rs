@@ -8,19 +8,6 @@
 
 use super::super::{js_object_alloc, js_object_get_field_by_name, js_object_set_field_by_name};
 
-/// Restores the per-thread tombstone-flag override on scope exit (panic
-/// included) so a failing test cannot leak flag-on deletes into unrelated
-/// tests on the same thread.
-fn scopeguard_tombstone_flag() -> impl Drop {
-    struct Restore;
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            crate::object::delete_rest::test_set_tombstone_deletes(None);
-        }
-    }
-    Restore
-}
-
 fn key(name: &str) -> *const crate::StringHeader {
     crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32)
 }
@@ -376,13 +363,11 @@ fn an_old_receiver_keeps_its_overflow_across_a_minor() {
     }
 }
 
-/// Flag-off compaction mutates an owned keys array in place. Its post-delete
-/// count can equal a historical prefix count from growth, but the shifted key
-/// order makes that old ShapeId semantically stale (#9064 differential pin).
+/// A middle delete of a 100-key receiver leaves a key count equal to a
+/// historical prefix count from growth, but never that prefix's ShapeId
+/// (#9064 differential pin).
 #[test]
-fn tombstone_off_compaction_does_not_reuse_growth_prefix_shape() {
-    super::delete_rest::test_set_tombstone_deletes(Some(false));
-    let _restore = scopeguard_tombstone_flag();
+fn a_middle_delete_does_not_reuse_growth_prefix_shape() {
     let _global = crate::gc::global_side_table_test_lock();
     unsafe {
         let obj = js_object_alloc(0, 0);
@@ -416,8 +401,6 @@ fn tombstone_off_compaction_does_not_reuse_growth_prefix_shape() {
 /// must still transition, and a non-configurable key must still refuse.
 #[test]
 fn delete_with_descriptors_transitions_and_still_refuses_non_configurable() {
-    super::delete_rest::test_set_tombstone_deletes(Some(true));
-    let _restore = scopeguard_tombstone_flag();
     let _global = crate::gc::global_side_table_test_lock();
     unsafe {
         let obj = js_object_alloc(0, 0);
