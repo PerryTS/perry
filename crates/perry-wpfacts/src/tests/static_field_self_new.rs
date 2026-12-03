@@ -20,8 +20,11 @@ fn static_arrow_forwards_the_captures(src: &str) {
         .iter()
         .find(|c| c.name.starts_with('Y'))
         .expect("Y is lowered");
-    let Some(perry_hir::Expr::Closure { captures, .. }) =
-        y.static_fields.iter().find(|f| f.name == "mk").and_then(|f| f.init.as_ref())
+    let Some(perry_hir::Expr::Closure { captures, .. }) = y
+        .static_fields
+        .iter()
+        .find(|f| f.name == "mk")
+        .and_then(|f| f.init.as_ref())
     else {
         panic!("mk is a static arrow: {:#?}", y.static_fields);
     };
