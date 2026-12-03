@@ -1617,5 +1617,8 @@ for (const name of ["phone", "email", "count", "box", "pin"]) {
 #[path = "array_iterator_tests.rs"]
 mod array_iterator;
 
+#[path = "method_dispatch_tests.rs"]
+mod method_dispatch;
+
 #[path = "web_layout_tests.rs"]
 mod web_layout;

@@ -112,35 +112,20 @@ impl<'a> FuncEmitCtx<'a> {
                         return true;
                     }
 
-                    // Fallback: class/UI method dispatch via mem_call with stack-based buffer.
-                    {
-                        let method_name = property.as_str();
-                        let global_receiver = matches!(object.as_ref(), Expr::GlobalGet(id)
-                            if !self.emitter.global_map.contains_key(id));
-                        if global_receiver {
-                            // The host global is independent of its mutable globalThis property.
-                            self.emit_frame_begin(func, 0);
-                            self.emit_memcall(func, "global_receiver", 0);
-                            func.instruction(&Instruction::LocalSet(self.temp_store_local));
-                        }
-                        self.emit_frame_begin(func, (args.len() + 1) as u32);
-                        if global_receiver {
-                            self.emit_slot_addr(func, 0);
-                            func.instruction(&Instruction::LocalGet(self.temp_store_local));
-                            func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
-                                offset: 0,
-                                align: 3,
-                                memory_index: 0,
-                            }));
-                        } else {
-                            self.emit_store_arg(func, 0, object);
-                        }
-                        for (i, arg) in args.iter().enumerate() {
-                            self.emit_store_arg(func, (i + 1) as u32, arg);
-                        }
-                        self.emit_memcall(func, method_name, (args.len() + 1) as u32);
-                        return true;
-                    }
+                    // Two-step ES method call: look up `object[property]` via `method_get`
+                    // before evaluating `args`, keeping user method names out of the
+                    // bridge opcode namespace.
+                    self.emit_method_dispatch(func, object, &Expr::String(property.clone()), args);
+                    return true;
+                }
+
+                // Computed method call (`obj[key](args)`): evaluate receiver and key,
+                // look up the method with `this = obj` before evaluating `args`.
+                if let Expr::IndexGet { object, index, .. }
+                | Expr::RegionOut { object, index, .. } = callee.as_ref()
+                {
+                    self.emit_method_dispatch(func, object, index, args);
+                    return true;
                 }
 
                 // Built-in timer globals (setTimeout/setInterval/clearTimeout/
@@ -373,7 +358,10 @@ impl<'a> FuncEmitCtx<'a> {
                         Expr::String(property.clone()),
                         Some(property.as_str()),
                     )),
-                    Expr::IndexGet { object, index, .. } => Some((object, (**index).clone(), None)),
+                    Expr::IndexGet { object, index, .. }
+                    | Expr::RegionOut { object, index, .. } => {
+                        Some((object, (**index).clone(), None))
+                    }
                     _ => None,
                 };
                 if let Some((object, name, property)) = member {
@@ -389,26 +377,10 @@ impl<'a> FuncEmitCtx<'a> {
                         self.emit_memcall(func, "console_call_spread", 2);
                         return true;
                     }
-                    if unresolved_global {
-                        self.emit_frame_begin(func, 0);
-                        self.emit_memcall(func, "global_receiver", 0);
-                        func.instruction(&Instruction::LocalSet(self.temp_store_local));
-                    }
-                    self.emit_frame_begin(func, 3);
-                    if unresolved_global {
-                        self.emit_slot_addr(func, 0);
-                        func.instruction(&Instruction::LocalGet(self.temp_store_local));
-                        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
-                            offset: 0,
-                            align: 3,
-                            memory_index: 0,
-                        }));
-                    } else {
-                        self.emit_store_arg(func, 0, object);
-                    }
-                    self.emit_store_arg(func, 1, &name);
-                    self.emit_store_arg(func, 2, &list);
-                    self.emit_memcall(func, "method_call_spread", 3);
+                    self.emit_frame_begin(func, 2);
+                    self.emit_method_get_into_slot0(func, object, &name);
+                    self.emit_store_arg(func, 1, &list);
+                    self.emit_memcall(func, "method_invoke_spread", 2);
                 } else {
                     self.emit_frame_begin(func, 2);
                     self.emit_store_arg(func, 0, callee);
@@ -420,5 +392,46 @@ impl<'a> FuncEmitCtx<'a> {
             _ => return false,
         }
         true
+    }
+
+    /// Look up `object[key]` via `method_get` and store the returned method-ref handle
+    /// into slot 0 of the caller's already-open invocation frame.
+    fn emit_method_get_into_slot0(&mut self, func: &mut Function, object: &Expr, key: &Expr) {
+        let global_receiver = matches!(
+            object,
+            Expr::GlobalGet(id) if !self.emitter.global_map.contains_key(id)
+        );
+        self.emit_frame_begin(func, 2);
+        if global_receiver {
+            // The host global is independent of its mutable globalThis property.
+            self.emit_store_arg(func, 0, &Expr::GlobalThisExpr);
+        } else {
+            self.emit_store_arg(func, 0, object);
+        }
+        self.emit_store_arg(func, 1, key);
+        self.emit_memcall(func, "method_get", 2);
+        func.instruction(&Instruction::LocalSet(self.temp_store_local));
+        self.emit_slot_addr(func, 0);
+        func.instruction(&Instruction::LocalGet(self.temp_store_local));
+        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
+            offset: 0,
+            align: 3,
+            memory_index: 0,
+        }));
+    }
+
+    fn emit_method_dispatch(
+        &mut self,
+        func: &mut Function,
+        object: &Expr,
+        key: &Expr,
+        args: &[Expr],
+    ) {
+        self.emit_frame_begin(func, (args.len() + 1) as u32);
+        self.emit_method_get_into_slot0(func, object, key);
+        for (i, arg) in args.iter().enumerate() {
+            self.emit_store_arg(func, (i + 1) as u32, arg);
+        }
+        self.emit_memcall(func, "method_invoke", (args.len() + 1) as u32);
     }
 }
