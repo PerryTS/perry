@@ -265,15 +265,17 @@ pub extern "C" fn js_worker_threads_channels_process_pending() -> i32 {
         }) else {
             continue;
         };
-        if let Some(ids) = async_ids {
-            perry_runtime::async_hook_slots::destroy(ids.async_id);
-        }
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
         let target = scope.root_nanbox_f64(f64::from_bits(target_bits));
         let event_cbs = event_cbs
             .into_iter()
             .map(|listener| scope.root_nanbox_f64(f64::from_bits(listener.callback_bits)))
             .collect::<Vec<_>>();
+        // A destroy hook runs JavaScript, which can collect: the port and its
+        // listeners, `once` ones already out of the port table, are rooted first.
+        if let Some(ids) = async_ids {
+            perry_runtime::async_hook_slots::destroy(ids.async_id);
+        }
         let close_name = scope.root_nanbox_f64(perry_runtime::value::js_nanbox_string(
             perry_runtime::string::js_string_from_bytes(b"close".as_ptr(), 5) as i64,
         ));
