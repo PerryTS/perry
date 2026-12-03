@@ -397,6 +397,7 @@ pub enum TokKind {
 impl TokKind {
     /// The [`TokKind::NativeProto`] of native `name`.
     pub(crate) fn native_proto(name: &str) -> TokKind {
+        let name = crate::builtins::canonical_native_proto(name);
         TokKind::NativeProto(name.to_string(), crate::builtins::ns_by_name(name))
     }
 }
