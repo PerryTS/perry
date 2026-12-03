@@ -223,3 +223,45 @@ fn observed_base64_dimensions_keep_every_incomparable_pair() {
         actual.len()
     );
 }
+
+#[test]
+fn fallback_tag_join_settles_without_growing_the_atom_table() {
+    let mut m = Model::default();
+    m.finite_fallback = true;
+    let tag = m.atom("[object Object]");
+    let suffix = m.atom("x");
+    let left = model_node(&mut m, vec![tag], prim::STR | prim::UNDEF);
+    let right = model_node(&mut m, vec![suffix], prim::STR);
+    let atoms = m.atoms.len();
+    let (first, _) = m.plus_strs(left, right);
+    assert!(m.join_strs(left, first));
+    let (next, _) = m.plus_strs(left, right);
+    assert!(!m.join_strs(left, next));
+    assert!(m.strs_can_spell(next, "prototype"));
+    assert_eq!(m.atoms.len(), atoms);
+}
+
+#[test]
+fn fallback_doubling_and_substring_never_materialize_prefixes() {
+    use crate::model::Iv;
+    let mut m = Model::default();
+    m.finite_fallback = true;
+    let a = m.atom("a");
+    let mut recv = model_node(&mut m, vec![a], prim::STR);
+    let atoms = m.atoms.len();
+    for _ in 0..32 {
+        let (s, _) = m.plus_strs(recv, recv);
+        recv = model_node(&mut m, vec![], prim::STR);
+        m.nodes[recv as usize].strs = s;
+    }
+    let start = m.node_l("start");
+    let end = m.node_l("end");
+    let dst = m.node_l("substring-result");
+    for (n, hi) in [(start, 0), (end, 1_i64 << 32)] {
+        m.nodes[n as usize].prim = prim::NUM;
+        m.nodes[n as usize].range = Iv::int(0, hi);
+    }
+    m.str_substring(dst, recv, start, end);
+    assert_eq!(m.nodes[dst as usize].strs, STRS_ALL);
+    assert_eq!(m.atoms.len(), atoms);
+}

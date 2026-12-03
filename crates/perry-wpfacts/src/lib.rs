@@ -213,11 +213,13 @@ pub struct FactsConfig {
     pub budget_secs: Option<u64>,
     /// Per-constraint-kind time profile in the report.
     pub profile: bool,
-    /// Bound on points-to entries (work/memory); past it, no facts.
+    /// Bound on points-to entries (and nodes = entries / 8) of the precise
+    /// solve; past it the finite fallback solves the program instead.
     pub max_pts: Option<u64>,
     /// Deterministic solve-work bound (token propagations along edges and
-    /// into constraints); past it, no facts. Unlike the wall budget it
-    /// gives the same answer on every machine.
+    /// into constraints); past it the finite fallback solves the program
+    /// instead. Unlike the wall budget it gives the same answer on every
+    /// machine.
     pub max_work: Option<u64>,
     /// The driver knows the program can run interpreted code (a deferred
     /// `new Function`/`eval` site or `node:vm`). Not a kill (decision 150):
@@ -528,6 +530,7 @@ fn generate<'a>(
     view: Option<&'a decl_units::UnitView>,
     act: Option<model::Act>,
     hold: Hold,
+    finite_fallback: bool,
     t0: std::time::Instant,
 ) -> (r#gen::Gen<'a>, f64, std::time::Instant) {
     let loud = act.as_ref().is_none_or(|a| a.fixed || a.inert);
@@ -539,6 +542,7 @@ fn generate<'a>(
         cfg.relations && loud,
         cfg.explain && loud,
         birth_census,
+        finite_fallback,
     );
     // DECISIONS 225: a body is walked once its function can run.
     g.m.act = act;
@@ -625,7 +629,7 @@ fn generate<'a>(
     g.m.literal_strings_sabotage = cfg.sabotage.as_deref() == Some("litstr");
     booleans::configure(&mut g.m, cfg.sabotage.as_deref());
     g.m.rest_lane_sabotage = cfg.sabotage.as_deref() == Some("restlane");
-    g.m.exact_rules = !cfg.no_exact_rules;
+    g.m.exact_rules = !cfg.no_exact_rules && !finite_fallback;
     g.m.exact_rule_sabotage = cfg.sabotage.as_deref() == Some("exactrule");
     g.m.zero_sign =
         !cfg.no_zero_sign && !cfg.no_int_ranges && !cfg.unit && demand::at_rest_demand();
@@ -672,10 +676,11 @@ fn generate<'a>(
     }
     g.m.unit_mode = cfg.unit;
     g.m.family_reach.on = !cfg.unit && family_reach::enabled();
-    g.m.max_pts = cfg.max_pts.unwrap_or(0);
-    g.m.max_work = cfg.max_work.unwrap_or(0);
-    g.m.widen = !cfg.unit;
-    g.m.max_nodes = cfg.max_pts.map(|p| (p / 8) as usize).unwrap_or(0);
+    // The fallback is finite by construction: no size bound selects anything
+    // past it (DESIGN, WIDEN24).
+    g.m.max_pts = if finite_fallback { 0 } else { cfg.max_pts.unwrap_or(0) };
+    g.m.max_work = if finite_fallback { 0 } else { cfg.max_work.unwrap_or(0) };
+    g.m.max_nodes = if finite_fallback { 0 } else { cfg.max_pts.map(|p| (p / 8) as usize).unwrap_or(0) };
     g.m.interp_free = cfg.dynamic_code.is_none()
         && !cfg.dynamic_code_reach.globals
         && cfg.dynamic_code_reach.lexical_modules.is_empty()
@@ -741,8 +746,8 @@ fn generate<'a>(
         g.m.rel(|| format!("readsite {m0} {o} {k} {r} {c}"));
     }
     g.m.prof_mark(crate::model::NO_NODE, "generation");
-    if !loud {
-        // The activation pass: one body for every call of each function,
+    if !loud && !finite_fallback {
+        // The precise activation pass: one body for every call of each function,
         // the sound coarser analysis, enough to say which bodies can run.
         for f in g.m.funcs.iter_mut() {
             f.no_summary = true;
@@ -816,6 +821,7 @@ fn generate<'a>(
 /// The detector is the activation-identity measurement: the one pass's active
 /// count and key digest equal the facts' own pass over the final HIR.
 pub struct Activation {
+    finite_fallback: bool,
     act: Option<model::Act>,
     /// The module paths the pass's keys index (sorted).
     modules: Vec<String>,
@@ -865,7 +871,10 @@ pub fn activation(modules: &[(String, &Module)], cfg: &FactsConfig) -> Activatio
     let _host = host::table::install(cfg.host);
     let mut sorted: Vec<(&str, &Module)> = modules.iter().map(|(p, m)| (p.as_str(), *m)).collect();
     sorted.sort_by(|a, b| a.0.cmp(b.0));
-    let (act, live) = match activation_pass(&sorted, cfg, std::time::Instant::now()) {
+    let t0 = std::time::Instant::now();
+    let mut finite_fallback = false;
+    let result = activation_pass(&sorted, cfg, t0, &mut finite_fallback);
+    let (act, live) = match result {
         Some((a, seen)) => (
             Some(a),
             Some(
@@ -877,6 +886,7 @@ pub fn activation(modules: &[(String, &Module)], cfg: &FactsConfig) -> Activatio
         None => (None, None),
     };
     Activation {
+        finite_fallback,
         act,
         modules: sorted.iter().map(|(p, _)| (*p).to_owned()).collect(),
         live,
@@ -887,6 +897,7 @@ fn activation_pass<'a>(
     sorted: &[(&'a str, &'a Module)],
     cfg: &FactsConfig,
     t0: std::time::Instant,
+    finite_fallback: &mut bool,
 ) -> Option<(model::Act, crate::pts::FxHashSet<(u32, String)>)> {
     let sabotage = cfg
         .sabotage
@@ -897,7 +908,7 @@ fn activation_pass<'a>(
         sabotage,
         ..Default::default()
     };
-    let (mut g, _, _) = generate(sorted, cfg, None, None, Some(act), Hold::Midway, t0);
+    let (mut g, _, _) = generate(sorted, cfg, None, None, Some(act), Hold::Midway, *finite_fallback, t0);
     crate::diagnostics::keysnap_plan(&mut g);
     g.m.solve();
     while !g.m.aborted && g.walk_activated() {
@@ -936,6 +947,11 @@ fn activation_pass<'a>(
             );
         }
     }
+    if g.m.work_exceeded() {
+        drop(g);
+        *finite_fallback = true;
+        return activation_pass(sorted, cfg, t0, finite_fallback);
+    }
     if g.m.aborted {
         return None;
     }
@@ -965,55 +981,64 @@ fn compute_act<'a>(
     // DECISIONS 225 (the whole program): the facts are over the bodies that
     // can run. Per unit every body runs (its published functions are called
     // by units it cannot see).
-    let act = match gate {
+    let new_act = || Some(model::Act {
+        inert: true,
+        sabotage: cfg.sabotage.as_deref()
+            .and_then(|s| s.strip_prefix("activation:"))
+            .map(str::to_string),
+        ..Default::default()
+    });
+    let mut finite_fallback = gate.as_ref().and_then(Option::as_ref)
+        .is_some_and(|given| given.finite_fallback);
+    let whole = gate.is_some();
+    let mut act = match gate {
         None => None,
         Some(Some(given)) => given.over(&sorted),
-        // D2 (owner 11-24, PROF C1 A): the final solve decides the set.
-        Some(None) => Some(model::Act {
-            inert: true,
-            sabotage: cfg
-                .sabotage
-                .as_deref()
-                .and_then(|s| s.strip_prefix("activation:"))
-                .map(str::to_string),
-            ..Default::default()
-        }),
+        Some(None) => new_act(),
     };
-    let activation = act.as_ref().map(|a| a.on.len());
-    let again = act.clone();
-    let (mut g, mut gen_ms, mut t1) = generate(&sorted, cfg, published, view, act, Hold::Once, t0);
-    crate::diagnostics::keysnap_plan(&mut g);
-    let activation = activation.map(|n| format!("active={n} functions={}", g.m.funcs.len()));
-    // The whole program: a hold met in generation or the solve restarts the
-    // analysis with the realm held from the seed (`Model::restart_on_hold`).
-    // Provenance runs (they trace the first hold) keep the one analysis.
-    g.m.solve();
-    if g.m.hold_restart {
-        let why = g.m.hold_why.take();
-        drop(g);
-        let t2 = std::time::Instant::now();
-        let (g2, _, t3) = generate(&sorted, cfg, published, view, again, Hold::Seeded(why), t2);
-        g = g2;
-        gen_ms += t3.duration_since(t2).as_secs_f64() * 1000.0;
-        t1 = t3;
+    let (mut g, gen_ms, t1, activation, checks, first_solve_ms, checks_ms) = loop {
+        let activation = act.as_ref().map(|a| a.on.len());
+        let again = act.clone();
+        let (mut g, mut gen_ms, mut t1) = generate(&sorted, cfg, published, view, act.take(), Hold::Once, finite_fallback, t0);
         crate::diagnostics::keysnap_plan(&mut g);
+        let activation = activation.map(|n| format!("active={n} functions={}", g.m.funcs.len()));
+        // The whole program: a hold met in generation or the solve restarts the
+        // analysis with the realm held from the seed (`Model::restart_on_hold`).
+        // Provenance runs (they trace the first hold) keep the one analysis.
         g.m.solve();
-    }
-    let first_solve_ms = t1.elapsed().as_secs_f64() * 1000.0;
-    // Past the bound the unit claims nothing (sound): its contracts are
-    // neither checked nor published (113-CWL3).
-    let mut checks = 0u64;
-    while cfg.unit && !g.m.aborted && {
-        checks += 1;
-        // DECISIONS 171: a cell its solve came to consume is seeded first.
-        let woke = g.wake_cells();
-        // What the check added is solved before its results are read
-        // again, whether or not the check counted it as a change.
-        g.contract_check() | woke | g.m.unsolved()
-    } {
-        g.m.solve();
-    }
-    let checks_ms = t1.elapsed().as_secs_f64() * 1000.0 - first_solve_ms;
+        if g.m.hold_restart && !g.m.work_exceeded() {
+            let why = g.m.hold_why.take();
+            drop(g);
+            let t2 = std::time::Instant::now();
+            let (g2, _, t3) = generate(&sorted, cfg, published, view, again, Hold::Seeded(why), finite_fallback, t2);
+            g = g2;
+            gen_ms += t3.duration_since(t2).as_secs_f64() * 1000.0;
+            t1 = t3;
+            crate::diagnostics::keysnap_plan(&mut g);
+            g.m.solve();
+        }
+        let first_solve_ms = t1.elapsed().as_secs_f64() * 1000.0;
+        // A unit must finish checking its contracts in the selected domain.
+        let mut checks = 0u64;
+        while cfg.unit && !g.m.aborted && {
+            checks += 1;
+            // DECISIONS 171: a cell its solve came to consume is seeded first.
+            let woke = g.wake_cells();
+            // What the check added is solved before its results are read
+            // again, whether or not the check counted it as a change.
+            g.contract_check() | woke | g.m.unsolved()
+        } {
+            g.m.solve();
+        }
+        let checks_ms = t1.elapsed().as_secs_f64() * 1000.0 - first_solve_ms;
+        if !g.m.work_exceeded() {
+            break (g, gen_ms, t1, activation, checks, first_solve_ms, checks_ms);
+        }
+        // Regenerate every slot and every pending notification. Activation
+        // is recomputed from roots, even if an earlier pass fixed its set.
+        finite_fallback = true;
+        act = if whole { new_act() } else { None };
+    };
     // D2: the set at the fixpoint is final: the walked bodies outside it
     // were inert.
     let mut activation = activation;

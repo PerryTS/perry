@@ -1031,6 +1031,13 @@ impl Model {
         } else {
             call
         };
+        // Finite fallback: a birth context is a program call or `BORN`
+        // (`fallback_origin`), whichever call (a forwarded Proxy construct,
+        // a made call) the birth happened under.
+        let call = match call {
+            _ if self.finite_fallback && (call as usize) < self.calls.len() => self.fallback_origin(call),
+            _ => call,
+        };
         let k = TokKind::Obj(tm, call);
         if let Some(&t) = self.tok_index.get(&k) {
             return t;
