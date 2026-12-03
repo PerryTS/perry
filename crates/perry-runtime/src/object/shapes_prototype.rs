@@ -137,16 +137,6 @@ fn bits_minor_collectible(bits: u64) -> bool {
         && crate::gc::young_log::addr_is_minor_collectible(value.as_pointer::<u8>() as usize)
 }
 
-/// [`bits_minor_collectible`] for a chain node's word: its prototype, or a key
-/// of its desc, a string atom or a symbol.
-#[inline]
-fn chain_node_word_minor_collectible(bits: u64) -> bool {
-    let value = crate::value::JSValue::from_bits(bits);
-    bits_minor_collectible(bits)
-        || (value.is_string()
-            && crate::gc::young_log::addr_is_minor_collectible(value.as_string_ptr() as usize))
-}
-
 impl ProtoWords {
     /// This is the agent slab's: publish its directory.
     pub(super) fn make_agent(&mut self) {
@@ -394,8 +384,9 @@ pub(crate) fn scan_shape_prototype_words_mut(visitor: &mut crate::gc::RuntimeRoo
         }
         words.young = young;
         unsafe {
+            // A node word is its prototype or a desc key: a string atom or a symbol.
             crate::object::layout_probe::chain_glue::for_each_node_word(|slot| {
-                if chain_node_word_minor_collectible(*slot) {
+                if crate::gc::young_log::bits_are_minor_collectible(*slot) {
                     visitor.visit_nanbox_u64_slot(&mut *slot);
                 }
             });
