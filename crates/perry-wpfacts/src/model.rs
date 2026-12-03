@@ -2512,6 +2512,9 @@ pub struct Model {
     pub chain_done: crate::pts::FxHashSet<(NodeId, Tok, Key, ChainAct)>,
     /// (value node, `ProtoNode`) pairs a `ProtoGiven` watches.
     pub given_proto: crate::pts::FxHashSet<(NodeId, NodeId)>,
+    /// `proto_objects`: the filtered node of each given node, one per
+    /// `given` (a prototype change re-run per receiver token reuses it).
+    pub proto_objects_of: FxHashMap<NodeId, NodeId>,
     pub implicit_done: crate::pts::FxHashMap<(Tok, Protocol), NodeId>,
     /// Rule R2: the inspect depth limit a console call with default options
     /// may run under (0: the default, 2). The runtime's limit holds for the
