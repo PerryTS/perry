@@ -125,6 +125,44 @@ inAsync();
     );
 }
 
+// A function expression's `prototype` is an own non-enumerable, non-configurable,
+// writable data property before it is ever read, including when the closure is made
+// non-extensible before its first read. Expected output is Node's.
+#[test]
+fn a_function_expression_prototype_is_own_before_first_read() {
+    assert_eq!(
+        run_web_source(
+            r#"
+const E: any = function () {};
+const hasBefore = Object.hasOwn(E, "prototype");
+const ownPropBefore = E.hasOwnProperty("prototype");
+const namesBefore = Object.getOwnPropertyNames(E).includes("prototype");
+const keysBefore = Reflect.ownKeys(E).includes("prototype");
+const descBefore: any = Object.getOwnPropertyDescriptor(E, "prototype");
+const refDescBefore: any = Reflect.getOwnPropertyDescriptor(E, "prototype");
+console.log(
+  hasBefore, ownPropBefore, namesBefore, keysBefore,
+  descBefore !== undefined, descBefore?.writable, descBefore?.enumerable, descBefore?.configurable,
+  descBefore?.value === E.prototype, refDescBefore?.value === E.prototype,
+  Reflect.defineProperty(E, "prototype", { configurable: true })
+);
+const N: any = function () {};
+Reflect.preventExtensions(N);
+const p1 = N.prototype;
+p1.tag = 1;
+const inst: any = new N();
+console.log(p1 === N.prototype, inst.tag, Object.getPrototypeOf(inst) === p1, Object.getPrototypeOf(inst) === N.prototype);
+const R: any = function (this: any, x: number) { this.x = x; };
+Reflect.preventExtensions(R);
+R.prototype.get = function (this: any) { return this.x; };
+const r: any = new R(7);
+console.log(r.get(), Object.getPrototypeOf(r) === R.prototype, Object.hasOwn(R, "prototype"));
+"#
+        ),
+        "true true true true true true false false true true false\ntrue 1 true true\n7 true true"
+    );
+}
+
 // Any object is a constructor's prototype, a function included; a primitive is not.
 // Expected output is Node's.
 #[test]

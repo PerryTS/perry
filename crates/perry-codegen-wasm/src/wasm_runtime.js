@@ -1711,28 +1711,12 @@ class __FnInfo {
 // the receiver of a method call through `closure_this` on entry.
 class __PerryReceiverClosure extends __PerryClosure {}
 let __closureReceiver;
-// The same two, for a function expression `new` may call. Its `prototype` object is made
-// when it is first read, so a closure never constructed pays nothing for it.
-class __PerryConstructorClosure extends __PerryClosure {}
-class __PerryReceiverConstructorClosure extends __PerryReceiverClosure {}
+// A constructible closure's own `prototype` object (`prototype.constructor` links back).
 function __makePrototype(fn) {
   const prototype = {};
   Object.defineProperty(prototype, 'constructor', { value: fn, writable: true, configurable: true });
-  Reflect.defineProperty(fn, 'prototype', { value: prototype, writable: true });
+  Object.defineProperty(fn, 'prototype', { value: prototype, writable: true });
   return prototype;
-}
-for (const { prototype } of [__PerryConstructorClosure, __PerryReceiverConstructorClosure]) {
-  Object.defineProperty(prototype, 'prototype', {
-    get() {
-      let fn = this;
-      while (fn !== null && !__isPerryClosure(fn)) fn = Object.getPrototypeOf(fn);
-      return fn === null ? undefined : __makePrototype(fn);
-    },
-    set(value) {
-      const own = __isPerryClosure(this);
-      Reflect.defineProperty(this, 'prototype', { value, writable: true, enumerable: !own, configurable: !own });
-    },
-  });
 }
 // One value per function declaration, keyed by its table index (`function_value`).
 const __functionValues = new Map();
@@ -1770,7 +1754,6 @@ function __withKindProto(fn, kind) {
 // A closure's host prototype is its class's; the program sees its kind's.
 function __programPrototype(obj, proto) {
   return proto === __PerryClosure.prototype || proto === __PerryReceiverClosure.prototype
-    || proto === __PerryConstructorClosure.prototype || proto === __PerryReceiverConstructorClosure.prototype
     ? __fnKindProtos[__PerryClosure.protoKindOf(obj)]
     : proto;
 }
@@ -2811,14 +2794,11 @@ const __memDispatch = {
   fn_info: (name, length, protoKind, constructible, receivesThis) =>
     new __FnInfo(name, length, protoKind, 0, constructible === true || constructible === 1, receivesThis === true || receivesThis === 1),
   closure_new: (funcIdx, captureCount, receivesThis, info) => {
-    if (info?.constructible ?? true) {
-      return receivesThis
-        ? new __PerryReceiverConstructorClosure(funcIdx, captureCount, info)
-        : new __PerryConstructorClosure(funcIdx, captureCount, info);
-    }
-    return receivesThis
+    const fn = receivesThis
       ? new __PerryReceiverClosure(funcIdx, captureCount, info)
       : new __PerryClosure(funcIdx, captureCount, info);
+    if (info?.constructible ?? true) __makePrototype(fn);
+    return fn;
   },
   // A class constructor's `__FnInfo`, registered with the class's methods and the same
   // arguments, kept on the class's template (see __classCtor).
@@ -2835,7 +2815,7 @@ const __memDispatch = {
       fn = __memDispatch.closure_new(funcIdx, 0, info?.receivesThis, info);
       Object.defineProperty(fn, 'length', { value: info?.length ?? 0, configurable: true });
       Object.defineProperty(fn, 'name', { value: info?.name ?? '', configurable: true });
-      __makePrototype(fn);
+      if (!__hasOwn(fn, 'prototype')) __makePrototype(fn);
       __functionValues.set(funcIdx, fn);
     }
     return fn;
