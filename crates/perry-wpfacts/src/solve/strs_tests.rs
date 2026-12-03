@@ -265,3 +265,20 @@ fn fallback_doubling_and_substring_never_materialize_prefixes() {
     assert_eq!(m.nodes[dst as usize].strs, STRS_ALL);
     assert_eq!(m.atoms.len(), atoms);
 }
+
+#[test]
+fn fallback_join_keeps_the_spellings_of_both_sides() {
+    let mut m = Model::default();
+    m.finite_fallback = true;
+    let a = m.atom("a");
+    let b = m.atom("b");
+    let sa = m.str_set(&[a]);
+    let sb = m.str_set(&[b]);
+    let atoms = m.atoms.len();
+    let ab = m.strs_join(sa, sb);
+    assert_eq!(m.str_atoms(ab), &[a, b]);
+    assert!(!m.strs_can_spell(ab, "prototype"));
+    assert_eq!(m.strs_join(ab, sa), ab);
+    assert_eq!(m.strs_join(ab, STRS_TOP), STRS_ALL);
+    assert_eq!(m.atoms.len(), atoms);
+}
