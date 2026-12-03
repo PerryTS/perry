@@ -269,6 +269,24 @@ pub(in crate::builtins) fn ns_method_inner(
     {
         return;
     }
+    if identified && ns == BuiltinNs::Process && name == "getBuiltinModule" {
+        if let Some(atom) = m.call_lit.get(&call).copied() {
+            let specifier = m.atoms[atom as usize].clone();
+            let ret = m.calls[call as usize].ret;
+            if builtin_resolver_result(m, &specifier, ret) {
+                return;
+            }
+            // Any other supported builtin: process.rs builtin_module_value
+            // gives cjs_default.rs native_module_get_builtin_module_value,
+            // the module's namespace object (`builtin_module_tok`, as a
+            // `require` of the literal names it).
+            let name = perry_realm_table::supported_builtin_module_name(&specifier);
+            if let Some(t) = name.and_then(|n| builtin_module_tok(m, n)) {
+                m.add_tok(ret, t);
+                return;
+            }
+        }
+    }
     if ns == BuiltinNs::Process && process_emitter_call(m, name, call) {
         return;
     }

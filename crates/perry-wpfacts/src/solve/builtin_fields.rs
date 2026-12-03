@@ -142,11 +142,38 @@ impl Model {
             }
             uses.push((key, fields));
             for h in self.native_holders(t) {
-                self.descriptor_at(h, key, fields);
+                if h != t && self.shared_field_holder(h) {
+                    self.descriptor_shared(h, key, fields);
+                } else {
+                    self.descriptor_at(h, key, fields);
+                }
             }
         } else {
             self.descriptor_at(t, key, fields);
         }
+    }
+
+    /// The holder `native_holders` adds beside a builtin function value: the
+    /// one object holding the program's own fields of every builtin
+    /// function (`Shared::BuiltinFn`) or of every `Object.prototype` method.
+    fn shared_field_holder(&self, h: Tok) -> bool {
+        matches!(
+            self.toks[h as usize],
+            TokKind::BuiltinFn(Native::Any) | TokKind::Builtin(BuiltinNs::ObjectProtoMethod)
+        )
+    }
+
+    /// `t`'s descriptor through the shared field holder `h` of a builtin
+    /// function value `t` (`descriptor_holder`): the fields the program
+    /// wrote there and its accessors, as a load through it takes the field
+    /// (`native_field_at`). `t`'s own realm properties are `t`'s
+    /// (`descriptor_at(t)`); `h` stands for no function of its own here.
+    fn descriptor_shared(&mut self, h: Tok, key: Key, [value, get, set]: [NodeId; 3]) {
+        self.rest_used(h);
+        let field = self.key_fields(h, key);
+        self.edge(field, value);
+        self.own_accessor_lookup(h, key, get, false);
+        self.own_accessor_lookup(h, key, set, true);
     }
 
     fn descriptor_at(&mut self, t: Tok, key: Key, [value, get, set]: [NodeId; 3]) {
