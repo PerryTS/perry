@@ -485,8 +485,10 @@ impl WasmModuleEmitter {
                 format!("fromJsValue(await toJsValue({}))", v)
             }
             Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
-                let args_js: Vec<String> =
-                    args.iter().map(|a| self.emit_js_expr(a, locals)).collect();
+                // Emitted only on the paths that use it: a direct call emits its own
+                // arguments, so emitting them here too doubles the work per nesting level.
+                let args_js =
+                    || -> Vec<String> { args.iter().map(|a| self.emit_js_expr(a, locals)).collect() };
                 match callee.as_ref() {
                     Expr::FuncRef(id) => {
                         if let Some(&func_idx) = self.func_map.get(id) {
@@ -499,7 +501,7 @@ impl WasmModuleEmitter {
                         if name == perry_hir::tdz_check::TDZ_CHECK_THEN =>
                     {
                         // #11826: a module-level TDZ `check_then` yields its value.
-                        args_js
+                        args_js()
                             .get(2)
                             .cloned()
                             .unwrap_or_else(|| "u64ToF64(TAG_UNDEFINED)".to_string())
@@ -509,11 +511,11 @@ impl WasmModuleEmitter {
                         if matches!(
                             name.as_str(),
                             "js_to_property_key" | "js_object_literal_to_property_key"
-                        ) && args_js.len() == 1 =>
+                        ) && args.len() == 1 =>
                     {
                         format!(
                             "fromJsValue(__memDispatch.to_property_key({}))",
-                            host_args(&args_js)
+                            host_args(&args_js())
                         )
                     }
                     // The Set/Map `for...of` cursor calls the bridges the WASM arm calls.
@@ -537,7 +539,7 @@ impl WasmModuleEmitter {
                         format!(
                             "fromJsValue(__memDispatch.{}({}))",
                             bridge,
-                            host_args(&args_js)
+                            host_args(&args_js())
                         )
                     }
                     Expr::ExternFuncRef { name, .. } => {
@@ -559,7 +561,7 @@ impl WasmModuleEmitter {
                         format!(
                             "(console.{}({}), u64ToF64(TAG_UNDEFINED))",
                             property,
-                            host_args(&args_js)
+                            host_args(&args_js())
                         )
                     }
                     Expr::PropertyGet {
@@ -570,7 +572,7 @@ impl WasmModuleEmitter {
                             "fromJsValue(__jsMethodInvoke(__jsMethodGet(toJsValue({}), {}), [{}]))",
                             obj,
                             js_string_literal(property),
-                            host_args(&args_js)
+                            host_args(&args_js())
                         )
                     }
                     Expr::IndexGet { object, index, .. }
@@ -581,7 +583,7 @@ impl WasmModuleEmitter {
                             "fromJsValue(__jsMethodInvoke(__jsMethodGet(toJsValue({}), toJsValue({})), [{}]))",
                             obj,
                             key,
-                            host_args(&args_js)
+                            host_args(&args_js())
                         )
                     }
                     // A NaN-boxed callee: `__jsMethodInvoke` runs a Perry closure or a host function.
@@ -590,7 +592,7 @@ impl WasmModuleEmitter {
                         format!(
                             "fromJsValue(__jsMethodInvoke({{ r: undefined, m: 'value', f: toJsValue({}) }}, [{}]))",
                             callee_js,
-                            host_args(&args_js)
+                            host_args(&args_js())
                         )
                     }
                 }
