@@ -1,0 +1,1 @@
+- wasm: prune 207 dead `rt.*` WASM imports and intern bridge/helper strings on demand via `RefCell<StringPool>`, shrinking ImportSection, DataSection, and `__init_strings`.
