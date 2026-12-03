@@ -101,6 +101,8 @@ pub(crate) fn set(map: f64, key: f64, value: f64, receiver: Receiver) -> f64 {
     // copies conditional pairs through a separate, non-shading store barrier.
     read_barrier::weak_read_barrier(key.to_bits());
     read_barrier::weak_read_barrier(value.to_bits());
+    // The entry is a second holder of a string value (ends its sole-owner state).
+    crate::string::addref_heap_string_bits(value.to_bits());
     unsafe {
         let bucket = if view.storage.is_null() {
             std::ptr::null_mut()
