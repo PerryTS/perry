@@ -177,6 +177,13 @@ impl<'a> Gen<'a> {
                         "on" | "once" | "addListener" | "prependListener" | "prependOnceListener"
                     );
                     let (call, ret) = self.new_call(ThisArg::Undef, a.clone(), vec![]);
+                    if method == "getBuiltinModule" {
+                        if let Some(Expr::String(specifier)) = args.first() {
+                            if crate::builtins::builtin_resolver_result(&mut self.m, specifier, ret) {
+                                process_ret = Some(ret);
+                            }
+                        }
+                    }
                     if on {
                         crate::builtins::process_listener_registered(&mut self.m, call);
                     }
