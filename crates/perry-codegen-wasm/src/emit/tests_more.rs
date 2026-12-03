@@ -1564,6 +1564,9 @@ mod typed_array;
 #[path = "rest_param_tests.rs"]
 mod rest_param;
 
+#[path = "rest_slot_abi_tests.rs"]
+mod rest_slot_abi;
+
 #[path = "module_namespace_tests.rs"]
 mod module_namespace;
 

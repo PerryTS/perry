@@ -1335,7 +1335,16 @@ impl WasmModuleEmitter {
         wasm_module.section(&mem_section);
 
         // --- Global section ---
-        if self.num_globals > 0 {
+        let rest_param_exports: Vec<(u32, usize)> = self
+            .rest_params
+            .iter()
+            .filter_map(|(&idx, &slot)| {
+                self.func_to_table_idx
+                    .get(&idx)
+                    .map(|&table_idx| (table_idx, slot))
+            })
+            .collect();
+        if self.num_globals > 0 || !rest_param_exports.is_empty() {
             let mut global_section = GlobalSection::new();
             for g in 0..self.num_globals {
                 if g == self.nan_temp_global {
@@ -1360,8 +1369,8 @@ impl WasmModuleEmitter {
                     );
                 }
             }
-            // One constant per rest parameter, exported below for the runtime.
-            for &slot in self.rest_params.values() {
+            // One constant per rest parameter, exported below by table slot for the runtime.
+            for &(_, slot) in &rest_param_exports {
                 global_section.global(
                     GlobalType {
                         val_type: ValType::I32,
@@ -1407,11 +1416,13 @@ impl WasmModuleEmitter {
                 export_section.export(&format!("__wasm_global_{}", gidx), ExportKind::Global, gidx);
             }
         }
-        // `__wasm_rest_<idx>`: the rest parameter's slot of function `idx`, which the
-        // runtime reads to pack the arguments of a call through the function table.
-        for (k, &idx) in self.rest_params.keys().enumerate() {
+        // `__wasm_rest_slot_<table_idx>`: the rest parameter's slot of the function at
+        // `__indirect_function_table[table_idx]`. Keyed by table slot rather than raw
+        // Wasm function index so post-link optimizers (`wasm-opt -Oz`) that renumber or
+        // merge functions keep rest-parameter packing intact.
+        for (k, &(table_idx, _)) in rest_param_exports.iter().enumerate() {
             export_section.export(
-                &format!("__wasm_rest_{}", idx),
+                &format!("__wasm_rest_slot_{}", table_idx),
                 ExportKind::Global,
                 self.num_globals + k as u32,
             );

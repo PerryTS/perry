@@ -677,8 +677,12 @@ impl WasmModuleEmitter {
                 // A compiled function takes NaN-boxed i64 arguments, one per parameter;
                 // a void export returns `undefined`.
                 if let Some(func_idx) = direct {
+                    let table_slot = self
+                        .func_to_table_idx
+                        .get(&func_idx)
+                        .map_or(-1_i64, |&slot| slot as i64);
                     return format!(
-                        "((__a) => u64ToF64(__invokeWasmCallback(wasmInstance.exports.__wasm_func_{func_idx}, ...__a.map((__v) => f64ToU64(fromJsValue(__v)))) ?? TAG_UNDEFINED))([{list}])"
+                        "((__a) => u64ToF64(__invokeWasmCallback(wasmInstance.exports.__wasm_func_{func_idx}, {table_slot}, ...__a.map((__v) => f64ToU64(fromJsValue(__v)))) ?? TAG_UNDEFINED))([{list}])"
                     );
                 }
                 match callee.as_ref() {
@@ -1547,10 +1551,15 @@ impl WasmModuleEmitter {
                 // evaluated, and the export ignores them): an exception the constructor raised
                 // under an enclosing WASM `try` is left pending, and this rethrows it
                 // here instead of handing back `this` as if it had succeeded.
+                let table_slot = self
+                    .func_to_table_idx
+                    .get(&ctor_idx)
+                    .map_or(-1_i64, |&slot| slot as i64);
                 format!(
-                    "u64ToF64(__invokeConstructor(wasmInstance.exports.__wasm_func_{}, {}, {}))",
+                    "u64ToF64(__invokeConstructor(wasmInstance.exports.__wasm_func_{}, {}, {}, {}))",
                     ctor_idx,
                     cap_args_appended,
+                    table_slot,
                     call_args.join(", ")
                 )
             }
@@ -1939,12 +1948,20 @@ impl WasmModuleEmitter {
             .iter()
             .map(|a| format!("f64ToU64({})", self.emit_js_expr(a, locals)))
             .collect();
+        let table_slot = self
+            .func_to_table_idx
+            .get(&func_idx)
+            .map_or(-1_i64, |&slot| slot as i64);
         format!(
             "u64ToF64(__invokeWasmCallback({}) ?? TAG_UNDEFINED)",
-            std::iter::once(format!("wasmInstance.exports.__wasm_func_{func_idx}"))
-                .chain(args_i64)
-                .collect::<Vec<_>>()
-                .join(", ")
+            [
+                format!("wasmInstance.exports.__wasm_func_{func_idx}"),
+                table_slot.to_string(),
+            ]
+            .into_iter()
+            .chain(args_i64)
+            .collect::<Vec<_>>()
+            .join(", ")
         )
     }
 
