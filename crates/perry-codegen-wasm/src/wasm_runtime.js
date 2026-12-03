@@ -1780,6 +1780,8 @@ const classStaticMethodTable = Object.create(null);
 const classParentTable = {};
 // A user class's constructor slot (`class_set_parent`, `class_new`), for its class value.
 const classCtorSlotTable = Object.create(null);
+// A class's JS `.name` when it differs from its HIR registration key (`class_set_name`).
+const classDisplayNameTable = Object.create(null);
 
 // Core bridge dispatch table — maps bridge function names to their implementations.
 // Args are decoded from NaN-boxed BigInt bits to plain JS values by __bitsToJsValue before dispatch.
@@ -1981,9 +1983,12 @@ function __linkHostBase(className, base) {
 // host_super_init, error_super_init).
 function __classCtor(className, ctorIdx, caps, base, init = 0, parent = undefined) {
   const evaluated = caps !== undefined;
+  const displayName = __hasOwn(classDisplayNameTable, className)
+    ? classDisplayNameTable[className]
+    : className;
   const ctor = function (...args) {
     if (new.target === undefined) {
-      throw new TypeError(`Class constructor ${className} cannot be invoked without 'new'`);
+      throw new TypeError(`Class constructor ${displayName} cannot be invoked without 'new'`);
     }
     const self = typeof base === 'string'
       ? Object.setPrototypeOf(Reflect.construct(globalThis[base], []), proto)
@@ -2001,7 +2006,7 @@ function __classCtor(className, ctorIdx, caps, base, init = 0, parent = undefine
     // [[Construct]]: only an object result replaces the instance; `return;` yields undefined.
     return result !== null && (typeof result === 'object' || typeof result === 'function') ? result : self;
   };
-  Object.defineProperty(ctor, 'name', { value: className });
+  Object.defineProperty(ctor, 'name', { value: displayName, configurable: true });
   Object.defineProperty(ctor, 'length', { value: ctorIdx < 0 ? 0 : __classTemplate(className).ctor?.length ?? 0 });
   // Host `instanceof` walks the class table as class_instanceof does; an instance of
   // an evaluated template answers for its evaluation, as class_instanceof_value does.
@@ -2859,9 +2864,12 @@ const __memDispatch = {
       : new __PerryClosure(funcIdx, captureCount, info),
   // A class constructor's `__FnInfo`, registered with the class's methods and the same
   // arguments, kept on the class's template (see __classCtor).
-  class_set_ctor: (classId, _name, funcIdx, _protoKind, length) => {
+  class_set_ctor: (classId, name, funcIdx, _protoKind, length) => {
     const cls = String(classId);
-    __classTemplate(cls).ctor = new __FnInfo(cls, length, 0, funcIdx);
+    __classTemplate(cls).ctor = new __FnInfo(String(name), length, 0, funcIdx);
+  },
+  class_set_name: (classId, displayName) => {
+    classDisplayNameTable[String(classId)] = String(displayName);
   },
   // A function declaration used as a value: one closure per function, so it keeps its
   // identity and properties across reads, with the `prototype` object an ordinary
