@@ -146,8 +146,15 @@ pub(in crate::builtins) fn member_native(
     // The prototype of an object a declaration made
     // (`AbortController.prototype`): a method whose effects it declares
     // (`effects::declared_at`); any other member stays opaque.
+    // A prototype every link of which the realm declares (`realm_born`:
+    // `node:module.Module.prototype`, built by the runtime with exactly the
+    // declared own properties): its declared method is that native, whether
+    // or not its effects are declared (an undeclared native's call is the
+    // unknown callee's arm, `Model::native_call`).
     if let Some(w) = what.filter(|w| w.ends_with(".prototype")) {
-        effects::declared_at(w, name)?;
+        if effects::declared_at(w, name).is_none() && members::realm_born(w).is_none() {
+            return None;
+        }
         let identity = m
             .declarations
             .named(w, m)

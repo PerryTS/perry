@@ -189,6 +189,15 @@ impl Model {
             if self.is_constructor_key(key) {
                 let f = self.tok(TokKind::Builtin(BuiltinNs::Function));
                 self.add_tok(dst, f);
+                // ⊤ may be a native small handle (a registered native's
+                // result: `readline.createInterface`, a server). Its
+                // `constructor` read is the handle readers' (perry-runtime
+                // ic_miss.rs, get_field_by_name_tail.rs,
+                // http_handle_prototype.rs `constructor_or_stub`): the
+                // registered constructor or dispatcher value, else the
+                // realm's one empty stub object (`null_stub_value`).
+                let stub = builtins::unresolved_namespace(self);
+                self.add_tok(dst, stub);
             }
             return;
         }

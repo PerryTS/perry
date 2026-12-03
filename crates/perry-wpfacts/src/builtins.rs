@@ -25,6 +25,8 @@ pub(crate) mod members;
 mod methods;
 mod namespace_calls;
 mod namespace_lookup;
+mod builtin_resolver;
+pub(crate) use builtin_resolver::builtin_resolver_result;
 mod namespace_members;
 mod native_protocol;
 pub(crate) mod object_statics;

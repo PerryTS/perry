@@ -33,6 +33,7 @@ pub fn generate(runtime_src: &Path, out: &Path) -> Result<RealmManifest, String>
         writeln!(rust,"crate::realm_manifest::RealmEntry {{ name: {:?}, kind: crate::realm_manifest::RealmKind::{:?}, births: &{:?}, module: {}, facts: {:?}, effects: {effects}, own: {own}, proto: {:?}, value: {value} }},",d.name,d.kind,d.births,module,serde_json::to_string(d).unwrap(),d.prototype).unwrap();
     }
     rust.push_str("];\n");
+    rust.push_str(&perry_runtime_manifest::realm_source::builtin_loads::emit(runtime_src)?);
     // Owner decision 2026-11-24 (RTREAD): the global names the runtime reads
     // at run time, derived from its lookup sites (`realm_source::global_reads`).
     let reads = perry_runtime_manifest::realm_source::global_reads::read(runtime_src)?;
