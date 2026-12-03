@@ -1619,3 +1619,6 @@ mod array_iterator;
 
 #[path = "web_layout_tests.rs"]
 mod web_layout;
+
+#[path = "mem_call_fastpath_tests.rs"]
+mod mem_call_fastpath;
