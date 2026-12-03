@@ -1544,12 +1544,18 @@ pub(crate) extern "C" fn thunk_diag_tracing_channel(
     set_field_value(
         obj,
         "traceSync",
-        method_closure(crate::fn_info!(diag_trace_sync, 4; with_declared(4)), id),
+        method_closure(
+            crate::fn_info!(diag_trace_sync, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS)),
+            id,
+        ),
     );
     set_field_value(
         obj,
         "tracePromise",
-        method_closure(crate::fn_info!(diag_trace_promise, 3; with_declared(3)), id),
+        method_closure(
+            crate::fn_info!(diag_trace_promise, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS)),
+            id,
+        ),
     );
     set_field_value(obj, "traceCallback", trace_callback_method_closure(id));
     DIAG_TRACES.with(|m| {
