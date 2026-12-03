@@ -74,6 +74,7 @@ mod cjs_require;
 mod class_call_throws;
 mod class_capture_forwarding;
 mod class_lexical_binding;
+mod iterator_result_validate;
 mod class_statics;
 mod closed_marker_load;
 mod closed_methods;
