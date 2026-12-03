@@ -332,7 +332,7 @@ DISPATCH_CHECKS = (
     ("crates/perry-runtime/src/object/shapes.rs", "scan_shape_table_young",
      r"scan_shape_keys_address\(visitor,\s*table,\s*inner,\s*rewrite_phase,\s*keys\)",
      "young metadata scan reaches the same carrier-gated rewrite"),
-    ("crates/perry-runtime/src/object/native_call_method.rs", "native_call_method_tower",
+    ("crates/perry-runtime/src/object/native_call_method.rs", "native_call_method_tower_keyed",
      r"class_holder::try_class_holder_fast_dispatch\(object,\s*&key,\s*args_ptr,\s*args_len\)",
      "method tower delegates to the shape-based holder walk"),
     ("crates/perry-runtime/src/object/native_call_method/class_holder.rs", "chain_method",
@@ -380,9 +380,10 @@ DISPATCH_CHECKS = (
      r'cond_br\(&served,\s*&merge_label,\s*&call_label\)',
      "declined reads enter complete property semantics"),
     # The static-key store site is one out-of-line call, `perry_store_or_put`:
-    # the store probe, then complete `[[Set]]` when the probe declines.
+    # only a probe that stored (1) returns; a proven add takes its own path, and
+    # any other answer enters complete `[[Set]]`.
     ("crates/perry-runtime/src/object/layout_probe.rs", "perry_store_or_put",
-     r"if\s+perry_probe_set\(dir,\s*obj_bits,\s*key_bits,\s*hash,\s*value\)\s*!=\s*0\s*\{\s*return\s+value;",
+     r"match\s+perry_probe_set\(dir,\s*obj_bits,\s*key_bits,\s*hash,\s*value\)\s*\{\s*1\s*=>\s*value,",
      "only an admitted store probe succeeds"),
     ("crates/perry-runtime/src/object/layout_probe.rs", "perry_store_or_put",
      r"put_value::js_put_value_set\(\s*obj,\s*f64::from_bits\(key_bits\),\s*value,\s*obj,\s*strict,?\s*\)",
@@ -859,13 +860,22 @@ def assert_authority_surfaces(sources: dict[str, str]) -> None:
         r"\bnative_call_method_tower\s*\(",
         "js_native_call_method delegates to the dispatch tower",
     )
-    for name in ("class_receiver_fast_guard",):
+    # The class receiver guard forwards through its keyed form to the body
+    # that holds the descriptor facts; none of the three may read a legacy fact.
+    guard_chain = (
+        "class_receiver_fast_guard",
+        "class_receiver_fast_guard_keyed",
+        "class_receiver_after_regular",
+    )
+    for name in guard_chain:
         body = function_body(native_call_method, name)
         if re.search(
             r"\(\s*\*\s*obj\s*\)\s*\.\s*(?:keys_array|field_count|object_type)\b|js_array_length\s*\(\s*keys\s*\)",
             body,
         ):
             raise CensusError(f"{name} reintroduced a legacy method guard fact")
+    for name in ("class_receiver_after_regular",):
+        body = function_body(native_call_method, name)
         require_code(
             body,
             r"object_shape_descriptor\s*\(",
@@ -914,7 +924,11 @@ def assert_authority_surfaces(sources: dict[str, str]) -> None:
     instance_path = "crates/perry-runtime/src/regex/instance.rs"
     instance = function_body(clean[instance_path], "new")
     instance_slow = function_body(clean[instance_path], "new_slow")
-    prepare = function_body(clean[instance_path], "prepare_shape")
+    # `prepare_shape` forwards the intrinsic prototype to `prepare_shape_for`,
+    # which holds the birth facts; the census reads them as one body.
+    prepare = function_body(clean[instance_path], "prepare_shape") + function_body(
+        clean[instance_path], "prepare_shape_for"
+    )
     for body, pattern, label in (
         (instance_slow, r"object_alloc_plain_born\s*\(\s*2\s*,\s*shape\s*\)", "slow ordinary birth"),
         (instance, r"arena_alloc_gc_no_collect\(size,\s*8,\s*crate::gc::GC_TYPE_OBJECT\)", "noncollecting ordinary birth"),
@@ -928,7 +942,7 @@ def assert_authority_surfaces(sources: dict[str, str]) -> None:
     ):
         require_code(body, pattern, "RegExp " + label)
     require_code(
-        function_body(sources[instance_path], "prepare_shape"),
+        function_body(sources[instance_path], "prepare_shape_for"),
         r'intern_ascii_literal\(b"lastIndex"\)[\s\S]*?index_key,\s*attr_bits_to_entry\(1\)',
         "RegExp own writable-only lastIndex descriptor",
     )
