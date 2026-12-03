@@ -1554,21 +1554,37 @@ impl WasmModuleEmitter {
                 }
                 // ClassDefinitionEvaluation order: the binding, the computed names in
                 // source order, then static fields and blocks in source order. The
-                // value is the one `class_eval_end` returns.
+                // evaluation threads through the steps: each takes it as an argument,
+                // evaluated before an `await` in the step's own operands, and returns it,
+                // so an evaluation suspended in a computed key resumes on its own class.
+                // The last step's value is the evaluation.
                 let begin =
                     self.emit_js_class_bridge("class_eval_begin", template, &[&ctor_slot, &base, &init], locals);
-                let mut steps = vec![match evaluation_owner {
+                let mut ev = match evaluation_owner {
                     Some(owner) => self.emit_js_local_set(*owner, &begin, locals),
                     None => begin,
-                }];
-                steps.extend(definition_steps.iter().map(|step| self.emit_js_expr(step, locals)));
-                for (slot, key) in computed_keys {
+                };
+                for step in definition_steps {
+                    ev = match self.computed_define_operands(step) {
+                        Some((class_name, operands)) => {
+                            let operands: Vec<&Expr> = operands.iter().collect();
+                            self.emit_js_class_bridge_on("class_define_computed", class_name, &ev, &operands, locals)
+                        }
+                        None => format!("[{ev}, {}][0]", self.emit_js_expr(step, locals)),
+                    };
+                    if let Some((slot, key)) = super::expr::staged_computed_key(template, step, computed_keys) {
+                        let key = super::expr::template_static_read(template, key);
+                        let slot = Expr::String(slot.clone());
+                        ev = self.emit_js_class_bridge_on("class_eval_slot", template, &ev, &[&slot, &key], locals);
+                    }
+                }
+                for (slot, key) in super::expr::unstaged_computed_keys(template, definition_steps, computed_keys) {
                     let key = super::expr::template_static_read(template, key);
                     let slot = Expr::String(slot.clone());
-                    steps.push(self.emit_js_class_bridge("class_eval_slot", template, &[&slot, &key], locals));
+                    ev = self.emit_js_class_bridge_on("class_eval_slot", template, &ev, &[&slot, &key], locals);
                 }
                 if !captured_args.is_empty() {
-                    steps.push(self.emit_js_class_bridge("class_eval_caps", template, &[&caps], locals));
+                    ev = self.emit_js_class_bridge_on("class_eval_caps", template, &ev, &[&caps], locals);
                 }
                 for step in static_init_order {
                     let (bridge, key, init) = match step {
@@ -1591,16 +1607,17 @@ impl WasmModuleEmitter {
                         ),
                     };
                     let args: Vec<&Expr> = std::iter::once(&key).chain(init).collect();
-                    steps.push(self.emit_js_class_bridge(bridge, template, &args, locals));
+                    ev = self.emit_js_class_bridge_on(bridge, template, &ev, &args, locals);
                 }
-                steps.push(self.emit_js_class_bridge("class_eval_end", template, &[], locals));
-                format!("({})", steps.join(", "))
+                ev
             }
+            // A class declared once: no evaluation owns the member.
             Expr::RegisterClassComputedMethod { .. } | Expr::RegisterClassComputedAccessor { .. } => {
                 match self.computed_define_operands(expr) {
                     Some((class_name, operands)) => {
                         let operands: Vec<&Expr> = operands.iter().collect();
-                        self.emit_js_class_bridge("class_define_computed", class_name, &operands, locals)
+                        let owner = "u64ToF64(TAG_UNDEFINED)";
+                        self.emit_js_class_bridge_on("class_define_computed", class_name, owner, &operands, locals)
                     }
                     None => "u64ToF64(TAG_UNDEFINED)".to_string(),
                 }
@@ -1849,6 +1866,26 @@ impl WasmModuleEmitter {
             .chain(args.iter().copied())
             .collect();
         self.emit_js_bridge_call(bridge, &operands, locals)
+    }
+
+    /// `__memDispatch.<bridge>(class_name, evaluation, args...)`, `evaluation` being JS.
+    fn emit_js_class_bridge_on(
+        &self,
+        bridge: &str,
+        class_name: &str,
+        evaluation: &str,
+        args: &[&Expr],
+        locals: &BTreeMap<u32, String>,
+    ) -> String {
+        let class = self.emit_js_expr(&Expr::String(class_name.to_string()), locals);
+        let operands: Vec<String> = [class, evaluation.to_string()]
+            .into_iter()
+            .chain(args.iter().map(|e| self.emit_js_expr(e, locals)))
+            .collect();
+        format!(
+            "fromJsValue(__memDispatch.{bridge}({}))",
+            host_args(&operands)
+        )
     }
 
     /// JS that calls `__memDispatch.<bridge>` on `operands` and NaN-boxes its result.

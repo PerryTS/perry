@@ -1,7 +1,7 @@
 //! Class definition evaluation: computed member names, static initializers and
 //! static blocks, for a class declared once (template-keyed nodes) and for each
-//! evaluation of a class in a function body (`Expr::ClassExprFresh`, bracketed by
-//! `class_eval_begin` / `class_eval_end`; see `__classDefining` in wasm_runtime.js).
+//! evaluation of a class in a function body (`Expr::ClassExprFresh`: `class_eval_begin`
+//! makes the evaluation, and every later step's bridge takes it and returns it).
 
 use super::*;
 
@@ -31,7 +31,9 @@ impl<'a> FuncEmitCtx<'a> {
                 ..
             } => {
                 // ClassDefinitionEvaluation order: the binding, the computed names in
-                // source order, then static fields and blocks in source order.
+                // source order, then static fields and blocks in source order. The
+                // evaluation stays on the operand stack: each step takes it and
+                // returns it, and it is the expression's value.
                 let ctor_slot = self.class_ctor_slot(template);
                 let (base, init) = self.builtin_base_init(template);
                 self.emit_class_bridge(
@@ -40,35 +42,49 @@ impl<'a> FuncEmitCtx<'a> {
                     template,
                     &[&Expr::Number(ctor_slot), &base, &Expr::Number(init)],
                 );
-                match evaluation_owner {
-                    Some(owner) => {
-                        self.emit_local_tee(func, owner);
-                        func.instruction(&Instruction::Drop);
-                    }
-                    None => {
-                        func.instruction(&Instruction::Drop);
-                    }
+                if let Some(owner) = evaluation_owner {
+                    self.emit_local_tee(func, owner);
                 }
                 for step in definition_steps {
+                    if let Some((class_name, operands)) =
+                        self.emitter.computed_define_operands(step)
+                    {
+                        let operands: Vec<&Expr> = operands.iter().collect();
+                        self.emit_class_bridge_on(
+                            func,
+                            "class_define_computed",
+                            class_name,
+                            &operands,
+                        );
+                        continue;
+                    }
                     self.emit_expr(func, step);
                     func.instruction(&Instruction::Drop);
+                    if let Some((slot, key)) = staged_computed_key(template, step, computed_keys) {
+                        let key = template_static_read(template, key);
+                        self.emit_class_bridge_on(
+                            func,
+                            "class_eval_slot",
+                            template,
+                            &[&Expr::String(slot.clone()), &key],
+                        );
+                    }
                 }
-                for (slot, key) in computed_keys {
+                for (slot, key) in unstaged_computed_keys(template, definition_steps, computed_keys)
+                {
                     let key = template_static_read(template, key);
-                    self.emit_class_bridge(
+                    self.emit_class_bridge_on(
                         func,
                         "class_eval_slot",
                         template,
                         &[&Expr::String(slot.clone()), &key],
                     );
-                    func.instruction(&Instruction::Drop);
                 }
                 if !captured_args.is_empty() {
                     let caps = Expr::Array(captured_args.clone(), None);
                     self.with_tdz_suppressed(|ctx| {
-                        ctx.emit_class_bridge(func, "class_eval_caps", template, &[&caps])
+                        ctx.emit_class_bridge_on(func, "class_eval_caps", template, &[&caps])
                     });
-                    func.instruction(&Instruction::Drop);
                 }
                 for step in static_init_order {
                     match step {
@@ -76,7 +92,7 @@ impl<'a> FuncEmitCtx<'a> {
                             let Some((name, init)) = named_statics.get(*i as usize) else {
                                 continue;
                             };
-                            self.emit_class_bridge(
+                            self.emit_class_bridge_on(
                                 func,
                                 "class_eval_static",
                                 template,
@@ -87,7 +103,7 @@ impl<'a> FuncEmitCtx<'a> {
                             let Some((slot, init)) = computed_statics.get(*i as usize) else {
                                 continue;
                             };
-                            self.emit_class_bridge(
+                            self.emit_class_bridge_on(
                                 func,
                                 "class_eval_static_computed",
                                 template,
@@ -96,7 +112,7 @@ impl<'a> FuncEmitCtx<'a> {
                         }
                         perry_hir::ClassFreshStaticInit::Block(i) => {
                             let block = self.emitter.static_block_slot(template, *i);
-                            self.emit_class_bridge(
+                            self.emit_class_bridge_on(
                                 func,
                                 "class_eval_block",
                                 template,
@@ -104,9 +120,7 @@ impl<'a> FuncEmitCtx<'a> {
                             );
                         }
                     }
-                    func.instruction(&Instruction::Drop);
                 }
-                self.emit_class_bridge(func, "class_eval_end", template, &[]);
             }
             Expr::RegisterClassComputedMethod { .. }
             | Expr::RegisterClassComputedAccessor { .. } => {
@@ -114,7 +128,9 @@ impl<'a> FuncEmitCtx<'a> {
                 else {
                     return false;
                 };
-                let operands: Vec<&Expr> = operands.iter().collect();
+                // A class declared once: no evaluation owns the member.
+                let operands: Vec<&Expr> =
+                    std::iter::once(&Expr::Undefined).chain(&operands).collect();
                 self.emit_class_bridge(func, "class_define_computed", class_name, &operands);
             }
             // `static [key] = value` of a class declared once.
@@ -140,9 +156,10 @@ impl<'a> FuncEmitCtx<'a> {
 
 impl WasmModuleEmitter {
     /// A `RegisterClassComputed*` node's class and the `class_define_computed` operands
-    /// after it: `ctorSlot, key, kind, isStatic, a, b, protoKind, length`, `a` and `b` being
-    /// the method's (or getter's and setter's) table slots and `protoKind` and `length` a
-    /// method's `fn_proto_code` and `length`. WASM and async (JS) bodies share it.
+    /// after its class and owner: `ctorSlot, key, kind, isStatic, a, b, protoKind, length`,
+    /// `a` and `b` being the method's (or getter's and setter's) table slots and
+    /// `protoKind` and `length` a method's `fn_proto_code` and `length`. WASM and async (JS)
+    /// bodies share it.
     pub(in crate::emit) fn computed_define_operands<'e>(
         &self,
         expr: &'e Expr,
@@ -228,6 +245,39 @@ impl WasmModuleEmitter {
             .and_then(|idx| self.func_to_table_idx.get(idx))
             .map_or(-1.0, |&slot| slot as f64)
     }
+}
+
+/// A definition step of `template`'s evaluation that resolves a computed field key into
+/// its slot on the class's static side (`StaticFieldSet { template, slot }`), with the
+/// key's read-back from `computed_keys`. The evaluation copies the key right after the
+/// step: the static side is shared by every evaluation, and an `await` in a later key
+/// would let another evaluation overwrite the slot before a later copy.
+pub(in crate::emit) fn staged_computed_key<'e>(
+    template: &str,
+    step: &Expr,
+    computed_keys: &'e [(String, Expr)],
+) -> Option<&'e (String, Expr)> {
+    match step {
+        Expr::StaticFieldSet {
+            class_name,
+            field_name,
+            ..
+        } if class_name == template => computed_keys.iter().find(|(slot, _)| slot == field_name),
+        _ => None,
+    }
+}
+
+/// The `computed_keys` no definition step resolves, copied after all of them.
+pub(in crate::emit) fn unstaged_computed_keys<'e>(
+    template: &'e str,
+    steps: &'e [Expr],
+    computed_keys: &'e [(String, Expr)],
+) -> impl Iterator<Item = &'e (String, Expr)> {
+    computed_keys.iter().filter(move |(slot, _)| {
+        !steps.iter().any(|step| {
+            staged_computed_key(template, step, computed_keys).is_some_and(|(s, _)| s == slot)
+        })
+    })
 }
 
 /// A computed key slot is written on the class's static side

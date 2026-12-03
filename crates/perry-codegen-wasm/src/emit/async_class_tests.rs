@@ -69,3 +69,58 @@ decl("m").then((v) => console.log(v), (e) => console.log("threw", e.message))
         "D.m DG DS\nset 1\nC.n CG"
     );
 }
+
+// Evaluations of one class, and of two classes, suspended at `await`s in their computed
+// keys and resumed in another order: each defines its own class, keys, computed members
+// and statics. Expected output is Node's.
+#[test]
+fn async_class_evaluations_suspended_in_computed_keys_define_their_own_classes() {
+    assert_eq!(
+        run_web_source(
+            r#"
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+async function later(v: string, ms: number): Promise<string> {
+  await sleep(ms);
+  return v;
+}
+async function make(tag: string, ms1: number, ms2: number) {
+  const C = class Named {
+    static [await later("a" + tag, ms1)] = 1;
+    static [await later("b" + tag, ms2)]() { return "s" + tag; }
+    [await later("m" + tag, 1)]() { return "m" + tag; }
+    static who = tag;
+    static self() { return Named; }
+  };
+  return C;
+}
+async function makeX(ms: number) {
+  return class { static [await later("kx", ms)] = "x"; static who = "X"; m() { return "X"; } };
+}
+async function makeY(ms: number) {
+  return class { static [await later("ky", ms)] = "y"; static who = "Y"; m() { return "Y"; } };
+}
+function show(C: any, tag: string) {
+  const own = Object.getOwnPropertyNames(C).filter((k) => !["length", "name", "prototype"].includes(k));
+  return [own.sort().join(","), C.who, C.self() === C, C["b" + tag](), new C()["m" + tag]()].join(" ");
+}
+async function main() {
+  const pa = make("A", 5, 30);
+  const pb = make("B", 15, 5);
+  const A: any = await pa;
+  const B: any = await pb;
+  console.log(show(A, "A"));
+  console.log(show(B, "B"));
+  const px = makeX(5);
+  const py = makeY(25);
+  const X: any = await px;
+  const Y: any = await py;
+  console.log(Object.keys(X).join(","), X.who, new X().m(), Object.keys(Y).join(","), Y.who, new Y().m());
+}
+main().catch((e) => console.log("threw", e.message));
+"#
+        ),
+        "aA,bA,self,who A true sA mA\naB,bB,self,who B true sB mB\nkx,who X X ky,who Y Y"
+    );
+}
