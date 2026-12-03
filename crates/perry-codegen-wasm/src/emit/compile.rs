@@ -22,544 +22,35 @@ impl WasmModuleEmitter {
             self.collect_strings(module);
         }
 
-        // Register runtime import types and get type indices
-        // All imports use f64 for JSValues
+        // Register types and indices for the active `rt.*` WASM imports.
         let t_void = self.get_type_idx(vec![], vec![]);
         let t_i32_i32_void = self.get_type_idx(vec![ValType::I32, ValType::I32], vec![]);
-        let t_f64_void = self.get_type_idx(vec![ValType::I64], vec![]);
-        let t_f64_f64_f64 = self.get_type_idx(vec![ValType::I64, ValType::I64], vec![ValType::I64]);
-        let t_f64_f64_i32 = self.get_type_idx(vec![ValType::I64, ValType::I64], vec![ValType::I32]);
-        let t_f64_f64 = self.get_type_idx(vec![ValType::I64], vec![ValType::I64]);
-        let t_f64_i32 = self.get_type_idx(vec![ValType::I64], vec![ValType::I32]);
-        let t_void_f64 = self.get_type_idx(vec![], vec![ValType::I64]);
+        let t_void_i32 = self.get_type_idx(vec![], vec![ValType::I32]);
+        let t_mem_call = self.get_type_idx(
+            vec![ValType::F64, ValType::F64, ValType::I32],
+            vec![ValType::F64],
+        );
+        let t_mem_call_i32 = self.get_type_idx(
+            vec![ValType::F64, ValType::F64, ValType::I32],
+            vec![ValType::I32],
+        );
 
-        // Add runtime imports (order matters — defines function indices)
-        let mut import_idx: u32 = 0;
-        let mut next_import = || {
-            let i = import_idx;
-            import_idx += 1;
-            i
+        let mut import_entries: Vec<(&str, u32)> = Vec::new();
+        let mut add_import = |name: &'static str, type_idx: u32| -> u32 {
+            let idx = import_entries.len() as u32;
+            import_entries.push((name, type_idx));
+            idx
         };
-
-        // Additional type signatures needed for Phase 1+
-        let t_f64_f64_void = self.get_type_idx(vec![ValType::I64, ValType::I64], vec![]);
-        let t_f64_f64_f64_void =
-            self.get_type_idx(vec![ValType::I64, ValType::I64, ValType::I64], vec![]);
-        let t_f64_f64_f64_f64 = self.get_type_idx(
-            vec![ValType::I64, ValType::I64, ValType::I64],
-            vec![ValType::I64],
-        );
-        let t_f64_f64_f64_f64_f64 = self.get_type_idx(
-            vec![ValType::I64, ValType::I64, ValType::I64, ValType::I64],
-            vec![ValType::I64],
-        );
 
         let rt = RuntimeImports {
-            string_new: next_import(),
-            console_log: next_import(),
-            console_warn: next_import(),
-            console_error: next_import(),
-            string_concat: next_import(),
-            js_add: next_import(),
-            string_eq: next_import(),
-            string_len: next_import(),
-            jsvalue_to_string: next_import(),
-            jsvalue_to_template_string: next_import(),
-            is_truthy: next_import(),
-            js_strict_eq: next_import(),
-            math_floor: next_import(),
-            math_ceil: next_import(),
-            math_round: next_import(),
-            math_abs: next_import(),
-            math_sqrt: next_import(),
-            math_pow: next_import(),
-            math_random: next_import(),
-            math_log: next_import(),
-            date_now: next_import(),
-            js_typeof: next_import(),
-            math_min: next_import(),
-            math_max: next_import(),
-            parse_int: next_import(),
-            parse_float: next_import(),
-            // Phase 0
-            js_mod: next_import(),
-            is_null_or_undefined: next_import(),
-            // Phase 1: Objects
-            object_new: next_import(),
-            object_set: next_import(),
-            object_get: next_import(),
-            object_get_dynamic: next_import(),
-            object_set_dynamic: next_import(),
-            object_delete: next_import(),
-            object_delete_dynamic: next_import(),
-            object_keys: next_import(),
-            object_values: next_import(),
-            object_entries: next_import(),
-            object_has_property: next_import(),
-            object_assign: next_import(),
-            // Phase 1: Arrays
-            array_new: next_import(),
-            array_push: next_import(),
-            array_pop: next_import(),
-            array_get: next_import(),
-            array_set: next_import(),
-            array_length: next_import(),
-            array_slice: next_import(),
-            array_splice: next_import(),
-            array_shift: next_import(),
-            array_unshift: next_import(),
-            array_join: next_import(),
-            array_index_of: next_import(),
-            array_includes: next_import(),
-            array_concat: next_import(),
-            array_reverse: next_import(),
-            array_flat: next_import(),
-            array_is_array: next_import(),
-            array_from: next_import(),
-            array_push_spread: next_import(),
-            // Phase 1: Strings
-            string_char_at: next_import(),
-            string_substring: next_import(),
-            string_index_of: next_import(),
-            string_slice: next_import(),
-            string_to_lower_case: next_import(),
-            string_to_upper_case: next_import(),
-            string_trim: next_import(),
-            string_includes: next_import(),
-            string_starts_with: next_import(),
-            string_ends_with: next_import(),
-            string_replace: next_import(),
-            string_split: next_import(),
-            string_from_char_code: next_import(),
-            string_pad_start: next_import(),
-            string_pad_end: next_import(),
-            string_repeat: next_import(),
-            string_match: next_import(),
-            math_log2: next_import(),
-            math_log10: next_import(),
-            // Phase 2: Closures
-            closure_new: next_import(),
-            closure_set_capture: next_import(),
-            closure_call_0: next_import(),
-            closure_call_1: next_import(),
-            closure_call_2: next_import(),
-            closure_call_3: next_import(),
-            closure_call_spread: next_import(),
-            // Phase 2: Array higher-order
-            array_map: next_import(),
-            array_filter: next_import(),
-            array_for_each: next_import(),
-            array_reduce: next_import(),
-            array_find: next_import(),
-            array_find_index: next_import(),
-            array_sort: next_import(),
-            array_some: next_import(),
-            array_every: next_import(),
-            // Phase 3: Classes
-            class_new: next_import(),
-            class_set_method: next_import(),
-            class_call_method: next_import(),
-            class_get_field: next_import(),
-            class_set_field: next_import(),
-            class_set_static: next_import(),
-            class_get_static: next_import(),
-            class_instanceof: next_import(),
-            // Phase 4: JSON
-            json_parse: next_import(),
-            json_stringify: next_import(),
-            // Phase 4: Map
-            map_new: next_import(),
-            map_set: next_import(),
-            map_get: next_import(),
-            map_has: next_import(),
-            map_delete: next_import(),
-            map_size: next_import(),
-            map_clear: next_import(),
-            map_entries: next_import(),
-            map_keys: next_import(),
-            map_values: next_import(),
-            // Phase 4: Set
-            set_new: next_import(),
-            set_new_from_array: next_import(),
-            set_add: next_import(),
-            set_has: next_import(),
-            set_delete: next_import(),
-            set_size: next_import(),
-            set_clear: next_import(),
-            set_values: next_import(),
-            // Phase 4: Date
-            date_new: next_import(),
-            date_get_time: next_import(),
-            date_to_iso_string: next_import(),
-            date_get_full_year: next_import(),
-            date_get_month: next_import(),
-            date_get_date: next_import(),
-            date_get_day: next_import(),
-            date_get_hours: next_import(),
-            date_get_minutes: next_import(),
-            date_get_seconds: next_import(),
-            date_get_milliseconds: next_import(),
-            // Phase 4: Error
-            error_new: next_import(),
-            error_message: next_import(),
-            // Phase 4: RegExp
-            regexp_new: next_import(),
-            regexp_test: next_import(),
-            // Phase 4: Globals
-            number_coerce: next_import(),
-            is_nan: next_import(),
-            is_finite: next_import(),
-            // Phase 5: Misc
-            console_log_multi: next_import(),
-            // Phase 1 addition: Class inheritance
-            class_set_parent: next_import(),
-            // Phase 3: Try/Catch
-            try_start: next_import(),
-            try_end: next_import(),
-            throw_value: next_import(),
-            has_exception: next_import(),
-            get_exception: next_import(),
-            // Phase 4: URL
-            url_parse: next_import(),
-            url_get_href: next_import(),
-            url_get_pathname: next_import(),
-            url_get_hostname: next_import(),
-            url_get_port: next_import(),
-            url_get_search: next_import(),
-            url_get_hash: next_import(),
-            url_get_origin: next_import(),
-            url_get_protocol: next_import(),
-            url_get_search_params: next_import(),
-            searchparams_get: next_import(),
-            searchparams_has: next_import(),
-            searchparams_set: next_import(),
-            searchparams_append: next_import(),
-            searchparams_delete: next_import(),
-            searchparams_to_string: next_import(),
-            // Phase 4: Crypto
-            crypto_random_uuid: next_import(),
-            crypto_random_bytes: next_import(),
-            // Phase 4: Path
-            path_join: next_import(),
-            path_dirname: next_import(),
-            path_basename: next_import(),
-            path_extname: next_import(),
-            path_resolve: next_import(),
-            // Phase 4: Process/OS
-            os_platform: next_import(),
-            process_argv: next_import(),
-            process_cwd: next_import(),
-            // Phase 6: Buffer
-            buffer_alloc: next_import(),
-            buffer_from_string: next_import(),
-            buffer_to_string: next_import(),
-            buffer_get: next_import(),
-            buffer_set: next_import(),
-            buffer_length: next_import(),
-            buffer_slice: next_import(),
-            buffer_concat: next_import(),
-            uint8array_new: next_import(),
-            uint8array_from: next_import(),
-            uint8array_length: next_import(),
-            uint8array_get: next_import(),
-            uint8array_set: next_import(),
-            // Timers
-            set_timeout: next_import(),
-            set_interval: next_import(),
-            clear_timeout: next_import(),
-            clear_interval: next_import(),
-            // Response properties
-            response_status: next_import(),
-            response_ok: next_import(),
-            response_headers_get: next_import(),
-            response_url: next_import(),
-            // Buffer extras
-            buffer_copy: next_import(),
-            buffer_write: next_import(),
-            buffer_equals: next_import(),
-            buffer_is_buffer: next_import(),
-            buffer_byte_length: next_import(),
-            // Crypto extras
-            crypto_sha256: next_import(),
-            crypto_md5: next_import(),
-            // Path extras
-            path_is_absolute: next_import(),
-            // Phase 5: Async/Promise/Fetch
-            fetch_url: next_import(),
-            fetch_with_options: next_import(),
-            response_json: next_import(),
-            response_text: next_import(),
-            promise_new: next_import(),
-            promise_resolve: next_import(),
-            promise_then: next_import(),
-            await_promise: next_import(),
-            // Memory-based bridge (Firefox NaN canonicalization workaround)
-            mem_call: next_import(),
-            mem_call_i32: next_import(),
+            string_new: add_import("string_new", t_i32_i32_void),
+            try_end: add_import("try_end", t_void),
+            has_exception: add_import("has_exception", t_void_i32),
+            mem_call: add_import("mem_call", t_mem_call),
+            mem_call_i32: add_import("mem_call_i32", t_mem_call_i32),
         };
-        self.num_imports = import_idx;
+        self.num_imports = import_entries.len() as u32;
         self.rt = Some(rt);
-
-        // Additional types for new phases
-        let t_void_i32 = self.get_type_idx(vec![], vec![ValType::I32]);
-
-        // Build import tables dynamically from struct fields
-        // Each entry: (name, type_idx)
-        let import_entries: Vec<(&str, u32)> = vec![
-            ("string_new", t_i32_i32_void),
-            ("console_log", t_f64_void),
-            ("console_warn", t_f64_void),
-            ("console_error", t_f64_void),
-            ("string_concat", t_f64_f64_f64),
-            ("js_add", t_f64_f64_f64),
-            ("string_eq", t_f64_f64_i32),
-            ("string_len", t_f64_f64),
-            ("jsvalue_to_string", t_f64_f64),
-            ("jsvalue_to_template_string", t_f64_f64),
-            ("is_truthy", t_f64_i32),
-            ("js_strict_eq", t_f64_f64_i32),
-            ("math_floor", t_f64_f64),
-            ("math_ceil", t_f64_f64),
-            ("math_round", t_f64_f64),
-            ("math_abs", t_f64_f64),
-            ("math_sqrt", t_f64_f64),
-            ("math_pow", t_f64_f64_f64),
-            ("math_random", t_void_f64),
-            ("math_log", t_f64_f64),
-            ("date_now", t_void_f64),
-            ("js_typeof", t_f64_f64),
-            ("math_min", t_f64_f64_f64),
-            ("math_max", t_f64_f64_f64),
-            ("parse_int", t_f64_f64),
-            ("parse_float", t_f64_f64),
-            // Phase 0
-            ("js_mod", t_f64_f64_f64),
-            ("is_null_or_undefined", t_f64_i32),
-            // Phase 1: Objects (f64 handles)
-            ("object_new", t_void_f64),                 // () -> handle
-            ("object_set", t_f64_f64_f64_f64), // (handle, key_str, value) -> handle (chaining)
-            ("object_get", t_f64_f64_f64),     // (handle, key_str) -> value
-            ("object_get_dynamic", t_f64_f64_f64), // (handle, key) -> value
-            ("object_set_dynamic", t_f64_f64_f64_void), // (handle, key, value) -> void
-            ("object_delete", t_f64_f64_void), // (handle, key_str) -> void
-            ("object_delete_dynamic", t_f64_f64_void), // (handle, key) -> void
-            ("object_keys", t_f64_f64),        // (handle) -> array_handle
-            ("object_values", t_f64_f64),      // (handle) -> array_handle
-            ("object_entries", t_f64_f64),     // (handle) -> array_handle
-            ("object_has_property", t_f64_f64_i32), // (handle, key) -> i32
-            ("object_assign", t_f64_f64_f64),  // (target, source) -> target
-            // Phase 1: Arrays
-            ("array_new", t_void_f64),            // () -> handle
-            ("array_push", t_f64_f64_f64),        // (handle, value) -> handle (chaining)
-            ("array_pop", t_f64_f64),             // (handle) -> value
-            ("array_get", t_f64_f64_f64),         // (handle, index) -> value
-            ("array_set", t_f64_f64_f64_void),    // (handle, index, value) -> void
-            ("array_length", t_f64_f64),          // (handle) -> length
-            ("array_slice", t_f64_f64_f64_f64),   // (handle, start, end) -> new_handle
-            ("array_splice", t_f64_f64_f64_f64),  // (handle, start, deleteCount) -> removed_handle
-            ("array_shift", t_f64_f64),           // (handle) -> value
-            ("array_unshift", t_f64_f64_void),    // (handle, value) -> void
-            ("array_join", t_f64_f64_f64),        // (handle, separator) -> string
-            ("array_index_of", t_f64_f64_f64),    // (handle, value) -> index
-            ("array_includes", t_f64_f64_i32),    // (handle, value) -> i32
-            ("array_concat", t_f64_f64_f64),      // (handle1, handle2) -> new_handle
-            ("array_reverse", t_f64_f64),         // (handle) -> handle
-            ("array_flat", t_f64_f64),            // (handle) -> new_handle
-            ("array_is_array", t_f64_i32),        // (value) -> i32
-            ("array_from", t_f64_f64),            // (value) -> handle
-            ("array_push_spread", t_f64_f64_f64), // (target, source) -> handle (chaining)
-            // Phase 1: Strings
-            ("string_charAt", t_f64_f64_f64), // (str, idx) -> str
-            ("string_substring", t_f64_f64_f64_f64), // (str, start, end) -> str
-            ("string_indexOf", t_f64_f64_f64), // (str, search) -> number
-            ("string_slice", t_f64_f64_f64_f64), // (str, start, end) -> str
-            ("string_toLowerCase", t_f64_f64),
-            ("string_toUpperCase", t_f64_f64),
-            ("string_trim", t_f64_f64),
-            ("string_includes", t_f64_f64_i32),
-            ("string_startsWith", t_f64_f64_i32),
-            ("string_endsWith", t_f64_f64_i32),
-            ("string_replace", t_f64_f64_f64_f64), // (str, pat, repl) -> str
-            ("string_split", t_f64_f64_f64),       // (str, delim) -> array_handle
-            ("string_fromCharCode", t_f64_f64),    // (code) -> str
-            ("string_padStart", t_f64_f64_f64_f64), // (str, len, fill) -> str
-            ("string_padEnd", t_f64_f64_f64_f64),
-            ("string_repeat", t_f64_f64_f64), // (str, count) -> str
-            ("string_match", t_f64_f64_f64),  // (str, regex) -> array_handle
-            ("math_log2", t_f64_f64),
-            ("math_log10", t_f64_f64),
-            // Phase 2: Closures
-            ("closure_new", t_f64_f64_f64), // (func_table_idx, capture_count) -> handle
-            ("closure_set_capture", t_f64_f64_f64_f64), // (handle, idx, value) -> handle (chaining)
-            ("closure_call_0", t_f64_f64),  // (handle) -> result
-            ("closure_call_1", t_f64_f64_f64), // (handle, arg0) -> result
-            ("closure_call_2", t_f64_f64_f64_f64), // (handle, arg0, arg1) -> result
-            ("closure_call_3", t_f64_f64_f64_f64_f64), // (handle, arg0, arg1, arg2) -> result
-            ("closure_call_spread", t_f64_f64_f64), // (handle, args_array) -> result
-            // Phase 2: Array higher-order
-            ("array_map", t_f64_f64_f64), // (handle, closure) -> new_handle
-            ("array_filter", t_f64_f64_f64),
-            ("array_forEach", t_f64_f64_void), // (handle, closure) -> void
-            ("array_reduce", t_f64_f64_f64_f64), // (handle, closure, initial) -> value
-            ("array_find", t_f64_f64_f64),     // (handle, closure) -> value
-            ("array_find_index", t_f64_f64_f64), // (handle, closure) -> number
-            ("array_sort", t_f64_f64_f64),     // (handle, closure) -> handle
-            ("array_some", t_f64_f64_i32),     // (handle, closure) -> i32
-            ("array_every", t_f64_f64_i32),    // (handle, closure) -> i32
-            // Phase 3: Classes
-            ("class_new", t_f64_f64_f64), // (class_id, field_count) -> handle
-            ("class_set_method", t_f64_f64_f64_void), // (class_id, name_str, func_table_idx) -> void
-            ("class_call_method", t_f64_f64_f64_f64), // (handle, name_str, args_array) -> result
-            ("class_get_field", t_f64_f64_f64),       // (handle, name_str) -> value
-            ("class_set_field", t_f64_f64_f64_void),  // (handle, name_str, value) -> void
-            ("class_set_static", t_f64_f64_f64_void), // (class_id, name_str, value) -> void
-            ("class_get_static", t_f64_f64_f64),      // (class_id, name_str) -> value
-            ("class_instanceof", t_f64_f64_i32),      // (handle, class_id) -> i32
-            // Phase 4: JSON
-            ("json_parse", t_f64_f64),     // (str) -> handle
-            ("json_stringify", t_f64_f64), // (value) -> str
-            // Phase 4: Map
-            ("map_new", t_void_f64),
-            ("map_set", t_f64_f64_f64_void), // (handle, key, value) -> void
-            ("map_get", t_f64_f64_f64),
-            ("map_has", t_f64_f64_i32),
-            ("map_delete", t_f64_f64_void),
-            ("map_size", t_f64_f64),
-            ("map_clear", t_f64_void),
-            ("map_entries", t_f64_f64),
-            ("map_keys", t_f64_f64),
-            ("map_values", t_f64_f64),
-            // Phase 4: Set
-            ("set_new", t_void_f64),
-            ("set_new_from_array", t_f64_f64),
-            ("set_add", t_f64_f64_void),
-            ("set_has", t_f64_f64_i32),
-            ("set_delete", t_f64_f64_void),
-            ("set_size", t_f64_f64),
-            ("set_clear", t_f64_void),
-            ("set_values", t_f64_f64),
-            // Phase 4: Date
-            ("date_new_val", t_f64_f64), // (opt_arg) -> handle
-            ("date_get_time", t_f64_f64),
-            ("date_to_iso_string", t_f64_f64),
-            ("date_get_full_year", t_f64_f64),
-            ("date_get_month", t_f64_f64),
-            ("date_get_date", t_f64_f64),
-            ("date_get_day", t_f64_f64),
-            ("date_get_hours", t_f64_f64),
-            ("date_get_minutes", t_f64_f64),
-            ("date_get_seconds", t_f64_f64),
-            ("date_get_milliseconds", t_f64_f64),
-            // Phase 4: Error
-            ("error_new", t_f64_f64),     // (message) -> handle
-            ("error_message", t_f64_f64), // (handle) -> string
-            // Phase 4: RegExp
-            ("regexp_new", t_f64_f64_f64), // (pattern, flags) -> handle
-            ("regexp_test", t_f64_f64_i32), // (regex, str) -> i32
-            // Phase 4: Globals
-            ("number_coerce", t_f64_f64),
-            ("is_nan", t_f64_i32),
-            ("is_finite", t_f64_i32),
-            // Phase 5
-            ("console_log_multi", t_f64_void), // (args_array) -> void
-            // Phase 1 addition: Class inheritance
-            ("class_set_parent", t_f64_f64_void), // (child_str, parent_str) -> void
-            // Phase 3: Try/Catch
-            ("try_start", t_void),         // () -> void
-            ("try_end", t_void),           // () -> void
-            ("throw_value", t_f64_void),   // (val) -> void
-            ("has_exception", t_void_i32), // () -> i32
-            ("get_exception", t_void_f64), // () -> f64
-            // Phase 4: URL
-            ("url_parse", t_f64_f64), // (url_str) -> handle
-            ("url_get_href", t_f64_f64),
-            ("url_get_pathname", t_f64_f64),
-            ("url_get_hostname", t_f64_f64),
-            ("url_get_port", t_f64_f64),
-            ("url_get_search", t_f64_f64),
-            ("url_get_hash", t_f64_f64),
-            ("url_get_origin", t_f64_f64),
-            ("url_get_protocol", t_f64_f64),
-            ("url_get_search_params", t_f64_f64),
-            ("searchparams_get", t_f64_f64_f64), // (handle, key) -> str
-            ("searchparams_has", t_f64_f64_i32), // (handle, key) -> i32
-            ("searchparams_set", t_f64_f64_f64_void), // (handle, key, val) -> void
-            ("searchparams_append", t_f64_f64_f64_void),
-            ("searchparams_delete", t_f64_f64_void),
-            ("searchparams_to_string", t_f64_f64),
-            // Phase 4: Crypto
-            ("crypto_random_uuid", t_void_f64),
-            ("crypto_random_bytes", t_f64_f64),
-            // Phase 4: Path
-            ("path_join", t_f64_f64_f64), // (a, b) -> str
-            ("path_dirname", t_f64_f64),
-            ("path_basename", t_f64_f64),
-            ("path_extname", t_f64_f64),
-            ("path_resolve", t_f64_f64),
-            // Phase 4: Process/OS
-            ("os_platform", t_void_f64),
-            ("process_argv", t_void_f64),
-            ("process_cwd", t_void_f64),
-            // Phase 6: Buffer
-            ("buffer_alloc", t_f64_f64),
-            ("buffer_from_string", t_f64_f64_f64),
-            ("buffer_to_string", t_f64_f64_f64),
-            ("buffer_get", t_f64_f64_f64),
-            ("buffer_set", t_f64_f64_f64_void),
-            ("buffer_length", t_f64_f64),
-            ("buffer_slice", t_f64_f64_f64_f64),
-            ("buffer_concat", t_f64_f64),
-            ("uint8array_new", t_f64_f64),
-            ("uint8array_from", t_f64_f64),
-            ("uint8array_length", t_f64_f64),
-            ("uint8array_get", t_f64_f64_f64),
-            ("uint8array_set", t_f64_f64_f64_void),
-            // Timers
-            ("set_timeout", t_f64_f64_f64), // (closure, delay) -> timer_id
-            ("set_interval", t_f64_f64_f64), // (closure, delay) -> timer_id
-            ("clear_timeout", t_f64_void),  // (id) -> void
-            ("clear_interval", t_f64_void), // (id) -> void
-            // Response properties
-            ("response_status", t_f64_f64), // (handle) -> number
-            ("response_ok", t_f64_i32),     // (handle) -> i32
-            ("response_headers_get", t_f64_f64_f64), // (handle, name) -> str
-            ("response_url", t_f64_f64),    // (handle) -> str
-            // Buffer extras
-            ("buffer_copy", {
-                self.get_type_idx(vec![ValType::I64; 5], vec![ValType::I64])
-            }),
-            ("buffer_write", t_f64_f64_f64_f64), // (handle, str, offset, encoding) -> number
-            ("buffer_equals", t_f64_f64_i32),    // (handle, other) -> i32
-            ("buffer_is_buffer", t_f64_i32),     // (val) -> i32
-            ("buffer_byte_length", t_f64_f64),   // (val) -> number
-            // Crypto extras
-            ("crypto_sha256", t_f64_f64), // (data) -> promise_handle
-            ("crypto_md5", t_f64_f64),    // (data) -> undefined
-            // Path extras
-            ("path_is_absolute", t_f64_i32), // (str) -> i32
-            // Phase 5: Async/Promise/Fetch
-            ("fetch_url", t_f64_f64), // (url_str) -> promise_handle
-            ("fetch_with_options", t_f64_f64_f64_f64_f64), // (url, method, body, headers_obj, redirect) -> promise_handle
-            ("response_json", t_f64_f64),                  // (response_handle) -> promise_handle
-            ("response_text", t_f64_f64),                  // (response_handle) -> promise_handle
-            ("promise_new", t_void_f64),                   // () -> promise_handle
-            ("promise_resolve", t_f64_f64_void),           // (promise_handle, value) -> void
-            ("promise_then", t_f64_f64_f64), // (promise_handle, closure_handle) -> promise_handle
-            ("await_promise", t_f64_f64),    // (value) -> resolved_value_or_value
-            // Memory-based bridge: args written to WASM memory at 0xFF00, only plain numbers as params
-            ("mem_call", {
-                self.get_type_idx(
-                    vec![ValType::F64, ValType::F64, ValType::I32],
-                    vec![ValType::F64],
-                )
-            }), // (func_name_id, arg_count, base_addr) -> f64 dummy
-            ("mem_call_i32", {
-                self.get_type_idx(
-                    vec![ValType::F64, ValType::F64, ValType::I32],
-                    vec![ValType::I32],
-                )
-            }), // (func_name_id, arg_count, base_addr) -> i32
-        ];
 
         // Collect all closures from all modules (they need function indices too).
         // Track the module index so closures can be associated with their parent module's func_map.
@@ -1464,9 +955,323 @@ impl WasmModuleEmitter {
             wasm_module.section(&table_section);
         }
 
+        // Compile all defined function bodies (everything after `__init_strings`)
+        // before emitting Memory, DataCount, Code, and Data sections so bridge names
+        // and compiler-generated strings are interned on demand into the final pool.
+        let mut compiled_bodies: Vec<Function> = Vec::new();
+
+        // User functions (skip async — they are JS bridge imports).
+        // Swap in the per-module func_map so FuncRef(id) resolves correctly within each module.
+        for (mod_idx, (_, module)) in modules.iter().enumerate() {
+            self.func_map = self.module_func_maps[mod_idx].clone();
+            self.current_mod_idx = mod_idx;
+            for hir_func in &module.functions {
+                if hir_func.is_async {
+                    continue;
+                }
+                compiled_bodies.push(self.compile_function(hir_func));
+            }
+        }
+
+        // Class constructors, methods, static methods, getters, setters
+        for (mod_idx, (_, module)) in modules.iter().enumerate() {
+            self.func_map = self.module_func_maps[mod_idx].clone();
+            self.current_mod_idx = mod_idx;
+            for class in &module.classes {
+                if let Some(ctor) = constructor_of(class, &classes) {
+                    compiled_bodies.push(self.compile_class_constructor(class, &ctor));
+                }
+                for method in &class.methods {
+                    compiled_bodies.push(self.compile_class_method(Some(&class.name), method));
+                }
+                for method in &class.static_methods {
+                    // Static methods are declared as `(params) -> i64` in
+                    // func_section unconditionally, so the body emitter must also
+                    // assume i64-returning regardless of whether the body has an
+                    // explicit `Stmt::Return`. Otherwise a static method that only
+                    // throws (or only falls through) produces a WASM body whose
+                    // `return` instructions leave an empty operand stack — V8
+                    // rejects with "expected i64 but nothing on stack".
+                    compiled_bodies.push(self.compile_static_method(class, method));
+                }
+                // A static accessor's `super` carries its own static home (`ClassMethodHome`).
+                for (_name, accessor) in class.getters.iter().chain(&class.setters) {
+                    let home = (!class.is_static_accessor(accessor)).then_some(class.name.as_str());
+                    compiled_bodies.push(self.compile_class_method(home, accessor));
+                }
+                for member in &class.computed_members {
+                    compiled_bodies
+                        .push(self.compile_class_method(Some(&class.name), &member.function));
+                }
+            }
+        }
+
+        // Closure functions — swap in the parent module's func_map for each closure
+        for (func_id, params, body, captures, mutable_captures, this, mod_idx) in &closure_funcs {
+            if self.module_func_maps[*mod_idx].contains_key(func_id) {
+                self.func_map = self.module_func_maps[*mod_idx].clone();
+                self.current_mod_idx = *mod_idx;
+                let home_class = closure_class.get(&(*mod_idx, *func_id)).map(String::as_str);
+                compiled_bodies.push(self.compile_closure(
+                    params,
+                    body,
+                    captures,
+                    mutable_captures,
+                    *this,
+                    home_class,
+                ));
+            }
+        }
+
+        // _start: call __init_strings, then execute module init code
+        {
+            // Collect locals PER-MODULE so LocalIds don't collide across modules.
+            // Each module declares Lets starting from id 0, so without per-module maps
+            // module B's `let id=1` would alias module A's `let id=1`.
+            let mut per_module_init_locals: Vec<BTreeMap<LocalId, u32>> =
+                Vec::with_capacity(modules.len());
+            let mut total_count = 0u32;
+            for (_, module) in modules {
+                let mut mod_map = BTreeMap::new();
+                collect_locals(&module.init, &mut mod_map, &mut total_count, 0);
+                for global in &module.globals {
+                    if let Some(init) = &global.init {
+                        collect_expr_locals(init, &mut mod_map, &mut total_count, 0);
+                    }
+                }
+                per_module_init_locals.push(mod_map);
+            }
+            // Global initializers use the module activation locals.
+
+            let num_locals = total_count;
+            let start_temp_local = num_locals;
+            let start_temp_i32 = num_locals + 3;
+            let locals = vec![(num_locals + 3, ValType::I64), (1, ValType::I32)];
+            let mut func = Function::new(locals);
+
+            // Call __init_strings first
+            func.instruction(&Instruction::Call(init_strings_idx));
+
+            // Each function's `__FnInfo` record, once, before any code can make a closure.
+            {
+                let no_locals = BTreeMap::new();
+                let infos: Vec<(u32, u32)> =
+                    self.fn_info_globals.iter().map(|(&f, &g)| (f, g)).collect();
+                let mut ctx = FuncEmitCtx::new(self, &no_locals, start_temp_local, start_temp_i32);
+                for (func_idx, gidx) in infos {
+                    let name = ctx.emitter.fn_names.get(&func_idx).copied().unwrap_or(0);
+                    let length = ctx.emitter.fn_lengths.get(&func_idx).copied().unwrap_or(0);
+                    let proto = ctx.emitter.fn_proto_code(func_idx);
+                    let constructible = ctx.emitter.fn_constructors.contains(&func_idx);
+                    ctx.emit_frame_begin(&mut func, 4);
+                    ctx.emit_store_const(
+                        &mut func,
+                        0,
+                        f64::from_bits((STRING_TAG << 48) | u64::from(name)),
+                    );
+                    ctx.emit_store_const(&mut func, 1, f64::from(length));
+                    ctx.emit_store_const(&mut func, 2, proto);
+                    ctx.emit_store_const(&mut func, 3, f64::from(u8::from(constructible)));
+                    ctx.emit_memcall(&mut func, "fn_info", 4);
+                    func.instruction(&Instruction::GlobalSet(gidx));
+                }
+            }
+
+            // Initialize globals — swap in per-module func_map for correct FuncRef resolution
+            for (mod_idx, (_, module)) in modules.iter().enumerate() {
+                self.func_map = self.module_func_maps[mod_idx].clone();
+                // Per-consumer import resolution (imported_var_globals /
+                // imported_func_indices / imported_ns_funcs) is keyed by
+                // current_mod_idx; a module-scope initializer that calls an
+                // imported symbol (e.g. `const P = vec3(...)`) resolves
+                // against a stale consumer without this and could bind
+                // another module's like-named export.
+                self.current_mod_idx = mod_idx;
+                for global in &module.globals {
+                    if let Some(init) = &global.init {
+                        let mut ctx = FuncEmitCtx::new(
+                            self,
+                            &per_module_init_locals[mod_idx],
+                            start_temp_local,
+                            start_temp_i32,
+                        );
+                        ctx.returns_value = false;
+                        ctx.emit_expr(&mut func, init);
+                        let gidx = self.global_map[&global.id];
+                        func.instruction(&Instruction::GlobalSet(gidx));
+                    } else if global.name == "__platform__" {
+                        func.instruction(&f64_const(WEB_PLATFORM_ID));
+                        func.instruction(&Instruction::I64ReinterpretF64);
+                        let gidx = self.global_map[&global.id];
+                        func.instruction(&Instruction::GlobalSet(gidx));
+                    }
+                }
+            }
+
+            // Register class methods with the bridge and set up inheritance
+            for (mod_idx, (_, module)) in modules.iter().enumerate() {
+                self.func_map = self.module_func_maps[mod_idx].clone();
+                self.current_mod_idx = mod_idx; // see the globals loop above
+                for class in &module.classes {
+                    let class_name_id = self.intern_string(&class.name);
+                    let class_bits = (STRING_TAG << 48) | (class_name_id as u64);
+
+                    // Register instance methods, named static methods and named accessors.
+                    let methods = self.class_method_map.get(&class.name).into_iter().flatten();
+                    // A static block (`__perry_static_init_N`) is not a property of the class.
+                    let statics = self
+                        .class_static_map
+                        .get(&class.name)
+                        .into_iter()
+                        .flatten()
+                        .filter(|(name, _)| !name.starts_with("__perry_static_init_"));
+                    let accessors = self
+                        .class_accessor_map
+                        .get(&class.name)
+                        .into_iter()
+                        .flatten();
+                    // The constructor registers its `__FnInfo` for the class value.
+                    let ctor = self
+                        .class_ctor_map
+                        .get(&class.name)
+                        .map(|&idx| ("class_set_ctor", class.name.clone(), idx, 0.0));
+                    // The fourth argument is a member's `fn_proto_code` or an `accessor_code`,
+                    // the fifth its `length`: a method's and the constructor's make its
+                    // `__FnInfo` (`class_set_method`).
+                    let registrations: Vec<(&str, String, u32, f64)> = methods
+                        .map(|(name, &idx)| ("class_set_method", name, idx))
+                        .chain(statics.map(|(name, &idx)| ("class_set_static_method", name, idx)))
+                        .map(|(bridge, name, idx)| {
+                            (bridge, name.clone(), idx, self.fn_proto_code(idx))
+                        })
+                        .chain(accessors.map(|(name, code, idx)| {
+                            ("class_set_accessor", name.clone(), *idx, *code)
+                        }))
+                        .chain(ctor)
+                        .collect();
+                    for (bridge, method_name, func_idx, last) in registrations {
+                        let method_name_id = self.intern_string(&method_name);
+                        let method_bits = (STRING_TAG << 48) | (method_name_id as u64);
+                        let length = self.fn_lengths.get(&func_idx).copied().unwrap_or(0);
+                        let table_idx = self
+                            .func_to_table_idx
+                            .get(&func_idx)
+                            .copied()
+                            .unwrap_or(func_idx);
+                        // Store args to memory for mem_call (Firefox NaN-safe: use I64Store)
+                        func.instruction(&Instruction::I32Const(0xFF00));
+                        func.instruction(&Instruction::I64Const(class_bits as i64));
+                        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
+                            offset: 0,
+                            align: 3,
+                            memory_index: 0,
+                        }));
+                        func.instruction(&Instruction::I32Const(0xFF08));
+                        func.instruction(&Instruction::I64Const(method_bits as i64));
+                        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
+                            offset: 0,
+                            align: 3,
+                            memory_index: 0,
+                        }));
+                        func.instruction(&Instruction::I32Const(0xFF10));
+                        func.instruction(&Instruction::I64Const(
+                            (table_idx as f64).to_bits() as i64
+                        ));
+                        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
+                            offset: 0,
+                            align: 3,
+                            memory_index: 0,
+                        }));
+                        func.instruction(&Instruction::I32Const(0xFF18));
+                        func.instruction(&Instruction::I64Const(last.to_bits() as i64));
+                        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
+                            offset: 0,
+                            align: 3,
+                            memory_index: 0,
+                        }));
+                        func.instruction(&Instruction::I32Const(0xFF20));
+                        func.instruction(
+                            &Instruction::I64Const(f64::from(length).to_bits() as i64),
+                        );
+                        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
+                            offset: 0,
+                            align: 3,
+                            memory_index: 0,
+                        }));
+                        let csm_id = self.intern_string(bridge);
+                        func.instruction(&f64_const(csm_id as f64));
+                        func.instruction(&f64_const(5.0));
+                        func.instruction(&Instruction::I32Const(0xFF00));
+                        func.instruction(&Instruction::Call(rt.mem_call));
+                        func.instruction(&Instruction::Drop);
+                    }
+
+                    // Set up inheritance
+                    if let Some(parent_name) = &class.extends_name {
+                        let parent_name_id = self.intern_string(parent_name);
+                        let parent_bits = (STRING_TAG << 48) | (parent_name_id as u64);
+                        func.instruction(&Instruction::I32Const(0xFF00));
+                        func.instruction(&Instruction::I64Const(class_bits as i64));
+                        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
+                            offset: 0,
+                            align: 3,
+                            memory_index: 0,
+                        }));
+                        func.instruction(&Instruction::I32Const(0xFF08));
+                        func.instruction(&Instruction::I64Const(parent_bits as i64));
+                        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
+                            offset: 0,
+                            align: 3,
+                            memory_index: 0,
+                        }));
+                        // A user parent's constructor slot, as `Expr::ClassRef` passes it, so
+                        // the child's class value inherits from the parent's; undefined for a
+                        // built-in parent (`extends Error`), which has no class value here.
+                        let parent_slot = if self.user_classes.contains(parent_name) {
+                            self.class_ctor_slot(parent_name).to_bits()
+                        } else {
+                            TAG_UNDEFINED
+                        };
+                        func.instruction(&Instruction::I32Const(0xFF10));
+                        func.instruction(&Instruction::I64Const(parent_slot as i64));
+                        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
+                            offset: 0,
+                            align: 3,
+                            memory_index: 0,
+                        }));
+                        let csp_id = self.intern_string("class_set_parent");
+                        func.instruction(&f64_const(csp_id as f64));
+                        func.instruction(&f64_const(3.0));
+                        func.instruction(&Instruction::I32Const(0xFF00));
+                        func.instruction(&Instruction::Call(rt.mem_call));
+                        func.instruction(&Instruction::Drop);
+                    }
+
+                    // Static field initializers run where the HIR places them, in source order.
+                }
+            }
+
+            // Execute init statements from all modules — swap in per-module func_map
+            // and per-module local map so LocalGets resolve to the correct WASM local
+            // (or fall back to module_let_globals via current_mod_idx).
+            for (mod_idx, (_, module)) in modules.iter().enumerate() {
+                self.func_map = self.module_func_maps[mod_idx].clone();
+                self.current_mod_idx = mod_idx;
+                let mod_locals = &per_module_init_locals[mod_idx];
+                let mut ctx = FuncEmitCtx::new(self, mod_locals, start_temp_local, start_temp_i32);
+                ctx.returns_value = false;
+                for stmt in &module.init {
+                    ctx.emit_stmt(&mut func, stmt, false);
+                }
+            }
+
+            func.instruction(&Instruction::End);
+            compiled_bodies.push(func);
+        }
+
         // --- Memory section ---
         let mut mem_section = MemorySection::new();
-        let pages = self.string_data.len().div_ceil(65536).max(2) as u64; // min 2 pages for 0xFF00 mem_call region
+        let pages = self.strings.borrow().data().len().div_ceil(65536).max(2) as u64; // min 2 pages for 0xFF00 mem_call region
         mem_section.memory(MemoryType {
             minimum: pages,
             maximum: None,
@@ -1572,17 +1377,18 @@ impl WasmModuleEmitter {
         }
 
         // --- DataCount section (required before Code when Data section exists) ---
-        if !self.string_data.is_empty() {
+        if !self.strings.borrow().data().is_empty() {
             wasm_module.section(&wasm_encoder::DataCountSection { count: 1 });
         }
 
         // --- Code section ---
         let mut code_section = CodeSection::new();
 
-        // __init_strings: register all string literals with the JS runtime
+        // __init_strings: register all interned strings with the JS runtime
         {
+            let strings = self.strings.borrow();
             let mut func = Function::new(vec![]);
-            for (_content, offset, len) in &self.string_table {
+            for (_content, offset, len) in strings.entries() {
                 func.instruction(&Instruction::I32Const(*offset as i32));
                 func.instruction(&Instruction::I32Const(*len as i32));
                 func.instruction(&Instruction::Call(rt.string_new));
@@ -1591,346 +1397,24 @@ impl WasmModuleEmitter {
             code_section.function(&func);
         }
 
-        // User functions (skip async — they are JS bridge imports).
-        // Swap in the per-module func_map so FuncRef(id) resolves correctly within each module.
-        for (mod_idx, (_, module)) in modules.iter().enumerate() {
-            self.func_map = self.module_func_maps[mod_idx].clone();
-            self.current_mod_idx = mod_idx;
-            for hir_func in &module.functions {
-                if hir_func.is_async {
-                    continue;
-                }
-                let func = self.compile_function(hir_func);
-                code_section.function(&func);
-            }
-        }
-
-        // Class constructors, methods, static methods, getters, setters
-        for (mod_idx, (_, module)) in modules.iter().enumerate() {
-            self.func_map = self.module_func_maps[mod_idx].clone();
-            self.current_mod_idx = mod_idx;
-            for class in &module.classes {
-                if let Some(ctor) = constructor_of(class, &classes) {
-                    let func = self.compile_class_constructor(class, &ctor);
-                    code_section.function(&func);
-                }
-                for method in &class.methods {
-                    let func = self.compile_class_method(Some(&class.name), method);
-                    code_section.function(&func);
-                }
-                for method in &class.static_methods {
-                    // Static methods are declared as `(params) -> i64` in
-                    // func_section (mod.rs:1701) unconditionally, so the
-                    // body emitter must also assume i64-returning regardless
-                    // of whether the body has an explicit `Stmt::Return`.
-                    // Otherwise a static method that only throws (or only
-                    // falls through) produces a WASM body whose `return`
-                    // instructions leave an empty operand stack — V8 rejects
-                    // with "expected i64 but nothing on stack".
-                    let func = self.compile_static_method(class, method);
-                    code_section.function(&func);
-                }
-                // A static accessor's `super` carries its own static home (`ClassMethodHome`).
-                for (_name, accessor) in class.getters.iter().chain(&class.setters) {
-                    let home = (!class.is_static_accessor(accessor)).then_some(class.name.as_str());
-                    let func = self.compile_class_method(home, accessor);
-                    code_section.function(&func);
-                }
-                for member in &class.computed_members {
-                    let func = self.compile_class_method(Some(&class.name), &member.function);
-                    code_section.function(&func);
-                }
-            }
-        }
-
-        // Closure functions — swap in the parent module's func_map for each closure
-        for (func_id, params, body, captures, mutable_captures, this, mod_idx) in &closure_funcs {
-            if self.module_func_maps[*mod_idx].contains_key(func_id) {
-                self.func_map = self.module_func_maps[*mod_idx].clone();
-                self.current_mod_idx = *mod_idx;
-                let home_class = closure_class.get(&(*mod_idx, *func_id)).map(String::as_str);
-                let func = self.compile_closure(
-                    params,
-                    body,
-                    captures,
-                    mutable_captures,
-                    *this,
-                    home_class,
-                );
-                code_section.function(&func);
-            }
-        }
-
-        // _start: call __init_strings, then execute module init code
-        {
-            // Collect locals PER-MODULE so LocalIds don't collide across modules.
-            // Each module declares Lets starting from id 0, so without per-module maps
-            // module B's `let id=1` would alias module A's `let id=1`.
-            let mut per_module_init_locals: Vec<BTreeMap<LocalId, u32>> =
-                Vec::with_capacity(modules.len());
-            let mut total_count = 0u32;
-            for (_, module) in modules {
-                let mut mod_map = BTreeMap::new();
-                collect_locals(&module.init, &mut mod_map, &mut total_count, 0);
-                for global in &module.globals {
-                    if let Some(init) = &global.init {
-                        collect_expr_locals(init, &mut mod_map, &mut total_count, 0);
-                    }
-                }
-                per_module_init_locals.push(mod_map);
-            }
-            // Global initializers use the module activation locals.
-
-            let num_locals = total_count;
-            let start_temp_local = num_locals;
-            let start_temp_i32 = num_locals + 3;
-            let locals = vec![(num_locals + 3, ValType::I64), (1, ValType::I32)];
-            let mut func = Function::new(locals);
-
-            // Call __init_strings first
-            func.instruction(&Instruction::Call(init_strings_idx));
-
-            // Each function's `__FnInfo` record, once, before any code can make a closure.
-            {
-                let no_locals = BTreeMap::new();
-                let infos: Vec<(u32, u32)> =
-                    self.fn_info_globals.iter().map(|(&f, &g)| (f, g)).collect();
-                let mut ctx = FuncEmitCtx::new(self, &no_locals, start_temp_local, start_temp_i32);
-                for (func_idx, gidx) in infos {
-                    let name = ctx.emitter.fn_names.get(&func_idx).copied().unwrap_or(0);
-                    let length = ctx.emitter.fn_lengths.get(&func_idx).copied().unwrap_or(0);
-                    let proto = ctx.emitter.fn_proto_code(func_idx);
-                    let constructible = ctx.emitter.fn_constructors.contains(&func_idx);
-                    ctx.emit_frame_begin(&mut func, 4);
-                    ctx.emit_store_const(
-                        &mut func,
-                        0,
-                        f64::from_bits((STRING_TAG << 48) | u64::from(name)),
-                    );
-                    ctx.emit_store_const(&mut func, 1, f64::from(length));
-                    ctx.emit_store_const(&mut func, 2, proto);
-                    ctx.emit_store_const(&mut func, 3, f64::from(u8::from(constructible)));
-                    ctx.emit_memcall(&mut func, "fn_info", 4);
-                    func.instruction(&Instruction::GlobalSet(gidx));
-                }
-            }
-
-            // Initialize globals — swap in per-module func_map for correct FuncRef resolution
-            for (mod_idx, (_, module)) in modules.iter().enumerate() {
-                self.func_map = self.module_func_maps[mod_idx].clone();
-                // Per-consumer import resolution (imported_var_globals /
-                // imported_func_indices / imported_ns_funcs) is keyed by
-                // current_mod_idx; a module-scope initializer that calls an
-                // imported symbol (e.g. `const P = vec3(...)`) resolves
-                // against a stale consumer without this and could bind
-                // another module's like-named export.
-                self.current_mod_idx = mod_idx;
-                for global in &module.globals {
-                    if let Some(init) = &global.init {
-                        let mut ctx = FuncEmitCtx::new(
-                            self,
-                            &per_module_init_locals[mod_idx],
-                            start_temp_local,
-                            start_temp_i32,
-                        );
-                        ctx.returns_value = false;
-                        ctx.emit_expr(&mut func, init);
-                        let gidx = self.global_map[&global.id];
-                        func.instruction(&Instruction::GlobalSet(gidx));
-                    } else if global.name == "__platform__" {
-                        func.instruction(&f64_const(WEB_PLATFORM_ID));
-                        func.instruction(&Instruction::I64ReinterpretF64);
-                        let gidx = self.global_map[&global.id];
-                        func.instruction(&Instruction::GlobalSet(gidx));
-                    }
-                }
-            }
-
-            // Register class methods with the bridge and set up inheritance
-            for (mod_idx, (_, module)) in modules.iter().enumerate() {
-                self.func_map = self.module_func_maps[mod_idx].clone();
-                self.current_mod_idx = mod_idx; // see the globals loop above
-                for class in &module.classes {
-                    let class_name_id = self
-                        .string_map
-                        .get(class.name.as_str())
-                        .copied()
-                        .unwrap_or(0);
-                    let class_bits = (STRING_TAG << 48) | (class_name_id as u64);
-
-                    // Register instance methods, named static methods and named accessors.
-                    let methods = self.class_method_map.get(&class.name).into_iter().flatten();
-                    // A static block (`__perry_static_init_N`) is not a property of the class.
-                    let statics = self
-                        .class_static_map
-                        .get(&class.name)
-                        .into_iter()
-                        .flatten()
-                        .filter(|(name, _)| !name.starts_with("__perry_static_init_"));
-                    let accessors = self
-                        .class_accessor_map
-                        .get(&class.name)
-                        .into_iter()
-                        .flatten();
-                    // The constructor registers its `__FnInfo` for the class value.
-                    let ctor = self
-                        .class_ctor_map
-                        .get(&class.name)
-                        .map(|&idx| ("class_set_ctor", class.name.clone(), idx, 0.0));
-                    // The fourth argument is a member's `fn_proto_code` or an `accessor_code`,
-                    // the fifth its `length`: a method's and the constructor's make its
-                    // `__FnInfo` (`class_set_method`).
-                    let registrations: Vec<(&str, String, u32, f64)> = methods
-                        .map(|(name, &idx)| ("class_set_method", name, idx))
-                        .chain(statics.map(|(name, &idx)| ("class_set_static_method", name, idx)))
-                        .map(|(bridge, name, idx)| {
-                            (bridge, name.clone(), idx, self.fn_proto_code(idx))
-                        })
-                        .chain(accessors.map(|(name, code, idx)| {
-                            ("class_set_accessor", name.clone(), *idx, *code)
-                        }))
-                        .chain(ctor)
-                        .collect();
-                    for (bridge, method_name, func_idx, last) in registrations {
-                        let real_name = method_name.as_str();
-                        let method_name_id = self.string_map.get(real_name).copied().unwrap_or(0);
-                        let method_bits = (STRING_TAG << 48) | (method_name_id as u64);
-                        let length = self.fn_lengths.get(&func_idx).copied().unwrap_or(0);
-                        let table_idx = self
-                            .func_to_table_idx
-                            .get(&func_idx)
-                            .copied()
-                            .unwrap_or(func_idx);
-                        // Store args to memory for mem_call (Firefox NaN-safe: use I64Store)
-                        func.instruction(&Instruction::I32Const(0xFF00));
-                        func.instruction(&Instruction::I64Const(class_bits as i64));
-                        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
-                            offset: 0,
-                            align: 3,
-                            memory_index: 0,
-                        }));
-                        func.instruction(&Instruction::I32Const(0xFF08));
-                        func.instruction(&Instruction::I64Const(method_bits as i64));
-                        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
-                            offset: 0,
-                            align: 3,
-                            memory_index: 0,
-                        }));
-                        func.instruction(&Instruction::I32Const(0xFF10));
-                        func.instruction(&Instruction::I64Const(
-                            (table_idx as f64).to_bits() as i64
-                        ));
-                        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
-                            offset: 0,
-                            align: 3,
-                            memory_index: 0,
-                        }));
-                        func.instruction(&Instruction::I32Const(0xFF18));
-                        func.instruction(&Instruction::I64Const(last.to_bits() as i64));
-                        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
-                            offset: 0,
-                            align: 3,
-                            memory_index: 0,
-                        }));
-                        func.instruction(&Instruction::I32Const(0xFF20));
-                        func.instruction(
-                            &Instruction::I64Const(f64::from(length).to_bits() as i64),
-                        );
-                        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
-                            offset: 0,
-                            align: 3,
-                            memory_index: 0,
-                        }));
-                        let csm_id = self.string_map.get(bridge).copied().unwrap_or(0);
-                        func.instruction(&f64_const(csm_id as f64));
-                        func.instruction(&f64_const(5.0));
-                        func.instruction(&Instruction::I32Const(0xFF00));
-                        func.instruction(&Instruction::Call(rt.mem_call));
-                        func.instruction(&Instruction::Drop);
-                    }
-
-                    // Set up inheritance
-                    if let Some(parent_name) = &class.extends_name {
-                        let parent_name_id = self
-                            .string_map
-                            .get(parent_name.as_str())
-                            .copied()
-                            .unwrap_or(0);
-                        let parent_bits = (STRING_TAG << 48) | (parent_name_id as u64);
-                        func.instruction(&Instruction::I32Const(0xFF00));
-                        func.instruction(&Instruction::I64Const(class_bits as i64));
-                        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
-                            offset: 0,
-                            align: 3,
-                            memory_index: 0,
-                        }));
-                        func.instruction(&Instruction::I32Const(0xFF08));
-                        func.instruction(&Instruction::I64Const(parent_bits as i64));
-                        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
-                            offset: 0,
-                            align: 3,
-                            memory_index: 0,
-                        }));
-                        // A user parent's constructor slot, as `Expr::ClassRef` passes it, so
-                        // the child's class value inherits from the parent's; undefined for a
-                        // built-in parent (`extends Error`), which has no class value here.
-                        let parent_slot = if self.user_classes.contains(parent_name) {
-                            self.class_ctor_slot(parent_name).to_bits()
-                        } else {
-                            TAG_UNDEFINED
-                        };
-                        func.instruction(&Instruction::I32Const(0xFF10));
-                        func.instruction(&Instruction::I64Const(parent_slot as i64));
-                        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
-                            offset: 0,
-                            align: 3,
-                            memory_index: 0,
-                        }));
-                        let csp_id = self
-                            .string_map
-                            .get("class_set_parent")
-                            .copied()
-                            .unwrap_or(0);
-                        func.instruction(&f64_const(csp_id as f64));
-                        func.instruction(&f64_const(3.0));
-                        func.instruction(&Instruction::I32Const(0xFF00));
-                        func.instruction(&Instruction::Call(rt.mem_call));
-                        func.instruction(&Instruction::Drop);
-                    }
-
-                    // Static field initializers run where the HIR places them, in source order.
-                }
-            }
-
-            // Execute init statements from all modules — swap in per-module func_map
-            // and per-module local map so LocalGets resolve to the correct WASM local
-            // (or fall back to module_let_globals via current_mod_idx).
-            for (mod_idx, (_, module)) in modules.iter().enumerate() {
-                self.func_map = self.module_func_maps[mod_idx].clone();
-                self.current_mod_idx = mod_idx;
-                let mod_locals = &per_module_init_locals[mod_idx];
-                let mut ctx = FuncEmitCtx::new(self, mod_locals, start_temp_local, start_temp_i32);
-                ctx.returns_value = false;
-                for stmt in &module.init {
-                    ctx.emit_stmt(&mut func, stmt, false);
-                }
-            }
-
-            func.instruction(&Instruction::End);
-            code_section.function(&func);
+        for func in &compiled_bodies {
+            code_section.function(func);
         }
 
         wasm_module.section(&code_section);
 
         // --- Data section (string literal bytes, must come after Code) ---
-        if !self.string_data.is_empty() {
-            let mut data_section = DataSection::new();
-            data_section.active(
-                0,
-                &wasm_encoder::ConstExpr::i32_const(0),
-                self.string_data.iter().copied(),
-            );
-            wasm_module.section(&data_section);
+        {
+            let strings = self.strings.borrow();
+            if !strings.data().is_empty() {
+                let mut data_section = DataSection::new();
+                data_section.active(
+                    0,
+                    &wasm_encoder::ConstExpr::i32_const(0),
+                    strings.data().iter().copied(),
+                );
+                wasm_module.section(&data_section);
+            }
         }
 
         let wasm_bytes = wasm_module.finish();

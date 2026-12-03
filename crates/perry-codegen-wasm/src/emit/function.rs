@@ -289,7 +289,6 @@ impl WasmModuleEmitter {
         let temp_i32_idx = temp_local_idx + 3;
         let locals = vec![(extra_locals + 3, ValType::I64), (1, ValType::I32)];
         let mut func = Function::new(locals);
-        let _rt = self.rt.as_ref().unwrap();
 
         // Field initializers: class_init_field(this, field_name, value) via mem_call
         let emit_field_inits = |func: &mut Function| {
@@ -325,11 +324,7 @@ impl WasmModuleEmitter {
                     memory_index: 0,
                 }));
                 // Store field name to slot 1
-                let field_id = self
-                    .string_map
-                    .get(field.name.as_str())
-                    .copied()
-                    .unwrap_or(0);
+                let field_id = self.intern_string(&field.name);
                 let field_bits = (STRING_TAG << 48) | (field_id as u64);
                 func.instruction(&Instruction::LocalGet(temp_i32_idx));
                 func.instruction(&Instruction::I32Const(8));
@@ -468,12 +463,7 @@ impl<'a> FuncEmitCtx<'a> {
     pub(super) fn emit_store_arg(&mut self, func: &mut Function, slot: u32, expr: &Expr) {
         match expr {
             Expr::String(s) => {
-                let string_id = self
-                    .emitter
-                    .string_map
-                    .get(s.as_str())
-                    .copied()
-                    .unwrap_or(0);
+                let string_id = self.emitter.intern_string(s);
                 let bits = (STRING_TAG << 48) | (string_id as u64);
                 self.emit_slot_addr(func, slot);
                 func.instruction(&Instruction::I64Const(bits as i64));

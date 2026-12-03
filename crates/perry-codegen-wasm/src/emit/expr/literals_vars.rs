@@ -29,12 +29,7 @@ impl<'a> FuncEmitCtx<'a> {
                 func.instruction(&Instruction::I64Const(TAG_NULL as i64));
             }
             Expr::String(s) => {
-                let string_id = self
-                    .emitter
-                    .string_map
-                    .get(s.as_str())
-                    .copied()
-                    .unwrap_or(0);
+                let string_id = self.emitter.intern_string(s);
                 // All values are i64 now. i64.const preserves all bits.
                 let bits = (STRING_TAG << 48) | (string_id as u64);
                 func.instruction(&Instruction::I64Const(bits as i64));

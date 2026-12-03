@@ -577,8 +577,9 @@ impl<'a> FuncEmitCtx<'a> {
                             .tdz_names
                             .get(&(self.emitter.current_mod_idx, *id))
                             .filter(|_| tdz);
-                        match name.and_then(|n| self.emitter.string_map.get(n.as_str())) {
-                            Some(&key_id) => {
+                        match name {
+                            Some(n) => {
+                                let key_id = self.emitter.intern_string(n.as_str());
                                 let name_bits = (STRING_TAG << 48) | (key_id as u64);
                                 func.instruction(&Instruction::I64Const(name_bits as i64));
                                 self.emit_box_call(func, "box_new_tdz");

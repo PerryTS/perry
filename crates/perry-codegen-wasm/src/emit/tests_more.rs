@@ -1619,3 +1619,6 @@ mod array_iterator;
 
 #[path = "web_layout_tests.rs"]
 mod web_layout;
+
+#[path = "prune_rt_strings_tests.rs"]
+mod prune_rt_strings;
