@@ -204,6 +204,21 @@ fn matches_glob_answers_like_minimatch() {
         (false, "", "+(|a)", false),
         (false, "", "?(a|)", true),
         (false, "b", "@(a|)b", true),
+        (false, ".x", "@(@(*)|z)", false),
+        (false, "x", "@(@(*)|z)", true),
+        (false, ".x", "@(@(.x)|z)", true),
+        (false, ".x", "+(@(*))", false),
+        (false, "..", "@(@(*)|z)", false),
+        (false, "", "@(*)", false),
+        (false, "a/", "a/@(*)", false),
+        (false, "x", "@(*)", true),
+        (false, "a", "**()", true),
+        (false, "a", "!(a|)", true),
+        (false, "b", "!(@(b))", true),
+        (false, "", "!(@(b))", false),
+        (false, "a", "@(!(?|))", false),
+        (false, "a", "!(!(@(a)))", true),
+        (false, "aa", "!(!()*)@(!(+())?()*)", true),
     ] {
         let (subject_ptr, pattern_ptr) = (string_to_js(subject), string_to_js(pattern));
         let got = if win32 {

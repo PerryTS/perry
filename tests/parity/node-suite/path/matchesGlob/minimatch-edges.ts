@@ -1,10 +1,12 @@
 // matchesGlob as Node's bundled minimatch answers: extglob arms that contain `[|]`,
-// nested extglobs, a negative extglob nested in another or followed by more pattern,
-// empty extglobs and empty arms, unclosed classes and astral class members, unfinished
-// and nested negative extglobs at a leading dot, globstar sections, NUL text around
-// braces, extreme brace ranges and the brace length limit, `//?/C:` drive roots and
-// duplicate folded alternatives, one UTF-16 unit per `?`, lone surrogates, and the
-// errors for an over-long pattern and a regular expression too large.
+// nested extglobs and their leading-dot and non-empty arms, a negative extglob nested
+// in another or followed by more pattern, empty extglobs and empty arms, a negative
+// extglob whose last arm ends empty, a star run before an extglob, unclosed
+// classes and astral class members, unfinished and nested negative extglobs at a
+// leading dot, globstar sections, NUL text around braces, extreme brace ranges and
+// the brace length limit, `//?/C:` drive roots and duplicate folded alternatives, one
+// UTF-16 unit per `?`, lone surrogates, and the errors for an over-long pattern and a
+// regular expression too large.
 import * as path from "node:path";
 
 for (const [subject, pattern] of [
@@ -44,6 +46,17 @@ for (const [subject, pattern] of [
   ["z.x", "+(!(a)x|z)"],
   ["", "@(a|)"],
   ["1000000000000000100", "{1000000000000000128..1000000000000000128}"],
+  [".x", "@(@(*)|z)"],
+  ["x", "@(@(*)|z)"],
+  [".x", "+(@(*))"],
+  ["", "@(*)"],
+  ["a/", "a/@(*)"],
+  ["a", "**()"],
+  ["a", "!(a|)"],
+  ["b", "!(@(b))"],
+  ["a", "@(!(?|))"],
+  ["a", "!(!(@(a)))"],
+  ["aa", "!(!()*)@(!(+())?()*)"],
 ] as const) {
   console.log(JSON.stringify(subject), JSON.stringify(pattern), path.posix.matchesGlob(subject, pattern));
 }
