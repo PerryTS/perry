@@ -128,6 +128,7 @@ mod procon4;
 mod procon4_emit;
 mod procon7;
 mod procon9;
+mod procon10;
 mod dynamic_import_options;
 mod e20g2_self_store;
 mod globesc1;
