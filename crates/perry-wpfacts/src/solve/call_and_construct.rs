@@ -1168,6 +1168,21 @@ impl Model {
                 self.with_native(call, |m, call| builtins::run_construct(m, e, call));
             }
             TokKind::Top | TokKind::BuiltinFn(_) => {
+                // The realm's own global constructor as a value
+                // (`new util.TextEncoder()`: node:util's export is the
+                // global's value): its [[Construct]] is the intrinsic's, the
+                // one `new TextEncoder()` runs (`construct_realm`).
+                if let TokKind::BuiltinFn(Native::Member { identity, holder: None }) =
+                    self.toks[t as usize]
+                {
+                    if !self.unit_mode && builtins::realm_global_constructor(identity) {
+                        self.diagnostic_callee(call, t);
+                        self.with_native(call, |m, call| {
+                            builtins::construct_realm(m, identity, call, false)
+                        });
+                        return;
+                    }
+                }
                 if t == TOP {
                     self.top_calls += 1;
                 }
