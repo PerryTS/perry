@@ -228,12 +228,6 @@ impl<'a> FuncEmitCtx<'a> {
                     "perry/ui" | "perry/system" => {
                         // Memory-based dispatch: write args to WASM memory via i64.store.
                         let bridge_name = map_ui_method(method, class_name.as_deref());
-                        let _name_id = self
-                            .emitter
-                            .string_map
-                            .get(bridge_name)
-                            .copied()
-                            .unwrap_or(0);
                         let mut slot = 0u32;
                         let total_slots =
                             (if object.is_some() { 1 } else { 0 }) + args.len() as u32;
@@ -616,8 +610,7 @@ impl<'a> FuncEmitCtx<'a> {
                                     if !args.is_empty() {
                                         self.emit_expr(func, &args[0]);
                                     } else {
-                                        let comma_id =
-                                            self.emitter.string_map.get(",").copied().unwrap_or(0);
+                                        let comma_id = self.emitter.intern_string(",");
                                         let bits = (STRING_TAG << 48) | (comma_id as u64);
                                         func.instruction(&Instruction::I64Const(bits as i64));
                                     }
@@ -895,12 +888,7 @@ impl<'a> FuncEmitCtx<'a> {
                                 }
                                 _ => {
                                     // Fall back to class_call_method via mem_call
-                                    let method_id = self
-                                        .emitter
-                                        .string_map
-                                        .get(method.as_str())
-                                        .copied()
-                                        .unwrap_or(0);
+                                    let method_id = self.emitter.intern_string(method);
                                     // obj is already on the stack from emit_expr(obj) above
                                     // Open the frame before any slot store, then build the args array in
                                     // frames above it.

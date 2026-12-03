@@ -186,7 +186,7 @@ impl<'a> FuncEmitCtx<'a> {
                             self.emit_expr(func, &args[1]);
                         } else {
                             // Empty flags string
-                            let empty_id = self.emitter.string_map.get("").copied().unwrap_or(0);
+                            let empty_id = self.emitter.intern_string("");
                             let empty_bits = (STRING_TAG << 48) | (empty_id as u64);
                             func.instruction(&Instruction::I64Const(empty_bits as i64));
                         }
@@ -322,12 +322,7 @@ impl<'a> FuncEmitCtx<'a> {
                 }
 
                 // User-defined class instantiation
-                let class_name_id = self
-                    .emitter
-                    .string_map
-                    .get(class_name.as_str())
-                    .copied()
-                    .unwrap_or(0);
+                let class_name_id = self.emitter.intern_string(class_name);
                 let class_bits = (STRING_TAG << 48) | (class_name_id as u64);
                 let host_base = self.host_base_parent(class_name);
                 self.emit_frame_begin(func, if host_base.is_some() { 3 } else { 2 });
@@ -842,19 +837,9 @@ impl<'a> FuncEmitCtx<'a> {
                     }
                 }
                 // Fallback: bridge dispatch via mem_call
-                let class_id = self
-                    .emitter
-                    .string_map
-                    .get(class_name.as_str())
-                    .copied()
-                    .unwrap_or(0);
+                let class_id = self.emitter.intern_string(class_name);
                 let class_bits = (STRING_TAG << 48) | (class_id as u64);
-                let method_id = self
-                    .emitter
-                    .string_map
-                    .get(method_name.as_str())
-                    .copied()
-                    .unwrap_or(0);
+                let method_id = self.emitter.intern_string(method_name);
                 let method_bits = (STRING_TAG << 48) | (method_id as u64);
                 // The frame is open before any slot store; the args array is built in
                 // frames above it.
@@ -902,12 +887,7 @@ impl<'a> FuncEmitCtx<'a> {
                             func.instruction(&Instruction::I64ReinterpretF64);
                         }
                         EnumResolvedValue::String(s) => {
-                            let id = self
-                                .emitter
-                                .string_map
-                                .get(s.as_str())
-                                .copied()
-                                .unwrap_or(0);
+                            let id = self.emitter.intern_string(&s);
                             let bits = (STRING_TAG << 48) | (id as u64);
                             func.instruction(&Instruction::I64Const(bits as i64));
                         }
@@ -917,12 +897,7 @@ impl<'a> FuncEmitCtx<'a> {
                     func.instruction(&Instruction::I64ReinterpretF64);
                 } else {
                     // Fallback: return the member name as a string
-                    let id = self
-                        .emitter
-                        .string_map
-                        .get(member_name.as_str())
-                        .copied()
-                        .unwrap_or(0);
+                    let id = self.emitter.intern_string(member_name);
                     let bits = (STRING_TAG << 48) | (id as u64);
                     func.instruction(&Instruction::I64Const(bits as i64));
                 }
@@ -941,12 +916,7 @@ impl<'a> FuncEmitCtx<'a> {
             // --- InstanceOf ---
             Expr::InstanceOf { expr, ty, .. } => {
                 self.emit_expr(func, expr);
-                let type_id = self
-                    .emitter
-                    .string_map
-                    .get(ty.as_str())
-                    .copied()
-                    .unwrap_or(0);
+                let type_id = self.emitter.intern_string(ty);
                 let type_bits = (STRING_TAG << 48) | (type_id as u64);
                 self.emit_frame_begin(func, 2);
                 func.instruction(&Instruction::LocalSet(self.temp_local));
@@ -1031,12 +1001,7 @@ impl<'a> FuncEmitCtx<'a> {
 
     /// `class_name` as the string value a class bridge takes.
     fn class_name_value(&self, class_name: &str) -> f64 {
-        let class_id = self
-            .emitter
-            .string_map
-            .get(class_name)
-            .copied()
-            .unwrap_or(0);
+        let class_id = self.emitter.intern_string(class_name);
         f64::from_bits((STRING_TAG << 48) | (class_id as u64))
     }
 }
@@ -1054,10 +1019,8 @@ impl<'a> FuncEmitCtx<'a> {
     ) {
         let class_id = self
             .current_class
-            .as_ref()
-            .and_then(|name| self.emitter.string_map.get(name.as_str()))
-            .copied()
-            .unwrap_or(0);
+            .as_deref()
+            .map_or(0, |name| self.emitter.intern_string(name));
         let class_bits = (STRING_TAG << 48) | (class_id as u64);
         let store = Instruction::I64Store(wasm_encoder::MemArg {
             offset: 0,

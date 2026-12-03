@@ -31,10 +31,9 @@ mod url_process_path;
 
 use super::*;
 
-pub(super) use buffers::{typed_array_new, TYPED_ARRAY_CTORS};
+pub(super) use buffers::typed_array_new;
 pub(super) use class_eval::{staged_computed_key, template_static_read, unstaged_computed_keys};
 pub(super) use classes::is_external_value;
-pub(super) use iterator_records::BRIDGES as ITERATOR_RECORD_BRIDGES;
 pub(super) use iterator_records::EAGER as ITERATOR_RECORD_EAGER;
 pub(super) use objects::reflection_bridge;
 pub(super) use private_names::private_accessor_call;

@@ -1637,3 +1637,6 @@ mod host_coercion;
 
 #[path = "join_conversion_tests.rs"]
 mod join_conversion;
+
+#[path = "prune_rt_strings_tests.rs"]
+mod prune_rt_strings;

@@ -21,27 +21,6 @@ pub(in crate::emit) const EAGER: &[&str] = &[
     "typedArrayForOfAdmits",
 ];
 
-/// Every bridge this module calls, for the string table.
-pub(in crate::emit) const BRIDGES: &[&str] = &[
-    "rt_arrayRecordNeedsIterator",
-    "rt_arrayRecordLength",
-    "rt_arrayRecordLiteral",
-    "rt_arrayRecordClose",
-    "rt_arrayRecordCloseAbsent",
-    "rt_iteratorNextMethod",
-    "rt_iteratorStepOutput",
-    "rt_iteratorCloseIfNotDone",
-    "rt_iteratorCloseOnThrow",
-    "rt_iteratorRestAppend",
-    "rt_iteratorRestToArray",
-    "rt_iteratorStep",
-    "rt_getIterator",
-    "rt_iterableToArray",
-    "rt_arrayIterationPatched",
-    "rt_typedArrayForOfAdmits",
-    "rt_requireObjectCoercible",
-];
-
 impl<'a> FuncEmitCtx<'a> {
     pub(super) fn try_emit_expr_iterator_records(
         &mut self,
