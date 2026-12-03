@@ -110,8 +110,9 @@ pub(super) struct WasmModuleEmitter {
     pub(super) func_param_counts: BTreeMap<u32, usize>,
     /// WASM function index → the parameter slot of its rest parameter, counting
     /// `this` and captures. A direct call packs the arguments from that slot on into
-    /// one array; the module exports the slot as `__wasm_rest_<idx>` for the runtime,
-    /// which packs them for a call through the function table.
+    /// one array; the module exports the slot as `__wasm_rest_slot_<table_idx>` for
+    /// the runtime, keyed by the function's `__indirect_function_table` slot so
+    /// post-link optimizers that renumber or merge functions preserve packing.
     pub(super) rest_params: BTreeMap<u32, usize>,
     /// Issue #1071: cross-module imported VARIABLE resolution.
     /// Maps `(consumer_mod_idx, imported_local_name)` → WASM global index
