@@ -145,7 +145,7 @@ pub(in crate::builtins) fn site_new_array(m: &mut Model, call: CallId) -> Tok {
     let site = m.calls[call as usize].site;
     let birth = m.arr_len_at_site.get(&site).copied().unwrap_or_default();
     let reps = m.array_reps;
-    let hole_free = reps && (birth.hole_free || m.arr_dense_sabotage);
+    let hole_free = reps && (birth.hole_free || birth.one_elem || m.arr_dense_sabotage);
     site_tmpl_born(m, call, "Array", hole_free, reps)
 }
 

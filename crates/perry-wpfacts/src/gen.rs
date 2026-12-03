@@ -345,6 +345,10 @@ pub struct Gen<'a> {
     /// Rule DA collectors of the `if`/`switch` statements being walked
     /// (module, local, function body, node): `narrow::Gen::def_assign_begin`.
     pub(crate) def_collect: Vec<(u32, u32, FnIdx, NodeId)>,
+    /// The one argument of the `new Array(x)` being walked is never a
+    /// Number (`Gen::expr_construct`, `never_number`): taken by
+    /// `new_builtin`.
+    pub(crate) new_array_elem: bool,
     /// In-bounds index stores (`gen/in_bounds.rs`).
     pub(crate) in_bounds: in_bounds::InBounds,
     /// The function body being walked and its locals a guard may narrow
@@ -886,6 +890,7 @@ impl<'a> Gen<'a> {
             code_unit_arg: false,
             narrow: Vec::new(),
             def_collect: Vec::new(),
+            new_array_elem: false,
             in_bounds: Default::default(),
             narrow_scope: None,
             narrow_consts: Default::default(),

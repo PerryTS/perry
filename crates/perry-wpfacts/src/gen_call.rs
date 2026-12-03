@@ -906,11 +906,27 @@ impl<'a> Gen<'a> {
                 .filter(|k| (0..=i64::from(dense)).contains(k)),
             _ => None,
         };
+        // `new Array(x)` of an `x` that is never a Number
+        // (`Gen::new_array_elem`): the Array of the one element `x`
+        // (ECMA-262 23.1.1.1 step 5), length 1 with no hole
+        // (`js_array_constructor_single`: `js_array_alloc(1)`, length 1,
+        // slot 0 written).
+        let one_elem = std::mem::take(&mut self.new_array_elem)
+            && name == "Array"
+            && spread.is_empty()
+            && args.len() == 1;
         let (call, ret) = self.new_call(ThisArg::Undef, args, spread);
         if name == "Array" {
             let site = self.m.calls[call as usize].site;
             if let Some(k) = birth_len {
                 self.m.arr_len_at_site.entry(site).or_default().len = Some(k);
+            }
+            if one_elem {
+                let b = self.m.arr_len_at_site.entry(site).or_default();
+                if self.arr_lengths {
+                    b.len = Some(1);
+                }
+                b.one_elem = true;
             }
             // A push-filled `new Array()` (`push_fills`): born empty, so
             // without a hole, and with its fill's final length.

@@ -532,6 +532,10 @@ pub struct SiteBirth {
     /// The birth is the receiver of a one-argument `fill`
     /// (`new Array(k).fill(v)`, DESIGN-p4l1 §2.6): it holds no hole.
     pub hole_free: bool,
+    /// `new Array(x)` of an `x` that is never a Number (`Gen::new_builtin`,
+    /// ECMA-262 23.1.1.1 step 5): born with its one element at index 0, so
+    /// without a hole; its `len` is 1 with array lengths on.
+    pub one_elem: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
