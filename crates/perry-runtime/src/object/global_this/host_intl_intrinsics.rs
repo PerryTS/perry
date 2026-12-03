@@ -18,19 +18,24 @@ pub extern "C" fn perry_host_intl_namespace_new_v1(object_proto: u64) -> HostObj
         let scope = RuntimeHandleScope::new();
         let parent = scope.root_nanbox_u64(object_proto);
         let namespace = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
-        let value = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
-            namespace.get_raw_mut_ptr::<crate::ObjectHeader>() as i64,
-        ));
+        let value =
+            scope.root_nanbox_f64(namespace.with_mut_ptr(|p: *mut crate::ObjectHeader| {
+                crate::value::js_nanbox_pointer(p as i64)
+            }));
         let linked = crate::object::js_object_set_prototype_of(
             value.get_nanbox_f64(),
             parent.get_nanbox_f64(),
         );
-        assert_eq!(linked.to_bits(), value.get_nanbox_u64(), "Intl parent link failed");
+        assert_eq!(
+            linked.to_bits(),
+            value.get_nanbox_u64(),
+            "Intl parent link failed"
+        );
         {
             // The installer threads raw intrinsic pointers across its own
             // allocations (as the stock bootstrap does): no collection inside.
             let _no_move = crate::gc::GcSuppressScope::new();
-            crate::intl::install_intl_namespace(namespace.get_raw_mut_ptr());
+            namespace.with_mut_ptr(crate::intl::install_intl_namespace);
         }
         let tag = crate::string::js_string_from_bytes(b"Intl".as_ptr(), 4);
         let tag = scope.root_nanbox_f64(crate::value::js_nanbox_string(tag as i64));

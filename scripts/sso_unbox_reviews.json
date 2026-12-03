@@ -468,6 +468,22 @@
       "claim": "Reviewed 2026-12-03: only a heap string can lack a RuntimeHeap owner and need a managed copy. An inline short string is an immediate with no payload to own, so it returns unchanged with every other value; the cast runs only on bits tagged exactly STRING_TAG.",
       "rule": "mask-cast",
       "support_files": []
+    },
+    {
+      "path": "crates/perry-runtime/src/string/alloc.rs",
+      "function": "addref_heap_string_bits",
+      "body_sha256": "75814d4ef06c687c74cfea211c65c01410ebab671aec5bba86b0d1788ff09158",
+      "claim": "Reviewed 2026-12-03: demotes a heap string's refcount before a store. An inline short string has no StringHeader and no refcount, so it is correctly a no-op; the cast runs only on bits tagged exactly STRING_TAG, matching js_string_addref_if_heap_string.",
+      "rule": "heap-tag-only",
+      "support_files": []
+    },
+    {
+      "path": "crates/perry-runtime/src/string/alloc.rs",
+      "function": "addref_heap_string_bits",
+      "body_sha256": "75814d4ef06c687c74cfea211c65c01410ebab671aec5bba86b0d1788ff09158",
+      "claim": "Reviewed 2026-12-03: demotes a heap string's refcount before a store. An inline short string has no StringHeader and no refcount, so it is correctly a no-op; the cast runs only on bits tagged exactly STRING_TAG, matching js_string_addref_if_heap_string.",
+      "rule": "mask-cast",
+      "support_files": []
     }
   ],
   "support_files": {
