@@ -1799,6 +1799,7 @@ mod evteff;
 mod getter_result_decls;
 mod url_setter_decls;
 mod realm_ctor_value_new;
+mod deferred_class_parent;
 mod given_proto_census;
 mod given_proto_members;
 mod global_define_navigator;
