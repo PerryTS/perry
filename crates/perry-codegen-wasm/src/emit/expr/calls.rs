@@ -377,10 +377,10 @@ impl<'a> FuncEmitCtx<'a> {
                         self.emit_memcall(func, "console_call_spread", 2);
                         return true;
                     }
-                    self.emit_frame_begin(func, 2);
-                    self.emit_method_get_into_slot0(func, object, &name);
-                    self.emit_store_arg(func, 1, &list);
-                    self.emit_memcall(func, "method_invoke_spread", 2);
+                    self.emit_frame_begin(func, 4);
+                    self.emit_method_get_into_frame(func, object, &name);
+                    self.emit_store_arg(func, 3, &list);
+                    self.emit_memcall(func, "method_invoke_spread", 4);
                 } else {
                     self.emit_frame_begin(func, 2);
                     self.emit_store_arg(func, 0, callee);
@@ -394,14 +394,14 @@ impl<'a> FuncEmitCtx<'a> {
         true
     }
 
-    /// Look up `object[key]` via `method_get` and store the returned method-ref handle
-    /// into slot 0 of the caller's already-open invocation frame.
-    fn emit_method_get_into_slot0(&mut self, func: &mut Function, object: &Expr, key: &Expr) {
+    /// Evaluate `object` and `key` once into slots 0 and 1 of the caller's open
+    /// invocation frame, resolve `object[key]` via `method_get`, and store the
+    /// resolved callee into slot 2 without allocating a transient ref handle.
+    fn emit_method_get_into_frame(&mut self, func: &mut Function, object: &Expr, key: &Expr) {
         let global_receiver = matches!(
             object,
             Expr::GlobalGet(id) if !self.emitter.global_map.contains_key(id)
         );
-        self.emit_frame_begin(func, 2);
         if global_receiver {
             // The host global is independent of its mutable globalThis property.
             self.emit_store_arg(func, 0, &Expr::GlobalThisExpr);
@@ -409,9 +409,27 @@ impl<'a> FuncEmitCtx<'a> {
             self.emit_store_arg(func, 0, object);
         }
         self.emit_store_arg(func, 1, key);
+        let outer = self.current_frame_size;
+        self.emit_frame_begin(func, 2);
+        for slot in 0..2 {
+            self.emit_slot_addr(func, slot);
+            func.instruction(&Instruction::GlobalGet(self.emitter.nan_temp_global));
+            func.instruction(&Instruction::I32Const(((2 + outer - slot) * 8) as i32));
+            func.instruction(&Instruction::I32Sub);
+            func.instruction(&Instruction::I64Load(wasm_encoder::MemArg {
+                offset: 0,
+                align: 3,
+                memory_index: 0,
+            }));
+            func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
+                offset: 0,
+                align: 3,
+                memory_index: 0,
+            }));
+        }
         self.emit_memcall(func, "method_get", 2);
         func.instruction(&Instruction::LocalSet(self.temp_store_local));
-        self.emit_slot_addr(func, 0);
+        self.emit_slot_addr(func, 2);
         func.instruction(&Instruction::LocalGet(self.temp_store_local));
         func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
             offset: 0,
@@ -427,11 +445,11 @@ impl<'a> FuncEmitCtx<'a> {
         key: &Expr,
         args: &[Expr],
     ) {
-        self.emit_frame_begin(func, (args.len() + 1) as u32);
-        self.emit_method_get_into_slot0(func, object, key);
+        self.emit_frame_begin(func, (args.len() + 3) as u32);
+        self.emit_method_get_into_frame(func, object, key);
         for (i, arg) in args.iter().enumerate() {
-            self.emit_store_arg(func, (i + 1) as u32, arg);
+            self.emit_store_arg(func, (i + 3) as u32, arg);
         }
-        self.emit_memcall(func, "method_invoke", (args.len() + 1) as u32);
+        self.emit_memcall(func, "method_invoke", (args.len() + 3) as u32);
     }
 }

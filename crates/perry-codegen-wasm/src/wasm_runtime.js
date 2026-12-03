@@ -2891,18 +2891,14 @@ const __memDispatch = {
     const result = fn(...closure.captures, ...padded);
     return result === undefined ? undefined : __bitsToJsValue(result);
   },
-  // Two-step method call shared with async JS bodies: `method_get` reads `obj[name]`
-  // before arguments are evaluated; `method_invoke` / `method_invoke_spread` release
-  // the transient ref handle and invoke it.
-  method_get: (obj, name) => __jsMethodGet(obj, name),
-  method_invoke: (ref, ...args) => {
-    __releaseTempHandle(ref);
-    return __jsMethodInvoke(ref, args);
-  },
-  method_invoke_spread: (ref, args) => {
-    __releaseTempHandle(ref);
-    return __jsMethodInvoke(ref, Array.isArray(args) ? args : []);
-  },
+  // Two-step method call shared with async JS bodies: `method_get` resolves `obj[name]`
+  // directly without allocating a transient ref handle; the caller's Wasm frame holds
+  // `(receiver, name, callee)` across argument evaluation and drops them on unwind.
+  method_get: (obj, name) => __resolveMethod(obj, name).f,
+  method_invoke: (receiver, name, callee, ...args) =>
+    __invokeResolvedMethod(receiver, name, callee, args),
+  method_invoke_spread: (receiver, name, callee, args) =>
+    __invokeResolvedMethod(receiver, name, callee, Array.isArray(args) ? args : []),
 
   // Array higher-order methods — WASM callbacks use i64 (BigInt) params/returns.
   array_map: (arr, cb) => {
@@ -6992,35 +6988,42 @@ function __isUiHandle(v) {
   return typeof v === 'number' && (uiHandles.has(v) || uiStates.has(v));
 }
 
-function __releaseTempHandle(obj) {
-  if (obj && typeof obj === 'object') {
-    const id = objectHandles.get(obj);
-    if (id !== undefined) {
-      objectHandles.delete(obj);
-      handleStore.delete(id);
-    }
-  }
+const __uiMethodAdapters = Object.create(null);
+const __uiMethodFns = new WeakMap();
+function __uiMethodAdapter(name) {
+  let adapter = __uiMethodAdapters[name];
+  if (adapter) return adapter;
+  const uiFn = __perryUiDispatch[__uiMethodMap[name]];
+  if (!uiFn) return undefined;
+  adapter = function () {};
+  __uiMethodAdapters[name] = adapter;
+  __uiMethodFns.set(adapter, uiFn);
+  return adapter;
 }
 
 // Two-step method lookup shared by WASM (`method_get` / `method_invoke`) and async JS
 // bodies so the receiver is checked and the property is read once before arguments are
 // evaluated. User-class methods live on the class prototype (`__classProto`), so one
 // lookup handles own overrides, getters, Proxy traps and inherited class/host methods
-// without probing internal symbols. Only registered UI handles fall back to `__uiMethodMap`.
-function __jsMethodGet(obj, mname) {
+// without probing internal symbols. Only registered UI handles fall back to cached
+// `__uiMethodMap` adapters tracked in `__uiMethodFns`.
+function __resolveMethod(obj, mname) {
   if (__holdsProperties(mname)) {
     if (obj === null || obj === undefined) __throwNullReceiver(obj, mname);
     mname = __memDispatch.to_property_key(mname);
   }
-  const f = obj !== null && obj !== undefined && typeof obj !== 'object' && typeof obj !== 'function'
-    ? Reflect.get(Object.getPrototypeOf(obj), mname, obj)
-    : obj[mname];
+  const f = obj[mname];
   if (typeof f !== 'function' && !__isPerryClosure(f) && __isUiHandle(obj)
     && __hasOwn(__uiMethodMap, mname)) {
-    const uiFn = __perryUiDispatch[__uiMethodMap[mname]];
-    if (uiFn) return { r: obj, m: mname, ui: uiFn };
+    const uiAdapter = __uiMethodAdapter(mname);
+    if (uiAdapter) return { m: mname, f: uiAdapter };
   }
-  return { r: obj, m: mname, f };
+  return { m: mname, f };
+}
+
+function __jsMethodGet(obj, mname) {
+  const { m, f } = __resolveMethod(obj, mname);
+  return { r: obj, m, f };
 }
 
 // The host array methods, each with how many leading arguments it calls; the rest are data
@@ -7031,28 +7034,36 @@ const __arrayMethodCallbacks = new Map(Object.getOwnPropertyNames(Array.prototyp
   .filter((name) => name !== 'constructor' && typeof Array.prototype[name] === 'function')
   .map((name) => [Array.prototype[name], __arrayCallbackMethods.includes(name) ? 1 : 0]));
 
-function __jsMethodInvoke(ref, args) {
-  if (ref.ui) {
+function __invokeResolvedMethod(receiver, name, callee, args) {
+  const uiFn = __uiMethodFns.get(callee);
+  if (uiFn) {
     // As __invokeWasmCallback: a compiled method that threw under an enclosing WASM
     // `try` leaves the exception pending; rethrow so mem_call or an async body catches it.
-    const result = ref.ui(ref.r, ...args);
+    const result = uiFn(receiver, ...args);
     __memDispatch.propagate_exception(true);
     return result;
   }
-  if (__isPerryClosure(ref.f)) {
-    const result = __callClosureMethod(ref.f, ref.r, args);
+  if (__isPerryClosure(callee)) {
+    const result = __callClosureMethod(callee, receiver, args);
     __memDispatch.propagate_exception(true);
     return result;
   }
-  if (typeof ref.f !== 'function') throw new TypeError(String(ref.m) + ' is not a function');
+  if (typeof callee !== 'function') {
+    const label = __holdsProperties(name) ? 'method' : String(name);
+    throw new TypeError(label + ' is not a function');
+  }
   // A compiled class method takes Perry values, as `reflect_apply` passes them.
-  if (__classMethodFns.has(ref.f)) {
-    const result = __reflectApply(ref.f, ref.r, args);
+  if (__classMethodFns.has(callee)) {
+    const result = __reflectApply(callee, receiver, args);
     __memDispatch.propagate_exception(true);
     return result;
   }
-  const callbacks = __arrayMethodCallbacks.get(ref.f) ?? args.length;
-  return __reflectApply(ref.f, ref.r, __hostArgs(ref.f, args, ref.r, callbacks));
+  const callbacks = __arrayMethodCallbacks.get(callee) ?? args.length;
+  return __reflectApply(callee, receiver, __hostArgs(callee, args, receiver, callbacks));
+}
+
+function __jsMethodInvoke(ref, args) {
+  return __invokeResolvedMethod(ref.r, ref.m, ref.f, args);
 }
 
 function __classDispatch(objVal, mname, rawArgs) {
@@ -7060,7 +7071,7 @@ function __classDispatch(objVal, mname, rawArgs) {
   // for bridge names it does not know, where an absent method still yields undefined.
   if (objVal === null || objVal === undefined) __throwNullReceiver(objVal, mname);
   if (typeof objVal !== 'object' && typeof objVal !== 'function') {
-    const fn = Reflect.get(Object.getPrototypeOf(objVal), mname, objVal);
+    const fn = objVal[mname];
     if (typeof fn === 'function') return __callHostFunction(fn, rawArgs, objVal);
   } else if (Array.isArray(objVal) && !__classOf(objVal)) {
     // Array methods whose JS-native impls need a plain-JS callback (not a Perry closure

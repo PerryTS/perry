@@ -1,7 +1,9 @@
 //! Method-call dispatch, ES evaluation order, exception propagation, and
 //! zero-argument `toString()` on the web target.
 
-use super::{run_web_source, run_web_ui_source_then};
+use super::{
+    run_web_source, run_web_source_then, run_web_source_with_dom, run_web_ui_source_then, STUB_DOM,
+};
 
 // User methods whose names match internal `__memDispatch` or `__perryUiDispatch`
 // bridge opcodes run the user's method instead of being hijacked by the bridge.
@@ -344,5 +346,168 @@ console.log("state:" + __jsMethodInvoke(__jsMethodGet(state, "get"), []));
 "#
         ),
         "plain:TypeError\ntitle:Updated\nstate:42"
+    );
+}
+
+// Repeated caught argument errors and spread-iteration failures do not grow
+// `handleStore`, and an enclosing call's looked-up receiver and callee survive
+// an inner caught throw.
+#[test]
+fn caught_argument_errors_do_not_leak_method_handles_and_preserve_outer_call() {
+    assert_eq!(
+        run_web_source_then(
+            r#"
+const boom = new Error("arg-boom");
+function fail(): number { throw boom; }
+function failArr(): number[] { throw boom; }
+const badIterator: any = { next() { throw boom; } };
+const badIter: any = {
+  [Symbol.iterator]() {
+    return badIterator;
+  },
+};
+const target: any = {
+  tag: "ok",
+  run(x: number): string { return this.tag + ":" + x; },
+};
+const outer: any = {
+  tag: "outer",
+  wrap(v: string): string { return this.tag + "(" + v + ")"; },
+};
+let keyReads = 0;
+const nonCallable: any = { notFn: 42 };
+const keyObj: any = {
+  toString() {
+    keyReads++;
+    return "notFn";
+  },
+};
+
+// Warm up handles for `target`, `target.run`, and `boom` once before measuring.
+const warm = target.run(1);
+try { target.run(fail()); } catch (_e) {}
+try { target.run(...failArr()); } catch (_e) {}
+try { target.run(...badIter); } catch (_e) {}
+const g: any = globalThis;
+g.__runLeakCheck = () => {
+  for (let i = 0; i < 50; i++) {
+    try { target.run(fail()); } catch (_e) {}
+    target.run(i);
+  }
+};
+g.__runSpreadIterLeakCheck = () => {
+  for (let i = 0; i < 50; i++) {
+    try { target.run(...failArr()); } catch (_e) {}
+    try { target.run(...badIter); } catch (_e) {}
+  }
+};
+const nested = outer.wrap((() => {
+  try { target.run(fail()); } catch (_e) {}
+  return "inner-recovered";
+})());
+let nonCallErr = "";
+try {
+  nonCallable[keyObj](1);
+} catch (e: any) {
+  nonCallErr = e.name;
+}
+console.log([warm, nested, nonCallErr, keyReads].join("|"));
+"#,
+            r#"
+const beforeSize = handleStore.size;
+__memDispatch.closure_call_0(globalThis.__runLeakCheck);
+const directDelta = handleStore.size - beforeSize;
+const beforeIterKeys = new Set(handleStore.keys());
+__memDispatch.closure_call_0(globalThis.__runSpreadIterLeakCheck);
+const nonArrayAdded = [...handleStore.entries()]
+  .filter(([k, v]) => !beforeIterKeys.has(k) && !Array.isArray(v)).length;
+console.log("delta:" + directDelta + ",nonArray:" + nonArrayAdded);
+"#
+        ),
+        "ok:1|outer(inner-recovered)|TypeError|1\ndelta:0,nonArray:0"
+    );
+}
+
+// Primitive method lookup reads own string indices before `String.prototype`,
+// passes an unboxed primitive receiver to strict prototype getters, and ignores
+// inherited `Object.prototype.ui` during invocation.
+#[test]
+fn primitive_string_index_strict_getter_and_inherited_ui_field() {
+    let dom = format!(
+        r#"{STUB_DOM}
+globalThis.installStrictNumGetter = () => {{
+  Object.defineProperty(Number.prototype, "strictGetterMethod", {{
+    get() {{
+      "use strict";
+      const seenType = typeof this;
+      const seenVal = this;
+      return function (suffix) {{
+        "use strict";
+        return seenType + ":" + String(seenVal) + ":" + typeof this + ":" + suffix;
+      }};
+    }},
+    configurable: true,
+  }});
+}};
+"#
+    );
+    assert_eq!(
+        run_web_source_with_dom(
+            r#"
+const g: any = globalThis;
+function catchName(fn: () => any): string {
+  try { return "ok:" + String(fn()); } catch (e: any) { return e.name; }
+}
+const protoStr: any = String.prototype;
+const protoNum: any = Number.prototype;
+const protoObj: any = Object.prototype;
+const key0 = "0";
+const obj: any = {
+  tag: "clean",
+  run(v: number): string { return this.tag + ":" + v; },
+};
+let out = "";
+try {
+  Object.defineProperty(protoStr, "0", {
+    value: () => "proto-zero",
+    configurable: true,
+    writable: true,
+  });
+  g.installStrictNumGetter();
+  const strDirect = catchName(() => ("x" as any)[key0]());
+  const strSpread = catchName(() => ("x" as any)[key0](...[]));
+  const numGetter = (42 as any).strictGetterMethod("ok");
+  const uiDirect = obj.run((protoObj.ui = 1, 7));
+  delete protoObj.ui;
+  const uiSpread = obj.run(...(protoObj.ui = 1, [8]));
+  delete protoObj.ui;
+  out = [strDirect, strSpread, numGetter, uiDirect, uiSpread].join("|");
+} finally {
+  delete protoStr["0"];
+  delete protoNum.strictGetterMethod;
+  delete protoObj.ui;
+}
+async function runAsync(): Promise<string> {
+  try {
+    Object.defineProperty(protoStr, "0", {
+      value: () => "proto-zero",
+      configurable: true,
+      writable: true,
+    });
+    const aStr = catchName(() => ("x" as any)[key0]());
+    const aUi = obj.run((protoObj.ui = 1, 9));
+    return aStr + "|" + aUi;
+  } finally {
+    delete protoStr["0"];
+    delete protoObj.ui;
+  }
+}
+g.__asyncCheck = runAsync().then((res: string) => console.log("async:" + res));
+console.log(out);
+"#,
+            &dom,
+            "await globalThis.__asyncCheck;"
+        ),
+        "TypeError|TypeError|number:42:number:ok|clean:7|clean:8\nasync:TypeError|clean:9"
     );
 }
