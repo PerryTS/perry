@@ -71,7 +71,9 @@ fn non_array_this(m: &mut Model, t: Tok, name: &str, call: CallId) {
     let recv = match m.array_like_this.get(&(t, a)) {
         Some(&r) => r,
         None => {
-            let r = array_like_model(m, t, name);
+            // Made once per (receiver, method), whatever the call: its
+            // nodes are this receiver's (NATIVE-RUN), not the call's.
+            let r = m.per_token_nodes(|m| array_like_model(m, t, name));
             m.array_like_this.insert((t, a), r);
             r
         }

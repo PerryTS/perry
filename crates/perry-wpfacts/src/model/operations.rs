@@ -577,16 +577,49 @@ impl Model {
     fn native_site_key(
         &mut self,
         at: &'static std::panic::Location<'static>,
-    ) -> Option<(CallId, &'static str, u32, u32, u32)> {
-        let (call, made) = self.native_site.as_mut()?;
+    ) -> Option<(CallId, crate::model::NativeRun, &'static str, u32, u32, u32)> {
+        let call = self.native_site.as_ref()?.0;
         let f = at.file();
         if !(f.contains("src/builtins/") || f.contains("src\\builtins\\")) {
             return None;
         }
-        let k = made.entry((f, at.line(), at.column())).or_insert(0);
+        let run = self.native_run(call);
+        let (_, made) = self.native_site.as_mut()?;
+        let k = made.entry((run, f, at.line(), at.column())).or_insert(0);
         let ord = *k;
         *k += 1;
-        Some((*call, f, at.line(), at.column(), ord))
+        Some((call, run, f, at.line(), at.column(), ord))
+    }
+
+    /// NATIVE-RUN: run `f`, whose nodes the model keys by token itself (a
+    /// memo per receiver token, finite with the tokens), outside the call's
+    /// NATIVE-SITE sharing: a node made for one receiver never takes the
+    /// rules another receiver's run attached at the same code position.
+    pub(crate) fn per_token_nodes<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let site = self.native_site.take();
+        let r = f(self);
+        self.native_site = site;
+        r
+    }
+
+    /// NATIVE-RUN: the model run at `call` ([`crate::model::NativeRun`]):
+    /// the innermost native dispatched at it, and its receiver when that
+    /// is a runtime object.
+    fn native_run(&self, call: CallId) -> crate::model::NativeRun {
+        use crate::model::NO_RUN;
+        match self.native_callees.last() {
+            Some(&(c, t, recv)) if c == call => {
+                let r = recv.filter(|&r| {
+                    r != TOP
+                        && matches!(
+                            self.toks[r as usize],
+                            TokKind::ObjectProto | TokKind::NativeProto(..) | TokKind::Builtin(_)
+                        )
+                });
+                (t, r.unwrap_or(NO_RUN))
+            }
+            _ => (NO_RUN, NO_RUN),
+        }
     }
 
     /// A builtin model's write of `Node::frame`: a node the widened runs at
