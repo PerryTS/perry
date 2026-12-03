@@ -1,0 +1,1 @@
+- wpfacts models for-await exactly (async iterator, CreateAsyncFromSyncIterator, protocol methods read as values), so loop variables get the iterated values.
