@@ -765,3 +765,98 @@ assert.equal(wasmInstance.exports.__perry_arg_sp.value, 0x10000);
         "direct-rejected:async-direct\nsync-try-clean\nwasm-rejected:wasm-sync-boom\nasync-caught:handled-in-async\nthen-rejected:then-boom"
     );
 }
+
+#[test]
+fn bare_export_cross_function_throw_restores_outer_frame_sp() {
+    let source = r#"
+function inner(): string {
+  return decodeURIComponent("%E0%A4%A");
+}
+function outer(): void {
+  console.log("prefix", inner());
+}
+outer();
+"#;
+    let (_, script) = build_runtime_harness(
+        source,
+        "",
+        r#"
+const assert = require('node:assert/strict');
+const wasmBytes = Uint8Array.from(atob(WASM_B64), c => c.charCodeAt(0));
+const { instance } = await WebAssembly.instantiate(wasmBytes, wrapImportsForI64(buildImports()));
+wasmInstance = instance;
+wasmMemory = instance.exports.memory;
+assert.throws(() => instance.exports._start(), e => e instanceof URIError);
+assert.equal(tryDepth, 0);
+assert.equal(__memDispatch.has_exception(), 0);
+assert.equal(instance.exports.__perry_has_exc.value, 0);
+assert.equal(instance.exports.__perry_arg_sp.value, 0x10000);
+assert.throws(() => instance.exports._start(), e => e instanceof URIError);
+assert.equal(instance.exports.__perry_arg_sp.value, 0x10000);
+console.log("bare-cross-fn-clean");
+"#,
+    );
+    assert_eq!(run_node_script(&script), "bare-cross-fn-clean");
+}
+
+#[test]
+fn reentrant_host_catches_bare_export_cross_function_throw_and_returns_to_wasm() {
+    let source = r#"
+function innerFail(): string {
+  return decodeURIComponent("%E0%A4%A");
+}
+function outerFail(): string {
+  return ["lead", innerFail()].join(":");
+}
+function callHostUnguarded(): string {
+  return (globalThis as any).hostCatchBare("tag", "val");
+}
+function callHostGuarded(): string {
+  try {
+    return (globalThis as any).hostCatchBare("tag", "val");
+  } catch (e) {
+    return "outer-caught:" + (e as Error).name;
+  }
+}
+function runAll(): void {
+  (globalThis as any).registerFail({ fn: () => outerFail() });
+  if ((globalThis as any).shouldRun) {
+    console.log("unguarded:" + callHostUnguarded());
+    console.log("guarded:" + callHostGuarded());
+  }
+}
+runAll();
+"#;
+    let (_, script) = build_runtime_harness(
+        source,
+        "globalThis.shouldRun = false; globalThis.registerFail = (box) => { globalThis.__failClosure = box.fn; };",
+        r#"
+const assert = require('node:assert/strict');
+await bootPerryWasm(WASM_B64);
+assert.equal(typeof globalThis.__failClosure.funcIdx, 'number');
+const bareOuterFail = wasmInstance.exports.__indirect_function_table.get(globalThis.__failClosure.funcIdx | 0);
+globalThis.hostCatchBare = (a, b) => {
+  const spBefore = wasmInstance.exports.__perry_arg_sp.value;
+  let saw = "none";
+  try {
+    bareOuterFail();
+  } catch (e) {
+    saw = e.name;
+  }
+  const spAfter = wasmInstance.exports.__perry_arg_sp.value;
+  return `${a}:${b}:${saw}:${spAfter === spBefore}`;
+};
+globalThis.shouldRun = true;
+wasmInstance.exports._start();
+assert.equal(tryDepth, 0);
+assert.equal(__memDispatch.has_exception(), 0);
+assert.equal(wasmInstance.exports.__perry_has_exc.value, 0);
+assert.equal(wasmInstance.exports.__perry_arg_sp.value, 0x10000);
+assert.equal(wasmInstance.exports.__perry_wasm_depth.value, 0);
+"#,
+    );
+    assert_eq!(
+        run_node_script(&script),
+        "unguarded:tag:val:URIError:true\nguarded:tag:val:URIError:true"
+    );
+}

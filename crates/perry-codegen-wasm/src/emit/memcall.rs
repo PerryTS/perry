@@ -19,11 +19,17 @@ impl WasmModuleEmitter {
         prop_void.instruction(&Instruction::LocalGet(0));
         prop_void.instruction(&Instruction::I32Sub);
         prop_void.instruction(&Instruction::GlobalSet(self.nan_temp_global));
+        // Defer throwing across the JS boundary while an outer Wasm caller is still
+        // active so every caller unwinds its own open argument frames first.
+        prop_void.instruction(&Instruction::GlobalGet(self.wasm_depth_global));
+        prop_void.instruction(&Instruction::I32Eqz);
+        prop_void.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
         prop_void.instruction(&f64_const(prop_id as f64));
         prop_void.instruction(&f64_const(0.0));
         prop_void.instruction(&Instruction::GlobalGet(self.nan_temp_global));
         prop_void.instruction(&Instruction::Call(rt.mem_call));
         prop_void.instruction(&Instruction::Drop);
+        prop_void.instruction(&Instruction::End);
         prop_void.instruction(&Instruction::End);
         code_section.function(&prop_void);
 
@@ -82,6 +88,22 @@ impl<'a> FuncEmitCtx<'a> {
             func.instruction(&Instruction::Return);
         }
         func.instruction(&Instruction::End);
+    }
+
+    /// Emit a direct Wasm-to-Wasm call while tracking nested caller depth so an
+    /// inner throw unwinds outer argument frames before crossing back into JS.
+    pub(super) fn emit_wasm_call(&mut self, func: &mut Function, target_idx: u32) {
+        let depth = self.emitter.wasm_depth_global;
+        func.instruction(&Instruction::GlobalGet(depth));
+        func.instruction(&Instruction::I32Const(1));
+        func.instruction(&Instruction::I32Add);
+        func.instruction(&Instruction::GlobalSet(depth));
+        func.instruction(&Instruction::Call(target_idx));
+        func.instruction(&Instruction::GlobalGet(depth));
+        func.instruction(&Instruction::I32Const(1));
+        func.instruction(&Instruction::I32Sub);
+        func.instruction(&Instruction::GlobalSet(depth));
+        self.emit_exception_guard(func);
     }
 
     /// The one value of the function declaration `func_idx` (`function_value`).

@@ -173,6 +173,7 @@ let currentException = NO_EXCEPTION;
 let __cachedGlobalsInstance = null;
 let __excFlagGlobal = null;
 let __argSpGlobal = null;
+let __wasmDepthGlobal = null;
 
 function __refreshWasmGlobals() {
   if (__cachedGlobalsInstance !== wasmInstance) {
@@ -180,6 +181,7 @@ function __refreshWasmGlobals() {
     const exports = wasmInstance && wasmInstance.exports;
     __excFlagGlobal = exports && exports.__perry_has_exc ? exports.__perry_has_exc : null;
     __argSpGlobal = exports && exports.__perry_arg_sp ? exports.__perry_arg_sp : null;
+    __wasmDepthGlobal = exports && exports.__perry_wasm_depth ? exports.__perry_wasm_depth : null;
   }
 }
 
@@ -229,6 +231,9 @@ function __setArgSp(sp) {
 function __runWasmBoundary(invoke) {
   const savedSp = __getArgSp();
   const savedExc = currentException;
+  const depthGlobal = __wasmDepthGlobal;
+  const savedDepth = depthGlobal ? depthGlobal.value : 0;
+  if (savedDepth !== 0) depthGlobal.value = 0;
   if (savedExc !== NO_EXCEPTION) __clearException();
   try {
     const result = invoke();
@@ -241,6 +246,8 @@ function __runWasmBoundary(invoke) {
       __setException(savedExc);
     }
     throw error;
+  } finally {
+    if (savedDepth !== 0) depthGlobal.value = savedDepth;
   }
 }
 
@@ -1501,6 +1508,10 @@ function buildImports() {
         for (let i = 0; i < argc; i++) args.push(__bitsToJsValue(u64View[i]));
         let result;
         const coreFn = __memDispatch[name];
+        __refreshWasmGlobals();
+        const depthGlobal = __wasmDepthGlobal;
+        const savedDepth = depthGlobal ? depthGlobal.value : 0;
+        if (savedDepth !== 0) depthGlobal.value = 0;
         try {
           if (coreFn) {
             result = coreFn(...args);
@@ -1515,6 +1526,8 @@ function buildImports() {
         } catch (error) {
           if (stringTable[nameId | 0] === 'propagate_exception' || base < 0x10000) throw error;
           __setException(error);
+        } finally {
+          if (savedDepth !== 0) depthGlobal.value = savedDepth;
         }
         // Write result back to same base address
         const outU64 = new BigUint64Array(wasmMemory.buffer, base, 1);
@@ -1530,12 +1543,18 @@ function buildImports() {
         for (let i = 0; i < argc; i++) args.push(__bitsToJsValue(u64View[i]));
         const fn = __memDispatch[name];
         if (!fn) return 0;
+        __refreshWasmGlobals();
+        const depthGlobal = __wasmDepthGlobal;
+        const savedDepth = depthGlobal ? depthGlobal.value : 0;
+        if (savedDepth !== 0) depthGlobal.value = 0;
         try {
           return fn(...args) | 0;
         } catch (error) {
           if (stringTable[nameId | 0] === 'propagate_exception' || base < 0x10000) throw error;
           __setException(error);
           return 0;
+        } finally {
+          if (savedDepth !== 0) depthGlobal.value = savedDepth;
         }
       },
 
@@ -3574,7 +3593,7 @@ const __memDispatch = {
   try_end: () => { if (tryDepth > 0) tryDepth--; },
   throw_value: (val) => { __setException(val); },
   propagate_exception: (callbackBoundary = false) => {
-    if ((callbackBoundary || tryDepth === 0) && __hasException()) {
+    if (__hasException()) {
       throw __takeException();
     }
   },
