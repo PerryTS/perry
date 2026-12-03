@@ -14,6 +14,8 @@ const __JSON = { parse: JSON.parse, stringify: JSON.stringify };
 // The runtime calls functions and checks own keys through these: a program may overwrite
 // `Function.prototype.call` / `apply`, `Object.prototype.hasOwnProperty` or `Reflect.apply`.
 const __reflectApply = Reflect.apply;
+// OrdinaryHasInstance, which `instanceof` runs for a constructor with no `[Symbol.hasInstance]`.
+const __ordinaryHasInstance = Function.prototype[Symbol.hasInstance];
 const __hasOwn = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
 
 const TAG_UNDEFINED = 0x7FFC_0000_0000_0001n;
@@ -3112,13 +3114,21 @@ const __memDispatch = {
   class_instanceof_value: (classId, obj, ctor, external) => {
     if (ctor === undefined && external) return __memDispatch.class_instanceof(obj, classId) === 1;
     if (!__isObject(ctor)) throw new TypeError("Right-hand side of 'instanceof' is not an object");
-    // A host call cannot reach a compiled `[Symbol.hasInstance]`.
+    // `[Symbol.hasInstance]` is read once (InstanceofOperator), so a host `obj instanceof
+    // ctor`, which reads it again, is not used. A host call cannot reach a compiled one.
     const own = ctor[Symbol.hasInstance];
     if (__isPerryClosure(own)) return Boolean(__callClosureMethod(own, ctor, [obj]));
-    if (obj instanceof ctor) return true;
+    if (own !== undefined && own !== null) {
+      if (typeof own !== 'function') throw new TypeError(`${typeof own} is not a function`);
+      if (__reflectApply(own, ctor, [obj])) return true;
+    } else if (typeof ctor !== 'function') {
+      throw new TypeError("Right-hand side of 'instanceof' is not callable");
+    } else if (__reflectApply(__ordinaryHasInstance, ctor, [obj])) {
+      return true;
+    }
     // The class table, where an instance of a user class has its built-in parent.
-    return typeof ctor === 'function' && globalThis[ctor.name] === ctor
-      && __memDispatch.class_instanceof(obj, ctor.name) === 1;
+    return obj !== null && typeof obj === 'object' && typeof ctor === 'function'
+      && globalThis[ctor.name] === ctor && __memDispatch.class_instanceof(obj, ctor.name) === 1;
   },
   class_set_method: (classId, methodName, funcIdx, protoKind, length) => {
     const cls = String(classId);

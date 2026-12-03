@@ -292,3 +292,47 @@ inAsync().then((line) => { console.log(line); return members(new Date(), box); }
         "true true false true true false true false true true false false true false false true false TypeError TypeError TypeError TypeError TypeError true false TypeError TypeError\ntrue true false true true false true false true true false false true false false true false TypeError TypeError TypeError TypeError TypeError true false TypeError TypeError\ntrue true true true true true false true"
     );
 }
+
+// `instanceof` reads the right-hand side's `[Symbol.hasInstance]` once, then calls it or runs
+// the ordinary check, in a sync and in an async body alike. Expected output is Node's.
+#[test]
+fn instanceof_reads_symbol_has_instance_once() {
+    assert_eq!(
+        run_web_source(
+            r#"
+let reads = 0;
+const none: any = { get [Symbol.hasInstance]() { reads++; return undefined; } };
+const inherited: any = Object.create(none);
+const intrinsic = (Function.prototype as any)[Symbol.hasInstance];
+const host: any = { get [Symbol.hasInstance]() { reads++; return intrinsic; } };
+const notCallable: any = { get [Symbol.hasInstance]() { reads++; return 1; } };
+function answer(f: () => boolean): string {
+  const before = reads;
+  let out: string;
+  try { out = String(f()); } catch (e) { out = e instanceof TypeError ? "TypeError" : "other"; }
+  return out + "/" + (reads - before);
+}
+function inSync(): string {
+  const at = (x: any, c: any) => answer(() => x instanceof c);
+  return [at({}, none), at({}, inherited), at({}, host), at(5, host), at({}, notCallable)].join(" ");
+}
+async function at(x: any, c: any): Promise<boolean> { return x instanceof c; }
+async function settled(p: () => Promise<boolean>): Promise<string> {
+  const before = reads;
+  let out: string;
+  try { out = String(await p()); } catch (e) { out = e instanceof TypeError ? "TypeError" : "other"; }
+  return out + "/" + (reads - before);
+}
+async function inAsync(): Promise<string> {
+  const out: string[] = [];
+  const xs: any[] = [{}, {}, {}, 5, {}], cs: any[] = [none, inherited, host, host, notCallable];
+  for (let i = 0; i < xs.length; i++) out.push(await settled(() => at(xs[i], cs[i])));
+  return out.join(" ");
+}
+console.log(inSync());
+inAsync().then((line) => console.log(line));
+"#
+        ),
+        "TypeError/1 TypeError/1 false/1 false/1 TypeError/1\nTypeError/1 TypeError/1 false/1 false/1 TypeError/1"
+    );
+}
