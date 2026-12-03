@@ -100,7 +100,7 @@ pub(crate) fn family(value: f64) -> Option<u32> {
     match header.obj_type & !crate::codegen_abi::BYTES_TYPE_VIEW {
         crate::gc::GC_TYPE_BUFFER_ARRAY_BUFFER => Some(14),
         crate::gc::GC_TYPE_BUFFER_UINT8ARRAY => Some(15),
-        _ => None,
+        _ => kinds::owner_family(header.obj_type),
     }
 }
 pub(crate) fn prototype_of(value: f64) -> Option<f64> {
@@ -117,7 +117,7 @@ pub(crate) fn is_constructor_identity(identity: Identity) -> bool {
     matches!(
         identity,
         Identity::ArrayBuffer | Identity::Uint8Array | Identity::TypedArray
-    )
+    ) || kinds::is_constructor_identity(identity)
 }
 extern "C" fn abstract_call(_closure: *const ClosureHeader, _this: JsThis) -> f64 {
     fail(b"Abstract TypedArray constructor cannot be invoked directly")
@@ -205,6 +205,9 @@ pub(crate) fn construct_direct(identity: Identity, args: &[f64], new_target: f64
     let arg = |i: usize| args.get(i).map_or_else(undefined, |v| v.get_nanbox_f64());
     if !crate::object::class_registry::js_value_is_constructor(target.get_nanbox_f64()) {
         fail(b"Binary newTarget is not a constructor")
+    }
+    if kinds::is_constructor_identity(identity) {
+        return kinds::construct(identity, target.get_nanbox_f64(), &arg);
     }
     if identity == Identity::ArrayBuffer {
         let len = index(arg(0));
@@ -298,7 +301,10 @@ pub(crate) fn construct_direct(identity: Identity, args: &[f64], new_target: f64
     Some(fresh_u8(len, prototype.get_nanbox_f64()))
 }
 
+mod kinds;
 mod protocols;
+pub(crate) use kinds::is_typed_brand_family;
+pub(crate) use protocols::{typed_from as host_typed_from, typed_of as host_typed_of};
 fn descriptor(target: u64, key: f64, value: u64, accessor: bool, writable: bool) {
     let scope = RuntimeHandleScope::new();
     let target = scope.root_nanbox_u64(target);
@@ -431,11 +437,12 @@ pub(crate) fn is_method_info(info: &JsFunctionInfo) -> bool {
             .iter()
             .any(|(_, _, x)| std::ptr::eq(*x, info))
         || std::ptr::eq(species_info(), info)
+        || kinds::is_method_info(info)
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_host_binary_prototype_new_v1(kind: u32, parent: u64) -> HostObjectResult {
     completion(protected(|| {
-        assert!(kind < 3 && crate::gc::host_active());
+        assert!(kind < kinds::FACTORY_KINDS && crate::gc::host_active());
         let scope = RuntimeHandleScope::new();
         let parent = scope.root_nanbox_u64(parent);
         let result = scope.root_nanbox_f64(boxed(
@@ -453,7 +460,7 @@ pub extern "C" fn perry_host_binary_constructor_new_v1(
     parent_constructor: u64,
 ) -> HostObjectResult {
     completion(protected(|| {
-        assert!(kind < 3 && crate::gc::host_active());
+        assert!(kind < kinds::FACTORY_KINDS && crate::gc::host_active());
         let scope = RuntimeHandleScope::new();
         let fp = scope.root_nanbox_u64(function_proto);
         let proto = scope.root_nanbox_u64(intrinsic_proto);
@@ -461,7 +468,8 @@ pub extern "C" fn perry_host_binary_constructor_new_v1(
         let identity = match kind {
             0 => Identity::ArrayBuffer,
             1 => Identity::Uint8Array,
-            _ => Identity::TypedArray,
+            2 => Identity::TypedArray,
+            _ => kinds::factory_identity(kind).expect("binary factory kind"),
         };
         let raw = scope.root_raw_mut_ptr(global_this_tables::alloc_builtin_constructor(identity));
         crate::closure::closure_set_static_prototype(
@@ -473,9 +481,10 @@ pub extern "C" fn perry_host_binary_constructor_new_v1(
             raw.get_raw_mut_ptr(),
             identity.name(),
             match kind {
-                2 => 0,
+                0 => 1,
                 1 => 3,
-                _ => 1,
+                2 => 0,
+                _ => kinds::constructor_length(kind),
             },
         );
         define_data(
@@ -490,9 +499,10 @@ pub extern "C" fn perry_host_binary_constructor_new_v1(
             ctor.get_nanbox_u64(),
             "length",
             (match kind {
-                2 => 0.0f64,
+                0 => 1.0f64,
                 1 => 3.0,
-                _ => 1.0,
+                2 => 0.0,
+                _ => kinds::constructor_length(kind) as f64,
             })
             .to_bits(),
             false,
@@ -532,6 +542,7 @@ pub extern "C" fn perry_host_binary_constructor_new_v1(
                 false,
             )
         }
+        kinds::install_accessors(kind, proto.get_nanbox_u64(), fp.get_nanbox_u64());
         define_data(
             proto.get_nanbox_u64(),
             "constructor",
@@ -540,6 +551,7 @@ pub extern "C" fn perry_host_binary_constructor_new_v1(
             false,
             true,
         );
+        kinds::install_members(kind, ctor.get_nanbox_u64(), proto.get_nanbox_u64(), fp.get_nanbox_u64());
         if kind == 0 || kind == 2 {
             let getter = scope.root_nanbox_f64(factory_function(
                 "get [Symbol.species]",
@@ -718,7 +730,8 @@ pub(crate) fn get_property(target: f64, key: f64, receiver: f64) -> Option<f64> 
     let receiver = scope.root_nanbox_f64(receiver);
     let key =
         scope.root_nanbox_f64(unsafe { crate::object::js_to_property_key(key.get_nanbox_f64()) });
-    if family_id == 15 && key.get_nanbox_u64() & crate::value::TAG_MASK == crate::value::STRING_TAG
+    if (family_id == 15 || is_typed_brand_family(family_id))
+        && key.get_nanbox_u64() & crate::value::TAG_MASK == crate::value::STRING_TAG
     {
         let string = (key.get_nanbox_u64() & POINTER_MASK) as *const crate::StringHeader;
         let bytes = unsafe {

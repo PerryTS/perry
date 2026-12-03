@@ -16,6 +16,9 @@ mod array_growth;
 pub(crate) use array_growth::{host_array_growth_prepare,host_array_growth_transfer};
 #[path = "external_bytes.rs"]
 mod external_bytes;
+#[cfg(test)]
+#[path = "external_test_host.rs"]
+pub(crate) mod test_host;
 pub(crate) use external_bytes::host_note_external_bytes;
 #[cfg(test)]
 pub(crate) use external_bytes::{perry_gc_set_host_external_bytes_v1, HostExternalBytesV1};

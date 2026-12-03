@@ -61,6 +61,10 @@ mod is_array;
 mod iter_methods;
 mod iter_object;
 mod iterator;
+#[cfg(feature = "native-host-objects")]
+pub(crate) use iterator::is_async_from_sync_method;
+#[cfg(feature = "native-host-jobs")]
+pub(crate) use iterator::native_promise_internal_shape as async_from_sync_internal_shape;
 mod iterator_brand;
 pub(crate) use iterator_brand::{has_materialized_iterator_brand, mark_materialized_iterator};
 #[cfg(test)]

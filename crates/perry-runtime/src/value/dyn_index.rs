@@ -281,6 +281,14 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
     // address is *in range*, so it was dereferenced as an `ObjectHeader` →
     // garbage/crash. Drop the heuristic: a non-pointer receiver is a number and
     // its indexed read is `undefined` on every platform (#63/#321 denormal-safe).
+    // A native host answers Number/Boolean/BigInt primitive bases from the
+    // current realm's prototype (`(0.5)["toString"]`).
+    #[cfg(feature = "native-host-objects")]
+    if let Some(result) =
+        crate::object::global_this::host_string_intrinsics::primitive_value_get(value, index)
+    {
+        return result;
+    }
     let raw_ptr = if jsval.is_reference() {
         jsval.reference_payload()
     } else {
