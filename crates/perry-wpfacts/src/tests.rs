@@ -347,6 +347,7 @@ mod rest_positions;
 mod rest_shift;
 mod root4162;
 mod runtime_errors;
+mod solve_singletons;
 mod runtime_helpers;
 mod set_proto_result;
 mod shared_run_site;
