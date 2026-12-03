@@ -2097,6 +2097,14 @@ impl<'a> Gen<'a> {
                     );
                     self.seed_cell(&key, pv);
                 }
+                // The class is defined only where its definition runs, and
+                // that definition evaluates the heritage there
+                // (`RegisterClassParentDynamic`, a class expression's
+                // evaluated parent): a definition in a body not walked yet
+                // (an inactive CommonJS factory, DECISIONS 225) feeds the
+                // parent value when its body activates, and one that never
+                // runs defines no class. Nothing is unknown here.
+                None if self.parent_evaluated_in_body(mi, tm) => {}
                 None => {
                     let r = self
                         .m
@@ -2115,6 +2123,31 @@ impl<'a> Gen<'a> {
                 }
             }
         }
+    }
+
+    /// Does module `mi` evaluate the heritage of class `tm` at its
+    /// definition (`RegisterClassParentDynamic`, or a class expression with
+    /// an evaluated parent) in some body, so that the walk of that body
+    /// feeds the parent value (`feed_parent`)?
+    fn parent_evaluated_in_body(&mut self, mi: u32, tm: TmplId) -> bool {
+        let mut names: Vec<String> = Vec::new();
+        let module = self.modules[mi as usize].1;
+        perry_hir::tdz_check::for_each_module_expr(module, &mut |e| match e {
+            perry_hir::Expr::RegisterClassParentDynamic { class_name, .. } => {
+                names.push(class_name.clone())
+            }
+            perry_hir::Expr::ClassExprFresh {
+                template,
+                evaluated_parent: Some(_),
+                ..
+            } => names.push(template.clone()),
+            _ => {}
+        });
+        names.sort_unstable();
+        names.dedup();
+        names
+            .into_iter()
+            .any(|n| self.resolve_class_name(mi, &n) == Some(tm))
     }
 
     /// The key accessor `name` of class `c` is held under: a private one
