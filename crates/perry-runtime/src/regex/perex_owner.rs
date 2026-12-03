@@ -456,8 +456,9 @@ impl<'scope> GcProgram<'scope> {
 ///
 /// The arena hands out recycled bytes uncleared, and an empty witness stores
 /// only its marker, so without the clear the unused payload (and the padding
-/// after an odd word count) keeps the previous occupant's words. Nothing reads them, but the whole-heap from-space
-/// scan does, and on tsc they were stale nursery addresses it reported as
+/// after an odd word count) keeps the previous occupant's words. Nothing reads
+/// them, but the whole-heap from-space scan does, and on tsc they were stale
+/// nursery addresses it reported as
 /// offenders in every regex program cell (16 per run, deterministic). The
 /// clear also provides the zeroed words emission requires.
 ///
@@ -924,9 +925,9 @@ mod program_cell_tests {
     }
 
     /// The cell's bytes must not depend on what the memory held before: the
-    /// whole-heap from-space scan reads every payload word, and residue in the
-    /// unused `None` payloads read there as stale nursery references (tsc,
-    /// 2026-10-06). An odd word count also leaves tail padding to cover.
+    /// whole-heap from-space scan reads every payload word, and residue in an
+    /// unset field's unused payload reads there as a stale nursery reference.
+    /// An odd word count also leaves tail padding to cover.
     #[test]
     fn program_cell_bytes_do_not_carry_the_previous_occupant() {
         for words in [0usize, 1, 7, 64] {
